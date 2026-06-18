@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Full-bleed flat background (no gradient) so the platform mask can crop. -->
+  <rect width="512" height="512" fill="#4c8dff"/>
+  <!-- HP mark + brush sweep kept inside the ~80% maskable safe zone. -->
+  <text x="256" y="312" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="224" font-weight="800" fill="#ffffff">HP</text>
+  <path d="M120 410c80 24 192 24 272 0" fill="none" stroke="rgba(255,255,255,0.6)" stroke-width="34" stroke-linecap="round"/>
+</svg>

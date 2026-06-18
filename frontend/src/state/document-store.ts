@@ -1,0 +1,216 @@
+import { createStore, reconcile } from 'solid-js/store';
+import type { LayerMeta } from '../engine/paint-engine';
+import type { ColorDepth } from '../engine/renderer/gl-utils';
+import type { TextSpec } from '../engine/text/text-renderer';
+
+/**
+ * Document store — reactive mirror of the engine's layer stack METADATA
+ * (never pixels). The engine is the source of truth; it reports changes via
+ * setLayersMeta. Layer operations dispatch to the registered engine handler
+ * (same pattern as history-store).
+ */
+
+export type { LayerMeta };
+export type { TextSpec };
+
+export interface DocumentHandler {
+  setActiveLayer(id: string): void;
+  setLayerProps(
+    id: string,
+    props: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>>,
+  ): void;
+  addLayer(): void;
+  deleteLayer(id: string): void;
+  duplicateLayer(id: string): void;
+  moveLayer(id: string, delta: 1 | -1): void;
+  /** Move a node into container `parentId` (null = top) at engine index. */
+  moveNodeTo(id: string, parentId: string | null, index: number): void;
+  mergeDown(id: string): void;
+  clearLayer(id: string): void;
+  groupLayer(id: string): void;
+  /** Group several paint layers into one new group at the topmost's position. */
+  groupLayers(ids: string[]): void;
+  ungroupLayer(id: string): void;
+  toggleClipped(id: string): void;
+  toggleAlphaLock(id: string): void;
+  toggleInheritAlpha(id: string): void;
+  addMask(id: string): void;
+  deleteMask(id: string): void;
+  toggleMaskActive(id: string): void;
+  toggleMaskEnabled(id: string): void;
+  invertMask(id: string): void;
+  /** Selection from a layer's opaque pixels (Ctrl+click thumbnail). */
+  selectLayerOpaque(id: string, mode: 'replace' | 'add' | 'subtract'): void;
+  layerThumbnail(id: string, width: number, height: number): Uint8ClampedArray | null;
+  /** Flattened document as a 2D canvas (export). */
+  compositeToCanvas(): HTMLCanvasElement | null;
+  /** Capture a 128² coverage mask from the active layer for a custom brush tip. */
+  captureBrushTip(invert: boolean): { size: number; data: Uint8Array } | null;
+  /** Encode the live document to a native .happypaint Blob. */
+  exportHappyPaint(): Promise<Blob | null>;
+  /** Encode the live document to a .psd Blob (layers, groups, blend modes, masks). */
+  exportPsd(): Promise<Blob | null>;
+  /** Create a new text (vector/object) layer with one object; returns its id. */
+  createTextLayer(spec: TextSpec): string | null;
+  /** Append a text object to an existing text layer. */
+  addTextObject(id: string, spec: TextSpec): void;
+  /** Replace one text object on a layer and re-rasterize. */
+  updateTextObject(id: string, index: number, spec: TextSpec): void;
+  /** Remove one text object from a layer. */
+  removeTextObject(id: string, index: number): void;
+  /** Topmost text object covering a doc point (for click-to-edit). */
+  textLayerAt(p: { x: number; y: number }): { id: string; index: number; spec: TextSpec } | null;
+  /** Drop a text layer's objects, converting it to a plain (non-editable) paint layer. */
+  rasterizeTextLayer(id: string): void;
+  /** Transform session controls (move tool). */
+  transformRotate(deltaRadians: number): void;
+  transformScale(factor: number): void;
+  transformApply(): void;
+  transformCancel(): void;
+  /** Crop/extend the canvas (not a resample); content offset by (dx,dy) top-left. */
+  resizeCanvas(width: number, height: number, dx: number, dy: number): void;
+  /** Resample the whole image (all layers) to new pixel dimensions. */
+  scaleImage(width: number, height: number): void;
+}
+
+export type SaveStatus = 'saved' | 'saving' | 'dirty' | 'error';
+
+const [state, setState] = createStore<{
+  layers: LayerMeta[];
+  activeLayerId: string | null;
+  /** Bumped when pixel content changes — thumbnails re-render on this. */
+  contentVersion: number;
+  /** Current open document (session). */
+  documentId: string | null;
+  documentName: string;
+  saveStatus: SaveStatus;
+  /** A transform session (move tool) has uncommitted changes. */
+  transformPending: boolean;
+  /** Bit depth actually in use this session (after any GPU downgrade). */
+  activeColorDepth: ColorDepth | null;
+}>({
+  layers: [],
+  activeLayerId: null,
+  contentVersion: 0,
+  documentId: null,
+  documentName: 'Untitled',
+  saveStatus: 'saved',
+  transformPending: false,
+  activeColorDepth: null,
+});
+
+export const documentState = state;
+
+let handler: DocumentHandler | null = null;
+
+export function registerDocumentHandler(h: DocumentHandler | null): void {
+  handler = h;
+  if (!h) setState({ layers: [], activeLayerId: null });
+}
+
+export function setLayersMeta(layers: LayerMeta[], activeLayerId: string | null): void {
+  // Reconcile by id so unchanged nodes keep their object identity. The engine
+  // re-emits fresh LayerMeta objects on every change; without this, <For>
+  // (which keys on reference) would destroy and recreate every row — remounting
+  // the DOM on each selection and detaching elements mid-interaction.
+  setState('layers', reconcile(layers, { key: 'id' }));
+  setState('activeLayerId', activeLayerId);
+}
+
+export function bumpContentVersion(): void {
+  setState('contentVersion', (v) => v + 1);
+}
+
+export function setOpenDocument(id: string | null, name: string): void {
+  setState({ documentId: id, documentName: name, saveStatus: 'saved' });
+}
+
+export function setDocumentName(name: string): void {
+  setState({ documentName: name, saveStatus: 'dirty' });
+}
+
+export function setSaveStatus(status: SaveStatus): void {
+  setState('saveStatus', status);
+}
+
+export function setActiveColorDepth(depth: ColorDepth | null): void {
+  setState('activeColorDepth', depth);
+}
+
+// ── Dispatched layer actions (UI calls these) ──
+
+export const setActiveLayer = (id: string) => handler?.setActiveLayer(id);
+export const setLayerProps: DocumentHandler['setLayerProps'] = (id, props) =>
+  handler?.setLayerProps(id, props);
+export const addLayer = () => handler?.addLayer();
+export const deleteLayer = (id: string) => handler?.deleteLayer(id);
+export const duplicateLayer = (id: string) => handler?.duplicateLayer(id);
+export const moveLayer = (id: string, delta: 1 | -1) => handler?.moveLayer(id, delta);
+export const moveNodeTo = (id: string, parentId: string | null, index: number) =>
+  handler?.moveNodeTo(id, parentId, index);
+export const mergeDown = (id: string) => handler?.mergeDown(id);
+export const clearLayer = (id: string) => handler?.clearLayer(id);
+export const groupLayer = (id: string) => handler?.groupLayer(id);
+export const groupLayers = (ids: string[]) => handler?.groupLayers(ids);
+export const ungroupLayer = (id: string) => handler?.ungroupLayer(id);
+export const toggleClipped = (id: string) => handler?.toggleClipped(id);
+export const toggleAlphaLock = (id: string) => handler?.toggleAlphaLock(id);
+export const toggleInheritAlpha = (id: string) => handler?.toggleInheritAlpha(id);
+export const addMask = (id: string) => handler?.addMask(id);
+export const deleteMask = (id: string) => handler?.deleteMask(id);
+export const toggleMaskActive = (id: string) => handler?.toggleMaskActive(id);
+export const toggleMaskEnabled = (id: string) => handler?.toggleMaskEnabled(id);
+export const invertMask = (id: string) => handler?.invertMask(id);
+export const selectLayerOpaque = (id: string, mode: 'replace' | 'add' | 'subtract' = 'replace') =>
+  handler?.selectLayerOpaque(id, mode);
+
+/** Find a layer's metadata by id (descends into groups). */
+export function findLayerMeta(id: string, layers: LayerMeta[] = state.layers): LayerMeta | null {
+  for (const l of layers) {
+    if (l.id === id) return l;
+    if (l.children) {
+      const hit = findLayerMeta(id, l.children);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/** Toggle the lock flag on a paint layer. */
+export function toggleLocked(id: string): void {
+  const meta = findLayerMeta(id);
+  if (!meta || meta.kind === 'group') return;
+  handler?.setLayerProps(id, { locked: !meta.locked });
+}
+export const layerThumbnail = (id: string, w: number, h: number) =>
+  handler?.layerThumbnail(id, w, h) ?? null;
+export const compositeToCanvas = () => handler?.compositeToCanvas() ?? null;
+export const captureBrushTip = (invert: boolean) => handler?.captureBrushTip(invert) ?? null;
+export const exportHappyPaint = (): Promise<Blob | null> =>
+  handler?.exportHappyPaint() ?? Promise.resolve(null);
+
+export const exportPsd = (): Promise<Blob | null> =>
+  handler?.exportPsd() ?? Promise.resolve(null);
+export const resizeCanvas = (width: number, height: number, dx: number, dy: number): void =>
+  handler?.resizeCanvas(width, height, dx, dy);
+export const scaleImage = (width: number, height: number): void =>
+  handler?.scaleImage(width, height);
+export const createTextLayer = (spec: TextSpec): string | null =>
+  handler?.createTextLayer(spec) ?? null;
+export const addTextObject = (id: string, spec: TextSpec): void =>
+  handler?.addTextObject(id, spec);
+export const updateTextObject = (id: string, index: number, spec: TextSpec): void =>
+  handler?.updateTextObject(id, index, spec);
+export const removeTextObject = (id: string, index: number): void =>
+  handler?.removeTextObject(id, index);
+export const textLayerAt = (p: { x: number; y: number }) => handler?.textLayerAt(p) ?? null;
+export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLayer(id);
+
+export function setTransformPending(pending: boolean): void {
+  setState('transformPending', pending);
+}
+
+export const transformRotate = (d: number) => handler?.transformRotate(d);
+export const transformScale = (f: number) => handler?.transformScale(f);
+export const transformApply = () => handler?.transformApply();
+export const transformCancel = () => handler?.transformCancel();

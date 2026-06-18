@@ -1,0 +1,194 @@
+import { createSignal } from 'solid-js';
+import { createStore } from 'solid-js/store';
+
+/**
+ * Responsive layout mode — reactive accessors backed by `matchMedia`, the single
+ * source of truth for *structural* layout changes (popover ⇄ bottom sheet,
+ * inline ⇄ overflow menu). Cosmetic changes (sizes, hit targets, safe-area) stay
+ * in CSS media queries. Breakpoints mirror the CSS: phone ≤600px (single-handed),
+ * compact ≤900px (covers tablet-portrait). SSR/non-DOM safe.
+ */
+const PHONE_QUERY = '(max-width: 600px)';
+const COMPACT_QUERY = '(max-width: 900px)';
+
+function watchMedia(query: string): () => boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => false;
+  const mql = window.matchMedia(query);
+  const [matches, setMatches] = createSignal(mql.matches);
+  const onChange = () => setMatches(mql.matches);
+  // Safari <14 lacks addEventListener on MediaQueryList.
+  if (mql.addEventListener) mql.addEventListener('change', onChange);
+  else mql.addListener(onChange);
+  return matches;
+}
+
+/** True on phone-width viewports (≤600px). Reactive. */
+export const isPhone = watchMedia(PHONE_QUERY);
+/** True on compact viewports (≤900px) — phones and tablet-portrait. Reactive. */
+export const isCompact = watchMedia(COMPACT_QUERY);
+
+/**
+ * UI store — global, non-pixel UI state (theme, panel visibility, …).
+ *
+ * Pattern for all stores in `state/`: a `createStore` for reactive state plus
+ * plain action functions that mutate it via `setState`. Stores hold metadata
+ * and UI only — never pixel data, which lives in the imperative engine.
+ */
+
+export type Theme = 'light' | 'dark';
+export type ToolbarOrientation = 'vertical' | 'horizontal';
+
+const THEME_KEY = 'happypaint-theme';
+const TOOLBAR_KEY = 'happypaint-toolbar';
+
+function loadTheme(): Theme {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    /* storage unavailable */
+  }
+  return 'dark';
+}
+
+function applyTheme(theme: Theme): void {
+  document.documentElement.dataset.theme = theme;
+}
+
+interface ToolbarLayout {
+  orientation: ToolbarOrientation;
+  /** Floating position (px from the editor's top-left); null = docked default. */
+  pos: { x: number; y: number } | null;
+  /** User-set cross-size that drives icon wrapping: width when horizontal,
+   *  height when vertical (px). null = auto. */
+  size: number | null;
+}
+
+function loadToolbar(): ToolbarLayout {
+  try {
+    const raw = localStorage.getItem(TOOLBAR_KEY);
+    if (raw) {
+      const t = JSON.parse(raw) as Partial<ToolbarLayout>;
+      return {
+        orientation: t.orientation === 'horizontal' ? 'horizontal' : 'vertical',
+        pos: t.pos && typeof t.pos.x === 'number' ? t.pos : null,
+        size: typeof t.size === 'number' ? t.size : null,
+      };
+    }
+  } catch {
+    /* fall back */
+  }
+  return { orientation: 'vertical', pos: null, size: null };
+}
+
+interface UiState {
+  theme: Theme;
+  layersPanelOpen: boolean;
+  brushPanelOpen: boolean;
+  /** Four-finger tap: hide all chrome for a fullscreen canvas. */
+  chromeHidden: boolean;
+  /** Non-destructive grayscale "value-check" view (Ctrl+Y). Affects only the
+   *  on-screen present — the artwork's pixels stay in colour. */
+  grayscale: boolean;
+  helpOpen: boolean;
+  settingsOpen: boolean;
+  /** Floating reference-image window (import + pan/zoom + colour-pick). */
+  referenceOpen: boolean;
+  toolbar: ToolbarLayout;
+  /** Transient status message shown briefly as a toast (null = hidden). */
+  notice: string | null;
+}
+
+const initialTheme = loadTheme();
+applyTheme(initialTheme);
+
+const [state, setState] = createStore<UiState>({
+  theme: initialTheme,
+  // On compact viewports the layer panel is a drawer that covers the canvas, so
+  // start it closed there (opened on demand); keep it docked-open on desktop.
+  layersPanelOpen: !isCompact(),
+  brushPanelOpen: false,
+  chromeHidden: false,
+  grayscale: false,
+  helpOpen: false,
+  settingsOpen: false,
+  referenceOpen: false,
+  toolbar: loadToolbar(),
+  notice: null,
+});
+
+export const uiState = state;
+
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+/** Show a transient toast message; auto-clears after `ms`. */
+export function flashNotice(message: string, ms = 1800): void {
+  setState('notice', message);
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => setState('notice', null), ms);
+}
+
+export function setTheme(theme: Theme): void {
+  setState('theme', theme);
+  applyTheme(theme);
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    /* non-fatal */
+  }
+}
+
+export function toggleTheme(): void {
+  setTheme(state.theme === 'dark' ? 'light' : 'dark');
+}
+
+export function toggleLayersPanel(): void {
+  setState('layersPanelOpen', (open) => !open);
+}
+
+export function toggleBrushPanel(): void {
+  setState('brushPanelOpen', (open) => !open);
+}
+
+export function toggleChrome(): void {
+  setState('chromeHidden', (hidden) => !hidden);
+}
+
+export function toggleGrayscale(on?: boolean): void {
+  setState('grayscale', (current) => on ?? !current);
+  flashNotice(state.grayscale ? 'Grayscale view on' : 'Grayscale view off');
+}
+
+export function toggleHelp(open?: boolean): void {
+  setState('helpOpen', (current) => open ?? !current);
+}
+
+export function toggleSettings(open?: boolean): void {
+  setState('settingsOpen', (current) => open ?? !current);
+}
+
+export function toggleReference(open?: boolean): void {
+  setState('referenceOpen', (current) => open ?? !current);
+}
+
+function persistToolbar(): void {
+  try {
+    localStorage.setItem(TOOLBAR_KEY, JSON.stringify(state.toolbar));
+  } catch {
+    /* non-fatal */
+  }
+}
+
+export function toggleToolbarOrientation(): void {
+  setState('toolbar', 'orientation', (o) => (o === 'vertical' ? 'horizontal' : 'vertical'));
+  persistToolbar();
+}
+
+export function setToolbarPos(pos: { x: number; y: number } | null): void {
+  setState('toolbar', 'pos', pos);
+  persistToolbar();
+}
+
+export function setToolbarSize(size: number | null): void {
+  setState('toolbar', 'size', size);
+  persistToolbar();
+}

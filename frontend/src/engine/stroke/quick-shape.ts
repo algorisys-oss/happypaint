@@ -1,0 +1,270 @@
+/**
+ * QuickShape — recognise a freehand stroke as an ideal line / ellipse /
+ * rectangle / polygon (Procreate's "draw and hold"), and edit the result via
+ * handles (corner resize, rotate, vertex drag). Pure geometry on document-space
+ * points; the caller re-strokes the sampled path through the brush engine.
+ */
+
+export interface Pt {
+  x: number;
+  y: number;
+}
+
+export type QuickShape =
+  | { kind: 'line'; a: Pt; b: Pt }
+  | { kind: 'ellipse'; cx: number; cy: number; rx: number; ry: number; rot: number }
+  | { kind: 'rect'; cx: number; cy: number; hw: number; hh: number; rot: number }
+  | { kind: 'polygon'; pts: Pt[] };
+
+export interface Handle {
+  id: string;
+  x: number;
+  y: number;
+}
+
+const MIN_POINTS = 8;
+const MIN_DIAG = 24; // px — ignore tiny scribbles
+const ROT_MARGIN = 22; // doc px above the box for the rotate handle
+
+function dist(a: Pt, b: Pt): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function rotatePt(p: Pt, c: Pt, ang: number): Pt {
+  const cos = Math.cos(ang);
+  const sin = Math.sin(ang);
+  const dx = p.x - c.x;
+  const dy = p.y - c.y;
+  return { x: c.x + cos * dx - sin * dy, y: c.y + sin * dx + cos * dy };
+}
+
+function perpDist(p: Pt, a: Pt, b: Pt): number {
+  const len = Math.max(1e-6, dist(a, b));
+  return Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / len;
+}
+
+function segDist(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  if (l2 < 1e-6) return dist(p, a);
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+function rdp(pts: Pt[], eps: number): Pt[] {
+  if (pts.length < 3) return pts.slice();
+  let dmax = 0;
+  let idx = 0;
+  const a = pts[0];
+  const b = pts[pts.length - 1];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = perpDist(pts[i], a, b);
+    if (d > dmax) {
+      dmax = d;
+      idx = i;
+    }
+  }
+  if (dmax > eps) {
+    return rdp(pts.slice(0, idx + 1), eps).slice(0, -1).concat(rdp(pts.slice(idx), eps));
+  }
+  return [a, b];
+}
+
+function snap45(a: Pt, b: Pt): Pt {
+  const len = dist(a, b);
+  const step = Math.PI / 4;
+  const snapped = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / step) * step;
+  return { x: a.x + Math.cos(snapped) * len, y: a.y + Math.sin(snapped) * len };
+}
+
+function meanEdgeDist(pts: Pt[], verts: Pt[]): number {
+  let sum = 0;
+  for (const p of pts) {
+    let best = Infinity;
+    for (let i = 0; i < verts.length; i++) {
+      const d = segDist(p, verts[i], verts[(i + 1) % verts.length]);
+      if (d < best) best = d;
+    }
+    sum += best;
+  }
+  return sum / Math.max(1, pts.length);
+}
+
+export function recognizeShape(pts: Pt[], constrain: boolean): QuickShape | null {
+  if (pts.length < MIN_POINTS) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const w = maxX - minX;
+  const h = maxY - minY;
+  const diag = Math.hypot(w, h);
+  if (diag < MIN_DIAG) return null;
+
+  const start = pts[0];
+  const end = pts[pts.length - 1];
+  const closed = dist(start, end) < 0.22 * diag;
+
+  const lineLen = Math.max(1, dist(start, end));
+  let maxPerp = 0;
+  const ux = (end.x - start.x) / lineLen;
+  const uy = (end.y - start.y) / lineLen;
+  for (const p of pts) {
+    const perp = Math.abs((p.x - start.x) * uy - (p.y - start.y) * ux);
+    if (perp > maxPerp) maxPerp = perp;
+  }
+  if (!closed && maxPerp < 0.1 * lineLen) {
+    return { kind: 'line', a: start, b: constrain ? snap45(start, end) : end };
+  }
+  if (!closed) return null;
+
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  let rx = Math.max(1, w / 2);
+  let ry = Math.max(1, h / 2);
+  let ellipseErr = 0;
+  for (const p of pts) {
+    ellipseErr += Math.abs(Math.hypot((p.x - cx) / rx, (p.y - cy) / ry) - 1) * Math.min(rx, ry);
+  }
+  ellipseErr /= pts.length;
+
+  let corners = rdp(pts, 0.04 * diag);
+  if (corners.length > 2 && dist(corners[0], corners[corners.length - 1]) < 0.06 * diag) {
+    corners = corners.slice(0, -1);
+  }
+  const n = corners.length;
+  const polyErr = n >= 3 ? meanEdgeDist(pts, corners) : Infinity;
+
+  if (polyErr < ellipseErr && n >= 3 && n <= 8) {
+    if (n === 4) {
+      const bboxCorners = [
+        { x: minX, y: minY },
+        { x: maxX, y: minY },
+        { x: maxX, y: maxY },
+        { x: minX, y: maxY },
+      ];
+      const axisAligned = bboxCorners.every((bc) => corners.some((c) => dist(c, bc) < 0.14 * diag));
+      if (axisAligned) {
+        const hw = constrain ? Math.max(w, h) / 2 : w / 2;
+        const hh = constrain ? Math.max(w, h) / 2 : h / 2;
+        return { kind: 'rect', cx, cy, hw: Math.max(1, hw), hh: Math.max(1, hh), rot: 0 };
+      }
+    }
+    return { kind: 'polygon', pts: corners };
+  }
+
+  if (constrain) {
+    const r = (rx + ry) / 2;
+    rx = r;
+    ry = r;
+  }
+  return { kind: 'ellipse', cx, cy, rx, ry, rot: 0 };
+}
+
+export function samplePath(shape: QuickShape, step = 2): Pt[] {
+  const s = Math.max(1, step);
+  const segment = (a: Pt, b: Pt, out: Pt[]) => {
+    const m = Math.max(1, Math.ceil(dist(a, b) / s));
+    for (let j = 0; j < m; j++) out.push({ x: a.x + ((b.x - a.x) * j) / m, y: a.y + ((b.y - a.y) * j) / m });
+  };
+  if (shape.kind === 'line') {
+    const out: Pt[] = [];
+    segment(shape.a, shape.b, out);
+    out.push(shape.b);
+    return out;
+  }
+  if (shape.kind === 'ellipse') {
+    const c = { x: shape.cx, y: shape.cy };
+    const perim =
+      Math.PI * (3 * (shape.rx + shape.ry) - Math.sqrt((3 * shape.rx + shape.ry) * (shape.rx + 3 * shape.ry)));
+    const n = Math.max(16, Math.ceil(perim / s));
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const t = (i / n) * Math.PI * 2;
+      return rotatePt({ x: shape.cx + shape.rx * Math.cos(t), y: shape.cy + shape.ry * Math.sin(t) }, c, shape.rot);
+    });
+  }
+  const verts =
+    shape.kind === 'rect'
+      ? [
+          { x: shape.cx - shape.hw, y: shape.cy - shape.hh },
+          { x: shape.cx + shape.hw, y: shape.cy - shape.hh },
+          { x: shape.cx + shape.hw, y: shape.cy + shape.hh },
+          { x: shape.cx - shape.hw, y: shape.cy + shape.hh },
+        ].map((p) => rotatePt(p, { x: shape.cx, y: shape.cy }, shape.rot))
+      : shape.pts;
+  const out: Pt[] = [];
+  for (let i = 0; i < verts.length; i++) segment(verts[i], verts[(i + 1) % verts.length], out);
+  out.push({ ...verts[0] });
+  return out;
+}
+
+// ── Editing ──
+
+/** Box (ellipse/rect) center + half-extents + rotation. */
+function box(shape: QuickShape): { cx: number; cy: number; hw: number; hh: number; rot: number } | null {
+  if (shape.kind === 'ellipse') return { cx: shape.cx, cy: shape.cy, hw: shape.rx, hh: shape.ry, rot: shape.rot };
+  if (shape.kind === 'rect') return { cx: shape.cx, cy: shape.cy, hw: shape.hw, hh: shape.hh, rot: shape.rot };
+  return null;
+}
+
+export function shapeHandles(shape: QuickShape): Handle[] {
+  if (shape.kind === 'line') {
+    return [
+      { id: 'a', x: shape.a.x, y: shape.a.y },
+      { id: 'b', x: shape.b.x, y: shape.b.y },
+    ];
+  }
+  if (shape.kind === 'polygon') {
+    return shape.pts.map((p, i) => ({ id: `v${i}`, x: p.x, y: p.y }));
+  }
+  const b = box(shape)!;
+  const c = { x: b.cx, y: b.cy };
+  const corner = (sx: number, sy: number) => rotatePt({ x: b.cx + sx * b.hw, y: b.cy + sy * b.hh }, c, b.rot);
+  const nw = corner(-1, -1);
+  const ne = corner(1, -1);
+  const se = corner(1, 1);
+  const sw = corner(-1, 1);
+  const rotH = rotatePt({ x: b.cx, y: b.cy - b.hh - ROT_MARGIN }, c, b.rot);
+  return [
+    { id: 'nw', x: nw.x, y: nw.y },
+    { id: 'ne', x: ne.x, y: ne.y },
+    { id: 'se', x: se.x, y: se.y },
+    { id: 'sw', x: sw.x, y: sw.y },
+    { id: 'rot', x: rotH.x, y: rotH.y },
+  ];
+}
+
+export function moveHandle(shape: QuickShape, id: string, p: Pt): QuickShape {
+  if (shape.kind === 'line') return id === 'a' ? { ...shape, a: p } : { ...shape, b: p };
+  if (shape.kind === 'polygon') {
+    const i = Number(id.slice(1));
+    return { kind: 'polygon', pts: shape.pts.map((v, j) => (j === i ? p : v)) };
+  }
+  const b = box(shape)!;
+  const c = { x: b.cx, y: b.cy };
+  if (id === 'rot') {
+    const rot = Math.atan2(p.y - b.cy, p.x - b.cx) + Math.PI / 2;
+    return shape.kind === 'ellipse' ? { ...shape, rot } : { ...shape, rot };
+  }
+  // Corner resize: keep the opposite corner fixed, work in the rotated frame.
+  const sign: Record<string, [number, number]> = { nw: [-1, -1], ne: [1, -1], se: [1, 1], sw: [-1, 1] };
+  const [sx, sy] = sign[id] ?? [1, 1];
+  const oppWorld = rotatePt({ x: b.cx - sx * b.hw, y: b.cy - sy * b.hh }, c, b.rot);
+  // Pointer relative to the fixed opposite corner, in the box's local axes.
+  const d = rotatePt({ x: p.x, y: p.y }, oppWorld, -b.rot);
+  const lx = d.x - oppWorld.x;
+  const ly = d.y - oppWorld.y;
+  const hw = Math.max(1, Math.abs(lx) / 2);
+  const hh = Math.max(1, Math.abs(ly) / 2);
+  const newCenter = rotatePt({ x: oppWorld.x + lx / 2, y: oppWorld.y + ly / 2 }, oppWorld, b.rot);
+  if (shape.kind === 'ellipse') return { kind: 'ellipse', cx: newCenter.x, cy: newCenter.y, rx: hw, ry: hh, rot: b.rot };
+  return { kind: 'rect', cx: newCenter.x, cy: newCenter.y, hw, hh, rot: b.rot };
+}

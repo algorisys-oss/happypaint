@@ -1,0 +1,324 @@
+import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
+import { PIGMENT_GLSL } from '../color/pigment';
+import { SRGB_GLSL } from '../color/color';
+
+/**
+ * SmudgeRenderer — GPU plumbing for the smudge tool and wet (Mixer-Brush) paint.
+ * Each stamp:
+ *   1. samplePickup: blit the layer region under the PREVIOUS stamp position
+ *      into a small "pickup" texture (and refresh its mip chain),
+ *   2. drawStamp: paint at the CURRENT position a blend of the brush's reservoir
+ *      paint and the picked-up canvas colour, with a radial falloff × strength,
+ *   3. contaminate: drift the reservoir colour toward the picked-up colour, so a
+ *      wet brush gradually muddies like real paint.
+ *
+ * Wet model (Photoshop Mixer Brush): the deposit mixes reservoir vs pickup by
+ * `mix` (1 = all canvas), and the reservoir's share is scaled by `deposit` — the
+ * remaining load, which the engine drains along the stroke so paint runs out into
+ * a pure smear. With deposit = 1, mix = 1−colorRate and a fresh reservoir this is
+ * exactly the old single-knob smudge.
+ *
+ * The reservoir is a 1×1 texture (ping-ponged so the contaminate pass can read
+ * the old value while writing the new). The pickup average comes from the pickup
+ * texture's smallest mip level — kept on-GPU, no per-dab readback.
+ */
+
+const PICKUP_SIZE = 256;
+const PICKUP_MAX_LOD = 8; // log2(256): the 1×1 mip = box-average of the pickup
+
+const VERTEX_SRC = `#version 300 es
+in vec2 a_corner;             // unit quad corner, (-1,-1)..(1,1)
+uniform vec2 u_center;        // doc px
+uniform float u_radius;       // doc px
+uniform vec2 u_docSize;
+out vec2 v_local;
+out vec2 v_maskUv;
+void main() {
+  v_local = a_corner;
+  vec2 pos = u_center + a_corner * u_radius;
+  v_maskUv = pos / u_docSize;
+  gl_Position = vec4(pos / u_docSize * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FRAGMENT_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_pickup;
+uniform sampler2D u_mask;
+uniform sampler2D u_reservoir;  // 1×1, straight reservoir colour (a = unused)
+uniform float u_useMask;        // 1.0 = clip the smudge to the selection mask
+uniform float u_strength;       // wetness × coverage
+uniform float u_hardness;
+uniform float u_mix;            // 0 = all reservoir paint, 1 = all canvas pickup
+uniform float u_deposit;        // remaining load 0..1 (scales the reservoir share)
+uniform float u_pigment;        // 1.0 = subtractive pigment mix, 0.0 = RGB lerp
+uniform float u_linear;         // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
+in vec2 v_local;
+in vec2 v_maskUv;
+out vec4 outColor;
+${SRGB_GLSL}
+${PIGMENT_GLSL}
+void main() {
+  float d = length(v_local);
+  float cov = (1.0 - smoothstep(u_hardness, 1.0, d)) * u_strength;
+  cov *= mix(1.0, texture(u_mask, v_maskUv).r, u_useMask);
+  vec4 p = texture(u_pickup, v_local * 0.5 + 0.5); // premultiplied picked colour
+  vec3 rc = texture(u_reservoir, vec2(0.5)).rgb;   // straight reservoir colour
+  vec3 pc = p.a > 0.001 ? p.rgb / p.a : rc;        // fall back to reservoir on empty canvas
+  // Reservoir's contribution = (1−mix) scaled by remaining load; canvas the rest.
+  float resW = (1.0 - u_mix) * u_deposit;
+  // Scene-linear docs store linear-light; the pigment/RGB mix is defined in
+  // sRGB, so decode → mix → re-encode to reproduce the 8-bit result.
+  vec3 pcW = u_linear > 0.5 ? lin2srgb(pc) : pc;
+  vec3 rcW = u_linear > 0.5 ? lin2srgb(rc) : rc;
+  // Subtractive pigment blend (yellow+blue=green) when enabled, else RGB lerp.
+  vec3 colW = u_pigment > 0.5 ? pigmentMix(pcW, rcW, resW) : mix(pcW, rcW, resW);
+  vec3 col = u_linear > 0.5 ? srgb2lin(colW) : colW;
+  float al = mix(p.a, 1.0, resW);
+  outColor = vec4(col, 1.0) * (al * cov); // premultiplied
+}`;
+
+// Contaminate pass: render the new 1×1 reservoir = mix(old reservoir, pickup
+// average, rate). The pickup average is its smallest mip level.
+const RESERVOIR_VERTEX_SRC = `#version 300 es
+in vec2 a_corner;
+void main() { gl_Position = vec4(a_corner, 0.0, 1.0); }`;
+
+const RESERVOIR_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_pickup;     // mipmapped; LOD max = average
+uniform sampler2D u_prev;       // previous 1×1 reservoir
+uniform float u_rate;           // 0..1 drift toward the picked colour
+uniform float u_lod;
+uniform float u_pigment;        // 1.0 = subtractive contamination, 0.0 = RGB lerp
+uniform float u_linear;         // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
+out vec4 outColor;
+${SRGB_GLSL}
+${PIGMENT_GLSL}
+void main() {
+  vec4 pa = textureLod(u_pickup, vec2(0.5), u_lod);
+  vec3 prev = texture(u_prev, vec2(0.5)).rgb;
+  vec3 pAvg = pa.a > 0.001 ? pa.rgb / pa.a : prev; // ignore transparent pickup
+  vec3 prevW = u_linear > 0.5 ? lin2srgb(prev) : prev;
+  vec3 pAvgW = u_linear > 0.5 ? lin2srgb(pAvg) : pAvg;
+  vec3 colW = u_pigment > 0.5 ? pigmentMix(prevW, pAvgW, u_rate) : mix(prevW, pAvgW, u_rate);
+  vec3 col = u_linear > 0.5 ? srgb2lin(colW) : colW;
+  outColor = vec4(col, 1.0);
+}`;
+
+export class SmudgeRenderer {
+  private readonly gl: WebGL2RenderingContext;
+  private readonly program: WebGLProgram;
+  private readonly reservoirProgram: WebGLProgram;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly pickupTexture: WebGLTexture;
+  private readonly pickupFramebuffer: WebGLFramebuffer;
+  // Ping-ponged 1×1 reservoir: contaminate reads [cur] and writes [1-cur].
+  private readonly reservoirTex: [WebGLTexture, WebGLTexture];
+  private readonly reservoirFbo: [WebGLFramebuffer, WebGLFramebuffer];
+  private cur = 0;
+  private readonly uCenter: WebGLUniformLocation | null;
+  private readonly uRadius: WebGLUniformLocation | null;
+  private readonly uDocSize: WebGLUniformLocation | null;
+  private readonly uStrength: WebGLUniformLocation | null;
+  private readonly uHardness: WebGLUniformLocation | null;
+  private readonly uMask: WebGLUniformLocation | null;
+  private readonly uUseMask: WebGLUniformLocation | null;
+  private readonly uReservoir: WebGLUniformLocation | null;
+  private readonly uMix: WebGLUniformLocation | null;
+  private readonly uDeposit: WebGLUniformLocation | null;
+  private readonly uPigment: WebGLUniformLocation | null;
+  private readonly uResPickup: WebGLUniformLocation | null;
+  private readonly uResPrev: WebGLUniformLocation | null;
+  private readonly uResRate: WebGLUniformLocation | null;
+  private readonly uResLod: WebGLUniformLocation | null;
+  private readonly uResPigment: WebGLUniformLocation | null;
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl;
+    this.program = createProgram(gl, VERTEX_SRC, FRAGMENT_SRC);
+    this.uCenter = gl.getUniformLocation(this.program, 'u_center');
+    this.uRadius = gl.getUniformLocation(this.program, 'u_radius');
+    this.uDocSize = gl.getUniformLocation(this.program, 'u_docSize');
+    this.uStrength = gl.getUniformLocation(this.program, 'u_strength');
+    this.uHardness = gl.getUniformLocation(this.program, 'u_hardness');
+    this.uMask = gl.getUniformLocation(this.program, 'u_mask');
+    this.uUseMask = gl.getUniformLocation(this.program, 'u_useMask');
+    this.uReservoir = gl.getUniformLocation(this.program, 'u_reservoir');
+    this.uMix = gl.getUniformLocation(this.program, 'u_mix');
+    this.uDeposit = gl.getUniformLocation(this.program, 'u_deposit');
+    this.uPigment = gl.getUniformLocation(this.program, 'u_pigment');
+
+    this.reservoirProgram = createProgram(gl, RESERVOIR_VERTEX_SRC, RESERVOIR_FRAGMENT_SRC);
+    this.uResPickup = gl.getUniformLocation(this.reservoirProgram, 'u_pickup');
+    this.uResPrev = gl.getUniformLocation(this.reservoirProgram, 'u_prev');
+    this.uResRate = gl.getUniformLocation(this.reservoirProgram, 'u_rate');
+    this.uResLod = gl.getUniformLocation(this.reservoirProgram, 'u_lod');
+    this.uResPigment = gl.getUniformLocation(this.reservoirProgram, 'u_pigment');
+
+    this.pickupTexture = createTexture(gl, PICKUP_SIZE, PICKUP_SIZE);
+    // Mip chain so the contaminate pass can read the pickup's average colour.
+    gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.pickupFramebuffer = createFramebuffer(gl, this.pickupTexture);
+
+    const t0 = createTexture(gl, 1, 1);
+    const t1 = createTexture(gl, 1, 1);
+    this.reservoirTex = [t0, t1];
+    this.reservoirFbo = [createFramebuffer(gl, t0), createFramebuffer(gl, t1)];
+
+    const vao = gl.createVertexArray();
+    if (!vao) throw new Error('gl.createVertexArray returned null');
+    this.vao = vao;
+    const buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    // Both programs declare a_corner; bind the shared attrib for each.
+    for (const prog of [this.program, this.reservoirProgram]) {
+      const loc = gl.getAttribLocation(prog, 'a_corner');
+      if (loc >= 0) {
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      }
+    }
+    gl.bindVertexArray(null);
+  }
+
+  /** Reset the reservoir to a fresh straight colour (call at stroke start). */
+  resetReservoir(color: [number, number, number] | null): void {
+    const gl = this.gl;
+    this.cur = 0;
+    const [r, g, b] = color ?? [0, 0, 0];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.reservoirFbo[this.cur]);
+    gl.viewport(0, 0, 1, 1);
+    gl.disable(gl.BLEND);
+    gl.clearColor(r, g, b, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Copy the layer region around (cx, cy) into the pickup texture (+ mips). */
+  samplePickup(
+    layerFramebuffer: WebGLFramebuffer,
+    docWidth: number,
+    docHeight: number,
+    cx: number,
+    cy: number,
+    radius: number,
+  ): void {
+    const gl = this.gl;
+    const x0 = cx - radius;
+    const y0 = cy - radius;
+    const size = radius * 2;
+    // Clamp the source to the document; map the clamped part proportionally
+    // into the pickup so edge stamps don't smear undefined pixels.
+    const sx0 = Math.max(0, Math.floor(x0));
+    const sy0 = Math.max(0, Math.floor(y0));
+    const sx1 = Math.min(docWidth, Math.ceil(x0 + size));
+    const sy1 = Math.min(docHeight, Math.ceil(y0 + size));
+    if (sx1 <= sx0 || sy1 <= sy0) return;
+    const dx0 = Math.round(((sx0 - x0) / size) * PICKUP_SIZE);
+    const dy0 = Math.round(((sy0 - y0) / size) * PICKUP_SIZE);
+    const dx1 = Math.round(((sx1 - x0) / size) * PICKUP_SIZE);
+    const dy1 = Math.round(((sy1 - y0) / size) * PICKUP_SIZE);
+
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.pickupFramebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layerFramebuffer);
+    gl.blitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /** Drift the reservoir toward the current pickup's average colour. */
+  contaminate(rate: number, pigment = false): void {
+    if (rate <= 0) return;
+    const gl = this.gl;
+    const next = 1 - this.cur;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.reservoirFbo[next]);
+    gl.viewport(0, 0, 1, 1);
+    gl.useProgram(this.reservoirProgram);
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.BLEND);
+    gl.uniform1f(this.uResRate, Math.min(1, rate));
+    gl.uniform1f(this.uResPigment, pigment ? 1 : 0);
+    gl.uniform1f(gl.getUniformLocation(this.reservoirProgram, 'u_linear'), isFloatColor(gl) ? 1 : 0);
+    gl.uniform1f(this.uResLod, PICKUP_MAX_LOD);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
+    gl.uniform1i(this.uResPickup, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.reservoirTex[this.cur]);
+    gl.uniform1i(this.uResPrev, 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindVertexArray(null);
+    this.cur = next;
+  }
+
+  /**
+   * Paint the pickup×reservoir blend at (cx, cy). `strength` is wetness×coverage;
+   * `mix` 0 = reservoir paint, 1 = canvas pickup; `deposit` is the remaining load.
+   */
+  drawStamp(
+    layerFramebuffer: WebGLFramebuffer,
+    docWidth: number,
+    docHeight: number,
+    cx: number,
+    cy: number,
+    radius: number,
+    strength: number,
+    mask: WebGLTexture | null = null,
+    mix = 0,
+    deposit = 1,
+    pigment = false,
+  ): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
+    gl.viewport(0, 0, docWidth, docHeight);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniform2f(this.uCenter, cx, cy);
+    gl.uniform1f(this.uRadius, radius);
+    gl.uniform2f(this.uDocSize, docWidth, docHeight);
+    gl.uniform1f(this.uStrength, Math.min(0.98, strength));
+    gl.uniform1f(this.uHardness, 0.35);
+    gl.uniform1f(this.uMix, mix);
+    gl.uniform1f(this.uDeposit, deposit);
+    gl.uniform1f(this.uPigment, pigment ? 1 : 0);
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_linear'), isFloatColor(gl) ? 1 : 0);
+    gl.uniform1f(this.uUseMask, mask ? 1 : 0);
+    gl.uniform1i(this.uMask, 1);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, mask);
+    gl.uniform1i(this.uReservoir, 2);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.reservoirTex[this.cur]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
+    gl.uniform1i(gl.getUniformLocation(this.program, 'u_pickup'), 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  dispose(): void {
+    const gl = this.gl;
+    gl.deleteProgram(this.program);
+    gl.deleteProgram(this.reservoirProgram);
+    gl.deleteVertexArray(this.vao);
+    gl.deleteFramebuffer(this.pickupFramebuffer);
+    gl.deleteTexture(this.pickupTexture);
+    gl.deleteFramebuffer(this.reservoirFbo[0]);
+    gl.deleteFramebuffer(this.reservoirFbo[1]);
+    gl.deleteTexture(this.reservoirTex[0]);
+    gl.deleteTexture(this.reservoirTex[1]);
+  }
+}

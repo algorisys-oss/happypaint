@@ -1,0 +1,171 @@
+import type { BlendMode } from '../engine/layer';
+import type { ColorDepth } from '../engine/renderer/gl-utils';
+import type { TextSpec } from '../engine/text/text-renderer';
+
+/**
+ * document-db — IndexedDB persistence for documents.
+ *
+ * Two object stores so the gallery can list cheaply:
+ *   meta — id, name, size, updatedAt, thumbnail blob (small)
+ *   data — id, layers with pixels as PNG blobs (large)
+ */
+
+const DB_NAME = 'happypaint';
+const DB_VERSION = 1;
+const META = 'meta';
+const DATA = 'data';
+
+/** Print resolution for new documents (Krita/Photoshop print default). */
+export const DEFAULT_DPI = 300;
+
+export interface StoredNode {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: BlendMode;
+  /** Clipping-mask flag (paint layers). */
+  clipped?: boolean;
+  /** Locked flag (paint layers) — pixel edits blocked. */
+  locked?: boolean;
+  /** Alpha/transparency-lock flag (paint layers). */
+  alphaLock?: boolean;
+  /** Inherit-alpha flag (paint layers) — clip to the composite below. */
+  inheritAlpha?: boolean;
+  /** Layer pixels encoded as PNG (absent for groups). */
+  png?: Blob;
+  /** Non-destructive mask as a full-canvas PNG (grayscale); absent = no mask. */
+  maskPng?: Blob;
+  /** Present ⇒ a text (vector/object) layer (re-editable after reload). */
+  texts?: TextSpec[];
+  /** @deprecated legacy single-text field; readers lift it into `texts`. */
+  text?: TextSpec;
+  /** Present ⇒ this node is a group (single-level). */
+  children?: StoredNode[];
+}
+
+/** @deprecated old name; docs saved before groups have flat StoredNode[]. */
+export type StoredLayer = StoredNode;
+
+export interface StoredDocMeta {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  /** Print resolution (pixels per inch). Absent on docs saved before v0.6. */
+  dpi?: number;
+  /** Document bit depth. Absent on docs saved before the depth selector ⇒
+   * treated as 16-bit float (the prior global default). Stores the *requested*
+   * depth, so a doc reopened on a more capable GPU regains its chosen precision. */
+  depth?: ColorDepth;
+  updatedAt: number;
+  thumbnail: Blob | null;
+}
+
+/** A reference image saved with the document (companion, not a layer). */
+export interface StoredDocReference {
+  png: Blob;
+  panX: number;
+  panY: number;
+  zoom: number;
+  pos: { x: number; y: number };
+  size: { w: number; h: number };
+}
+
+export interface StoredDocData {
+  id: string;
+  /** Empty array = fresh document (engine creates the default layers). */
+  layers: StoredNode[];
+  /** Optional reference image + view state (absent on older docs). */
+  reference?: StoredDocReference;
+}
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function openDb(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(DATA)) db.createObjectStore(DATA, { keyPath: 'id' });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error ?? new Error('IndexedDB open failed'));
+    };
+  });
+  return dbPromise;
+}
+
+function requestAsPromise<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'));
+  });
+}
+
+export async function listDocuments(): Promise<StoredDocMeta[]> {
+  const db = await openDb();
+  const metas = await requestAsPromise(
+    db.transaction(META, 'readonly').objectStore(META).getAll() as IDBRequest<StoredDocMeta[]>,
+  );
+  return metas.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function getDocument(
+  id: string,
+): Promise<{ meta: StoredDocMeta; data: StoredDocData } | null> {
+  const db = await openDb();
+  const tx = db.transaction([META, DATA], 'readonly');
+  const [meta, data] = await Promise.all([
+    requestAsPromise(tx.objectStore(META).get(id) as IDBRequest<StoredDocMeta | undefined>),
+    requestAsPromise(tx.objectStore(DATA).get(id) as IDBRequest<StoredDocData | undefined>),
+  ]);
+  if (!meta) return null;
+  return { meta, data: data ?? { id, layers: [] } };
+}
+
+export async function putDocument(meta: StoredDocMeta, data: StoredDocData): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([META, DATA], 'readwrite');
+  tx.objectStore(META).put(meta);
+  tx.objectStore(DATA).put(data);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
+  });
+}
+
+/**
+ * Approximate on-disk size of a stored document: the sum of every layer's PNG
+ * blob plus the thumbnail (Blob.size is exact and instant — no decode). Text
+ * specs and metadata JSON are negligible and not counted. Returns 0 if absent.
+ */
+export async function getDocumentSize(id: string): Promise<number> {
+  const stored = await getDocument(id);
+  if (!stored) return 0;
+  let bytes = stored.meta.thumbnail?.size ?? 0;
+  const walk = (nodes: StoredNode[]): void => {
+    for (const n of nodes) {
+      if (n.png) bytes += n.png.size;
+      if (n.children) walk(n.children);
+    }
+  };
+  walk(stored.data.layers);
+  return bytes;
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([META, DATA], 'readwrite');
+  tx.objectStore(META).delete(id);
+  tx.objectStore(DATA).delete(id);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'));
+  });
+}

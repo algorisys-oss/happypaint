@@ -1,0 +1,3010 @@
+import type { Component } from 'solid-js';
+import { createEffect, createSignal, on, onCleanup, onMount, Show } from 'solid-js';
+import { useNavigate } from '@solidjs/router';
+import { hexToRgb01 } from '../../engine/color/color';
+import type { TextSpec } from '../../engine/text/text-renderer';
+import type { DocTransform, InitialNode } from '../../engine/paint-engine';
+import { PaintEngine } from '../../engine/paint-engine';
+import type { ColorDepth } from '../../engine/renderer/gl-utils';
+import { circleThrough, drawGuides, guidesActive, VP_HANDLE_RADIUS } from './guides-overlay';
+import {
+  guidesState,
+  moveVanishingPoint,
+  setPerspectiveEditing,
+  setSymmetryCenter,
+  toggleSymmetry,
+  toggleSymmetryEditing,
+} from '../../state/guides-store';
+import { applyTransform, buildSymmetryTransforms } from '../../engine/brush/symmetry';
+import { registerClipboardHandler } from '../../state/clipboard-store';
+import {
+  applyDocTransform,
+  boundsCorners,
+  boundsEdgeMids,
+  drawHandleBox,
+  drawTransformBox,
+  HANDLE_HIT_PX,
+  ROT_OFFSET_PX,
+  transformGeometry,
+} from './transform-overlay';
+import type { SelPoint } from '../../engine/selection/selection';
+import { ellipsePolygon, rectPolygon } from '../../engine/selection/selection';
+import { putDocument } from '../../storage/document-db';
+import { referenceForSave } from '../../state/reference-store';
+import { encodeHappyPaint } from '../../storage/happypaint-file';
+import { serializeToPsd } from '../../storage/psd-file';
+import type { GestureSink, PaintSink } from '../../input/pointer-router';
+import { createPointerRouter } from '../../input/pointer-router';
+import type { PressureProvider } from '../../input/pressure';
+import { createPressureProvider } from '../../input/pressure';
+import { brushState, effectiveBrush, setSize } from '../../state/brush-store';
+import { currentHex, pushRecent, setHex } from '../../state/color-store';
+import {
+  addTextObject,
+  bumpContentVersion,
+  createTextLayer,
+  documentState,
+  findLayerMeta,
+  registerDocumentHandler,
+  removeTextObject,
+  setActiveColorDepth,
+  setActiveLayer,
+  textLayerAt,
+  setLayersMeta,
+  setSaveStatus,
+  setTransformPending,
+  updateTextObject,
+} from '../../state/document-store';
+import { ensureFontReady, setTextStyle, textState } from '../../state/text-store';
+import {
+  redo,
+  registerHistoryHandler,
+  setHistoryAvailability,
+  undo,
+} from '../../state/history-store';
+import {
+  registerRecordingToggle,
+  setRecording,
+  setRecordingCount,
+} from '../../state/recording-store';
+import { getRecording, putRecording } from '../../storage/recording-db';
+import type { RecordingMeta } from '../../storage/recording-db';
+import { fileLayersToInitial, prepareCommands } from '../../storage/recording-replay';
+import { canExportMp4, renderToGif, renderToMp4, renderToWebm } from '../../storage/video-export';
+import { patchReplay, registerReplayController, replayState } from '../../state/replay-store';
+import { registerSelectionHandler, setSelectionActive } from '../../state/selection-store';
+import {
+  adjustmentsState,
+  registerAdjustmentHandler,
+  setAdjustmentParam,
+  setAdjustmentSampling,
+} from '../../state/adjustments-store';
+import { isSelectTool, setActiveText, setFillTolerance, setTool, toggleFillShapeMode, toolState } from '../../state/tool-store';
+import { textObjectQuad } from '../../engine/text/text-renderer';
+import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
+import { flashNotice, toggleChrome, toggleGrayscale, toggleHelp, uiState } from '../../state/ui-store';
+import {
+  clearPointerReadout,
+  pointerReadout,
+  setPointerReadout,
+  setViewSize,
+} from '../../state/pointer-readout';
+import { actionForEvent } from '../../state/settings-store';
+import {
+  fitToView,
+  panBy,
+  resetRotation,
+  resetViewport,
+  rotateAt,
+  rotateStep,
+  snapRotationDelta,
+  viewportState,
+  zoomAt,
+} from '../../state/viewport-store';
+import { documentToScreen, screenToDocument } from '../../utils/coords';
+import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
+import type { QuickShape } from '../../engine/stroke/quick-shape';
+
+/**
+ * PaintCanvas — mounts the display <canvas>, owns the render loop, and wires
+ * navigation input to the viewport store.
+ *
+ * Rendering is on-demand: a dirty flag + requestAnimationFrame, so we redraw
+ * at most once per frame and not at all when nothing changed.
+ *
+ * All pointer input flows through input/pointer-router.ts: pen and mouse
+ * paint directly (with palm rejection armed by pen proximity); touch goes to
+ * the gesture recognizer (Procreate vocabulary — paint, pinch zoom/rotate,
+ * two-finger pan, taps for undo/redo, hold-eyedropper, four-finger tap UI
+ * toggle). Coalesced events keep stroke fidelity; pressure is normalized per
+ * device by input/pressure.ts.
+ *
+ * Wheel navigation:
+ *   wheel            pan   (trackpad two-finger scroll)
+ *   ctrl/cmd + wheel zoom about the cursor (trackpad pinch sends ctrl+wheel)
+ *   shift + wheel    rotate about the cursor
+ * Keyboard: +/- zoom, 0 fit, 1 100% · B brush, E eraser, [ ] size ·
+ *   Ctrl+Z undo, Ctrl+Shift+Z redo.
+ */
+
+interface PaintCanvasProps {
+  docWidth: number;
+  docHeight: number;
+  /** Print resolution (pixels per inch); metadata persisted on save. */
+  dpi: number;
+  /** Document bit depth (8-bit / 16-bit float / 32-bit float). */
+  depth: ColorDepth;
+  /** Persistence identity; strokes autosave to this IndexedDB document. */
+  documentId: string;
+  initialLayers?: InitialNode[];
+  /** Fired after a canvas resize so the editor can reflow its size props. */
+  onDocResized?: (width: number, height: number) => void;
+}
+
+const AUTOSAVE_DELAY_MS = 2000;
+
+const PaintCanvas: Component<PaintCanvasProps> = (props) => {
+  const navigate = useNavigate();
+  let canvasRef: HTMLCanvasElement | undefined;
+  let overlayRef: HTMLCanvasElement | undefined;
+
+  // ── Text tool: an HTML <textarea> overlay gives a native caret/IME while
+  // typing; on commit we rasterize into an editable text layer. ──
+  // `layerId`/`objIndex` identify the text object being edited (both null ⇒ new).
+  interface TextEdit {
+    x: number;
+    y: number;
+    layerId: string | null;
+    objIndex: number | null;
+    baseSpec: TextSpec;
+  }
+  const [textEdit, setTextEdit] = createSignal<TextEdit | null>(null);
+  let textAreaEl: HTMLTextAreaElement | undefined;
+  const docSize = () => ({ width: props.docWidth, height: props.docHeight });
+  const viewSz = () => ({ width: pointerReadout.viewWidth, height: pointerReadout.viewHeight });
+
+  /** Open the editor: edits the text object hit at `at` if any, else a new one there. */
+  const openTextEditor = (at: { x: number; y: number }) => {
+    // Click ON an existing text object → edit it; click on empty space → new text.
+    const hit = textLayerAt(at);
+    if (hit) {
+      const s = hit.spec;
+      setActiveLayer(hit.id);
+      setTextStyle({
+        fontFamily: s.fontFamily, fontSizePx: s.fontSizePx, align: s.align,
+        lineHeight: s.lineHeight, bold: s.bold, italic: s.italic, letterSpacing: s.letterSpacing,
+        bgColor: s.bgColor, outlineWidth: s.outlineWidth, outlineColor: s.outlineColor, underline: s.underline,
+      });
+      setHex(s.color);
+      setTextEdit({ x: s.x, y: s.y, layerId: hit.id, objIndex: hit.index, baseSpec: s });
+    } else {
+      // Empty space → a new text object. If the active layer is already a text
+      // layer, add to it (multiple text objects per layer); otherwise the commit
+      // spins up a fresh text layer. `objIndex: null` marks "new object".
+      const st = textState.style;
+      const spec: TextSpec = { ...st, text: '', color: currentHex(), x: at.x, y: at.y, rotation: 0 };
+      const activeId = documentState.activeLayerId;
+      const intoLayer = activeId && findLayerMeta(activeId)?.texts?.length ? activeId : null;
+      setTextEdit({ x: at.x, y: at.y, layerId: intoLayer, objIndex: null, baseSpec: spec });
+    }
+    queueMicrotask(() => {
+      textAreaEl?.focus();
+      textAreaEl?.select();
+    });
+  };
+
+  /**
+   * Select a text object for the transform box and sync the toolbar style + colour
+   * to it, so the font / size / bold / italic / spacing controls reflect (and then
+   * edit) that object live — not just when the editor is open.
+   */
+  const selectTextObject = (layerId: string, objIndex: number, spec: TextSpec) => {
+    setActiveText({ layerId, objIndex });
+    setTextStyle({
+      fontFamily: spec.fontFamily,
+      fontSizePx: spec.fontSizePx,
+      align: spec.align,
+      lineHeight: spec.lineHeight,
+      bold: spec.bold,
+      italic: spec.italic,
+      letterSpacing: spec.letterSpacing,
+      bgColor: spec.bgColor,
+      outlineWidth: spec.outlineWidth,
+      outlineColor: spec.outlineColor,
+      underline: spec.underline,
+    });
+    setHex(spec.color);
+  };
+
+  /** Commit the editor's text into a new/updated text object. */
+  const commitTextEditor = async () => {
+    const ed = textEdit();
+    if (!ed) return;
+    const value = textAreaEl?.value ?? '';
+    setTextEdit(null);
+    const editingExisting = ed.layerId !== null && ed.objIndex !== null;
+    if (!value.trim()) {
+      // Clearing an existing object's text deletes it; an empty new one is a no-op.
+      if (editingExisting) removeTextObject(ed.layerId!, ed.objIndex!);
+      setActiveText(null); // indices may shift on delete — drop the box
+      return;
+    }
+    const st = textState.style;
+    const spec: TextSpec = {
+      ...st,
+      text: value,
+      color: currentHex(),
+      x: ed.x,
+      y: ed.y,
+      rotation: ed.baseSpec.rotation,
+      boxWidth: ed.baseSpec.boxWidth,
+    };
+    await ensureFontReady(spec);
+    if (editingExisting) {
+      updateTextObject(ed.layerId!, ed.objIndex!, spec);
+      setActiveText({ layerId: ed.layerId!, objIndex: ed.objIndex! });
+    } else if (ed.layerId !== null) {
+      const at = findLayerMeta(ed.layerId)?.texts?.length ?? 0; // appended at the end
+      addTextObject(ed.layerId, spec); // new object on the active text layer
+      setActiveText({ layerId: ed.layerId, objIndex: at });
+      pushRecent(spec.color);
+    } else {
+      const newId = createTextLayer(spec); // new text layer
+      if (newId) setActiveText({ layerId: newId, objIndex: 0 });
+      pushRecent(spec.color);
+    }
+  };
+
+  // Tools that lay down pixels on the active layer — blocked on text layers.
+  const isPaintTool = (tool: string) =>
+    tool === 'brush' || tool === 'eraser' || tool === 'smudge' ||
+    tool === 'fill' || tool === 'gradient';
+  const activeIsTextLayer = () => {
+    const id = documentState.activeLayerId;
+    return !!id && !!findLayerMeta(id)?.texts?.length;
+  };
+
+  // ── Brush-size cursor ring (mouse/pen, brushy tools): a circle matching the
+  // brush diameter so you can gauge size before painting. ──
+  const [cursor, setCursor] = createSignal<{ x: number; y: number } | null>(null);
+  const cursorTool = () =>
+    toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';
+  const updateCursor = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || !cursorTool() || !canvasRef) {
+      setCursor(null);
+      return;
+    }
+    const r = canvasRef.getBoundingClientRect();
+    setCursor({ x: e.clientX - r.left, y: e.clientY - r.top });
+  };
+
+  const cancelTextEditor = () => setTextEdit(null);
+  const onTextKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelTextEditor();
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      e.stopPropagation();
+      void commitTextEditor();
+    }
+  };
+
+  onMount(() => {
+    const canvas = canvasRef;
+    if (!canvas) return;
+    const overlayCtx = overlayRef?.getContext('2d') ?? null;
+
+    let dirty = true;
+    let rafId = 0;
+    const markDirty = () => {
+      dirty = true;
+    };
+
+    const engine = new PaintEngine(canvas, {
+      docWidth: props.docWidth,
+      docHeight: props.docHeight,
+      colorDepth: props.depth,
+      initialLayers: props.initialLayers,
+      onNeedsRender: markDirty,
+      onHistoryChange: setHistoryAvailability,
+      onLayersChanged: setLayersMeta,
+      onContentChanged: bumpContentVersion,
+      onSelectionChanged: setSelectionActive,
+      onDocSizeChanged: (w, h) => {
+        // Bubble the new dimensions up so the editor reflows its size props
+        // (status bar, overlays, save meta), then re-fit the reframed canvas.
+        props.onDocResized?.(w, h);
+        fitToView(viewSize(), { width: w, height: h });
+      },
+    });
+    registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo() });
+
+    setActiveColorDepth(engine.colorDepth);
+    onCleanup(() => setActiveColorDepth(null));
+
+    // Tell the artist if the GPU couldn't honor the requested bit depth (the
+    // document keeps its chosen depth in metadata; it just runs downgraded here).
+    if (engine.colorDepth !== props.depth) {
+      const label = (d: ColorDepth) =>
+        d === '32-bit-float' ? '32-bit float' : d === '16-bit-float' ? '16-bit float' : '8-bit';
+      flashNotice(`${label(props.depth)} not supported here — using ${label(engine.colorDepth)}`, 3000);
+    }
+
+    // ── Image insert + clipboard ──
+    let clipboardRegion: { rect: { x: number; y: number; width: number; height: number }; pixels: Uint8Array | Float32Array } | null = null;
+    const insertBitmap = (bmp: ImageBitmap) => {
+      engine.insertImage(bmp);
+      markDirty();
+    };
+    const insertImageFromFile = (file: File | null | undefined) => {
+      if (!file || !file.type.startsWith('image/')) return;
+      void createImageBitmap(file).then(insertBitmap).catch(() => {});
+    };
+    const pickImageFile = () => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.onchange = () => insertImageFromFile(input.files?.[0]);
+      input.click();
+    };
+    const doCopy = () => {
+      clipboardRegion = engine.copyRegion();
+    };
+    const doCut = () => {
+      const r = engine.copyRegion();
+      if (!r) return;
+      clipboardRegion = r;
+      if (documentState.activeLayerId) engine.clearLayer(documentState.activeLayerId);
+      markDirty();
+    };
+    const doPaste = () => {
+      if (clipboardRegion) {
+        engine.pasteRegion(clipboardRegion);
+        markDirty();
+      }
+    };
+    registerClipboardHandler({
+      insertImageFile: pickImageFile,
+      copy: doCopy,
+      cut: doCut,
+      paste: doPaste,
+      hasClipboard: () => clipboardRegion !== null,
+    });
+
+    // System clipboard / Ctrl+V: prefer a pasted image, else the internal region.
+    const onPaste = (e: ClipboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const items = e.clipboardData?.items;
+      if (items) {
+        for (const it of items) {
+          if (it.type.startsWith('image/')) {
+            const file = it.getAsFile();
+            if (file) {
+              e.preventDefault();
+              insertImageFromFile(file);
+              return;
+            }
+          }
+        }
+      }
+      if (clipboardRegion) {
+        e.preventDefault();
+        doPaste();
+      }
+    };
+    window.addEventListener('paste', onPaste);
+
+    // Drag & drop an image file onto the canvas.
+    const onDragOver = (e: DragEvent) => e.preventDefault();
+    const onDrop = (e: DragEvent) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (file && file.type.startsWith('image/')) {
+        e.preventDefault();
+        insertImageFromFile(file);
+      }
+    };
+    canvas.addEventListener('dragover', onDragOver);
+    canvas.addEventListener('drop', onDrop);
+    onCleanup(() => {
+      registerClipboardHandler(null);
+      window.removeEventListener('paste', onPaste);
+      canvas.removeEventListener('dragover', onDragOver);
+      canvas.removeEventListener('drop', onDrop);
+    });
+
+    registerSelectionHandler({
+      selectAll: () => engine.selectAll(),
+      invert: () => engine.invertSelection(),
+      feather: (px) => engine.setSelectionFeather(px),
+      clear: () => engine.deselect(),
+    });
+    // ── Recording mode: start/stop the engine's command log; persist on stop. ──
+    let recPollTimer: ReturnType<typeof setInterval> | undefined;
+    const stopRecPoll = () => {
+      if (recPollTimer) clearInterval(recPollTimer);
+      recPollTimer = undefined;
+    };
+    const onRecordToggle = () => {
+      if (engine.isRecording) {
+        stopRecPoll();
+        const rec = engine.stopRecording();
+        setRecording(false);
+        if (rec && rec.commands.length > 0) {
+          void putRecording(
+            {
+              id: crypto.randomUUID(),
+              docId: props.documentId,
+              name: `Recording ${new Date().toLocaleString()}`,
+              createdAt: Date.now(),
+              durationMs: rec.durationMs,
+              commandCount: rec.commands.length,
+            },
+            rec,
+          ).catch(() => {});
+          flashNotice(`Recording saved · ${rec.commands.length} steps — open Replays to play/download`);
+        } else {
+          flashNotice('Recording discarded (empty)');
+        }
+      } else {
+        void engine.startRecording().then(() => {
+          setRecording(true, 0);
+          recPollTimer = setInterval(() => setRecordingCount(engine.recordedCount), 600);
+          flashNotice('Recording…');
+        });
+      }
+    };
+    registerRecordingToggle(onRecordToggle);
+
+    // ── Replay: rebuild the recording's start state in the live engine and step
+    // the command log; snapshot/restore the user's document around it. ──
+    let replayRaf = 0;
+    let replayCmds: import('../../engine/recording/recorder').RecCommand[] = [];
+    let replayCursor = 0;
+    let replayActive = false;
+    let replayPlaying = false;
+    let replaySpeed = 4;
+    let replayElapsed = 0; // playback ms consumed so far
+    let replayClock = 0; // performance.now() at last resume
+    let replayDuration = 0;
+    let savedDoc: Awaited<ReturnType<typeof engine.serializeLayersForFile>> | null = null;
+    let savedActive: string | null = null;
+    // The loaded recording's start state, kept so "replay again" can reload it.
+    let replayInit: import('../../engine/paint-engine').InitialNode[] | null = null;
+    let replayInitActive: string | null = null;
+
+    const replayStop = () => {
+      if (replayRaf) cancelAnimationFrame(replayRaf);
+      replayRaf = 0;
+      replayPlaying = false;
+    };
+    const replayTick = () => {
+      replayRaf = 0;
+      if (!replayActive || !replayPlaying) return;
+      const now = performance.now();
+      replayElapsed += (now - replayClock) * replaySpeed;
+      replayClock = now;
+      while (replayCursor < replayCmds.length && replayCmds[replayCursor].t <= replayElapsed) {
+        engine.applyCommand(replayCmds[replayCursor]);
+        replayCursor++;
+      }
+      markDirty();
+      patchReplay({
+        index: replayCursor,
+        elapsedMs: Math.min(replayElapsed, replayDuration),
+        playing: replayCursor < replayCmds.length,
+      });
+      if (replayCursor >= replayCmds.length) {
+        replayPlaying = false; // reached the end (paused at last frame)
+      } else {
+        replayRaf = requestAnimationFrame(replayTick);
+      }
+    };
+    const replayController = {
+      play: (meta: RecordingMeta) => {
+        void (async () => {
+          if (engine.isRecording) {
+            flashNotice('Stop recording before replaying');
+            return;
+          }
+          // Persist any pending edits before swapping to the replay state.
+          if (saveTimer !== null) {
+            clearTimeout(saveTimer);
+            saveTimer = null;
+            await doSave();
+          }
+          const rec = await getRecording(meta.id);
+          if (!rec) return;
+          if (!replayActive) {
+            // First entry: snapshot the user's current document to restore later.
+            savedDoc = await engine.serializeLayersForFile();
+            savedActive = documentState.activeLayerId;
+          }
+          await prepareCommands(rec.commands); // decode any inserted-image payloads
+          const init = await fileLayersToInitial(rec.docInit.layers, rec.docInit.width, rec.docInit.height);
+          replayInit = init;
+          replayInitActive = rec.docInit.activeLayerId;
+          replayStop(); // cancel any prior loop BEFORE we arm this one
+          engine.loadLayers(init, rec.docInit.activeLayerId);
+          replayCmds = rec.commands;
+          replayCursor = 0;
+          replayElapsed = 0;
+          // Timeline ends at the last action, not the idle gap before Stop.
+          replayDuration = replayCmds.length ? replayCmds[replayCmds.length - 1].t : rec.durationMs;
+          replaySpeed = replayState.speed;
+          replayActive = true;
+          replayPlaying = true;
+          replayClock = performance.now();
+          markDirty();
+          patchReplay({
+            active: meta, playing: true, index: 0, total: replayCmds.length,
+            elapsedMs: 0, durationMs: replayDuration,
+          });
+          replayRaf = requestAnimationFrame(replayTick);
+        })();
+      },
+      pause: () => {
+        replayStop();
+        patchReplay({ playing: false });
+      },
+      resume: () => {
+        if (!replayActive) return;
+        if (replayCursor >= replayCmds.length) return; // at the end
+        replayPlaying = true;
+        replayClock = performance.now();
+        patchReplay({ playing: true });
+        replayRaf = requestAnimationFrame(replayTick);
+      },
+      setSpeed: (s: number) => {
+        replaySpeed = s;
+        patchReplay({ speed: s });
+      },
+      seek: (ms: number) => {
+        if (!replayActive || !replayInit) return;
+        const t = Math.max(0, Math.min(replayDuration, ms));
+        // Rewinding can't be done forward — reload the start state and re-apply.
+        if (t < replayElapsed) {
+          engine.loadLayers(replayInit, replayInitActive);
+          replayCursor = 0;
+        }
+        while (replayCursor < replayCmds.length && replayCmds[replayCursor].t <= t) {
+          engine.applyCommand(replayCmds[replayCursor]);
+          replayCursor++;
+        }
+        // Scrubbing pauses playback; press play to resume from here.
+        replayStop();
+        replayPlaying = false;
+        replayElapsed = t;
+        markDirty();
+        patchReplay({ index: replayCursor, elapsedMs: t, playing: false });
+      },
+      restart: () => {
+        if (!replayActive || !replayInit) return;
+        replayStop(); // cancel any prior loop BEFORE we arm this one
+        engine.loadLayers(replayInit, replayInitActive);
+        replayCursor = 0;
+        replayElapsed = 0;
+        replaySpeed = replayState.speed;
+        replayPlaying = true;
+        replayClock = performance.now();
+        markDirty();
+        patchReplay({ playing: true, index: 0, elapsedMs: 0 });
+        replayRaf = requestAnimationFrame(replayTick);
+      },
+      branch: () => {
+        // "Continue from here" as a NEW document — the original is preserved
+        // (restored here), the replayed-to-here state is saved as a fresh doc we
+        // navigate to. Avoids overwriting the open document.
+        if (!replayActive) return;
+        replayStop();
+        replayActive = false;
+        void (async () => {
+          const layers = await engine.serializeLayers(); // the replayed-to-here state
+          const composite = engine.compositeToCanvas();
+          let thumbnail: Blob | null = null;
+          if (composite) {
+            const scale = Math.min(1, 320 / composite.width, 240 / composite.height);
+            const tc = document.createElement('canvas');
+            tc.width = Math.max(1, Math.round(composite.width * scale));
+            tc.height = Math.max(1, Math.round(composite.height * scale));
+            tc.getContext('2d')?.drawImage(composite, 0, 0, tc.width, tc.height);
+            thumbnail = await new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
+          }
+          const newId = crypto.randomUUID();
+          await putDocument(
+            {
+              id: newId,
+              name: `${documentState.documentName || 'Drawing'} (branch)`,
+              width: props.docWidth,
+              height: props.docHeight,
+              dpi: props.dpi,
+              updatedAt: Date.now(),
+              thumbnail,
+            },
+            { id: newId, layers, reference: referenceForSave() ?? undefined },
+          );
+          // Restore the user's original document, then open the new branch doc.
+          if (savedDoc) {
+            engine.loadLayers(await fileLayersToInitial(savedDoc, props.docWidth, props.docHeight), savedActive);
+            markDirty();
+          }
+          savedDoc = null;
+          patchReplay({ active: null, playing: false });
+          flashNotice('Branched to a new document');
+          navigate(`/editor/${newId}`);
+        })();
+      },
+      exit: () => {
+        replayStop();
+        replayActive = false;
+        // Restore the user's document.
+        if (savedDoc) {
+          void fileLayersToInitial(savedDoc, props.docWidth, props.docHeight).then((init) => {
+            engine.loadLayers(init, savedActive);
+            markDirty();
+          });
+        }
+        savedDoc = null;
+        patchReplay({ active: null, playing: false });
+      },
+      exportVideo: (meta: RecordingMeta, format: 'webm' | 'mp4' | 'gif') => {
+        void (async () => {
+          if (replayActive || replayState.exporting || engine.isRecording) return;
+          // Persist any pending edits before swapping to the export render state.
+          if (saveTimer !== null) {
+            clearTimeout(saveTimer);
+            saveTimer = null;
+            await doSave();
+          }
+          const rec = await getRecording(meta.id);
+          if (!rec) return;
+          await prepareCommands(rec.commands); // decode any inserted-image payloads
+          const w = props.docWidth;
+          const h = props.docHeight;
+          // Snapshot the user's doc, then rebuild the recording's start state.
+          const snap = await engine.serializeLayersForFile();
+          const snapActive = documentState.activeLayerId;
+          engine.loadLayers(await fileLayersToInitial(rec.docInit.layers, w, h), rec.docInit.activeLayerId);
+
+          // GIF is far heavier per pixel and frame, so cap it smaller + slower.
+          const fps = format === 'gif' ? 12 : 30;
+          const longCap = format === 'gif' ? 640 : 1280;
+          const even = format !== 'gif'; // H.264 needs even dimensions; GIF doesn't
+          const k = Math.min(1, longCap / Math.max(w, h));
+          const round = (n: number) => (even ? Math.max(2, Math.round(n / 2) * 2) : Math.max(1, Math.round(n)));
+          const ow = round(w * k);
+          const oh = round(h * k);
+          const cap = document.createElement('canvas');
+          cap.width = ow;
+          cap.height = oh;
+          const cctx = cap.getContext('2d', { willReadFrequently: format === 'gif' });
+          // Map the timelapse to the last action, not the idle gap before Stop.
+          const effDur = rec.commands.length ? rec.commands[rec.commands.length - 1].t : rec.durationMs;
+          const durSec = Math.min(20, Math.max(3, Math.round(effDur / 1000) || 3));
+          const totalFrames = Math.max(2, durSec * fps);
+          let cursor = 0;
+          const renderFrame = (f: number) => {
+            const t = (f / (totalFrames - 1)) * effDur;
+            while (cursor < rec.commands.length && rec.commands[cursor].t <= t) {
+              engine.applyCommand(rec.commands[cursor++]);
+            }
+            // Don't markDirty here — the on-screen render could run at a zoom
+            // supersample factor and thrash the compositor buffers against the
+            // doc-res export composite. The progress bar shows status instead.
+            const composite = engine.compositeToCanvas();
+            if (cctx) {
+              cctx.fillStyle = '#fff';
+              cctx.fillRect(0, 0, ow, oh);
+              if (composite) cctx.drawImage(composite, 0, 0, ow, oh);
+            }
+          };
+          const onProgress = (p: number) => patchReplay({ exportPct: p });
+
+          patchReplay({ exporting: true, exportPct: 0 });
+          try {
+            if (!cctx) throw new Error('no 2d context');
+            let blob: Blob;
+            let ext: string;
+            if (format === 'gif') {
+              blob = await renderToGif(cap, fps, totalFrames, renderFrame, onProgress);
+              ext = 'gif';
+            } else {
+              const mp4Codec = format === 'mp4' ? await canExportMp4(ow, oh) : null;
+              if (mp4Codec) {
+                blob = await renderToMp4(cap, fps, totalFrames, renderFrame, onProgress, mp4Codec);
+                ext = 'mp4';
+              } else {
+                blob = await renderToWebm(cap, fps, totalFrames, renderFrame, onProgress);
+                ext = 'webm';
+              }
+            }
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${meta.name}.${ext}`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 8000);
+            flashNotice(
+              format === 'mp4' && ext === 'webm'
+                ? 'mp4 unsupported here — exported .webm'
+                : `${ext === 'gif' ? 'GIF' : 'Video'} exported (.${ext})`,
+            );
+          } catch {
+            flashNotice('Export not supported in this browser');
+          } finally {
+            // Restore the user's document.
+            engine.loadLayers(await fileLayersToInitial(snap, w, h), snapActive);
+            markDirty();
+            patchReplay({ exporting: false, exportPct: 0 });
+          }
+        })();
+      },
+    };
+    registerReplayController(replayController);
+
+    onCleanup(() => {
+      stopRecPoll();
+      replayStop();
+      registerRecordingToggle(null);
+      registerReplayController(null);
+      setRecording(false);
+    });
+
+    registerAdjustmentHandler({
+      begin: (kind) => engine.beginAdjustment(kind),
+      update: (params) => {
+        engine.updateAdjustment(params);
+        markDirty();
+      },
+      commit: () => {
+        // Committing an adjustment on a text layer rasterizes it.
+        if (activeIsTextLayer()) flashNotice('Text layer rasterized by adjustment');
+        engine.commitAdjustment();
+        markDirty();
+      },
+      cancel: () => {
+        engine.cancelAdjustment();
+        markDirty();
+      },
+    });
+    registerDocumentHandler({
+      setActiveLayer: (id) => engine.setActiveLayer(id),
+      setLayerProps: (id, props_) => engine.setLayerProps(id, props_),
+      addLayer: () => engine.addLayer(),
+      deleteLayer: (id) => engine.deleteLayer(id),
+      duplicateLayer: (id) => engine.duplicateLayer(id),
+      moveLayer: (id, delta) => engine.moveLayer(id, delta),
+      moveNodeTo: (id, parentId, index) => engine.moveNodeTo(id, parentId, index),
+      mergeDown: (id) => engine.mergeDown(id),
+      clearLayer: (id) => engine.clearLayer(id),
+      groupLayer: (id) => engine.groupLayer(id),
+      groupLayers: (ids) => engine.groupLayers(ids),
+      ungroupLayer: (id) => engine.ungroupLayer(id),
+      toggleClipped: (id) => engine.toggleClipped(id),
+      toggleAlphaLock: (id) => engine.toggleAlphaLock(id),
+      toggleInheritAlpha: (id) => engine.toggleInheritAlpha(id),
+      addMask: (id) => engine.addMask(id),
+      deleteMask: (id) => engine.deleteMask(id),
+      toggleMaskActive: (id) => engine.toggleMaskActive(id),
+      toggleMaskEnabled: (id) => engine.toggleMaskEnabled(id),
+      invertMask: (id) => engine.invertMask(id),
+      selectLayerOpaque: (id, mode) => engine.selectFromLayerAlpha(id, mode),
+      layerThumbnail: (id, w, h) => engine.layerThumbnail(id, w, h),
+      compositeToCanvas: () => engine.compositeToCanvas(),
+      captureBrushTip: (invert) => engine.captureBrushTip(invert),
+      createTextLayer: (spec) => engine.createTextLayer(spec),
+      addTextObject: (id, spec) => engine.addTextObject(id, spec),
+      updateTextObject: (id, index, spec) => engine.updateTextObject(id, index, spec),
+      removeTextObject: (id, index) => engine.removeTextObject(id, index),
+      textLayerAt: (p) => engine.textLayerAt(p),
+      rasterizeTextLayer: (id) => engine.rasterizeTextLayer(id),
+      exportHappyPaint: async () => {
+        const nodes = await engine.serializeLayersForFile();
+        const composite = engine.compositeToCanvas();
+        let thumbnail: Blob | null = null;
+        if (composite) {
+          const scale = Math.min(1, 320 / composite.width, 240 / composite.height);
+          const tc = document.createElement('canvas');
+          tc.width = Math.max(1, Math.round(composite.width * scale));
+          tc.height = Math.max(1, Math.round(composite.height * scale));
+          tc.getContext('2d')?.drawImage(composite, 0, 0, tc.width, tc.height);
+          thumbnail = await new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
+        }
+        return encodeHappyPaint(
+          {
+            id: props.documentId,
+            name: documentState.documentName,
+            width: props.docWidth,
+            height: props.docHeight,
+            dpi: props.dpi,
+            depth: props.depth,
+            updatedAt: Date.now(),
+          },
+          nodes,
+          thumbnail,
+          __APP_VERSION__,
+        );
+      },
+      exportPsd: async () => {
+        const nodes = await engine.serializeLayersForFile();
+        return serializeToPsd(
+          { width: props.docWidth, height: props.docHeight },
+          nodes,
+          engine.compositeToCanvas(),
+        );
+      },
+      transformRotate: (d) => {
+        const t = ensureXform();
+        if (!t) return;
+        t.rotation += d;
+        pushXform();
+      },
+      transformScale: (f) => {
+        const t = ensureXform();
+        if (!t) return;
+        t.scale = Math.min(20, Math.max(0.05, t.scale * f));
+        pushXform();
+      },
+      transformApply: () => applyXform(),
+      transformCancel: () => cancelXform(),
+      resizeCanvas: (w, h, dx, dy) => engine.resizeCanvas(w, h, dx, dy),
+      scaleImage: (w, h) => engine.scaleImage(w, h),
+    });
+
+    // ── Autosave: debounce content/name changes; flush when tab hides ──
+    let saveTimer: ReturnType<typeof setTimeout> | null = null;
+    let saving = false;
+    let savedOnce = false;
+
+    const doSave = async () => {
+      if (saving) return;
+      if (engine.interactionActive) {
+        // Mid-stroke/move: layer pixels are in flux — try again shortly.
+        scheduleSave();
+        return;
+      }
+      saving = true;
+      setSaveStatus('saving');
+      try {
+        const layers = await engine.serializeLayers();
+        const composite = engine.compositeToCanvas();
+        let thumbnail: Blob | null = null;
+        if (composite) {
+          const scale = Math.min(1, 320 / composite.width, 240 / composite.height);
+          const tc = document.createElement('canvas');
+          tc.width = Math.max(1, Math.round(composite.width * scale));
+          tc.height = Math.max(1, Math.round(composite.height * scale));
+          tc.getContext('2d')?.drawImage(composite, 0, 0, tc.width, tc.height);
+          thumbnail = await new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
+        }
+        await putDocument(
+          {
+            id: props.documentId,
+            name: documentState.documentName,
+            width: props.docWidth,
+            height: props.docHeight,
+            dpi: props.dpi,
+            depth: props.depth,
+            updatedAt: Date.now(),
+            thumbnail,
+          },
+          { id: props.documentId, layers, reference: referenceForSave() ?? undefined },
+        );
+        setSaveStatus('saved');
+      } catch {
+        setSaveStatus('error');
+      } finally {
+        saving = false;
+      }
+    };
+
+    const scheduleSave = () => {
+      setSaveStatus('dirty');
+      if (saveTimer !== null) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        void doSave();
+      }, AUTOSAVE_DELAY_MS);
+    };
+
+    createEffect(() => {
+      void documentState.contentVersion;
+      void documentState.documentName;
+      if (!savedOnce) {
+        savedOnce = true; // skip the initial mount run
+        return;
+      }
+      // Don't autosave a replay/export state over the user's real document.
+      if (replayActive || replayState.exporting) return;
+      scheduleSave();
+    });
+
+    const flushSave = () => {
+      if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+        void doSave();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const viewSize = () => ({
+      width: canvas.clientWidth,
+      height: canvas.clientHeight,
+    });
+    const docSize = () => ({ width: props.docWidth, height: props.docHeight });
+
+    // ── Render loop ──
+    const frame = () => {
+      // Airbrush: while a stroke is held, spray dabs on a clock (no-op unless the
+      // active brush is an airbrush). Marks dirty so the new dabs composite.
+      if (engine.airbrushTick(performance.now())) dirty = true;
+      // A live selection animates its marching ants — render every frame.
+      if (dirty || engine.hasSelection) {
+        dirty = false;
+        engine.render(viewportState, viewSize(), performance.now() / 1000);
+        if (overlayCtx) {
+          const v = viewSize();
+          overlayCtx.clearRect(0, 0, v.width, v.height);
+          if (guidesActive() && guidesState.visible) drawGuides(overlayCtx, v, viewportState, docSize());
+          if (documentState.transformPending && xform) {
+            const b = engine.transformBounds;
+            if (b) {
+              drawTransformBox(
+                overlayCtx, b, xform, viewportState, v, docSize(),
+                ROT_OFFSET_PX / viewportState.scale,
+              );
+            }
+          }
+          drawPolyDraft(overlayCtx);
+          drawFillDraft(overlayCtx);
+          drawShapeHandles(overlayCtx);
+          drawTextTransformBox(overlayCtx);
+        }
+      }
+      rafId = requestAnimationFrame(frame);
+    };
+    rafId = requestAnimationFrame(frame);
+
+    // Any viewport change → redraw next frame.
+    createEffect(() => {
+      void viewportState.scale;
+      void viewportState.rotation;
+      void viewportState.offsetX;
+      void viewportState.offsetY;
+      markDirty();
+    });
+
+    // Any guide change → repaint the overlay next frame.
+    createEffect(() => {
+      void guidesState.grid.enabled;
+      void guidesState.grid.size;
+      void guidesState.grid.subdivisions;
+      void guidesState.grid.color;
+      void guidesState.symmetry.mode;
+      void guidesState.symmetry.radialCount;
+      void guidesState.symmetry.cx;
+      void guidesState.symmetry.cy;
+      void guidesState.symmetry.angle;
+      void guidesState.symmetry.editing;
+      void guidesState.perspective.enabled;
+      void guidesState.perspective.points;
+      void guidesState.perspective.editing;
+      void guidesState.perspective.curved;
+      void guidesState.perspective.density;
+      void guidesState.perspective.color;
+      void guidesState.snapHV;
+      void guidesState.visible;
+      markDirty();
+    });
+
+    // Entering/leaving a transform session toggles the box → repaint the overlay.
+    createEffect(() => {
+      void documentState.transformPending;
+      markDirty();
+    });
+
+    // Grayscale (value-check) view → push the flag to the engine and repaint.
+    createEffect(() => {
+      engine.setGrayscale(uiState.grayscale);
+      markDirty();
+    });
+
+    // Switching tools commits any open QuickShape edit.
+    createEffect(
+      on(
+        () => toolState.tool,
+        () => {
+          if (shapeEdit) commitShapeEdit();
+        },
+        { defer: true },
+      ),
+    );
+
+    // Hide the object being edited from the layer texture while its editor is
+    // open (the textarea is the single on-screen copy) — restore on close/commit.
+    createEffect(() => {
+      const ed = textEdit();
+      if (ed && ed.layerId !== null && ed.objIndex !== null) {
+        engine.setEditingText(ed.layerId, ed.objIndex);
+      } else {
+        engine.setEditingText(null, -1);
+      }
+      markDirty();
+    });
+
+    // While a text object is selected (box shown, not editing), live-apply the
+    // toolbar's font / size / style / colour to it — so those controls work on a
+    // selected object, not only inside the editor. The equality check makes
+    // *selecting* an object (which syncs the toolbar FROM it) a no-op, so this
+    // fires only on a real style change.
+    createEffect(() => {
+      const s = textState.style;
+      const hex = currentHex();
+      const sel = toolState.activeText;
+      if (!sel || textEdit()) return;
+      const spec = engine.textObjectSpec(sel.layerId, sel.objIndex);
+      if (!spec) return;
+      if (
+        spec.fontFamily === s.fontFamily &&
+        spec.fontSizePx === s.fontSizePx &&
+        spec.align === s.align &&
+        spec.lineHeight === s.lineHeight &&
+        spec.bold === s.bold &&
+        spec.italic === s.italic &&
+        spec.letterSpacing === s.letterSpacing &&
+        spec.bgColor === s.bgColor &&
+        spec.outlineWidth === s.outlineWidth &&
+        spec.outlineColor === s.outlineColor &&
+        spec.underline === s.underline &&
+        spec.color === hex
+      ) {
+        return;
+      }
+      updateTextObject(sel.layerId, sel.objIndex, { ...spec, ...s, color: hex });
+    });
+
+    // ── Sizing (CSS px × devicePixelRatio) ──
+    const resize = () => {
+      const dpr = window.devicePixelRatio || 1;
+      engine.resize(canvas.clientWidth, canvas.clientHeight, dpr);
+      if (overlayRef && overlayCtx) {
+        overlayRef.width = Math.round(canvas.clientWidth * dpr);
+        overlayRef.height = Math.round(canvas.clientHeight * dpr);
+        overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0); // draw in CSS px
+      }
+      setViewSize(canvas.clientWidth, canvas.clientHeight);
+      markDirty();
+    };
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(canvas);
+    resize();
+    fitToView(viewSize(), docSize());
+
+    // ── Input: all pointer handling goes through the router ──
+    let pressureOf: PressureProvider | null = null;
+
+    const clientToLocal = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    };
+
+    const toDocPoint = (
+      clientX: number,
+      clientY: number,
+      timeStamp: number,
+      raw: number,
+      tiltX = 0,
+      tiltY = 0,
+    ) => {
+      const p = screenToDocument(clientToLocal(clientX, clientY), viewportState, viewSize(), docSize());
+      return {
+        ...p,
+        pressure: pressureOf ? pressureOf(clientX, clientY, timeStamp, raw) : 0.5,
+        // Normalize raw tilt (±90°) to a unit-ish vector for the brush dynamics.
+        tiltX: Math.max(-1, Math.min(1, tiltX / 90)),
+        tiltY: Math.max(-1, Math.min(1, tiltY / 90)),
+        t: timeStamp,
+      };
+    };
+
+    const toDocRaw = (clientX: number, clientY: number) =>
+      screenToDocument(clientToLocal(clientX, clientY), viewportState, viewSize(), docSize());
+
+    // ── Transform session (move tool) ──
+    // One session can span several drags/pinches/button presses; it commits
+    // on Apply/Enter/tool-switch and cancels on Esc. With a selection, the
+    // engine lifts only the selected pixels.
+    let xform: DocTransform | null = null;
+    let dragBase: DocTransform | null = null;
+    let moveStartDoc: { x: number; y: number } | null = null;
+    // Active transform-handle drag. Corners scale uniformly (aspect-locked);
+    // edges stretch one axis; rotate spins about the centre. null = plain move.
+    type Pt = { x: number; y: number };
+    type HandleDrag =
+      | { kind: 'corner' | 'edgeX' | 'edgeY'; pivotBounds: Pt; qOpp: Pt; axis: Pt; grabLen: number; t0: Required<DocTransform> }
+      | { kind: 'rotate'; cb: Pt; pc: Pt; a0: number; t0: Required<DocTransform> };
+    let handleDrag: HandleDrag | null = null;
+
+    /** Normalize the current xform so scaleY is explicit (uniform default). */
+    const normT = (t: DocTransform): Required<DocTransform> => ({
+      dx: t.dx, dy: t.dy, scale: t.scale, scaleY: t.scaleY ?? t.scale, rotation: t.rotation,
+    });
+    /** Apply M = R(rot)·diag(sx,sy) to a vector. */
+    const applyM = (sx: number, sy: number, rot: number, vx: number, vy: number): Pt => {
+      const cos = Math.cos(rot);
+      const sin = Math.sin(rot);
+      return { x: cos * sx * vx - sin * sy * vy, y: sin * sx * vx + cos * sy * vy };
+    };
+
+    /** Hit-test the transform handles at doc point `p`; begin a scale/rotate drag. */
+    const grabTransformHandle = (p: Pt): boolean => {
+      if (!xform) return false;
+      const b = engine.transformBounds;
+      if (!b) return false;
+      const doc = docSize();
+      const hitR = HANDLE_HIT_PX / viewportState.scale;
+      const geom = transformGeometry(b, xform, doc, ROT_OFFSET_PX / viewportState.scale);
+      const t0 = normT(xform);
+      const near = (q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) <= hitR;
+
+      if (near(geom.rotate)) {
+        handleDrag = {
+          kind: 'rotate',
+          cb: geom.center,
+          pc: { x: b.x + b.width / 2, y: b.y + b.height / 2 },
+          a0: Math.atan2(p.y - geom.center.y, p.x - geom.center.x),
+          t0,
+        };
+        return true;
+      }
+      // A scale drag pins the opposite corner/edge and tracks the dragged one.
+      const scaleDrag = (kind: 'corner' | 'edgeX' | 'edgeY', pivotBounds: Pt, qOpp: Pt, qDragged: Pt) => {
+        const ax = qDragged.x - qOpp.x;
+        const ay = qDragged.y - qOpp.y;
+        const len = Math.max(1e-3, Math.hypot(ax, ay));
+        handleDrag = { kind, pivotBounds, qOpp, axis: { x: ax / len, y: ay / len }, grabLen: len, t0 };
+      };
+      const bc = boundsCorners(b);
+      for (let i = 0; i < 4; i++) {
+        if (near(geom.corners[i])) {
+          const opp = (i + 2) % 4;
+          scaleDrag('corner', bc[opp], applyDocTransform(bc[opp], xform, doc), geom.corners[i]);
+          return true;
+        }
+      }
+      const be = boundsEdgeMids(b); // top, right, bottom, left
+      for (let i = 0; i < 4; i++) {
+        if (near(geom.edges[i])) {
+          const opp = (i + 2) % 4;
+          scaleDrag(i % 2 === 0 ? 'edgeY' : 'edgeX', be[opp], applyDocTransform(be[opp], xform, doc), geom.edges[i]);
+          return true;
+        }
+      }
+      return false;
+    };
+
+    /** Apply the active handle drag for pointer doc position `p`. */
+    const dragTransformHandle = (p: Pt) => {
+      if (!xform || !handleDrag) return;
+      const doc = docSize();
+      const C = { x: doc.width / 2, y: doc.height / 2 };
+      const d = handleDrag;
+      if (d.kind === 'rotate') {
+        const { t0, cb, pc, a0 } = d;
+        const newRot = t0.rotation + (Math.atan2(p.y - cb.y, p.x - cb.x) - a0);
+        const m = applyM(t0.scale, t0.scaleY, newRot, pc.x - C.x, pc.y - C.y);
+        xform = { scale: t0.scale, scaleY: t0.scaleY, rotation: newRot, dx: cb.x - C.x - m.x, dy: cb.y - C.y - m.y };
+        pushXform();
+        return;
+      }
+      const { t0, qOpp, axis, grabLen, pivotBounds } = d;
+      const vx = p.x - qOpp.x;
+      const vy = p.y - qOpp.y;
+      let sx = t0.scale;
+      let sy = t0.scaleY;
+      if (d.kind === 'corner') {
+        const r = Math.hypot(vx, vy) / grabLen; // uniform: keep aspect
+        sx = Math.max(0.02, t0.scale * r);
+        sy = Math.max(0.02, t0.scaleY * r);
+      } else {
+        const r = (vx * axis.x + vy * axis.y) / grabLen; // project onto the axis
+        if (d.kind === 'edgeX') sx = Math.max(0.02, t0.scale * r);
+        else sy = Math.max(0.02, t0.scaleY * r);
+      }
+      const m = applyM(sx, sy, t0.rotation, pivotBounds.x - C.x, pivotBounds.y - C.y);
+      xform = { scale: sx, scaleY: sy, rotation: t0.rotation, dx: qOpp.x - C.x - m.x, dy: qOpp.y - C.y - m.y };
+      pushXform();
+    };
+
+    const ensureXform = (): DocTransform | null => {
+      if (!xform) {
+        engine.beginTransform();
+        if (!engine.moveActive) return null; // e.g. hidden layer
+        xform = { dx: 0, dy: 0, scale: 1, rotation: 0 };
+        setTransformPending(true);
+      }
+      return xform;
+    };
+    const pushXform = () => {
+      if (xform) {
+        engine.setTransformParams(xform);
+        markDirty();
+      }
+    };
+    const applyXform = () => {
+      if (!xform) return;
+      // A non-uniform stretch can't be a font size, so it bakes the text to pixels.
+      if (
+        activeIsTextLayer() &&
+        xform.scaleY !== undefined &&
+        Math.abs(xform.scaleY - xform.scale) > 1e-4
+      ) {
+        flashNotice('Text layer rasterized (non-uniform scale)');
+      }
+      engine.endTransform();
+      xform = null;
+      dragBase = null;
+      setTransformPending(false);
+      markDirty();
+    };
+    const cancelXform = () => {
+      if (!xform) return;
+      engine.cancelTransform();
+      xform = null;
+      dragBase = null;
+      setTransformPending(false);
+      markDirty();
+    };
+
+    // Entering move shows the box immediately; leaving commits the pending
+    // transform (Procreate-style). A no-op session commits without history.
+    createEffect(
+      on(
+        () => toolState.tool,
+        (tool, prev) => {
+          if (prev === 'move' && tool !== 'move') applyXform();
+          else if (tool === 'move') {
+            ensureXform();
+            markDirty();
+          }
+        },
+        { defer: true },
+      ),
+    );
+
+    // ── Gradient state ──
+    let gradStart: { x: number; y: number } | null = null;
+
+    // ── Fill mode (Alchemy-style): collect the brush path, draw a live filled
+    // silhouette preview on the overlay, then commit a solid fill on release. ──
+    let fillStroke:
+      | { pts: { x: number; y: number }[]; color: ReturnType<typeof hexToRgb01>; sym: ReturnType<typeof strokeSymmetry> }
+      | null = null;
+
+    // ── Text drag (Text tool): press on a text layer to move it; a tap (no
+    // meaningful drag) opens the editor instead. ──
+    let textDragStart: { id: string; doc: { x: number; y: number }; moved: boolean } | null = null;
+
+    // ── Per-object text transform box (Text tool): scale via a corner, rotate
+    // via the top knob. The session is held on the engine (begin/preview/end);
+    // this just tracks which handle is grabbed + the pinned geometry. ──
+    type Pt2 = { x: number; y: number };
+    let textHandleDrag:
+      | { kind: 'corner'; opp: Pt2; corner0: Pt2; base: TextSpec }
+      | { kind: 'rotate'; center: Pt2; a0: number; base: TextSpec }
+      | null = null;
+
+    /** Rotate-handle position for a text object's quad (matches drawHandleBox). */
+    const textRotatePoint = (quad: { corners: Pt2[]; center: Pt2 }): Pt2 => {
+      const topMid = {
+        x: (quad.corners[0].x + quad.corners[1].x) / 2,
+        y: (quad.corners[0].y + quad.corners[1].y) / 2,
+      };
+      let nx = topMid.x - quad.center.x;
+      let ny = topMid.y - quad.center.y;
+      const len = Math.hypot(nx, ny) || 1;
+      nx /= len;
+      ny /= len;
+      const off = ROT_OFFSET_PX / viewportState.scale;
+      return { x: topMid.x + nx * off, y: topMid.y + ny * off };
+    };
+
+    /** If a handle of the active text object's box is under `p`, grab it. */
+    const grabTextHandle = (p: Pt2): boolean => {
+      const sel = toolState.activeText;
+      if (!sel) return false;
+      const base = engine.textObjectSpec(sel.layerId, sel.objIndex);
+      if (!base) return false;
+      const quad = textObjectQuad(base);
+      if (!quad) return false;
+      const hitR = HANDLE_HIT_PX / viewportState.scale;
+      const near = (q: Pt2) => Math.hypot(p.x - q.x, p.y - q.y) <= hitR;
+      if (near(textRotatePoint(quad))) {
+        if (!engine.beginTextObjectEdit(sel.layerId, sel.objIndex)) return false;
+        textHandleDrag = {
+          kind: 'rotate',
+          center: quad.center,
+          a0: Math.atan2(p.y - quad.center.y, p.x - quad.center.x),
+          base,
+        };
+        return true;
+      }
+      for (let i = 0; i < 4; i++) {
+        if (near(quad.corners[i])) {
+          if (!engine.beginTextObjectEdit(sel.layerId, sel.objIndex)) return false;
+          textHandleDrag = { kind: 'corner', opp: quad.corners[(i + 2) % 4], corner0: quad.corners[i], base };
+          return true;
+        }
+      }
+      return false;
+    };
+
+    /** Apply the in-progress text handle drag to a doc-space pointer point. */
+    const dragTextHandle = (p: Pt2): void => {
+      const d = textHandleDrag;
+      if (!d) return;
+      const base = d.base;
+      if (d.kind === 'rotate') {
+        const da = Math.atan2(p.y - d.center.y, p.x - d.center.x) - d.a0;
+        const cos = Math.cos(da);
+        const sin = Math.sin(da);
+        const rx = base.x - d.center.x;
+        const ry = base.y - d.center.y;
+        engine.previewTextObjectSpec({
+          ...base,
+          x: d.center.x + cos * rx - sin * ry,
+          y: d.center.y + sin * rx + cos * ry,
+          rotation: base.rotation + da,
+        });
+      } else {
+        const l0 = Math.hypot(d.corner0.x - d.opp.x, d.corner0.y - d.opp.y) || 1;
+        const k = Math.max(0.05, Math.hypot(p.x - d.opp.x, p.y - d.opp.y) / l0);
+        engine.previewTextObjectSpec({
+          ...base,
+          x: d.opp.x + k * (base.x - d.opp.x),
+          y: d.opp.y + k * (base.y - d.opp.y),
+          fontSizePx: base.fontSizePx * k,
+          letterSpacing: base.letterSpacing * k,
+          boxWidth: base.boxWidth !== undefined ? base.boxWidth * k : undefined,
+        });
+      }
+      markDirty();
+    };
+
+    // ── QuickShape (draw-and-hold to snap, then edit handles) ──
+    // Works for brush/eraser strokes and the smudge/wet pickup path.
+    const HOLD_MS = 600;
+    type ShapeCtx =
+      | {
+          kind: 'brush';
+          eb: ReturnType<typeof effectiveBrush>;
+          color: ReturnType<typeof hexToRgb01>;
+          erase: boolean;
+          sym: ReturnType<typeof strokeSymmetry>;
+        }
+      | {
+          kind: 'smudge';
+          size: number;
+          /** Smear strength (smudge-tool strength or a wet brush's wetness). */
+          opacity: number;
+          color: ReturnType<typeof hexToRgb01> | null;
+          /** Wet-brush mixing (absent = pure smudge tool). */
+          wet?: { mix: number; load: number; pigment?: boolean };
+          sym: ReturnType<typeof strokeSymmetry>;
+        };
+    let shapePts: { x: number; y: number }[] = [];
+    let shapeHoldTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastShift = false;
+    // Last collected client position — quick-shape snaps after the pointer goes
+    // idle (no re-arm) for HOLD_MS. A mouse held still emits no moves; a stylus
+    // keeps emitting jittery moves, which would re-arm forever and never snap.
+    // So we ignore sub-threshold movement and let the hold timer run out.
+    let shapeLastClient: { x: number; y: number } | null = null;
+    const SHAPE_MOVE_EPS = 3; // CSS px dead-zone for pen jitter
+    let shapeCtx: ShapeCtx | null = null;
+    // After a snap + lift, the shape stays editable until committed.
+    let shapeEdit: { shape: QuickShape; ctx: ShapeCtx } | null = null;
+    let shapeDragHandle: string | null = null;
+
+    const clearShapeHold = () => {
+      if (shapeHoldTimer !== null) {
+        clearTimeout(shapeHoldTimer);
+        shapeHoldTimer = null;
+      }
+    };
+    const resetShapeState = () => {
+      clearShapeHold();
+      shapePts = [];
+      shapeCtx = null;
+      shapeLastClient = null;
+    };
+    const armShapeHold = () => {
+      clearShapeHold();
+      shapeHoldTimer = setTimeout(fireQuickShape, HOLD_MS);
+    };
+    /** Collect a quick-shape sample, re-arming the idle timer — but only when the
+     * pointer has actually moved past the jitter dead-zone, so a held stylus can
+     * still go "idle" and snap (a mouse just stops emitting moves). */
+    const noteShapePoint = (e: PointerEvent) => {
+      if (!shapeCtx) return;
+      lastShift = e.shiftKey;
+      if (
+        shapeLastClient &&
+        Math.hypot(e.clientX - shapeLastClient.x, e.clientY - shapeLastClient.y) < SHAPE_MOVE_EPS
+      ) {
+        return; // within jitter — let the existing hold timer run out
+      }
+      shapeLastClient = { x: e.clientX, y: e.clientY };
+      shapePts.push(toDocRaw(e.clientX, e.clientY));
+      armShapeHold();
+    };
+    /** Re-stroke an arbitrary sampled path through the brush/smudge engine
+     *  (fresh each call — cancels any in-progress stroke first). */
+    const restrokePath = (path: { x: number; y: number }[], ctx: ShapeCtx) => {
+      if (path.length < 2) return;
+      const rest = path.slice(1).map((p) => ({ x: p.x, y: p.y, pressure: 1 }));
+      if (ctx.kind === 'brush') {
+        engine.cancelStroke();
+        engine.beginStroke({ ...path[0], pressure: 1 }, ctx.eb, ctx.color, ctx.erase, ctx.sym);
+        engine.continueStroke(rest);
+      } else {
+        engine.cancelSmudge();
+        engine.beginSmudge({ ...path[0], pressure: 1 }, ctx.size, ctx.opacity, ctx.color, ctx.sym, ctx.wet);
+        engine.continueSmudge(rest);
+      }
+    };
+    /** Re-stroke an ideal QuickShape's path through the brush/smudge engine. */
+    const restrokeShape = (shape: QuickShape, ctx: ShapeCtx) => {
+      restrokePath(samplePath(shape, 2), ctx);
+    };
+    const shapeStrokeActive = () => engine.strokeActive || engine.smudgeActive;
+    function fireQuickShape(): void {
+      shapeHoldTimer = null;
+      if (!shapeCtx || shapeEdit || !shapeStrokeActive()) return;
+      const shape = recognizeShape(shapePts, lastShift);
+      if (!shape) return;
+      restrokeShape(shape, shapeCtx);
+      shapeEdit = { shape, ctx: shapeCtx }; // becomes editable after lift
+      markDirty();
+    }
+    const hitShapeHandle = (p: { x: number; y: number }): string | null => {
+      if (!shapeEdit) return null;
+      const r = 13 / viewportState.scale;
+      for (const h of shapeHandles(shapeEdit.shape)) {
+        if (Math.hypot(p.x - h.x, p.y - h.y) < r) return h.id;
+      }
+      return null;
+    };
+    const commitShapeEdit = () => {
+      if (!shapeEdit) return;
+      const kind = shapeEdit.ctx.kind;
+      shapeEdit = null;
+      shapeDragHandle = null;
+      resetShapeState();
+      if (kind === 'brush') engine.endStroke();
+      else engine.endSmudge();
+      markDirty();
+    };
+    const cancelShapeEdit = () => {
+      if (!shapeEdit) return;
+      const kind = shapeEdit.ctx.kind;
+      shapeEdit = null;
+      shapeDragHandle = null;
+      resetShapeState();
+      if (kind === 'brush') engine.cancelStroke();
+      else engine.cancelSmudge();
+      markDirty();
+    };
+
+    // ── Selection tool state ──
+    let selMode: 'replace' | 'add' | 'subtract' = 'replace';
+    let selDragStart: SelPoint | null = null; // rect/ellipse anchor
+    let lassoPoints: SelPoint[] = []; // freehand lasso path
+    let polyPoints: SelPoint[] = []; // polygon vertices (across taps)
+    let polyCursor: SelPoint | null = null; // live cursor for the rubber-band edge
+
+    /** Live filled-silhouette preview for fill mode (Alchemy). Drawn each frame
+     * while dragging; the real opaque fill commits to the layer on release. */
+    const drawFillDraft = (ctx: CanvasRenderingContext2D) => {
+      if (!fillStroke || fillStroke.pts.length < 2) return;
+      const v = viewSize();
+      const doc = docSize();
+      const [r, g, b] = fillStroke.color;
+      // Replicate the silhouette through the active symmetry transforms (mirror /
+      // mandala) so the preview matches what commits; no symmetry = one copy.
+      const copies =
+        fillStroke.sym && fillStroke.sym.length > 0
+          ? fillStroke.sym.map((tf) => fillStroke!.pts.map((p) => applyTransform(tf, p.x, p.y)))
+          : [fillStroke.pts];
+      ctx.save();
+      // Slightly translucent so it reads as a preview; the commit is opaque.
+      ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, 0.78)`;
+      for (const copy of copies) {
+        const pts = copy.map((p) => documentToScreen(p, viewportState, v, doc));
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.closePath();
+        ctx.fill('evenodd');
+      }
+      ctx.restore();
+    };
+
+    /** Draw the in-progress polygon (edges + rubber-band + vertices) on the
+     * overlay, so it's visible from the first click — the rasterised selection
+     * mask only shows area once there are 3+ points. */
+    const drawPolyDraft = (ctx: CanvasRenderingContext2D) => {
+      if (toolState.tool !== 'select-poly' || polyPoints.length === 0) return;
+      const v = viewSize();
+      const doc = docSize();
+      const pts = polyPoints.map((p) => documentToScreen(p, viewportState, v, doc));
+      ctx.save();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      if (polyCursor) {
+        const c = documentToScreen(polyCursor, viewportState, v, doc);
+        ctx.lineTo(c.x, c.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const closeable = polyPoints.length > 2;
+      for (let i = 0; i < pts.length; i++) {
+        const first = i === 0;
+        ctx.beginPath();
+        ctx.arc(pts[i].x, pts[i].y, first && closeable ? 5 : 3, 0, Math.PI * 2);
+        ctx.fillStyle = first ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    /** QuickShape edit handles (drawn while a snapped shape is editable). */
+    const drawShapeHandles = (ctx: CanvasRenderingContext2D) => {
+      if (!shapeEdit) return;
+      const v = viewSize();
+      const doc = docSize();
+      ctx.save();
+      for (const h of shapeHandles(shapeEdit.shape)) {
+        const s = documentToScreen({ x: h.x, y: h.y }, viewportState, v, doc);
+        ctx.beginPath();
+        if (h.id === 'rot') {
+          ctx.arc(s.x, s.y, 6, 0, Math.PI * 2);
+        } else {
+          ctx.rect(s.x - 5, s.y - 5, 10, 10);
+        }
+        ctx.fillStyle = h.id === shapeDragHandle ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    // Per-object text transform box (Text tool): corners (uniform scale) + a
+    // rotate knob, hugging the selected object's glyphs at any rotation.
+    const drawTextTransformBox = (ctx: CanvasRenderingContext2D) => {
+      if (toolState.tool !== 'text' || textEdit()) return;
+      const sel = toolState.activeText;
+      if (!sel) return;
+      const spec = engine.textObjectSpec(sel.layerId, sel.objIndex);
+      if (!spec) return;
+      const quad = textObjectQuad(spec);
+      if (!quad) return;
+      const topMid = {
+        x: (quad.corners[0].x + quad.corners[1].x) / 2,
+        y: (quad.corners[0].y + quad.corners[1].y) / 2,
+      };
+      let nx = topMid.x - quad.center.x;
+      let ny = topMid.y - quad.center.y;
+      const len = Math.hypot(nx, ny) || 1;
+      nx /= len;
+      ny /= len;
+      const off = ROT_OFFSET_PX / viewportState.scale;
+      const rotate = { x: topMid.x + nx * off, y: topMid.y + ny * off };
+      drawHandleBox(ctx, quad.corners, [], rotate, viewportState, viewSize(), docSize(), {
+        edges: false,
+      });
+    };
+
+    const selModeFrom = (e: PointerEvent): 'replace' | 'add' | 'subtract' =>
+      e.altKey ? 'subtract' : e.shiftKey ? 'add' : 'replace';
+
+    const commitPoly = () => {
+      if (polyPoints.length > 2) {
+        engine.setSelectionPreview(polyPoints, selMode);
+        engine.commitSelectionPreview();
+      } else {
+        engine.cancelSelectionPreview();
+      }
+      polyPoints = [];
+      polyCursor = null;
+      markDirty();
+    };
+
+    const resetSelectionDrafts = () => {
+      selDragStart = null;
+      lassoPoints = [];
+      polyPoints = [];
+      polyCursor = null;
+    };
+
+    const selectionBegin = (e: PointerEvent) => {
+      const tool = toolState.tool;
+      const p = toDocRaw(e.clientX, e.clientY);
+      if (tool === 'select-poly') {
+        if (polyPoints.length === 0) selMode = selModeFrom(e);
+        // Tapping near the first vertex closes the polygon.
+        const first = polyPoints[0];
+        const closeDist = 12 / viewportState.scale;
+        if (first && polyPoints.length > 2 && Math.hypot(p.x - first.x, p.y - first.y) < closeDist) {
+          commitPoly();
+          return;
+        }
+        polyPoints.push(p);
+        engine.setSelectionPreview(polyPoints, selMode);
+        markDirty();
+        return;
+      }
+      selMode = selModeFrom(e);
+      if (tool === 'select-lasso') {
+        lassoPoints = [p];
+      } else {
+        selDragStart = p;
+      }
+      engine.setSelectionPreview(
+        tool === 'select-lasso' ? lassoPoints : rectPolygon(p, p),
+        selMode,
+      );
+      markDirty();
+    };
+
+    const selectionExtend = (e: PointerEvent) => {
+      const tool = toolState.tool;
+      if (tool === 'select-poly') return; // vertices are placed on taps
+      const p = toDocRaw(e.clientX, e.clientY);
+      if (tool === 'select-lasso') {
+        if (lassoPoints.length === 0) return;
+        lassoPoints.push(p);
+        engine.setSelectionPreview(lassoPoints, selMode);
+      } else if (selDragStart) {
+        const poly =
+          tool === 'select-ellipse'
+            ? ellipsePolygon(selDragStart, p)
+            : rectPolygon(selDragStart, p);
+        engine.setSelectionPreview(poly, selMode);
+      }
+      markDirty();
+    };
+
+    const selectionEnd = (cancel: boolean) => {
+      if (toolState.tool === 'select-poly') return; // poly commits on close
+      if (cancel) engine.cancelSelectionPreview();
+      else engine.commitSelectionPreview();
+      selDragStart = null;
+      lassoPoints = [];
+      markDirty();
+    };
+
+    // ── Symmetry guide: axis dragging (edit mode) ──
+    let symAxisDragging = false;
+    /** Update the symmetry centre/axis to the pointer, constrained per mode. */
+    const dragSymmetryAxis = (e: PointerEvent) => {
+      const p = toDocRaw(e.clientX, e.clientY);
+      const { width: dw, height: dh } = docSize();
+      const sym = guidesState.symmetry;
+      const cx = sym.mode === 'horizontal' ? sym.cx : p.x / dw;
+      const cy = sym.mode === 'vertical' ? sym.cy : p.y / dh;
+      setSymmetryCenter(cx, cy);
+      markDirty();
+    };
+
+    // ── Perspective guide: VP dragging (edit mode) + stroke snapping ──
+    let vpDragIndex: number | null = null;
+    // Snap line for the active stroke: origin (doc) + chosen unit direction.
+    let snapLine: { ox: number; oy: number; dx: number; dy: number } | null = null;
+    let snapOrigin: { x: number; y: number } | null = null; // pending until first move
+    // Fish-eye: a chosen arc (circle through a pole-pair) or radial line to snap to.
+    type FisheyeCurve =
+      | { kind: 'circle'; cx: number; cy: number; r: number }
+      | { kind: 'line'; ox: number; oy: number; dx: number; dy: number };
+    let snapCurve: FisheyeCurve | null = null; // SOFT curved snap target
+
+    /** In edit mode, start dragging the VP under the pointer; returns true if grabbed. */
+    const tryGrabVanishingPoint = (e: PointerEvent): boolean => {
+      const persp = guidesState.perspective;
+      if (!persp.enabled || !persp.editing) return false;
+      const p = toDocRaw(e.clientX, e.clientY);
+      const { width: dw, height: dh } = docSize();
+      const hitR = (VP_HANDLE_RADIUS + 6) / viewportState.scale;
+      let best = -1;
+      let bestD = hitR;
+      persp.points.forEach((vpp, i) => {
+        const d = Math.hypot(vpp.x * dw - p.x, vpp.y * dh - p.y);
+        if (d <= bestD) {
+          bestD = d;
+          best = i;
+        }
+      });
+      if (best < 0) return true; // editing consumes the event even on a miss (no paint)
+      vpDragIndex = best;
+      return true;
+    };
+
+    /** Pick the VP most collinear with the initial stroke direction, set the snap line. */
+    // Direction-read thresholds (doc px). Read the axis once the stroke has
+    // moved a little, but keep *re-choosing* it until the stroke is clearly
+    // underway, then lock — so a jittery/sideways lead-in (common with a stylus,
+    // worse when zoomed out) can't permanently bend the whole line.
+    const SNAP_READ_MIN = 6;
+    const SNAP_COMMIT = 24;
+    // Candidate snap directions from `origin`: one per VP (the stroke line passes
+    // *through* the VP) when `includeVP`, plus horizontal/vertical axes from the
+    // H/V or grid toggles. 1- and 2-point perspective have no vertical VP, yet
+    // verticals stay vertical there — so add an upright axis too (unless H/V
+    // already supplies it, or a VP already runs near-vertical and should own it).
+    const buildSnapCandidates = (origin: { x: number; y: number }, includeVP: boolean) => {
+      const persp = guidesState.perspective;
+      const hvSnap = guidesState.snapHV;
+      const { width: dw, height: dh } = docSize();
+      const cands: { dx: number; dy: number }[] = [];
+      if (includeVP && persp.enabled) {
+        for (const vpp of persp.points) {
+          const vx = vpp.x * dw - origin.x;
+          const vy = vpp.y * dh - origin.y;
+          const vlen = Math.hypot(vx, vy);
+          if (vlen < 1e-3) continue;
+          cands.push({ dx: vx / vlen, dy: vy / vlen });
+        }
+        const VERT_TOL = 0.94; // a VP within ~20° of vertical already owns "up"
+        if (!hvSnap && !cands.some((c) => Math.abs(c.dy) > VERT_TOL)) {
+          cands.push({ dx: 0, dy: 1 });
+        }
+      }
+      if (hvSnap || gridSnapOn()) {
+        cands.push({ dx: 1, dy: 0 });
+        cands.push({ dx: 0, dy: 1 });
+      }
+      return cands;
+    };
+    const pickAxis = (cands: { dx: number; dy: number }[], dx: number, dy: number) => {
+      let best: { dx: number; dy: number } | null = null;
+      let bestScore = -1;
+      for (const c of cands) {
+        const score = Math.abs(dx * c.dx + dy * c.dy);
+        if (score > bestScore) {
+          bestScore = score;
+          best = c;
+        }
+      }
+      return best;
+    };
+    /** Best snap axis through `origin` for the current drag direction (hard line:
+     *  re-evaluated every move, never locked). */
+    const bestSnapAxis = (origin: { x: number; y: number }, cur: { x: number; y: number }) => {
+      let dx = cur.x - origin.x;
+      let dy = cur.y - origin.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-3) return null;
+      dx /= len;
+      dy /= len;
+      return pickAxis(buildSnapCandidates(origin, true), dx, dy);
+    };
+    const initSnapLine = (cur: { x: number; y: number }) => {
+      if (!snapOrigin) return;
+      const persp = guidesState.perspective;
+      const perspSnap = persp.enabled && persp.snap === 'soft' && !persp.editing;
+      let dx = cur.x - snapOrigin.x;
+      let dy = cur.y - snapOrigin.y;
+      const len = Math.hypot(dx, dy);
+      if (len < SNAP_READ_MIN) return; // wait for enough movement to read a direction
+      dx /= len;
+      dy /= len;
+      // Fish-eye SOFT: snap to the nearest arc/radial instead of a straight line.
+      if (perspSnap && curvedPerspActive()) {
+        snapCurve = pickFisheyeCurve(snapOrigin, cur);
+        snapLine = null;
+      } else {
+        const best = pickAxis(buildSnapCandidates(snapOrigin, perspSnap), dx, dy);
+        if (best) snapLine = { ox: snapOrigin.x, oy: snapOrigin.y, dx: best.dx, dy: best.dy };
+      }
+      // Keep re-evaluating (snapOrigin stays set) until the stroke is long
+      // enough to trust; then lock the axis for the rest of the stroke.
+      if (len >= SNAP_COMMIT) snapOrigin = null;
+    };
+
+    /** Symmetry transforms for a new stroke (undefined = symmetry off). */
+    const strokeSymmetry = () =>
+      guidesState.symmetry.mode !== 'off'
+        ? buildSymmetryTransforms(
+            guidesState.symmetry.mode,
+            docSize(),
+            guidesState.symmetry.cx,
+            guidesState.symmetry.cy,
+            guidesState.symmetry.radialCount,
+            guidesState.symmetry.angle,
+          )
+        : undefined;
+
+    /** Nearest grid intersection (finest drawn step = size / subdivisions). */
+    const snapToGridNode = (p: { x: number; y: number }) => {
+      const g = guidesState.grid;
+      const step = Math.max(1, g.size / Math.max(1, g.subdivisions));
+      return { x: Math.round(p.x / step) * step, y: Math.round(p.y / step) * step };
+    };
+    const gridSnapOn = () => guidesState.grid.enabled && guidesState.grid.snap;
+
+    /** Arm line snapping (perspective VPs, H/V, and/or grid) for a stroke
+     * starting at doc point `o`; the axis is chosen on the first moves. Grid
+     * snap anchors the line to the nearest grid intersection. */
+    // Freehand live snap is armed only for SOFT perspective (HARD uses the
+    // preview-commit line below; OFF doesn't snap) plus H/V and grid.
+    const softPerspActive = () => {
+      const p = guidesState.perspective;
+      return p.enabled && p.snap === 'soft' && !p.editing;
+    };
+    /** How far a SOFT-snapped point is pulled toward the line (0 = freehand, 1 = hard). */
+    const SOFT_SNAP_STRENGTH = 0.7;
+    const armSnap = (o: { x: number; y: number }) => {
+      if (softPerspActive() || guidesState.snapHV || gridSnapOn()) {
+        snapOrigin = gridSnapOn() ? snapToGridNode(o) : { x: o.x, y: o.y };
+        snapLine = null;
+        snapCurve = null;
+      }
+    };
+
+    /** Project a doc point onto the active snap line. SOFT perspective only pulls
+     *  partway toward the line, so the stroke stays sketchy/wobbly. */
+    const applySnap = (p: { x: number; y: number }) => {
+      if (snapOrigin) initSnapLine(p);
+      const proj = snapCurve
+        ? projectToCurve(snapCurve, p)
+        : snapLine
+          ? (() => {
+              const t = (p.x - snapLine.ox) * snapLine.dx + (p.y - snapLine.oy) * snapLine.dy;
+              return { x: snapLine.ox + t * snapLine.dx, y: snapLine.oy + t * snapLine.dy };
+            })()
+          : null;
+      if (!proj) return p;
+      if (softPerspActive()) {
+        return {
+          x: p.x + (proj.x - p.x) * SOFT_SNAP_STRENGTH,
+          y: p.y + (proj.y - p.y) * SOFT_SNAP_STRENGTH,
+        };
+      }
+      return proj;
+    };
+
+    // ── Hard perspective line: a preview that re-aims to the nearest VP as you
+    // drag and only commits on release (reuses QuickShape's restroke machinery). ──
+    let perspLine: { origin: { x: number; y: number } } | null = null;
+    const hardPerspActive = () => {
+      const p = guidesState.perspective;
+      return p.enabled && p.snap === 'hard' && !p.editing;
+    };
+    /** Project the cursor onto the best VP axis → the line's far endpoint. */
+    const perspLineEnd = (cur: { x: number; y: number }) => {
+      if (!perspLine) return cur;
+      const axis = bestSnapAxis(perspLine.origin, cur);
+      if (!axis) return cur;
+      const t = (cur.x - perspLine.origin.x) * axis.dx + (cur.y - perspLine.origin.y) * axis.dy;
+      return { x: perspLine.origin.x + t * axis.dx, y: perspLine.origin.y + t * axis.dy };
+    };
+
+    // ── Fish-eye (5-point spherical) snapping: strokes follow circular arcs (the
+    // L/R and T/B pole families) or straight radial lines through the centre. The
+    // curve is fixed by the stroke's anchor; the family is chosen by drag direction. ──
+    let perspArc: { origin: { x: number; y: number } } | null = null;
+    const curvedPerspActive = () => {
+      const p = guidesState.perspective;
+      return p.enabled && p.curved && !p.editing && p.points.length >= 5;
+    };
+    const fisheyePoles = () => {
+      if (!curvedPerspActive()) return null;
+      const { width: dw, height: dh } = docSize();
+      const pts = guidesState.perspective.points;
+      const s = (i: number) => ({ x: pts[i].x * dw, y: pts[i].y * dh });
+      return { L: s(0), R: s(1), T: s(2), B: s(3), O: s(4) };
+    };
+    const unit = (x: number, y: number) => {
+      const l = Math.hypot(x, y);
+      return l < 1e-6 ? null : { x: x / l, y: y / l };
+    };
+    /** Pick the fish-eye curve through `anchor` whose tangent best matches the
+     *  drag direction: arc through L/R, arc through T/B, or the radial line. */
+    const pickFisheyeCurve = (anchor: { x: number; y: number }, cur: { x: number; y: number }): FisheyeCurve | null => {
+      const poles = fisheyePoles();
+      if (!poles) return null;
+      const d = unit(cur.x - anchor.x, cur.y - anchor.y);
+      if (!d) return null;
+      const cands: { curve: FisheyeCurve; tx: number; ty: number }[] = [];
+      const addArc = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+        const c = circleThrough(a, b, anchor);
+        if (c) {
+          const t = unit(-(anchor.y - c.cy), anchor.x - c.cx); // tangent ⊥ radius
+          if (t) cands.push({ curve: { kind: 'circle', cx: c.cx, cy: c.cy, r: c.r }, tx: t.x, ty: t.y });
+        } else {
+          const u = unit(b.x - a.x, b.y - a.y); // collinear → straight line through anchor
+          if (u) cands.push({ curve: { kind: 'line', ox: anchor.x, oy: anchor.y, dx: u.x, dy: u.y }, tx: u.x, ty: u.y });
+        }
+      };
+      addArc(poles.L, poles.R);
+      addArc(poles.T, poles.B);
+      const rad = unit(poles.O.x - anchor.x, poles.O.y - anchor.y); // radial line through centre
+      if (rad) cands.push({ curve: { kind: 'line', ox: anchor.x, oy: anchor.y, dx: rad.x, dy: rad.y }, tx: rad.x, ty: rad.y });
+      let best: FisheyeCurve | null = null;
+      let score = -1;
+      for (const c of cands) {
+        const s = Math.abs(d.x * c.tx + d.y * c.ty);
+        if (s > score) {
+          score = s;
+          best = c.curve;
+        }
+      }
+      return best;
+    };
+    const projectToCurve = (curve: FisheyeCurve, p: { x: number; y: number }) => {
+      if (curve.kind === 'circle') {
+        const dx = p.x - curve.cx;
+        const dy = p.y - curve.cy;
+        const l = Math.hypot(dx, dy);
+        if (l < 1e-6) return p;
+        return { x: curve.cx + (dx / l) * curve.r, y: curve.cy + (dy / l) * curve.r };
+      }
+      const t = (p.x - curve.ox) * curve.dx + (p.y - curve.oy) * curve.dy;
+      return { x: curve.ox + t * curve.dx, y: curve.oy + t * curve.dy };
+    };
+    /** Sample the path from `origin` to `end` along the curve (hard arc → polyline). */
+    const sampleCurve = (curve: FisheyeCurve, origin: { x: number; y: number }, end: { x: number; y: number }) => {
+      if (curve.kind === 'line') return [origin, end];
+      const { cx, cy, r } = curve;
+      const a0 = Math.atan2(origin.y - cy, origin.x - cx);
+      const a1 = Math.atan2(end.y - cy, end.x - cx);
+      let d = a1 - a0;
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      const n = Math.max(2, Math.ceil((Math.abs(d) * r) / 4)); // ~4 doc-px steps
+      const pts: { x: number; y: number }[] = [];
+      for (let i = 0; i <= n; i++) {
+        const a = a0 + (d * i) / n;
+        pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
+      }
+      return pts;
+    };
+
+    // ── ColorDrop (drag a colour swatch onto the canvas to flood-fill) ──
+    // Positioning: while dragging over the canvas the fill previews under the
+    // pointer. Pause ~300ms → the seed locks and horizontal sliding tunes the
+    // threshold (Procreate "ColorDrop, continue to adjust"). Release commits.
+    {
+      const CD_LOCK_MS = 300;
+      const CD_MOVE_EPS = 5; // px of jitter tolerated while waiting to lock
+      const CD_TOL_PER_PX = 1 / 400; // horizontal px → threshold (full range ≈ 400px)
+      let cdHex = '#000000';
+      let cdActive = false; // engine session started
+      let cdLocked = false;
+      let cdSeedDoc: { x: number; y: number } | null = null;
+      let cdLockX = 0;
+      let cdBaseTol = 0;
+      let cdHoldTimer: ReturnType<typeof setTimeout> | null = null;
+      let cdLast = { x: 0, y: 0 };
+      const cdColor = () => hexToRgb01(cdHex);
+      const overCanvas = (cx: number, cy: number) => {
+        const r = canvas.getBoundingClientRect();
+        return cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom;
+      };
+      const cdClearHold = () => {
+        if (cdHoldTimer) clearTimeout(cdHoldTimer);
+        cdHoldTimer = null;
+      };
+      const cdArmHold = () => {
+        cdClearHold();
+        cdHoldTimer = setTimeout(() => {
+          if (!cdActive || cdLocked) return;
+          cdLocked = true;
+          cdSeedDoc = toDocRaw(cdLast.x, cdLast.y);
+          cdLockX = cdLast.x;
+          cdBaseTol = toolState.fillTolerance;
+          setColorDropHud(true, cdBaseTol);
+        }, CD_LOCK_MS);
+      };
+      const cdReset = () => {
+        cdClearHold();
+        cdActive = false;
+        cdLocked = false;
+        cdSeedDoc = null;
+        setColorDropHud(false, 0);
+      };
+      registerColorDropHandler({
+        start: (cx, cy, hex) => {
+          cdHex = hex;
+          cdLocked = false;
+          cdActive = false;
+          cdLast = { x: cx, y: cy };
+          if (overCanvas(cx, cy)) {
+            cdActive = engine.beginColorDrop(toDocRaw(cx, cy), cdColor(), toolState.fillTolerance, toolState.fillGrow);
+            markDirty();
+            cdArmHold();
+          }
+        },
+        move: (cx, cy) => {
+          const moved = Math.hypot(cx - cdLast.x, cy - cdLast.y);
+          cdLast = { x: cx, y: cy };
+          if (!overCanvas(cx, cy)) {
+            // Left the canvas — drop the preview but keep the drag alive to re-enter.
+            if (cdActive) {
+              engine.cancelColorDrop();
+              cdReset();
+              markDirty();
+            }
+            return;
+          }
+          if (cdLocked && cdSeedDoc) {
+            const tol = Math.min(1, Math.max(0, cdBaseTol + (cx - cdLockX) * CD_TOL_PER_PX));
+            setFillTolerance(tol);
+            setColorDropHud(true, tol);
+            engine.updateColorDrop(cdSeedDoc, cdColor(), tol, toolState.fillGrow);
+            markDirty();
+            return;
+          }
+          // Positioning: seed follows the pointer.
+          const p = toDocRaw(cx, cy);
+          if (!cdActive) cdActive = engine.beginColorDrop(p, cdColor(), toolState.fillTolerance, toolState.fillGrow);
+          else engine.updateColorDrop(p, cdColor(), toolState.fillTolerance, toolState.fillGrow);
+          markDirty();
+          // Real movement keeps positioning (re-arm the lock timer); holding still
+          // lets the timer fire and lock the seed for threshold adjustment.
+          if (moved >= CD_MOVE_EPS) cdArmHold();
+        },
+        commit: () => {
+          if (cdActive) {
+            engine.commitColorDrop();
+            pushRecent(cdHex);
+          }
+          cdReset();
+          markDirty();
+        },
+        cancel: () => {
+          if (cdActive) engine.cancelColorDrop();
+          cdReset();
+          markDirty();
+        },
+      });
+    }
+
+    const paintSink: PaintSink = {
+      begin(e) {
+        if (replayActive || replayState.exporting) return; // disabled during replay/export
+        // Color-to-Alpha eyedropper armed: this click samples the target colour
+        // from the canvas (composited doc) and feeds it to the adjustment.
+        if (adjustmentsState.sampling) {
+          const hex = engine.pickColor(toDocRaw(e.clientX, e.clientY));
+          if (hex) setAdjustmentParam({ target: hexToRgb01(hex) });
+          setAdjustmentSampling(false);
+          return;
+        }
+        const tool = toolState.tool;
+        // A text editor is open. With the Text tool, a click elsewhere on the
+        // canvas commits the current text and immediately starts a new one at
+        // that point (or edits a text layer there) — one gesture, not the old
+        // commit-then-click-again two-step. For any other tool, just let the
+        // textarea's blur commit and ignore the canvas input.
+        if (textEdit()) {
+          if (tool === 'text') {
+            const at = toDocRaw(e.clientX, e.clientY);
+            void commitTextEditor().then(() => openTextEditor(at));
+          }
+          return;
+        }
+        if (tool === 'text') {
+          const at = toDocRaw(e.clientX, e.clientY);
+          // Grab a transform handle of the selected object's box first (scale /
+          // rotate), so handles win over the move/edit fall-through.
+          if (grabTextHandle(at)) {
+            markDirty();
+            return;
+          }
+          // Press on an existing text layer → select it + start a potential
+          // drag-to-move; a tap that doesn't move opens the editor (handled in
+          // `end`). Press on empty space → new text immediately.
+          const hit = engine.textLayerAt(at);
+          if (hit && engine.beginTextMove(hit.id, hit.index)) {
+            setActiveLayer(hit.id);
+            selectTextObject(hit.id, hit.index, hit.spec);
+            textDragStart = { id: hit.id, doc: at, moved: false };
+          } else {
+            openTextEditor(at);
+          }
+          return;
+        }
+        // Editing a snapped QuickShape: grab a handle, or commit by tapping off.
+        if (shapeEdit) {
+          const h = hitShapeHandle(toDocRaw(e.clientX, e.clientY));
+          if (h) {
+            shapeDragHandle = h;
+            return;
+          }
+          commitShapeEdit();
+          return;
+        }
+        // Editing a guide suspends painting (drag the axis / VP handles instead).
+        if (guidesState.symmetry.editing && guidesState.symmetry.mode !== 'off') {
+          symAxisDragging = true;
+          dragSymmetryAxis(e);
+          return;
+        }
+        if (tryGrabVanishingPoint(e)) {
+          markDirty();
+          return;
+        }
+        if (isSelectTool(tool)) {
+          selectionBegin(e);
+          return;
+        }
+        // Alt+click (mouse/pen) = eyedropper, like every desktop paint app.
+        if (e.altKey) {
+          pickAt({ x: e.clientX, y: e.clientY });
+          return;
+        }
+        // Painting is disabled on text (vector) layers — they must be converted
+        // to a paint layer first. Liquify/adjustments instead auto-rasterize.
+        if (isPaintTool(tool) && activeIsTextLayer()) {
+          flashNotice('Text layer — “Convert to paint layer” to draw on it');
+          return;
+        }
+        if (tool === 'fill') {
+          const hex = currentHex();
+          engine.floodFill(toDocRaw(e.clientX, e.clientY), hexToRgb01(hex), toolState.fillTolerance, toolState.fillGrow);
+          pushRecent(hex);
+          markDirty();
+          return;
+        }
+        if (tool === 'move') {
+          const t = ensureXform();
+          if (!t) return;
+          const p = toDocRaw(e.clientX, e.clientY);
+          // Grab a corner (scale) or rotate handle if the pointer is on one;
+          // otherwise drag anywhere to move.
+          if (grabTransformHandle(p)) {
+            markDirty();
+            return;
+          }
+          dragBase = { ...t };
+          moveStartDoc = p;
+          return;
+        }
+        if (tool === 'liquify') {
+          // Liquify is allowed on a text layer but rasterizes it (on commit).
+          if (activeIsTextLayer()) flashNotice('Text layer rasterized for Liquify');
+          engine.beginLiquify(
+            toDocRaw(e.clientX, e.clientY),
+            toolState.liquifyMode,
+            brushState.size,
+            toolState.liquifyStrength,
+          );
+          markDirty();
+          return;
+        }
+        if (tool === 'smudge') {
+          const p = toDocRaw(e.clientX, e.clientY);
+          const sym = strokeSymmetry();
+          const strength = toolState.smudgeStrength;
+          engine.beginSmudge({ ...p, pressure: 1 }, brushState.size, strength, null, sym);
+          armSnap(p);
+          if (engine.smudgeActive) {
+            resetShapeState();
+            lastShift = e.shiftKey;
+            shapeCtx = { kind: 'smudge', size: brushState.size, opacity: strength, color: null, sym };
+            shapePts = [p];
+            armShapeHold();
+          }
+          markDirty();
+          return;
+        }
+        if (tool === 'gradient') {
+          gradStart = toDocRaw(e.clientX, e.clientY);
+          const hex = currentHex();
+          engine.beginGradient(brushState.opacity);
+          engine.updateGradient(gradStart, gradStart, hexToRgb01(hex));
+          pushRecent(hex);
+          markDirty();
+          return;
+        }
+        // Fill mode (Alchemy-style): a brush stroke becomes a solid filled
+        // silhouette. Collect the raw path; a live preview renders on the overlay
+        // and the fill commits on release. Eraser keeps its normal behaviour.
+        if (tool === 'brush' && toolState.fillShapeMode) {
+          const hex = currentHex();
+          fillStroke = { pts: [toDocRaw(e.clientX, e.clientY)], color: hexToRgb01(hex), sym: strokeSymmetry() };
+          pushRecent(hex);
+          markDirty();
+          return;
+        }
+        pressureOf = createPressureProvider(e.pointerType);
+        const hex = currentHex();
+        const eb = effectiveBrush();
+        // Wet brush: route through the smudge pickup path, depositing fresh
+        // colour at the wet rate while dragging the underlying colour.
+        if (tool === 'brush' && eb.wet && eb.wet.wetness > 0) {
+          const p = toDocRaw(e.clientX, e.clientY);
+          const sym = strokeSymmetry();
+          const wetColor = hexToRgb01(hex);
+          const wet = { mix: eb.wet.mix, load: eb.wet.load, pigment: eb.wet.pigment };
+          engine.beginSmudge({ ...p, pressure: 1 }, eb.size, eb.wet.wetness, wetColor, sym, wet);
+          armSnap(p);
+          pushRecent(hex);
+          if (engine.smudgeActive) {
+            resetShapeState();
+            lastShift = e.shiftKey;
+            shapeCtx = { kind: 'smudge', size: eb.size, opacity: eb.wet.wetness, color: wetColor, wet, sym };
+            shapePts = [p];
+            armShapeHold();
+          }
+          markDirty();
+          return;
+        }
+        const sym = strokeSymmetry();
+        const color = hexToRgb01(hex);
+        // Grid snap: start the stroke exactly on the nearest grid intersection
+        // (so there's no lead-in tail before the axis locks).
+        const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY);
+        if (gridSnapOn()) {
+          const n = snapToGridNode(fp);
+          fp.x = n.x;
+          fp.y = n.y;
+        }
+        engine.beginStroke(fp, eb, color, tool === 'eraser', sym);
+        if (engine.strokeActive && tool !== 'eraser') pushRecent(hex);
+        if (engine.strokeActive) {
+          resetShapeState();
+          lastShift = e.shiftKey;
+          shapeCtx = { kind: 'brush', eb, color, erase: tool === 'eraser', sym };
+          if (hardPerspActive()) {
+            // Hard perspective: drive a re-aimable preview (restroked each move),
+            // committed on release — no freehand snap, no QuickShape hold. Fish-eye
+            // follows an arc; flat perspective a straight line.
+            if (curvedPerspActive()) perspArc = { origin: { x: fp.x, y: fp.y } };
+            else perspLine = { origin: { x: fp.x, y: fp.y } };
+          } else {
+            // Arm perspective(soft)/H·V/grid snapping (axis chosen on first move).
+            armSnap({ x: fp.x, y: fp.y });
+            // Arm QuickShape: collect points; a hold snaps them to a shape.
+            shapePts = [{ x: fp.x, y: fp.y }];
+            armShapeHold();
+          }
+        }
+        markDirty();
+      },
+      extend(e) {
+        const tool = toolState.tool;
+        // Fill mode: accumulate the path (coalesced for fidelity); the overlay
+        // redraws the live silhouette each frame.
+        if (fillStroke) {
+          const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+          for (const ev of events.length > 0 ? events : [e]) {
+            fillStroke.pts.push(toDocRaw(ev.clientX, ev.clientY));
+          }
+          markDirty();
+          return;
+        }
+        // Text transform handle (scale/rotate) takes priority over move.
+        if (textHandleDrag) {
+          dragTextHandle(toDocRaw(e.clientX, e.clientY));
+          return;
+        }
+        // Text drag: live-reposition the pressed text layer. A few px of slack
+        // before it counts as a move keeps taps (→ edit) from nudging the text.
+        if (textDragStart) {
+          const p = toDocRaw(e.clientX, e.clientY);
+          const dx = p.x - textDragStart.doc.x;
+          const dy = p.y - textDragStart.doc.y;
+          if (!textDragStart.moved && Math.hypot(dx, dy) * viewportState.scale < 4) return;
+          textDragStart.moved = true;
+          engine.updateTextMove(dx, dy);
+          markDirty();
+          return;
+        }
+        // QuickShape edit: drag a handle to reshape; otherwise frozen.
+        if (shapeEdit) {
+          if (shapeDragHandle) {
+            const shape = moveHandle(shapeEdit.shape, shapeDragHandle, toDocRaw(e.clientX, e.clientY));
+            shapeEdit = { shape, ctx: shapeEdit.ctx };
+            restrokeShape(shape, shapeEdit.ctx);
+            markDirty();
+          }
+          return;
+        }
+        // Drag the symmetry axis while editing.
+        if (symAxisDragging) {
+          dragSymmetryAxis(e);
+          return;
+        }
+        // Drag a vanishing point while editing the perspective guide.
+        if (vpDragIndex !== null) {
+          const p = toDocRaw(e.clientX, e.clientY);
+          const { width: dw, height: dh } = docSize();
+          moveVanishingPoint(vpDragIndex, p.x / dw, p.y / dh);
+          markDirty();
+          return;
+        }
+        if (guidesState.perspective.editing) return; // editing suspends painting
+        if (isSelectTool(tool)) {
+          selectionExtend(e);
+          return;
+        }
+        if (tool === 'move' && handleDrag) {
+          dragTransformHandle(toDocRaw(e.clientX, e.clientY));
+          return;
+        }
+        if (tool === 'move' && xform && dragBase && moveStartDoc) {
+          const p = toDocRaw(e.clientX, e.clientY);
+          xform.dx = dragBase.dx + (p.x - moveStartDoc.x);
+          xform.dy = dragBase.dy + (p.y - moveStartDoc.y);
+          pushXform();
+          return;
+        }
+        if (engine.liquifyActive) {
+          const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+          engine.continueLiquify((events.length > 0 ? events : [e]).map((ev) => toDocRaw(ev.clientX, ev.clientY)));
+          markDirty();
+          return;
+        }
+        if (engine.smudgeActive) {
+          const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+          const snapping = snapLine !== null || snapOrigin !== null || snapCurve !== null;
+          engine.continueSmudge(
+            (events.length > 0 ? events : [e]).map((ev) => {
+              const p = snapping ? applySnap(toDocRaw(ev.clientX, ev.clientY)) : toDocRaw(ev.clientX, ev.clientY);
+              return { x: p.x, y: p.y, pressure: 1 };
+            }),
+          );
+          // QuickShape: collect points for the smudge/wet path too.
+          noteShapePoint(e);
+          markDirty();
+          return;
+        }
+        if (tool === 'gradient' && gradStart) {
+          engine.updateGradient(gradStart, toDocRaw(e.clientX, e.clientY), hexToRgb01(currentHex()));
+          markDirty();
+          return;
+        }
+        if (!engine.strokeActive) return;
+        // Hard perspective: re-aim the preview (line, or fish-eye arc) and
+        // re-stroke it live; nothing commits until release.
+        if (perspArc && shapeCtx) {
+          const cur = toDocRaw(e.clientX, e.clientY);
+          const curve = pickFisheyeCurve(perspArc.origin, cur);
+          if (curve) {
+            const end = projectToCurve(curve, cur);
+            restrokePath(sampleCurve(curve, perspArc.origin, end), shapeCtx);
+            markDirty();
+          }
+          return;
+        }
+        if (perspLine && shapeCtx) {
+          const end = perspLineEnd(toDocRaw(e.clientX, e.clientY));
+          restrokeShape({ kind: 'line', a: perspLine.origin, b: end }, shapeCtx);
+          markDirty();
+          return;
+        }
+        const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+        const snapping = snapLine !== null || snapOrigin !== null || snapCurve !== null;
+        engine.continueStroke(
+          (events.length > 0 ? events : [e]).map((ev) => {
+            const sp = toDocPoint(ev.clientX, ev.clientY, ev.timeStamp, ev.pressure, ev.tiltX, ev.tiltY);
+            if (snapping) {
+              const s = applySnap({ x: sp.x, y: sp.y });
+              sp.x = s.x;
+              sp.y = s.y;
+            }
+            return sp;
+          }),
+        );
+        // QuickShape: keep collecting points; a pause (no move) snaps them.
+        noteShapePoint(e);
+        markDirty();
+      },
+      end() {
+        pressureOf = null;
+        snapLine = null;
+        snapOrigin = null;
+        snapCurve = null;
+        perspLine = null; // the active line (last restroke) commits via endStroke below
+        perspArc = null;
+        // Fill mode: commit the solid silhouette (needs 3+ points to enclose area).
+        if (fillStroke) {
+          const fs = fillStroke;
+          fillStroke = null;
+          if (fs.pts.length >= 3) engine.fillShape(fs.pts, fs.color, fs.sym);
+          markDirty();
+          return;
+        }
+        // Text transform handle released → commit the scale/rotate (one undo).
+        if (textHandleDrag) {
+          textHandleDrag = null;
+          engine.endTextObjectEdit();
+          // Re-sync the toolbar to the transformed spec — a scale changed the
+          // object's fontSize/letterSpacing, so the stored style is now stale;
+          // without this the next style edit (e.g. outline) would clobber the
+          // new size via the live-apply effect's `...style` patch.
+          const sel = toolState.activeText;
+          const spec = sel && engine.textObjectSpec(sel.layerId, sel.objIndex);
+          if (sel && spec) selectTextObject(sel.layerId, sel.objIndex, spec);
+          markDirty();
+          return;
+        }
+        // Text drag finished: a real move commits as one undo entry; a tap that
+        // never moved is a click-to-edit, so discard the (no-op) move and open
+        // the editor on that layer instead.
+        if (textDragStart) {
+          const drag = textDragStart;
+          textDragStart = null;
+          if (drag.moved) {
+            engine.endTextMove();
+          } else {
+            engine.cancelTextMove();
+            openTextEditor(drag.doc);
+          }
+          markDirty();
+          return;
+        }
+        // QuickShape stays editable after lift — don't commit; just end any
+        // handle drag. Commit happens on tap-off / Enter / tool switch.
+        if (shapeEdit) {
+          shapeDragHandle = null;
+          markDirty();
+          return;
+        }
+        if (symAxisDragging) {
+          symAxisDragging = false;
+          return;
+        }
+        if (vpDragIndex !== null) {
+          vpDragIndex = null;
+          return;
+        }
+        const tool = toolState.tool;
+        if (isSelectTool(tool)) {
+          selectionEnd(false);
+        } else if (tool === 'move') {
+          // The session stays open across drags; Apply/tool-switch commits.
+          dragBase = null;
+          moveStartDoc = null;
+          handleDrag = null;
+        } else if (engine.liquifyActive) {
+          engine.endLiquify();
+        } else if (engine.smudgeActive) {
+          resetShapeState();
+          engine.endSmudge();
+        } else if (gradStart) {
+          engine.endGradient();
+          gradStart = null;
+        } else {
+          resetShapeState();
+          engine.endStroke();
+        }
+        markDirty();
+      },
+      cancel() {
+        pressureOf = null;
+        snapLine = null;
+        snapOrigin = null;
+        snapCurve = null;
+        perspLine = null;
+        perspArc = null;
+        // Gesture takeover (e.g. second finger): discard the in-progress fill.
+        if (fillStroke) {
+          fillStroke = null;
+          markDirty();
+          return;
+        }
+        // Gesture takeover mid text transform/drag: revert to the base spec.
+        if (textHandleDrag) {
+          textHandleDrag = null;
+          engine.cancelTextObjectEdit();
+          markDirty();
+          return;
+        }
+        if (textDragStart) {
+          textDragStart = null;
+          engine.cancelTextMove();
+          markDirty();
+          return;
+        }
+        // A gesture takeover during a QuickShape edit keeps the shape (just
+        // stops any handle drag) — don't discard it.
+        if (shapeEdit) {
+          shapeDragHandle = null;
+          return;
+        }
+        if (symAxisDragging) {
+          symAxisDragging = false;
+          return;
+        }
+        if (vpDragIndex !== null) {
+          vpDragIndex = null;
+          return;
+        }
+        const tool = toolState.tool;
+        if (isSelectTool(tool)) {
+          selectionEnd(true);
+        } else if (tool === 'move') {
+          // Gesture takeover mid-drag: revert this drag, keep the session.
+          if (handleDrag && handleDrag.t0 && xform) {
+            xform = { ...handleDrag.t0 };
+            pushXform();
+          } else if (dragBase && xform) {
+            xform = { ...dragBase };
+            pushXform();
+          }
+          dragBase = null;
+          moveStartDoc = null;
+          handleDrag = null;
+        } else if (engine.liquifyActive) {
+          engine.cancelLiquify();
+        } else if (engine.smudgeActive) {
+          resetShapeState();
+          engine.cancelSmudge();
+        } else if (gradStart) {
+          engine.cancelGradient();
+          gradStart = null;
+        } else {
+          resetShapeState();
+          engine.cancelStroke();
+        }
+        markDirty();
+      },
+    };
+
+    const pickAt = (client: { x: number; y: number }) => {
+      const docPoint = screenToDocument(clientToLocal(client.x, client.y), viewportState, viewSize(), docSize());
+      const hex = engine.pickColor(docPoint);
+      if (hex) setHex(hex);
+    };
+
+    const gestureSink: GestureSink = {
+      transform(g) {
+        if (toolState.tool === 'move') {
+          // Pinch drives the LAYER transform while the move tool is active.
+          const t = ensureXform();
+          if (!t) return;
+          const cos = Math.cos(-viewportState.rotation);
+          const sin = Math.sin(-viewportState.rotation);
+          t.dx += (cos * g.dx - sin * g.dy) / viewportState.scale;
+          t.dy += (sin * g.dx + cos * g.dy) / viewportState.scale;
+          t.scale = Math.min(20, Math.max(0.05, t.scale * g.scale));
+          t.rotation += g.rotate;
+          pushXform();
+          return;
+        }
+        const centroid = clientToLocal(g.centroidX, g.centroidY);
+        panBy(g.dx, g.dy);
+        zoomAt(centroid, g.scale, viewSize());
+        // Snap to the nearest cardinal so the canvas latches to exact
+        // horizontal/vertical alignment as you pinch-rotate.
+        rotateAt(centroid, snapRotationDelta(g.rotate), viewSize());
+      },
+      transformEnd() {},
+      quickPinchIn: () => {
+        if (toolState.tool !== 'move') fitToView(viewSize(), docSize());
+      },
+      twoFingerTap: () => undo(),
+      threeFingerTap: () => redo(),
+      fourFingerTap: () => toggleChrome(),
+      threeFingerSwipeDown() {
+        // Copy/cut/paste menu — Phase 6 (needs selection & clipboard).
+      },
+      threeFingerScrub() {
+        // Procreate: three-finger scrub clears the active layer.
+        const id = documentState.activeLayerId;
+        if (id) engine.clearLayer(id);
+        markDirty();
+      },
+      holdBegin: pickAt,
+      holdMove: pickAt,
+      holdEnd() {},
+    };
+
+    const router = createPointerRouter(canvas, paintSink, gestureSink);
+
+    // ── Wheel navigation ──
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const cursor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      if (e.ctrlKey || e.metaKey) {
+        zoomAt(cursor, Math.exp(-e.deltaY * 0.01), viewSize());
+      } else if (e.shiftKey) {
+        rotateAt(cursor, snapRotationDelta(-e.deltaY * 0.005), viewSize());
+      } else {
+        panBy(-e.deltaX, -e.deltaY);
+      }
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+
+    // ── Cursor position readout (status bar) ──
+    const onHover = (e: PointerEvent) => {
+      const p = screenToDocument(
+        clientToLocal(e.clientX, e.clientY),
+        viewportState,
+        viewSize(),
+        docSize(),
+      );
+      setPointerReadout(p.x, p.y);
+      // Track the cursor for the polygon-select rubber-band edge.
+      if (toolState.tool === 'select-poly' && polyPoints.length > 0) {
+        polyCursor = p;
+        markDirty();
+      }
+    };
+    const onHoverLeave = () => clearPointerReadout();
+    canvas.addEventListener('pointermove', onHover, { passive: true });
+    canvas.addEventListener('pointerleave', onHoverLeave, { passive: true });
+
+    // ── Keyboard navigation ──
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      // Settings dialog (incl. shortcut capture) owns the keyboard while open.
+      if (uiState.settingsOpen) return;
+      // An open adjustment session owns Enter/Esc (Apply/Cancel) and shouldn't
+      // let tool/nav shortcuts fire underneath its panel.
+      if (adjustmentsState.activeKind) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+        if (e.shiftKey) redo();
+        else undo();
+        e.preventDefault();
+        return;
+      }
+      // Ctrl/Cmd+Y: toggle the grayscale value-check view (Krita/Photoshop muscle
+      // memory — there redo is Ctrl+Shift+Z, so Y is free for this).
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'y' || e.key === 'Y')) {
+        toggleGrayscale();
+        e.preventDefault();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+        resetSelectionDrafts();
+        engine.deselect();
+        markDirty();
+        e.preventDefault();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'a' || e.key === 'A')) {
+        engine.selectAll();
+        markDirty();
+        e.preventDefault();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'i' || e.key === 'I')) {
+        engine.invertSelection();
+        markDirty();
+        e.preventDefault();
+        return;
+      }
+      // Copy / Cut (paste is handled by the window 'paste' listener so it can
+      // also catch images from the system clipboard).
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'c' || e.key === 'C')) {
+        doCopy();
+        e.preventDefault();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'x' || e.key === 'X')) {
+        doCut();
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'Enter') {
+        if (shapeEdit) {
+          commitShapeEdit();
+          e.preventDefault();
+          return;
+        }
+        if (documentState.transformPending) {
+          applyXform();
+          e.preventDefault();
+          return;
+        }
+        if (toolState.tool === 'select-poly' && polyPoints.length > 2) {
+          commitPoly();
+          e.preventDefault();
+          return;
+        }
+      }
+      if (e.key === '?') {
+        toggleHelp();
+        e.preventDefault();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const id = documentState.activeLayerId;
+        if (id) {
+          engine.clearLayer(id);
+          markDirty();
+          e.preventDefault();
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (uiState.helpOpen) {
+          toggleHelp(false);
+          return;
+        }
+        if (shapeEdit) {
+          cancelShapeEdit();
+          e.preventDefault();
+          return;
+        }
+        if (documentState.transformPending) {
+          cancelXform();
+          return;
+        }
+        resetSelectionDrafts();
+        engine.cancelSelectionPreview();
+        markDirty();
+        return;
+      }
+      // Registry-driven shortcuts (rebindable in Settings). Selection /
+      // clipboard / transform combos above stay hard-wired for now.
+      const action = actionForEvent(e);
+      if (!action) return;
+      const center = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+      // [ / ] only resize the brush while a brush-like tool is active.
+      const brushy =
+        toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';
+      switch (action) {
+        case 'tool-brush':
+          setTool('brush');
+          break;
+        case 'tool-eraser':
+          setTool('eraser');
+          break;
+        case 'tool-fill':
+          setTool('fill');
+          break;
+        case 'tool-move':
+          setTool('move');
+          break;
+        case 'tool-smudge':
+          setTool('smudge');
+          break;
+        case 'tool-text':
+          setTool('text');
+          break;
+        case 'tool-select-rect':
+          setTool('select-rect');
+          break;
+        case 'tool-select-lasso':
+          setTool('select-lasso');
+          break;
+        case 'toggle-fill-shape':
+          toggleFillShapeMode();
+          flashNotice(toolState.fillShapeMode ? 'Fill mode on' : 'Fill mode off');
+          break;
+        case 'toggle-symmetry':
+          toggleSymmetry();
+          flashNotice(guidesState.symmetry.mode === 'off' ? 'Symmetry off' : 'Symmetry on');
+          break;
+        case 'toggle-symmetry-move-axis':
+          if (guidesState.symmetry.mode === 'off') {
+            flashNotice('Symmetry is off');
+          } else {
+            toggleSymmetryEditing();
+            flashNotice(guidesState.symmetry.editing ? 'Move axis: drag the canvas' : 'Move axis off');
+          }
+          break;
+        case 'toggle-perspective-edit':
+          if (!guidesState.perspective.enabled) {
+            flashNotice('Perspective is off');
+          } else {
+            setPerspectiveEditing(!guidesState.perspective.editing);
+            flashNotice(
+              guidesState.perspective.editing ? 'Edit points: drag the VP handles' : 'Edit points off',
+            );
+          }
+          break;
+        case 'brush-size-down':
+          if (!brushy) return;
+          setSize(brushState.size / 1.2);
+          break;
+        case 'brush-size-up':
+          if (!brushy) return;
+          setSize(brushState.size * 1.2);
+          break;
+        case 'zoom-in':
+          zoomAt(center, 1.25, viewSize());
+          break;
+        case 'zoom-out':
+          zoomAt(center, 0.8, viewSize());
+          break;
+        case 'zoom-fit':
+          fitToView(viewSize(), docSize());
+          break;
+        case 'zoom-100':
+          resetViewport();
+          break;
+        case 'rotate-left':
+          rotateStep(-1, viewSize());
+          break;
+        case 'rotate-right':
+          rotateStep(1, viewSize());
+          break;
+        case 'rotate-reset':
+          resetRotation(viewSize());
+          break;
+        case 'toggle-help':
+          toggleHelp();
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    onCleanup(() => {
+      cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      registerHistoryHandler(null);
+      registerDocumentHandler(null);
+      registerSelectionHandler(null);
+      registerAdjustmentHandler(null);
+      setTransformPending(false);
+      router.dispose();
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('pointermove', onHover);
+      canvas.removeEventListener('pointerleave', onHoverLeave);
+      clearPointerReadout();
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('visibilitychange', onVisibility);
+      // Persist pending edits, then dispose — disposing first would delete the
+      // textures mid-serialization. Never persist a replay/export state: the
+      // stored document is still the user's (autosave is suspended during those).
+      const hadPending = saveTimer !== null;
+      if (saveTimer !== null) clearTimeout(saveTimer);
+      saveTimer = null;
+      if (hadPending && !replayActive && !replayState.exporting) {
+        void doSave().finally(() => engine.dispose());
+      } else {
+        engine.dispose();
+      }
+    });
+  });
+
+  return (
+    <>
+      <canvas
+        ref={canvasRef}
+        class="paint-canvas"
+        classList={{
+          'paint-canvas--move': toolState.tool === 'move',
+          'paint-canvas--sampling': adjustmentsState.sampling,
+        }}
+        onPointerMove={updateCursor}
+        onPointerLeave={() => setCursor(null)}
+      />
+      <canvas ref={overlayRef} class="guides-overlay" aria-hidden="true" />
+      <Show when={cursorTool() ? cursor() : null}>
+        {(c) => {
+          const d = () => Math.max(2, brushState.size * viewportState.scale);
+          return (
+            <div
+              class="brush-cursor"
+              style={{
+                left: `${c().x}px`,
+                top: `${c().y}px`,
+                width: `${d()}px`,
+                height: `${d()}px`,
+              }}
+            />
+          );
+        }}
+      </Show>
+      <Show when={textEdit()}>
+        {(ed) => {
+          const scr = () =>
+            documentToScreen({ x: ed().x, y: ed().y }, viewportState, viewSz(), docSize());
+          const st = () => textState.style;
+          return (
+            <>
+            <textarea
+              ref={textAreaEl}
+              class="text-editor"
+              spellcheck={false}
+              autocomplete="off"
+              style={{
+                left: `${scr().x}px`,
+                top: `${scr().y}px`,
+                'font-family': st().fontFamily,
+                'font-size': `${st().fontSizePx * viewportState.scale}px`,
+                'font-weight': st().bold ? '700' : '400',
+                'font-style': st().italic ? 'italic' : 'normal',
+                'line-height': String(st().lineHeight),
+                'letter-spacing': `${st().letterSpacing * viewportState.scale}px`,
+                'text-align': st().align,
+                color: currentHex(),
+                'text-decoration': st().underline ? 'underline' : 'none',
+                '-webkit-text-stroke': (st().outlineWidth ?? 0) > 0
+                  ? `${(st().outlineWidth ?? 0) * viewportState.scale}px ${st().outlineColor ?? '#000'}`
+                  : undefined,
+                // Match the object's own rotation (about its anchor) plus the
+                // viewport's, so editing happens in-place at the text's angle
+                // instead of snapping horizontal over the text below it.
+                transform: `rotate(${viewportState.rotation + ed().baseSpec.rotation}rad)`,
+                'transform-origin': 'left top',
+                width: ed().baseSpec.boxWidth
+                  ? `${ed().baseSpec.boxWidth! * viewportState.scale}px`
+                  : undefined,
+              }}
+              onKeyDown={onTextKey}
+              onBlur={(e) => {
+                // Don't commit when focus moves into the Text options panel —
+                // the user is changing font/size/etc. and keeps editing. The
+                // Done/Cancel bar is handled explicitly (and keeps focus), so
+                // ignore it here too.
+                const rt = e.relatedTarget as HTMLElement | null;
+                if (rt && (rt.closest('.text-panel') || rt.closest('.text-editor-actions'))) return;
+                void commitTextEditor();
+              }}
+            >
+              {ed().baseSpec.text}
+            </textarea>
+            {/* Floating Done / Cancel bar — the only reliable way to commit on
+                touch (no Cmd+Enter, no easy tap-away with the soft keyboard up).
+                pointerdown + preventDefault keeps the textarea focused, so the
+                blur-commit never races the explicit action. Pinned just above
+                the text anchor and clamped on-screen. */}
+            <div
+              class="text-editor-actions"
+              style={{
+                left: `${Math.max(8, scr().x)}px`,
+                top: `${Math.max(8, scr().y - 52)}px`,
+              }}
+            >
+              <button
+                type="button"
+                class="text-editor-actions__btn text-editor-actions__cancel"
+                aria-label="Cancel text"
+                title="Cancel (Esc)"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  cancelTextEditor();
+                }}
+              >
+                ✕
+              </button>
+              <button
+                type="button"
+                class="text-editor-actions__btn text-editor-actions__done"
+                aria-label="Done — commit text"
+                title="Done (Cmd/Ctrl+Enter)"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void commitTextEditor();
+                }}
+              >
+                ✓
+              </button>
+            </div>
+            </>
+          );
+        }}
+      </Show>
+    </>
+  );
+};
+
+export default PaintCanvas;

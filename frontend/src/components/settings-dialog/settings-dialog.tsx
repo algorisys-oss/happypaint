@@ -1,0 +1,166 @@
+import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
+import { toggleSettings } from '../../state/ui-store';
+import {
+  BRUSH_SIZE_HARD_MAX,
+  combosFor,
+  resetAllKeybindings,
+  resetKeybinding,
+  setKeybinding,
+  setMaxBrushSize,
+  settingsState,
+} from '../../state/settings-store';
+import {
+  type ActionId,
+  KEY_ACTIONS,
+  type KeyAction,
+  eventToCombo,
+  formatCombo,
+} from '../../input/keybindings';
+import './settings-dialog.css';
+
+const CATEGORIES: KeyAction['category'][] = ['Tools', 'Brush', 'View'];
+
+const SettingsDialog: Component = () => {
+  const [capturing, setCapturing] = createSignal<ActionId | null>(null);
+
+  // Combos bound to more than one action — flagged so the user can fix clashes.
+  const duplicates = createMemo(() => {
+    void settingsState.keybindings; // track overrides
+    const count = new Map<string, number>();
+    for (const a of KEY_ACTIONS) {
+      for (const c of combosFor(a.id)) count.set(c, (count.get(c) ?? 0) + 1);
+    }
+    return new Set([...count].filter(([, n]) => n > 1).map(([c]) => c));
+  });
+
+  const onCaptureKey = (e: KeyboardEvent) => {
+    const id = capturing();
+    if (!id) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        toggleSettings(false);
+      }
+      return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') {
+      setCapturing(null);
+      return;
+    }
+    // Wait for a real key, not a lone modifier.
+    if (['Control', 'Meta', 'Alt', 'Shift'].includes(e.key)) return;
+    setKeybinding(id, eventToCombo(e));
+    setCapturing(null);
+  };
+
+  onMount(() => window.addEventListener('keydown', onCaptureKey, true));
+  onCleanup(() => window.removeEventListener('keydown', onCaptureKey, true));
+
+  const primaryCombo = (id: ActionId) => combosFor(id)[0] ?? '';
+  const isOverridden = (id: ActionId) => settingsState.keybindings[id] != null;
+
+  return (
+    <div
+      class="dialog-backdrop"
+      onPointerDown={(e) => e.target === e.currentTarget && toggleSettings(false)}
+    >
+      <div class="dialog dialog--settings" role="dialog" aria-label="Settings">
+        <h2 class="dialog__title">Settings</h2>
+
+        <section class="settings__group">
+          <h3 class="settings__group-title">Keyboard shortcuts</h3>
+          <p class="settings__hint">
+            Click a shortcut, then press the new key combination. Esc cancels.
+          </p>
+
+          <For each={CATEGORIES}>
+            {(cat) => (
+              <div class="settings__cat">
+                <h4 class="settings__cat-title">{cat}</h4>
+                <For each={KEY_ACTIONS.filter((a) => a.category === cat)}>
+                  {(action) => (
+                    <div class="settings__row">
+                      <span class="settings__label">{action.label}</span>
+                      <div class="settings__binding">
+                        <Show when={duplicates().has(primaryCombo(action.id))}>
+                          <span class="settings__dup" title="This shortcut is used by another action">
+                            duplicate
+                          </span>
+                        </Show>
+                        <button
+                          class="settings__key"
+                          classList={{ 'is-capturing': capturing() === action.id }}
+                          onClick={() =>
+                            setCapturing((c) => (c === action.id ? null : action.id))
+                          }
+                        >
+                          {capturing() === action.id
+                            ? 'Press keys…'
+                            : formatCombo(primaryCombo(action.id))}
+                        </button>
+                        <button
+                          class="settings__reset"
+                          title="Reset to default"
+                          disabled={!isOverridden(action.id)}
+                          onClick={() => resetKeybinding(action.id)}
+                          aria-label={`Reset ${action.label} shortcut`}
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </div>
+            )}
+          </For>
+        </section>
+
+        <section class="settings__group">
+          <h3 class="settings__group-title">Brush</h3>
+          <div class="settings__row">
+            <span class="settings__label">
+              Max brush size
+              <span class="settings__sublabel">slider ceiling, in document px (10–{BRUSH_SIZE_HARD_MAX})</span>
+            </span>
+            <div class="settings__binding">
+              <input
+                class="settings__num"
+                type="number"
+                min="10"
+                max={BRUSH_SIZE_HARD_MAX}
+                step="10"
+                value={settingsState.maxBrushSize}
+                onChange={(e) => setMaxBrushSize(Number(e.currentTarget.value))}
+              />
+              <button
+                class="settings__reset"
+                title="Reset to default (1000)"
+                disabled={settingsState.maxBrushSize === 1000}
+                onClick={() => setMaxBrushSize(1000)}
+                aria-label="Reset max brush size"
+              >
+                <RotateCcw size={13} />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <p class="settings__note">More settings coming soon.</p>
+
+        <div class="dialog__actions">
+          <button class="button" onClick={() => resetAllKeybindings()}>
+            Reset all shortcuts
+          </button>
+          <button class="button button--primary" onClick={() => toggleSettings(false)}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default SettingsDialog;

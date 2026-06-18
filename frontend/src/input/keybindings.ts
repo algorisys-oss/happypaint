@@ -1,0 +1,108 @@
+/**
+ * Keybinding registry — the single source of truth for configurable keyboard
+ * shortcuts. Each action has a stable id, a label, a category (for grouping in
+ * the settings UI) and one or more *default* key combos. The settings store
+ * layers user overrides on top (see settings-store.ts), and the canvas keyboard
+ * handler dispatches by resolving an event to an action id via `comboToActions`.
+ *
+ * Combo string format: lower-cased, modifiers first in a fixed order
+ * (`ctrl+alt+shift+key`). `ctrl` also matches the Mac Cmd key so one binding
+ * works cross-platform. Printable shifted symbols ('?', '+', '{') keep the
+ * symbol and drop the redundant `shift` modifier; letters/digits keep `shift`.
+ *
+ * Not every shortcut is configurable yet — selection / clipboard / transform
+ * combos stay hard-wired in the canvas for now and can graduate here later
+ * (that's the "enhance later" seam).
+ */
+
+export type ActionId =
+  | 'tool-brush'
+  | 'tool-eraser'
+  | 'tool-fill'
+  | 'tool-move'
+  | 'tool-smudge'
+  | 'tool-text'
+  | 'tool-select-rect'
+  | 'tool-select-lasso'
+  | 'brush-size-down'
+  | 'brush-size-up'
+  | 'toggle-fill-shape'
+  | 'toggle-symmetry'
+  | 'toggle-symmetry-move-axis'
+  | 'toggle-perspective-edit'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'zoom-fit'
+  | 'zoom-100'
+  | 'rotate-left'
+  | 'rotate-right'
+  | 'rotate-reset'
+  | 'toggle-help';
+
+export interface KeyAction {
+  id: ActionId;
+  label: string;
+  category: 'Tools' | 'Brush' | 'View';
+  /** Default combos; the first is shown as the primary binding in the UI. */
+  defaults: string[];
+}
+
+export const KEY_ACTIONS: KeyAction[] = [
+  { id: 'tool-brush', label: 'Brush', category: 'Tools', defaults: ['b'] },
+  { id: 'tool-eraser', label: 'Eraser', category: 'Tools', defaults: ['e'] },
+  { id: 'tool-fill', label: 'Fill (bucket)', category: 'Tools', defaults: ['g'] },
+  { id: 'tool-move', label: 'Move / transform', category: 'Tools', defaults: ['v'] },
+  { id: 'tool-smudge', label: 'Smudge', category: 'Tools', defaults: ['s'] },
+  { id: 'tool-text', label: 'Text', category: 'Tools', defaults: ['t'] },
+  { id: 'tool-select-rect', label: 'Rectangle select', category: 'Tools', defaults: ['m'] },
+  { id: 'tool-select-lasso', label: 'Lasso select', category: 'Tools', defaults: ['l'] },
+  { id: 'brush-size-down', label: 'Brush size down', category: 'Brush', defaults: ['['] },
+  { id: 'brush-size-up', label: 'Brush size up', category: 'Brush', defaults: [']'] },
+  { id: 'toggle-fill-shape', label: 'Fill mode (silhouette)', category: 'Brush', defaults: ['f'] },
+  { id: 'zoom-in', label: 'Zoom in', category: 'View', defaults: ['=', '+'] },
+  { id: 'zoom-out', label: 'Zoom out', category: 'View', defaults: ['-'] },
+  { id: 'zoom-fit', label: 'Fit to screen', category: 'View', defaults: ['0'] },
+  { id: 'zoom-100', label: 'Zoom 100%', category: 'View', defaults: ['1'] },
+  { id: 'rotate-left', label: 'Rotate canvas left 15°', category: 'View', defaults: ['ctrl+['] },
+  { id: 'rotate-right', label: 'Rotate canvas right 15°', category: 'View', defaults: ['ctrl+]'] },
+  { id: 'toggle-symmetry', label: 'Symmetry on/off', category: 'View', defaults: ['y'] },
+  { id: 'toggle-symmetry-move-axis', label: 'Move symmetry axis', category: 'View', defaults: ['shift+y'] },
+  { id: 'toggle-perspective-edit', label: 'Edit perspective points', category: 'View', defaults: ['p'] },
+  { id: 'rotate-reset', label: 'Reset canvas rotation', category: 'View', defaults: ['5'] },
+  { id: 'toggle-help', label: 'Shortcuts & gestures', category: 'View', defaults: ['?'] },
+];
+
+export const ACTION_BY_ID: Record<ActionId, KeyAction> = Object.fromEntries(
+  KEY_ACTIONS.map((a) => [a.id, a]),
+) as Record<ActionId, KeyAction>;
+
+/** Normalise a KeyboardEvent into a canonical combo string. */
+export function eventToCombo(e: KeyboardEvent): string {
+  let key = e.key;
+  if (key === ' ') key = 'space';
+  // Single printable symbols (e.g. '?', '+', '{') already encode shift.
+  const printableSymbol = key.length === 1 && !/[a-z0-9]/i.test(key);
+  key = key.toLowerCase();
+
+  const parts: string[] = [];
+  if (e.ctrlKey || e.metaKey) parts.push('ctrl');
+  if (e.altKey) parts.push('alt');
+  if (e.shiftKey && !printableSymbol) parts.push('shift');
+  parts.push(key);
+  return parts.join('+');
+}
+
+/** Pretty label for a combo (for display): "ctrl+[" → "Ctrl + [". */
+export function formatCombo(combo: string): string {
+  return combo
+    .split('+')
+    .map((p) => {
+      if (p === 'ctrl') return 'Ctrl';
+      if (p === 'alt') return 'Alt';
+      if (p === 'shift') return 'Shift';
+      if (p === 'space') return 'Space';
+      if (p.length === 1) return p.toUpperCase();
+      return p.charAt(0).toUpperCase() + p.slice(1);
+    })
+    .join(' + ');
+}

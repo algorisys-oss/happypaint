@@ -1,0 +1,151 @@
+import type { FileLayerData } from '../engine/paint-engine';
+import type { RecCommand, Recording } from '../engine/recording/recorder';
+
+/**
+ * recording-file — the portable `.happypaint-rec` container for a recording.
+ * Same shape as the `.happypaint` document file: a small header, a deflated JSON
+ * manifest (docInit metadata + the command log), then the docInit layers' PNG
+ * chunks. Lets a recording be downloaded and (later) re-opened to replay/export.
+ */
+
+export const RECORDING_EXT = '.happypaint-rec';
+export const RECORDING_MIME = 'application/x-happypaint-rec';
+
+const MAGIC = 'HPRC';
+const VERSION = 1;
+const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
+
+interface ChunkRef {
+  offset: number;
+  len: number;
+}
+
+interface ManifestNode {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: FileLayerData['blendMode'];
+  clipped?: boolean;
+  locked?: boolean;
+  alphaLock?: boolean;
+  inheritAlpha?: boolean;
+  texts?: FileLayerData['texts'];
+  bbox?: FileLayerData['bbox'];
+  chunk?: ChunkRef;
+  children?: ManifestNode[];
+}
+
+interface Manifest {
+  version: number;
+  durationMs: number;
+  doc: { width: number; height: number; activeLayerId: string | null };
+  nodes: ManifestNode[];
+  commands: RecCommand[];
+}
+
+async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** Encode a recording into a downloadable `.happypaint-rec` Blob. */
+export async function encodeRecording(rec: Recording): Promise<Blob> {
+  const chunks: Blob[] = [];
+  let offset = 0;
+  const push = (b: Blob): ChunkRef => {
+    const ref = { offset, len: b.size };
+    offset += b.size;
+    chunks.push(b);
+    return ref;
+  };
+
+  const toNode = (n: FileLayerData): ManifestNode => {
+    if (n.children) {
+      return {
+        id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+        blendMode: n.blendMode, children: n.children.map(toNode),
+      };
+    }
+    const m: ManifestNode = {
+      id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+      blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
+      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+    };
+    if (n.png && n.bbox) {
+      m.bbox = n.bbox;
+      m.chunk = push(n.png);
+    }
+    return m;
+  };
+
+  const manifest: Manifest = {
+    version: VERSION,
+    durationMs: rec.durationMs,
+    doc: {
+      width: rec.docInit.width,
+      height: rec.docInit.height,
+      activeLayerId: rec.docInit.activeLayerId,
+    },
+    nodes: rec.docInit.layers.map(toNode),
+    commands: rec.commands,
+  };
+
+  const manifestBytes = await deflate(new TextEncoder().encode(JSON.stringify(manifest)));
+  const header = new ArrayBuffer(HEADER_BYTES);
+  const dv = new DataView(header);
+  for (let i = 0; i < 4; i++) dv.setUint8(i, MAGIC.charCodeAt(i));
+  dv.setUint16(4, VERSION, true);
+  dv.setUint16(6, 0, true); // flags (reserved)
+  dv.setUint32(8, manifestBytes.byteLength, true);
+  return new Blob([header, manifestBytes, ...chunks], { type: RECORDING_MIME });
+}
+
+/** Decode a `.happypaint-rec` Blob back into a Recording (for replay/import). */
+export async function decodeRecording(file: Blob): Promise<Recording> {
+  const dv = new DataView(await file.slice(0, HEADER_BYTES).arrayBuffer());
+  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  if (magic !== MAGIC) throw new Error('Not a .happypaint-rec file');
+  const version = dv.getUint16(4, true);
+  if (version > VERSION) throw new Error(`Unsupported recording version ${version}`);
+  const manifestLen = dv.getUint32(8, true);
+
+  const manifestBytes = new Uint8Array(
+    await file.slice(HEADER_BYTES, HEADER_BYTES + manifestLen).arrayBuffer(),
+  );
+  const manifest = JSON.parse(new TextDecoder().decode(await inflate(manifestBytes))) as Manifest;
+
+  const base = HEADER_BYTES + manifestLen;
+  const slice = (c?: ChunkRef): Blob | undefined =>
+    c ? file.slice(base + c.offset, base + c.offset + c.len, 'image/png') : undefined;
+
+  const toLayer = (n: ManifestNode): FileLayerData =>
+    n.children
+      ? {
+          id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+          blendMode: n.blendMode, children: n.children.map(toLayer),
+        }
+      : {
+          id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+          blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
+          alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+          bbox: n.bbox, png: slice(n.chunk),
+        };
+
+  return {
+    version: 1,
+    durationMs: manifest.durationMs,
+    docInit: {
+      width: manifest.doc.width,
+      height: manifest.doc.height,
+      activeLayerId: manifest.doc.activeLayerId ?? null,
+      layers: manifest.nodes.map(toLayer),
+    },
+    commands: manifest.commands,
+  };
+}

@@ -1,0 +1,131 @@
+.ref-window {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  min-width: 160px;
+  min-height: 160px;
+}
+
+.ref-window__title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--fg-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+.ref-window__title:active {
+  cursor: grabbing;
+}
+.ref-window__grip {
+  flex-shrink: 0;
+}
+.ref-window__title-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+}
+.ref-window__title-actions .button--icon {
+  width: 26px;
+  height: 26px;
+  color: var(--fg-muted);
+}
+.ref-window__title-actions .button--icon.is-active {
+  color: #fff;
+  background: var(--accent);
+}
+
+.ref-window__body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background:
+    repeating-conic-gradient(#0000 0% 25%, rgba(127, 127, 127, 0.18) 0% 50%) 50% / 16px 16px;
+}
+
+.ref-window__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.ref-window__canvas.is-pick {
+  cursor: crosshair;
+}
+.ref-window__canvas.is-move {
+  cursor: grab;
+}
+
+.ref-window__empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+.ref-window__empty-hint {
+  font-size: 0.72rem;
+  opacity: 0.7;
+}
+
+.ref-window__resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(
+    135deg,
+    transparent 0 50%,
+    var(--border) 50% 60%,
+    transparent 60% 70%,
+    var(--border) 70% 80%,
+    transparent 80%
+  );
+}
+
+.ref-window__loupe {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.4rem;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.ref-window__loupe-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+}

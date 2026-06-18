@@ -1,0 +1,240 @@
+/* Cloud storage dialog — builds on the shared .dialog / .button system. */
+
+.cloud-dialog {
+  width: min(480px, 94vw);
+  gap: 0.7rem;
+}
+
+.cloud__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cloud-dialog .dialog__title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.cloud__close {
+  padding: 0.3rem;
+  line-height: 0;
+}
+
+.cloud__error {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: color-mix(in srgb, var(--danger, #e5484d) 16%, transparent);
+  color: var(--danger, #e5484d);
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+  font-size: 0.82rem;
+}
+
+/* ── Signed-out state ── */
+.cloud__signin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.85rem;
+  padding: 0.8rem 0.4rem 0.4rem;
+}
+.cloud__signin p {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.cloud__signin code {
+  font-size: 0.8em;
+  background: var(--bg);
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+}
+.cloud__signin-icon {
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+/* ── Signed-in: user bar ── */
+.cloud__auth {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.cloud__avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  object-fit: cover;
+}
+.cloud__avatar--ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.cloud__user {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.cloud__user-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud__user-email {
+  font-size: 0.76rem;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud__signout {
+  font-size: 0.78rem;
+  padding: 0.3rem 0.5rem;
+}
+
+/* ── Tabs ── */
+.cloud__tabs {
+  display: flex;
+  gap: 0.35rem;
+}
+.cloud__tabs .button.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ── Search ── */
+.cloud__search {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.4rem 0.55rem;
+  font: inherit;
+}
+
+/* ── File list ── */
+.cloud__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-height: 44vh;
+  overflow-y: auto;
+  min-height: 6rem;
+}
+.cloud__empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+  padding: 1.4rem 0.5rem;
+  text-align: center;
+}
+.cloud__item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.45rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.cloud__item:hover {
+  background: var(--bg);
+}
+.cloud__item.is-selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.cloud__item-icon {
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.cloud__item-info {
+  flex: 1;
+  min-width: 0;
+}
+.cloud__item-name {
+  font-size: 0.86rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud__item-meta {
+  font-size: 0.74rem;
+  color: var(--fg-muted);
+}
+.cloud__item-del {
+  background: none;
+  border: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+  padding: 0.25rem;
+  border-radius: 5px;
+  line-height: 0;
+  flex-shrink: 0;
+}
+.cloud__item-del:hover {
+  color: var(--danger, #e5484d);
+  background: color-mix(in srgb, var(--danger, #e5484d) 14%, transparent);
+}
+.cloud__more {
+  align-self: center;
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+}
+
+/* ── Delete confirm ── */
+.cloud__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.6rem;
+  font-size: 0.85rem;
+}
+.cloud__confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+/* ── Footer actions ── */
+.cloud__actions {
+  align-items: center;
+}
+.cloud__name {
+  flex: 1;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.4rem 0.55rem;
+  font: inherit;
+}
+
+.cloud__spin {
+  animation: cloud-spin 0.9s linear infinite;
+}
+@keyframes cloud-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

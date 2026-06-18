@@ -1,0 +1,72 @@
+/**
+ * import-document — turn a decoded/loaded `.happypaint` Blob into a fresh
+ * IndexedDB document. Shared by the gallery's "Open file", the editor, and the
+ * cloud-storage dialog so they all import identically.
+ */
+
+import type { StoredNode } from './document-db';
+import { putDocument } from './document-db';
+import { decodeHappyPaint } from './happypaint-file';
+import type { DecodedNode } from './happypaint-file';
+
+/** Rebuild full-canvas StoredNodes from a decoded file's bbox-cropped layers. */
+export async function decodedToStored(
+  nodes: DecodedNode[],
+  width: number,
+  height: number,
+): Promise<StoredNode[]> {
+  const out: StoredNode[] = [];
+  for (const n of nodes) {
+    if (n.children) {
+      out.push({
+        id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+        blendMode: n.blendMode, children: await decodedToStored(n.children, width, height),
+      });
+      continue;
+    }
+    const node: StoredNode = {
+      id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+      blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
+      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+    };
+    if (n.png && n.bbox) {
+      const bmp = await createImageBitmap(n.png);
+      const c = document.createElement('canvas');
+      c.width = width;
+      c.height = height;
+      c.getContext('2d')?.drawImage(bmp, n.bbox.x, n.bbox.y);
+      bmp.close?.();
+      node.png = await new Promise<Blob>((res, rej) =>
+        c.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'),
+      );
+    }
+    // The mask is stored full-canvas, so it carries straight across to the store.
+    if (n.maskPng) node.maskPng = n.maskPng;
+    out.push(node);
+  }
+  return out;
+}
+
+/**
+ * Decode a `.happypaint` Blob and persist it under a fresh id (so re-importing
+ * never clobbers an existing document). Returns the new document id.
+ */
+export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'): Promise<string> {
+  const decoded = await decodeHappyPaint(blob);
+  const id = crypto.randomUUID();
+  const layers = await decodedToStored(decoded.nodes, decoded.width, decoded.height);
+  await putDocument(
+    {
+      id,
+      name: decoded.meta.name || fallbackName,
+      width: decoded.width,
+      height: decoded.height,
+      dpi: decoded.meta.dpi,
+      depth: decoded.meta.depth,
+      updatedAt: Date.now(),
+      thumbnail: decoded.thumbnail,
+    },
+    { id, layers },
+  );
+  return id;
+}

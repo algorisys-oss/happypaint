@@ -1,0 +1,88 @@
+/**
+ * stroke — resamples raw input points into evenly spaced stamp positions.
+ * Pointer events arrive at irregular distances; brush stamps must land at a
+ * fixed spacing along the path or strokes look clumpy at slow speeds and
+ * gappy at fast ones. Pressure is interpolated between input points.
+ */
+
+export interface StampPoint {
+  x: number;
+  y: number;
+  /** Normalized 0..1. */
+  pressure: number;
+  /**
+   * Pen tilt as a normalized vector in the page plane, each component in
+   * [-1,1] (raw tiltX/tiltY ÷ 90°). Magnitude 0 = upright or no pen (mouse /
+   * finger); 1 = laid almost flat. Direction is the lean azimuth. Optional so
+   * non-pen point sources (smudge, fills) need not supply it.
+   */
+  tiltX?: number;
+  tiltY?: number;
+  /** Event timestamp (ms); used to derive stroke speed. */
+  t?: number;
+}
+
+/** Defensive cap: a single input segment never emits more than this. */
+const MAX_STAMPS_PER_SEGMENT = 4096;
+
+export interface StrokeSampler {
+  /** Feed the next input point; returns stamps to draw (possibly none). */
+  add(p: StampPoint): StampPoint[];
+}
+
+/**
+ * `spacingFor` returns the desired gap (doc px) *to the next* stamp given the
+ * stamp just placed. Returning a per-point spacing (rather than a fixed value)
+ * lets spacing track the per-dab radius — as pressure shrinks the dab, the gap
+ * shrinks too, keeping dab density constant on tapered strokes (Krita's
+ * `effectiveSpacing` / MyPaint's `dabs_per_actual_radius`). Fixed spacing left
+ * the thin end of a stroke gappy.
+ */
+export function createStrokeSampler(spacingFor: (p: StampPoint) => number): StrokeSampler {
+  let prev: StampPoint | null = null;
+  /** Distance still to travel before the next stamp fires (carries between segments). */
+  let distToNext = 0;
+
+  return {
+    add(p: StampPoint): StampPoint[] {
+      if (!prev) {
+        prev = p;
+        distToNext = Math.max(0.5, spacingFor(p));
+        return [p]; // a stroke always starts with a stamp (dot on tap)
+      }
+      const dx = p.x - prev.x;
+      const dy = p.y - prev.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist === 0) return [];
+
+      const out: StampPoint[] = [];
+      const ptx = prev.tiltX ?? 0;
+      const pty = prev.tiltY ?? 0;
+      const tiltDx = (p.tiltX ?? 0) - ptx;
+      const tiltDy = (p.tiltY ?? 0) - pty;
+      const pt = prev.t ?? 0;
+      const tDelta = (p.t ?? 0) - pt;
+
+      let acc = 0; // distance along this segment already consumed
+      let remaining = dist;
+      while (remaining >= distToNext && out.length < MAX_STAMPS_PER_SEGMENT) {
+        acc += distToNext;
+        remaining -= distToNext;
+        const t = acc / dist;
+        const s: StampPoint = {
+          x: prev.x + dx * t,
+          y: prev.y + dy * t,
+          pressure: prev.pressure + (p.pressure - prev.pressure) * t,
+          tiltX: ptx + tiltDx * t,
+          tiltY: pty + tiltDy * t,
+          t: pt + tDelta * t,
+        };
+        out.push(s);
+        distToNext = Math.max(0.5, spacingFor(s)); // recompute from the new dab size
+      }
+      distToNext = Math.max(0.5, distToNext - remaining); // carry the leftover
+      prev = p;
+      return out;
+    },
+  };
+}

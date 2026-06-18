@@ -1,0 +1,430 @@
+import { type Component, createSignal, Show } from 'solid-js';
+import Minus from 'lucide-solid/icons/minus';
+import Plus from 'lucide-solid/icons/plus';
+import Undo2 from 'lucide-solid/icons/undo-2';
+import Redo2 from 'lucide-solid/icons/redo-2';
+import Contrast from 'lucide-solid/icons/contrast';
+import PaintBucket from 'lucide-solid/icons/paint-bucket';
+import FlipHorizontal from 'lucide-solid/icons/flip-horizontal';
+import FlipVertical from 'lucide-solid/icons/flip-vertical';
+import Crosshair from 'lucide-solid/icons/crosshair';
+import Spline from 'lucide-solid/icons/spline';
+import { brushState } from '../../state/brush-store';
+import { currentHex } from '../../state/color-store';
+import { documentState } from '../../state/document-store';
+import type { LayerMeta } from '../../state/document-store';
+import { historyState, redo, undo } from '../../state/history-store';
+import { pointerReadout } from '../../state/pointer-readout';
+import { setFillGrow, setFillTolerance, toggleFillShapeMode, toolState } from '../../state/tool-store';
+import { beginColorDropDrag } from '../../state/color-drop';
+import { guidesState, setPerspectiveEditing, toggleSymmetryAxis, toggleSymmetryEditing } from '../../state/guides-store';
+import { toggleGrayscale, uiState } from '../../state/ui-store';
+import {
+  MAX_SCALE,
+  MIN_SCALE,
+  resetRotation,
+  setRotation,
+  viewportState,
+  zoomAt,
+} from '../../state/viewport-store';
+import { getPreset } from '../../engine/brush/brush-presets';
+import type { ColorDepth } from '../../engine/renderer/gl-utils';
+import DocumentProperties from '../document-properties/document-properties';
+import './status-bar.css';
+
+/** Compact depth badge for the status bar. */
+const DEPTH_BADGE: Record<ColorDepth, string> = {
+  '8-bit': '8-bit',
+  '16-bit-float': '16f',
+  '32-bit-float': '32f',
+};
+
+/** Friendly labels for tools (the store ids are terse). */
+const TOOL_LABELS: Record<string, string> = {
+  brush: 'Brush',
+  eraser: 'Eraser',
+  fill: 'Fill',
+  move: 'Move',
+  smudge: 'Smudge',
+  gradient: 'Gradient',
+  'select-rect': 'Rect Select',
+  'select-ellipse': 'Ellipse Select',
+  'select-lasso': 'Lasso Select',
+  'select-poly': 'Poly Select',
+};
+
+const SAVE_LABEL: Record<string, string> = {
+  saved: 'Saved',
+  saving: 'Saving…',
+  dirty: 'Unsaved',
+  error: 'Save failed',
+};
+
+/** Recursively find a layer (groups nest) so we can name the active one. */
+function findLayer(layers: LayerMeta[], id: string | null): LayerMeta | null {
+  if (!id) return null;
+  for (const l of layers) {
+    if (l.id === id) return l;
+    if (l.children) {
+      const hit = findLayer(l.children, id);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/** Total paint-layer count, descending into groups. */
+function countLayers(layers: LayerMeta[]): number {
+  let n = 0;
+  for (const l of layers) n += l.children ? countLayers(l.children) : 1;
+  return n;
+}
+
+/** Degrees → compact label (drop a trailing ".0"). */
+function fmtDeg(d: number): string {
+  const r = Math.round(d * 10) / 10;
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+
+/**
+ * A small knob showing canvas rotation. Drag it to rotate about the view
+ * centre; click (without dragging) resets to 0°. Mirrors the Ctrl+[ / Ctrl+]
+ * (rotate) and 5 (reset) shortcuts.
+ */
+const RotationDial: Component = () => {
+  let el!: SVGSVGElement;
+  let moved = false;
+  const view = () => ({ width: pointerReadout.viewWidth, height: pointerReadout.viewHeight });
+  const deg = () => (viewportState.rotation * 180) / Math.PI;
+
+  const angleAt = (clientX: number, clientY: number): number => {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    // 0 at the top, clockwise positive — matches the on-screen rotation.
+    return Math.atan2(clientX - cx, -(clientY - cy));
+  };
+
+  const onDown = (e: PointerEvent) => {
+    e.preventDefault();
+    moved = false;
+    el.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: PointerEvent) => {
+    if (!el.hasPointerCapture(e.pointerId)) return;
+    const v = view();
+    if (!v.width || !v.height) return;
+    moved = true;
+    setRotation(angleAt(e.clientX, e.clientY), v);
+  };
+  const onUp = (e: PointerEvent) => {
+    if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    const v = view();
+    if (!moved && v.width && v.height) resetRotation(v);
+  };
+
+  return (
+    <svg
+      ref={el}
+      class="statusbar__dial"
+      width="16"
+      height="16"
+      viewBox="-10 -10 20 20"
+      onPointerDown={onDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+    >
+      <title>Drag to rotate · click to reset (Ctrl+[ / Ctrl+] · 5)</title>
+      <circle class="statusbar__dial-ring" cx="0" cy="0" r="8" />
+      <line
+        class="statusbar__dial-needle"
+        x1="0"
+        y1="0"
+        x2="0"
+        y2="-7"
+        transform={`rotate(${deg()})`}
+      />
+    </svg>
+  );
+};
+
+const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth }> = (props) => {
+  const [propsOpen, setPropsOpen] = createSignal(false);
+  const toolLabel = () => TOOL_LABELS[toolState.tool] ?? toolState.tool;
+  const brushName = () => getPreset(brushState.presetId).name;
+  const activeLayer = () => findLayer(documentState.layers, documentState.activeLayerId);
+  const isBrushy = () =>
+    toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';
+
+  const rotationDeg = () => {
+    // Normalise to (−180, 180], avoid showing "-0".
+    const d = ((((viewportState.rotation * 180) / Math.PI) % 360) + 540) % 360 - 180;
+    return Math.abs(d) < 0.05 ? 0 : d;
+  };
+
+  const zoomToCenter = (factor: number) => {
+    const w = pointerReadout.viewWidth;
+    const h = pointerReadout.viewHeight;
+    if (!w || !h) return;
+    zoomAt({ x: w / 2, y: h / 2 }, factor, { width: w, height: h });
+  };
+
+  return (
+    <footer class="statusbar">
+      {/* Save state */}
+      <div class="statusbar__section statusbar__doc">
+        <span
+          class="statusbar__dot"
+          classList={{ 'is-dirty': documentState.saveStatus !== 'saved' }}
+          data-tip={SAVE_LABEL[documentState.saveStatus]}
+        />
+        <span>{SAVE_LABEL[documentState.saveStatus] ?? documentState.saveStatus}</span>
+      </div>
+
+      {/* Active tool */}
+      <div class="statusbar__section">
+        <span class="statusbar__strong">{toolLabel()}</span>
+      </div>
+
+      {/* Brush + size (painting tools only) */}
+      <Show when={isBrushy()}>
+        <div class="statusbar__section statusbar__hide-sm">
+          <span>{brushName()}</span>
+          <span class="statusbar__num">{Math.round(brushState.size)} px</span>
+        </div>
+      </Show>
+
+      {/* Colour — drag the swatch onto the canvas to flood-fill (ColorDrop). */}
+      <div class="statusbar__section">
+        <span
+          class="statusbar__swatch statusbar__swatch--drag"
+          style={{ background: currentHex() }}
+          data-tip="Drag onto the canvas to fill (ColorDrop) · hold + slide to set threshold"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            beginColorDropDrag(e, currentHex());
+          }}
+        />
+        <span class="statusbar__num">{currentHex().toUpperCase()}</span>
+      </div>
+
+      {/* Fill threshold + grow (shown for Fill tool / ColorDrop) */}
+      <Show when={toolState.tool === 'fill'}>
+        <div class="statusbar__section statusbar__hide-sm" data-tip="ColorDrop / fill threshold">
+          <span class="statusbar__muted">Threshold</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(toolState.fillTolerance * 100)}
+            onInput={(e) => setFillTolerance(Number(e.currentTarget.value) / 100)}
+            aria-label="Fill threshold"
+          />
+          <span class="statusbar__num">{Math.round(toolState.fillTolerance * 100)}%</span>
+        </div>
+        <div
+          class="statusbar__section statusbar__hide-sm"
+          data-tip="Grow the fill under anti-aliased edges (closes the gap at a line)"
+        >
+          <span class="statusbar__muted">Grow</span>
+          <input
+            type="range"
+            min="0"
+            max="8"
+            value={toolState.fillGrow}
+            onInput={(e) => setFillGrow(Number(e.currentTarget.value))}
+            aria-label="Fill grow"
+          />
+          <span class="statusbar__num">{toolState.fillGrow}px</span>
+        </div>
+      </Show>
+
+      {/* Active layer */}
+      <Show when={activeLayer()}>
+        {(layer) => (
+          <div class="statusbar__section statusbar__hide-sm">
+            <span class="statusbar__muted">Layer</span>
+            <span>{layer().name}</span>
+          </div>
+        )}
+      </Show>
+
+      {/* Cursor position (document px) */}
+      <div class="statusbar__section statusbar__coords statusbar__hide-sm">
+        <span>X {pointerReadout.over ? pointerReadout.x : '–'}</span>
+        <span>Y {pointerReadout.over ? pointerReadout.y : '–'}</span>
+      </div>
+
+      <div class="statusbar__spacer" />
+
+      {/* Document size + print resolution + depth — opens full properties */}
+      <button
+        class="statusbar__section statusbar__doc-btn statusbar__hide-sm"
+        data-tip="Document properties"
+        aria-label="Document properties"
+        onClick={() => setPropsOpen(true)}
+      >
+        <span class="statusbar__num">
+          {props.docWidth} × {props.docHeight}
+        </span>
+        <span class="statusbar__muted">{props.dpi} DPI</span>
+        <span class="statusbar__muted">{DEPTH_BADGE[props.depth]}</span>
+      </button>
+      <Show when={propsOpen()}>
+        <DocumentProperties
+          width={props.docWidth}
+          height={props.docHeight}
+          dpi={props.dpi}
+          depth={props.depth}
+          onClose={() => setPropsOpen(false)}
+        />
+      </Show>
+
+      {/* Layer count */}
+      <div class="statusbar__section statusbar__hide-sm">
+        <span>{countLayers(documentState.layers)} layers</span>
+      </div>
+
+      {/* Rotation dial — drag to rotate, click to reset (Ctrl+[ / Ctrl+] · 5) */}
+      <div class="statusbar__section statusbar__hide-sm statusbar__rotate">
+        <RotationDial />
+        <span class="statusbar__num">{fmtDeg(rotationDeg())}°</span>
+      </div>
+
+      {/* Zoom */}
+      <div class="statusbar__section statusbar__group">
+        <button
+          class="statusbar__btn"
+          onClick={() => zoomToCenter(1 / 1.2)}
+          disabled={viewportState.scale <= MIN_SCALE}
+          data-tip="Zoom out"
+          aria-label="Zoom out"
+        >
+          <Minus size={14} />
+        </button>
+        <button
+          class="statusbar__num statusbar__zoom-val"
+          onClick={() => zoomToCenter(1 / viewportState.scale)}
+          data-tip="Reset zoom to 100%"
+          aria-label="Reset zoom to 100%"
+        >
+          {Math.round(viewportState.scale * 100)}%
+        </button>
+        <button
+          class="statusbar__btn"
+          onClick={() => zoomToCenter(1.2)}
+          disabled={viewportState.scale >= MAX_SCALE}
+          data-tip="Zoom in"
+          aria-label="Zoom in"
+        >
+          <Plus size={14} />
+        </button>
+      </div>
+
+      {/* Undo / redo */}
+      <div class="statusbar__section statusbar__group">
+        <button
+          class="statusbar__btn"
+          onClick={() => undo()}
+          disabled={!historyState.canUndo}
+          data-tip="Undo (Ctrl+Z · two-finger tap)"
+          aria-label="Undo"
+        >
+          <Undo2 size={14} />
+        </button>
+        <button
+          class="statusbar__btn"
+          onClick={() => redo()}
+          disabled={!historyState.canRedo}
+          data-tip="Redo (Ctrl+Shift+Z · three-finger tap)"
+          aria-label="Redo"
+        >
+          <Redo2 size={14} />
+        </button>
+      </div>
+
+      {/* Symmetry: vertical / horizontal mirror axes + move-axis (Krita-style) */}
+      <div class="statusbar__section statusbar__group">
+        <button
+          class="statusbar__btn"
+          classList={{ 'is-active': guidesState.symmetry.mode === 'vertical' || guidesState.symmetry.mode === 'both' }}
+          onClick={() => toggleSymmetryAxis('vertical')}
+          data-tip="Vertical symmetry — mirror left/right (Y toggles symmetry)"
+          aria-label="Toggle vertical symmetry"
+          aria-pressed={guidesState.symmetry.mode === 'vertical' || guidesState.symmetry.mode === 'both'}
+        >
+          <FlipHorizontal size={14} />
+        </button>
+        <button
+          class="statusbar__btn"
+          classList={{ 'is-active': guidesState.symmetry.mode === 'horizontal' || guidesState.symmetry.mode === 'both' }}
+          onClick={() => toggleSymmetryAxis('horizontal')}
+          data-tip="Horizontal symmetry — mirror up/down (Y toggles symmetry)"
+          aria-label="Toggle horizontal symmetry"
+          aria-pressed={guidesState.symmetry.mode === 'horizontal' || guidesState.symmetry.mode === 'both'}
+        >
+          <FlipVertical size={14} />
+        </button>
+        <Show when={guidesState.symmetry.mode !== 'off'}>
+          <button
+            class="statusbar__btn"
+            classList={{ 'is-active': guidesState.symmetry.editing }}
+            onClick={() => toggleSymmetryEditing()}
+            data-tip="Move symmetry axis — drag the canvas to reposition (Shift+Y)"
+            aria-label="Toggle move symmetry axis"
+            aria-pressed={guidesState.symmetry.editing}
+          >
+            <Crosshair size={14} />
+          </button>
+        </Show>
+      </div>
+
+      {/* Perspective: edit vanishing-point handles (shown when perspective is on) */}
+      <Show when={guidesState.perspective.enabled}>
+        <div class="statusbar__section statusbar__group">
+          <button
+            class="statusbar__btn"
+            classList={{ 'is-active': guidesState.perspective.editing }}
+            onClick={() => setPerspectiveEditing(!guidesState.perspective.editing)}
+            data-tip="Edit vanishing points — drag the VP handles on the canvas (P)"
+            aria-label="Toggle edit perspective points"
+            aria-pressed={guidesState.perspective.editing}
+          >
+            <Spline size={14} />
+          </button>
+        </div>
+      </Show>
+
+      {/* Fill mode (Alchemy silhouette) + grayscale (value-check) view toggles */}
+      <div class="statusbar__section statusbar__group">
+        <button
+          class="statusbar__btn"
+          classList={{ 'is-active': toolState.fillShapeMode }}
+          onClick={() => toggleFillShapeMode()}
+          data-tip="Fill mode — brush strokes fill their silhouette (F)"
+          aria-label="Toggle fill mode"
+          aria-pressed={toolState.fillShapeMode}
+        >
+          <PaintBucket size={14} />
+        </button>
+        <button
+          class="statusbar__btn"
+          classList={{ 'is-active': uiState.grayscale }}
+          onClick={() => toggleGrayscale()}
+          data-tip="Grayscale value-check view (Ctrl+Y)"
+          aria-label="Toggle grayscale value-check view"
+          aria-pressed={uiState.grayscale}
+        >
+          <Contrast size={14} />
+        </button>
+      </div>
+
+      {/* App version */}
+      <div class="statusbar__section statusbar__version" data-tip="HappyPaint version">
+        v{__APP_VERSION__}
+      </div>
+    </footer>
+  );
+};
+
+export default StatusBar;

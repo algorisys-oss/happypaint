@@ -1,0 +1,1839 @@
+import type { Component } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, onMount } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import Brush from 'lucide-solid/icons/brush';
+import TypeIcon from 'lucide-solid/icons/type';
+import GripVertical from 'lucide-solid/icons/grip-vertical';
+import Maximize2 from 'lucide-solid/icons/maximize-2';
+import Minimize2 from 'lucide-solid/icons/minimize-2';
+import PinIcon from 'lucide-solid/icons/pin';
+import Grid3x3 from 'lucide-solid/icons/grid-3x3';
+import Crosshair from 'lucide-solid/icons/crosshair';
+import Eye from 'lucide-solid/icons/eye';
+import ImagePlus from 'lucide-solid/icons/image-plus';
+import Trash2 from 'lucide-solid/icons/trash-2';
+import BoxSelect from 'lucide-solid/icons/box-select';
+import Contrast from 'lucide-solid/icons/contrast';
+import Droplet from 'lucide-solid/icons/droplet';
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
+import Eraser from 'lucide-solid/icons/eraser';
+import Waves from 'lucide-solid/icons/waves';
+import Spline from 'lucide-solid/icons/spline';
+import Check from 'lucide-solid/icons/check';
+import CircleDashed from 'lucide-solid/icons/circle-dashed';
+import Fingerprint from 'lucide-solid/icons/fingerprint-pattern';
+import Lasso from 'lucide-solid/icons/lasso';
+import RotateCcw from 'lucide-solid/icons/rotate-ccw';
+import RotateCw from 'lucide-solid/icons/rotate-cw';
+import X from 'lucide-solid/icons/x';
+import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
+import ZoomIn from 'lucide-solid/icons/zoom-in';
+import ZoomOut from 'lucide-solid/icons/zoom-out';
+import Layers from 'lucide-solid/icons/layers';
+import Move from 'lucide-solid/icons/move';
+import Pentagon from 'lucide-solid/icons/pentagon';
+import SquareDashed from 'lucide-solid/icons/square-dashed';
+import PaintBucket from 'lucide-solid/icons/paint-bucket';
+import Redo2 from 'lucide-solid/icons/redo-2';
+import Undo2 from 'lucide-solid/icons/undo-2';
+import { Show } from 'solid-js';
+import ColorPicker from '../color-picker/color-picker';
+import {
+  brushState,
+  effectiveBrush,
+  setColorJitter,
+  setFlow,
+  setFlowPressure,
+  setGrain,
+  setBrushBlendMode,
+  setGrainScale,
+  setGrainStrength,
+  setGrainMove,
+  setMaskTip,
+  setMaskStrength,
+  setFlowCurve,
+  flowCurveDisplay,
+  setFlowCurveMode,
+  setHardnessCurve,
+  hardnessCurveDisplay,
+  setHardnessCurveMode,
+  setSizeCurveMode,
+  setSquash,
+  setSpin,
+  setAirbrushRate,
+  resetBrush,
+  setHardness,
+  setOpacity,
+  setOpaqueLinearize,
+  setPressureCurve,
+  setAngleJitter,
+  setScatter,
+  setSize,
+  setSizeCurve,
+  setSizeJitter,
+  setSizePressure,
+  setSmoothing,
+  setStabilizer,
+  setStabilizerStrength,
+  setSpacing,
+  setSpacingJitter,
+  sizeCurveDisplay,
+  setTaperEntry,
+  setTaperExit,
+  setTiltStrength,
+  setTip,
+  setWetLoad,
+  setWetMix,
+  setWetness,
+  toggleWash,
+} from '../../state/brush-store';
+import { BRUSH_TIPS } from '../../engine/brush/brush-tips';
+import { BRUSH_GRAINS } from '../../engine/brush/brush-grain';
+import { addGrainFromFile, customGrains, removeCustomGrain } from '../../state/custom-grains';
+import BrushLibrary, { openBrushLibrary } from '../brush-panel/brush-library';
+import { BRUSH_BLEND_MODES } from '../layer-panel/layer-panel';
+import type { BlendMode } from '../../engine/layer';
+import { BrushPreview } from '../brush-panel/brush-preview';
+import { BrushTryCanvas } from '../brush-panel/brush-try';
+import CurveEditor from '../brush-panel/curve-editor';
+import type { StampPoint } from '../../engine/stroke/stroke';
+import { colorState, currentHex, setPickerPos, togglePicker } from '../../state/color-store';
+import { pushEscape } from '../../utils/escape-stack';
+import { hexToRgb01 } from '../../engine/color/color';
+import {
+  documentState,
+  transformApply,
+  transformCancel,
+  transformRotate,
+  transformScale,
+} from '../../state/document-store';
+import { historyState, redo, undo } from '../../state/history-store';
+import {
+  clearSelection,
+  invertSelection,
+  selectAll,
+  selectionState,
+  setSelectionFeather,
+} from '../../state/selection-store';
+import {
+  isSelectTool,
+  setFillTolerance,
+  setLiquifyMode,
+  setLiquifyStrength,
+  setSmudgeStrength,
+  setTextPanelOpen,
+  setTool,
+  toggleFillShapeMode,
+  toolState,
+} from '../../state/tool-store';
+import type { LiquifyMode } from '../../state/tool-store';
+import { settingsState } from '../../state/settings-store';
+import {
+  isCompact,
+  setToolbarPos,
+  setToolbarSize,
+  toggleLayersPanel,
+  toggleToolbarOrientation,
+  uiState,
+} from '../../state/ui-store';
+import { insertImageFile } from '../../state/clipboard-store';
+import {
+  guidesState,
+  setGridSize,
+  setGridSubdivisions,
+  toggleGridSnap,
+  setGridColor,
+  setPerspectiveEditing,
+  setPerspectivePreset,
+  cyclePerspectiveSnap,
+  togglePerspectiveCurved,
+  setPerspectiveDensity,
+  setPerspectiveColor,
+  setRadialCount,
+  setSymmetryAngleDeg,
+  setSymmetryEditing,
+  setSymmetryMode,
+  toggleGrid,
+  togglePerspective,
+  toggleSnapHV,
+  toggleGuidesVisible,
+} from '../../state/guides-store';
+import type { SymmetryMode } from '../../state/guides-store';
+
+/**
+ * Toolbar — icon buttons with tooltips (lucide-solid, yappy's icon set).
+ * Phase 2/7 minimal controls; the full brush panel comes later.
+ * Shortcuts: B brush, E eraser, [ ] size, Ctrl+Z / Ctrl+Shift+Z.
+ */
+
+const ICON_SIZE = 18;
+
+// Pressure response is stored as an exponent (~0.33..3); the slider works in a
+// symmetric "firmness" space 0..100 where 50 = linear (exponent 1).
+const curveToFirm = (c: number) => Math.round(50 + (50 * Math.log(c)) / Math.log(3));
+const firmToCurve = (f: number) => Math.pow(3, (f - 50) / 50);
+const pressureLabel = (c: number) => (c < 0.92 ? 'Soft' : c > 1.08 ? 'Firm' : 'Lin');
+
+/** Active brush name for the Brushes-button tooltip ("Custom brush" if saved). */
+
+/** Gradient tool icon — a swatch that fades the current text colour to clear,
+ * so it reads as a gradient and follows the active/theme colour. */
+const GradientIcon: Component<{ size?: number }> = (props) => {
+  const s = () => props.size ?? ICON_SIZE;
+  return (
+    <svg width={s()} height={s()} viewBox="0 0 24 24" aria-hidden="true">
+      <defs>
+        <linearGradient id="gradient-tool-icon" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="currentColor" stop-opacity="0.95" />
+          <stop offset="1" stop-color="currentColor" stop-opacity="0.08" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="3"
+        y="3"
+        width="18"
+        height="18"
+        rx="3"
+        fill="url(#gradient-tool-icon)"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-opacity="0.55"
+      />
+    </svg>
+  );
+};
+
+/** Live sample-stroke preview; re-renders whenever the effective brush changes. */
+const BrushPreviewView: Component = () => {
+  let canvas!: HTMLCanvasElement;
+  let preview: BrushPreview | undefined;
+  onMount(() => {
+    try {
+      preview = new BrushPreview(canvas);
+    } catch {
+      // WebGL2 preview unavailable — leave the canvas blank.
+    }
+  });
+  createEffect(() => {
+    const b = effectiveBrush(); // reads the store, so this re-runs on any change
+    preview?.render(b, hexToRgb01(currentHex()));
+  });
+  onCleanup(() => preview?.dispose());
+  return <canvas ref={canvas} class="brush-preview" width={232} height={72} />;
+};
+
+/** Interactive "try the brush" scratch surface used in the maximized editor. */
+const BrushTryView: Component = () => {
+  let canvas!: HTMLCanvasElement;
+  let scratch: BrushTryCanvas | undefined;
+  let drawing = false;
+
+  const toPoint = (e: PointerEvent): StampPoint => {
+    const rect = canvas.getBoundingClientRect();
+    const sx = canvas.width / (rect.width || 1);
+    const sy = canvas.height / (rect.height || 1);
+    return {
+      x: (e.clientX - rect.left) * sx,
+      // FBO stores doc orientation (y up); flip from top-left screen coords.
+      y: canvas.height - (e.clientY - rect.top) * sy,
+      pressure: e.pressure > 0 ? e.pressure : 0.5,
+      tiltX: (e.tiltX ?? 0) / 90,
+      tiltY: (e.tiltY ?? 0) / 90,
+      t: e.timeStamp,
+    };
+  };
+
+  onMount(() => {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.round((canvas.clientWidth || 600) * dpr));
+    canvas.height = Math.max(1, Math.round((canvas.clientHeight || 360) * dpr));
+    try {
+      scratch = new BrushTryCanvas(canvas);
+    } catch {
+      // WebGL2 unavailable — leave the scratch surface blank.
+    }
+  });
+  onCleanup(() => scratch?.dispose());
+
+  const onDown = (e: PointerEvent) => {
+    if (!scratch) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    drawing = true;
+    scratch.begin(effectiveBrush(), hexToRgb01(currentHex()), toPoint(e));
+  };
+  const onMove = (e: PointerEvent) => {
+    if (!drawing || !scratch) return;
+    const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+    scratch.add((evs.length > 0 ? evs : [e]).map(toPoint));
+  };
+  const onUp = () => {
+    if (!drawing || !scratch) return;
+    drawing = false;
+    scratch.end();
+  };
+
+  return (
+    <div class="brush-try">
+      <canvas
+        ref={canvas}
+        class="brush-try__canvas"
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+      />
+      <div class="brush-try__hint">Draw here to try the brush</div>
+      <button class="brush-try__clear" onClick={() => scratch?.clear()}>
+        Clear
+      </button>
+    </div>
+  );
+};
+
+/**
+ * BrushControls — every per-parameter control of the brush editor (tip, dynamics
+ * sliders, curve, grain). Shared between the compact toolbar popover and the
+ * maximized brush studio so the markup lives in one place.
+ */
+const BrushControls: Component = () => {
+  // Import a texture image as a custom grain, then select it.
+  const importGrainFile = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = async () => {
+      const f = input.files?.[0];
+      if (!f) return;
+      const grain = await addGrainFromFile(f);
+      if (grain) setGrain(grain.id);
+    };
+    input.click();
+  };
+
+  return (
+    <>
+      <button
+        class="brush-panel__reset"
+        data-tip="Reset this brush to its preset / saved defaults"
+        onClick={() => resetBrush()}
+      >
+        <RotateCcw size={13} /> Reset brush
+      </button>
+
+      <section class="brush-section">
+        <h4 class="brush-section__title">General</h4>
+        <label class="brush-panel__row" data-tip={`Brush size ( [ smaller · ] larger ) — up to ${settingsState.maxBrushSize}px (Settings)`}>
+          <span class="brush-panel__name">Size</span>
+          <input
+            type="range"
+            min="1"
+            max={settingsState.maxBrushSize}
+            value={Math.min(brushState.size, settingsState.maxBrushSize)}
+            onInput={(e) => setSize(Number(e.currentTarget.value))}
+          />
+          <input
+            class="toolbar__value toolbar__value--edit"
+            type="number"
+            min="1"
+            max={settingsState.maxBrushSize}
+            value={Math.round(brushState.size)}
+            onInput={(e) => setSize(Number(e.currentTarget.value))}
+          />
+        </label>
+        <label class="brush-panel__row" data-tip="Brush opacity">
+          <span class="brush-panel__name">Opacity</span>
+          <input
+            type="range"
+            min="1"
+            max="100"
+            value={Math.round(brushState.opacity * 100)}
+            onInput={(e) => setOpacity(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.opacity * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="How the stroke blends into the layer">
+          <span class="brush-panel__name">Blend</span>
+          <select
+            class="brush-panel__select"
+            value={brushState.blendMode}
+            onChange={(e) => setBrushBlendMode(e.currentTarget.value as BlendMode)}
+          >
+            <For each={BRUSH_BLEND_MODES}>{(m) => <option value={m.id}>{m.label}</option>}</For>
+          </select>
+        </label>
+        <div class="brush-panel__name">Tip</div>
+        <div class="brush-panel__tips" role="group" aria-label="Brush tip">
+          <For each={BRUSH_TIPS}>
+            {(tip) => (
+              <button
+                class="brush-panel__tip"
+                classList={{ 'is-active': brushState.tipId === tip.id }}
+                aria-pressed={brushState.tipId === tip.id}
+                onClick={() => setTip(tip.id)}
+              >
+                {tip.name}
+              </button>
+            )}
+          </For>
+        </div>
+        <button
+          class="brush-panel__toggle"
+          classList={{ 'is-active': brushState.wash }}
+          aria-pressed={brushState.wash}
+          onClick={() => toggleWash()}
+        >
+          <Droplet size={16} />
+          <span class="brush-panel__toggle-label">Wash</span>
+          <span class="brush-panel__toggle-state">{brushState.wash ? 'On' : 'Off'}</span>
+        </button>
+        <button
+          class="brush-panel__toggle"
+          classList={{ 'is-active': toolState.fillShapeMode }}
+          aria-pressed={toolState.fillShapeMode}
+          title="Fill mode (Alchemy-style): a brush stroke fills its closed silhouette with a solid colour. Press F to toggle."
+          onClick={() => toggleFillShapeMode()}
+        >
+          <PaintBucket size={16} />
+          <span class="brush-panel__toggle-label">Fill shape</span>
+          <span class="brush-panel__toggle-state">{toolState.fillShapeMode ? 'On' : 'Off'}</span>
+        </button>
+      </section>
+
+      <section class="brush-section">
+        <h4 class="brush-section__title">Stroke</h4>
+        <label class="brush-panel__row" data-tip="Stamp spacing (fraction of size)">
+          <span class="brush-panel__name">Spacing</span>
+          <input
+            type="range"
+            min="2"
+            max="100"
+            value={Math.round(brushState.spacing * 100)}
+            onInput={(e) => setSpacing(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.spacing * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Always-on smoothing (EMA) — softens hand jitter at a little lag">
+          <span class="brush-panel__name">Smooth</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.smoothing * 100)}
+            onInput={(e) => setSmoothing(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.smoothing * 100)}%</span>
+        </label>
+        <button
+          class="brush-panel__toggle"
+          classList={{ 'is-active': brushState.stabilizer }}
+          aria-pressed={brushState.stabilizer}
+          title="Stabilizer (pulled-string): the brush trails the cursor on a leash for clean, confident inking. Off by default."
+          onClick={() => setStabilizer(!brushState.stabilizer)}
+        >
+          <Spline size={16} />
+          <span class="brush-panel__toggle-label">Stabilizer</span>
+          <span class="brush-panel__toggle-state">{brushState.stabilizer ? 'On' : 'Off'}</span>
+        </button>
+        <Show when={brushState.stabilizer}>
+          <label class="brush-panel__row" data-tip="Stabilizer strength — longer string = heavier, smoother, laggier line">
+            <span class="brush-panel__name">Amount</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(brushState.stabilizerStrength * 100)}
+              onInput={(e) => setStabilizerStrength(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.stabilizerStrength * 100)}%</span>
+          </label>
+        </Show>
+        <label
+          class="brush-panel__row"
+          data-tip="Even build-up — keeps stroke opacity consistent regardless of spacing (opacity linearization). 0 = raw accumulation."
+        >
+          <span class="brush-panel__name">Even build</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.opaqueLinearize * 100)}
+            onInput={(e) => setOpaqueLinearize(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.opaqueLinearize * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Airbrush: keep depositing paint while held (dabs/sec; 0 = off)">
+          <span class="brush-panel__name">Airbrush</span>
+          <input
+            type="range"
+            min="0"
+            max="60"
+            value={brushState.airbrushRate}
+            onInput={(e) => setAirbrushRate(Number(e.currentTarget.value))}
+          />
+          <span class="toolbar__value">{brushState.airbrushRate || 'Off'}</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Taper in — line grows from a fine point over this many px at the start">
+          <span class="brush-panel__name">Taper In</span>
+          <input
+            type="range"
+            min="0"
+            max="200"
+            value={brushState.taperEntry}
+            onInput={(e) => setTaperEntry(Number(e.currentTarget.value))}
+          />
+          <span class="toolbar__value">{brushState.taperEntry}</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Taper out — line thins to a point over this many px at the end (the tail appears when you lift)">
+          <span class="brush-panel__name">Taper Out</span>
+          <input
+            type="range"
+            min="0"
+            max="200"
+            value={brushState.taperExit}
+            onInput={(e) => setTaperExit(Number(e.currentTarget.value))}
+          />
+          <span class="toolbar__value">{brushState.taperExit}</span>
+        </label>
+      </section>
+
+      <section class="brush-section">
+        <h4 class="brush-section__title">Shape</h4>
+        <label class="brush-panel__row" data-tip="Edge hardness (auto tips)">
+          <span class="brush-panel__name">Hardness</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.hardness * 100)}
+            onInput={(e) => setHardness(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.hardness * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Per-stamp flow (builds up like an airbrush)">
+          <span class="brush-panel__name">Flow</span>
+          <input
+            type="range"
+            min="1"
+            max="100"
+            value={Math.round(brushState.flow * 100)}
+            onInput={(e) => setFlow(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.flow * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Tilt → brush shape (pen tilt only)">
+          <span class="brush-panel__name">Tilt</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.tiltStrength * 100)}
+            onInput={(e) => setTiltStrength(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.tiltStrength * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Pressure response — left soft, right firm">
+          <span class="brush-panel__name">Pressure</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={curveToFirm(brushState.pressureCurve)}
+            onInput={(e) => setPressureCurve(firmToCurve(Number(e.currentTarget.value)))}
+          />
+          <span class="toolbar__value">{pressureLabel(brushState.pressureCurve)}</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Speed → dab squash (fast strokes flatten the dab into an ellipse)">
+          <span class="brush-panel__name">Squash</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.squash * 100)}
+            onInput={(e) => setSquash(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.squash * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Speed → dab spin (fast strokes rotate each dab; best with a non-round tip)">
+          <span class="brush-panel__name">Spin</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.spin * 100)}
+            onInput={(e) => setSpin(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.spin * 100)}%</span>
+        </label>
+      </section>
+
+      <section class="brush-section">
+        <h4 class="brush-section__title">Pressure curves</h4>
+        <label class="brush-panel__row" data-tip="How much pressure drives size">
+          <span class="brush-panel__name">Size·P</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.sizePressure * 100)}
+            onInput={(e) => setSizePressure(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.sizePressure * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="How much pressure drives flow">
+          <span class="brush-panel__name">Flow·P</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.flowPressure * 100)}
+            onInput={(e) => setFlowPressure(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.flowPressure * 100)}%</span>
+        </label>
+        <div class="brush-panel__name" data-tip="Pressure (x) → size (y). Drag points; click to add; double-click to remove.">
+          Size ← Pressure curve
+        </div>
+        <CurveEditor
+          points={sizeCurveDisplay()}
+          onChange={setSizeCurve}
+          mode={brushState.sizeCurveMode}
+          onModeChange={setSizeCurveMode}
+        />
+        <div class="brush-panel__name" data-tip="Pressure (x) → flow (y). Higher = more paint per dab.">
+          Flow ← Pressure curve
+        </div>
+        <CurveEditor
+          points={flowCurveDisplay()}
+          onChange={setFlowCurve}
+          mode={brushState.flowCurveMode}
+          onModeChange={setFlowCurveMode}
+        />
+        <div class="brush-panel__name" data-tip="Pressure (x) → edge hardness (y). Higher = sharper edge.">
+          Hardness ← Pressure curve
+        </div>
+        <CurveEditor
+          points={hardnessCurveDisplay()}
+          onChange={setHardnessCurve}
+          mode={brushState.hardnessCurveMode}
+          onModeChange={setHardnessCurveMode}
+        />
+      </section>
+
+      <section class="brush-section">
+        <h4 class="brush-section__title">Jitter</h4>
+        <label class="brush-panel__row" data-tip="Scatter — random per-dab position offset (fraction of brush size)">
+          <span class="brush-panel__name">Scatter</span>
+          <input
+            type="range"
+            min="0"
+            max="200"
+            value={Math.round(brushState.scatter * 100)}
+            onInput={(e) => setScatter(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.scatter * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Size jitter — random per-dab size variation">
+          <span class="brush-panel__name">Size·J</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.sizeJitter * 100)}
+            onInput={(e) => setSizeJitter(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.sizeJitter * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Angle jitter — random per-dab stamp rotation">
+          <span class="brush-panel__name">Angle·J</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.angleJitter * 100)}
+            onInput={(e) => setAngleJitter(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.angleJitter * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Spacing jitter — random per-gap dab cadence">
+          <span class="brush-panel__name">Space·J</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.spacingJitter * 100)}
+            onInput={(e) => setSpacingJitter(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.spacingJitter * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Per-dab colour jitter (hue/sat/value)">
+          <span class="brush-panel__name">Color</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.colorJitter * 100)}
+            onInput={(e) => setColorJitter(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.colorJitter * 100)}%</span>
+        </label>
+      </section>
+
+      <section class="brush-section">
+        <h4 class="brush-section__title">Wet</h4>
+        <label class="brush-panel__row" data-tip="Wet — how strongly the brush picks up & smears the canvas (0 = dry)">
+          <span class="brush-panel__name">Wet</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.wetness * 100)}
+            onInput={(e) => setWetness(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.wetness * 100)}%</span>
+        </label>
+        <Show when={brushState.wetness > 0}>
+          <label class="brush-panel__row" data-tip="Load — paint in the brush; runs out along the stroke into a pure smear">
+            <span class="brush-panel__name">Load</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(brushState.wetLoad * 100)}
+              onInput={(e) => setWetLoad(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.wetLoad * 100)}%</span>
+          </label>
+          <label class="brush-panel__row" data-tip="Mix — canvas vs brush colour (0 = brush paint, 100 = all canvas pickup)">
+            <span class="brush-panel__name">Mix</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(brushState.wetMix * 100)}
+              onInput={(e) => setWetMix(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.wetMix * 100)}%</span>
+          </label>
+        </Show>
+      </section>
+
+      <section class="brush-section">
+        <h4 class="brush-section__title">Grain</h4>
+        <div class="brush-panel__tips" role="group" aria-label="Grain pattern">
+          <button
+            class="brush-panel__tip"
+            classList={{ 'is-active': brushState.grainId === 'none' }}
+            onClick={() => setGrain('none')}
+          >
+            None
+          </button>
+          <For each={BRUSH_GRAINS}>
+            {(g) => (
+              <button
+                class="brush-panel__tip"
+                classList={{ 'is-active': brushState.grainId === g.id }}
+                onClick={() => setGrain(g.id)}
+              >
+                {g.name}
+              </button>
+            )}
+          </For>
+          <For each={customGrains()}>
+            {(g) => (
+              <button
+                class="brush-panel__tip"
+                classList={{ 'is-active': brushState.grainId === g.id }}
+                data-tip="Imported texture — manage in the list below"
+                onClick={() => setGrain(g.id)}
+              >
+                {g.name}
+              </button>
+            )}
+          </For>
+          <button
+            class="brush-panel__tip"
+            data-tip="Import a texture image (PNG/JPEG) as a custom grain"
+            onClick={importGrainFile}
+          >
+            + Import
+          </button>
+        </div>
+        <Show when={customGrains().length > 0}>
+          <div class="brush-panel__grain-list">
+            <For each={customGrains()}>
+              {(g) => (
+                <div class="brush-panel__grain-item">
+                  <span>{g.name}</span>
+                  <button
+                    class="brush-panel__icon brush-panel__icon--bare"
+                    aria-label={`Remove ${g.name}`}
+                    onClick={() => {
+                      if (brushState.grainId === g.id) setGrain('none');
+                      removeCustomGrain(g.id);
+                    }}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+        <Show when={brushState.grainId !== 'none'}>
+          <label class="brush-panel__row" data-tip="Grain strength">
+            <span class="brush-panel__name">Amount</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(brushState.grainStrength * 100)}
+              onInput={(e) => setGrainStrength(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.grainStrength * 100)}%</span>
+          </label>
+          <label class="brush-panel__row" data-tip="Grain scale (tile size in px)">
+            <span class="brush-panel__name">Scale</span>
+            <input
+              type="range"
+              min="16"
+              max="400"
+              value={brushState.grainScale}
+              onInput={(e) => setGrainScale(Number(e.currentTarget.value))}
+            />
+            <span class="toolbar__value">{brushState.grainScale}</span>
+          </label>
+          <label class="brush-panel__row" data-tip="Movement: 0 = paper tooth fixed to the canvas, 100 = the texture rolls along with the brush">
+            <span class="brush-panel__name">Move</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(brushState.grainMove * 100)}
+              onInput={(e) => setGrainMove(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.grainMove * 100)}%</span>
+          </label>
+        </Show>
+      </section>
+
+      <section class="brush-section">
+        <h4 class="brush-section__title" data-tip="A second tip multiplied into each dab (carves the stroke; rotates/scales with it)">
+          Dual brush
+        </h4>
+        <div class="brush-panel__tips" role="group" aria-label="Dual brush mask">
+          <button
+            class="brush-panel__tip"
+            classList={{ 'is-active': brushState.maskTipId === 'none' }}
+            onClick={() => setMaskTip('none')}
+          >
+            None
+          </button>
+          <For each={BRUSH_TIPS.filter((t) => t.kind === 'image')}>
+            {(tip) => (
+              <button
+                class="brush-panel__tip"
+                classList={{ 'is-active': brushState.maskTipId === tip.id }}
+                onClick={() => setMaskTip(tip.id)}
+              >
+                {tip.name}
+              </button>
+            )}
+          </For>
+        </div>
+        <Show when={brushState.maskTipId !== 'none'}>
+          <label class="brush-panel__row" data-tip="Dual-brush mask strength">
+            <span class="brush-panel__name">Amount</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(brushState.maskStrength * 100)}
+              onInput={(e) => setMaskStrength(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.maskStrength * 100)}%</span>
+          </label>
+        </Show>
+      </section>
+    </>
+  );
+};
+
+/**
+ * Close a popover on an outside pointerdown WITHOUT blocking the event. The old
+ * full-screen backdrop swallowed the first canvas click after a tweak (the
+ * stroke only landed on the second try); a capture-phase listener that never
+ * calls preventDefault lets that same pointerdown still reach the canvas.
+ */
+const closeOnOutsidePointer = (
+  isOpen: () => boolean,
+  selector: string,
+  close: () => void,
+) => {
+  createEffect(() => {
+    if (!isOpen()) return;
+    const handler = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (t && t.closest(selector)) return; // inside the popover or its trigger
+      close();
+    };
+    window.addEventListener('pointerdown', handler, true);
+    onCleanup(() => window.removeEventListener('pointerdown', handler, true));
+  });
+};
+
+const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (props) => {
+  const [brushPanelOpen, setBrushPanelOpen] = createSignal(false);
+  const [maximized, setMaximized] = createSignal(false);
+  const [guidesPanelOpen, setGuidesPanelOpen] = createSignal(false);
+  // Guides panel chrome: floating position (null = docked to the toolbar) +
+  // maximized (a larger centred window). Drag the header to float; "snap to
+  // toolbar" re-docks.
+  const [guidesPos, setGuidesPos] = createSignal<{ x: number; y: number } | null>(null);
+  const [guidesMax, setGuidesMax] = createSignal(false);
+  const startGuidesDrag = (e: PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return; // header buttons aren't drag
+    e.preventDefault();
+    const panel = (e.currentTarget as HTMLElement).closest('.toolbar__guides-panel') as HTMLElement;
+    const rect = panel.getBoundingClientRect();
+    const base = guidesPos() ?? { x: rect.left, y: rect.top };
+    if (!guidesPos()) setGuidesPos(base); // pin in place on first drag (no jump)
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const move = (ev: PointerEvent) => {
+      const x = Math.max(0, Math.min(window.innerWidth - 40, base.x + (ev.clientX - sx)));
+      const y = Math.max(0, Math.min(window.innerHeight - 40, base.y + (ev.clientY - sy)));
+      setGuidesPos({ x, y });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // Outside-click close that doesn't block the canvas (see helper). The brush
+  // popover only auto-closes in its compact form — the maximized studio is a
+  // modal with its own backdrop.
+  closeOnOutsidePointer(
+    () => brushPanelOpen() && !maximized(),
+    '.toolbar__brush',
+    () => setBrushPanelOpen(false),
+  );
+  // Only the anchored popover auto-closes on an outside click — once floated it
+  // stays put so you can keep it open and paint.
+  closeOnOutsidePointer(
+    () => colorState.pickerOpen && !colorState.pickerPos,
+    '.toolbar__color',
+    () => togglePicker(false),
+  );
+
+  // Esc closes the topmost open brush/colour overlay (LIFO via escape-stack).
+  createEffect(() => {
+    if (maximized()) onCleanup(pushEscape(() => setMaximized(false)));
+  });
+  createEffect(() => {
+    if (brushPanelOpen() && !maximized()) onCleanup(pushEscape(() => setBrushPanelOpen(false)));
+  });
+  createEffect(() => {
+    if (guidesMax()) onCleanup(pushEscape(() => setGuidesMax(false)));
+  });
+  createEffect(() => {
+    if (guidesPanelOpen()) onCleanup(pushEscape(() => setGuidesPanelOpen(false)));
+  });
+  createEffect(() => {
+    if (colorState.pickerOpen) onCleanup(pushEscape(() => togglePicker(false)));
+  });
+
+  // Drag the floating color palette by its title bar (pointer capture → reliable
+  // on touch/pen too; mirrors the adjustments panel).
+  let colorPanelEl: HTMLDivElement | undefined;
+  let colorDragOff = { x: 0, y: 0 };
+  let colorDragging = false;
+  const onColorTitleDown = (e: PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
+    const r = colorPanelEl!.getBoundingClientRect();
+    colorDragOff = { x: e.clientX - r.left, y: e.clientY - r.top };
+    setPickerPos({ x: r.left, y: r.top }); // pin current spot, then float & follow
+    colorDragging = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onColorTitleMove = (e: PointerEvent) => {
+    if (!colorDragging) return;
+    const w = colorPanelEl?.offsetWidth ?? 0;
+    const h = colorPanelEl?.offsetHeight ?? 0;
+    setPickerPos({
+      x: Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - colorDragOff.x)),
+      y: Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - colorDragOff.y)),
+    });
+  };
+  const onColorTitleUp = (e: PointerEvent) => {
+    colorDragging = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      /* already released */
+    }
+  };
+  // Only the docked, non-maximized popover auto-closes on an outside click —
+  // once floated or maximized it stays put.
+  closeOnOutsidePointer(
+    () => guidesPanelOpen() && !guidesPos() && !guidesMax(),
+    '.toolbar__guides',
+    () => setGuidesPanelOpen(false),
+  );
+
+  // ── Draggable, orientation-toggleable dock ──
+  let toolbarEl: HTMLDivElement | undefined;
+  let tbDragging = false;
+  let tbOff = { x: 0, y: 0 };
+  const onHandleDown = (e: PointerEvent) => {
+    e.preventDefault();
+    const r = toolbarEl!.getBoundingClientRect();
+    tbOff = { x: e.clientX - r.left, y: e.clientY - r.top };
+    tbDragging = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onHandleMove = (e: PointerEvent) => {
+    if (!tbDragging) return;
+    const parent = toolbarEl?.offsetParent as HTMLElement | null;
+    const pr = parent?.getBoundingClientRect();
+    const w = toolbarEl?.offsetWidth ?? 0;
+    const h = toolbarEl?.offsetHeight ?? 0;
+    const maxX = (parent?.clientWidth ?? window.innerWidth) - w - 4;
+    const maxY = (parent?.clientHeight ?? window.innerHeight) - h - 4;
+    setToolbarPos({
+      x: Math.max(4, Math.min(maxX, e.clientX - (pr?.left ?? 0) - tbOff.x)),
+      y: Math.max(4, Math.min(maxY, e.clientY - (pr?.top ?? 0) - tbOff.y)),
+    });
+  };
+  const onHandleUp = (e: PointerEvent) => {
+    tbDragging = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      /* already released */
+    }
+  };
+
+  // Resize handle drives the cross-size that wraps the icons into rows/cols
+  // (width when horizontal, height when vertical).
+  let tbResizing = false;
+  const onResizeDown = (e: PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    tbResizing = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  // Snap the width to whole icon columns so the box always hugs its icons
+  // (no empty slack) — Krita-style: width decides icons-per-row.
+  // Outer (border-box) width for N icon columns = TB_BASE + N·TB_COL.
+  const TB_COL = 38; // icon button (34) + gap (4)
+  const TB_BASE = 10; // 2×padding + slack
+  const onResizeMove = (e: PointerEvent) => {
+    if (!tbResizing || !toolbarEl) return;
+    const r = toolbarEl.getBoundingClientRect();
+    const cols = Math.max(1, Math.round((e.clientX - r.left - TB_BASE) / TB_COL));
+    setToolbarSize(TB_BASE + cols * TB_COL);
+  };
+  const onResizeUp = (e: PointerEvent) => {
+    tbResizing = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      /* already released */
+    }
+  };
+
+  const tb = () => uiState.toolbar;
+  const tbStyle = () => {
+    // Compact: a fixed edge rail (CSS-driven) owns position/size — ignore the
+    // persisted free placement so the toolbar can't open off a small screen.
+    if (isCompact()) return {};
+    const t = uiState.toolbar;
+    const s: Record<string, string> = {};
+    if (t.pos) {
+      // Clamp into the viewport in case the position was saved on a larger window.
+      const w = typeof window !== 'undefined' ? window.innerWidth : t.pos.x + 100;
+      const h = typeof window !== 'undefined' ? window.innerHeight : t.pos.y + 100;
+      s.left = `${Math.max(0, Math.min(t.pos.x, w - 48))}px`;
+      s.top = `${Math.max(0, Math.min(t.pos.y, h - 48))}px`;
+    }
+    if (t.size) s.width = `${t.size}px`; // snapped to whole columns on resize
+    return s;
+  };
+
+  return (
+    <div
+      ref={toolbarEl}
+      class="toolbar"
+      classList={{
+        'toolbar--vertical': tb().orientation === 'vertical',
+        'toolbar--horizontal': tb().orientation === 'horizontal',
+        'toolbar--floating': !!tb().pos && !isCompact(),
+        'toolbar--compact': isCompact(),
+      }}
+      style={tbStyle()}
+    >
+      <div class="toolbar__dock">
+        <div
+          class="toolbar__handle"
+          data-tip="Drag to move · double-click to flip orientation"
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+          onPointerCancel={onHandleUp}
+          onDblClick={() => toggleToolbarOrientation()}
+        >
+          <GripVertical size={14} />
+        </div>
+      </div>
+      <div class="toolbar__group" role="group" aria-label="Tool">
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'brush' }}
+          data-tip="Brush (B)"
+          aria-label="Brush"
+          onClick={() => setTool('brush')}
+        >
+          <Brush size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'eraser' }}
+          data-tip="Eraser (E)"
+          aria-label="Eraser"
+          onClick={() => setTool('eraser')}
+        >
+          <Eraser size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'fill' }}
+          data-tip="Fill (G)"
+          aria-label="Fill"
+          onClick={() => setTool('fill')}
+        >
+          <PaintBucket size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'move' }}
+          data-tip="Move / transform (V) · pinch or buttons scale & rotate"
+          aria-label="Move / transform"
+          onClick={() => setTool('move')}
+        >
+          <Move size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'smudge' }}
+          data-tip="Smudge (S)"
+          aria-label="Smudge"
+          onClick={() => setTool('smudge')}
+        >
+          <Fingerprint size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'gradient' }}
+          data-tip="Gradient (drag from color to transparent)"
+          aria-label="Gradient"
+          onClick={() => setTool('gradient')}
+        >
+          <GradientIcon size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'liquify' }}
+          data-tip="Liquify (push / twirl / pinch / expand)"
+          aria-label="Liquify"
+          onClick={() => setTool('liquify')}
+        >
+          <Waves size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'text' }}
+          data-tip="Text — click empty to add; tap to edit; drag to move. Click again to show/hide the options panel"
+          aria-label="Text"
+          onClick={() => {
+            // Entering Text opens the options panel; tapping Text again while
+            // already active toggles it — the discoverable way to bring a closed
+            // panel back without leaving the tool.
+            if (toolState.tool === 'text') setTextPanelOpen(!toolState.textPanelOpen);
+            else setTool('text');
+          }}
+        >
+          <TypeIcon size={ICON_SIZE} />
+        </button>
+      </div>
+
+      <Show when={toolState.tool === 'liquify'}>
+        <div class="toolbar__group" role="group" aria-label="Liquify">
+          <select
+            class="brush-panel__select"
+            value={toolState.liquifyMode}
+            onChange={(e) => setLiquifyMode(e.currentTarget.value as LiquifyMode)}
+          >
+            <option value="push">Push</option>
+            <option value="twirl-left">Twirl Left</option>
+            <option value="twirl-right">Twirl Right</option>
+            <option value="pinch">Pinch</option>
+            <option value="expand">Expand</option>
+            <option value="reconstruct">Reconstruct</option>
+          </select>
+          <label class="toolbar__control" data-tip="Liquify strength">
+            Strength
+            <input
+              type="range"
+              min="1"
+              max="100"
+              value={Math.round(toolState.liquifyStrength * 100)}
+              onInput={(e) => setLiquifyStrength(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(toolState.liquifyStrength * 100)}</span>
+          </label>
+        </div>
+      </Show>
+
+      <Show when={toolState.tool === 'smudge'}>
+        <div class="toolbar__group" role="group" aria-label="Smudge">
+          <label class="toolbar__control" data-tip="Smudge strength">
+            Strength
+            <input
+              type="range"
+              min="1"
+              max="100"
+              value={Math.round(toolState.smudgeStrength * 100)}
+              onInput={(e) => setSmudgeStrength(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(toolState.smudgeStrength * 100)}</span>
+          </label>
+        </div>
+      </Show>
+
+      <Show when={toolState.tool === 'move'}>
+        <div class="toolbar__group" role="group" aria-label="Transform">
+          <button
+            class="button button--icon"
+            data-tip="Rotate left 15°"
+            aria-label="Rotate left"
+            onClick={() => transformRotate((-15 * Math.PI) / 180)}
+          >
+            <RotateCcw size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Rotate right 15°"
+            aria-label="Rotate right"
+            onClick={() => transformRotate((15 * Math.PI) / 180)}
+          >
+            <RotateCw size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Scale down"
+            aria-label="Scale down"
+            onClick={() => transformScale(1 / 1.1)}
+          >
+            <ZoomOut size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Scale up"
+            aria-label="Scale up"
+            onClick={() => transformScale(1.1)}
+          >
+            <ZoomIn size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Apply transform (Enter)"
+            aria-label="Apply transform"
+            disabled={!documentState.transformPending}
+            onClick={() => transformApply()}
+          >
+            <Check size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Cancel transform (Esc)"
+            aria-label="Cancel transform"
+            disabled={!documentState.transformPending}
+            onClick={() => transformCancel()}
+          >
+            <X size={ICON_SIZE} />
+          </button>
+        </div>
+      </Show>
+
+      <div class="toolbar__group" role="group" aria-label="Selection">
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'select-rect' }}
+          data-tip="Rectangle select (M) · Shift adds, Alt subtracts · Ctrl+D deselect"
+          aria-label="Rectangle select"
+          onClick={() => setTool('select-rect')}
+        >
+          <SquareDashed size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'select-ellipse' }}
+          data-tip="Ellipse select · Shift adds, Alt subtracts"
+          aria-label="Ellipse select"
+          onClick={() => setTool('select-ellipse')}
+        >
+          <CircleDashed size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'select-lasso' }}
+          data-tip="Lasso select (L) · Shift adds, Alt subtracts"
+          aria-label="Lasso select"
+          onClick={() => setTool('select-lasso')}
+        >
+          <Lasso size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'select-poly' }}
+          data-tip="Polygon select · click vertices, Enter/near-start closes, Esc cancels"
+          aria-label="Polygon select"
+          onClick={() => setTool('select-poly')}
+        >
+          <Pentagon size={ICON_SIZE} />
+        </button>
+      </div>
+
+      <Show when={toolState.tool === 'fill'}>
+        <label class="toolbar__control" data-tip="Fill tolerance">
+          Tolerance
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(toolState.fillTolerance * 100)}
+            onInput={(e) => setFillTolerance(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(toolState.fillTolerance * 100)}</span>
+        </label>
+      </Show>
+
+      <Show when={isSelectTool(toolState.tool) || selectionState.active}>
+        <div class="toolbar__group" role="group" aria-label="Selection">
+          <button
+            class="button button--icon"
+            data-tip="Select all (Ctrl+A)"
+            aria-label="Select all"
+            onClick={() => selectAll()}
+          >
+            <BoxSelect size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Invert selection (Ctrl+Shift+I)"
+            aria-label="Invert selection"
+            disabled={!selectionState.active}
+            onClick={() => invertSelection()}
+          >
+            <Contrast size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Deselect (Ctrl+D)"
+            aria-label="Deselect"
+            disabled={!selectionState.active}
+            onClick={() => clearSelection()}
+          >
+            <X size={ICON_SIZE} />
+          </button>
+        </div>
+        <label class="toolbar__control" data-tip="Feather — soft selection edge">
+          Feather
+          <input
+            type="range"
+            min="0"
+            max="50"
+            value={selectionState.feather}
+            disabled={!selectionState.active}
+            onInput={(e) => setSelectionFeather(Number(e.currentTarget.value))}
+          />
+          <span class="toolbar__value">{selectionState.feather}</span>
+        </label>
+      </Show>
+
+      <div class="toolbar__group" role="group" aria-label="History">
+        <button
+          class="button button--icon"
+          data-tip="Undo (Ctrl+Z · two-finger tap)"
+          aria-label="Undo"
+          disabled={!historyState.canUndo}
+          onClick={() => undo()}
+        >
+          <Undo2 size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          data-tip="Redo (Ctrl+Shift+Z · three-finger tap)"
+          aria-label="Redo"
+          disabled={!historyState.canRedo}
+          onClick={() => redo()}
+        >
+          <Redo2 size={ICON_SIZE} />
+        </button>
+      </div>
+
+      <Show when={props.headerTools?.()}>
+        {(headerEl) => (
+          <Portal mount={headerEl()}>
+            <div class="editor__tools-inner">
+      <div class="toolbar__color">
+        <button
+          class="toolbar__color-button"
+          style={{ background: currentHex() }}
+          data-tip="Brush color (touch-and-hold or Alt+click canvas = eyedropper)"
+          aria-label="Brush color"
+          onClick={() => togglePicker()}
+        />
+        <Show when={colorState.pickerOpen}>
+          <div
+            ref={colorPanelEl}
+            class="toolbar__color-popover"
+            classList={{ 'toolbar__color-popover--float': !!colorState.pickerPos }}
+            style={
+              colorState.pickerPos
+                ? { left: `${colorState.pickerPos.x}px`, top: `${colorState.pickerPos.y}px` }
+                : undefined
+            }
+          >
+            <div
+              class="toolbar__color-title"
+              onPointerDown={onColorTitleDown}
+              onPointerMove={onColorTitleMove}
+              onPointerUp={onColorTitleUp}
+              onPointerCancel={onColorTitleUp}
+            >
+              <GripHorizontal size={14} class="toolbar__color-grip" />
+              <span>Color</span>
+              <Show when={colorState.pickerPos}>
+                <button
+                  class="button button--icon toolbar__color-redock"
+                  data-tip="Dock back to toolbar"
+                  aria-label="Dock color palette"
+                  onClick={() => setPickerPos(null)}
+                >
+                  <X size={14} />
+                </button>
+              </Show>
+            </div>
+            <ColorPicker />
+          </div>
+        </Show>
+      </div>
+
+      <div class="toolbar__brush">
+        <button
+          class="button button--icon tip-right"
+          classList={{ 'is-active': brushPanelOpen() || brushState.wash || brushState.tiltStrength > 0 }}
+          data-tip="Brush dynamics (wash, tilt, pressure)"
+          aria-label="Brush settings"
+          aria-expanded={brushPanelOpen()}
+          onClick={() => setBrushPanelOpen((o) => !o)}
+        >
+          <SlidersHorizontal size={ICON_SIZE} />
+        </button>
+        <Show when={brushPanelOpen() && !maximized()}>
+          <div class="brush-panel">
+            <header class="brush-panel__head">
+              <span class="brush-panel__title">Brush</span>
+              <button
+                class="brush-panel__icon"
+                data-tip="Maximize — try the brush"
+                aria-label="Maximize brush editor"
+                onClick={() => setMaximized(true)}
+              >
+                <Maximize2 size={15} />
+              </button>
+            </header>
+            <BrushPreviewView />
+            <button class="brush-panel__library" onClick={() => openBrushLibrary()}>
+              Brushes & presets…
+            </button>
+            <BrushControls />
+          </div>
+        </Show>
+        <Show when={brushPanelOpen() && maximized()}>
+          <Portal>
+            <div class="brush-editor__backdrop" onPointerDown={() => setMaximized(false)} />
+            <div class="brush-editor" role="dialog" aria-label="Brush editor">
+              <header class="brush-editor__head">
+                <span class="brush-editor__title">Brush studio</span>
+                <div class="brush-editor__head-actions">
+                  <button
+                    class="brush-panel__icon"
+                    data-tip="Restore"
+                    aria-label="Restore brush panel"
+                    onClick={() => setMaximized(false)}
+                  >
+                    <Minimize2 size={16} />
+                  </button>
+                  <button
+                    class="brush-panel__icon"
+                    aria-label="Close brush editor"
+                    onClick={() => {
+                      setMaximized(false);
+                      setBrushPanelOpen(false);
+                    }}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </header>
+              <div class="brush-editor__body">
+                <section class="brush-editor__stage">
+                  <BrushTryView />
+                </section>
+                <aside class="brush-editor__panel">
+                  {/* Fixed header: the preview stays visible while the
+                      properties below scroll. */}
+                  <div class="brush-editor__panel-head">
+                    <BrushPreviewView />
+                    <button class="brush-panel__library" onClick={() => openBrushLibrary()}>
+                      Brushes & presets…
+                    </button>
+                  </div>
+                  <div class="brush-editor__panel-scroll">
+                    <BrushControls />
+                  </div>
+                </aside>
+              </div>
+            </div>
+          </Portal>
+        </Show>
+      </div>
+      <div class="toolbar__guides">
+        <button
+          class="button button--icon tip-right"
+          classList={{
+            'is-active':
+              guidesPanelOpen() ||
+              guidesState.grid.enabled ||
+              guidesState.snapHV ||
+              guidesState.perspective.enabled ||
+              guidesState.symmetry.mode !== 'off',
+          }}
+          data-tip="Guides (grid, symmetry, perspective, H/V snap)"
+          aria-label="Drawing guides"
+          aria-expanded={guidesPanelOpen()}
+          onClick={() => setGuidesPanelOpen((o) => !o)}
+        >
+          <Grid3x3 size={ICON_SIZE} />
+        </button>
+        <Show when={guidesPanelOpen()}>
+          <Show when={guidesMax()}>
+            <div class="guides-backdrop" onPointerDown={() => setGuidesMax(false)} />
+          </Show>
+          <div
+            class="brush-panel toolbar__guides-panel"
+            classList={{ 'is-max': guidesMax(), 'is-float': guidesPos() !== null && !guidesMax() }}
+            style={
+              guidesPos() && !guidesMax()
+                ? { position: 'fixed', left: `${guidesPos()!.x}px`, top: `${guidesPos()!.y}px`, right: 'auto', bottom: 'auto' }
+                : undefined
+            }
+          >
+            <header class="brush-panel__head toolbar__guides-head" onPointerDown={startGuidesDrag}>
+              <span class="brush-panel__title">Guides</span>
+              <div class="toolbar__guides-head-actions">
+                <Show when={guidesPos() !== null && !guidesMax()}>
+                  <button
+                    class="brush-panel__icon"
+                    data-tip="Snap to toolbar"
+                    aria-label="Snap guides panel to toolbar"
+                    onClick={() => setGuidesPos(null)}
+                  >
+                    <PinIcon size={15} />
+                  </button>
+                </Show>
+                <button
+                  class="brush-panel__icon"
+                  data-tip={guidesMax() ? 'Restore' : 'Maximize'}
+                  aria-label={guidesMax() ? 'Restore guides panel' : 'Maximize guides panel'}
+                  onClick={() => setGuidesMax((m) => !m)}
+                >
+                  {guidesMax() ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                </button>
+              </div>
+            </header>
+            <button
+              class="brush-panel__toggle"
+              classList={{ 'is-active': guidesState.visible }}
+              aria-pressed={guidesState.visible}
+              data-tip="Show the guide lines on screen. Turn off to keep snapping active but hide the lines (clean demos / final strokes)."
+              onClick={() => toggleGuidesVisible()}
+            >
+              <Eye size={16} />
+              <span class="brush-panel__toggle-label">Show guides</span>
+              <span class="brush-panel__toggle-state">{guidesState.visible ? 'On' : 'Off'}</span>
+            </button>
+            <button
+              class="brush-panel__toggle"
+              classList={{ 'is-active': guidesState.snapHV }}
+              aria-pressed={guidesState.snapHV}
+              data-tip="Snap strokes to true horizontal / vertical (combinable with perspective)"
+              onClick={() => toggleSnapHV()}
+            >
+              <Crosshair size={16} />
+              <span class="brush-panel__toggle-label">Snap H/V</span>
+              <span class="brush-panel__toggle-state">{guidesState.snapHV ? 'On' : 'Off'}</span>
+            </button>
+            <button
+              class="brush-panel__toggle"
+              classList={{ 'is-active': guidesState.grid.enabled }}
+              aria-pressed={guidesState.grid.enabled}
+              onClick={() => toggleGrid()}
+            >
+              <Grid3x3 size={16} />
+              <span class="brush-panel__toggle-label">Grid</span>
+              <span class="brush-panel__toggle-state">{guidesState.grid.enabled ? 'On' : 'Off'}</span>
+            </button>
+            <label class="brush-panel__row" data-tip="Grid cell size (document px)">
+              <span class="brush-panel__name">Size</span>
+              <input
+                type="range"
+                min="8"
+                max="256"
+                value={guidesState.grid.size}
+                onInput={(e) => setGridSize(Number(e.currentTarget.value))}
+              />
+              <span class="toolbar__value">{guidesState.grid.size}</span>
+            </label>
+            <label class="brush-panel__row" data-tip="Minor subdivisions per cell">
+              <span class="brush-panel__name">Subdiv</span>
+              <input
+                type="range"
+                min="1"
+                max="8"
+                value={guidesState.grid.subdivisions}
+                onInput={(e) => setGridSubdivisions(Number(e.currentTarget.value))}
+              />
+              <span class="toolbar__value">{guidesState.grid.subdivisions}</span>
+            </label>
+            <label class="brush-panel__row" data-tip="Grid line colour">
+              <span class="brush-panel__name">Colour</span>
+              <input
+                type="color"
+                class="brush-panel__color"
+                value={guidesState.grid.color}
+                onInput={(e) => setGridColor(e.currentTarget.value)}
+              />
+            </label>
+            <Show when={guidesState.grid.enabled}>
+              <button
+                class="brush-panel__toggle"
+                classList={{ 'is-active': guidesState.grid.snap }}
+                aria-pressed={guidesState.grid.snap}
+                data-tip="Snap strokes to the grid — start on an intersection, lock to a grid axis"
+                onClick={() => toggleGridSnap()}
+              >
+                <Grid3x3 size={16} />
+                <span class="brush-panel__toggle-label">Snap to grid</span>
+                <span class="brush-panel__toggle-state">{guidesState.grid.snap ? 'On' : 'Off'}</span>
+              </button>
+            </Show>
+            <div class="brush-panel__name">Symmetry</div>
+            <div class="brush-panel__tips" role="group" aria-label="Symmetry mode">
+              <For
+                each={
+                  [
+                    ['off', 'Off'],
+                    ['vertical', 'Vert'],
+                    ['horizontal', 'Horiz'],
+                    ['both', 'Quad'],
+                    ['radial', 'Radial'],
+                  ] as [SymmetryMode, string][]
+                }
+              >
+                {([mode, label]) => (
+                  <button
+                    class="brush-panel__tip"
+                    classList={{ 'is-active': guidesState.symmetry.mode === mode }}
+                    aria-pressed={guidesState.symmetry.mode === mode}
+                    onClick={() => setSymmetryMode(mode)}
+                  >
+                    {label}
+                  </button>
+                )}
+              </For>
+            </div>
+            <Show when={guidesState.symmetry.mode === 'radial'}>
+              <label class="brush-panel__row" data-tip="Number of radial spokes (mandala)">
+                <span class="brush-panel__name">Spokes</span>
+                <input
+                  type="range"
+                  min="2"
+                  max="24"
+                  value={guidesState.symmetry.radialCount}
+                  onInput={(e) => setRadialCount(Number(e.currentTarget.value))}
+                />
+                <span class="toolbar__value">{guidesState.symmetry.radialCount}</span>
+              </label>
+            </Show>
+            <Show when={guidesState.symmetry.mode !== 'off'}>
+              <label class="brush-panel__row" data-tip="Tilt the symmetry axis (degrees)">
+                <span class="brush-panel__name">Angle</span>
+                <input
+                  type="range"
+                  min="-90"
+                  max="90"
+                  value={Math.round((guidesState.symmetry.angle * 180) / Math.PI)}
+                  onInput={(e) => setSymmetryAngleDeg(Number(e.currentTarget.value))}
+                />
+                <span class="toolbar__value">
+                  {Math.round((guidesState.symmetry.angle * 180) / Math.PI)}°
+                </span>
+              </label>
+              <button
+                class="brush-panel__toggle"
+                classList={{ 'is-active': guidesState.symmetry.editing }}
+                aria-pressed={guidesState.symmetry.editing}
+                data-tip="Drag on the canvas to reposition the symmetry axis"
+                onClick={() => setSymmetryEditing(!guidesState.symmetry.editing)}
+              >
+                <span class="brush-panel__toggle-label">Move axis</span>
+                <span class="brush-panel__toggle-state">
+                  {guidesState.symmetry.editing ? 'On' : 'Off'}
+                </span>
+              </button>
+            </Show>
+            <button
+              class="brush-panel__toggle"
+              classList={{ 'is-active': guidesState.perspective.enabled }}
+              aria-pressed={guidesState.perspective.enabled}
+              onClick={() => togglePerspective()}
+            >
+              <Grid3x3 size={16} />
+              <span class="brush-panel__toggle-label">Perspective</span>
+              <span class="brush-panel__toggle-state">
+                {guidesState.perspective.enabled ? 'On' : 'Off'}
+              </span>
+            </button>
+            <Show when={guidesState.perspective.enabled}>
+              <div class="brush-panel__tips" role="group" aria-label="Perspective points">
+                <For each={[1, 2, 3, 4, 5]}>
+                  {(n) => (
+                    <button
+                      class="brush-panel__tip"
+                      classList={{ 'is-active': guidesState.perspective.points.length === n }}
+                      data-tip={`${n}-point`}
+                      onClick={() => setPerspectivePreset(n)}
+                    >
+                      {n}P
+                    </button>
+                  )}
+                </For>
+              </div>
+              <button
+                class="brush-panel__toggle"
+                classList={{ 'is-active': guidesState.perspective.editing }}
+                aria-pressed={guidesState.perspective.editing}
+                data-tip="Drag the vanishing-point handles on the canvas"
+                onClick={() => setPerspectiveEditing(!guidesState.perspective.editing)}
+              >
+                <span class="brush-panel__toggle-label">Edit points</span>
+                <span class="brush-panel__toggle-state">
+                  {guidesState.perspective.editing ? 'On' : 'Off'}
+                </span>
+              </button>
+              <button
+                class="brush-panel__toggle"
+                classList={{ 'is-active': guidesState.perspective.curved }}
+                aria-pressed={guidesState.perspective.curved}
+                data-tip="Fish-eye (5-point spherical): guide lines bow into arcs toward the rim. Uses the 5 points as poles (L/R/T/B/centre) — drag them with Edit points."
+                onClick={() => togglePerspectiveCurved()}
+              >
+                <span class="brush-panel__toggle-label">Fish-eye</span>
+                <span class="brush-panel__toggle-state">
+                  {guidesState.perspective.curved ? 'On' : 'Off'}
+                </span>
+              </button>
+              <label class="brush-panel__row" data-tip="Number of guide lines / arcs">
+                <span class="brush-panel__name">Density</span>
+                <input
+                  type="range"
+                  min="2"
+                  max="32"
+                  value={guidesState.perspective.density}
+                  onInput={(e) => setPerspectiveDensity(Number(e.currentTarget.value))}
+                />
+                <span class="toolbar__value">{guidesState.perspective.density}</span>
+              </label>
+              <label class="brush-panel__row" data-tip="Perspective / fish-eye line colour">
+                <span class="brush-panel__name">Colour</span>
+                <input
+                  type="color"
+                  class="brush-panel__color"
+                  value={guidesState.perspective.color}
+                  onInput={(e) => setPerspectiveColor(e.currentTarget.value)}
+                />
+              </label>
+              <button
+                class="brush-panel__toggle"
+                classList={{ 'is-active': guidesState.perspective.snap !== 'off' }}
+                aria-pressed={guidesState.perspective.snap !== 'off'}
+                data-tip="Snap strokes to the vanishing points — Off · Soft (sketchy freehand) · Hard (clean re-aimable line, commits on release)"
+                onClick={() => cyclePerspectiveSnap()}
+              >
+                <span class="brush-panel__toggle-label">Snap strokes</span>
+                <span class="brush-panel__toggle-state">
+                  {guidesState.perspective.snap === 'off'
+                    ? 'Off'
+                    : guidesState.perspective.snap === 'soft'
+                      ? 'Soft'
+                      : 'Hard'}
+                </span>
+              </button>
+            </Show>
+          </div>
+        </Show>
+      </div>
+      <button
+        class="button button--icon tip-right"
+        data-tip="Insert image (or paste / drag-drop)"
+        aria-label="Insert image"
+        onClick={() => insertImageFile()}
+      >
+        <ImagePlus size={ICON_SIZE} />
+      </button>
+      <button
+        class="button button--icon tip-right"
+        classList={{ 'is-active': uiState.layersPanelOpen }}
+        data-tip="Layers panel"
+        aria-label="Toggle layers panel"
+        onClick={() => toggleLayersPanel()}
+      >
+        <Layers size={ICON_SIZE} />
+      </button>
+            </div>
+          </Portal>
+        )}
+      </Show>
+      <div
+        class="toolbar__resize"
+        data-tip="Drag to resize (icons reflow into rows/cols)"
+        onPointerDown={onResizeDown}
+        onPointerMove={onResizeMove}
+        onPointerUp={onResizeUp}
+        onPointerCancel={onResizeUp}
+        onDblClick={() => setToolbarSize(null)}
+      />
+      <BrushLibrary />
+    </div>
+  );
+};
+
+export default Toolbar;

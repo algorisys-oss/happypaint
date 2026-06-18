@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability set for the HappyPaint main window. The painting app is self-contained in the webview and needs no privileged APIs, so only the core defaults are granted.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

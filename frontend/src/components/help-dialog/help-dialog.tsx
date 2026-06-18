@@ -1,0 +1,150 @@
+import type { Component } from 'solid-js';
+import { For, onCleanup, onMount } from 'solid-js';
+import { toggleHelp } from '../../state/ui-store';
+import { pushEscape } from '../../utils/escape-stack';
+
+/**
+ * HelpDialog — keyboard shortcut & touch gesture reference. Keep in sync
+ * with the bindings in paint-canvas and the gesture recognizer.
+ */
+
+const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
+  {
+    title: 'Tools',
+    rows: [
+      ['B', 'Brush'],
+      ['E', 'Eraser'],
+      ['G', 'Fill (bucket)'],
+      ['V', 'Move / transform'],
+      ['S', 'Smudge'],
+      ['T', 'Text'],
+      ['M', 'Rectangle select'],
+      ['L', 'Lasso select'],
+      ['[ / ]', 'Brush size down / up'],
+      ['F', 'Fill mode — brush strokes fill their closed silhouette (Alchemy-style)'],
+      ['Draw & hold', 'QuickShape — snap to line / ellipse / rect / polygon'],
+      ['Hold + Shift', 'Constrain QuickShape (45° · circle · square)'],
+      ['After snap', 'Drag handles to edit · Enter/tap-off commits · Esc cancels'],
+      ['Alt + click', 'Eyedropper'],
+    ],
+  },
+  {
+    title: 'View',
+    rows: [
+      ['Wheel', 'Pan'],
+      ['Ctrl + wheel / pinch', 'Zoom at cursor'],
+      ['Shift + wheel', 'Rotate canvas'],
+      ['Ctrl + [ / Ctrl + ]', 'Rotate canvas 15° left / right'],
+      ['5', 'Reset canvas rotation'],
+      ['+ / −', 'Zoom in / out'],
+      ['0', 'Fit to screen'],
+      ['1', 'Zoom 100%'],
+      ['Y', 'Symmetry on/off (status-bar mirror toggles too)'],
+      ['Shift + Y', 'Move symmetry axis — drag the canvas to reposition'],
+      ['P', 'Edit perspective points — drag the VP handles on the canvas'],
+      ['Ctrl + Y', 'Grayscale value-check view (non-destructive; status-bar toggle too)'],
+      ['⋯ menu → Reference', 'Floating reference window — import an image, pan/zoom, click to eyedrop its colours'],
+    ],
+  },
+  {
+    title: 'Selection & transform',
+    rows: [
+      ['Shift + drag', 'Add to selection'],
+      ['Alt + drag', 'Subtract from selection'],
+      ['Ctrl + A', 'Select all'],
+      ['Ctrl + D', 'Deselect'],
+      ['Ctrl + Shift + I', 'Invert selection'],
+      ['Ctrl/⌘ + click layer thumbnail', 'Select that layer’s pixels (+Shift add · +Alt subtract)'],
+      ['Enter', 'Close polygon / apply transform'],
+      ['Esc', 'Cancel selection / transform'],
+    ],
+  },
+  {
+    title: 'Text (T)',
+    rows: [
+      ['Click empty canvas', 'Add text (adds to the active text layer, else a new one)'],
+      ['Tap existing text', 'Edit it'],
+      ['Drag text', 'Move that text object'],
+      ['Clear the text', 'Deletes that object'],
+      ['⌘/Ctrl + Enter', 'Commit · Esc cancels'],
+      ['Move tool (V)', 'Scale/rotate stays crisp & editable (corners = uniform)'],
+      ['Layer menu', '“Convert to paint layer” bakes text to pixels'],
+      ['Liquify / adjust / merge', 'Auto-rasterizes the text layer'],
+    ],
+  },
+  {
+    title: 'History',
+    rows: [
+      ['Ctrl + Z', 'Undo'],
+      ['Ctrl + Shift + Z', 'Redo'],
+      ['Delete / Backspace', 'Clear active layer'],
+    ],
+  },
+  {
+    title: 'Touch gestures (Procreate-style)',
+    rows: [
+      ['One finger', 'Paint with the active tool'],
+      ['Drag the colour swatch → canvas', 'ColorDrop fill · hold then slide to set the threshold'],
+      ['Two-finger drag / pinch', 'Pan · zoom · rotate canvas (transforms the layer in Move tool)'],
+      ['Quick pinch-in', 'Fit to screen'],
+      ['Two-finger tap', 'Undo (hold to repeat)'],
+      ['Three-finger tap', 'Redo'],
+      ['Three-finger swipe down', 'Copy / cut / paste menu'],
+      ['Touch & hold', 'Eyedropper'],
+      ['Three-finger scrub ↔', 'Clear active layer'],
+      ['Four-finger tap', 'Toggle UI (fullscreen canvas)'],
+    ],
+  },
+];
+
+const HelpDialog: Component = () => {
+  onMount(() => onCleanup(pushEscape(() => toggleHelp(false))));
+  return (
+    <div
+      class="dialog-backdrop"
+      onPointerDown={(e) => e.target === e.currentTarget && toggleHelp(false)}
+    >
+      <div class="dialog dialog--help" role="dialog" aria-label="Shortcuts and gestures">
+        <h2 class="dialog__title">Shortcuts &amp; gestures</h2>
+        <div class="help__columns">
+          <For each={SECTIONS}>
+            {(section) => (
+              <section class="help__section">
+                <h3>{section.title}</h3>
+                <table>
+                  <tbody>
+                    <For each={section.rows}>
+                      {([key, desc]) => (
+                        <tr>
+                          <td class="help__key">{key}</td>
+                          <td>{desc}</td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </section>
+            )}
+          </For>
+        </div>
+        <p class="help__license">
+          HappyPaint v{__APP_VERSION__} · free software under{' '}
+          <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer">
+            AGPL-3.0
+          </a>{' '}
+          ·{' '}
+          <a href="https://github.com/rajeshpillai/happypaint" target="_blank" rel="noopener noreferrer">
+            Source code
+          </a>
+        </p>
+        <div class="dialog__actions">
+          <button class="button button--primary" onClick={() => toggleHelp(false)}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default HelpDialog;

@@ -1,0 +1,8 @@
+# Rust / Cargo build artifacts
+/target/
+
+# Tauri-generated schemas and codegen output
+/gen/
+
+# The icon set under icons/ is generated from frontend/public/favicon.svg
+# (`cargo tauri icon <png>`) but committed so the app builds out of the box.

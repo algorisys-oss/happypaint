@@ -1,0 +1,3886 @@
+import { BrushEngine } from './brush/brush-engine';
+import type { SymmetryTransform } from './brush/brush-engine';
+import { applyTransform } from './brush/symmetry';
+import type { BrushSettings } from './brush/brush-presets';
+import { SmudgeRenderer } from './brush/smudge-renderer';
+import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
+import { AdjustmentRenderer, defaultParams, isIdentity } from './adjustments/adjustment-renderer';
+import type { LiquifyMode } from './liquify/liquify-renderer';
+import { LiquifyRenderer } from './liquify/liquify-renderer';
+import type { ActiveStrokeState, DocTransform } from './compositor';
+import { Compositor } from './compositor';
+import type { PaintDocument } from './document';
+import { createDocument, destroyDocument, flattenPaintLayers } from './document';
+import type { Rgb } from './color/color';
+import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
+import type { Rect } from './history/history';
+import { createLayerRegionEntry, History } from './history/history';
+import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
+import { createGroup, createLayer, destroyLayer, isGroup, isTextLayer } from './layer';
+import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
+import type { TextSpec } from './text/text-renderer';
+import { rasterizeTexts, textSpecBounds } from './text/text-renderer';
+import { Recorder } from './recording/recorder';
+import type { RecCommand, Recording } from './recording/recorder';
+
+/** Normalize legacy singular `text` and current `texts[]` to an array (or undefined). */
+function normalizeTexts(node: { texts?: TextSpec[]; text?: TextSpec }): TextSpec[] | undefined {
+  if (node.texts && node.texts.length > 0) return node.texts;
+  if (node.text) return [node.text];
+  return undefined;
+}
+import {
+  colorFormatOf,
+  configureColorFormat,
+  createFramebuffer,
+  createTexture,
+  DEFAULT_COLOR_DEPTH,
+  isFloatColor,
+  type ColorDepth,
+} from './renderer/gl-utils';
+import type { SelPoint } from './selection/selection';
+import { featherMask, maskHasContent, rasterizePolygon } from './selection/selection';
+import { createSmoother } from './stroke/smoothing';
+import type { StampPoint } from './stroke/stroke';
+import { createStrokeSampler } from './stroke/stroke';
+import type { Size, ViewportState } from '../utils/coords';
+
+export type { DocTransform };
+
+/**
+ * PaintEngine — owns the WebGL context and composes the engine modules
+ * (document, compositor, brush engine). Framework-agnostic: the UI calls into
+ * it imperatively and never touches GL state directly.
+ */
+
+/** A decoded saved node, ready for GPU upload (children ⇒ group). */
+export interface InitialNode {
+  /** Preserved on load when present (replay needs ids to match the command log). */
+  id?: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: Layer['blendMode'];
+  clipped?: boolean;
+  locked?: boolean;
+  alphaLock?: boolean;
+  inheritAlpha?: boolean;
+  bitmap?: ImageBitmap;
+  /** Non-destructive mask bitmap (grayscale coverage); rebuilt into the mask FBO. */
+  maskBitmap?: ImageBitmap;
+  /** Present ⇒ rebuild as a text (vector/object) layer. */
+  texts?: TextSpec[];
+  /** @deprecated legacy single-text field; readers lift it into `texts`. */
+  text?: TextSpec;
+  children?: InitialNode[];
+}
+
+export interface PaintEngineOptions {
+  docWidth: number;
+  docHeight: number;
+  /** Document bit depth (Krita-style). Omitted ⇒ DEFAULT_COLOR_DEPTH. */
+  colorDepth?: ColorDepth;
+  /** Restore a saved document; omitted/empty = fresh default layers. */
+  initialLayers?: InitialNode[];
+  /** Called when the engine needs the UI to schedule a redraw. */
+  onNeedsRender?: () => void;
+  /** Called whenever undo/redo availability changes. */
+  onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
+  /** Called whenever the layer stack (metadata) changes. */
+  onLayersChanged?: (layers: LayerMeta[], activeLayerId: string | null) => void;
+  /** Called whenever layer pixel content changes (thumbnails refresh). */
+  onContentChanged?: () => void;
+  /** Called whenever a committed selection appears or is cleared. */
+  onSelectionChanged?: (hasSelection: boolean) => void;
+  /** Called when the document's pixel dimensions change (canvas resize). */
+  onDocSizeChanged?: (width: number, height: number) => void;
+}
+
+/** Plain node metadata snapshot for the UI (no GPU resources). */
+export interface LayerMeta {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: Layer['blendMode'];
+  kind: 'layer' | 'group';
+  clipped: boolean;
+  /** Pixel edits blocked (paint layers only; always false for groups). */
+  locked: boolean;
+  /** Alpha/transparency lock (paint layers only; always false for groups). */
+  alphaLock: boolean;
+  /** Inherit alpha — clip to the composite below (paint layers only). */
+  inheritAlpha: boolean;
+  /** True ⇒ the layer has a non-destructive mask. */
+  hasMask: boolean;
+  /** True ⇒ painting/erasing targets the mask, not the layer colour. */
+  maskActive: boolean;
+  /** False ⇒ the mask is disabled (kept but not applied). */
+  maskEnabled: boolean;
+  /** Present for groups (bottom-to-top, like the engine). */
+  children?: LayerMeta[];
+  /** Present & non-empty ⇒ a text (vector/object) layer; the editable objects. */
+  texts?: TextSpec[];
+}
+
+/** Serialized node for persistence (children ⇒ group, png ⇒ paint layer). */
+export interface SerializedNode {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: Layer['blendMode'];
+  clipped?: boolean;
+  locked?: boolean;
+  alphaLock?: boolean;
+  inheritAlpha?: boolean;
+  png?: Blob;
+  /** Non-destructive mask as a full-canvas PNG (grayscale coverage); absent = none. */
+  maskPng?: Blob;
+  /** Present ⇒ text (vector/object) layer (keeps it re-editable after reload). */
+  texts?: TextSpec[];
+  /** @deprecated legacy single-text field; readers lift it into `texts`. */
+  text?: TextSpec;
+  children?: SerializedNode[];
+}
+
+/**
+ * Node data for the native .happypaint file: like SerializedNode but each paint
+ * layer is cropped to its non-transparent bounding box (`bbox`), and fully
+ * empty layers carry no pixels at all. This is the file format's main size win.
+ */
+export interface FileLayerData {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: Layer['blendMode'];
+  clipped?: boolean;
+  locked?: boolean;
+  alphaLock?: boolean;
+  inheritAlpha?: boolean;
+  /** Content bounds in doc px; omitted for groups and empty layers. */
+  bbox?: { x: number; y: number; width: number; height: number };
+  /** Cropped PNG (straight alpha); omitted for groups and empty layers. */
+  png?: Blob;
+  /** Non-destructive mask as a full-canvas PNG (grayscale); absent = none. */
+  maskPng?: Blob;
+  /** Present ⇒ text (vector/object) layer. */
+  texts?: TextSpec[];
+  /** @deprecated legacy single-text field; readers lift it into `texts`. */
+  text?: TextSpec;
+  children?: FileLayerData[];
+}
+
+/** Wet-paint reservoir tuning. */
+const WET_LOAD_CAPACITY = 120; // dabs-worth of paint at full load
+const WET_LOAD_FADE = 24; // dabs over which deposit ramps down as paint runs out
+const WET_CONTAM_RATE = 0.18; // per-dab reservoir→canvas colour drift (× wetness × mix)
+
+export class PaintEngine {
+  readonly canvas: HTMLCanvasElement;
+  doc: PaintDocument;
+  /** Id of the active node (strokes need it to be a paint layer). */
+  activeLayerId: string | null = null;
+
+  private gl: WebGL2RenderingContext;
+  private compositor: Compositor;
+  private brushEngine: BrushEngine;
+  private smudgeRenderer: SmudgeRenderer;
+  private adjustRenderer: AdjustmentRenderer;
+  private liquifyRenderer: LiquifyRenderer;
+  private liquifyState: {
+    layerId: string;
+    mode: LiquifyMode;
+    radius: number;
+    strength: number;
+    before: Uint8Array | Float32Array;
+    /** GPU copy of the layer at session start — reconstruct blends toward it. */
+    origTexture: WebGLTexture;
+    origFbo: WebGLFramebuffer;
+    last: { x: number; y: number };
+  } | null = null;
+  private strokeTexture: WebGLTexture;
+  private strokeFramebuffer: WebGLFramebuffer;
+  private scratchTexture: WebGLTexture;
+  private scratchFramebuffer: WebGLFramebuffer;
+  private activeStroke: {
+    opacity: number;
+    erase: boolean;
+    layerId: string;
+    blendMode: BlendMode;
+    /** The stroke edits the active layer's mask, not its colour. */
+    maskTarget?: boolean;
+  } | null = null;
+  /** Airbrush timing: last tick time (ms) + fractional dab accumulator. */
+  private airbrushLast: number | null = null;
+  private airbrushAccum = 0;
+  /** Active adjustment session (preview mutates the layer; commit/cancel finalises). */
+  private adjustState: {
+    /** Layer the preview renders into (the source layer, or a fresh layer for
+     *  new-layer adjustments like line-art). */
+    layerId: string;
+    kind: AdjustmentKind;
+    params: AdjustmentParams;
+    before: Uint8Array | Float32Array;
+    /** Snapshot of the source pixels — previews always recompute from this. */
+    originalTexture: WebGLTexture;
+    originalFbo: WebGLFramebuffer;
+    /** Set for new-layer adjustments (line-art): the fresh layer we preview into
+     *  and where it sits, so commit keeps it (with undo) and cancel removes it. */
+    newLayer?: Layer;
+    newLayerCtx?: { parentId: string | null; index: number };
+    /** The source layer to re-activate if a new-layer session is cancelled. */
+    sourceLayerId?: string;
+  } | null = null;
+  /** Active text-drag session: live reposition with a single undo entry on end. */
+  private textDrag: {
+    id: string;
+    /** Which text object on the layer is being edited (move/scale/rotate). */
+    index: number;
+    rect: { x: number; y: number; width: number; height: number };
+    before: Uint8Array | Float32Array;
+    /** The object's spec at the start of the drag (restored on cancel). */
+    baseSpec: TextSpec;
+  } | null = null;
+  /** A text object hidden from its layer texture while its editor is open. */
+  private editingText: { id: string; index: number } | null = null;
+  private readonly history: History;
+  /** Active recording (null = not recording). Set via startRecording(). */
+  private recorder: Recorder | null = null;
+  private layerNameCounter = 1; // the default document starts with "Layer 1"
+
+  private readonly options: PaintEngineOptions;
+  /** The bit depth actually in use (after any GPU-capability downgrade). */
+  private activeColorDepth: ColorDepth = DEFAULT_COLOR_DEPTH;
+  private contextLost = false;
+  private readonly handleContextLost: (e: Event) => void;
+  private readonly handleContextRestored: () => void;
+
+  constructor(canvas: HTMLCanvasElement, options: PaintEngineOptions) {
+    this.canvas = canvas;
+    this.options = options;
+
+    const gl = canvas.getContext('webgl2', {
+      alpha: false,
+      // MSAA on the default framebuffer so the document quad's outer edge stays
+      // smooth when the viewport is rotated (otherwise the doc/stage boundary
+      // staircases — the "zig-zag border" while pinch-rotating). Only affects
+      // geometry edges of the final composite, not interior texture sampling.
+      antialias: true,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: false,
+    });
+    if (!gl) throw new Error('WebGL2 is not supported on this device/browser');
+    this.gl = gl;
+    // Select the document's color-texture format (8-bit / 16-bit float / 32-bit
+    // float), downgrading where the GPU can't support it. Must run before any
+    // color texture is made; record the effective depth for save metadata + UI.
+    this.activeColorDepth = configureColorFormat(gl, options.colorDepth ?? DEFAULT_COLOR_DEPTH).depth;
+
+    this.history = new History(() =>
+      options.onHistoryChange?.(this.history.canUndo, this.history.canRedo),
+    );
+    this.compositor = new Compositor(gl);
+    this.adjustRenderer = new AdjustmentRenderer(gl);
+    this.liquifyRenderer = new LiquifyRenderer(gl);
+    this.brushEngine = new BrushEngine(gl);
+    this.smudgeRenderer = new SmudgeRenderer(gl);
+    this.doc = createDocument(gl, options.docWidth, options.docHeight);
+    this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
+    if (options.initialLayers && options.initialLayers.length > 0) {
+      this.restoreLayers(options.initialLayers);
+    }
+    this.strokeTexture = createTexture(gl, options.docWidth, options.docHeight);
+    this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
+    this.scratchTexture = createTexture(gl, options.docWidth, options.docHeight);
+    this.scratchFramebuffer = createFramebuffer(gl, this.scratchTexture);
+    this.clearStrokeBuffer();
+
+    // Defensive: survive GPU context loss (tab backgrounding, driver reset).
+    this.handleContextLost = (e) => {
+      e.preventDefault(); // signal that we will restore
+      this.contextLost = true;
+      this.activeStroke = null;
+      this.brushEngine.end();
+    };
+    this.handleContextRestored = () => {
+      this.contextLost = false;
+      this.reinitialize();
+      this.options.onNeedsRender?.();
+    };
+    canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+
+    // Let the UI mirror the initial layer stack.
+    queueMicrotask(() => this.emitLayers());
+  }
+
+  // ── Stroke lifecycle ──
+
+  beginStroke(
+    first: StampPoint,
+    brush: BrushSettings,
+    color: Rgb,
+    erase: boolean,
+    symmetry?: SymmetryTransform[],
+    seed?: number,
+  ): void {
+    if (this.contextLost || this.interactionActive) return;
+    const layer = this.activeLayer();
+    // Painting is disabled on text (vector/object) layers — convert to a paint
+    // layer first (the UI surfaces a hint and blocks before reaching here).
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return;
+    this.clearStrokeBuffer();
+    this.airbrushLast = null;
+    this.airbrushAccum = 0;
+    // Mask edit: the stroke goes into the layer's mask as grayscale (black hides,
+    // white reveals); the eraser reveals (paints white). Never an alpha-erase.
+    const maskTarget = !!layer.maskActive && !!layer.maskTexture;
+    const lum = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
+    const effColor: Rgb = maskTarget ? (erase ? [1, 1, 1] : [lum, lum, lum]) : color;
+    const effErase = maskTarget ? false : erase;
+    this.activeStroke = {
+      opacity: brush.opacity,
+      erase: effErase,
+      layerId: layer.id,
+      blendMode: effErase || maskTarget ? 'normal' : brush.blendMode ?? 'normal',
+      maskTarget,
+    };
+    this.brushEngine.begin(
+      brush,
+      effColor,
+      {
+        framebuffer: this.strokeFramebuffer,
+        width: this.doc.width,
+        height: this.doc.height,
+        mask: this.activeSelectionTexture(),
+      },
+      first,
+      symmetry,
+      seed,
+    );
+    // Record the resolved seed so replay reproduces the jitter exactly.
+    this.record('beginStroke', { first, brush, color, erase, symmetry, seed: this.brushEngine.strokeSeed });
+  }
+
+  continueStroke(points: StampPoint[]): void {
+    if (this.contextLost || !this.activeStroke) return;
+    if (this.recorder) this.record('continueStroke', { points });
+    this.brushEngine.add(points);
+  }
+
+  /**
+   * Airbrush: while a stroke is held, spray dabs at the last point on a clock
+   * (`rate` dabs/sec) so coverage builds even when stationary. Driven once per
+   * frame by the canvas; a no-op unless the active brush is an airbrush. Returns
+   * true when it sprayed (so the caller re-renders).
+   */
+  airbrushTick(now: number): boolean {
+    if (this.contextLost || !this.activeStroke) return false;
+    const rate = this.brushEngine.airbrushRate;
+    if (rate <= 0) return false;
+    if (this.airbrushLast === null) {
+      this.airbrushLast = now;
+      return false;
+    }
+    this.airbrushAccum += ((now - this.airbrushLast) / 1000) * rate;
+    this.airbrushLast = now;
+    const n = Math.min(64, Math.floor(this.airbrushAccum)); // cap absorbs stalls
+    if (n <= 0) return false;
+    this.airbrushAccum -= n;
+    this.brushEngine.spray(n);
+    if (this.recorder) this.record('airbrush', { n });
+    return true;
+  }
+
+  /** Flatten the stroke into the active layer, recording an undo snapshot. */
+  endStroke(): void {
+    if (!this.activeStroke) return;
+    this.record('endStroke', {});
+    const { opacity, erase, layerId, blendMode, maskTarget } = this.activeStroke;
+    this.activeStroke = null;
+    // end() flushes any deferred taper tail (which extends the dirty bounds), so
+    // read strokeBounds AFTER it, not before.
+    this.brushEngine.end();
+    const bounds = this.brushEngine.strokeBounds;
+    if (this.contextLost) return;
+    const layer = this.paintLayerById(layerId);
+    if (!layer) return;
+    // Alpha lock + erase: erasing only removes alpha, which is locked — no-op.
+    if (layer.alphaLock && erase && !maskTarget) return;
+
+    const rect = bounds && this.clampToDoc(bounds);
+    if (!rect) return; // nothing stamped inside the document
+
+    // Mask edits flatten into the mask FBO (grayscale, no alpha-lock); colour
+    // edits into the layer as before.
+    const target = maskTarget ? layer.maskFramebuffer : layer.framebuffer;
+    if (!target) return;
+    const before = this.readLayerRegion(layer, rect, maskTarget);
+    this.compositor.drawTextureOnto(
+      target,
+      this.strokeTexture,
+      this.doc,
+      opacity,
+      erase ? 'erase' : blendMode,
+      0,
+      0,
+      maskTarget ? false : layer.alphaLock,
+    );
+    const after = this.readLayerRegion(layer, rect, maskTarget);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged(), maskTarget),
+    );
+    this.contentChanged();
+  }
+
+  // ── Selection ──
+
+  /** Committed selection mask (1 = selected). */
+  private selectionBase: Uint8Array | null = null;
+  /** Pending preview (base ± the shape being dragged). */
+  private selectionWorking: Uint8Array | null = null;
+  private selectionTexture: WebGLTexture | null = null;
+  /** Feather (soft-edge) radius in doc px applied to the committed mask. */
+  private featherRadius = 0;
+
+  get hasSelection(): boolean {
+    return this.selectionBase !== null || this.selectionWorking !== null;
+  }
+
+  /**
+   * Show (and keep updating) a selection preview for the shape being dragged.
+   * `mode`: replace = just this shape; add/subtract combine with the
+   * committed selection.
+   */
+  /** Last shape preview, recorded as one command on commit. */
+  private lastSelPreview: { points: SelPoint[]; mode: 'replace' | 'add' | 'subtract' } | null = null;
+
+  setSelectionPreview(points: SelPoint[], mode: 'replace' | 'add' | 'subtract'): void {
+    if (this.contextLost) return;
+    this.lastSelPreview = { points, mode };
+    const { width: w, height: h } = this.doc;
+    const mask = new Uint8Array(w * h);
+    if (mode !== 'replace' && this.selectionBase) mask.set(this.selectionBase);
+    rasterizePolygon(mask, w, h, points, mode === 'subtract' ? 0 : 1);
+    this.selectionWorking = mask;
+    this.uploadSelectionMask(mask);
+    this.options.onNeedsRender?.();
+  }
+
+  /** Make the previewed selection the committed one (empty → deselect). */
+  commitSelectionPreview(): void {
+    if (!this.selectionWorking) return;
+    if (this.lastSelPreview) this.record('selectShape', this.lastSelPreview);
+    const before = this.snapshotMask();
+    const working = this.selectionWorking;
+    this.selectionWorking = null;
+    if (maskHasContent(working)) {
+      this.selectionBase = working;
+      this.uploadSelectionMask(this.selectionBase, true); // apply feather to committed mask
+      this.options.onSelectionChanged?.(true);
+    } else if (this.selectionBase) {
+      this.selectionBase = null; // empty commit over a prior selection = deselect
+      this.options.onSelectionChanged?.(false);
+    }
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+  }
+
+  /** Select the whole document. */
+  selectAll(): void {
+    if (this.contextLost) return;
+    this.record('selectAll', {});
+    const before = this.snapshotMask();
+    const { width: w, height: h } = this.doc;
+    const mask = new Uint8Array(w * h).fill(1);
+    this.selectionBase = mask;
+    this.selectionWorking = null;
+    this.uploadSelectionMask(mask, true);
+    this.options.onSelectionChanged?.(true);
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+  }
+
+  /**
+   * Build a selection from a layer's opaque pixels (Krita's Ctrl+click the
+   * thumbnail). `mode`: replace = just this layer's alpha; add/subtract combine
+   * with the current committed selection. Binary (alpha > 0) — feather afterward
+   * for soft edges. Returns false when there's nothing to do (empty layer, group,
+   * or lost context).
+   */
+  selectFromLayerAlpha(id: string, mode: 'replace' | 'add' | 'subtract' = 'replace'): boolean {
+    if (this.contextLost) return false;
+    const node = this.findNode(id)?.node;
+    if (!node || isGroup(node)) return false;
+    const { width: w, height: h } = this.doc;
+    const pixels = this.readLayerRegion(node, this.fullRect());
+    const mask = new Uint8Array(w * h);
+    if (mode !== 'replace' && this.selectionBase) mask.set(this.selectionBase);
+    let anyOpaque = false;
+    for (let m = 0; m < mask.length; m++) {
+      if (pixels[m * 4 + 3] > 0) {
+        anyOpaque = true;
+        mask[m] = mode === 'subtract' ? 0 : 1;
+      }
+    }
+    if (!anyOpaque) return false; // empty layer — nothing to add/subtract/replace with
+    this.record('selectFromLayerAlpha', { id, mode });
+
+    const before = this.snapshotMask();
+    if (maskHasContent(mask)) {
+      this.selectionBase = mask;
+      this.selectionWorking = null;
+      this.uploadSelectionMask(mask, true);
+      this.options.onSelectionChanged?.(true);
+    } else {
+      this.selectionBase = null; // subtracted everything away
+      this.selectionWorking = null;
+      this.options.onSelectionChanged?.(false);
+    }
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+    return true;
+  }
+
+  /** Invert the committed selection (selected ↔ unselected). Self-inverse. */
+  invertSelection(): void {
+    if (this.contextLost || !this.selectionBase) return;
+    this.record('invertSelection', {});
+    const before = this.snapshotMask();
+    const base = this.selectionBase;
+    const inv = new Uint8Array(base.length);
+    for (let i = 0; i < base.length; i++) inv[i] = base[i] ? 0 : 1;
+    if (!maskHasContent(inv)) {
+      this.selectionBase = null; // inverting a full-document selection clears it
+      this.options.onSelectionChanged?.(false);
+    } else {
+      this.selectionBase = inv;
+      this.uploadSelectionMask(inv, true);
+      this.options.onSelectionChanged?.(true);
+    }
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+  }
+
+  /** User deselect (Ctrl+D / button) — undoable, unlike the internal clear. */
+  deselect(): void {
+    if (!this.selectionBase && !this.selectionWorking) return;
+    this.record('deselect', {});
+    const before = this.snapshotMask();
+    this.selectionBase = null;
+    this.selectionWorking = null;
+    this.options.onSelectionChanged?.(false);
+    this.pushSelectionHistory(before, null);
+    this.options.onNeedsRender?.();
+  }
+
+  /** Set the soft-edge feather radius (doc px). Live adjustment (not undoable). */
+  setSelectionFeather(radius: number): void {
+    this.record('setSelectionFeather', { radius });
+    this.featherRadius = Math.max(0, radius);
+    if (this.selectionBase) {
+      this.uploadSelectionMask(this.selectionBase, true);
+      this.options.onNeedsRender?.();
+    }
+  }
+
+  cancelSelectionPreview(): void {
+    if (!this.selectionWorking) return;
+    this.selectionWorking = null;
+    if (this.selectionBase) this.uploadSelectionMask(this.selectionBase, true);
+    this.options.onNeedsRender?.();
+  }
+
+  /** Internal, non-undoable clear (e.g. when a transform lifts the selection). */
+  clearSelection(): void {
+    this.selectionBase = null;
+    this.selectionWorking = null;
+    this.options.onSelectionChanged?.(false);
+    this.options.onNeedsRender?.();
+  }
+
+  private snapshotMask(): Uint8Array | null {
+    return this.selectionBase ? this.selectionBase.slice() : null;
+  }
+
+  /** Restore a committed mask (or none); keeps the current feather radius. */
+  private restoreMask(base: Uint8Array | null): void {
+    this.selectionWorking = null;
+    this.selectionBase = base ? base.slice() : null;
+    if (this.selectionBase) {
+      this.uploadSelectionMask(this.selectionBase, true);
+      this.options.onSelectionChanged?.(true);
+    } else {
+      this.options.onSelectionChanged?.(false);
+    }
+    this.options.onNeedsRender?.();
+  }
+
+  private pushSelectionHistory(before: Uint8Array | null, after: Uint8Array | null): void {
+    this.history.push({
+      bytes: (before?.length ?? 0) + (after?.length ?? 0) + 8,
+      undo: () => this.restoreMask(before),
+      redo: () => this.restoreMask(after),
+    });
+  }
+
+  /** Mask texture strokes/ants should use right now, or null. */
+  private activeSelectionTexture(): WebGLTexture | null {
+    return this.hasSelection ? this.selectionTexture : null;
+  }
+
+  private uploadSelectionMask(mask: Uint8Array, feather = false): void {
+    const gl = this.gl;
+    const { width: w, height: h } = this.doc;
+    if (!this.selectionTexture) {
+      const tex = gl.createTexture();
+      if (!tex) throw new Error('gl.createTexture returned null');
+      this.selectionTexture = tex;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.selectionTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    // Feathered → continuous 0..255; otherwise 0/1 mask → 0/255 (shader .r 0..1).
+    let bytes: Uint8Array;
+    if (feather && this.featherRadius > 0) {
+      bytes = featherMask(mask, w, h, this.featherRadius);
+    } else {
+      bytes = new Uint8Array(mask.length);
+      for (let i = 0; i < mask.length; i++) bytes[i] = mask[i] ? 255 : 0;
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.UNSIGNED_BYTE, bytes);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  // ── Fill tool ──
+
+  /**
+   * Bucket fill on the active layer: BFS flood from the seed comparing
+   * against the seed color with `tolerance` (0..1), then fill with `color`.
+   * Pushes a dirty-region history entry.
+   */
+  /**
+   * Flood-fill core: BFS from the seed over `src` (a full-canvas CPU snapshot,
+   * read-only) within tolerance, confined to the committed selection. Returns the
+   * dirty rect with `before`/`after` cropped buffers (does NOT touch the GPU or
+   * `src`), or null if the seed is out of bounds / outside the selection. Shared
+   * by `floodFill` (one-shot) and the ColorDrop preview session.
+   */
+  private computeFill(
+    src: Uint8Array | Float32Array,
+    sx: number,
+    sy: number,
+    color: Rgb,
+    tolerance: number,
+    lock: boolean,
+    sel: Uint8Array | null,
+    grow = 0,
+  ): { rect: Rect; before: Uint8Array | Float32Array; after: Uint8Array | Float32Array } | null {
+    const { width: w, height: h } = this.doc;
+    if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null;
+    if (sel && !sel[sy * w + sx]) return null;
+    const float = src instanceof Float32Array;
+    const FULL = float ? 1 : 255;
+    const si = (sy * w + sx) * 4;
+    const seed = [src[si], src[si + 1], src[si + 2], src[si + 3]];
+    const tol = Math.min(1, Math.max(0, tolerance)) * FULL;
+
+    const mask = new Uint8Array(w * h);
+    const stack: number[] = [sx, sy];
+    let minX = sx;
+    let minY = sy;
+    let maxX = sx;
+    let maxY = sy;
+    const matches = (i: number) =>
+      Math.abs(src[i] - seed[0]) <= tol &&
+      Math.abs(src[i + 1] - seed[1]) <= tol &&
+      Math.abs(src[i + 2] - seed[2]) <= tol &&
+      Math.abs(src[i + 3] - seed[3]) <= tol;
+    while (stack.length > 0) {
+      const y = stack.pop()!;
+      const x = stack.pop()!;
+      const m = y * w + x;
+      if (mask[m] || (sel && !sel[m]) || !matches(m * 4)) continue;
+      mask[m] = 1;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (x > 0) stack.push(x - 1, y);
+      if (x < w - 1) stack.push(x + 1, y);
+      if (y > 0) stack.push(x, y - 1);
+      if (y < h - 1) stack.push(x, y + 1);
+    }
+
+    // Grow the mask outward by `grow` px (4-connected dilation, within the
+    // selection) so the fill tucks under anti-aliased edges — closes the 1px
+    // halo that otherwise shows between a fill and a brushed outline.
+    for (let g = 0; g < grow; g++) {
+      const x0 = Math.max(0, minX - 1);
+      const x1 = Math.min(w - 1, maxX + 1);
+      const y0 = Math.max(0, minY - 1);
+      const y1 = Math.min(h - 1, maxY + 1);
+      const add: number[] = [];
+      for (let y = y0; y <= y1; y++) {
+        for (let x = x0; x <= x1; x++) {
+          const m = y * w + x;
+          if (mask[m] || (sel && !sel[m])) continue;
+          if (
+            (y > 0 && mask[m - w]) ||
+            (y < h - 1 && mask[m + w]) ||
+            (x > 0 && mask[m - 1]) ||
+            (x < w - 1 && mask[m + 1])
+          ) {
+            add.push(m, x, y);
+          }
+        }
+      }
+      for (let i = 0; i < add.length; i += 3) {
+        mask[add[i]] = 1;
+        const x = add[i + 1];
+        const y = add[i + 2];
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+
+    const rect: Rect = { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    const before = extractRegion(src, w, rect);
+    // Build `after` from `before` (so `src` stays pristine for repeated previews).
+    const after = before.slice();
+    const enc = (v: number) => (float ? v : Math.round(v));
+    const c = float ? rgbToLinear(color) : color; // scene-linear docs store linear-light
+    const fr = enc(c[0] * FULL);
+    const fg = enc(c[1] * FULL);
+    const fb = enc(c[2] * FULL);
+    for (let y = 0; y < rect.height; y++) {
+      for (let x = 0; x < rect.width; x++) {
+        if (!mask[(rect.y + y) * w + (rect.x + x)]) continue;
+        const i = (y * rect.width + x) * 4;
+        if (lock) {
+          const a = after[i + 3]; // premultiply by existing alpha, keep alpha
+          after[i] = enc(c[0] * a);
+          after[i + 1] = enc(c[1] * a);
+          after[i + 2] = enc(c[2] * a);
+        } else {
+          after[i] = fr;
+          after[i + 1] = fg;
+          after[i + 2] = fb;
+          after[i + 3] = FULL;
+        }
+      }
+    }
+    return { rect, before, after };
+  }
+
+  floodFill(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): void {
+    if (this.contextLost || this.interactionActive) return;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return;
+    this.record('floodFill', { point, color, tolerance, grow });
+    const pixels = this.readLayerRegion(layer, this.fullRect());
+    const res = this.computeFill(
+      pixels,
+      Math.floor(point.x),
+      Math.floor(point.y),
+      color,
+      tolerance,
+      layer.alphaLock,
+      this.selectionBase,
+      grow,
+    );
+    if (!res) return;
+    this.writeLayerRegion(layer, res.rect, res.after);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, res.rect, res.before, res.after, () => this.contentChanged()),
+    );
+    this.contentChanged();
+  }
+
+  // ── ColorDrop: live preview flood-fill (drag-from-swatch), threshold-adjustable,
+  // committed on release as a single history entry. ──
+  private colorDrop: {
+    layer: Layer;
+    original: Uint8Array | Float32Array;
+    last: { rect: Rect; before: Uint8Array | Float32Array; after: Uint8Array | Float32Array } | null;
+  } | null = null;
+
+  get colorDropActive(): boolean {
+    return this.colorDrop !== null;
+  }
+
+  /** Start a ColorDrop preview session on the active layer. Returns false if it
+   *  can't fill here (no/locked/hidden/text layer, or lost context). */
+  beginColorDrop(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): boolean {
+    if (this.contextLost || this.interactionActive || this.colorDrop) return false;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return false;
+    this.colorDrop = { layer, original: this.readLayerRegion(layer, this.fullRect()), last: null };
+    this.updateColorDrop(point, color, tolerance, grow);
+    return true;
+  }
+
+  /** Re-preview at a new seed / threshold (no history; caller schedules a render). */
+  updateColorDrop(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): void {
+    const s = this.colorDrop;
+    if (!s) return;
+    const { width: w } = this.doc;
+    // Restore the previous preview region to the original before re-filling.
+    if (s.last) this.writeLayerRegion(s.layer, s.last.rect, extractRegion(s.original, w, s.last.rect));
+    const res = this.computeFill(
+      s.original,
+      Math.floor(point.x),
+      Math.floor(point.y),
+      color,
+      tolerance,
+      s.layer.alphaLock,
+      this.selectionBase,
+      grow,
+    );
+    if (res) {
+      this.writeLayerRegion(s.layer, res.rect, res.after);
+      s.last = res;
+    } else {
+      s.last = null;
+    }
+  }
+
+  /** Commit the previewed fill as one undo entry. */
+  commitColorDrop(): void {
+    const s = this.colorDrop;
+    this.colorDrop = null;
+    if (!s || !s.last) return;
+    this.history.push(
+      createLayerRegionEntry(this.gl, s.layer, s.last.rect, s.last.before, s.last.after, () =>
+        this.contentChanged(),
+      ),
+    );
+    this.contentChanged();
+  }
+
+  /** Abort the preview, restoring the original pixels. */
+  cancelColorDrop(): void {
+    const s = this.colorDrop;
+    this.colorDrop = null;
+    if (!s || !s.last) return;
+    const { width: w } = this.doc;
+    this.writeLayerRegion(s.layer, s.last.rect, extractRegion(s.original, w, s.last.rect));
+    this.options.onNeedsRender?.();
+  }
+
+  /**
+   * "Fill mode" (Alchemy-style): fill the closed polygon traced by `points`
+   * (document space) with a solid, hard-edged colour — the stroke is treated as
+   * a silhouette, brush texture ignored. Even-odd rasterization with an implicit
+   * close, so self-crossing scribbles fill their pockets. Confined to the
+   * committed selection; honours alpha lock. Commits as one undo entry.
+   *
+   * `symmetry` replicates the silhouette through the active symmetry transforms
+   * (mirror / mandala) — each transformed copy is rasterized into the same mask,
+   * so the mirrored fills land in one undo entry.
+   */
+  fillShape(points: { x: number; y: number }[], color: Rgb, symmetry?: SymmetryTransform[]): void {
+    if (this.contextLost || this.interactionActive) return;
+    if (points.length < 3) return;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return;
+    this.record('fillShape', { points, color, symmetry });
+    const { width: w, height: h } = this.doc;
+
+    // Rasterize the closed path (and each symmetry copy) into one coverage mask,
+    // then find its bounds (intersected with the committed selection, if any).
+    const mask = new Uint8Array(w * h);
+    if (symmetry && symmetry.length > 0) {
+      for (const tf of symmetry) {
+        rasterizePolygon(mask, w, h, points.map((p) => applyTransform(tf, p.x, p.y)), 1);
+      }
+    } else {
+      rasterizePolygon(mask, w, h, points, 1);
+    }
+    const sel = this.selectionBase;
+    let minX = w;
+    let minY = h;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const m = y * w + x;
+        if (!mask[m]) continue;
+        if (sel && !sel[m]) {
+          mask[m] = 0;
+          continue;
+        }
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (maxX < minX) return; // polygon fell entirely outside the doc / selection
+
+    const rect: Rect = { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    const pixels = this.readLayerRegion(layer, rect);
+    const before = pixels.slice();
+
+    // Premultiplied, opaque hard fill. Under alpha lock, recolour but keep alpha.
+    // Work in the buffer's native scale (float 0..1 linear-light, bytes 0..255 sRGB).
+    const float = pixels instanceof Float32Array;
+    const FULL = float ? 1 : 255;
+    const enc = (v: number) => (float ? v : Math.round(v));
+    const lock = layer.alphaLock;
+    const c = float ? rgbToLinear(color) : color;
+    const fr = enc(c[0] * FULL);
+    const fg = enc(c[1] * FULL);
+    const fb = enc(c[2] * FULL);
+    for (let y = 0; y < rect.height; y++) {
+      for (let x = 0; x < rect.width; x++) {
+        if (!mask[(rect.y + y) * w + (rect.x + x)]) continue;
+        const i = (y * rect.width + x) * 4;
+        if (lock) {
+          const a = pixels[i + 3];
+          pixels[i] = enc(c[0] * a);
+          pixels[i + 1] = enc(c[1] * a);
+          pixels[i + 2] = enc(c[2] * a);
+        } else {
+          pixels[i] = fr;
+          pixels[i + 1] = fg;
+          pixels[i + 2] = fb;
+          pixels[i + 3] = FULL;
+        }
+      }
+    }
+    this.writeLayerRegion(layer, rect, pixels);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, rect, before, pixels, () => this.contentChanged()),
+    );
+    this.contentChanged();
+  }
+
+  // ── Transform tool (translate / scale / rotate the active layer or selection) ──
+
+  private transformState: {
+    layer: Layer;
+    before: Uint8Array | Float32Array;
+    /** Content being transformed (whole layer, or just the selected pixels). */
+    contentTexture: WebGLTexture;
+    contentFramebuffer: WebGLFramebuffer;
+    /** Unselected remainder that stays put (null when no selection). */
+    restTexture: WebGLTexture | null;
+    restFramebuffer: WebGLFramebuffer | null;
+    /** Selection mask saved so cancel can restore it. */
+    savedSelection: Uint8Array | null;
+    /** Bounding box (doc px) of the content being transformed — for the UI box. */
+    bounds: Rect;
+    t: DocTransform;
+  } | null = null;
+
+  get moveActive(): boolean {
+    return this.transformState !== null;
+  }
+
+  /** Untransformed bounds (doc px) of the content in the active transform session. */
+  get transformBounds(): Rect | null {
+    return this.transformState?.bounds ?? null;
+  }
+
+  /**
+   * Start a transform session. With a selection, only the selected pixels
+   * are lifted (the selection itself is consumed — restored on cancel).
+   */
+  beginTransform(): void {
+    if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || layer.locked) return;
+    const gl = this.gl;
+    const before = this.readLayerRegion(layer, this.fullRect());
+    const mask = this.activeSelectionTexture();
+    // Box bounds: the selection bbox if selecting, else the layer's content bbox.
+    const bounds = this.selectionBase
+      ? this.maskBoundsRect(this.selectionBase)
+      : this.nonEmptyBounds(before);
+
+    // Dedicated targets — scratch is shared with autosave/eyedropper.
+    const contentTexture = createTexture(gl, this.doc.width, this.doc.height);
+    const contentFramebuffer = createFramebuffer(gl, contentTexture);
+    let restTexture: WebGLTexture | null = null;
+    let restFramebuffer: WebGLFramebuffer | null = null;
+    let savedSelection: Uint8Array | null = null;
+
+    if (mask) {
+      // Split: content = layer × mask, rest = layer × (1 − mask).
+      this.compositor.drawTextureMasked(contentFramebuffer, layer.texture, this.doc, mask, true);
+      restTexture = createTexture(gl, this.doc.width, this.doc.height);
+      restFramebuffer = createFramebuffer(gl, restTexture);
+      this.compositor.drawTextureMasked(restFramebuffer, layer.texture, this.doc, mask, false);
+      savedSelection = this.selectionBase;
+      this.clearSelection(); // the lifted pixels carry the selection with them
+    } else {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.framebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, contentFramebuffer);
+      gl.blitFramebuffer(
+        0, 0, this.doc.width, this.doc.height,
+        0, 0, this.doc.width, this.doc.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    this.transformState = {
+      layer,
+      before,
+      contentTexture,
+      contentFramebuffer,
+      restTexture,
+      restFramebuffer,
+      savedSelection,
+      bounds,
+      t: { dx: 0, dy: 0, scale: 1, rotation: 0 },
+    };
+  }
+
+  /** Bounding box of non-transparent pixels; the full doc if the layer is empty. */
+  private nonEmptyBounds(pixels: Uint8Array | Float32Array): Rect {
+    const { width: w, height: h } = this.doc;
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (pixels[(y * w + x) * 4 + 3] !== 0) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return this.fullRect();
+    return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+  }
+
+  /** Bounding box of a selection mask (doc full if empty). */
+  private maskBoundsRect(mask: Uint8Array): Rect {
+    const { width: w, height: h } = this.doc;
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (mask[y * w + x]) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return this.fullRect();
+    return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+  }
+
+  /** Update the session's cumulative transform; redraws the preview. */
+  setTransformParams(t: DocTransform): void {
+    const s = this.transformState;
+    if (!s || this.contextLost) return;
+    const pureTranslate =
+      t.scale === 1 && t.rotation === 0 && (t.scaleY === undefined || t.scaleY === 1);
+    s.t = pureTranslate ? { ...t, dx: Math.round(t.dx), dy: Math.round(t.dy) } : { ...t };
+    // Text layers preview crisply: re-rasterize the transformed specs each frame
+    // (resolution-independent) instead of stretching the lifted pixels — but only
+    // for a uniform scale with no selection split (else fall back to pixels).
+    const uniform = s.t.scaleY === undefined || Math.abs(s.t.scaleY - s.t.scale) <= 1e-4;
+    if (isTextLayer(s.layer) && uniform && !s.restTexture) {
+      this.previewTextTransform(s);
+    } else {
+      this.redrawTransformed();
+    }
+    this.options.onNeedsRender?.();
+  }
+
+  /** Re-rasterize a text layer's transformed specs into its texture (live, crisp). */
+  private previewTextTransform(s: NonNullable<typeof this.transformState>): void {
+    const transformed = (s.layer.texts ?? []).map((spec) => this.transformSpec(spec, s.t));
+    const { canvas } = rasterizeTexts(transformed, this.doc.width, this.doc.height);
+    this.uploadCanvasToLayer(s.layer, canvas);
+  }
+
+  /** Commit the transform (history entry covers the whole layer). */
+  endTransform(): void {
+    const s = this.transformState;
+    if (!s) return;
+    this.transformState = null;
+    if (!this.contextLost) {
+      const { dx, dy, scale, scaleY, rotation } = s.t;
+      const nonUniform = scaleY !== undefined && Math.abs(scaleY - scale) > 1e-4;
+      if (dx !== 0 || dy !== 0 || scale !== 1 || rotation !== 0 || (scaleY !== undefined && scaleY !== 1)) {
+        this.record('transform', { t: s.t });
+        if (isTextLayer(s.layer) && !nonUniform) {
+          // Text stays resolution-independent: bake the transform into the specs
+          // and re-rasterize crisply (rather than keeping the stretched preview).
+          this.commitTextTransform(s);
+        } else {
+          const after = this.readLayerRegion(s.layer, this.fullRect());
+          if (isTextLayer(s.layer)) {
+            // A non-uniform stretch can't be a font size → rasterize the text.
+            this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
+          } else {
+            this.history.push(
+              createLayerRegionEntry(this.gl, s.layer, this.fullRect(), s.before, after, () =>
+                this.contentChanged(),
+              ),
+            );
+          }
+        }
+      }
+      this.disposeTransformTargets(s);
+    }
+    this.contentChanged();
+  }
+
+  /**
+   * Apply a (uniform-scale) DocTransform to each text object and re-rasterize, so
+   * a moved/scaled/rotated text layer stays crisp and editable. One undo entry
+   * restores both the pixels and the pre-transform specs.
+   */
+  private commitTextTransform(s: NonNullable<typeof this.transformState>): void {
+    const layer = s.layer;
+    const prevTexts = layer.texts!;
+    const newTexts = prevTexts.map((spec) => this.transformSpec(spec, s.t));
+    layer.texts = newTexts;
+    layer.name = this.textLayerName(newTexts);
+    this.renderTextLayer(layer);
+    const after = this.readLayerRegion(layer, this.fullRect());
+    const entry = createLayerRegionEntry(this.gl, layer, this.fullRect(), s.before, after, () =>
+      this.contentChanged(),
+    );
+    this.history.push({
+      bytes: entry.bytes,
+      undo: () => {
+        entry.undo();
+        layer.texts = prevTexts;
+        layer.name = this.textLayerName(prevTexts);
+        this.layersChanged();
+      },
+      redo: () => {
+        entry.redo();
+        layer.texts = newTexts;
+        layer.name = this.textLayerName(newTexts);
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /**
+   * Map a text object through a DocTransform (about the document centre, the same
+   * pivot the pixel preview uses). Scale is treated as uniform `t.scale` — drives
+   * font size, tracking and wrap width; the anchor moves like the pixels do.
+   */
+  private transformSpec(spec: TextSpec, t: DocTransform): TextSpec {
+    const { width: w, height: h } = this.doc;
+    const k = t.scale;
+    const sy = t.scaleY ?? t.scale;
+    const cos = Math.cos(t.rotation);
+    const sin = Math.sin(t.rotation);
+    const rx = spec.x - w / 2;
+    const ry = spec.y - h / 2;
+    return {
+      ...spec,
+      x: w / 2 + (cos * k * rx - sin * sy * ry) + t.dx,
+      y: h / 2 + (sin * k * rx + cos * sy * ry) + t.dy,
+      fontSizePx: spec.fontSizePx * k,
+      letterSpacing: spec.letterSpacing * k,
+      boxWidth: spec.boxWidth !== undefined ? spec.boxWidth * k : undefined,
+      rotation: spec.rotation + t.rotation,
+    };
+  }
+
+  /** Abort, restoring the layer pixels and the selection. */
+  cancelTransform(): void {
+    const s = this.transformState;
+    if (!s) return;
+    this.transformState = null;
+    if (!this.contextLost) {
+      this.writeLayerRegion(s.layer, this.fullRect(), s.before);
+      if (s.savedSelection) {
+        this.selectionBase = s.savedSelection;
+        this.uploadSelectionMask(s.savedSelection);
+      }
+      this.disposeTransformTargets(s);
+    }
+    this.options.onNeedsRender?.();
+  }
+
+  private disposeTransformTargets(s: NonNullable<typeof this.transformState>): void {
+    this.gl.deleteFramebuffer(s.contentFramebuffer);
+    this.gl.deleteTexture(s.contentTexture);
+    if (s.restFramebuffer) this.gl.deleteFramebuffer(s.restFramebuffer);
+    if (s.restTexture) this.gl.deleteTexture(s.restTexture);
+  }
+
+  private redrawTransformed(): void {
+    const s = this.transformState;
+    if (!s) return;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, s.layer.framebuffer);
+    gl.viewport(0, 0, this.doc.width, this.doc.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (s.restTexture) {
+      this.compositor.drawTextureOnto(s.layer.framebuffer, s.restTexture, this.doc, 1, 'normal');
+    }
+    this.compositor.drawTextureTransformed(s.layer.framebuffer, s.contentTexture, this.doc, s.t);
+  }
+
+  // ── Smudge tool ──
+
+  private smudgeState: {
+    layer: Layer;
+    beforeFull: Uint8Array | Float32Array;
+    prev: StampPoint;
+    size: number;
+    /** Smear strength (the smudge tool's strength, or a wet brush's wetness). */
+    strength: number;
+    /** Wet brush reservoir colour (null = pure smudge tool). */
+    color: Rgb | null;
+    /** Pickup-vs-reservoir ratio: 0 = all reservoir paint, 1 = all canvas. */
+    mix: number;
+    /** Reservoir paint budget remaining (dabs-worth); drains as paint deposits. */
+    budget: number;
+    /** Per-dab reservoir→canvas colour drift (0 = no contamination). */
+    contam: number;
+    /** Subtractive (Kubelka-Munk) colour mixing instead of RGB lerp. */
+    pigment: boolean;
+    sampler: ReturnType<typeof createStrokeSampler>;
+    smoother: ReturnType<typeof createSmoother>;
+    bounds: { minX: number; minY: number; maxX: number; maxY: number };
+    /** Symmetry transforms (null = none). Each dab is smeared through all of them. */
+    transforms: SymmetryTransform[] | null;
+  } | null = null;
+
+  get smudgeActive(): boolean {
+    return this.smudgeState !== null;
+  }
+
+  beginSmudge(
+    first: StampPoint,
+    size: number,
+    strength: number,
+    color: Rgb | null = null,
+    symmetry?: SymmetryTransform[],
+    wet?: { mix: number; load: number; pigment?: boolean },
+  ): void {
+    if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || isTextLayer(layer)) return;
+    const smoother = createSmoother(0.3);
+    const smudgeSpacing = Math.max(1, size * 0.25);
+    const sampler = createStrokeSampler(() => smudgeSpacing); // smudge size is constant
+    const p = smoother.next(first);
+    sampler.add(p); // primes the sampler; the first point only picks up
+    const r = size / 2 + 1;
+    // Pure smudge tool (no wet config): all-pickup smear, no reservoir paint.
+    const mix = wet ? wet.mix : 1;
+    const load = wet ? wet.load : 0;
+    // Scene-linear docs: the reservoir holds linear-light paint (it mixes with
+    // linear picked-up canvas; the smudge shader sRGB-wraps the pigment blend).
+    this.smudgeRenderer.resetReservoir(color && isFloatColor(this.gl) ? rgbToLinear(color) : color); // reload each stroke
+    this.smudgeState = {
+      layer,
+      beforeFull: this.readLayerRegion(layer, this.fullRect()),
+      prev: p,
+      size,
+      strength,
+      color,
+      mix,
+      budget: load * WET_LOAD_CAPACITY,
+      // Reservoir muddies faster the wetter the brush and the more it pulls canvas.
+      contam: wet ? WET_CONTAM_RATE * strength * mix : 0,
+      pigment: wet?.pigment ?? false,
+      sampler,
+      smoother,
+      bounds: { minX: p.x - r, minY: p.y - r, maxX: p.x + r, maxY: p.y + r },
+      transforms: symmetry && symmetry.length > 0 ? symmetry : null,
+    };
+    this.record('beginSmudge', { first, size, strength, color, symmetry, wet });
+  }
+
+  continueSmudge(points: StampPoint[]): void {
+    const s = this.smudgeState;
+    if (!s || this.contextLost) return;
+    if (this.recorder) this.record('continueSmudge', { points });
+    const radius = s.size / 2;
+    const mask = this.activeSelectionTexture();
+    const r = radius + 1;
+    // One smear pass: pick up at `from`, deposit at `to`. The pickup is
+    // re-sampled every dab, so each symmetry transform can sample/draw its own
+    // mirrored region without needing a separate persistent pickup buffer.
+    const smear = (
+      fromX: number,
+      fromY: number,
+      toX: number,
+      toY: number,
+      deposit: number,
+    ) => {
+      this.smudgeRenderer.samplePickup(
+        s.layer.framebuffer, this.doc.width, this.doc.height, fromX, fromY, radius,
+      );
+      this.smudgeRenderer.drawStamp(
+        s.layer.framebuffer, this.doc.width, this.doc.height, toX, toY, radius, s.strength,
+        mask, s.mix, deposit, s.pigment,
+      );
+      s.bounds.minX = Math.min(s.bounds.minX, toX - r);
+      s.bounds.minY = Math.min(s.bounds.minY, toY - r);
+      s.bounds.maxX = Math.max(s.bounds.maxX, toX + r);
+      s.bounds.maxY = Math.max(s.bounds.maxY, toY + r);
+    };
+    for (const raw of points) {
+      for (const stamp of s.sampler.add(s.smoother.next(raw))) {
+        // Remaining load → how much fresh reservoir paint this dab deposits;
+        // ramps to 0 over the last WET_LOAD_FADE dabs so paint runs out smoothly.
+        const deposit = Math.max(0, Math.min(1, s.budget / WET_LOAD_FADE));
+        if (s.transforms) {
+          for (const tf of s.transforms) {
+            const a = applyTransform(tf, s.prev.x, s.prev.y);
+            const b = applyTransform(tf, stamp.x, stamp.y);
+            smear(a.x, a.y, b.x, b.y, deposit);
+          }
+        } else {
+          smear(s.prev.x, s.prev.y, stamp.x, stamp.y, deposit);
+        }
+        // Drift the reservoir toward the canvas, and drain the paint actually
+        // used (none when mix = 1, so a pure smear never depletes).
+        if (s.contam > 0) this.smudgeRenderer.contaminate(s.contam, s.pigment);
+        s.budget -= deposit * (1 - s.mix);
+        s.prev = stamp;
+      }
+    }
+    this.options.onNeedsRender?.();
+  }
+
+  endSmudge(): void {
+    const s = this.smudgeState;
+    if (!s) return;
+    this.record('endSmudge', {});
+    this.smudgeState = null;
+    if (this.contextLost) return;
+    const rect = this.clampToDoc(s.bounds);
+    if (!rect) return;
+    const before = extractRegion(s.beforeFull, this.doc.width, rect);
+    const after = this.readLayerRegion(s.layer, rect);
+    this.history.push(
+      createLayerRegionEntry(this.gl, s.layer, rect, before, after, () => this.contentChanged()),
+    );
+    this.contentChanged();
+  }
+
+  cancelSmudge(): void {
+    const s = this.smudgeState;
+    if (!s) return;
+    this.smudgeState = null;
+    if (this.contextLost) return;
+    this.writeLayerRegion(s.layer, this.fullRect(), s.beforeFull);
+    this.contentChanged();
+  }
+
+  // ── Gradient tool ──
+
+  private gradientActive = false;
+  /** Last gradient params, recorded as one command on commit. */
+  private gradientParams: { opacity: number; a: { x: number; y: number }; b: { x: number; y: number }; color: Rgb } | null = null;
+
+  beginGradient(opacity: number): void {
+    if (this.contextLost || this.interactionActive) return;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || isTextLayer(layer)) return;
+    this.clearStrokeBuffer();
+    // Reuses the active-stroke overlay for live preview + flatten.
+    this.activeStroke = { opacity, erase: false, layerId: layer.id, blendMode: 'normal' };
+    this.gradientActive = true;
+    this.gradientParams = { opacity, a: { x: 0, y: 0 }, b: { x: 0, y: 0 }, color: [0, 0, 0] };
+  }
+
+  updateGradient(a: { x: number; y: number }, b: { x: number; y: number }, color: Rgb): void {
+    if (!this.gradientActive || this.contextLost) return;
+    if (this.gradientParams) this.gradientParams = { opacity: this.gradientParams.opacity, a, b, color };
+    this.compositor.renderGradientInto(
+      this.strokeFramebuffer, this.doc, a, b, color, this.activeSelectionTexture(),
+    );
+    this.options.onNeedsRender?.();
+  }
+
+  endGradient(): void {
+    if (!this.gradientActive) return;
+    if (this.gradientParams) this.record('gradient', this.gradientParams);
+    this.gradientActive = false;
+    const stroke = this.activeStroke;
+    this.activeStroke = null;
+    if (this.contextLost || !stroke) return;
+    const layer = this.paintLayerById(stroke.layerId);
+    if (!layer) return;
+    const rect = this.fullRect();
+    const before = this.readLayerRegion(layer, rect);
+    this.compositor.drawTextureOnto(
+      layer.framebuffer, this.strokeTexture, this.doc, stroke.opacity, 'normal', 0, 0, layer.alphaLock,
+    );
+    const after = this.readLayerRegion(layer, rect);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+    );
+    this.contentChanged();
+  }
+
+  cancelGradient(): void {
+    if (!this.gradientActive) return;
+    this.gradientActive = false;
+    this.activeStroke = null;
+    this.options.onNeedsRender?.();
+  }
+
+  // ── Recording (command log; see docs/recording-mode-spec.md) ──
+
+  get isRecording(): boolean {
+    return this.recorder !== null;
+  }
+
+  /** Number of commands captured so far (for a live indicator). */
+  get recordedCount(): number {
+    return this.recorder?.count ?? 0;
+  }
+
+  /**
+   * Begin recording: snapshot the current document as the replay start point
+   * (cropped PNGs per layer), then log every subsequent mutating op. Async
+   * because the snapshot encodes PNGs. No-op if already recording.
+   */
+  async startRecording(): Promise<void> {
+    if (this.recorder || this.contextLost) return;
+    const layers = await this.serializeLayersForFile();
+    this.recorder = new Recorder(
+      { width: this.doc.width, height: this.doc.height, activeLayerId: this.activeLayerId, layers },
+      () => performance.now(),
+    );
+  }
+
+  /** Stop recording and return the captured log (or null if not recording). */
+  stopRecording(): Recording | null {
+    const r = this.recorder;
+    this.recorder = null;
+    return r ? r.finish() : null;
+  }
+
+  /** Append one command to the active recording (no-op when not recording). */
+  private record(op: string, args: unknown): void {
+    this.recorder?.push(op, args);
+  }
+
+  /**
+   * Apply one recorded command — the replay primitive. Dispatches `op` to the
+   * matching engine method. Unknown ops are ignored (forward-compat).
+   */
+  applyCommand(cmd: RecCommand): void {
+    const a = cmd.args as Record<string, unknown>;
+    switch (cmd.op) {
+      case 'beginStroke':
+        this.beginStroke(a.first as StampPoint, a.brush as BrushSettings, a.color as Rgb,
+          a.erase as boolean, a.symmetry as SymmetryTransform[] | undefined, a.seed as number);
+        break;
+      case 'continueStroke': this.continueStroke(a.points as StampPoint[]); break;
+      case 'resizeCanvas':
+        this.resizeCanvas(a.newWidth as number, a.newHeight as number, a.dx as number, a.dy as number);
+        break;
+      case 'scaleImage':
+        this.scaleImage(a.newWidth as number, a.newHeight as number);
+        break;
+      case 'airbrush': this.brushEngine.spray(a.n as number); break;
+      case 'endStroke': this.endStroke(); break;
+      case 'floodFill':
+        this.floodFill(
+          a.point as { x: number; y: number },
+          a.color as Rgb,
+          a.tolerance as number,
+          (a.grow as number) ?? 0,
+        );
+        break;
+      case 'fillShape':
+        this.fillShape(a.points as { x: number; y: number }[], a.color as Rgb,
+          a.symmetry as SymmetryTransform[] | undefined);
+        break;
+      case 'addLayer': this.addLayer(a.id as string); break;
+      case 'deleteLayer': this.deleteLayer(a.id as string); break;
+      case 'clearLayer': this.clearLayer(a.id as string); break;
+      case 'setActiveLayer': this.setActiveLayer(a.id as string); break;
+      case 'setLayerProps': this.setLayerProps(a.id as string, a.props as Partial<LayerMeta> & { locked?: boolean }); break;
+      case 'undo': this.undo(); break;
+      case 'redo': this.redo(); break;
+
+      // Smudge / wet
+      case 'beginSmudge':
+        this.beginSmudge(a.first as StampPoint, a.size as number, a.strength as number,
+          (a.color as Rgb | null) ?? null, a.symmetry as SymmetryTransform[] | undefined,
+          a.wet as { mix: number; load: number; pigment?: boolean } | undefined);
+        break;
+      case 'continueSmudge': this.continueSmudge(a.points as StampPoint[]); break;
+      case 'endSmudge': this.endSmudge(); break;
+
+      // Gradient (begin → update → commit, from the recorded final params)
+      case 'gradient':
+        this.beginGradient(a.opacity as number);
+        this.updateGradient(a.a as { x: number; y: number }, a.b as { x: number; y: number }, a.color as Rgb);
+        this.endGradient();
+        break;
+
+      // Liquify
+      case 'beginLiquify':
+        this.beginLiquify(a.point as { x: number; y: number }, a.mode as LiquifyMode, a.size as number, a.strength as number);
+        break;
+      case 'continueLiquify': this.continueLiquify(a.points as { x: number; y: number }[]); break;
+      case 'endLiquify': this.endLiquify(); break;
+
+      // Transform (begin → set final params → commit)
+      case 'transform':
+        this.beginTransform();
+        this.setTransformParams(a.t as DocTransform);
+        this.endTransform();
+        break;
+
+      // Adjustment (begin → set params → commit)
+      case 'adjustment':
+        this.beginAdjustment(a.kind as AdjustmentKind);
+        this.updateAdjustment(a.params as AdjustmentParams);
+        this.commitAdjustment();
+        break;
+
+      // Selection
+      case 'selectShape':
+        this.setSelectionPreview(a.points as SelPoint[], a.mode as 'replace' | 'add' | 'subtract');
+        this.commitSelectionPreview();
+        break;
+      case 'selectAll': this.selectAll(); break;
+      case 'selectFromLayerAlpha': this.selectFromLayerAlpha(a.id as string, a.mode as 'replace' | 'add' | 'subtract'); break;
+      case 'invertSelection': this.invertSelection(); break;
+      case 'deselect': this.deselect(); break;
+      case 'setSelectionFeather': this.setSelectionFeather(a.radius as number); break;
+
+      // Layers
+      case 'duplicateLayer': this.duplicateLayer(a.id as string, a.newId as string); break;
+      case 'moveLayer': this.moveLayer(a.id as string, a.delta as 1 | -1); break;
+      case 'moveNodeTo': this.moveNodeTo(a.id as string, a.parentId as string | null, a.index as number); break;
+      case 'groupLayer': this.groupLayer(a.id as string, a.groupId as string); break;
+      case 'groupLayers': this.groupLayers(a.ids as string[], a.groupId as string); break;
+      case 'ungroupLayer': this.ungroupLayer(a.id as string); break;
+      case 'toggleClipped': this.toggleClipped(a.id as string); break;
+      case 'toggleAlphaLock': this.toggleAlphaLock(a.id as string); break;
+      case 'toggleInheritAlpha': this.toggleInheritAlpha(a.id as string); break;
+      case 'addMask': this.addMask(a.id as string); break;
+      case 'deleteMask': this.deleteMask(a.id as string); break;
+      case 'toggleMaskActive': this.toggleMaskActive(a.id as string); break;
+      case 'toggleMaskEnabled': this.toggleMaskEnabled(a.id as string); break;
+      case 'invertMask': this.invertMask(a.id as string); break;
+      case 'mergeDown': this.mergeDown(a.id as string); break;
+
+      // Text
+      case 'createTextLayer': this.createTextLayer(a.spec as TextSpec, a.id as string); break;
+      case 'addTextObject': this.addTextObject(a.id as string, a.spec as TextSpec); break;
+      case 'updateTextObject': this.updateTextObject(a.id as string, a.index as number, a.spec as TextSpec); break;
+      case 'removeTextObject': this.removeTextObject(a.id as string, a.index as number); break;
+      case 'rasterizeTextLayer': this.rasterizeTextLayer(a.id as string); break;
+      case 'moveTextObject':
+        if (this.beginTextMove(a.id as string, a.index as number)) {
+          this.updateTextMove(a.dx as number, a.dy as number);
+          this.endTextMove();
+        }
+        break;
+
+      // Image insert — `_bitmap` is pre-decoded from the recorded data URL.
+      case 'insertImage':
+        if (a._bitmap) this.insertImage(a._bitmap as ImageBitmap, a.id as string);
+        break;
+    }
+  }
+
+  // ── History ──
+
+  undo(): void {
+    if (this.contextLost || this.activeStroke) return;
+    this.record('undo', {});
+    this.history.undo();
+    this.options.onNeedsRender?.();
+  }
+
+  redo(): void {
+    if (this.contextLost || this.activeStroke) return;
+    this.record('redo', {});
+    this.history.redo();
+    this.options.onNeedsRender?.();
+  }
+
+  // ── Layer operations (all structural ops push history entries) ──
+
+  layersMeta(): LayerMeta[] {
+    const meta = (n: LayerNode): LayerMeta => ({
+      id: n.id,
+      name: n.name,
+      visible: n.visible,
+      opacity: n.opacity,
+      blendMode: n.blendMode,
+      kind: isGroup(n) ? 'group' : 'layer',
+      clipped: isGroup(n) ? false : n.clipped,
+      locked: isGroup(n) ? false : n.locked,
+      alphaLock: isGroup(n) ? false : n.alphaLock,
+      inheritAlpha: isGroup(n) ? false : n.inheritAlpha,
+      hasMask: isGroup(n) ? false : !!n.maskTexture,
+      maskActive: isGroup(n) ? false : n.maskActive,
+      maskEnabled: isGroup(n) ? true : n.maskEnabled !== false,
+      children: isGroup(n) ? n.children.map(meta) : undefined,
+      texts: isGroup(n) ? undefined : n.texts,
+    });
+    return this.doc.layers.map(meta);
+  }
+
+  setActiveLayer(id: string): void {
+    if (!this.findNode(id)) return;
+    this.record('setActiveLayer', { id });
+    this.activeLayerId = id;
+    this.emitLayers();
+  }
+
+  /** Live property tweak (opacity slider, visibility, blend, rename). No history. */
+  setLayerProps(
+    id: string,
+    props: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & {
+      locked?: boolean;
+    },
+  ): void {
+    const node = this.findNode(id)?.node;
+    if (!node) return;
+    this.record('setLayerProps', { id, props });
+    const { locked, ...rest } = props;
+    Object.assign(node, rest);
+    // `locked` lives on paint layers only — never stamp it onto a group.
+    if (locked !== undefined && !isGroup(node)) node.locked = locked;
+    this.emitLayers();
+    this.options.onNeedsRender?.();
+  }
+
+  /** Clear a layer (or just the selected region, when a selection exists). */
+  clearLayer(id: string): void {
+    if (this.contextLost || this.interactionActive) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || layer.locked) return;
+    this.record('clearLayer', { id });
+    const gl = this.gl;
+    const rect = this.fullRect();
+    const before = this.readLayerRegion(layer, rect);
+
+    // A full-document selection (e.g. Ctrl+A) clears the whole layer — take the
+    // simple gl.clear path rather than the masked blit, so "select all + delete"
+    // reliably empties the canvas.
+    const fullSelection = this.selectionBase ? !this.selectionBase.some((v) => v === 0) : false;
+    const mask = this.selectionBase && !fullSelection ? this.activeSelectionTexture() : null;
+    if (mask) {
+      // Keep only the unselected pixels: scratch = layer × (1 − mask) → layer.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratchFramebuffer);
+      gl.viewport(0, 0, this.doc.width, this.doc.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.compositor.drawTextureMasked(this.scratchFramebuffer, layer.texture, this.doc, mask, false);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.scratchFramebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, layer.framebuffer);
+      gl.blitFramebuffer(
+        0, 0, this.doc.width, this.doc.height,
+        0, 0, this.doc.width, this.doc.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+      gl.viewport(0, 0, this.doc.width, this.doc.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    const after = this.readLayerRegion(layer, rect);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+    );
+    this.contentChanged();
+  }
+
+  /** Toggle clipping mask: clip to the nearest non-clipped layer below. */
+  toggleClipped(id: string): void {
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node)) return;
+    if (loc.index === 0 && !loc.node.clipped) return; // nothing below to clip to
+    this.record('toggleClipped', { id });
+    loc.node.clipped = !loc.node.clipped;
+    this.layersChanged();
+  }
+
+  /** Toggle alpha (transparency) lock: paint recolours only existing pixels. */
+  toggleAlphaLock(id: string): void {
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node)) return;
+    this.record('toggleAlphaLock', { id });
+    loc.node.alphaLock = !loc.node.alphaLock;
+    this.layersChanged();
+  }
+
+  /** Toggle inherit alpha: clip the layer to the composite of everything below
+   * it in its container. Mutually exclusive with a clipping mask. */
+  toggleInheritAlpha(id: string): void {
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node)) return;
+    this.record('toggleInheritAlpha', { id });
+    loc.node.inheritAlpha = !loc.node.inheritAlpha;
+    if (loc.node.inheritAlpha) loc.node.clipped = false; // can't be both
+    this.layersChanged();
+  }
+
+  /** Add a non-destructive mask (a white = fully-visible RGBA texture) to a
+   *  layer and switch painting to it. No-op if it already has one. */
+  addMask(id: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node) || loc.node.maskTexture) return;
+    this.record('addMask', { id });
+    const gl = this.gl;
+    const tex = createTexture(gl, this.doc.width, this.doc.height);
+    const fbo = createFramebuffer(gl, tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.clearColor(1, 1, 1, 1); // opaque white = fully visible
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    loc.node.maskTexture = tex;
+    loc.node.maskFramebuffer = fbo;
+    loc.node.maskActive = true;
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /** Remove a layer's mask (the layer's pixels are untouched). */
+  deleteMask(id: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
+    this.record('deleteMask', { id });
+    const gl = this.gl;
+    if (loc.node.maskFramebuffer) gl.deleteFramebuffer(loc.node.maskFramebuffer);
+    gl.deleteTexture(loc.node.maskTexture);
+    loc.node.maskTexture = undefined;
+    loc.node.maskFramebuffer = undefined;
+    loc.node.maskActive = false;
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /** Toggle whether painting targets the mask or the layer colour. */
+  toggleMaskActive(id: string): void {
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
+    this.record('toggleMaskActive', { id });
+    loc.node.maskActive = !loc.node.maskActive;
+    this.layersChanged();
+  }
+
+  /** Toggle the mask effect on/off without deleting it (Procreate "Disable mask"). */
+  toggleMaskEnabled(id: string): void {
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
+    this.record('toggleMaskEnabled', { id });
+    loc.node.maskEnabled = loc.node.maskEnabled === false; // false → true, else → false
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /** Invert a layer's mask (swap hidden/revealed). Undoable as one mask edit. */
+  invertMask(id: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
+    const layer = loc.node;
+    this.record('invertMask', { id });
+    const rect = this.fullRect();
+    const before = this.readLayerRegion(layer, rect, true);
+    const after = before.slice();
+    const max = after instanceof Float32Array ? 1 : 255;
+    for (let i = 0; i < after.length; i += 4) {
+      after[i] = max - after[i]; // invert r/g/b; alpha stays (mask is opaque)
+      after[i + 1] = max - after[i + 1];
+      after[i + 2] = max - after[i + 2];
+    }
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, layer.maskTexture!);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, after instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, after);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged(), true),
+    );
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /** Insert a new transparent layer above the active node (same container). */
+  addLayer(id?: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(this.activeLayerId);
+    const parentId = loc?.parent?.id ?? null;
+    const index = loc ? loc.index + 1 : this.doc.layers.length;
+    const layer = createLayer(this.gl, this.doc.width, this.doc.height, this.nextLayerName(), undefined, id);
+    this.record('addLayer', { id: layer.id });
+    const container = this.containerOf(parentId);
+    if (!container) return;
+    container.splice(index, 0, layer);
+    this.activeLayerId = layer.id;
+    this.history.push({
+      bytes: 64,
+      undo: () => {
+        destroyLayer(this.gl, layer);
+        this.removeNode(layer.id);
+      },
+      redo: () => {
+        this.reviveLayer(layer, null);
+        this.containerOf(parentId)?.splice(index, 0, layer);
+        this.activeLayerId = layer.id;
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+  }
+
+  /**
+   * Create a new layer above the active one, populate its texture via `fill`,
+   * insert it and push a content-preserving history entry. Shared by image
+   * insert and paste.
+   */
+  private addFilledLayer(name: string, fill: (layer: Layer) => void, id?: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(this.activeLayerId);
+    const parentId = loc?.parent?.id ?? null;
+    const index = loc ? loc.index + 1 : this.doc.layers.length;
+    const container = this.containerOf(parentId);
+    if (!container) return;
+    const layer = createLayer(this.gl, this.doc.width, this.doc.height, name, undefined, id);
+    fill(layer);
+    container.splice(index, 0, layer);
+    this.activeLayerId = layer.id;
+    const pixels = this.readLayerRegion(layer, this.fullRect());
+    this.history.push({
+      bytes: pixels.byteLength,
+      undo: () => {
+        destroyLayer(this.gl, layer);
+        this.removeNode(layer.id);
+      },
+      redo: () => {
+        this.reviveLayer(layer, pixels);
+        this.containerOf(parentId)?.splice(index, 0, layer);
+        this.activeLayerId = layer.id;
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+  }
+
+  /** Insert an image as a new layer, centred and scaled to fit the document. */
+  insertImage(bitmap: ImageBitmap, id?: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const { width: dw, height: dh } = this.doc;
+    // For recording, capture the ORIGINAL bitmap so replay re-places it identically.
+    let recDataUrl: string | null = null;
+    if (this.recorder) {
+      const nat = document.createElement('canvas');
+      nat.width = bitmap.width;
+      nat.height = bitmap.height;
+      nat.getContext('2d')?.drawImage(bitmap, 0, 0);
+      recDataUrl = nat.toDataURL('image/png');
+    }
+    const scale = Math.min(1, dw / bitmap.width, dh / bitmap.height);
+    const w = bitmap.width * scale;
+    const h = bitmap.height * scale;
+    const x = (dw - w) / 2;
+    const y = (dh - h) / 2;
+    const cv = document.createElement('canvas');
+    cv.width = dw;
+    cv.height = dh;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(bitmap, x, y, w, h);
+    let newId: string | null = null;
+    this.addFilledLayer(
+      'Image',
+      (layer) => {
+        newId = layer.id;
+        const gl = this.gl;
+        gl.bindTexture(gl.TEXTURE_2D, layer.texture);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, colorFormatOf(gl).internalFormat, gl.RGBA, colorFormatOf(gl).type, cv);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        // Scene-linear docs: the sRGB image was stored verbatim — decode to linear.
+        this.compositor.linearizeUpload(layer.framebuffer, this.doc.width, this.doc.height);
+      },
+      id,
+    );
+    if (recDataUrl && newId) this.record('insertImage', { dataURL: recDataUrl, id: newId });
+  }
+
+  // ── Text layers ──
+
+  /** Upload a 2D canvas into a layer's texture (premultiplied), replacing it. */
+  private uploadCanvasToLayer(layer: Layer, canvas: HTMLCanvasElement): void {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, layer.texture);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, colorFormatOf(gl).internalFormat, gl.RGBA, colorFormatOf(gl).type, canvas);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    // Scene-linear docs: text rasterized in sRGB — decode the layer to linear.
+    this.compositor.linearizeUpload(layer.framebuffer, this.doc.width, this.doc.height);
+    layer.displayScale = undefined; // text re-rasterized → regenerate display texture
+  }
+
+  /** Short display name from the first non-empty text object. */
+  private textLayerName(specs: TextSpec[]): string {
+    const first = specs.find((s) => s.text.trim().length > 0);
+    const firstLine = first ? first.text.split('\n')[0].trim() : '';
+    return firstLine ? firstLine.slice(0, 24) : 'Text';
+  }
+
+  /** Re-rasterize all of a text layer's objects into its texture. */
+  private renderTextLayer(layer: Layer): void {
+    // While an object is being edited, omit it from the layer texture so the
+    // editor textarea is the only copy on screen (no double — the rasterized
+    // glyphs under a rotated/offset textarea read as a second text otherwise).
+    let specs = layer.texts ?? [];
+    const e = this.editingText;
+    if (e && e.id === layer.id) specs = specs.filter((_, i) => i !== e.index);
+    const { canvas } = rasterizeTexts(specs, this.doc.width, this.doc.height);
+    this.uploadCanvasToLayer(layer, canvas);
+    layer.displayScale = undefined; // text changed → regenerate the crisp display texture
+  }
+
+  /**
+   * Mark one text object as "being edited" so it's hidden from the layer texture
+   * (the editor textarea shows it instead). Pass `id = null` to clear. Re-renders
+   * the affected layer(s).
+   */
+  setEditingText(id: string | null, index: number): void {
+    const prev = this.editingText;
+    this.editingText = id !== null && index >= 0 ? { id, index } : null;
+    const affected = new Set<string>();
+    if (prev) affected.add(prev.id);
+    if (this.editingText) affected.add(this.editingText.id);
+    for (const aid of affected) {
+      const layer = this.paintLayerById(aid);
+      if (layer && isTextLayer(layer)) this.renderTextLayer(layer);
+    }
+    if (affected.size) this.contentChanged();
+  }
+
+  /** Mutate a text layer's objects, re-render, and push one undo entry. */
+  private mutateTextLayer(layer: Layer, mutate: () => void): void {
+    const rect = this.fullRect();
+    const before = this.readLayerRegion(layer, rect);
+    mutate();
+    this.renderTextLayer(layer);
+    layer.name = this.textLayerName(layer.texts ?? []);
+    const after = this.readLayerRegion(layer, rect);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+    );
+    this.layersChanged(); // name may have changed
+    this.contentChanged();
+  }
+
+  /**
+   * Push a pixel-region undo entry for a destructive op that ALSO auto-rasterizes
+   * a text layer (drops its objects), bundling both into a single undo step. For
+   * non-text layers it behaves exactly like a plain region entry. Used by the
+   * pixel-only ops that are allowed on text layers (Liquify, Adjustments).
+   */
+  private pushRasterizingEntry(
+    layer: Layer,
+    rect: Rect,
+    before: Uint8Array | Float32Array,
+    after: Uint8Array | Float32Array,
+  ): void {
+    const entry = createLayerRegionEntry(this.gl, layer, rect, before, after, () =>
+      this.contentChanged(),
+    );
+    const prevTexts = layer.texts;
+    if (prevTexts) {
+      layer.texts = undefined;
+      this.layersChanged();
+    }
+    this.history.push({
+      bytes: entry.bytes,
+      undo: () => {
+        entry.undo();
+        if (prevTexts) {
+          layer.texts = prevTexts;
+          this.layersChanged();
+        }
+      },
+      redo: () => {
+        entry.redo();
+        if (prevTexts) {
+          layer.texts = undefined;
+          this.layersChanged();
+        }
+      },
+    });
+  }
+
+  /**
+   * Topmost visible text object covering doc point `p` → its layer id + object
+   * index, or null. Per-object bounds (computed, not pixel-read) so a layer with
+   * several text objects routes the click to the right one; small pad for slack.
+   */
+  textLayerAt(p: { x: number; y: number }): { id: string; index: number; spec: TextSpec } | null {
+    if (this.contextLost) return null;
+    const { x, y } = p;
+    const pad = 6;
+    const layers = flattenPaintLayers(this.doc.layers);
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i];
+      if (!isTextLayer(l) || !l.visible) continue;
+      const specs = l.texts!;
+      for (let j = specs.length - 1; j >= 0; j--) {
+        const bb = textSpecBounds(specs[j]);
+        if (!bb) continue;
+        if (x >= bb.x - pad && x < bb.x + bb.width + pad && y >= bb.y - pad && y < bb.y + bb.height + pad) {
+          return { id: l.id, index: j, spec: specs[j] };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Create a new text (vector/object) layer above the active one, holding a
+   * single text object. The caller must have loaded `spec.fontFamily` first
+   * (await document.fonts.ready). Returns the new layer id, or null.
+   */
+  createTextLayer(spec: TextSpec, layerId?: string): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const texts = [{ ...spec }];
+    const { canvas } = rasterizeTexts(texts, this.doc.width, this.doc.height);
+    let newId: string | null = null;
+    this.addFilledLayer(
+      this.textLayerName(texts),
+      (layer) => {
+        layer.texts = texts;
+        newId = layer.id;
+        this.uploadCanvasToLayer(layer, canvas);
+      },
+      layerId,
+    );
+    if (newId) this.record('createTextLayer', { spec, id: newId });
+    return newId;
+  }
+
+  /** Append a text object to an existing text layer (one undo entry). */
+  addTextObject(id: string, spec: TextSpec): void {
+    if (this.contextLost || this.activeStroke) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isTextLayer(layer) || layer.locked) return;
+    this.record('addTextObject', { id, spec });
+    this.mutateTextLayer(layer, () => {
+      layer.texts = [...(layer.texts ?? []), { ...spec }];
+    });
+  }
+
+  /** Replace one text object on a layer and re-rasterize (one undo entry). */
+  updateTextObject(id: string, index: number, spec: TextSpec): void {
+    if (this.contextLost || this.activeStroke) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isTextLayer(layer) || layer.locked) return;
+    if (index < 0 || index >= layer.texts!.length) return;
+    this.record('updateTextObject', { id, index, spec });
+    this.mutateTextLayer(layer, () => {
+      const next = [...layer.texts!];
+      next[index] = { ...spec };
+      layer.texts = next;
+    });
+  }
+
+  /** Remove one text object; the layer becomes blank paint if it was the last. */
+  removeTextObject(id: string, index: number): void {
+    if (this.contextLost || this.activeStroke) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isTextLayer(layer) || layer.locked) return;
+    if (index < 0 || index >= layer.texts!.length) return;
+    this.record('removeTextObject', { id, index });
+    this.mutateTextLayer(layer, () => {
+      const next = layer.texts!.filter((_, k) => k !== index);
+      layer.texts = next.length ? next : undefined;
+    });
+  }
+
+  /**
+   * Drop a text layer's editable objects, turning it into a plain paint layer
+   * (Krita's "Convert to Paint Layer"). The pixels are untouched — only the
+   * re-editability goes away, so you can freely brush on it without the next
+   * text edit re-rasterizing over your work. No-op for non-text layers.
+   */
+  rasterizeTextLayer(id: string): void {
+    if (this.contextLost) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isTextLayer(layer)) return;
+    this.record('rasterizeTextLayer', { id });
+    layer.texts = undefined;
+    this.layersChanged();
+  }
+
+  /** True while a text object is being dragged (between begin/end text move). */
+  get textDragging(): boolean {
+    return this.textDrag !== null;
+  }
+
+  /** A copy of one text object's spec, or null if the layer/object is absent. */
+  textObjectSpec(id: string, index: number): TextSpec | null {
+    const layer = this.paintLayerById(id);
+    if (!layer || !isTextLayer(layer)) return null;
+    const spec = layer.texts?.[index];
+    return spec ? { ...spec } : null;
+  }
+
+  /**
+   * Begin a single-text-object edit session (move / scale / rotate). Snapshots
+   * the layer pixels + the object's base spec once, so the whole gesture
+   * collapses into one undo entry on {@link endTextObjectEdit}. No-op (returns
+   * false) if the layer/object isn't an editable, unlocked target.
+   */
+  beginTextObjectEdit(id: string, index: number): boolean {
+    if (this.contextLost || this.activeStroke) return false;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isTextLayer(layer) || layer.locked) return false;
+    const spec = layer.texts![index];
+    if (!spec) return false;
+    const rect = this.fullRect();
+    this.textDrag = {
+      id,
+      index,
+      rect,
+      before: this.readLayerRegion(layer, rect),
+      baseSpec: { ...spec },
+    };
+    return true;
+  }
+
+  /** Alias for {@link beginTextObjectEdit} (the move path's historical name). */
+  beginTextMove(id: string, index: number): boolean {
+    return this.beginTextObjectEdit(id, index);
+  }
+
+  /** The base spec captured when the current edit session began (or null). */
+  get textEditBaseSpec(): TextSpec | null {
+    return this.textDrag ? { ...this.textDrag.baseSpec } : null;
+  }
+
+  /**
+   * Live-replace the edited object's spec (move/scale/rotate preview).
+   * Re-rasterizes without touching history (one entry is pushed on end).
+   * Returns the new spec, or null if no edit session is active.
+   */
+  previewTextObjectSpec(spec: TextSpec): TextSpec | null {
+    const drag = this.textDrag;
+    if (!drag) return null;
+    const layer = this.paintLayerById(drag.id);
+    if (!layer || !isTextLayer(layer)) return null;
+    const next = [...layer.texts!];
+    next[drag.index] = { ...spec };
+    layer.texts = next;
+    this.renderTextLayer(layer);
+    this.contentChanged();
+    return spec;
+  }
+
+  /**
+   * Live-reposition the dragged text object by a document-space delta from where
+   * the drag began (thin wrapper over {@link previewTextObjectSpec}).
+   */
+  updateTextMove(dx: number, dy: number): TextSpec | null {
+    const drag = this.textDrag;
+    if (!drag) return null;
+    return this.previewTextObjectSpec({ ...drag.baseSpec, x: drag.baseSpec.x + dx, y: drag.baseSpec.y + dy });
+  }
+
+  /** Finish a text-object edit, pushing one undo entry for the whole gesture. */
+  endTextObjectEdit(): void {
+    const drag = this.textDrag;
+    this.textDrag = null;
+    if (!drag) return;
+    const layer = this.paintLayerById(drag.id);
+    if (!layer) return;
+    // Record the net result as one replayable op (reuses the updateTextObject
+    // replay path — equivalent to landing on the final spec).
+    const spec = isTextLayer(layer) ? layer.texts![drag.index] : undefined;
+    if (spec) {
+      this.record('updateTextObject', { id: drag.id, index: drag.index, spec: { ...spec } });
+      layer.name = this.textLayerName(layer.texts!);
+    }
+    const after = this.readLayerRegion(layer, drag.rect);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, drag.rect, drag.before, after, () =>
+        this.contentChanged(),
+      ),
+    );
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /** Alias for {@link endTextObjectEdit} (the move path's historical name). */
+  endTextMove(): void {
+    this.endTextObjectEdit();
+  }
+
+  /** Abort a text-object edit, restoring the object to its base spec. */
+  cancelTextObjectEdit(): void {
+    const drag = this.textDrag;
+    this.textDrag = null;
+    if (!drag) return;
+    const layer = this.paintLayerById(drag.id);
+    if (!layer || !isTextLayer(layer)) return;
+    const next = [...layer.texts!];
+    next[drag.index] = { ...drag.baseSpec };
+    layer.texts = next;
+    this.renderTextLayer(layer);
+    this.contentChanged();
+  }
+
+  /** Alias for {@link cancelTextObjectEdit}. */
+  cancelTextMove(): void {
+    this.cancelTextObjectEdit();
+  }
+
+  /**
+   * Copy the active layer's pixels for the clipboard: the selection bounding box
+   * (masked to the selection) if one exists, else the whole layer. Returns null
+   * if there's nothing to copy.
+   */
+  copyRegion(): { rect: Rect; pixels: Uint8Array | Float32Array } | null {
+    if (this.contextLost) return null;
+    const layer = this.activeLayer();
+    if (!layer) return null;
+    const { width: w, height: h } = this.doc;
+    const full = this.readLayerRegion(layer, this.fullRect());
+    const sel = this.selectionBase;
+    if (!sel) {
+      // Whole layer — bail if fully transparent.
+      let any = false;
+      for (let i = 3; i < full.length; i += 4) {
+        if (full[i] !== 0) { any = true; break; }
+      }
+      return any ? { rect: this.fullRect(), pixels: full } : null;
+    }
+    // Selection: bounding box + mask out unselected pixels (same indexing as fill).
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!sel[y * w + x]) {
+          const i = (y * w + x) * 4;
+          full[i] = full[i + 1] = full[i + 2] = full[i + 3] = 0;
+        } else {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return null;
+    const rect: Rect = { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    return { rect, pixels: extractRegion(full, w, rect) };
+  }
+
+  /** Paste a copied region as a new layer, placed at its original location. */
+  pasteRegion(region: { rect: Rect; pixels: Uint8Array | Float32Array }): void {
+    this.addFilledLayer('Pasted', (layer) => {
+      this.writeLayerRegion(layer, region.rect, region.pixels);
+    });
+  }
+
+  /**
+   * Resize the canvas — **crop/extend** the document bounds, NOT a resample.
+   * Every layer keeps its pixels at 1:1; they're repositioned by
+   * (`dxTopLeft`, `dyTopLeft`) in document space (top-left origin). Content
+   * outside the new bounds is cropped; newly exposed areas are transparent
+   * (layer masks reveal there). Text-object positions shift with the content so
+   * a later re-rasterize stays put. One undoable operation; the selection is
+   * cleared (a mask sized to the old canvas can't be trusted after a reframe).
+   */
+  resizeCanvas(newWidth: number, newHeight: number, dxTopLeft: number, dyTopLeft: number): void {
+    if (this.contextLost || this.interactionActive || this.activeStroke) return;
+    const gl = this.gl;
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const nw = Math.max(1, Math.min(maxTex, Math.round(newWidth)));
+    const nh = Math.max(1, Math.min(maxTex, Math.round(newHeight)));
+    const ow = this.doc.width;
+    const oh = this.doc.height;
+    const dx = Math.round(dxTopLeft);
+    const dy = Math.round(dyTopLeft);
+    if (nw === ow && nh === oh && dx === 0 && dy === 0) return;
+    this.record('resizeCanvas', { newWidth: nw, newHeight: nh, dx, dy });
+
+    // Snapshot every layer's pixels (+mask) and text specs at the OLD size. This
+    // is the source of truth for the forward op AND undo (redo recomputes from it
+    // — only one snapshot set is retained, so cropping isn't lossy for undo).
+    const layers = flattenPaintLayers(this.doc.layers);
+    const snaps = layers.map((layer) => ({
+      layer,
+      color: this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }),
+      mask: layer.maskTexture
+        ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
+        : null,
+      texts: layer.texts ? layer.texts.map((s) => ({ ...s })) : null,
+    }));
+
+    // Reframe to (tw,th): place each layer's old pixels at top-left offset
+    // (offX, offTop); `tdx/tdy` shift text specs the same way.
+    const apply = (tw: number, th: number, offX: number, offTop: number, tdx: number, tdy: number) => {
+      const offBottom = th - oh - offTop; // readPixels/texSubImage use a bottom-left origin
+      for (const s of snaps) {
+        this.placeLayerPixels(s.layer, false, s.color, ow, oh, tw, th, offX, offBottom);
+        if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, tw, th, offX, offBottom);
+        if (s.texts) {
+          s.layer.texts = s.texts.map((t) => ({ ...t, x: t.x + tdx, y: t.y + tdy }));
+          s.layer.displayScale = undefined; // re-rasterize the supersampled text view
+        }
+      }
+      this.doc.width = tw;
+      this.doc.height = th;
+      this.reallocAuxTextures();
+      this.clearSelectionState();
+    };
+
+    const forward = () => apply(nw, nh, dx, dy, dx, dy);
+    const backward = () => apply(ow, oh, 0, 0, 0, 0);
+
+    forward();
+    this.history.push({
+      bytes: snaps.reduce((n, s) => n + s.color.byteLength + (s.mask?.byteLength ?? 0), 128),
+      undo: () => {
+        backward();
+        this.afterResize(ow, oh);
+      },
+      redo: () => {
+        forward();
+        this.afterResize(nw, nh);
+      },
+    });
+    this.afterResize(nw, nh);
+  }
+
+  /**
+   * Scale the image — **resample** every layer to new pixel dimensions (unlike
+   * resizeCanvas, which reframes at 1:1). Layer/mask textures are GPU-stretched
+   * (bilinear) into new-size textures; text objects scale their position + size
+   * (and stay crisp — vector text re-rasterizes). One undoable op; selection
+   * cleared. Best with aspect ratio kept (uniform scale).
+   */
+  scaleImage(newWidth: number, newHeight: number): void {
+    if (this.contextLost || this.interactionActive || this.activeStroke) return;
+    const gl = this.gl;
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const nw = Math.max(1, Math.min(maxTex, Math.round(newWidth)));
+    const nh = Math.max(1, Math.min(maxTex, Math.round(newHeight)));
+    const ow = this.doc.width;
+    const oh = this.doc.height;
+    if (nw === ow && nh === oh) return;
+    this.record('scaleImage', { newWidth: nw, newHeight: nh });
+    const sx = nw / ow;
+    const sy = nh / oh;
+
+    const layers = flattenPaintLayers(this.doc.layers);
+    const snaps = layers.map((layer) => ({
+      layer,
+      color: this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }),
+      mask: layer.maskTexture
+        ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
+        : null,
+      texts: layer.texts ? layer.texts.map((s) => ({ ...s })) : null,
+    }));
+
+    const finish = (tw: number, th: number) => {
+      this.doc.width = tw;
+      this.doc.height = th;
+      this.reallocAuxTextures();
+      this.clearSelectionState();
+    };
+
+    const forward = () => {
+      for (const s of snaps) {
+        this.resampleLayerPixels(s.layer, false, s.color, ow, oh, nw, nh);
+        if (s.mask) this.resampleLayerPixels(s.layer, true, s.mask, ow, oh, nw, nh);
+        if (s.texts) {
+          s.layer.texts = s.texts.map((t) => ({
+            ...t,
+            x: t.x * sx,
+            y: t.y * sy,
+            fontSizePx: t.fontSizePx * sy,
+            letterSpacing: t.letterSpacing * sx,
+            outlineWidth: t.outlineWidth != null ? t.outlineWidth * sy : t.outlineWidth,
+            boxWidth: t.boxWidth != null ? t.boxWidth * sx : t.boxWidth,
+          }));
+          s.layer.displayScale = undefined;
+        }
+      }
+      finish(nw, nh);
+    };
+
+    const backward = () => {
+      for (const s of snaps) {
+        // Restore the original pixels 1:1 (identity placement at old size).
+        this.placeLayerPixels(s.layer, false, s.color, ow, oh, ow, oh, 0, 0);
+        if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, ow, oh, 0, 0);
+        if (s.texts) {
+          s.layer.texts = s.texts.map((t) => ({ ...t }));
+          s.layer.displayScale = undefined;
+        }
+      }
+      finish(ow, oh);
+    };
+
+    forward();
+    this.history.push({
+      bytes: snaps.reduce((n, s) => n + s.color.byteLength + (s.mask?.byteLength ?? 0), 128),
+      undo: () => {
+        backward();
+        this.afterResize(ow, oh);
+      },
+      redo: () => {
+        forward();
+        this.afterResize(nw, nh);
+      },
+    });
+    this.afterResize(nw, nh);
+  }
+
+  /** Resample one layer texture (or its mask) into a new (tw,th) texture by
+   *  GPU-stretching the old pixels (bilinear). Destroys the old GPU resources. */
+  private resampleLayerPixels(
+    layer: Layer,
+    isMask: boolean,
+    src: Uint8Array | Float32Array,
+    sw: number,
+    sh: number,
+    tw: number,
+    th: number,
+  ): void {
+    const gl = this.gl;
+    // Upload the old pixels into a temp source texture (LINEAR-filtered), then
+    // stretch it across the full new-size target.
+    const temp = createTexture(gl, sw, sh);
+    const type = src instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE;
+    gl.bindTexture(gl.TEXTURE_2D, temp);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, sw, sh, gl.RGBA, type, src);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+
+    const tex = createTexture(gl, tw, th);
+    const fbo = createFramebuffer(gl, tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // Premultiplied source-over onto a cleared (transparent) target = the
+    // resampled source, for both colour and grayscale mask textures.
+    this.compositor.drawTextureOnto(fbo, temp, { width: tw, height: th }, 1, 'normal');
+    gl.deleteTexture(temp);
+
+    if (isMask) {
+      if (layer.maskFramebuffer) gl.deleteFramebuffer(layer.maskFramebuffer);
+      if (layer.maskTexture) gl.deleteTexture(layer.maskTexture);
+      layer.maskTexture = tex;
+      layer.maskFramebuffer = fbo;
+    } else {
+      gl.deleteFramebuffer(layer.framebuffer);
+      gl.deleteTexture(layer.texture);
+      layer.texture = tex;
+      layer.framebuffer = fbo;
+      if (layer.displayTexture) {
+        gl.deleteTexture(layer.displayTexture);
+        layer.displayTexture = undefined;
+      }
+    }
+  }
+
+  /** Reallocate one layer texture (or its mask) to (tw,th) and blit the old
+   *  pixels in at a 1:1 offset, cropping the overflow. Destroys the old GPU
+   *  resources. New (uncovered) area is transparent, or white for masks. */
+  private placeLayerPixels(
+    layer: Layer,
+    isMask: boolean,
+    src: Uint8Array | Float32Array,
+    sw: number,
+    sh: number,
+    tw: number,
+    th: number,
+    offX: number,
+    offBottom: number,
+  ): void {
+    const gl = this.gl;
+    const tex = createTexture(gl, tw, th);
+    const fbo = createFramebuffer(gl, tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    if (isMask) gl.clearColor(1, 1, 1, 1); // mask: uncovered area reveals
+    else gl.clearColor(0, 0, 0, 0); // colour: uncovered area transparent
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    // Overlap of the old content (placed at offX/offBottom) with the new bounds.
+    const dstX0 = Math.max(0, offX);
+    const dstY0 = Math.max(0, offBottom);
+    const dstX1 = Math.min(tw, offX + sw);
+    const dstY1 = Math.min(th, offBottom + sh);
+    if (dstX1 > dstX0 && dstY1 > dstY0) {
+      const w = dstX1 - dstX0;
+      const h = dstY1 - dstY0;
+      const region = extractRegion(src, sw, { x: dstX0 - offX, y: dstY0 - offBottom, width: w, height: h });
+      const type = src instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, dstX0, dstY0, w, h, gl.RGBA, type, region);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+
+    if (isMask) {
+      if (layer.maskFramebuffer) gl.deleteFramebuffer(layer.maskFramebuffer);
+      if (layer.maskTexture) gl.deleteTexture(layer.maskTexture);
+      layer.maskTexture = tex;
+      layer.maskFramebuffer = fbo;
+    } else {
+      gl.deleteFramebuffer(layer.framebuffer);
+      gl.deleteTexture(layer.texture);
+      layer.texture = tex;
+      layer.framebuffer = fbo;
+      if (layer.displayTexture) {
+        gl.deleteTexture(layer.displayTexture);
+        layer.displayTexture = undefined;
+      }
+    }
+  }
+
+  /** Reallocate the doc-sized stroke/scratch scratch textures after a resize.
+   *  (The compositor's own scratches re-size lazily via ensureScratches.) */
+  private reallocAuxTextures(): void {
+    const gl = this.gl;
+    gl.deleteFramebuffer(this.strokeFramebuffer);
+    gl.deleteTexture(this.strokeTexture);
+    gl.deleteFramebuffer(this.scratchFramebuffer);
+    gl.deleteTexture(this.scratchTexture);
+    this.strokeTexture = createTexture(gl, this.doc.width, this.doc.height);
+    this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
+    this.scratchTexture = createTexture(gl, this.doc.width, this.doc.height);
+    this.scratchFramebuffer = createFramebuffer(gl, this.scratchTexture);
+  }
+
+  /** Drop any selection (internal — not its own undo entry; folded into resize). */
+  private clearSelectionState(): void {
+    this.selectionBase = null;
+    this.selectionWorking = null;
+    if (this.selectionTexture) {
+      this.gl.deleteTexture(this.selectionTexture);
+      this.selectionTexture = null;
+    }
+    this.options.onSelectionChanged?.(false);
+  }
+
+  /** Post-resize notifications: refresh layer metadata/thumbnails, redraw, and
+   *  tell the UI the new dimensions (to reflow props + re-fit the viewport). */
+  private afterResize(w: number, h: number): void {
+    this.layersChanged();
+    this.options.onNeedsRender?.();
+    this.options.onDocSizeChanged?.(w, h);
+  }
+
+  /** Delete a layer or a whole group (with its children). */
+  deleteLayer(id: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(id);
+    if (!loc) return;
+    this.record('deleteLayer', { id });
+    const doomed = isGroup(loc.node) ? [...loc.node.children] : [loc.node as Layer];
+    // Never delete the last paint layer.
+    if (flattenPaintLayers(this.doc.layers).length - doomed.length < 1) return;
+
+    const before = this.captureStructure();
+    const snaps = doomed.map((l) => ({
+      layer: l,
+      pixels: this.readLayerRegion(l, this.fullRect()),
+    }));
+    for (const l of doomed) destroyLayer(this.gl, l);
+    loc.container.splice(loc.index, 1);
+    this.fixActiveLayer();
+    const after = this.captureStructure();
+    this.history.push({
+      bytes: snaps.reduce((n, s) => n + s.pixels.byteLength, 64),
+      undo: () => {
+        for (const s of snaps) this.reviveLayer(s.layer, s.pixels);
+        this.restoreStructure(before);
+      },
+      redo: () => {
+        for (const s of snaps) destroyLayer(this.gl, s.layer);
+        this.restoreStructure(after);
+      },
+    });
+    this.layersChanged();
+  }
+
+  duplicateLayer(id: string, newId?: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node)) return; // duplicate groups later
+    const source = loc.node;
+    const parentId = loc.parent?.id ?? null;
+    const gl = this.gl;
+    const copy = createLayer(gl, this.doc.width, this.doc.height, `${source.name} copy`, undefined, newId);
+    this.record('duplicateLayer', { id, newId: copy.id });
+    copy.visible = source.visible;
+    copy.opacity = source.opacity;
+    copy.blendMode = source.blendMode;
+    copy.clipped = source.clipped;
+    copy.alphaLock = source.alphaLock;
+    copy.inheritAlpha = source.inheritAlpha;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, copy.framebuffer);
+    gl.blitFramebuffer(
+      0, 0, this.doc.width, this.doc.height,
+      0, 0, this.doc.width, this.doc.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const index = loc.index + 1;
+    loc.container.splice(index, 0, copy);
+    this.activeLayerId = copy.id;
+    const pixels = this.readLayerRegion(copy, this.fullRect());
+    this.history.push({
+      bytes: pixels.byteLength,
+      undo: () => {
+        destroyLayer(this.gl, copy);
+        this.removeNode(copy.id);
+      },
+      redo: () => {
+        this.reviveLayer(copy, pixels);
+        this.containerOf(parentId)?.splice(index, 0, copy);
+        this.activeLayerId = copy.id;
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+  }
+
+  /**
+   * Move a node one step up (+1, toward the top) or down (−1). Paint layers
+   * cross group boundaries: moving "into" an adjacent group enters it, moving
+   * past a group's edge exits to the parent level.
+   */
+  moveLayer(id: string, delta: 1 | -1): void {
+    if (this.activeStroke) return;
+    const before = this.captureStructure();
+    if (!this.applyMove(id, delta)) return;
+    this.record('moveLayer', { id, delta });
+    const after = this.captureStructure();
+    this.history.push({
+      bytes: 64,
+      undo: () => this.restoreStructure(before),
+      redo: () => this.restoreStructure(after),
+    });
+  }
+
+  private applyMove(id: string, delta: 1 | -1): boolean {
+    const loc = this.findNode(id);
+    if (!loc) return false;
+    const { node, container, index, parent } = loc;
+    const neighborIdx = index + delta;
+
+    // At the container edge: exit the group (if inside one).
+    if (neighborIdx < 0 || neighborIdx >= container.length) {
+      if (!parent) return false;
+      const gLoc = this.findNode(parent.id);
+      if (!gLoc) return false;
+      container.splice(index, 1);
+      const insertAt = delta === 1 ? gLoc.index + 1 : gLoc.index;
+      this.doc.layers.splice(insertAt, 0, node);
+      this.layersChanged();
+      return true;
+    }
+
+    const neighbor = container[neighborIdx];
+    // A paint layer moving onto a group enters it (bottom when moving up).
+    if (isGroup(neighbor) && !isGroup(node)) {
+      container.splice(index, 1);
+      if (delta === 1) neighbor.children.unshift(node as Layer);
+      else neighbor.children.push(node as Layer);
+      this.layersChanged();
+      return true;
+    }
+    // Plain swap (also group-over-group / group-over-layer hops).
+    container.splice(index, 1);
+    container.splice(neighborIdx, 0, node);
+    this.layersChanged();
+    return true;
+  }
+
+  /**
+   * Move a node to an explicit position: into container `parentId` (null =
+   * top level) at engine-order `index` (bottom-to-top). Used by drag-to-reorder.
+   * Groups stay single-level (a group can only land at top level).
+   */
+  moveNodeTo(id: string, parentId: string | null, index: number): void {
+    if (this.contextLost || this.activeStroke) return;
+    const before = this.captureStructure();
+    if (!this.applyMoveTo(id, parentId, index)) return;
+    this.record('moveNodeTo', { id, parentId, index });
+    const after = this.captureStructure();
+    this.history.push({
+      bytes: 64,
+      undo: () => this.restoreStructure(before),
+      redo: () => this.restoreStructure(after),
+    });
+  }
+
+  private applyMoveTo(id: string, parentId: string | null, index: number): boolean {
+    const loc = this.findNode(id);
+    if (!loc) return false;
+    if (isGroup(loc.node) && parentId !== null) return false; // no nested groups
+    const dest = this.containerOf(parentId);
+    if (!dest) return false;
+    // Removing from the source shifts later indices in the same container down.
+    let target = index;
+    if (loc.container === dest && loc.index < index) target -= 1;
+    if (loc.container === dest && target === loc.index) return false; // identity move
+    loc.container.splice(loc.index, 1);
+    target = Math.max(0, Math.min(target, dest.length));
+    dest.splice(target, 0, loc.node);
+    this.activeLayerId = loc.node.id;
+    this.layersChanged();
+    return true;
+  }
+
+  /** Wrap a top-level paint layer in a new group. */
+  groupLayer(id: string, groupId?: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node) || loc.parent) return;
+    const before = this.captureStructure();
+    const group = createGroup(undefined, groupId);
+    this.record('groupLayer', { id, groupId: group.id });
+    group.children = [loc.node as Layer];
+    this.doc.layers.splice(loc.index, 1, group);
+    this.activeLayerId = group.id;
+    const after = this.captureStructure();
+    this.history.push({
+      bytes: 64,
+      undo: () => this.restoreStructure(before),
+      redo: () => this.restoreStructure(after),
+    });
+    this.layersChanged();
+  }
+
+  /**
+   * Group several top-level paint layers into one new group, placed at the
+   * topmost selected layer's stack position (Procreate's swipe-select → group).
+   * Nodes inside existing groups, and groups themselves, are ignored — groups
+   * stay single-level. No-op with fewer than two valid layers.
+   */
+  groupLayers(ids: string[], groupId?: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const picks = ids
+      .map((id) => this.findNode(id))
+      .filter((loc): loc is NonNullable<typeof loc> => !!loc && !isGroup(loc.node) && !loc.parent);
+    if (picks.length < 2) return;
+
+    const before = this.captureStructure();
+    const selected = new Set(picks.map((p) => p.node.id));
+    // Preserve bottom-to-top stack order for the group's children.
+    const children = this.doc.layers.filter((n) => selected.has(n.id)) as Layer[];
+    const topIndex = Math.max(...picks.map((p) => p.index));
+    const removedBelowTop = picks.filter((p) => p.index < topIndex).length;
+
+    this.doc.layers = this.doc.layers.filter((n) => !selected.has(n.id));
+    const group = createGroup(undefined, groupId);
+    this.record('groupLayers', { ids, groupId: group.id });
+    group.children = children;
+    this.doc.layers.splice(topIndex - removedBelowTop, 0, group);
+    this.activeLayerId = group.id;
+
+    const after = this.captureStructure();
+    this.history.push({
+      bytes: 64,
+      undo: () => this.restoreStructure(before),
+      redo: () => this.restoreStructure(after),
+    });
+    this.layersChanged();
+  }
+
+  /** Dissolve a group, splicing its children back in its place. */
+  ungroupLayer(id: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(id);
+    if (!loc || !isGroup(loc.node)) return;
+    this.record('ungroupLayer', { id });
+    const group = loc.node;
+    const before = this.captureStructure();
+    this.doc.layers.splice(loc.index, 1, ...group.children);
+    this.activeLayerId = group.children[group.children.length - 1]?.id ?? null;
+    const after = this.captureStructure();
+    this.history.push({
+      bytes: 64,
+      undo: () => this.restoreStructure(before),
+      redo: () => this.restoreStructure(after),
+    });
+    this.layersChanged();
+  }
+
+  /** Merge a paint layer into the paint layer below it (same container). */
+  mergeDown(id: string): void {
+    if (this.contextLost || this.activeStroke) return;
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node) || loc.index <= 0) return;
+    this.record('mergeDown', { id });
+    const upper = loc.node;
+    const below = loc.container[loc.index - 1];
+    if (isGroup(below)) return; // merging into groups comes later
+    const lower = below;
+    const parentId = loc.parent?.id ?? null;
+    const index = loc.index;
+    const lowerBefore = this.readLayerRegion(lower, this.fullRect());
+    const upperPixels = this.readLayerRegion(upper, this.fullRect());
+
+    const blend = () => {
+      if (upper.visible && upper.opacity > 0) {
+        this.compositor.drawTextureOnto(
+          lower.framebuffer, upper.texture, this.doc, upper.opacity, upper.blendMode,
+        );
+      }
+    };
+    // Merging into/over a text layer rasterizes it (the survivor becomes pixels).
+    const lowerTexts = lower.texts;
+    blend();
+    if (lowerTexts) lower.texts = undefined;
+    destroyLayer(this.gl, upper);
+    loc.container.splice(loc.index, 1);
+    this.activeLayerId = lower.id;
+    this.history.push({
+      bytes: lowerBefore.byteLength + upperPixels.byteLength,
+      undo: () => {
+        this.writeLayerRegion(lower, this.fullRect(), lowerBefore);
+        if (lowerTexts) lower.texts = lowerTexts;
+        this.reviveLayer(upper, upperPixels);
+        this.containerOf(parentId)?.splice(index, 0, upper);
+        this.activeLayerId = upper.id;
+        this.layersChanged();
+      },
+      redo: () => {
+        blend();
+        if (lowerTexts) lower.texts = undefined;
+        destroyLayer(this.gl, upper);
+        this.removeNode(upper.id);
+        this.activeLayerId = lower.id;
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+  }
+
+  /**
+   * Render a small thumbnail of one layer (GPU downscale, tiny readback).
+   * Returns straight-alpha RGBA rows ready for ImageData, or null (groups).
+   */
+  layerThumbnail(id: string, width: number, height: number): Uint8ClampedArray | null {
+    if (this.contextLost) return null;
+    const node = this.findNode(id)?.node;
+    if (!node || isGroup(node)) return null;
+    const layer = node;
+    const gl = this.gl;
+    const tex = createTexture(gl, width, height);
+    const fbo = createFramebuffer(gl, tex);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // While editing the mask, the thumbnail shows the mask (grayscale) so it's
+    // clear you're masking, not painting; otherwise the layer's own pixels.
+    const src = layer.maskActive && layer.maskTexture ? layer.maskTexture : layer.texture;
+    this.compositor.drawTextureOnto(fbo, src, { width, height }, 1, 'normal');
+    const n = width * height * 4;
+    const float = isFloatColor(gl);
+    const pixels: Uint8Array | Float32Array = float ? new Float32Array(n) : new Uint8Array(n);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(tex);
+    // Un-premultiply for ImageData (straight alpha); float is 0..1 → scale to 0..255.
+    const scale = float ? 255 : 1;
+    const out = new Uint8ClampedArray(pixels.length);
+    for (let i = 0; i < pixels.length; i += 4) {
+      const a = pixels[i + 3];
+      // Un-premultiply → straight 0..255. Divisor is 255/a for both depths:
+      // float a∈[0,1] & rgb∈[0,1], byte a∈[0,255] & rgb∈[0,255] both give 255·rgb/a.
+      const k = a > 0 ? 255 / a : 0;
+      out[i] = pixels[i] * k;
+      out[i + 1] = pixels[i + 1] * k;
+      out[i + 2] = pixels[i + 2] * k;
+      out[i + 3] = a * scale;
+    }
+    return out;
+  }
+
+  // ── Persistence & export ──
+
+  /**
+   * Snapshot the layer tree — pixels as PNG blobs (straight alpha) plus
+   * metadata — for IndexedDB storage.
+   */
+  async serializeLayers(): Promise<SerializedNode[]> {
+    const out: SerializedNode[] = [];
+    for (const node of this.doc.layers) {
+      if (isGroup(node)) {
+        const children: SerializedNode[] = [];
+        for (const child of node.children) children.push(await this.serializeLayer(child));
+        out.push({
+          id: node.id,
+          name: node.name,
+          visible: node.visible,
+          opacity: node.opacity,
+          blendMode: node.blendMode,
+          children,
+        });
+      } else {
+        out.push(await this.serializeLayer(node));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Serialize the document for the native file: every paint layer cropped to its
+   * non-transparent bounds (empty layers carry no pixels). The big size win over
+   * serializeLayers(), which stores a full-canvas PNG per layer.
+   */
+  async serializeLayersForFile(): Promise<FileLayerData[]> {
+    const { width: w, height: h } = this.doc;
+    const walk = async (node: LayerNode): Promise<FileLayerData> => {
+      if (isGroup(node)) {
+        const children: FileLayerData[] = [];
+        for (const c of node.children) children.push(await walk(c));
+        return {
+          id: node.id, name: node.name, visible: node.visible,
+          opacity: node.opacity, blendMode: node.blendMode, children,
+        };
+      }
+      const maskPng = await this.maskToBlob(node);
+      const base: FileLayerData = {
+        id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
+        blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
+        alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts, maskPng,
+      };
+      const pixels = this.readLayerRegion(node, this.fullRect());
+      const rect = contentBounds(pixels, w, h);
+      if (!rect) return base; // empty layer — no bbox/png (mask, if any, still saved)
+      const region = extractRegion(pixels, w, rect);
+      const png = await canvasToBlob(pixelsToCanvas(region, rect.width, rect.height), 'image/png');
+      return { ...base, bbox: rect, png };
+    };
+    const out: FileLayerData[] = [];
+    for (const node of this.doc.layers) out.push(await walk(node));
+    return out;
+  }
+
+  private async serializeLayer(layer: Layer): Promise<SerializedNode> {
+    const png = await canvasToBlob(this.layerToCanvas(layer), 'image/png');
+    const maskPng = await this.maskToBlob(layer);
+    return {
+      id: layer.id,
+      name: layer.name,
+      visible: layer.visible,
+      opacity: layer.opacity,
+      blendMode: layer.blendMode,
+      clipped: layer.clipped,
+      locked: layer.locked,
+      alphaLock: layer.alphaLock,
+      inheritAlpha: layer.inheritAlpha,
+      texts: layer.texts,
+      png,
+      maskPng,
+    };
+  }
+
+  /** Full-canvas PNG of a layer's mask (grayscale coverage), or undefined. */
+  private async maskToBlob(layer: Layer): Promise<Blob | undefined> {
+    if (!layer.maskTexture) return undefined;
+    const pixels = this.readLayerRegion(layer, this.fullRect(), true);
+    return canvasToBlob(pixelsToCanvas(pixels, this.doc.width, this.doc.height), 'image/png');
+  }
+
+  /** Flatten all visible layers to a 2D canvas (straight alpha). */
+  compositeToCanvas(): HTMLCanvasElement | null {
+    if (this.contextLost) return null;
+    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer);
+    const gl = this.gl;
+    const n = this.doc.width * this.doc.height * 4;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratchFramebuffer);
+    let pixels: Uint8Array | Float32Array;
+    if (isFloatColor(gl)) {
+      pixels = new Float32Array(n);
+      gl.readPixels(0, 0, this.doc.width, this.doc.height, gl.RGBA, gl.FLOAT, pixels);
+    } else {
+      pixels = new Uint8Array(n);
+      gl.readPixels(0, 0, this.doc.width, this.doc.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return pixelsToCanvas(pixels, this.doc.width, this.doc.height);
+  }
+
+  private layerToCanvas(layer: Layer): HTMLCanvasElement {
+    const pixels = this.readLayerRegion(layer, this.fullRect());
+    return pixelsToCanvas(pixels, this.doc.width, this.doc.height);
+  }
+
+  /**
+   * Capture a 128×128 coverage mask from the active layer to use as a custom
+   * brush tip ("Capture brush"). Region = the current selection's bounds if any,
+   * else the layer's content bbox. Coverage = alpha·(1−luminance) — dark marks
+   * opaque, white/empty transparent — or alpha·luminance when `invert`. The
+   * content is fit (aspect-preserved, centred) into the square. Returns null when
+   * there's nothing to capture.
+   */
+  captureBrushTip(invert = false): { size: number; data: Uint8Array } | null {
+    if (this.contextLost) return null;
+    const layer = this.activeLayer();
+    if (!layer) return null;
+
+    const sel = this.selectionWorking ?? this.selectionBase;
+    const region = sel
+      ? this.maskBoundsRect(sel)
+      : this.nonEmptyBounds(this.readLayerRegion(layer, this.fullRect()));
+    const px = this.readLayerRegion(layer, region);
+    const rw = region.width;
+    const rh = region.height;
+
+    // Per-pixel coverage from the premultiplied layer pixels (un-premultiply,
+    // then dark = opaque). The shared util finds the bbox and fits it to 128².
+    const cov = new Uint8Array(rw * rh);
+    const aScale = px instanceof Float32Array ? 1 : 1 / 255; // float a is already 0..1
+    for (let i = 0; i < rw * rh; i++) {
+      const a = px[i * 4 + 3];
+      if (a > 0) {
+        const k = 1 / a; // un-premultiply (channel/alpha → 0..1 straight, any type)
+        const r = px[i * 4] * k;
+        const g = px[i * 4 + 1] * k;
+        const b = px[i * 4 + 2] * k;
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        const a01 = a * aScale;
+        cov[i] = Math.round((invert ? a01 * lum : a01 * (1 - lum)) * 255);
+      }
+    }
+    const data = coverageToTipMask(cov, rw, rh);
+    return data ? { size: TIP_SIZE, data } : null;
+  }
+
+  /** Replace the default layers with the saved tree (constructor path). */
+  private restoreLayers(saved: InitialNode[]): void {
+    const gl = this.gl;
+    for (const layer of flattenPaintLayers(this.doc.layers)) destroyLayer(gl, layer);
+    const buildLayer = (s: InitialNode): Layer => {
+      const layer = createLayer(gl, this.doc.width, this.doc.height, s.name, undefined, s.id);
+      layer.visible = s.visible;
+      layer.opacity = s.opacity;
+      layer.blendMode = s.blendMode;
+      layer.clipped = s.clipped ?? false;
+      layer.locked = s.locked ?? false;
+      layer.alphaLock = s.alphaLock ?? false;
+      layer.inheritAlpha = s.inheritAlpha ?? false;
+      const texts = normalizeTexts(s);
+      if (texts) layer.texts = texts;
+      if (s.bitmap) {
+        gl.bindTexture(gl.TEXTURE_2D, layer.texture);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, colorFormatOf(gl).internalFormat, gl.RGBA, colorFormatOf(gl).type, s.bitmap);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        // Saved pixels are 8-bit sRGB PNG; scene-linear docs decode to linear.
+        this.compositor.linearizeUpload(layer.framebuffer, this.doc.width, this.doc.height);
+      }
+      if (s.maskBitmap) {
+        // The mask is a coverage map (grayscale), not colour — upload raw, no
+        // premultiply / linearize (its red channel is sampled directly).
+        const tex = createTexture(gl, this.doc.width, this.doc.height);
+        const fbo = createFramebuffer(gl, tex);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, colorFormatOf(gl).internalFormat, gl.RGBA, colorFormatOf(gl).type, s.maskBitmap);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        layer.maskTexture = tex;
+        layer.maskFramebuffer = fbo;
+      }
+      return layer;
+    };
+    this.doc.layers = saved.map((s): LayerNode => {
+      if (!s.children) return buildLayer(s);
+      const group = createGroup(s.name, s.id);
+      group.visible = s.visible;
+      group.opacity = s.opacity;
+      group.blendMode = s.blendMode;
+      group.children = s.children.map(buildLayer);
+      return group;
+    });
+    const flat = flattenPaintLayers(this.doc.layers);
+    this.activeLayerId = flat[flat.length - 1]?.id ?? null;
+  }
+
+  /**
+   * Replace the live document's layers at runtime (replay: load a recording's
+   * start state, then restore the user's work). Clears history and any
+   * in-progress interaction. `activeId` sets the active layer if given.
+   */
+  loadLayers(saved: InitialNode[], activeId?: string | null): void {
+    if (this.contextLost) return;
+    this.activeStroke = null;
+    this.restoreLayers(saved);
+    if (activeId && this.findNode(activeId)) this.activeLayerId = activeId;
+    this.history.clear();
+    this.options.onHistoryChange?.(this.history.canUndo, this.history.canRedo);
+    this.layersChanged();
+    this.contentChanged();
+    this.options.onNeedsRender?.();
+  }
+
+  // ── Layer op internals ──
+
+  /** Resolve the active node as a paint layer (null if a group is active). */
+  private activeLayer(): Layer | null {
+    const node = this.findNode(this.activeLayerId)?.node;
+    return node && !isGroup(node) ? node : null;
+  }
+
+  private paintLayerById(id: string): Layer | null {
+    const node = this.findNode(id)?.node;
+    return node && !isGroup(node) ? node : null;
+  }
+
+  /** Locate a node anywhere in the tree. */
+  private findNode(
+    id: string | null,
+  ): { node: LayerNode; container: LayerNode[]; index: number; parent: LayerGroup | null } | null {
+    if (!id) return null;
+    for (let i = 0; i < this.doc.layers.length; i++) {
+      const node = this.doc.layers[i];
+      if (node.id === id) return { node, container: this.doc.layers, index: i, parent: null };
+      if (isGroup(node)) {
+        const j = node.children.findIndex((c) => c.id === id);
+        if (j >= 0) {
+          return { node: node.children[j], container: node.children, index: j, parent: node };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Container array for a parent id (null = top level). */
+  private containerOf(parentId: string | null): LayerNode[] | null {
+    if (!parentId) return this.doc.layers;
+    const g = this.doc.layers.find((n) => n.id === parentId);
+    return g && isGroup(g) ? g.children : null;
+  }
+
+  private removeNode(id: string): void {
+    const loc = this.findNode(id);
+    if (!loc) return;
+    loc.container.splice(loc.index, 1);
+    this.fixActiveLayer();
+    this.layersChanged();
+  }
+
+  /** If the active node vanished, fall back to the top-most paint layer. */
+  private fixActiveLayer(): void {
+    if (this.findNode(this.activeLayerId)) return;
+    const flat = flattenPaintLayers(this.doc.layers);
+    this.activeLayerId = flat[flat.length - 1]?.id ?? null;
+  }
+
+  /**
+   * Give a (previously destroyed) layer fresh GPU resources — into the SAME
+   * object so older history entries holding it stay valid.
+   */
+  private reviveLayer(layer: Layer, pixels: Uint8Array | Float32Array | null): void {
+    const fresh = createLayer(this.gl, this.doc.width, this.doc.height, layer.name);
+    layer.texture = fresh.texture;
+    layer.framebuffer = fresh.framebuffer;
+    if (pixels) this.writeLayerRegion(layer, this.fullRect(), pixels);
+  }
+
+  /** Shallow snapshot of the tree shape (node refs, not pixels). */
+  private captureStructure(): {
+    top: LayerNode[];
+    groups: Array<{ group: LayerGroup; children: Layer[] }>;
+    activeId: string | null;
+  } {
+    return {
+      top: [...this.doc.layers],
+      groups: this.doc.layers.filter(isGroup).map((g) => ({ group: g, children: [...g.children] })),
+      activeId: this.activeLayerId,
+    };
+  }
+
+  private restoreStructure(s: ReturnType<PaintEngine['captureStructure']>): void {
+    this.doc.layers = [...s.top];
+    for (const { group, children } of s.groups) group.children = [...children];
+    this.activeLayerId = s.activeId;
+    this.layersChanged();
+  }
+
+  private nextLayerName(): string {
+    return `Layer ${++this.layerNameCounter}`;
+  }
+
+  private fullRect(): Rect {
+    return { x: 0, y: 0, width: this.doc.width, height: this.doc.height };
+  }
+
+  private writeLayerRegion(layer: Layer, rect: Rect, pixels: Uint8Array | Float32Array): void {
+    const gl = this.gl;
+    const type = pixels instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE;
+    gl.bindTexture(gl.TEXTURE_2D, layer.texture);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height,
+      gl.RGBA, type, pixels,
+    );
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    // History undo/redo restores text-layer pixels here; the supersampled
+    // display texture must regenerate so zoomed text isn't stale.
+    if (layer.texts) layer.displayScale = undefined;
+  }
+
+  private emitLayers(): void {
+    this.options.onLayersChanged?.(this.layersMeta(), this.activeLayerId);
+  }
+
+  private layersChanged(): void {
+    this.emitLayers();
+    this.contentChanged();
+  }
+
+  private contentChanged(): void {
+    this.options.onNeedsRender?.();
+    this.options.onContentChanged?.();
+  }
+
+  /** Drop the in-progress stroke without flattening (e.g. gesture takeover). */
+  cancelStroke(): void {
+    this.activeStroke = null;
+    this.brushEngine.end();
+  }
+
+  get strokeActive(): boolean {
+    return this.activeStroke !== null;
+  }
+
+  /** True while any pointer interaction owns layer pixels (blocks autosave). */
+  get interactionActive(): boolean {
+    return (
+      this.activeStroke !== null ||
+      this.transformState !== null ||
+      this.smudgeState !== null ||
+      this.adjustState !== null ||
+      this.liquifyState !== null ||
+      this.colorDrop !== null
+    );
+  }
+
+  /** The bit depth actually in use (after any GPU-capability downgrade). */
+  get colorDepth(): ColorDepth {
+    return this.activeColorDepth;
+  }
+
+  // ── Liquify (forward-warp tool: push / twirl / pinch / expand) ──
+
+  get liquifyActive(): boolean {
+    return this.liquifyState !== null;
+  }
+
+  /** Begin a liquify session on the active layer. `size` is the brush diameter. */
+  beginLiquify(point: { x: number; y: number }, mode: LiquifyMode, size: number, strength: number): void {
+    if (this.contextLost || this.interactionActive) return;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || layer.locked) return;
+    const gl = this.gl;
+    // GPU snapshot of the layer for the reconstruct mode.
+    const origTexture = createTexture(gl, this.doc.width, this.doc.height);
+    const origFbo = createFramebuffer(gl, origTexture);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, origFbo);
+    gl.blitFramebuffer(
+      0, 0, this.doc.width, this.doc.height, 0, 0, this.doc.width, this.doc.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.liquifyState = {
+      layerId: layer.id,
+      mode,
+      radius: Math.max(2, size / 2),
+      strength: Math.max(0, Math.min(1, strength)),
+      before: this.readLayerRegion(layer, this.fullRect()),
+      origTexture,
+      origFbo,
+      last: { x: point.x, y: point.y },
+    };
+    this.record('beginLiquify', { point, mode, size, strength });
+  }
+
+  /** Warp along the path since the last point (interpolated into dabs). */
+  continueLiquify(points: { x: number; y: number }[]): void {
+    const s = this.liquifyState;
+    if (!s || this.contextLost) return;
+    const layer = this.paintLayerById(s.layerId);
+    if (!layer) return;
+    if (this.recorder) this.record('continueLiquify', { points });
+    const gl = this.gl;
+    const spacing = Math.max(1, s.radius * 0.3);
+    // Each dab only touches pixels within the radius; the read reaches back by
+    // ~one dab spacing (push), so pad the worked region by radius + spacing and
+    // blit / warp just that sub-rect instead of the whole document (iPad win).
+    const pad = Math.ceil(s.radius + spacing + 2);
+    for (const p of points) {
+      const segLen = Math.hypot(p.x - s.last.x, p.y - s.last.y);
+      const steps = Math.min(64, Math.max(1, Math.ceil(segLen / spacing)));
+      for (let i = 1; i <= steps; i++) {
+        const cx = s.last.x + ((p.x - s.last.x) * i) / steps;
+        const cy = s.last.y + ((p.y - s.last.y) * i) / steps;
+        const px = s.last.x + ((p.x - s.last.x) * (i - 1)) / steps;
+        const py = s.last.y + ((p.y - s.last.y) * (i - 1)) / steps;
+        const rx = Math.max(0, Math.floor(cx - pad));
+        const ry = Math.max(0, Math.floor(cy - pad));
+        const rx1 = Math.min(this.doc.width, Math.ceil(cx + pad));
+        const ry1 = Math.min(this.doc.height, Math.ceil(cy + pad));
+        if (rx1 <= rx || ry1 <= ry) continue; // dab is off-canvas
+        // Copy just the worked region into scratch, then warp it back.
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.framebuffer);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.scratchFramebuffer);
+        gl.blitFramebuffer(rx, ry, rx1, ry1, rx, ry, rx1, ry1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        this.liquifyRenderer.apply(
+          this.scratchTexture, s.origTexture, layer.framebuffer, this.doc, s.mode,
+          [cx, cy], [px, py], s.radius, s.strength,
+          { x: rx, y: ry, w: rx1 - rx, h: ry1 - ry },
+        );
+      }
+      s.last = { x: p.x, y: p.y };
+    }
+    this.contentChanged();
+  }
+
+  endLiquify(): void {
+    const s = this.liquifyState;
+    if (!s) return;
+    this.record('endLiquify', {});
+    const layer = this.paintLayerById(s.layerId);
+    this.liquifyState = null;
+    if (layer) {
+      // Liquifying a text layer rasterizes it (one undo step with the warp).
+      const rect = this.fullRect();
+      const after = this.readLayerRegion(layer, rect);
+      this.pushRasterizingEntry(layer, rect, s.before, after);
+    }
+    this.gl.deleteFramebuffer(s.origFbo);
+    this.gl.deleteTexture(s.origTexture);
+    this.contentChanged();
+  }
+
+  cancelLiquify(): void {
+    const s = this.liquifyState;
+    if (!s) return;
+    const layer = this.paintLayerById(s.layerId);
+    this.liquifyState = null;
+    if (layer) this.writeLayerRegion(layer, this.fullRect(), s.before);
+    this.gl.deleteFramebuffer(s.origFbo);
+    this.gl.deleteTexture(s.origTexture);
+    this.contentChanged();
+  }
+
+  // ── Adjustments (layer filters: brightness/contrast, hue/sat, blur) ──
+
+  /** True while an adjustment session is open (the layer holds a live preview). */
+  get adjustmentActive(): boolean {
+    return this.adjustState !== null;
+  }
+
+  /**
+   * Open an adjustment session on the active layer. Snapshots the layer so the
+   * preview always recomputes from the original (slider drags never compound),
+   * then renders an identity preview. Returns the default params, or null if the
+   * layer can't be adjusted (missing / hidden / locked / busy).
+   */
+  beginAdjustment(kind: AdjustmentKind): AdjustmentParams | null {
+    if (this.contextLost || this.interactionActive) return null;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || layer.locked) return null;
+    const gl = this.gl;
+    const rect = this.fullRect();
+    // GPU copy of the source to recompute previews from / restore on cancel.
+    const originalTexture = createTexture(gl, this.doc.width, this.doc.height);
+    const originalFbo = createFramebuffer(gl, originalTexture);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, originalFbo);
+    gl.blitFramebuffer(
+      0, 0, this.doc.width, this.doc.height,
+      0, 0, this.doc.width, this.doc.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const params = defaultParams(kind);
+
+    // Line art (and future new-layer filters) preview onto a fresh layer above
+    // the source, leaving the original photo intact below.
+    if (kind === 'line-art') {
+      const loc = this.findNode(this.activeLayerId);
+      const parentId = loc?.parent?.id ?? null;
+      const index = loc ? loc.index + 1 : this.doc.layers.length;
+      const container = this.containerOf(parentId);
+      if (!container) {
+        gl.deleteFramebuffer(originalFbo);
+        gl.deleteTexture(originalTexture);
+        return null;
+      }
+      const newLayer = createLayer(gl, this.doc.width, this.doc.height, 'Line art');
+      container.splice(index, 0, newLayer);
+      const sourceLayerId = layer.id;
+      this.activeLayerId = newLayer.id;
+      this.adjustState = {
+        layerId: newLayer.id, kind, params, before: new Uint8Array(0),
+        originalTexture, originalFbo, newLayer, newLayerCtx: { parentId, index }, sourceLayerId,
+      };
+      this.layersChanged();
+      return params;
+    }
+
+    const before = this.readLayerRegion(layer, rect);
+    this.adjustState = { layerId: layer.id, kind, params, before, originalTexture, originalFbo };
+    return params;
+  }
+
+  /** Re-render the active adjustment preview into the layer with new params. */
+  updateAdjustment(params: AdjustmentParams): void {
+    const s = this.adjustState;
+    if (!s || this.contextLost) return;
+    s.params = params;
+    const layer = this.paintLayerById(s.layerId);
+    if (!layer) return;
+    if (isIdentity(s.kind, params)) {
+      // Restore the untouched original.
+      this.blitTo(s.originalFbo, layer.framebuffer);
+    } else {
+      this.adjustRenderer.apply(
+        s.kind, params, s.originalTexture, layer.framebuffer, this.doc, this.activeSelectionTexture(),
+      );
+    }
+    this.contentChanged();
+  }
+
+  /** Commit the previewed adjustment, recording an undo entry. */
+  commitAdjustment(): void {
+    const s = this.adjustState;
+    if (!s) return;
+
+    // New-layer adjustment (line-art): keep the fresh layer, undo removes it.
+    if (s.newLayer && s.newLayerCtx) {
+      this.record('adjustment', { kind: s.kind, params: s.params });
+      const { newLayer, newLayerCtx } = s;
+      const { parentId, index } = newLayerCtx;
+      const pixels = this.readLayerRegion(newLayer, this.fullRect());
+      this.history.push({
+        bytes: pixels.byteLength,
+        undo: () => {
+          destroyLayer(this.gl, newLayer);
+          this.removeNode(newLayer.id);
+        },
+        redo: () => {
+          this.reviveLayer(newLayer, pixels);
+          this.containerOf(parentId)?.splice(index, 0, newLayer);
+          this.activeLayerId = newLayer.id;
+          this.layersChanged();
+        },
+      });
+      this.adjustState = null;
+      this.gl.deleteFramebuffer(s.originalFbo);
+      this.gl.deleteTexture(s.originalTexture);
+      this.contentChanged();
+      return;
+    }
+
+    this.record('adjustment', { kind: s.kind, params: s.params });
+    const layer = this.paintLayerById(s.layerId);
+    this.adjustState = null;
+    this.liquifyState = null;
+    if (layer) {
+      // Adjusting a text layer rasterizes it (one undo step with the edit).
+      const rect = this.fullRect();
+      const after = this.readLayerRegion(layer, rect);
+      this.pushRasterizingEntry(layer, rect, s.before, after);
+    }
+    this.gl.deleteFramebuffer(s.originalFbo);
+    this.gl.deleteTexture(s.originalTexture);
+    this.contentChanged();
+  }
+
+  /** Discard the preview, restoring the layer to its pre-session pixels. */
+  cancelAdjustment(): void {
+    const s = this.adjustState;
+    if (!s) return;
+    this.adjustState = null;
+    this.liquifyState = null;
+
+    // New-layer adjustment (line-art): drop the fresh layer, re-select the source.
+    if (s.newLayer) {
+      destroyLayer(this.gl, s.newLayer);
+      this.removeNode(s.newLayer.id);
+      if (s.sourceLayerId && this.findNode(s.sourceLayerId)) this.activeLayerId = s.sourceLayerId;
+      this.gl.deleteFramebuffer(s.originalFbo);
+      this.gl.deleteTexture(s.originalTexture);
+      this.layersChanged();
+      this.contentChanged();
+      return;
+    }
+
+    const layer = this.paintLayerById(s.layerId);
+    if (layer) this.blitTo(s.originalFbo, layer.framebuffer);
+    this.gl.deleteFramebuffer(s.originalFbo);
+    this.gl.deleteTexture(s.originalTexture);
+    this.contentChanged();
+  }
+
+  /** Blit one framebuffer's colour into another (both doc-sized). */
+  private blitTo(srcFbo: WebGLFramebuffer, dstFbo: WebGLFramebuffer): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, srcFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dstFbo);
+    gl.blitFramebuffer(
+      0, 0, this.doc.width, this.doc.height,
+      0, 0, this.doc.width, this.doc.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /**
+   * Eyedropper: composite the visible document into the scratch buffer and
+   * read the pixel at the given document point. Returns "#rrggbb" or null
+   * (outside the document / fully transparent).
+   */
+  pickColor(point: { x: number; y: number }): string | null {
+    if (this.contextLost) return null;
+    const x = Math.floor(point.x);
+    const y = Math.floor(point.y);
+    if (x < 0 || y < 0 || x >= this.doc.width || y >= this.doc.height) return null;
+
+    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer);
+    const gl = this.gl;
+    const float = isFloatColor(gl);
+    const px: Uint8Array | Float32Array = float ? new Float32Array(4) : new Uint8Array(4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratchFramebuffer);
+    gl.readPixels(x, y, 1, 1, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    if (px[3] === 0) return null;
+    if (float) {
+      // Scene-linear: un-premultiply (alpha 0..1), encode linear→sRGB for the hex.
+      const a = px[3];
+      return rgbBytesToHex(
+        linearToSrgb(px[0] / a) * 255,
+        linearToSrgb(px[1] / a) * 255,
+        linearToSrgb(px[2] / a) * 255,
+      );
+    }
+    // 8-bit (sRGB) doc: un-premultiply to straight 0..255 bytes for the hex.
+    const a = px[3] / 255;
+    return rgbBytesToHex(px[0] / a, px[1] / a, px[2] / a);
+  }
+
+  // ── Display ──
+
+  /** Toggle the non-destructive grayscale (value-check) view. Affects only the
+   *  on-screen present — layer pixels and exports stay in colour. */
+  setGrayscale(on: boolean): void {
+    this.compositor.grayscale = on;
+  }
+
+  /** Resize the drawing buffer to CSS size × devicePixelRatio. */
+  resize(cssWidth: number, cssHeight: number, dpr: number): void {
+    const w = Math.max(1, Math.round(cssWidth * dpr));
+    const h = Math.max(1, Math.round(cssHeight * dpr));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+  }
+
+  /** Composite the document to screen. viewSize in CSS px; timeSec drives ants. */
+  render(viewport: ViewportState, viewSize: Size, timeSec = 0): void {
+    if (this.contextLost) return;
+    const ss = this.computeSuperSample(viewport.scale);
+    this.ensureTextDisplay(ss);
+    const selTexture = this.activeSelectionTexture();
+    this.compositor.render(
+      this.doc,
+      viewport,
+      viewSize,
+      this.strokeOverlay(),
+      selTexture ? { texture: selTexture, time: timeSec } : undefined,
+      ss,
+    );
+  }
+
+  /**
+   * Supersample factor for crisp text when zoomed in: ~the integer zoom, capped
+   * so the compositor's (and text layers') larger buffers stay within a VRAM
+   * budget — big documents fall back to 1 (no supersample) rather than risk OOM.
+   */
+  private computeSuperSample(scale: number): number {
+    if (scale <= 1.25) return 1;
+    const area = this.doc.width * this.doc.height;
+    const budget = 512 * 1024 * 1024; // ~6 doc-buffers worth at the chosen ss
+    let ss = Math.min(3, Math.ceil(scale - 1e-3));
+    while (ss > 1 && 6 * ss * ss * area * 4 > budget) ss--;
+    return ss;
+  }
+
+  /**
+   * Keep each text layer's display texture (a supersampled render of its specs)
+   * in sync with `ss` — regenerate when the factor or the text changed; free it
+   * at ss=1 or for non-text layers. The compositor samples it for crisp zoom.
+   */
+  private ensureTextDisplay(ss: number): void {
+    const gl = this.gl;
+    const drop = (l: Layer) => {
+      if (l.displayTexture) {
+        gl.deleteTexture(l.displayTexture);
+        l.displayTexture = undefined;
+        l.displayScale = undefined;
+      }
+    };
+    for (const layer of flattenPaintLayers(this.doc.layers)) {
+      if (ss <= 1 || !isTextLayer(layer)) {
+        drop(layer);
+        continue;
+      }
+      if (layer.displayScale === ss && layer.displayTexture) continue;
+      const { canvas } = rasterizeTexts(layer.texts ?? [], this.doc.width, this.doc.height, ss);
+      if (!layer.displayTexture) layer.displayTexture = createTexture(gl, canvas.width, canvas.height);
+      gl.bindTexture(gl.TEXTURE_2D, layer.displayTexture);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, colorFormatOf(gl).internalFormat, gl.RGBA, colorFormatOf(gl).type, canvas);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      // Scene-linear docs: decode the sRGB raster to linear (transient FBO, since
+      // the display texture has no persistent render target of its own).
+      if (isFloatColor(gl)) {
+        const fbo = createFramebuffer(gl, layer.displayTexture);
+        this.compositor.linearizeUpload(fbo, canvas.width, canvas.height);
+        gl.deleteFramebuffer(fbo);
+      }
+      layer.displayScale = ss;
+    }
+  }
+
+  dispose(): void {
+    this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    if (!this.contextLost) {
+      if (this.transformState) {
+        this.disposeTransformTargets(this.transformState);
+        this.transformState = null;
+      }
+      if (this.adjustState) {
+        this.gl.deleteFramebuffer(this.adjustState.originalFbo);
+        this.gl.deleteTexture(this.adjustState.originalTexture);
+        this.adjustState = null;
+        this.liquifyState = null;
+      }
+      destroyDocument(this.gl, this.doc);
+      this.compositor.dispose();
+      this.adjustRenderer.dispose();
+      this.liquifyRenderer.dispose();
+      this.brushEngine.dispose();
+      this.smudgeRenderer.dispose();
+      this.gl.deleteFramebuffer(this.strokeFramebuffer);
+      this.gl.deleteTexture(this.strokeTexture);
+      this.gl.deleteFramebuffer(this.scratchFramebuffer);
+      this.gl.deleteTexture(this.scratchTexture);
+      if (this.selectionTexture) this.gl.deleteTexture(this.selectionTexture);
+    }
+  }
+
+  private strokeOverlay(): ActiveStrokeState | undefined {
+    if (!this.activeStroke) return undefined;
+    return {
+      texture: this.strokeTexture,
+      opacity: this.activeStroke.opacity,
+      erase: this.activeStroke.erase,
+      blendMode: this.activeStroke.blendMode,
+      layerId: this.activeStroke.layerId,
+      maskTarget: this.activeStroke.maskTarget,
+      scratchTexture: this.scratchTexture,
+      scratchFramebuffer: this.scratchFramebuffer,
+    };
+  }
+
+  /** Clamp stroke bounds to the document, padded and integer-aligned. */
+  private clampToDoc(b: { minX: number; minY: number; maxX: number; maxY: number }): Rect | null {
+    const pad = 2;
+    const x = Math.max(0, Math.floor(b.minX - pad));
+    const y = Math.max(0, Math.floor(b.minY - pad));
+    const x2 = Math.min(this.doc.width, Math.ceil(b.maxX + pad));
+    const y2 = Math.min(this.doc.height, Math.ceil(b.maxY + pad));
+    if (x2 <= x || y2 <= y) return null;
+    return { x, y, width: x2 - x, height: y2 - y };
+  }
+
+  /** Read a layer region. Returns Float32Array (0..1) on float color buffers,
+   *  else Uint8Array (0..255) — readPixels can't return bytes from a float FBO. */
+  private readLayerRegion(layer: Layer, rect: Rect, mask = false): Uint8Array | Float32Array {
+    const gl = this.gl;
+    const n = rect.width * rect.height * 4;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, mask ? layer.maskFramebuffer! : layer.framebuffer);
+    let pixels: Uint8Array | Float32Array;
+    if (isFloatColor(gl)) {
+      pixels = new Float32Array(n);
+      gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, pixels);
+    } else {
+      pixels = new Uint8Array(n);
+      gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return pixels;
+  }
+
+  private clearStrokeBuffer(): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.strokeFramebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Rebuild all GPU resources after a restored context. Pixel contents are
+   * lost — once persistence lands (Phase 8) this will reload from the saved
+   * document instead of starting blank. */
+  private reinitialize(): void {
+    const gl = this.canvas.getContext('webgl2');
+    if (!gl) return;
+    this.gl = gl;
+    this.activeColorDepth = configureColorFormat(gl, this.options.colorDepth ?? DEFAULT_COLOR_DEPTH).depth;
+    // Old entries reference textures from the lost context.
+    this.history.clear();
+    this.selectionBase = null;
+    this.selectionWorking = null;
+    this.selectionTexture = null;
+    this.transformState = null;
+    this.smudgeState = null;
+    this.gradientActive = false;
+    this.adjustState = null;
+    this.liquifyState = null;
+    this.compositor = new Compositor(gl);
+    this.adjustRenderer = new AdjustmentRenderer(gl);
+    this.liquifyRenderer = new LiquifyRenderer(gl);
+    this.brushEngine = new BrushEngine(gl);
+    this.smudgeRenderer = new SmudgeRenderer(gl);
+    this.doc = createDocument(gl, this.options.docWidth, this.options.docHeight);
+    this.strokeTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);
+    this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
+    this.scratchTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);
+    this.scratchFramebuffer = createFramebuffer(gl, this.scratchTexture);
+    this.clearStrokeBuffer();
+    this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
+    this.emitLayers();
+  }
+}
+
+// ── Module helpers ──
+
+/** Tight bounds of the non-transparent pixels, or null if fully transparent. */
+function contentBounds(pixels: Uint8Array | Float32Array, w: number, h: number): Rect | null {
+  let minX = w, minY = h, maxX = -1, maxY = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (pixels[(y * w + x) * 4 + 3] !== 0) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return null;
+  return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+/** Copy a rect of tightly packed RGBA rows out of a full-width pixel buffer. */
+function extractRegion<T extends Uint8Array | Float32Array>(
+  pixels: T,
+  fullWidth: number,
+  rect: Rect,
+): T {
+  const out = (pixels instanceof Float32Array
+    ? new Float32Array(rect.width * rect.height * 4)
+    : new Uint8Array(rect.width * rect.height * 4)) as T;
+  for (let row = 0; row < rect.height; row++) {
+    const src = ((rect.y + row) * fullWidth + rect.x) * 4;
+    out.set(pixels.subarray(src, src + rect.width * 4), row * rect.width * 4);
+  }
+  return out;
+}
+
+/** Un-premultiply GPU pixels into a 2D canvas (doc orientation). Accepts byte
+ *  (0..255) or float (0..1) RGBA; emits 8-bit ImageData either way. */
+function pixelsToCanvas(
+  pixels: Uint8Array | Float32Array,
+  width: number,
+  height: number,
+): HTMLCanvasElement {
+  const out = new Uint8ClampedArray(pixels.length);
+  const float = pixels instanceof Float32Array; // float is 0..1 linear-light
+  const scale = float ? 255 : 1;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const a = pixels[i + 3]; // 0..255 (byte) or 0..1 (float)
+    if (float) {
+      // Scene-linear: un-premultiply, then encode linear→sRGB for the 8-bit image.
+      const inv = a > 0 ? 1 / a : 0;
+      out[i] = linearToSrgb(pixels[i] * inv) * 255;
+      out[i + 1] = linearToSrgb(pixels[i + 1] * inv) * 255;
+      out[i + 2] = linearToSrgb(pixels[i + 2] * inv) * 255;
+    } else {
+      const k = a > 0 ? 255 / a : 0; // un-premultiply → straight 0..255 (byte a is 0..255)
+      out[i] = pixels[i] * k;
+      out[i + 1] = pixels[i + 1] * k;
+      out[i + 2] = pixels[i + 2] * k;
+    }
+    out[i + 3] = a * scale;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('2D context unavailable for export');
+  ctx.putImageData(new ImageData(out, width, height), 0, 0);
+  return canvas;
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('canvas.toBlob returned null'))),
+      type,
+      quality,
+    );
+  });
+}

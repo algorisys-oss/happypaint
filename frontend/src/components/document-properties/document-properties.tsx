@@ -1,0 +1,266 @@
+import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import type { ColorDepth } from '../../engine/renderer/gl-utils';
+import { documentState, resizeCanvas, scaleImage } from '../../state/document-store';
+import type { LayerMeta } from '../../state/document-store';
+import { getDocumentSize } from '../../storage/document-db';
+import { pushEscape } from '../../utils/escape-stack';
+
+/**
+ * DocumentProperties — a read-only summary of the open document: name, pixel
+ * dimensions, print size/resolution, color depth (flagging a GPU downgrade),
+ * and layer count. Opened from the status-bar size readout. Mirrors Krita's
+ * "Image Properties" / Photoshop's "Image Size" info panes.
+ */
+
+const DEPTH_LABEL: Record<ColorDepth, string> = {
+  '8-bit': '8-bit integer',
+  '16-bit-float': '16-bit float',
+  '32-bit-float': '32-bit float',
+};
+
+/** Total paint-layer count, descending into groups. */
+function countLayers(layers: LayerMeta[]): number {
+  let n = 0;
+  for (const l of layers) n += l.children ? countLayers(l.children) : 1;
+  return n;
+}
+
+/** Human-readable byte size (B / KB / MB). */
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const DocumentProperties: Component<{
+  width: number;
+  height: number;
+  dpi: number;
+  depth: ColorDepth;
+  onClose(): void;
+}> = (props) => {
+  onMount(() => onCleanup(pushEscape(() => props.onClose())));
+
+  // On-disk size is async (reads stored blob sizes from IndexedDB); show the
+  // last-saved footprint, or "—" until it resolves / if the doc isn't saved yet.
+  const [diskSize, setDiskSize] = createSignal<string>('…');
+  onMount(() => {
+    const id = documentState.documentId;
+    if (!id) {
+      setDiskSize('not saved yet');
+      return;
+    }
+    void getDocumentSize(id)
+      .then((n) => setDiskSize(n > 0 ? formatBytes(n) : 'not saved yet'))
+      .catch(() => setDiskSize('—'));
+  });
+
+  // ── Resize canvas (crop/extend, with an anchor) ──
+  const [rw, setRw] = createSignal(props.width);
+  const [rh, setRh] = createSignal(props.height);
+  // 3×3 anchor: where the existing content sits in the new canvas. Default centre.
+  const [anchorCol, setAnchorCol] = createSignal(1); // 0 left · 1 centre · 2 right
+  const [anchorRow, setAnchorRow] = createSignal(1); // 0 top · 1 middle · 2 bottom
+  const changed = () =>
+    Number.isFinite(rw()) && Number.isFinite(rh()) && rw() >= 1 && rh() >= 1 &&
+    (Math.round(rw()) !== props.width || Math.round(rh()) !== props.height);
+
+  const applyResize = () => {
+    if (!changed()) return;
+    const nw = Math.round(rw());
+    const nh = Math.round(rh());
+    // Top-left offset of the old content within the new canvas, from the anchor.
+    const dx = anchorCol() === 0 ? 0 : anchorCol() === 2 ? nw - props.width : Math.round((nw - props.width) / 2);
+    const dy = anchorRow() === 0 ? 0 : anchorRow() === 2 ? nh - props.height : Math.round((nh - props.height) / 2);
+    resizeCanvas(nw, nh, dx, dy);
+    props.onClose();
+  };
+
+  // ── Scale image (resample all layers to new px dimensions) ──
+  const aspect = props.width / props.height;
+  const [scaleLock, setScaleLock] = createSignal(true);
+  const [sw, setSw] = createSignal(props.width);
+  const [sh, setSh] = createSignal(props.height);
+  const onScaleW = (v: number) => {
+    setSw(v);
+    if (scaleLock() && Number.isFinite(v)) setSh(Math.max(1, Math.round(v / aspect)));
+  };
+  const onScaleH = (v: number) => {
+    setSh(v);
+    if (scaleLock() && Number.isFinite(v)) setSw(Math.max(1, Math.round(v * aspect)));
+  };
+  const scaleChanged = () =>
+    Number.isFinite(sw()) && Number.isFinite(sh()) && sw() >= 1 && sh() >= 1 &&
+    (Math.round(sw()) !== props.width || Math.round(sh()) !== props.height);
+  const applyScale = () => {
+    if (!scaleChanged()) return;
+    scaleImage(Math.round(sw()), Math.round(sh()));
+    props.onClose();
+  };
+
+  const inch = (px: number) => Math.round((px / props.dpi) * 100) / 100;
+  const megapixels = () => Math.round((props.width * props.height) / 1e5) / 10;
+  // The depth actually running this session (may be downgraded from the doc's).
+  const active = () => documentState.activeColorDepth;
+  const downgraded = () => active() != null && active() !== props.depth;
+
+  // Live (uncompressed) GPU footprint, dominated by the layer textures:
+  // layers × W×H×4 channels × bytes-per-channel (depth-dependent). Auxiliary
+  // textures (stroke/scratch) are a small constant on top, hence "~".
+  const bytesPerChannel = (d: ColorDepth) => (d === '32-bit-float' ? 4 : d === '16-bit-float' ? 2 : 1);
+  const memBytes = () =>
+    countLayers(documentState.layers) * props.width * props.height * 4 * bytesPerChannel(active() ?? props.depth);
+
+  const rows = (): { label: string; value: string }[] => [
+    { label: 'Name', value: documentState.documentName || 'Untitled' },
+    { label: 'Dimensions', value: `${props.width} × ${props.height} px` },
+    { label: 'Print size', value: `${inch(props.width)} × ${inch(props.height)} in` },
+    { label: 'Resolution', value: `${props.dpi} DPI` },
+    { label: 'Megapixels', value: `${megapixels()} MP` },
+    {
+      label: 'Color depth',
+      value: downgraded()
+        ? `${DEPTH_LABEL[props.depth]} (running as ${DEPTH_LABEL[active()!]})`
+        : DEPTH_LABEL[props.depth],
+    },
+    { label: 'Color space', value: 'sRGB' },
+    { label: 'Layers', value: String(countLayers(documentState.layers)) },
+    { label: 'Memory', value: `~${formatBytes(memBytes())}` },
+    { label: 'Size on disk', value: diskSize() },
+  ];
+
+  return (
+    <div class="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && props.onClose()}>
+      <div class="dialog" role="dialog" aria-label="Document properties">
+        <h2 class="dialog__title">Document properties</h2>
+
+        <dl class="docprops">
+          <For each={rows()}>
+            {(r) => (
+              <div class="docprops__row">
+                <dt class="docprops__label">{r.label}</dt>
+                <dd class="docprops__value">{r.value}</dd>
+              </div>
+            )}
+          </For>
+        </dl>
+
+        <Show when={downgraded()}>
+          <p class="dialog__hint">
+            This device's GPU can't render the chosen depth — the document keeps it
+            and will use it on capable hardware.
+          </p>
+        </Show>
+
+        <section class="docprops__resize">
+          <h3 class="docprops__section-title">Resize canvas</h3>
+          <p class="dialog__hint">
+            Crops or extends the canvas — layers keep their size (not scaled). New
+            area is transparent.
+          </p>
+          <div class="docprops__resize-row">
+            <label class="docprops__field">
+              Width
+              <input
+                type="number"
+                min="1"
+                max="16384"
+                value={rw()}
+                onInput={(e) => setRw(Number(e.currentTarget.value))}
+              />
+            </label>
+            <label class="docprops__field">
+              Height
+              <input
+                type="number"
+                min="1"
+                max="16384"
+                value={rh()}
+                onInput={(e) => setRh(Number(e.currentTarget.value))}
+              />
+            </label>
+            <div class="docprops__anchor" role="group" aria-label="Anchor">
+              <For each={[0, 1, 2]}>
+                {(row) => (
+                  <For each={[0, 1, 2]}>
+                    {(col) => (
+                      <button
+                        class="docprops__anchor-cell"
+                        classList={{ 'is-active': anchorRow() === row && anchorCol() === col }}
+                        aria-label={`Anchor ${['top', 'middle', 'bottom'][row]} ${['left', 'centre', 'right'][col]}`}
+                        aria-pressed={anchorRow() === row && anchorCol() === col}
+                        onClick={() => {
+                          setAnchorRow(row);
+                          setAnchorCol(col);
+                        }}
+                      />
+                    )}
+                  </For>
+                )}
+              </For>
+            </div>
+            <button
+              class="button docprops__apply"
+              disabled={!changed()}
+              onClick={() => applyResize()}
+            >
+              Resize
+            </button>
+          </div>
+        </section>
+
+        <section class="docprops__resize">
+          <h3 class="docprops__section-title">Scale image</h3>
+          <p class="dialog__hint">
+            Resamples the artwork to new pixel dimensions (everything scales).
+          </p>
+          <div class="docprops__resize-row">
+            <label class="docprops__field">
+              Width
+              <input
+                type="number"
+                min="1"
+                max="16384"
+                value={sw()}
+                onInput={(e) => onScaleW(Number(e.currentTarget.value))}
+              />
+            </label>
+            <label class="docprops__field">
+              Height
+              <input
+                type="number"
+                min="1"
+                max="16384"
+                value={sh()}
+                onInput={(e) => onScaleH(Number(e.currentTarget.value))}
+              />
+            </label>
+            <label class="docprops__lock" title="Keep aspect ratio">
+              <input
+                type="checkbox"
+                checked={scaleLock()}
+                onChange={(e) => setScaleLock(e.currentTarget.checked)}
+              />
+              Lock ratio
+            </label>
+            <button
+              class="button docprops__apply"
+              disabled={!scaleChanged()}
+              onClick={() => applyScale()}
+            >
+              Scale
+            </button>
+          </div>
+        </section>
+
+        <div class="dialog__actions">
+          <button class="button button--primary" onClick={() => props.onClose()}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default DocumentProperties;

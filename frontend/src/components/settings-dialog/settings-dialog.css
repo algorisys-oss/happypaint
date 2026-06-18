@@ -1,0 +1,149 @@
+.dialog--settings {
+  width: min(520px, 94vw);
+  max-height: 84vh;
+  overflow-y: auto;
+}
+
+.dialog--settings .dialog__actions {
+  justify-content: space-between;
+}
+
+.settings__group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.settings__group-title {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.settings__hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+}
+
+.settings__cat {
+  margin-top: 0.4rem;
+}
+
+.settings__cat-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+  opacity: 0.8;
+}
+
+.settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.28rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings__row:last-child {
+  border-bottom: none;
+}
+
+.settings__label {
+  font-size: 0.88rem;
+}
+
+.settings__sublabel {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--fg-muted);
+  margin-top: 1px;
+}
+
+.settings__num {
+  width: 90px;
+  padding: 0.28rem 0.5rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.settings__num:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.settings__binding {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.settings__dup {
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #e0a23c;
+}
+
+.settings__key {
+  min-width: 78px;
+  padding: 0.28rem 0.55rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.settings__key:hover {
+  border-color: var(--accent);
+}
+
+.settings__key.is-capturing {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.settings__reset {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.settings__reset:hover:not(:disabled) {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.settings__reset:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.settings__note {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.78rem;
+  opacity: 0.7;
+}

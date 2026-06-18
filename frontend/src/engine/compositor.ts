@@ -1,0 +1,1387 @@
+import type { PaintDocument } from './document';
+import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
+import { isGroup } from './layer';
+import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
+import { PIGMENT_GLSL } from './color/pigment';
+import { rgbToLinear, SRGB_GLSL } from './color/color';
+import type { Size, ViewportState } from '../utils/coords';
+
+/**
+ * Compositor — draws the document's visible layers onto the display canvas
+ * through the viewport transform, including the in-progress stroke overlay.
+ *
+ * Everything is premultiplied alpha. Simple blend modes use fixed-function GL
+ * blending; shader-based blend modes (overlay, …) come with the layers phase.
+ *
+ * Active stroke compositing:
+ *  - paint: stroke texture is drawn over the active layer at the brush's
+ *    opacity cap ("stroke over layer over below" ≡ "(stroke over layer) over
+ *    below", so no extra pass is needed).
+ *  - erase: must only remove the active layer's own pixels, so layer+stroke
+ *    are combined in a scratch framebuffer (dest-out) and the result is drawn
+ *    in the layer's place.
+ */
+
+const VERTEX_SRC = `#version 300 es
+in vec2 a_pos;                // unit quad, (0,0)..(1,1)
+uniform mat3 u_matrix;        // unit quad -> clip space
+out vec2 v_uv;
+void main() {
+  v_uv = a_pos;
+  vec3 p = u_matrix * vec3(a_pos, 1.0);
+  gl_Position = vec4(p.xy, 0.0, 1.0);
+}`;
+
+// Multiply a source texture's coverage by a mask's red channel (layer masks).
+// Premultiplied alpha → scaling all four channels by mask.r scales coverage.
+const MASKMUL_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform sampler2D u_mask;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  outColor = texture(u_src, v_uv) * texture(u_mask, v_uv).r;
+}`;
+
+const FRAGMENT_SRC = `#version 300 es
+precision highp float;
+${SRGB_GLSL}
+uniform sampler2D u_tex;
+uniform float u_opacity;
+uniform sampler2D u_selMask;
+uniform float u_maskMode;     // 0 = off, 1 = keep selected, -1 = keep unselected
+uniform float u_grayscale;    // 0 = colour, 1 = desaturate (value-check view)
+uniform float u_oetf;         // 1 = encode linear→sRGB (final present of a scene-linear doc)
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  float keep = 1.0;
+  if (u_maskMode > 0.5) keep = texture(u_selMask, v_uv).r;
+  else if (u_maskMode < -0.5) keep = 1.0 - texture(u_selMask, v_uv).r;
+  // Premultiplied alpha: scaling the whole color applies opacity.
+  vec4 c = texture(u_tex, v_uv) * u_opacity * keep;
+  // Scene-linear present: encode straight color to sRGB for the display, then
+  // re-premultiply. Only set on the final stage→screen blit; intermediate
+  // composites stay linear so the "over" math is correct.
+  if (u_oetf > 0.5) {
+    vec3 straight = c.a > 0.0 ? c.rgb / c.a : c.rgb;
+    c.rgb = lin2srgb(straight) * c.a;
+  }
+  // Value-check preview: collapse to perceptual luminance (Rec.709). The
+  // weights are linear over the premultiplied rgb, so alpha is untouched.
+  float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  outColor = vec4(mix(c.rgb, vec3(lum), u_grayscale), c.a);
+}`;
+
+const GRADIENT_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+uniform vec2 u_a;             // gradient start, doc px
+uniform vec2 u_b;             // gradient end, doc px
+uniform vec3 u_color;         // already linearized JS-side for scene-linear docs
+uniform vec2 u_docSize;
+uniform sampler2D u_tex;      // selection mask
+uniform float u_useMask;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec2 pos = v_uv * u_docSize;
+  vec2 ab = u_b - u_a;
+  float t = clamp(dot(pos - u_a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
+  float a = (1.0 - t) * mix(1.0, texture(u_tex, v_uv).r, u_useMask);
+  outColor = vec4(u_color, 1.0) * a; // premultiplied
+}`;
+
+const ANTS_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;      // selection mask (R channel)
+uniform vec2 u_texel;         // 1/docSize
+uniform float u_time;         // seconds, drives the crawl
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  float m = texture(u_tex, v_uv).r;
+  float n = min(
+    min(texture(u_tex, v_uv + vec2(u_texel.x, 0.0)).r,
+        texture(u_tex, v_uv - vec2(u_texel.x, 0.0)).r),
+    min(texture(u_tex, v_uv + vec2(0.0, u_texel.y)).r,
+        texture(u_tex, v_uv - vec2(0.0, u_texel.y)).r));
+  // Inner boundary: selected pixel with an unselected neighbor.
+  if (m < 0.5 || n > 0.5) discard;
+  float d = mod(gl_FragCoord.x + gl_FragCoord.y + u_time * 24.0, 12.0);
+  outColor = d < 6.0 ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(1.0, 1.0, 1.0, 1.0);
+}`;
+
+/**
+ * Shader blend for modes that need the backdrop (everything beyond
+ * normal/add/multiply/screen). Premultiplied W3C source-over compositing with a
+ * blend function B(Cb,Cs). Separable modes blend per channel; the last four are
+ * non-separable (operate on the whole colour).
+ */
+const BLEND_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+${SRGB_GLSL}
+uniform sampler2D u_src;
+uniform sampler2D u_backdrop;
+uniform float u_opacity;
+uniform int u_mode;
+uniform float u_linear;       // 1 = scene-linear doc: wrap blend math in sRGB
+in vec2 v_uv;
+out vec4 outColor;
+${PIGMENT_GLSL}
+// Premultiplied linear ⇄ premultiplied sRGB (blend math runs in sRGB so modes
+// look identical to an 8-bit doc; the result is stored back in linear).
+vec4 premLin2Srgb(vec4 p) {
+  vec3 s = p.a > 0.0 ? p.rgb / p.a : p.rgb;
+  return vec4(lin2srgb(s) * p.a, p.a);
+}
+vec4 premSrgb2Lin(vec4 p) {
+  vec3 s = p.a > 0.0 ? p.rgb / p.a : p.rgb;
+  return vec4(srgb2lin(s) * p.a, p.a);
+}
+float bc(int m, float b, float s) {
+  if (m == 1) return b * s;                                          // multiply
+  if (m == 2) return b + s - b * s;                                  // screen
+  if (m == 3) return b <= 0.5 ? 2.0*b*s : 1.0-2.0*(1.0-b)*(1.0-s);   // overlay
+  if (m == 4) return min(b, s);                                      // darken
+  if (m == 5) return max(b, s);                                      // lighten
+  if (m == 6) return s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s));       // color-dodge
+  if (m == 7) return s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s); // color-burn
+  if (m == 8) return s <= 0.5 ? 2.0*b*s : 1.0-2.0*(1.0-b)*(1.0-s);   // hard-light
+  if (m == 9) {                                                      // soft-light (W3C)
+    if (s <= 0.5) return b - (1.0 - 2.0*s) * b * (1.0 - b);
+    float d = b <= 0.25 ? ((16.0*b - 12.0)*b + 4.0)*b : sqrt(b);
+    return b + (2.0*s - 1.0) * (d - b);
+  }
+  if (m == 10) return abs(b - s);                                    // difference
+  if (m == 11) return b + s - 2.0*b*s;                               // exclusion
+  if (m == 12) return max(0.0, b + s - 1.0);                         // linear-burn
+  if (m == 13) return s <= 0.0 ? 1.0 : min(1.0, b / s);              // divide
+  if (m == 18) return b + s;                                         // add
+  return s;                                                          // normal
+}
+float lumf(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+vec3 clipColor(vec3 c) {
+  float l = lumf(c);
+  float n = min(min(c.r, c.g), c.b);
+  float x = max(max(c.r, c.g), c.b);
+  if (n < 0.0) c = l + (c - l) * l / max(l - n, 1e-6);
+  if (x > 1.0) c = l + (c - l) * (1.0 - l) / max(x - l, 1e-6);
+  return c;
+}
+vec3 setLum(vec3 c, float l) { return clipColor(c + (l - lumf(c))); }
+float satf(vec3 c) { return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b); }
+vec3 setSat(vec3 c, float s) {
+  float mn = min(min(c.r, c.g), c.b);
+  float mx = max(max(c.r, c.g), c.b);
+  return mx > mn ? (c - mn) * s / (mx - mn) : vec3(0.0);
+}
+vec3 blendColor(int m, vec3 b, vec3 s) {
+  if (m == 19) return pigmentMix(b, s, 0.5);               // subtractive pigment glaze
+  if (m == 14) return setLum(setSat(s, satf(b)), lumf(b)); // hue
+  if (m == 15) return setLum(setSat(b, satf(s)), lumf(b)); // saturation
+  if (m == 16) return setLum(s, lumf(b));                  // color
+  if (m == 17) return setLum(b, lumf(s));                  // luminosity
+  return vec3(bc(m, b.r, s.r), bc(m, b.g, s.g), bc(m, b.b, s.b));
+}
+void main() {
+  vec4 sp = texture(u_src, v_uv) * u_opacity;
+  vec4 bp = texture(u_backdrop, v_uv);
+  // Scene-linear doc: convert to sRGB so the blend + over math reproduces the
+  // 8-bit look exactly, then convert the result back to linear for storage.
+  if (u_linear > 0.5) { sp = premLin2Srgb(sp); bp = premLin2Srgb(bp); }
+  float as = sp.a, ab = bp.a;
+  vec3 Cs = as > 0.0 ? sp.rgb / as : vec3(0.0);
+  vec3 Cb = ab > 0.0 ? bp.rgb / ab : vec3(0.0);
+  vec3 B = blendColor(u_mode, Cb, Cs);
+  float ao = as + ab * (1.0 - as);
+  vec3 outPremult = as * (1.0 - ab) * Cs + as * ab * B + (1.0 - as) * ab * Cb;
+  outColor = vec4(outPremult, ao);
+  if (u_linear > 0.5) outColor = premSrgb2Lin(outColor);
+}`;
+
+/** Stage (area around the document) clear color. */
+const STAGE_COLOR: [number, number, number] = [0.1, 0.1, 0.1];
+
+// Transparency checkerboard drawn behind the document. Squares are screen-fixed
+// (sized from gl_FragCoord in device px) so they don't zoom with the canvas —
+// the Photoshop/Krita/Procreate convention. It fills the document quad only, so
+// the canvas bounds stay visible even when the artwork is fully transparent.
+const CHECKER_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+uniform float u_square;        // checker square size, device px
+out vec4 outColor;
+void main() {
+  vec2 cell = floor(gl_FragCoord.xy / u_square);
+  float c = mod(cell.x + cell.y, 2.0);
+  outColor = vec4(mix(vec3(0.85), vec3(0.64), c), 1.0);
+}`;
+
+// Decode a premultiplied sRGB texture to premultiplied linear-light. Used after
+// uploading an sRGB DOM image/text canvas into a scene-linear (float) layer.
+const SRGB_DECODE_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+${SRGB_GLSL}
+uniform sampler2D u_tex;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec4 p = texture(u_tex, v_uv);
+  vec3 s = p.a > 0.0 ? p.rgb / p.a : p.rgb;
+  outColor = vec4(srgb2lin(s) * p.a, p.a);
+}`;
+
+/** Modes expressible with fixed-function GL blending (fast path, no backdrop copy). */
+const FIXED_MODES = new Set<BlendMode>(['normal', 'add', 'multiply', 'screen']);
+
+/** Shader mode index for the backdrop-based blend program. */
+const BLEND_MODE_INDEX: Record<string, number> = {
+  multiply: 1,
+  screen: 2,
+  overlay: 3,
+  darken: 4,
+  lighten: 5,
+  'color-dodge': 6,
+  'color-burn': 7,
+  'hard-light': 8,
+  'soft-light': 9,
+  difference: 10,
+  exclusion: 11,
+  'linear-burn': 12,
+  divide: 13,
+  hue: 14,
+  saturation: 15,
+  color: 16,
+  luminosity: 17,
+  add: 18,
+  pigment: 19,
+  normal: 0,
+};
+
+/** Unit quad → full framebuffer in document orientation (no y-flip). */
+const DOC_SPACE_MATRIX = new Float32Array([2, 0, 0, 0, 2, 0, -1, -1, 1]);
+
+export interface ActiveStrokeState {
+  texture: WebGLTexture;
+  /** Brush stroke-level opacity cap. */
+  opacity: number;
+  erase: boolean;
+  /** How the stroke composites into its layer (default 'normal'). */
+  blendMode: BlendMode;
+  /** Id of the paint layer being painted (anywhere in the tree). */
+  layerId: string;
+  /** The stroke is editing the layer's MASK, not its colour (live preview folds
+   *  the stroke into the mask instead of the layer pixels). */
+  maskTarget?: boolean;
+  /** Document-sized scratch target, used for the erase preview pass. */
+  scratchTexture: WebGLTexture;
+  scratchFramebuffer: WebGLFramebuffer;
+}
+
+/** Marching-ants overlay state for the current selection. */
+export interface SelectionOverlay {
+  texture: WebGLTexture;
+  /** Seconds; drives the ant crawl. */
+  time: number;
+}
+
+/** Affine transform in document space, rotation/scale about the doc center. */
+export interface DocTransform {
+  dx: number;
+  dy: number;
+  /** X-axis scale. */
+  scale: number;
+  /** Y-axis scale; defaults to `scale` (uniform) when omitted. */
+  scaleY?: number;
+  rotation: number;
+}
+
+/**
+ * Unit quad (a_pos ∈ [0,1]²) → clip, applying a DocTransform about the document
+ * centre (no y-flip; doc orientation). Linear part M = R(rot)·diag(scaleX,scaleY).
+ */
+function docTransformMatrix(target: Size, t: DocTransform): Float32Array {
+  const { width: w, height: h } = target;
+  const sx = t.scale;
+  const sy = t.scaleY ?? t.scale;
+  const cos = Math.cos(t.rotation);
+  const sin = Math.sin(t.rotation);
+  const a = cos * sx;
+  const b = -sin * sy;
+  const e = sin * sx;
+  const f = cos * sy;
+  return new Float32Array([
+    2 * a, 2 * e * (w / h), 0,
+    2 * b * (h / w), 2 * f, 0,
+    -a - b * (h / w) + (2 * t.dx) / w,
+    -e * (w / h) - f + (2 * t.dy) / h,
+    1,
+  ]);
+}
+
+export class Compositor {
+  private readonly gl: WebGL2RenderingContext;
+  private readonly program: WebGLProgram;
+  private readonly antsProgram: WebGLProgram;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly gradientProgram: WebGLProgram;
+  private readonly blendProgram: WebGLProgram;
+  private readonly uBlendMatrix: WebGLUniformLocation | null;
+  private readonly uBlendOpacity: WebGLUniformLocation | null;
+  private readonly uBlendMode: WebGLUniformLocation | null;
+  private readonly uBlendLinear: WebGLUniformLocation | null;
+  private readonly uMatrix: WebGLUniformLocation | null;
+  private readonly uOpacity: WebGLUniformLocation | null;
+  private readonly uSelMask: WebGLUniformLocation | null;
+  private readonly uMaskMode: WebGLUniformLocation | null;
+  private readonly uGrayscale: WebGLUniformLocation | null;
+  private readonly uOetf: WebGLUniformLocation | null;
+  /** When true, the final stage→screen blit is desaturated (value-check view).
+   *  Non-destructive: only the present is affected, never the layer pixels. */
+  grayscale = false;
+  private readonly uAntsMatrix: WebGLUniformLocation | null;
+  private readonly uAntsTexel: WebGLUniformLocation | null;
+  private readonly uAntsTime: WebGLUniformLocation | null;
+  private readonly uGradMatrix: WebGLUniformLocation | null;
+  private readonly uGradA: WebGLUniformLocation | null;
+  private readonly uGradB: WebGLUniformLocation | null;
+  private readonly uGradColor: WebGLUniformLocation | null;
+  private readonly uGradDocSize: WebGLUniformLocation | null;
+  private readonly uGradUseMask: WebGLUniformLocation | null;
+  private readonly checkerProgram: WebGLProgram;
+  private readonly uCheckerMatrix: WebGLUniformLocation | null;
+  private readonly uCheckerSquare: WebGLUniformLocation | null;
+  private readonly srgbDecodeProgram: WebGLProgram;
+  private readonly uSrgbDecodeMatrix: WebGLUniformLocation | null;
+  private readonly maskMulProgram: WebGLProgram;
+  private readonly uMaskMulMatrix: WebGLUniformLocation | null;
+  /** Doc-sized scratch for the layer-mask multiply pass + the live mask preview. */
+  private maskScratchTexture: WebGLTexture | null = null;
+  private maskScratchFramebuffer: WebGLFramebuffer | null = null;
+  private maskPreviewTexture: WebGLTexture | null = null;
+  private maskPreviewFramebuffer: WebGLFramebuffer | null = null;
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl;
+    this.program = createProgram(gl, VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
+    this.uMatrix = gl.getUniformLocation(this.program, 'u_matrix');
+    this.uOpacity = gl.getUniformLocation(this.program, 'u_opacity');
+    this.uSelMask = gl.getUniformLocation(this.program, 'u_selMask');
+    this.uMaskMode = gl.getUniformLocation(this.program, 'u_maskMode');
+    this.uGrayscale = gl.getUniformLocation(this.program, 'u_grayscale');
+    this.uOetf = gl.getUniformLocation(this.program, 'u_oetf');
+    gl.useProgram(this.program);
+    gl.uniform1f(this.uMaskMode, 0);
+    gl.uniform1f(this.uGrayscale, 0);
+    gl.uniform1f(this.uOetf, 0);
+    gl.uniform1i(this.uSelMask, 1); // mask always lives on unit 1
+    this.antsProgram = createProgram(gl, VERTEX_SRC, ANTS_FRAGMENT_SRC, { a_pos: 0 });
+    this.uAntsMatrix = gl.getUniformLocation(this.antsProgram, 'u_matrix');
+    this.uAntsTexel = gl.getUniformLocation(this.antsProgram, 'u_texel');
+    this.uAntsTime = gl.getUniformLocation(this.antsProgram, 'u_time');
+    this.gradientProgram = createProgram(gl, VERTEX_SRC, GRADIENT_FRAGMENT_SRC, { a_pos: 0 });
+    this.uGradMatrix = gl.getUniformLocation(this.gradientProgram, 'u_matrix');
+    this.uGradA = gl.getUniformLocation(this.gradientProgram, 'u_a');
+    this.uGradB = gl.getUniformLocation(this.gradientProgram, 'u_b');
+    this.uGradColor = gl.getUniformLocation(this.gradientProgram, 'u_color');
+    this.uGradDocSize = gl.getUniformLocation(this.gradientProgram, 'u_docSize');
+    this.uGradUseMask = gl.getUniformLocation(this.gradientProgram, 'u_useMask');
+
+    this.checkerProgram = createProgram(gl, VERTEX_SRC, CHECKER_FRAGMENT_SRC, { a_pos: 0 });
+    this.uCheckerMatrix = gl.getUniformLocation(this.checkerProgram, 'u_matrix');
+    this.uCheckerSquare = gl.getUniformLocation(this.checkerProgram, 'u_square');
+
+    this.srgbDecodeProgram = createProgram(gl, VERTEX_SRC, SRGB_DECODE_FRAGMENT_SRC, { a_pos: 0 });
+    this.uSrgbDecodeMatrix = gl.getUniformLocation(this.srgbDecodeProgram, 'u_matrix');
+
+    this.maskMulProgram = createProgram(gl, VERTEX_SRC, MASKMUL_FRAGMENT_SRC, { a_pos: 0 });
+    this.uMaskMulMatrix = gl.getUniformLocation(this.maskMulProgram, 'u_matrix');
+    gl.useProgram(this.maskMulProgram);
+    gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_src'), 0); // unit 0
+    gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_mask'), 5); // unit 5 (≠ selection unit 1)
+
+    this.blendProgram = createProgram(gl, VERTEX_SRC, BLEND_FRAGMENT_SRC, { a_pos: 0 });
+    this.uBlendMatrix = gl.getUniformLocation(this.blendProgram, 'u_matrix');
+    this.uBlendOpacity = gl.getUniformLocation(this.blendProgram, 'u_opacity');
+    this.uBlendMode = gl.getUniformLocation(this.blendProgram, 'u_mode');
+    this.uBlendLinear = gl.getUniformLocation(this.blendProgram, 'u_linear');
+    gl.useProgram(this.blendProgram);
+    gl.uniform1f(this.uBlendLinear, 0);
+    gl.uniform1i(gl.getUniformLocation(this.blendProgram, 'u_src'), 0);
+    gl.uniform1i(gl.getUniformLocation(this.blendProgram, 'u_backdrop'), 1);
+
+    const vao = gl.createVertexArray();
+    if (!vao) throw new Error('gl.createVertexArray returned null');
+    this.vao = vao;
+    const buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    // Unit quad as a triangle strip.
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(this.program, 'a_pos');
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+  }
+
+  /** Render the document to the default framebuffer. viewSize is in CSS px. */
+  render(
+    doc: PaintDocument,
+    viewport: ViewportState,
+    viewSize: Size,
+    stroke?: ActiveStrokeState,
+    selection?: SelectionOverlay,
+    superSample = 1,
+  ): void {
+    const gl = this.gl;
+    this.currentSS = superSample;
+    // Supersample: composite into a stage `ss`× the document so text layers
+    // (which carry an `ss`× display texture) stay crisp when zoomed in. Paint
+    // layers just upscale into it (same as before). Geometry is in doc/unit-quad
+    // space, so only the stage/scratch *resolution* changes — matrices don't.
+    const renderDoc =
+      superSample > 1
+        ? { ...doc, width: doc.width * superSample, height: doc.height * superSample }
+        : doc;
+    this.ensureScratches(renderDoc);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+
+    // Composite the whole document (incl. the live stroke) into the "stage" in
+    // document space — advanced blend modes need the backdrop in a shader, which
+    // only works when layer and backdrop are pixel-aligned. The stage is then
+    // drawn to screen through the viewport transform.
+    const stageTarget = { fbo: this.stageFramebuffer, matrix: DOC_SPACE_MATRIX };
+    this.bindTarget(stageTarget, renderDoc);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.compositeNodes(doc.layers, stageTarget, renderDoc, true, stroke);
+
+    // Draw the stage onto the screen over the stage-colour background.
+    gl.useProgram(this.program);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    gl.clearColor(STAGE_COLOR[0], STAGE_COLOR[1], STAGE_COLOR[2], 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const matrix = unitQuadToClipMatrix(viewport, viewSize, doc);
+    // Transparency checkerboard inside the document quad, then the artwork over
+    // it (premultiplied source-over) — transparent pixels reveal the checker.
+    const dpr = gl.drawingBufferWidth / Math.max(1, viewSize.width);
+    this.drawChecker(matrix, 10 * dpr);
+    gl.useProgram(this.program);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    // Desaturate only the final present of the artwork (not the checker/layers).
+    if (this.grayscale) gl.uniform1f(this.uGrayscale, 1);
+    // Scene-linear doc: encode linear→sRGB only on this final blit to the screen.
+    // The stage was composited in linear (correct "over"); intermediate draws
+    // kept u_oetf = 0. 8-bit docs stay sRGB throughout, so u_oetf never trips.
+    const oetf = isFloatColor(gl);
+    if (oetf) gl.uniform1f(this.uOetf, 1);
+    this.drawQuad(this.stageTexture!, matrix, 1);
+    if (oetf) gl.uniform1f(this.uOetf, 0);
+    if (this.grayscale) gl.uniform1f(this.uGrayscale, 0);
+
+    // Selection marching ants on top.
+    if (selection) {
+      gl.useProgram(this.antsProgram);
+      gl.uniformMatrix3fv(this.uAntsMatrix, false, matrix);
+      // Boundary band in doc px sized so the outline stays ~2 device px at
+      // any zoom (1 doc px would go sub-pixel and faint when zoomed out).
+      const dpr = gl.drawingBufferWidth / Math.max(1, viewSize.width);
+      const band = Math.max(1, 2 / (viewport.scale * dpr));
+      gl.uniform2f(this.uAntsTexel, band / doc.width, band / doc.height);
+      gl.uniform1f(this.uAntsTime, selection.time);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, selection.texture);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /**
+   * Composite all visible layers into a document-sized framebuffer (no
+   * viewport transform). Used by the eyedropper and export.
+   */
+  compositeDocument(doc: PaintDocument, framebuffer: WebGLFramebuffer): void {
+    const gl = this.gl;
+    this.currentSS = 1; // doc-res: never use supersampled display textures here
+    this.ensureScratches(doc);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+    this.bindTarget({ fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.compositeNodes(doc.layers, { fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc, true);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  // ── Tree compositing (groups + clipping masks) ──
+
+  /** Doc-sized scratch targets for group / clip-family / blend composition. */
+  private familyTexture: WebGLTexture | null = null;
+  private familyFramebuffer: WebGLFramebuffer | null = null;
+  private groupTexture: WebGLTexture | null = null;
+  private groupFramebuffer: WebGLFramebuffer | null = null;
+  /** Full-document composite ("stage") drawn to screen each frame. */
+  private stageTexture: WebGLTexture | null = null;
+  private stageFramebuffer: WebGLFramebuffer | null = null;
+  /** Backdrop copy read by the blend shader for advanced modes. */
+  private backdropTexture: WebGLTexture | null = null;
+  private backdropFramebuffer: WebGLFramebuffer | null = null;
+  /** Active layer + live stroke composited together (advanced-mode path). */
+  private contentTexture: WebGLTexture | null = null;
+  private contentFramebuffer: WebGLFramebuffer | null = null;
+  private scratchSize: Size | null = null;
+
+  private ensureScratches(doc: Size): void {
+    if (this.scratchSize?.width === doc.width && this.scratchSize.height === doc.height) return;
+    const gl = this.gl;
+    const free = (t: WebGLTexture | null, f: WebGLFramebuffer | null) => {
+      if (f) gl.deleteFramebuffer(f);
+      if (t) gl.deleteTexture(t);
+    };
+    free(this.familyTexture, this.familyFramebuffer);
+    free(this.groupTexture, this.groupFramebuffer);
+    free(this.stageTexture, this.stageFramebuffer);
+    free(this.backdropTexture, this.backdropFramebuffer);
+    free(this.contentTexture, this.contentFramebuffer);
+    free(this.maskScratchTexture, this.maskScratchFramebuffer);
+    free(this.maskPreviewTexture, this.maskPreviewFramebuffer);
+    const make = (): [WebGLTexture, WebGLFramebuffer] => {
+      const t = createTexture(gl, doc.width, doc.height);
+      return [t, createFramebuffer(gl, t)];
+    };
+    [this.familyTexture, this.familyFramebuffer] = make();
+    [this.groupTexture, this.groupFramebuffer] = make();
+    [this.stageTexture, this.stageFramebuffer] = make();
+    [this.backdropTexture, this.backdropFramebuffer] = make();
+    [this.contentTexture, this.contentFramebuffer] = make();
+    [this.maskScratchTexture, this.maskScratchFramebuffer] = make();
+    [this.maskPreviewTexture, this.maskPreviewFramebuffer] = make();
+    this.scratchSize = { width: doc.width, height: doc.height };
+  }
+
+  /** Bind a composite target; null fbo = default framebuffer (screen). */
+  private bindTarget(target: { fbo: WebGLFramebuffer | null; matrix: Float32Array }, doc: Size): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    if (target.fbo) gl.viewport(0, 0, doc.width, doc.height);
+    else gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+  }
+
+  /**
+   * Composite a node list (bottom→top) onto a target. Groups composite their
+   * children into the group scratch; a clip family (base + clipped layers
+   * above it) composites into the family scratch so clipped layers only show
+   * where the base has alpha.
+   */
+  /** The supersample factor of the render in progress (1 = none / doc-res). */
+  private currentSS = 1;
+
+  /** A layer's texture to sample — the supersampled display texture only when
+   *  this render is supersampled and the texture is current for that factor
+   *  (crisp text at zoom); otherwise the authoritative doc-res texture (so
+   *  export/eyedropper/thumbnails never use a stale or supersampled copy). */
+  private layerTex(layer: Layer): WebGLTexture {
+    return this.currentSS > 1 && layer.displayTexture && layer.displayScale === this.currentSS
+      ? layer.displayTexture
+      : layer.texture;
+  }
+
+  /**
+   * Multiply a layer's resolved content by its non-destructive mask (red channel)
+   * into the mask scratch, returning that texture. No-op (returns `tex`) when the
+   * layer has no mask. Leaves the mask-scratch FBO bound and `this.program`
+   * active — callers re-bind their target before drawing (as they already do).
+   */
+  private applyMask(tex: WebGLTexture, layer: Layer, doc: Size): WebGLTexture {
+    if (!layer.maskTexture || layer.maskEnabled === false) return tex;
+    return this.applyMaskTex(tex, layer.maskTexture, doc);
+  }
+
+  /** Multiply `tex`'s coverage by `maskTex.r` into the mask scratch. */
+  private applyMaskTex(tex: WebGLTexture, maskTex: WebGLTexture, doc: Size): WebGLTexture {
+    if (!this.maskScratchFramebuffer) return tex;
+    const gl = this.gl;
+    gl.useProgram(this.maskMulProgram);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskScratchFramebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix3fv(this.uMaskMulMatrix, false, DOC_SPACE_MATRIX);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND);
+    gl.useProgram(this.program);
+    return this.maskScratchTexture!;
+  }
+
+  /** Live mask preview: the layer's mask with the in-progress stroke folded in
+   *  (`over`), so painting a mask updates the composite as you drag. */
+  private previewMask(layer: Layer, stroke: ActiveStrokeState, doc: Size): WebGLTexture {
+    const gl = this.gl;
+    gl.useProgram(this.program);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskPreviewFramebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.uniform1f(this.uMaskMode, 0);
+    gl.uniform1f(this.uGrayscale, 0);
+    gl.uniform1f(this.uOetf, 0);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(layer.maskTexture!, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, stroke.opacity);
+    return this.maskPreviewTexture!;
+  }
+
+  private compositeNodes(
+    nodes: LayerNode[],
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+    allowGroups: boolean,
+    stroke?: ActiveStrokeState,
+  ): void {
+    let i = 0;
+    while (i < nodes.length) {
+      const node = nodes[i];
+      if (isGroup(node)) {
+        i++;
+        if (!allowGroups || !node.visible || node.opacity <= 0 || node.children.length === 0) {
+          continue;
+        }
+        const tex = this.buildGroup(node, doc, stroke);
+        this.compositeResult(tex, node.blendMode, node.opacity, target, doc);
+        continue;
+      }
+      // Collect the clip family above a non-clipped base.
+      const family: Layer[] = [node];
+      let j = i + 1;
+      if (!node.clipped) {
+        while (j < nodes.length) {
+          const next = nodes[j];
+          if (isGroup(next) || !next.clipped) break;
+          family.push(next);
+          j++;
+        }
+      }
+      i = j;
+      const base = family[0];
+      if (!base.visible || base.opacity <= 0) continue;
+      const clippedAbove = family.slice(1).filter((l) => l.visible && l.opacity > 0);
+      if (clippedAbove.length === 0) {
+        // Plain layer (a clipped orphan with no base also renders plainly).
+        this.drawLayerOntoTarget(base, target, doc, stroke);
+      } else {
+        const tex = this.buildFamily(base, clippedAbove, doc, stroke);
+        if (base.inheritAlpha) {
+          // Mask the whole clip-family by the composite below (blend as normal).
+          const gl = this.gl;
+          this.bindTarget(target, doc);
+          gl.useProgram(this.program);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          this.drawQuad(tex, target.matrix, base.opacity);
+          gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        } else {
+          this.compositeResult(tex, base.blendMode, base.opacity, target, doc);
+        }
+      }
+    }
+  }
+
+  /** Draw one paint layer (with live-stroke overlay handling) onto a target. */
+  private drawLayerOntoTarget(
+    layer: Layer,
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): void {
+    const gl = this.gl;
+    // An eraser on an alpha-locked layer can't change alpha → no-op (and no
+    // preview), so it isn't an "active" stroke for this layer.
+    const activeAny =
+      stroke && stroke.layerId === layer.id && !(layer.alphaLock && stroke.erase);
+    // Mask edit in progress on this layer: the live stroke modifies the MASK, not
+    // the colour. Composite the layer's own pixels through (mask ⊕ stroke). Only
+    // the plain (non-inherit) case is preview-folded; inheritAlpha + mask edit is
+    // a rare combo that just shows on lift.
+    if (
+      activeAny &&
+      stroke!.maskTarget &&
+      layer.maskTexture &&
+      layer.maskEnabled !== false &&
+      !layer.inheritAlpha
+    ) {
+      const pmask = this.previewMask(layer, stroke!, doc);
+      const masked = this.applyMaskTex(this.layerTex(layer), pmask, doc);
+      this.compositeResult(masked, layer.blendMode, layer.opacity, target, doc);
+      return;
+    }
+    // For the colour path, a mask-target stroke is NOT an active colour stroke.
+    const active = activeAny && !stroke!.maskTarget;
+    // Inherit alpha: composite the layer (with its live stroke folded in) masked
+    // by the alpha of everything below it in this container.
+    if (layer.inheritAlpha) {
+      const content = this.applyMask(
+        this.layerContentTexture(layer, stroke, doc, !!active),
+        layer,
+        doc,
+      );
+      this.compositeInheritAlpha(content, layer.blendMode, layer.opacity, target, doc);
+      return;
+    }
+    // Alpha-locked active layer: recolour within the layer's OWN alpha during the
+    // live preview too (not only at flatten), else the stroke shows outside the
+    // shape until you lift. Build layer+stroke in a scratch where dst = the layer
+    // (so dst-alpha is the layer's), then composite that with the layer's mode.
+    if (active && layer.alphaLock) {
+      const tex = this.applyMask(this.buildAlphaLockContent(layer, stroke, doc), layer, doc);
+      this.compositeResult(tex, layer.blendMode, layer.opacity, target, doc);
+      return;
+    }
+    // A brush blend mode (e.g. Color Dodge) means the stroke must blend with the
+    // layer's own pixels — not the backdrop — so the layer+stroke are resolved
+    // into one content texture first, then composited with the layer's own mode.
+    const brushMode = active && !stroke.erase && stroke.blendMode !== 'normal';
+
+    // Advanced layer mode (or a brush blend mode) → resolve content, then
+    // composite against the backdrop in a shader.
+    if (!this.fixedMode(layer.blendMode) || brushMode) {
+      let tex: WebGLTexture;
+      if (active && stroke.erase) {
+        tex = this.combineErasePreview(layer, stroke, doc);
+      } else if (active) {
+        tex = this.buildLayerContent(layer, stroke, doc);
+      } else {
+        tex = this.layerTex(layer);
+      }
+      this.compositeResult(this.applyMask(tex, layer, doc), layer.blendMode, layer.opacity, target, doc);
+      return;
+    }
+
+    // Masked layer (normal mode): fold any live stroke into content, multiply by
+    // the mask, then composite — skips the two-quad fast path so the mask applies
+    // to the live preview too. (Disabled mask → falls through to the fast path.)
+    if (layer.maskTexture && layer.maskEnabled !== false) {
+      const content = active
+        ? stroke!.erase
+          ? this.combineErasePreview(layer, stroke!, doc)
+          : this.buildLayerContent(layer, stroke!, doc)
+        : this.layerTex(layer);
+      this.compositeResult(this.applyMask(content, layer, doc), layer.blendMode, layer.opacity, target, doc);
+      return;
+    }
+
+    // Fixed-function fast path (normal layer mode, normal/no brush stroke).
+    if (active && stroke.erase) {
+      const tex = this.combineErasePreview(layer, stroke, doc);
+      this.bindTarget(target, doc);
+      gl.useProgram(this.program);
+      applyBlendMode(gl, layer.blendMode);
+      this.drawQuad(tex, target.matrix, layer.opacity);
+      return;
+    }
+    this.bindTarget(target, doc);
+    gl.useProgram(this.program);
+    applyBlendMode(gl, layer.blendMode);
+    this.drawQuad(this.layerTex(layer), target.matrix, layer.opacity);
+    if (active) {
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      this.drawQuad(stroke.texture, target.matrix, stroke.opacity * layer.opacity);
+    }
+  }
+
+  /** Composite a finished layer/group/family texture onto `target` with `mode`.
+   * Fixed modes blend directly; advanced modes read a backdrop copy in a shader. */
+  private compositeResult(
+    tex: WebGLTexture,
+    mode: BlendMode,
+    opacity: number,
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+  ): void {
+    const gl = this.gl;
+    if (this.fixedMode(mode)) {
+      this.bindTarget(target, doc);
+      gl.useProgram(this.program);
+      gl.enable(gl.BLEND);
+      applyBlendMode(gl, mode);
+      this.drawQuad(tex, target.matrix, opacity);
+      return;
+    }
+    // Copy the current target (backdrop) so the shader can read it, then
+    // overwrite the target with the shader-composited result.
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+    gl.blitFramebuffer(
+      0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    this.bindTarget(target, doc);
+    gl.useProgram(this.blendProgram);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix3fv(this.uBlendMatrix, false, target.matrix);
+    gl.uniform1f(this.uBlendOpacity, opacity);
+    gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+    gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode] ?? 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.backdropTexture);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.enable(gl.BLEND);
+    gl.useProgram(this.program); // restore for subsequent fixed-path draws
+  }
+
+  /** Layer + live paint stroke composited into the content scratch, the stroke
+   * blended with its brush blend mode (the live-preview twin of stroke flatten). */
+  private buildLayerContent(
+    layer: Layer,
+    stroke: ActiveStrokeState,
+    doc: PaintDocument,
+  ): WebGLTexture {
+    const gl = this.gl;
+    gl.useProgram(this.program);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.contentFramebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(layer.texture, DOC_SPACE_MATRIX, 1);
+    if (this.fixedMode(stroke.blendMode)) {
+      applyBlendMode(gl, stroke.blendMode);
+      this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, stroke.opacity);
+    } else {
+      // Advanced brush mode: blend the stroke over the layer-so-far in a shader.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.contentFramebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+      gl.blitFramebuffer(
+        0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.contentFramebuffer);
+      gl.viewport(0, 0, doc.width, doc.height);
+      gl.useProgram(this.blendProgram);
+      gl.disable(gl.BLEND);
+      gl.uniformMatrix3fv(this.uBlendMatrix, false, DOC_SPACE_MATRIX);
+      gl.uniform1f(this.uBlendOpacity, stroke.opacity);
+      gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+      gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[stroke.blendMode] ?? 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, stroke.texture);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.backdropTexture);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.enable(gl.BLEND);
+      gl.useProgram(this.program);
+    }
+    return this.contentTexture!;
+  }
+
+  /** Layer + live stroke, with the stroke masked by the layer's own alpha
+   * (preview twin of the alpha-locked flatten). dst here is the layer, so
+   * DST_ALPHA = the layer's alpha; the brush blend mode is treated as Normal. */
+  private buildAlphaLockContent(
+    layer: Layer,
+    stroke: ActiveStrokeState,
+    doc: PaintDocument,
+  ): WebGLTexture {
+    const gl = this.gl;
+    gl.useProgram(this.program);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.contentFramebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(layer.texture, DOC_SPACE_MATRIX, 1);
+    gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, stroke.opacity);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    return this.contentTexture!;
+  }
+
+  /** The active layer's content as a doc-space texture, with the live stroke
+   * folded in (respecting alpha-lock / erase / brush blend mode). */
+  private layerContentTexture(
+    layer: Layer,
+    stroke: ActiveStrokeState | undefined,
+    doc: PaintDocument,
+    active: boolean,
+  ): WebGLTexture {
+    if (active && layer.alphaLock) return this.buildAlphaLockContent(layer, stroke!, doc);
+    if (active && stroke!.erase) return this.combineErasePreview(layer, stroke!, doc);
+    if (active) return this.buildLayerContent(layer, stroke!, doc);
+    return this.layerTex(layer);
+  }
+
+  /** Inherit alpha: composite `content` onto the target masked by the target's
+   * current alpha — the composite of everything below it in this container
+   * (the target was cleared transparent, so its alpha is exactly that). The
+   * layer's blend mode/opacity still apply over the backdrop. */
+  private compositeInheritAlpha(
+    content: WebGLTexture,
+    mode: BlendMode,
+    opacity: number,
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+  ): void {
+    const gl = this.gl;
+    // backdrop = the below composite (copy the target).
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+    gl.blitFramebuffer(
+      0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    // masked = content × backdrop.alpha, into the family scratch.
+    this.bindTarget({ fbo: this.familyFramebuffer, matrix: DOC_SPACE_MATRIX }, doc);
+    gl.useProgram(this.program);
+    gl.enable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(content, DOC_SPACE_MATRIX, 1);
+    gl.blendFunc(gl.ZERO, gl.SRC_ALPHA); // dst ×= src.alpha (backdrop's coverage)
+    this.drawQuad(this.backdropTexture!, DOC_SPACE_MATRIX, 1);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    // composite the masked layer over the target with its own blend/opacity.
+    this.compositeResult(this.familyTexture!, mode, opacity, target, doc);
+  }
+
+  /** Draw the active stroke over its layer, picking the blend: alpha-locked
+   * layers recolour within existing alpha; `clip` keeps the base's alpha (for a
+   * clipped layer); otherwise plain source-over. */
+  private drawStrokeOver(
+    layer: Layer,
+    stroke: ActiveStrokeState,
+    opacity: number,
+    clip: boolean,
+  ): void {
+    const gl = this.gl;
+    if (layer.alphaLock && !stroke.erase) {
+      gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    } else if (clip) {
+      gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    } else {
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, opacity);
+  }
+
+  /** base + clipped layers → family scratch (alpha stays the base's). */
+  private buildFamily(
+    base: Layer,
+    clipped: Layer[],
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): WebGLTexture {
+    const gl = this.gl;
+    const familyTarget = { fbo: this.familyFramebuffer, matrix: DOC_SPACE_MATRIX };
+    this.bindTarget(familyTarget, doc);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    // Base at full opacity — the family is drawn at base.opacity by the caller.
+    // (Locked-erase is a no-op, so it's not "active".)
+    const baseActive =
+      stroke && stroke.layerId === base.id && !(base.alphaLock && stroke.erase) && !stroke.maskTarget;
+    if (baseActive && stroke.erase) {
+      const tex = this.applyMask(this.combineErasePreview(base, stroke, doc), base, doc);
+      this.bindTarget(familyTarget, doc);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      this.drawQuad(tex, DOC_SPACE_MATRIX, 1);
+    } else {
+      // Mask the base first (applyMask may rebind the FBO/program), then draw.
+      const baseTex = this.applyMask(this.layerTex(base), base, doc);
+      this.bindTarget(familyTarget, doc);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      this.drawQuad(baseTex, DOC_SPACE_MATRIX, 1);
+      // dst here is the freshly-drawn base, so an alpha-locked stroke clips to
+      // the base's own alpha.
+      if (baseActive) this.drawStrokeOver(base, stroke, stroke.opacity, false);
+    }
+
+    // Clipped layers: src·dstA keeps the base's alpha (true clipping).
+    const clipBlend = () => gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    for (const layer of clipped) {
+      const active =
+        stroke && stroke.layerId === layer.id && !(layer.alphaLock && stroke.erase) && !stroke.maskTarget;
+      if (active && stroke.erase) {
+        const tex = this.applyMask(this.combineErasePreview(layer, stroke, doc), layer, doc);
+        this.bindTarget(familyTarget, doc);
+        clipBlend();
+        this.drawQuad(tex, DOC_SPACE_MATRIX, layer.opacity);
+        continue;
+      }
+      const ctex = this.applyMask(this.layerTex(layer), layer, doc);
+      this.bindTarget(familyTarget, doc);
+      clipBlend();
+      this.drawQuad(ctex, DOC_SPACE_MATRIX, layer.opacity);
+      if (active) this.drawStrokeOver(layer, stroke, stroke.opacity * layer.opacity, true);
+    }
+    return this.familyTexture!;
+  }
+
+  /** Group children → group scratch (may use the family scratch inside). */
+  private buildGroup(
+    group: LayerGroup,
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): WebGLTexture {
+    const gl = this.gl;
+    const groupTarget = { fbo: this.groupFramebuffer, matrix: DOC_SPACE_MATRIX };
+    this.bindTarget(groupTarget, doc);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.compositeNodes(group.children, groupTarget, doc, false, stroke);
+    return this.groupTexture!;
+  }
+
+  /** Erase preview: (layer − stroke) into the engine's stroke scratch. */
+  private combineErasePreview(
+    layer: Layer,
+    stroke: ActiveStrokeState,
+    doc: PaintDocument,
+  ): WebGLTexture {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, stroke.scratchFramebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(layer.texture, DOC_SPACE_MATRIX, 1);
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, stroke.opacity);
+    return stroke.scratchTexture;
+  }
+
+  /**
+   * Draw a document-oriented texture onto a framebuffer (stroke flatten,
+   * merge-down, thumbnails, move preview). `target` is the framebuffer's
+   * pixel size; 'erase' is dest-out; offset translates in target pixels.
+   */
+  drawTextureOnto(
+    framebuffer: WebGLFramebuffer,
+    texture: WebGLTexture,
+    target: Size,
+    opacity: number,
+    mode: BlendMode | 'erase',
+    offsetX = 0,
+    offsetY = 0,
+    alphaLock = false,
+  ): void {
+    const gl = this.gl;
+    // Alpha (transparency) lock: recolour only where the layer already has
+    // alpha and never change that alpha. Premultiplied:
+    //   rgb = src·dstA + dst·(1−srcA),  a = dstA
+    // (the brush's own blend mode is treated as Normal for the recolour).
+    if (alphaLock && mode !== 'erase') {
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.vao);
+      gl.enable(gl.BLEND);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.viewport(0, 0, target.width, target.height);
+      gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+      const m =
+        offsetX === 0 && offsetY === 0
+          ? DOC_SPACE_MATRIX
+          : new Float32Array([
+              2, 0, 0,
+              0, 2, 0,
+              (2 * offsetX) / target.width - 1, (2 * offsetY) / target.height - 1, 1,
+            ]);
+      this.drawQuad(texture, m, opacity);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // restore default
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
+    // Advanced blend mode (no offset): composite `texture` over the framebuffer's
+    // current pixels in a shader, reading a backdrop copy. Used by stroke flatten
+    // when the brush paints through a mode like Color Dodge.
+    if (mode !== 'erase' && !this.fixedMode(mode) && offsetX === 0 && offsetY === 0) {
+      gl.bindVertexArray(this.vao);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+      gl.blitFramebuffer(
+        0, 0, target.width, target.height, 0, 0, target.width, target.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.viewport(0, 0, target.width, target.height);
+      gl.useProgram(this.blendProgram);
+      gl.disable(gl.BLEND);
+      gl.uniformMatrix3fv(this.uBlendMatrix, false, DOC_SPACE_MATRIX);
+      gl.uniform1f(this.uBlendOpacity, opacity);
+      gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+      gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode] ?? 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.backdropTexture);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.enable(gl.BLEND);
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, target.width, target.height);
+    if (mode === 'erase') gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+    else applyBlendMode(gl, mode);
+    const matrix =
+      offsetX === 0 && offsetY === 0
+        ? DOC_SPACE_MATRIX
+        : new Float32Array([
+            2, 0, 0,
+            0, 2, 0,
+            (2 * offsetX) / target.width - 1, (2 * offsetY) / target.height - 1, 1,
+          ]);
+    this.drawQuad(texture, matrix, opacity);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Draw a texture through a full affine DocTransform (transform preview). */
+  drawTextureTransformed(
+    framebuffer: WebGLFramebuffer,
+    texture: WebGLTexture,
+    target: Size,
+    t: DocTransform,
+  ): void {
+    const gl = this.gl;
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(texture, docTransformMatrix(target, t), 1);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /**
+   * Draw a texture multiplied by the selection mask (keepSelected=true) or
+   * its inverse — used to split a layer into selected/unselected halves.
+   */
+  drawTextureMasked(
+    framebuffer: WebGLFramebuffer,
+    texture: WebGLTexture,
+    target: Size,
+    mask: WebGLTexture,
+    keepSelected: boolean,
+  ): void {
+    const gl = this.gl;
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, mask);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(this.uMaskMode, keepSelected ? 1 : -1);
+    this.drawQuad(texture, DOC_SPACE_MATRIX, 1);
+    gl.uniform1f(this.uMaskMode, 0);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Render a linear gradient (color → transparent) into a doc-sized target. */
+  renderGradientInto(
+    framebuffer: WebGLFramebuffer,
+    doc: Size,
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    color: [number, number, number],
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    gl.useProgram(this.gradientProgram);
+    gl.bindVertexArray(this.vao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix3fv(this.uGradMatrix, false, DOC_SPACE_MATRIX);
+    gl.uniform2f(this.uGradA, a.x, a.y);
+    gl.uniform2f(this.uGradB, b.x, b.y);
+    // Scene-linear docs store linear-light; the gradient colour arrives sRGB.
+    const gc = isFloatColor(gl) ? rgbToLinear(color) : color;
+    gl.uniform3f(this.uGradColor, gc[0], gc[1], gc[2]);
+    gl.uniform2f(this.uGradDocSize, doc.width, doc.height);
+    gl.uniform1f(this.uGradUseMask, mask ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, mask);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  dispose(): void {
+    const gl = this.gl;
+    gl.deleteProgram(this.program);
+    gl.deleteProgram(this.antsProgram);
+    gl.deleteProgram(this.gradientProgram);
+    gl.deleteProgram(this.blendProgram);
+    gl.deleteProgram(this.checkerProgram);
+    gl.deleteProgram(this.srgbDecodeProgram);
+    gl.deleteVertexArray(this.vao);
+    const free = (t: WebGLTexture | null, f: WebGLFramebuffer | null) => {
+      if (f) gl.deleteFramebuffer(f);
+      if (t) gl.deleteTexture(t);
+    };
+    free(this.familyTexture, this.familyFramebuffer);
+    free(this.groupTexture, this.groupFramebuffer);
+    free(this.stageTexture, this.stageFramebuffer);
+    free(this.backdropTexture, this.backdropFramebuffer);
+    free(this.contentTexture, this.contentFramebuffer);
+  }
+
+  /**
+   * Whether `mode` can take the fixed-function GL-blend fast path. In a
+   * scene-linear (float) doc, multiply/screen must blend in sRGB (the shader
+   * path, sRGB-wrapped) to keep their look, so only normal/add stay fixed —
+   * those are correct composited in linear. 8-bit docs keep all four.
+   */
+  private fixedMode(mode: BlendMode): boolean {
+    if (isFloatColor(this.gl)) return mode === 'normal' || mode === 'add';
+    return FIXED_MODES.has(mode);
+  }
+
+  /** Program + VAO must already be bound. */
+  private drawQuad(texture: WebGLTexture, matrix: Float32Array, opacity: number): void {
+    const gl = this.gl;
+    gl.uniformMatrix3fv(this.uMatrix, false, matrix);
+    gl.uniform1f(this.uOpacity, opacity);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  /**
+   * Convert a freshly-uploaded sRGB texture (an imported image / text raster) to
+   * linear-light in place, for scene-linear (float) docs. No-op for 8-bit docs.
+   * `framebuffer` must be bound to `texture` (its render target). Uses a transient
+   * same-size scratch so it works for any texture size (incl. supersampled text).
+   */
+  linearizeUpload(framebuffer: WebGLFramebuffer, width: number, height: number): void {
+    const gl = this.gl;
+    if (!isFloatColor(gl)) return;
+    const tmp = createTexture(gl, width, height);
+    const tmpFbo = createFramebuffer(gl, tmp);
+    // Copy the sRGB upload aside, then decode it back into the target.
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tmpFbo);
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, width, height);
+    gl.useProgram(this.srgbDecodeProgram);
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix3fv(this.uSrgbDecodeMatrix, false, DOC_SPACE_MATRIX);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tmp);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.deleteFramebuffer(tmpFbo);
+    gl.deleteTexture(tmp);
+  }
+
+  /** Fill the document quad with an opaque screen-fixed transparency checker. */
+  private drawChecker(matrix: Float32Array, square: number): void {
+    const gl = this.gl;
+    gl.useProgram(this.checkerProgram);
+    gl.disable(gl.BLEND); // opaque fill; the stage draws over it next
+    gl.uniformMatrix3fv(this.uCheckerMatrix, false, matrix);
+    gl.uniform1f(this.uCheckerSquare, Math.max(2, square));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND);
+  }
+}
+
+/**
+ * Fixed-function-expressible blend modes (premultiplied alpha): only
+ * normal/add/multiply/screen. Every other mode is composited in a shader (see
+ * `compositeResult`), which reads the backdrop. `drawTextureOnto` (merge-down)
+ * still only fixed-blends, so an advanced mode falls back to normal there.
+ */
+function applyBlendMode(gl: WebGL2RenderingContext, mode: BlendMode): void {
+  switch (mode) {
+    case 'add':
+      // Additive (Linear Dodge): add COLOUR, but keep normal over-coverage for
+      // ALPHA. Adding alpha too (ONE,ONE) is fine on 8-bit (clamped to 1) but on
+      // float buffers it pushes alpha past 1.0 — and the premultiplied composite
+      // then divides by that inflated alpha, collapsing glow/fire to dark. So
+      // blend RGB additively while compositing alpha normally (stays ≤ 1).
+      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      break;
+    case 'multiply':
+      gl.blendFunc(gl.DST_COLOR, gl.ONE_MINUS_SRC_ALPHA);
+      break;
+    case 'screen':
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+      break;
+    default:
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      break;
+  }
+}
+
+/**
+ * Build the column-major mat3 mapping the unit quad to clip space:
+ * unit quad → document px → screen CSS px (viewport transform) → clip.
+ * Must stay consistent with utils/coords.ts.
+ */
+function unitQuadToClipMatrix(
+  vp: ViewportState,
+  view: Size,
+  doc: Size,
+): Float32Array {
+  const cos = Math.cos(vp.rotation);
+  const sin = Math.sin(vp.rotation);
+  const s = vp.scale;
+  const { width: dw, height: dh } = doc;
+
+  // screen = center + offset + R·s·(docPoint − docCenter), docPoint = (u·dw, v·dh)
+  const a = s * cos * dw;
+  const b = -s * sin * dh;
+  const tx = view.width / 2 + vp.offsetX - s * (cos * (dw / 2) - sin * (dh / 2));
+  const d = s * sin * dw;
+  const e = s * cos * dh;
+  const ty = view.height / 2 + vp.offsetY - s * (sin * (dw / 2) + cos * (dh / 2));
+
+  // clip.x = 2·screen.x/viewW − 1 ; clip.y = 1 − 2·screen.y/viewH
+  const kx = 2 / view.width;
+  const ky = 2 / view.height;
+
+  // Column-major.
+  return new Float32Array([
+    kx * a, -ky * d, 0,
+    kx * b, -ky * e, 0,
+    kx * tx - 1, 1 - ky * ty, 1,
+  ]);
+}

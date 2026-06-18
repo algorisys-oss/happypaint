@@ -1,0 +1,71 @@
+.tool-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.tool-menu__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.tool-menu__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 41;
+  min-width: 240px;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  display: flex;
+  flex-direction: column;
+}
+
+.tool-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.tool-menu__item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.tool-menu__item.is-active {
+  color: var(--accent);
+}
+
+.tool-menu__item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Fixed-width icon column keeps labels aligned. */
+.tool-menu__icon {
+  display: inline-flex;
+  width: 18px;
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.tool-menu__item.is-active .tool-menu__icon {
+  color: var(--accent);
+}
+
+.tool-menu__divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}

@@ -1,0 +1,308 @@
+import type { Component } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import { pushEscape } from '../../utils/escape-stack';
+import Trash2 from 'lucide-solid/icons/trash-2';
+import Stamp from 'lucide-solid/icons/stamp';
+import Upload from 'lucide-solid/icons/upload';
+import { BRUSH_CATEGORIES, BRUSH_PRESETS } from '../../engine/brush/brush-presets';
+import { tipMaskToBase64 } from '../../engine/brush/brush-tips';
+import { imageToTipMask, TIP_SIZE } from '../../engine/brush/tip-mask';
+import { applyBrush, brushState, effectiveBrush, setPreset } from '../../state/brush-store';
+import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
+import { captureBrushTip } from '../../state/document-store';
+import { flashNotice } from '../../state/ui-store';
+import { brushThumbnail } from './brush-thumbnail';
+
+/**
+ * BrushLibrary — modal listing built-in presets and the user's saved brushes,
+ * plus "save current brush" and "Capture brush" (turn what you drew into a
+ * custom stamp tip, Photoshop/Krita style).
+ */
+
+const [open, setOpen] = createSignal(false);
+export const openBrushLibrary = () => setOpen(true);
+
+/** Render a 128² coverage mask as a preview (dark = opaque ink on white). */
+function maskPreviewUrl(data: Uint8Array, size: number): string {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return '';
+  const img = ctx.createImageData(size, size);
+  for (let i = 0; i < size * size; i++) {
+    const v = 255 - data[i]; // coverage → ink
+    img.data[i * 4] = v;
+    img.data[i * 4 + 1] = v;
+    img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c.toDataURL();
+}
+
+const BrushLibrary: Component = () => {
+  const [name, setName] = createSignal('');
+  const [query, setQuery] = createSignal('');
+  // Esc closes the modal (topmost overlay).
+  createEffect(() => {
+    if (open()) onCleanup(pushEscape(() => setOpen(false)));
+  });
+
+  const save = () => {
+    const b = addCustomBrush(name() || 'My brush', effectiveBrush());
+    applyBrush(b); // keep editing the brush you just saved
+    setName('');
+  };
+
+  // ── Custom stamp tip: from the canvas ("Capture") or an image file ("Import") ──
+  const [captured, setCaptured] = createSignal<{ base64: string; url: string } | null>(null);
+  const [invert, setInvert] = createSignal(false);
+  // When set, the pending tip came from this image (so Invert re-processes it,
+  // not the canvas).
+  const [imported, setImported] = createSignal<ImageBitmap | null>(null);
+  let fileInput: HTMLInputElement | undefined;
+
+  const setMaskFromData = (data: Uint8Array | null, emptyMsg: string): void => {
+    if (!data) {
+      flashNotice(emptyMsg);
+      return;
+    }
+    setCaptured({ base64: tipMaskToBase64(data), url: maskPreviewUrl(data, TIP_SIZE) });
+  };
+
+  const doCapture = (inv: boolean) => {
+    setImported(null);
+    setInvert(inv);
+    const tip = captureBrushTip(inv);
+    setMaskFromData(tip?.data ?? null, 'Nothing to capture — draw something first');
+  };
+
+  const applyImport = (inv: boolean) => {
+    const bmp = imported();
+    if (!bmp) return;
+    setInvert(inv);
+    setMaskFromData(imageToTipMask(bmp, bmp.width, bmp.height, inv), 'Could not read that image');
+  };
+
+  const onPickFile = async (e: Event & { currentTarget: HTMLInputElement }) => {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = ''; // allow re-picking the same file
+    if (!file) return;
+    try {
+      setImported(await createImageBitmap(file));
+      applyImport(invert());
+    } catch {
+      flashNotice('Could not read that image');
+    }
+  };
+
+  // Invert toggle re-processes whichever source the pending tip came from.
+  const reinvert = (inv: boolean) => (imported() ? applyImport(inv) : doCapture(inv));
+
+  const saveCaptured = () => {
+    const cap = captured();
+    if (!cap) return;
+    // A captured/imported stamp reads best with a little spacing between dabs.
+    const settings = { ...effectiveBrush(), spacing: Math.max(effectiveBrush().spacing, 0.1) };
+    const b = addCapturedBrush(name() || (imported() ? 'Imported brush' : 'Captured brush'), settings, cap.base64);
+    applyBrush(b);
+    setCaptured(null);
+    setImported(null);
+    setInvert(false);
+    setName('');
+  };
+
+  const cancelCapture = () => {
+    setCaptured(null);
+    setImported(null);
+    setInvert(false);
+  };
+
+  const matches = (n: string, cat?: string) => {
+    const q = query().trim().toLowerCase();
+    if (!q) return true;
+    return n.toLowerCase().includes(q) || (cat ?? '').toLowerCase().includes(q);
+  };
+  const presetsFor = (cat: string) =>
+    BRUSH_PRESETS.filter((p) => p.category === cat && matches(p.name, p.category));
+  const customMatches = () => customBrushes().filter((b) => matches(b.name));
+  const anyResults = () =>
+    BRUSH_CATEGORIES.some((c) => presetsFor(c).length > 0) || customMatches().length > 0;
+
+  return (
+    <Portal>
+      <Show when={open()}>
+        <div class="brush-lib__backdrop" onClick={() => setOpen(false)}>
+          <div class="brush-lib" onClick={(e) => e.stopPropagation()}>
+            <header class="brush-lib__header">
+              <span>Brushes</span>
+              <button class="brush-lib__close" aria-label="Close" onClick={() => setOpen(false)}>
+                ✕
+              </button>
+            </header>
+
+            <div class="brush-lib__search">
+              <input
+                class="brush-lib__search-input"
+                type="search"
+                placeholder="Search brushes…"
+                value={query()}
+                onInput={(e) => setQuery(e.currentTarget.value)}
+              />
+            </div>
+
+            <For each={BRUSH_CATEGORIES}>
+              {(cat) => {
+                const presets = () => presetsFor(cat);
+                return (
+                  <Show when={presets().length > 0}>
+                    <div class="brush-lib__section">{cat}</div>
+                    <div class="brush-lib__grid">
+                      <For each={presets()}>
+                        {(p) => {
+                          const thumb = brushThumbnail(p.id, p);
+                          return (
+                            <button
+                              class="brush-lib__item"
+                              classList={{ 'is-active': brushState.presetId === p.id }}
+                              onClick={() => {
+                                setPreset(p.id);
+                                setOpen(false);
+                              }}
+                            >
+                              <Show when={thumb}>
+                                <img class="brush-lib__thumb" src={thumb!} alt="" />
+                              </Show>
+                              <span class="brush-lib__item-name">{p.name}</span>
+                            </button>
+                          );
+                        }}
+                      </For>
+                    </div>
+                  </Show>
+                );
+              }}
+            </For>
+
+            <Show when={!anyResults()}>
+              <div class="brush-lib__empty">No brushes match “{query()}”.</div>
+            </Show>
+
+            <Show when={customMatches().length > 0}>
+              <div class="brush-lib__section">My brushes</div>
+              <div class="brush-lib__grid">
+                <For each={customMatches()}>
+                  {(b) => {
+                    const thumb = brushThumbnail(b.id, b);
+                    return (
+                    <div class="brush-lib__custom" classList={{ 'is-active': brushState.presetId === b.id }}>
+                      <button
+                        class="brush-lib__item brush-lib__item--custom"
+                        onClick={() => {
+                          applyBrush(b);
+                          setOpen(false);
+                        }}
+                      >
+                        <Show when={thumb}>
+                          <img class="brush-lib__thumb" src={thumb!} alt="" />
+                        </Show>
+                        <span class="brush-lib__item-name">{b.name}</span>
+                      </button>
+                      <button
+                        class="brush-lib__del"
+                        aria-label={`Delete ${b.name}`}
+                        data-tip="Delete brush"
+                        onClick={() => removeCustomBrush(b.id)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+
+            <Show
+              when={captured()}
+              fallback={
+                <div class="brush-lib__save">
+                  <input
+                    class="brush-lib__name"
+                    placeholder="New brush name…"
+                    value={name()}
+                    onInput={(e) => setName(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') save();
+                    }}
+                  />
+                  <button class="button" onClick={() => save()}>
+                    Save current
+                  </button>
+                  <button
+                    class="button"
+                    data-tip="Turn what you drew (active layer / selection) into a brush stamp"
+                    onClick={() => doCapture(invert())}
+                  >
+                    <Stamp size={15} /> Capture brush
+                  </button>
+                  <button
+                    class="button"
+                    data-tip="Make a brush stamp from an image file (PNG / JPEG)"
+                    onClick={() => fileInput?.click()}
+                  >
+                    <Upload size={15} /> Import image
+                  </button>
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void onPickFile(e)}
+                  />
+                </div>
+              }
+            >
+              {(cap) => (
+                <div class="brush-lib__capture">
+                  <img class="brush-lib__capture-preview" src={cap().url} alt="Brush tip preview" />
+                  <div class="brush-lib__capture-fields">
+                    <input
+                      class="brush-lib__name"
+                      placeholder={imported() ? 'Imported brush name…' : 'Captured brush name…'}
+                      value={name()}
+                      onInput={(e) => setName(e.currentTarget.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') saveCaptured();
+                      }}
+                    />
+                    <label class="brush-lib__capture-invert">
+                      <input
+                        type="checkbox"
+                        checked={invert()}
+                        onChange={(e) => reinvert(e.currentTarget.checked)}
+                      />
+                      Invert
+                    </label>
+                  </div>
+                  <div class="brush-lib__capture-actions">
+                    <button class="button button--primary" onClick={() => saveCaptured()}>
+                      Save brush
+                    </button>
+                    <button class="button" onClick={() => cancelCapture()}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </Show>
+          </div>
+        </div>
+      </Show>
+    </Portal>
+  );
+};
+
+export default BrushLibrary;

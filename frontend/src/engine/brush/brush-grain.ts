@@ -1,0 +1,241 @@
+/**
+ * brush-grain — Krita-style texture/grain. A tileable grayscale pattern is
+ * multiplied into the stroke's coverage in *document* space, so the grain stays
+ * fixed to the canvas as you paint (like real paper tooth). Patterns are
+ * generated lazily (tileable, no binary assets) and cached by the renderer.
+ */
+
+export interface GrainPattern {
+  id: string;
+  name: string;
+  generate: () => { size: number; data: Uint8Array };
+}
+
+import { mulberry32 } from '../util/rng';
+
+const SIZE = 256;
+
+/** Tileable value noise: a wrapped lattice, smoothstep-interpolated. Seeded by
+ *  `grid` so every generation is identical (deterministic for replay). */
+function valueNoise(grid: number): Float32Array {
+  const rng = mulberry32((Math.imul(grid, 0x9e3779b1) ^ 0x85ebca6b) >>> 0);
+  const rnd = new Float32Array(grid * grid);
+  for (let i = 0; i < rnd.length; i++) rnd[i] = rng();
+  const at = (gx: number, gy: number) =>
+    rnd[((gy % grid) + grid) % grid * grid + (((gx % grid) + grid) % grid)];
+  const out = new Float32Array(SIZE * SIZE);
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const fx = (x / SIZE) * grid;
+      const fy = (y / SIZE) * grid;
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const sx = smooth(fx - x0);
+      const sy = smooth(fy - y0);
+      const v00 = at(x0, y0);
+      const v10 = at(x0 + 1, y0);
+      const v01 = at(x0, y0 + 1);
+      const v11 = at(x0 + 1, y0 + 1);
+      const top = v00 + (v10 - v00) * sx;
+      const bot = v01 + (v11 - v01) * sx;
+      out[y * SIZE + x] = top + (bot - top) * sy;
+    }
+  }
+  return out;
+}
+
+// Grain is a height/tooth map (0 = valley, 1 = peak) the shader thresholds
+// against coverage, so spread values across the full 0..1 range for real bite.
+function noiseTip(grid: number): { size: number; data: Uint8Array } {
+  const n = valueNoise(grid);
+  const data = new Uint8Array(SIZE * SIZE);
+  for (let i = 0; i < data.length; i++) {
+    const c = Math.min(1, Math.max(0, (n[i] - 0.5) * 1.4 + 0.5)); // a little contrast
+    data[i] = Math.round(c * 255);
+  }
+  return { size: SIZE, data };
+}
+
+function canvasWeave(): { size: number; data: Uint8Array } {
+  const data = new Uint8Array(SIZE * SIZE);
+  const threads = 40;
+  const jitter = valueNoise(48); // slight irregularity so it doesn't look digital
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const sx = 0.5 + 0.5 * Math.sin((x / SIZE) * Math.PI * 2 * threads);
+      const sy = 0.5 + 0.5 * Math.sin((y / SIZE) * Math.PI * 2 * threads);
+      const weave = Math.max(sx, sy); // crosshatched over/under
+      const g = weave * 0.9 + 0.1 * jitter[y * SIZE + x];
+      data[y * SIZE + x] = Math.round(Math.min(1, g) * 255);
+    }
+  }
+  return { size: SIZE, data };
+}
+
+/**
+ * Halftone / screentone — a regular grid of round dots (peaks) on empty valleys.
+ * Thresholded against coverage it deposits crisp tone dots wherever the brush
+ * passes (manga/comic shading). The grain `scale` (tile size in doc px) sets the
+ * dot frequency; 8 dots span one tile.
+ */
+function halftoneDots(): { size: number; data: Uint8Array } {
+  const data = new Uint8Array(SIZE * SIZE);
+  const cells = 8; // dots per tile edge (SIZE divisible → tiles seamlessly)
+  const cell = SIZE / cells;
+  const r = cell * 0.42; // dot radius (< cell/2 → dots stay separated)
+  const edge = 1.2; // anti-alias width (px) so dots aren't jagged
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const cx = (Math.floor(x / cell) + 0.5) * cell;
+      const cy = (Math.floor(y / cell) + 0.5) * cell;
+      const d = Math.hypot(x - cx, y - cy);
+      const t = Math.min(1, Math.max(0, (r - d) / edge + 0.5));
+      data[y * SIZE + x] = Math.round(t * t * (3 - 2 * t) * 255);
+    }
+  }
+  return { size: SIZE, data };
+}
+
+/** Sum several tileable value-noise octaves into one fractal (fBm) field 0..1. */
+function fractalNoise(grids: number[], amps: number[]): Float32Array {
+  const out = new Float32Array(SIZE * SIZE);
+  let total = 0;
+  for (let k = 0; k < grids.length; k++) {
+    const n = valueNoise(grids[k]);
+    const a = amps[k];
+    for (let i = 0; i < out.length; i++) out[i] += n[i] * a;
+    total += a;
+  }
+  for (let i = 0; i < out.length; i++) out[i] /= total || 1;
+  return out;
+}
+
+/** Turn a 0..1 field into bytes, pushing values out from the mid for more bite. */
+function fieldToBytes(field: Float32Array, contrast: number): { size: number; data: Uint8Array } {
+  const data = new Uint8Array(SIZE * SIZE);
+  for (let i = 0; i < data.length; i++) {
+    const c = Math.min(1, Math.max(0, (field[i] - 0.5) * contrast + 0.5));
+    data[i] = Math.round(c * 255);
+  }
+  return { size: SIZE, data };
+}
+
+/** Rough cold-press paper: chunky fractal tooth (coarse octaves, high contrast). */
+function roughPaper(): { size: number; data: Uint8Array } {
+  return fieldToBytes(fractalNoise([12, 24, 48], [1, 0.55, 0.28]), 1.7);
+}
+
+/** Concrete / stucco: broad fractal mottle, gentle contrast. */
+function concrete(): { size: number; data: Uint8Array } {
+  return fieldToBytes(fractalNoise([6, 12, 24, 48, 96], [1, 0.7, 0.5, 0.32, 0.2]), 1.25);
+}
+
+/** Fine speckle: high-frequency noise for a sandy, even tooth. */
+function speckle(): { size: number; data: Uint8Array } {
+  return fieldToBytes(fractalNoise([96, 160], [1, 0.5]), 1.9);
+}
+
+/** Linen: a fine over/under weave (more threads than Canvas) over light noise. */
+function linen(): { size: number; data: Uint8Array } {
+  const data = new Uint8Array(SIZE * SIZE);
+  const threads = 88;
+  const jitter = fractalNoise([32, 64], [1, 0.5]);
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const sx = 0.5 + 0.5 * Math.sin((x / SIZE) * Math.PI * 2 * threads);
+      const sy = 0.5 + 0.5 * Math.sin((y / SIZE) * Math.PI * 2 * threads);
+      const weave = Math.max(sx, sy);
+      const g = weave * 0.82 + 0.18 * jitter[y * SIZE + x];
+      data[y * SIZE + x] = Math.round(Math.min(1, g) * 255);
+    }
+  }
+  return { size: SIZE, data };
+}
+
+/** Cross-hatch: two sets of diagonal ridges (a peaks-on-valleys hatch tooth). */
+function crossHatch(): { size: number; data: Uint8Array } {
+  const data = new Uint8Array(SIZE * SIZE);
+  const lines = 18; // ridges per diagonal per tile (integer → tiles seamlessly)
+  const k = (Math.PI * 2 * lines) / SIZE;
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const a = 0.5 + 0.5 * Math.sin((x + y) * k);
+      const b = 0.5 + 0.5 * Math.sin((x - y) * k);
+      data[y * SIZE + x] = Math.round(Math.max(a, b) * 255);
+    }
+  }
+  return { size: SIZE, data };
+}
+
+export const BRUSH_GRAINS: GrainPattern[] = [
+  { id: 'canvas', name: 'Canvas', generate: canvasWeave },
+  { id: 'paper', name: 'Paper', generate: () => noiseTip(64) },
+  { id: 'grain', name: 'Grain', generate: () => noiseTip(24) },
+  { id: 'rough', name: 'Rough', generate: roughPaper },
+  { id: 'concrete', name: 'Concrete', generate: concrete },
+  { id: 'speckle', name: 'Speckle', generate: speckle },
+  { id: 'linen', name: 'Linen', generate: linen },
+  { id: 'hatch', name: 'Hatch', generate: crossHatch },
+  { id: 'halftone', name: 'Halftone', generate: halftoneDots },
+];
+
+// ── Custom (imported) grain textures ──────────────────────────────────────
+// Registered at runtime from an imported image, mirroring custom image tips:
+// the SIZE² grayscale bytes are stored as base64 and decoded lazily on first
+// use (the renderer caches the GL texture by id). The custom-grains store
+// persists them and re-registers on load.
+const customGrains = new Map<string, GrainPattern>();
+
+/** Base64 of a SIZE² grayscale grain's raw bytes. */
+export function grainToBase64(data: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < data.length; i += chunk) {
+    bin += String.fromCharCode(...data.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function base64ToGrain(base64: string): { size: number; data: Uint8Array } {
+  const bin = atob(base64);
+  const data = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i);
+  return { size: Math.round(Math.sqrt(data.length)), data };
+}
+
+/** Register a custom grain by id (decoded lazily, then memoised). */
+export function registerGrain(id: string, base64: string, name: string): void {
+  let cached: { size: number; data: Uint8Array } | null = null;
+  customGrains.set(id, { id, name, generate: () => (cached ??= base64ToGrain(base64)) });
+}
+
+/**
+ * Sample an image into a SIZE² grayscale grain (luminance = tooth height), cover-
+ * fitting so the whole tile is filled. Returns raw SIZE² bytes (base64 via
+ * `grainToBase64`). Tiles via REPEAT in the shader (cover-fit may seam — fine for
+ * a tooth map).
+ */
+export function imageToGrain(src: CanvasImageSource, w: number, h: number): Uint8Array | null {
+  const c = document.createElement('canvas');
+  c.width = SIZE;
+  c.height = SIZE;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const scale = Math.max(SIZE / w, SIZE / h); // cover
+  const dw = w * scale;
+  const dh = h * scale;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, w, h, (SIZE - dw) / 2, (SIZE - dh) / 2, dw, dh);
+  const px = ctx.getImageData(0, 0, SIZE, SIZE).data;
+  const data = new Uint8Array(SIZE * SIZE);
+  for (let i = 0; i < data.length; i++) {
+    data[i] = Math.round(0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]);
+  }
+  return data;
+}
+
+export function getGrain(id: string): GrainPattern | null {
+  return BRUSH_GRAINS.find((g) => g.id === id) ?? customGrains.get(id) ?? null;
+}

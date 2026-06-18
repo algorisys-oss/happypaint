@@ -1,0 +1,49 @@
+import type { Layer, LayerNode } from './layer';
+import { createLayer, destroyLayer, isGroup } from './layer';
+
+/**
+ * PaintDocument — the document model: dimensions plus an ordered node tree
+ * (index 0 = bottom). Nodes are paint layers or single-level groups.
+ * Pixels live in each paint layer's GPU texture.
+ */
+
+export interface PaintDocument {
+  /** Document size in document pixels (independent of screen/zoom). */
+  width: number;
+  height: number;
+  /** Bottom-to-top. */
+  layers: LayerNode[];
+}
+
+export function createDocument(
+  gl: WebGL2RenderingContext,
+  width: number,
+  height: number,
+): PaintDocument {
+  if (width <= 0 || height <= 0) {
+    throw new Error(`Invalid document size ${width}x${height}`);
+  }
+  return {
+    width,
+    height,
+    layers: [
+      createLayer(gl, width, height, 'Background', [1, 1, 1, 1]),
+      createLayer(gl, width, height, 'Layer 1'),
+    ],
+  };
+}
+
+export function destroyDocument(gl: WebGL2RenderingContext, doc: PaintDocument): void {
+  for (const layer of flattenPaintLayers(doc.layers)) destroyLayer(gl, layer);
+  doc.layers.length = 0;
+}
+
+/** All paint layers in the tree, bottom-to-top, depth-first. */
+export function flattenPaintLayers(nodes: LayerNode[]): Layer[] {
+  const out: Layer[] = [];
+  for (const node of nodes) {
+    if (isGroup(node)) out.push(...node.children);
+    else out.push(node);
+  }
+  return out;
+}

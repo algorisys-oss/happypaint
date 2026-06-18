@@ -1,0 +1,233 @@
+import { A, useNavigate } from '@solidjs/router';
+import type { Component } from 'solid-js';
+import { createResource, createSignal, For, lazy, onCleanup, Show } from 'solid-js';
+import Plus from 'lucide-solid/icons/plus';
+import FolderOpen from 'lucide-solid/icons/folder-open';
+import BookOpen from 'lucide-solid/icons/book-open';
+import Cloud from 'lucide-solid/icons/cloud';
+import Trash2 from 'lucide-solid/icons/trash-2';
+import Copy from 'lucide-solid/icons/copy';
+import AppLogo from '../components/app-logo/app-logo';
+import NewDocumentDialog from '../components/new-document-dialog/new-document-dialog';
+import type { NewDocumentSpec } from '../components/new-document-dialog/new-document-dialog';
+import type { StoredDocMeta } from '../storage/document-db';
+import { deleteDocument, getDocument, listDocuments, putDocument } from '../storage/document-db';
+import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
+import { importHappyPaintBlob } from '../storage/import-document';
+import { isCloudStorageAvailable } from '../storage/cloud';
+import { psdToStored, PSD_EXT } from '../storage/psd-file';
+import { resetTextStyle } from '../state/text-store';
+
+const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
+
+/**
+ * Gallery (home) — saved documents from IndexedDB: open, delete, create new.
+ */
+
+const Gallery: Component = () => {
+  const navigate = useNavigate();
+  const [docs, { refetch }] = createResource(listDocuments);
+  const [dialogOpen, setDialogOpen] = createSignal(false);
+  const [cloudOpen, setCloudOpen] = createSignal(false);
+
+  // Object URLs for thumbnails, revoked on route teardown.
+  const urls: string[] = [];
+  onCleanup(() => urls.forEach((u) => URL.revokeObjectURL(u)));
+  const thumbUrl = (doc: StoredDocMeta) => {
+    if (!doc.thumbnail) return null;
+    const url = URL.createObjectURL(doc.thumbnail);
+    urls.push(url);
+    return url;
+  };
+
+  const create = async (spec: NewDocumentSpec) => {
+    const id = crypto.randomUUID();
+    await putDocument(
+      {
+        id,
+        name: spec.name,
+        width: spec.width,
+        height: spec.height,
+        dpi: spec.dpi,
+        depth: spec.depth,
+        updatedAt: Date.now(),
+        thumbnail: null,
+      },
+      { id, layers: [] },
+    );
+    // A brand-new canvas starts from a clean slate: drop any text style picked
+    // up from a previously-edited document (e.g. a leftover outline/background).
+    resetTextStyle();
+    navigate(`/editor/${id}`);
+  };
+
+  const remove = async (id: string) => {
+    await deleteDocument(id);
+    refetch();
+  };
+
+  // Duplicate a document: copy its stored meta + layer data under a fresh id.
+  const clone = async (id: string) => {
+    const stored = await getDocument(id);
+    if (!stored) return;
+    const newId = crypto.randomUUID();
+    await putDocument(
+      { ...stored.meta, id: newId, name: `${stored.meta.name} copy`, updatedAt: Date.now() },
+      { id: newId, layers: stored.data.layers },
+    );
+    refetch();
+  };
+
+  let fileInput: HTMLInputElement | undefined;
+
+  const importPsd = async (file: File) => {
+    const buffer = await file.arrayBuffer();
+    const name = file.name.replace(/\.psd$/i, '') || 'Imported';
+    const psd = await psdToStored(buffer, name);
+    const id = crypto.randomUUID();
+    await putDocument(
+      {
+        id,
+        name: psd.name,
+        width: psd.width,
+        height: psd.height,
+        dpi: psd.dpi,
+        depth: '8-bit',
+        updatedAt: Date.now(),
+        thumbnail: null,
+      },
+      { id, layers: psd.layers },
+    );
+    if (psd.flattened) {
+      alert('Imported. Note: text / adjustment / smart-object layers were flattened to pixels.');
+    }
+    navigate(`/editor/${id}`);
+  };
+
+  const importFile = async (file: File) => {
+    try {
+      if (/\.psd$/i.test(file.name) || file.type === 'image/vnd.adobe.photoshop') {
+        await importPsd(file);
+        return;
+      }
+      const id = await importHappyPaintBlob(file); // fresh id — never clobbers
+      navigate(`/editor/${id}`);
+    } catch (e) {
+      alert(`Couldn't open file: ${(e as Error).message}`);
+    }
+  };
+
+  // Open a `.happypaint` Blob downloaded from cloud storage.
+  const openCloudBlob = async (blob: Blob, name: string) => {
+    try {
+      const id = await importHappyPaintBlob(blob, name);
+      navigate(`/editor/${id}`);
+    } catch (e) {
+      alert(`Couldn't open file: ${(e as Error).message}`);
+    }
+  };
+
+  return (
+    <main class="gallery">
+      <header class="gallery__header">
+        <AppLogo size={56} />
+        <div class="gallery__titles">
+          <h1>HappyPaint</h1>
+          <p>A painting app for artists — Procreate &amp; Krita inspired.</p>
+        </div>
+      </header>
+
+      <section class="gallery__actions">
+        <button class="button button--primary" onClick={() => setDialogOpen(true)}>
+          <Plus size={16} /> New drawing
+        </button>
+        <button class="button" onClick={() => fileInput?.click()}>
+          <FolderOpen size={16} /> Open file
+        </button>
+        <Show when={isCloudStorageAvailable()}>
+          <button class="button" onClick={() => setCloudOpen(true)}>
+            <Cloud size={16} /> Google Drive
+          </button>
+        </Show>
+        <A class="button" href="/docs">
+          <BookOpen size={16} /> Guide
+        </A>
+        <input
+          ref={fileInput}
+          type="file"
+          accept={`${HAPPYPAINT_EXT},${PSD_EXT}`}
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const f = e.currentTarget.files?.[0];
+            e.currentTarget.value = ''; // allow re-picking the same file
+            if (f) void importFile(f);
+          }}
+        />
+      </section>
+
+      <section class="gallery__grid">
+        <For each={docs() ?? []}>
+          {(doc) => (
+            <div class="doc-card" onClick={() => navigate(`/editor/${doc.id}`)}>
+              <div class="doc-card__thumb">
+                <Show when={thumbUrl(doc)} fallback={<span class="doc-card__empty">empty</span>}>
+                  {(url) => <img src={url()} alt={doc.name} />}
+                </Show>
+              </div>
+              <div class="doc-card__info">
+                <span class="doc-card__name" title={doc.name}>
+                  {doc.name}
+                </span>
+                <span class="doc-card__meta">
+                  {doc.width}×{doc.height} · {new Date(doc.updatedAt).toLocaleDateString()}
+                </span>
+              </div>
+              <div class="doc-card__actions">
+                <button
+                  class="doc-card__action"
+                  data-tip="Duplicate drawing"
+                  aria-label={`Duplicate ${doc.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void clone(doc.id);
+                  }}
+                >
+                  <Copy size={15} />
+                </button>
+                <button
+                  class="doc-card__action doc-card__action--danger"
+                  data-tip="Delete drawing"
+                  aria-label={`Delete ${doc.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (confirm(`Delete "${doc.name}"? This can't be undone.`)) void remove(doc.id);
+                  }}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            </div>
+          )}
+        </For>
+      </section>
+
+      <Show when={dialogOpen()}>
+        <NewDocumentDialog onCreate={(spec) => void create(spec)} onClose={() => setDialogOpen(false)} />
+      </Show>
+
+      <Show when={cloudOpen()}>
+        <CloudStorageDialog
+          initialMode="load"
+          onClose={() => setCloudOpen(false)}
+          onOpenBlob={(blob, name) => openCloudBlob(blob, name)}
+        />
+      </Show>
+
+      <footer class="gallery__footer">
+        © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd · HappyPaint v{__APP_VERSION__}
+      </footer>
+    </main>
+  );
+};
+
+export default Gallery;

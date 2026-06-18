@@ -1,0 +1,230 @@
+.statusbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 4px;
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 11px;
+  user-select: none;
+  -webkit-user-select: none;
+  /* Do NOT clip here: the bar sits on the bottom edge so its tooltips open
+     upward (out of the bar's box). `overflow: hidden` would swallow them on
+     every device. Page-edge spill is already guarded by `.app-shell`
+     (overflow: hidden), so the bar itself must stay visible. */
+  overflow: visible;
+}
+
+.statusbar__section {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding: 0 9px;
+  border-right: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.statusbar__section:last-child {
+  border-right: none;
+}
+
+/* Document-size readout reads as a section but acts as a button (opens props). */
+.statusbar__doc-btn {
+  background: none;
+  border: none;
+  border-right: 1px solid var(--border);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.statusbar__doc-btn:hover {
+  background: var(--surface-hover, rgba(255, 255, 255, 0.06));
+}
+
+.statusbar__spacer {
+  flex: 1;
+  min-width: 8px;
+}
+
+.statusbar__version {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
+
+.statusbar__strong {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.statusbar__muted {
+  opacity: 0.65;
+}
+
+.statusbar__num {
+  font-variant-numeric: tabular-nums;
+  font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 10px;
+}
+
+.statusbar__coords {
+  gap: 10px;
+}
+
+.statusbar__coords span {
+  font-variant-numeric: tabular-nums;
+  font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 10px;
+  min-width: 46px;
+}
+
+/* Save-state dot */
+.statusbar__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3ec46d;
+  flex-shrink: 0;
+}
+
+.statusbar__dot.is-dirty {
+  background: #e0a23c;
+}
+
+/* Colour swatch */
+.statusbar__swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* Draggable colour source for ColorDrop (drag onto the canvas to fill). */
+.statusbar__swatch--drag {
+  cursor: grab;
+  touch-action: none; /* let us own the drag gesture on touch/pen */
+}
+.statusbar__swatch--drag:active {
+  cursor: grabbing;
+}
+/* A 12px swatch is far too small to grab with a finger — enlarge the touch
+   target on coarse pointers (still fits the 26px status-bar height). */
+@media (pointer: coarse) {
+  .statusbar__swatch--drag {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+/* Rotation dial */
+.statusbar__rotate {
+  gap: 7px;
+}
+
+.statusbar__dial {
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.statusbar__dial:active {
+  cursor: grabbing;
+}
+
+.statusbar__dial-ring {
+  fill: none;
+  stroke: var(--fg-muted);
+  stroke-width: 1.4;
+  opacity: 0.55;
+}
+
+.statusbar__dial-needle {
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.statusbar__dial:hover .statusbar__dial-ring {
+  opacity: 0.9;
+}
+
+/* Button groups (zoom, history) */
+.statusbar__group {
+  gap: 2px;
+}
+
+.statusbar__zoom-val {
+  min-width: 38px;
+  text-align: center;
+  /* It's a button (click → 100%) but should read like the plain number. */
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  /* The label is text, so an Apple Pencil / finger tap would start a selection
+     (or the iOS callout) and swallow the click — suppress that so the tap fires. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+.statusbar__zoom-val:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.18));
+}
+
+.statusbar__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.statusbar__btn:hover:not(:disabled) {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.statusbar__btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* Toggled-on state (e.g. grayscale value-check view). */
+.statusbar__btn.is-active {
+  background: var(--accent, #4a8cff);
+  color: #fff;
+}
+
+.statusbar__btn.is-active:hover:not(:disabled) {
+  background: var(--accent, #4a8cff);
+  color: #fff;
+}
+
+/* Compact: drop the non-essential sections on narrow screens. */
+@media (max-width: 760px) {
+  .statusbar__hide-sm {
+    display: none;
+  }
+
+  .statusbar__btn {
+    width: 30px;
+    height: 24px;
+    touch-action: manipulation;
+  }
+}

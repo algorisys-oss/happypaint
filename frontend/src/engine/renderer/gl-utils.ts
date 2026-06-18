@@ -1,0 +1,181 @@
+/**
+ * gl-utils — small WebGL2 helpers shared by the engine.
+ * No app logic here; just defensive wrappers that throw with useful messages
+ * instead of silently returning null.
+ */
+
+export function createShader(
+  gl: WebGL2RenderingContext,
+  type: number,
+  source: string,
+): WebGLShader {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error('gl.createShader returned null');
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const info = gl.getShaderInfoLog(shader);
+    gl.deleteShader(shader);
+    throw new Error(`Shader compile failed: ${info ?? 'unknown error'}`);
+  }
+  return shader;
+}
+
+export function createProgram(
+  gl: WebGL2RenderingContext,
+  vertexSource: string,
+  fragmentSource: string,
+  /**
+   * Optional attribute → location bindings, applied before linking. Pass these
+   * when several programs share one VAO so a given attribute lives at the same
+   * location in every program (the spec doesn't otherwise guarantee it).
+   */
+  attribLocations?: Record<string, number>,
+): WebGLProgram {
+  const vs = createShader(gl, gl.VERTEX_SHADER, vertexSource);
+  const fs = createShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
+  const program = gl.createProgram();
+  if (!program) throw new Error('gl.createProgram returned null');
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  if (attribLocations) {
+    for (const [name, loc] of Object.entries(attribLocations)) {
+      gl.bindAttribLocation(program, loc, name);
+    }
+  }
+  gl.linkProgram(program);
+  // Shaders are owned by the program after linking.
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const info = gl.getProgramInfoLog(program);
+    gl.deleteProgram(program);
+    throw new Error(`Program link failed: ${info ?? 'unknown error'}`);
+  }
+  return program;
+}
+
+/**
+ * Per-document bit depth the artist picks at New-Document time (Krita-style).
+ * The web has no practical filterable/blendable 16-bit *integer* format, so we
+ * offer 8-bit + the two float depths only.
+ */
+export type ColorDepth = '8-bit' | '16-bit-float' | '32-bit-float';
+
+/** Depth used when none is stored (preserves the pre-selector 16-bit behavior). */
+export const DEFAULT_COLOR_DEPTH: ColorDepth = '16-bit-float';
+
+/**
+ * Color-buffer pixel format for the engine's RGBA layer/scratch/stroke textures.
+ * `configureColorFormat` picks it from the document's requested `ColorDepth`,
+ * downgrading where the GPU can't render/filter that format. Per-context (a
+ * WeakMap) so an offscreen preview/thumbnail context stays independent.
+ */
+export interface ColorFormat {
+  /** Texture internal format (gl.RGBA8 | gl.RGBA16F | gl.RGBA32F). */
+  internalFormat: number;
+  /** Upload/readback pixel type (gl.UNSIGNED_BYTE | gl.HALF_FLOAT | gl.FLOAT). */
+  type: number;
+  /** True when a float format is active (drives the float readback paths). */
+  float: boolean;
+  /** The *effective* depth after any GPU-capability downgrade. */
+  depth: ColorDepth;
+}
+
+const colorFormats = new WeakMap<WebGL2RenderingContext, ColorFormat>();
+
+function colorFormatFor(gl: WebGL2RenderingContext): ColorFormat {
+  return (
+    colorFormats.get(gl) ?? {
+      internalFormat: gl.RGBA8,
+      type: gl.UNSIGNED_BYTE,
+      float: false,
+      depth: '8-bit',
+    }
+  );
+}
+
+/**
+ * Select this context's color-texture format for the requested document depth,
+ * downgrading gracefully where the GPU can't support it. Call once, before
+ * creating any color texture. Returns the *effective* format (the caller can
+ * compare `.depth` to the request to tell the user about a downgrade).
+ *
+ * Rendering to float needs EXT_color_buffer_float (RGBA16F + RGBA32F). Smooth
+ * (LINEAR) sampling of a 32-bit-float texture additionally needs
+ * OES_texture_float_linear (16F linear filtering is core in WebGL2); without it
+ * we drop 32F → 16F rather than fall back to blocky NEAREST sampling.
+ */
+export function configureColorFormat(
+  gl: WebGL2RenderingContext,
+  requested: ColorDepth = DEFAULT_COLOR_DEPTH,
+): ColorFormat {
+  const rgba8: ColorFormat = {
+    internalFormat: gl.RGBA8,
+    type: gl.UNSIGNED_BYTE,
+    float: false,
+    depth: '8-bit',
+  };
+  let fmt = rgba8;
+  if (requested !== '8-bit') {
+    const canFloat = !!gl.getExtension('EXT_color_buffer_float');
+    const canFilterFloat32 = !!gl.getExtension('OES_texture_float_linear');
+    if (requested === '32-bit-float' && canFloat && canFilterFloat32) {
+      fmt = { internalFormat: gl.RGBA32F, type: gl.FLOAT, float: true, depth: '32-bit-float' };
+    } else if (canFloat) {
+      // 16-bit float — also the graceful landing spot for 32F when float-linear
+      // filtering is unavailable.
+      fmt = { internalFormat: gl.RGBA16F, type: gl.HALF_FLOAT, float: true, depth: '16-bit-float' };
+    }
+    // else: no renderable float at all → stay on RGBA8 (fmt already rgba8).
+  }
+  colorFormats.set(gl, fmt);
+  return fmt;
+}
+
+/** True if this context's color textures are float (callers pick float readback). */
+export function isFloatColor(gl: WebGL2RenderingContext): boolean {
+  return colorFormatFor(gl).float;
+}
+
+/** This context's color format (for upload sites that pass internalFormat/type). */
+export function colorFormatOf(gl: WebGL2RenderingContext): ColorFormat {
+  return colorFormatFor(gl);
+}
+
+/** Create an RGBA color texture sized width×height (format per configureColorFormat). */
+export function createTexture(
+  gl: WebGL2RenderingContext,
+  width: number,
+  height: number,
+): WebGLTexture {
+  const texture = gl.createTexture();
+  if (!texture) throw new Error('gl.createTexture returned null');
+  const fmt = colorFormatFor(gl);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, fmt.internalFormat, width, height, 0, gl.RGBA, fmt.type, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return texture;
+}
+
+/** Create a framebuffer that renders into the given texture. */
+export function createFramebuffer(
+  gl: WebGL2RenderingContext,
+  texture: WebGLTexture,
+): WebGLFramebuffer {
+  const framebuffer = gl.createFramebuffer();
+  if (!framebuffer) throw new Error('gl.createFramebuffer returned null');
+  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.deleteFramebuffer(framebuffer);
+    throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
+  }
+  return framebuffer;
+}

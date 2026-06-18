@@ -1,0 +1,446 @@
+import { type Component, For, Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
+import Pipette from 'lucide-solid/icons/pipette';
+import Wand2 from 'lucide-solid/icons/wand-2';
+import type { AdjustmentKind } from '../../engine/adjustments/adjustment-renderer';
+import type { CurvePoint } from '../../engine/brush/dynamics';
+import CurveEditor from '../brush-panel/curve-editor';
+import {
+  ADJUSTMENT_FILTER_START,
+  ADJUSTMENT_KINDS,
+  ADJUSTMENT_LABELS,
+  adjustmentsState,
+  applyAdjustment,
+  cancelAdjustment,
+  setAdjustmentParam,
+  setAdjustmentSampling,
+  startAdjustment,
+  toggleAdjustmentsMenu,
+} from '../../state/adjustments-store';
+import { pushEscape } from '../../utils/escape-stack';
+import './adjustments.css';
+
+/** Labelled slider + numeric stepper; an optional gradient track tints the bar. */
+const Slider: Component<{
+  label: string;
+  min: number;
+  max: number;
+  step?: number;
+  value: number;
+  track?: string;
+  onInput: (v: number) => void;
+}> = (props) => {
+  const set = (raw: string) => {
+    const v = Number(raw);
+    if (!Number.isNaN(v)) props.onInput(v);
+  };
+  return (
+    <div class="adj-row">
+      <span class="adj-row__label">{props.label}</span>
+      <input
+        type="range"
+        class="adj-row__range"
+        classList={{ 'has-track': !!props.track }}
+        style={props.track ? { background: props.track } : undefined}
+        min={props.min}
+        max={props.max}
+        step={props.step ?? 1}
+        value={props.value}
+        onInput={(e) => set(e.currentTarget.value)}
+      />
+      <input
+        type="number"
+        class="adj-row__num"
+        min={props.min}
+        max={props.max}
+        step={props.step ?? 1}
+        value={props.value}
+        onInput={(e) => set(e.currentTarget.value)}
+      />
+    </div>
+  );
+};
+
+// Krita's HSV/HSL adjustment "Type" options. UI only for now — every variant
+// drives the same HSV math (the alternate colour models come later).
+const HSV_TYPES = [
+  'Hue/Saturation/Value',
+  'Hue/Saturation/Lightness',
+  'Hue/Saturation/Intensity',
+  'Hue/Saturation/Luma',
+  'Blue Chroma/Red Chroma/Luma',
+];
+const HUE_TRACK =
+  'linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)';
+const SAT_TRACK = 'linear-gradient(to right,#808080,#f00)';
+const VAL_TRACK = 'linear-gradient(to right,#000,#fff)';
+
+const HueSatPanel: Component = () => {
+  const p = () => adjustmentsState.params;
+  const [type, setType] = createSignal(HSV_TYPES[0]);
+  const labels = () => type().split('/');
+
+  return (
+    <>
+      <div class="adj-row adj-row--type">
+        <span class="adj-row__label">Type</span>
+        <select value={type()} onChange={(e) => setType(e.currentTarget.value)}>
+          <For each={HSV_TYPES}>{(t) => <option value={t}>{t}</option>}</For>
+        </select>
+      </div>
+      <Slider
+        label={labels()[0]}
+        min={-180}
+        max={180}
+        value={Math.round(p().hue ?? 0)}
+        track={HUE_TRACK}
+        onInput={(v) => setAdjustmentParam({ hue: v })}
+      />
+      <Slider
+        label={labels()[1]}
+        min={-100}
+        max={100}
+        value={Math.round((p().saturation ?? 0) * 100)}
+        track={SAT_TRACK}
+        onInput={(v) => setAdjustmentParam({ saturation: v / 100 })}
+      />
+      <Slider
+        label={labels()[2]}
+        min={-100}
+        max={100}
+        value={Math.round((p().brightness ?? 0) * 100)}
+        track={VAL_TRACK}
+        onInput={(v) => setAdjustmentParam({ brightness: v / 100 })}
+      />
+    </>
+  );
+};
+
+const CR_TRACK = 'linear-gradient(to right,#0ff,#888,#f00)';
+const MG_TRACK = 'linear-gradient(to right,#f0f,#888,#0f0)';
+const YB_TRACK = 'linear-gradient(to right,#ff0,#888,#00f)';
+
+const toHex = (c?: [number, number, number]): string =>
+  '#' +
+  (c ?? [0, 0, 0])
+    .map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0'))
+    .join('');
+const fromHex = (hex: string): [number, number, number] => {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+};
+
+const pctSlider = (label: string, get: () => number, set: (n: number) => void, track?: string) => (
+  <Slider
+    label={label}
+    min={-100}
+    max={100}
+    value={Math.round(get() * 100)}
+    track={track}
+    onInput={(v) => set(v / 100)}
+  />
+);
+
+const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
+  const p = () => adjustmentsState.params;
+  return (
+    <Switch>
+      <Match when={props.kind === 'brightness-contrast'}>
+        {pctSlider('Brightness', () => p().brightness ?? 0, (v) => setAdjustmentParam({ brightness: v }))}
+        {pctSlider('Contrast', () => p().contrast ?? 0, (v) => setAdjustmentParam({ contrast: v }))}
+      </Match>
+
+      <Match when={props.kind === 'hue-saturation'}>
+        <HueSatPanel />
+      </Match>
+
+      <Match when={props.kind === 'curves'}>
+        <div class="adj-curve">
+          <CurveEditor
+            points={p().curve ?? [{ x: 0, y: 0 }, { x: 1, y: 1 }]}
+            mode={p().curveMode ?? 'smooth'}
+            onChange={(pts: CurvePoint[]) => setAdjustmentParam({ curve: pts })}
+            onModeChange={(m) => setAdjustmentParam({ curveMode: m })}
+          />
+        </div>
+      </Match>
+
+      <Match when={props.kind === 'color-balance'}>
+        {pctSlider('Cyan–Red', () => p().cyanRed ?? 0, (v) => setAdjustmentParam({ cyanRed: v }), CR_TRACK)}
+        {pctSlider('Magenta–Green', () => p().magentaGreen ?? 0, (v) => setAdjustmentParam({ magentaGreen: v }), MG_TRACK)}
+        {pctSlider('Yellow–Blue', () => p().yellowBlue ?? 0, (v) => setAdjustmentParam({ yellowBlue: v }), YB_TRACK)}
+      </Match>
+
+      <Match when={props.kind === 'gradient-map'}>
+        <div class="adj-row adj-row--color">
+          <span class="adj-row__label">Shadow</span>
+          <input
+            type="color"
+            value={toHex(p().shadow)}
+            onInput={(e) => setAdjustmentParam({ shadow: fromHex(e.currentTarget.value) })}
+          />
+        </div>
+        <div class="adj-row adj-row--color">
+          <span class="adj-row__label">Highlight</span>
+          <input
+            type="color"
+            value={toHex(p().highlight)}
+            onInput={(e) => setAdjustmentParam({ highlight: fromHex(e.currentTarget.value) })}
+          />
+        </div>
+      </Match>
+
+      <Match when={props.kind === 'color-to-alpha'}>
+        <div class="adj-row adj-row--color">
+          <span class="adj-row__label">Color</span>
+          <input
+            type="color"
+            value={toHex(p().target ?? [1, 1, 1])}
+            onInput={(e) => setAdjustmentParam({ target: fromHex(e.currentTarget.value) })}
+          />
+          <button
+            class="button button--icon adj-eyedropper"
+            classList={{ 'is-active': adjustmentsState.sampling }}
+            data-tip="Sample the colour to remove — click the canvas"
+            aria-label="Sample colour from canvas"
+            aria-pressed={adjustmentsState.sampling}
+            onClick={() => setAdjustmentSampling(!adjustmentsState.sampling)}
+          >
+            <Pipette size={16} />
+          </button>
+        </div>
+        <Slider
+          label="Threshold"
+          min={0}
+          max={100}
+          value={Math.round((p().threshold ?? 0) * 100)}
+          onInput={(v) => setAdjustmentParam({ threshold: v / 100 })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'gaussian-blur'}>
+        <Slider
+          label="Radius"
+          min={0}
+          max={50}
+          value={Math.round(p().radius ?? 0)}
+          onInput={(v) => setAdjustmentParam({ radius: v })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'motion-blur'}>
+        <Slider
+          label="Angle"
+          min={0}
+          max={360}
+          value={Math.round(p().angle ?? 0)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+        <Slider
+          label="Distance"
+          min={0}
+          max={50}
+          value={Math.round(p().distance ?? 0)}
+          onInput={(v) => setAdjustmentParam({ distance: v })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'sharpen'}>
+        {pctSlider('Amount', () => p().amount ?? 0, (v) => setAdjustmentParam({ amount: v }))}
+      </Match>
+
+      <Match when={props.kind === 'noise'}>
+        {pctSlider('Amount', () => p().amount ?? 0, (v) => setAdjustmentParam({ amount: v }))}
+        <label class="adj-check">
+          <input
+            type="checkbox"
+            checked={p().mono ?? true}
+            onChange={(e) => setAdjustmentParam({ mono: e.currentTarget.checked })}
+          />
+          Monochromatic
+        </label>
+      </Match>
+
+      <Match when={props.kind === 'line-art'}>
+        <div class="adj-row adj-row--type">
+          <span class="adj-row__label">Method</span>
+          <select
+            value={p().lineMode ?? 'sobel'}
+            onChange={(e) => {
+              // Re-seed mode-appropriate defaults so each method starts well tuned
+              // (the shared sliders mean different things in Sobel vs XDoG).
+              const mode = e.currentTarget.value as 'sobel' | 'xdog';
+              setAdjustmentParam(
+                mode === 'xdog'
+                  ? { lineMode: 'xdog', threshold: 0.5, amount: 0.5, radius: 3 }
+                  : { lineMode: 'sobel', threshold: 0.12, amount: 0.5, radius: 1 },
+              );
+            }}
+          >
+            <option value="sobel">Edges (Sobel)</option>
+            <option value="xdog">Ink (XDoG)</option>
+          </select>
+        </div>
+        <Slider
+          label="Threshold"
+          min={0}
+          max={100}
+          value={Math.round((p().threshold ?? 0.12) * 100)}
+          onInput={(v) => setAdjustmentParam({ threshold: v / 100 })}
+        />
+        <Slider
+          label="Strength"
+          min={0}
+          max={100}
+          value={Math.round((p().amount ?? 0.5) * 100)}
+          onInput={(v) => setAdjustmentParam({ amount: v / 100 })}
+        />
+        <Slider
+          label="Thickness"
+          min={1}
+          max={6}
+          value={Math.round(p().radius ?? 1)}
+          onInput={(v) => setAdjustmentParam({ radius: v })}
+        />
+        <label class="adj-check">
+          <input
+            type="checkbox"
+            checked={p().mono ?? false}
+            onChange={(e) => setAdjustmentParam({ mono: e.currentTarget.checked })}
+          />
+          White lines (for dark backgrounds)
+        </label>
+      </Match>
+    </Switch>
+  );
+};
+
+const Adjustments: Component = () => {
+  // Draggable panel position (null = default centred-bottom). Kept across
+  // sessions while the app is open.
+  const [panelPos, setPanelPos] = createSignal<{ x: number; y: number } | null>(null);
+  let panelEl: HTMLDivElement | undefined;
+  let dragOff = { x: 0, y: 0 };
+  let dragging = false;
+
+  // Pointer capture on the handle keeps every move/up coming to it even when the
+  // finger/cursor leaves the small title — reliable on touch (iPad) too.
+  const onTitleDown = (e: PointerEvent) => {
+    if ((e.target as HTMLElement).closest('input,select,button')) return;
+    e.preventDefault();
+    const r = panelEl!.getBoundingClientRect();
+    dragOff = { x: e.clientX - r.left, y: e.clientY - r.top };
+    setPanelPos({ x: r.left, y: r.top }); // pin current spot, then follow
+    dragging = true;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const onTitleMove = (e: PointerEvent) => {
+    if (!dragging) return;
+    const w = panelEl?.offsetWidth ?? 0;
+    const h = panelEl?.offsetHeight ?? 0;
+    setPanelPos({
+      x: Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - dragOff.x)),
+      y: Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - dragOff.y)),
+    });
+  };
+  const onTitleUp = (e: PointerEvent) => {
+    dragging = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      /* pointer already released */
+    }
+  };
+
+  // While a session is open, Enter applies and Esc cancels.
+  const onKey = (e: KeyboardEvent) => {
+    if (!adjustmentsState.activeKind) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      applyAdjustment();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      cancelAdjustment();
+    }
+  };
+  onMount(() => window.addEventListener('keydown', onKey, true));
+  // Esc closes the adjustments dropdown (the session handles its own Esc above).
+  createEffect(() => {
+    if (adjustmentsState.menuOpen) onCleanup(pushEscape(() => toggleAdjustmentsMenu(false)));
+  });
+  onCleanup(() => window.removeEventListener('keydown', onKey, true));
+
+  return (
+    <>
+      <div class="adjustments">
+        <button
+          class="button button--icon tip-right"
+          classList={{ 'is-active': adjustmentsState.menuOpen || !!adjustmentsState.activeKind }}
+          data-tip="Adjustments"
+          aria-label="Adjustments"
+          onClick={() => toggleAdjustmentsMenu()}
+        >
+          <Wand2 size={18} />
+        </button>
+        <Show when={adjustmentsState.menuOpen}>
+          <div class="adjustments__backdrop" onClick={() => toggleAdjustmentsMenu(false)} />
+          <div class="adjustments__menu" role="menu">
+            <For each={ADJUSTMENT_KINDS}>
+              {(kind, i) => (
+                <>
+                  <Show when={i() === ADJUSTMENT_FILTER_START}>
+                    <div class="adjustments__divider" />
+                  </Show>
+                  <button class="adjustments__item" role="menuitem" onClick={() => startAdjustment(kind)}>
+                    {ADJUSTMENT_LABELS[kind]}
+                  </button>
+                </>
+              )}
+            </For>
+          </div>
+        </Show>
+      </div>
+
+      <Show when={adjustmentsState.activeKind}>
+        {(kind) => (
+          <div
+            ref={panelEl}
+            class="adj-panel"
+            classList={{ 'adj-panel--moved': !!panelPos() }}
+            style={
+              panelPos()
+                ? { left: `${panelPos()!.x}px`, top: `${panelPos()!.y}px` }
+                : undefined
+            }
+            role="dialog"
+            aria-label={ADJUSTMENT_LABELS[kind()]}
+          >
+            <div
+              class="adj-panel__title"
+              onPointerDown={onTitleDown}
+              onPointerMove={onTitleMove}
+              onPointerUp={onTitleUp}
+              onPointerCancel={onTitleUp}
+            >
+              <GripHorizontal size={15} class="adj-panel__grip" />
+              {ADJUSTMENT_LABELS[kind()]}
+            </div>
+            <Sliders kind={kind()} />
+            <div class="adj-panel__actions">
+              <button class="button button--ghost" onClick={() => cancelAdjustment()}>
+                Cancel
+              </button>
+              <button class="button button--primary" onClick={() => applyAdjustment()}>
+                Apply
+              </button>
+            </div>
+          </div>
+        )}
+      </Show>
+    </>
+  );
+};
+
+export default Adjustments;

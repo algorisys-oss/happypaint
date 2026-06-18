@@ -1,0 +1,758 @@
+import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
+import type { CurvePoint, CurveInterp } from '../brush/dynamics';
+import { evalCurve } from '../brush/dynamics';
+import { SRGB_GLSL } from '../color/color';
+import type { Size } from '../../utils/coords';
+
+/**
+ * AdjustmentRenderer — GPU shader passes for layer adjustments. Each runs over a
+ * *source* texture (a snapshot of the layer before the session) and writes the
+ * result into a destination framebuffer, so repeated slider drags never
+ * compound. Selection-masked: where a mask is supplied only the selected region
+ * changes (the rest passes through unaltered).
+ *
+ * Premultiplied alpha throughout: colour ops un-premultiply, adjust the straight
+ * RGB, then re-premultiply; blurs work directly on premultiplied RGBA.
+ */
+
+export type AdjustmentKind =
+  | 'brightness-contrast'
+  | 'hue-saturation'
+  | 'curves'
+  | 'color-balance'
+  | 'gradient-map'
+  | 'color-to-alpha'
+  | 'gaussian-blur'
+  | 'motion-blur'
+  | 'sharpen'
+  | 'noise'
+  | 'line-art';
+
+export interface AdjustmentParams {
+  // brightness-contrast / hue-saturation
+  brightness?: number; // -1..1
+  contrast?: number; // -1..1
+  hue?: number; // -180..180 (degrees)
+  saturation?: number; // -1..1
+  // curves
+  curve?: CurvePoint[];
+  /** Interpolation between curve points: smooth (monotone-cubic, the default —
+   *  a real curve like the brush editor) or linear (straight polyline). */
+  curveMode?: CurveInterp;
+  // color-balance (-1..1 each)
+  cyanRed?: number;
+  magentaGreen?: number;
+  yellowBlue?: number;
+  // gradient-map (straight RGB 0..1)
+  shadow?: [number, number, number];
+  highlight?: [number, number, number];
+  // color-to-alpha
+  target?: [number, number, number]; // colour to knock out (straight RGB 0..1)
+  threshold?: number; // 0..1 tolerance — higher removes more near the target
+  // blur / sharpen / noise
+  radius?: number; // gaussian-blur, doc px (0..50)
+  angle?: number; // motion-blur, degrees
+  distance?: number; // motion-blur, doc px (0..50)
+  amount?: number; // sharpen / noise / line-art strength, 0..1
+  mono?: boolean; // noise · line-art (white lines instead of black)
+  // line-art also reuses: threshold (edge cutoff 0..1), radius (line thickness, texels)
+  lineMode?: 'sobel' | 'xdog'; // line-art method (edges vs inky Difference-of-Gaussians)
+}
+
+const LINEAR_CURVE: CurvePoint[] = [
+  { x: 0, y: 0 },
+  { x: 1, y: 1 },
+];
+
+export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
+  switch (kind) {
+    case 'brightness-contrast':
+      return { brightness: 0, contrast: 0 };
+    case 'hue-saturation':
+      return { hue: 0, saturation: 0, brightness: 0 };
+    case 'curves':
+      return { curve: LINEAR_CURVE.map((p) => ({ ...p })), curveMode: 'smooth' };
+    case 'color-balance':
+      return { cyanRed: 0, magentaGreen: 0, yellowBlue: 0 };
+    case 'gradient-map':
+      return { shadow: [0, 0, 0], highlight: [1, 1, 1] };
+    case 'color-to-alpha':
+      return { target: [1, 1, 1], threshold: 0 };
+    case 'gaussian-blur':
+      return { radius: 0 };
+    case 'motion-blur':
+      return { angle: 0, distance: 0 };
+    case 'sharpen':
+      return { amount: 0 };
+    case 'noise':
+      return { amount: 0, mono: true };
+    case 'line-art':
+      // Default to XDoG (inkier, single clean contours); Sobel re-seeds its own
+      // defaults when picked in the panel.
+      return { threshold: 0.5, amount: 0.5, radius: 3, mono: false, lineMode: 'xdog' };
+  }
+}
+
+function curveIsLinear(c?: CurvePoint[]): boolean {
+  if (!c || c.length < 2) return true;
+  return c.every((p) => Math.abs(p.y - p.x) < 1e-3);
+}
+
+/** True when the params leave the image unchanged (skip the GPU work). */
+export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
+  switch (kind) {
+    case 'brightness-contrast':
+      return (p.brightness ?? 0) === 0 && (p.contrast ?? 0) === 0;
+    case 'hue-saturation':
+      return (p.hue ?? 0) === 0 && (p.saturation ?? 0) === 0 && (p.brightness ?? 0) === 0;
+    case 'curves':
+      return curveIsLinear(p.curve);
+    case 'color-balance':
+      return (p.cyanRed ?? 0) === 0 && (p.magentaGreen ?? 0) === 0 && (p.yellowBlue ?? 0) === 0;
+    case 'gradient-map':
+      return false; // always remaps
+    case 'color-to-alpha':
+      return false; // always knocks out the target tint
+    case 'gaussian-blur':
+      return (p.radius ?? 0) <= 0;
+    case 'motion-blur':
+      return (p.distance ?? 0) <= 0;
+    case 'sharpen':
+    case 'noise':
+      return (p.amount ?? 0) <= 0;
+    case 'line-art':
+      return false; // always extracts edges
+  }
+}
+
+const VERTEX_SRC = `#version 300 es
+out vec2 v_uv;
+void main() {
+  vec2 uv = vec2(float((gl_VertexID & 1) << 1), float(gl_VertexID & 2));
+  v_uv = uv;
+  gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// Shared GLSL snippets injected into colour shaders.
+// `u_linear` = 1 for scene-linear (float) docs: colour ops run in perceptual
+// sRGB so curves/hue/levels behave exactly as in an 8-bit doc. `toWork` decodes
+// the linear storage value to sRGB on the way in; `fromWork` re-encodes the
+// adjusted value back to linear for storage. No-ops (identity) for 8-bit docs.
+const HEAD = `#version 300 es
+precision highp float;
+${SRGB_GLSL}
+uniform sampler2D u_src;
+uniform sampler2D u_mask;
+uniform float u_maskMode;
+uniform float u_linear;
+in vec2 v_uv;
+out vec4 outColor;
+float keepAt() { return u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0; }
+vec3 toWork(vec3 c) { return u_linear > 0.5 ? lin2srgb(c) : c; }
+vec3 fromWork(vec3 c) { return u_linear > 0.5 ? srgb2lin(c) : c; }`;
+
+const BRIGHTNESS_CONTRAST_SRC = `${HEAD}
+uniform float u_brightness;
+uniform float u_contrast;
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  rgb += u_brightness;
+  float c = u_contrast <= 0.0 ? (1.0 + u_contrast) : 1.0 / max(1.0 - u_contrast, 1e-3);
+  rgb = clamp((rgb - 0.5) * c + 0.5, 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());
+}`;
+
+const HUE_SAT_SRC = `${HEAD}
+uniform float u_hue;        // fraction of a turn
+uniform float u_saturation; // -1..1
+uniform float u_value;      // -1..1
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  vec3 hsv = rgb2hsv(clamp(rgb, 0.0, 1.0));
+  hsv.x = fract(hsv.x + u_hue);
+  hsv.y = clamp(hsv.y * (1.0 + u_saturation), 0.0, 1.0);
+  hsv.z = clamp(hsv.z * (1.0 + u_value), 0.0, 1.0);
+  vec3 o = hsv2rgb(hsv);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+const CURVES_SRC = `${HEAD}
+uniform sampler2D u_lut; // 256x1, .r = mapped value
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  rgb.r = texture(u_lut, vec2(rgb.r, 0.5)).r;
+  rgb.g = texture(u_lut, vec2(rgb.g, 0.5)).r;
+  rgb.b = texture(u_lut, vec2(rgb.b, 0.5)).r;
+  outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());
+}`;
+
+const COLOR_BALANCE_SRC = `${HEAD}
+uniform float u_cr; // cyan(-)..red(+)
+uniform float u_mg; // magenta(-)..green(+)
+uniform float u_yb; // yellow(-)..blue(+)
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  float lum = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+  float w = 1.0 - abs(2.0 * lum - 1.0); // midtone weight (bell)
+  rgb.r += u_cr * 0.5 * w;
+  rgb.g += u_mg * 0.5 * w;
+  rgb.b += u_yb * 0.5 * w;
+  rgb = clamp(rgb, 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());
+}`;
+
+const GRADIENT_MAP_SRC = `${HEAD}
+uniform vec3 u_shadow;
+uniform vec3 u_highlight;
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+  vec3 o = mix(u_shadow, u_highlight, lum);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+// Color to Alpha — GIMP/Krita-style. For each pixel compute the smallest opacity
+// that, composited over the target colour, reproduces the pixel; pixels equal to
+// the target drop to alpha 0 and the target tint is removed from the rest (so the
+// formerly-hidden colour is recovered cleanly). Threshold widens the knock-out.
+const COLOR_TO_ALPHA_SRC = `${HEAD}
+uniform vec3 u_target;
+uniform float u_threshold;
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  vec3 d;
+  d.r = rgb.r > u_target.r ? (rgb.r - u_target.r) / max(1.0 - u_target.r, 1e-4)
+                           : (u_target.r - rgb.r) / max(u_target.r, 1e-4);
+  d.g = rgb.g > u_target.g ? (rgb.g - u_target.g) / max(1.0 - u_target.g, 1e-4)
+                           : (u_target.g - rgb.g) / max(u_target.g, 1e-4);
+  d.b = rgb.b > u_target.b ? (rgb.b - u_target.b) / max(1.0 - u_target.b, 1e-4)
+                           : (u_target.b - rgb.b) / max(u_target.b, 1e-4);
+  float alpha = clamp(max(d.r, max(d.g, d.b)), 0.0, 1.0);
+  alpha = clamp((alpha - u_threshold) / max(1.0 - u_threshold, 1e-4), 0.0, 1.0);
+  vec3 outRgb = alpha > 1e-4 ? clamp(u_target + (rgb - u_target) / alpha, 0.0, 1.0) : rgb;
+  float outA = a * alpha;
+  outColor = mix(s, vec4(fromWork(outRgb) * outA, outA), keepAt());
+}`;
+
+const NOISE_SRC = `${HEAD}
+uniform float u_amount; // 0..1
+uniform float u_mono;   // 0 or 1
+uniform float u_seed;
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7)) + u_seed) * 43758.5453);
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  vec3 n;
+  if (u_mono > 0.5) {
+    float m = hash(gl_FragCoord.xy) - 0.5;
+    n = vec3(m);
+  } else {
+    n = vec3(hash(gl_FragCoord.xy), hash(gl_FragCoord.xy + 7.0), hash(gl_FragCoord.xy + 13.0)) - 0.5;
+  }
+  rgb = clamp(rgb + n * u_amount, 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());
+}`;
+
+const BLUR_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform vec2 u_dir;
+uniform float u_radius;
+in vec2 v_uv;
+out vec4 outColor;
+const int HALF = 32;
+void main() {
+  float spread = max(u_radius, 1.0) / float(HALF);
+  float sigma = float(HALF) * 0.5;
+  vec4 sum = vec4(0.0);
+  float wsum = 0.0;
+  for (int i = -HALF; i <= HALF; i++) {
+    float w = exp(-0.5 * float(i * i) / (sigma * sigma));
+    sum += texture(u_src, v_uv + u_dir * (float(i) * spread)) * w;
+    wsum += w;
+  }
+  outColor = sum / max(wsum, 1e-4);
+}`;
+
+const MIX_SRC = `${HEAD}
+uniform sampler2D u_other; // blurred / processed
+void main() {
+  vec4 o = texture(u_src, v_uv);
+  vec4 b = texture(u_other, v_uv);
+  outColor = mix(o, b, keepAt());
+}`;
+
+const SHARPEN_SRC = `${HEAD}
+uniform sampler2D u_blur;
+uniform float u_amount;
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec4 b = texture(u_blur, v_uv);
+  vec4 sharp = clamp(s + (s - b) * (u_amount * 3.0), 0.0, 1.0);
+  outColor = mix(s, sharp, keepAt());
+}`;
+
+// One-click photo → line art: a Sobel edge detector on luminance. Outputs
+// black (or white) lines on a TRANSPARENT background so it drops onto a new
+// layer over the original photo. Not mask-aware — it writes a full fresh layer.
+const LINE_ART_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform vec2 u_texel;       // 1/width, 1/height
+uniform float u_thickness;  // sample offset in texels (>= 1)
+uniform float u_threshold;  // edge cutoff, 0..1
+uniform float u_strength;   // edge gain
+uniform float u_invert;     // 0 = black lines, 1 = white lines
+in vec2 v_uv;
+out vec4 outColor;
+float lum(vec2 uv) {
+  vec4 s = texture(u_src, uv);
+  vec3 rgb = s.a > 0.0 ? s.rgb / s.a : s.rgb; // unpremultiply
+  float L = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+  // Treat fully transparent texels as brightest so the content's outer edge
+  // against transparency doesn't trace a frame around the whole layer.
+  return mix(1.0, L, step(0.0001, s.a));
+}
+void main() {
+  vec2 o = u_texel * max(u_thickness, 1.0);
+  float tl = lum(v_uv + vec2(-o.x,  o.y));
+  float  t = lum(v_uv + vec2(0.0,   o.y));
+  float tr = lum(v_uv + vec2( o.x,  o.y));
+  float  l = lum(v_uv + vec2(-o.x,  0.0));
+  float  r = lum(v_uv + vec2( o.x,  0.0));
+  float bl = lum(v_uv + vec2(-o.x, -o.y));
+  float  b = lum(v_uv + vec2(0.0,  -o.y));
+  float br = lum(v_uv + vec2( o.x, -o.y));
+  float gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);
+  float gy = (tl + 2.0 * t + tr) - (bl + 2.0 * b + br);
+  float mag = length(vec2(gx, gy)) * u_strength;
+  float a = clamp(smoothstep(u_threshold, u_threshold + 0.15, mag), 0.0, 1.0);
+  vec3 line = vec3(u_invert); // 0 = black, 1 = white
+  outColor = vec4(line * a, a); // premultiplied
+}`;
+
+// Luminance pre-pass for XDoG: unpremultiply, take Rec.601 luma, treat
+// transparent texels as white (1.0). Output L in all channels so the separable
+// blur shader can smooth it like any image.
+const LUM_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec3 rgb = s.a > 0.0 ? s.rgb / s.a : s.rgb;
+  float L = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+  L = mix(1.0, L, step(0.0001, s.a));
+  outColor = vec4(vec3(L), 1.0);
+}`;
+
+// XDoG combine (Winnemöller): from two Gaussian-blurred luminance buffers
+// (σ and k·σ), D = G1 − τ·G2 is near-zero on flat areas and dips negative at
+// edges. A soft tanh threshold turns that into inky, anti-aliased lines on a
+// transparent background (so it lands on a new layer over the photo).
+const XDOG_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_g1;   // blur σ
+uniform sampler2D u_g2;   // blur k·σ
+uniform float u_tau;      // DoG balance (~0.98)
+uniform float u_eps;      // threshold
+uniform float u_phi;      // soft-threshold steepness
+uniform float u_invert;   // 0 = black lines, 1 = white lines
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  float g1 = texture(u_g1, v_uv).r;
+  float g2 = texture(u_g2, v_uv).r;
+  float D = g1 - u_tau * g2;
+  float e = D >= u_eps ? 1.0 : 1.0 + tanh(u_phi * (D - u_eps));
+  float ink = 1.0 - clamp(e, 0.0, 1.0); // 1 = full line, 0 = blank
+  vec3 line = vec3(u_invert);
+  outColor = vec4(line * ink, ink); // premultiplied
+}`;
+
+export class AdjustmentRenderer {
+  private readonly gl: WebGL2RenderingContext;
+  private readonly programs: Record<string, WebGLProgram>;
+  private readonly vao: WebGLVertexArrayObject;
+
+  private scratchA: WebGLTexture | null = null;
+  private scratchAFbo: WebGLFramebuffer | null = null;
+  private scratchB: WebGLTexture | null = null;
+  private scratchBFbo: WebGLFramebuffer | null = null;
+  private scratchSize: Size | null = null;
+  private lutTexture: WebGLTexture | null = null;
+
+  // XDoG line-art needs three extra doc-sized buffers: a luminance copy and the
+  // two Gaussian-blurred results (σ and k·σ). Allocated lazily, resized with doc.
+  private lumTex: WebGLTexture | null = null;
+  private lumFbo: WebGLFramebuffer | null = null;
+  private g1Tex: WebGLTexture | null = null;
+  private g1Fbo: WebGLFramebuffer | null = null;
+  private g2Tex: WebGLTexture | null = null;
+  private g2Fbo: WebGLFramebuffer | null = null;
+  private xdogSize: Size | null = null;
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl;
+    this.programs = {
+      'brightness-contrast': createProgram(gl, VERTEX_SRC, BRIGHTNESS_CONTRAST_SRC),
+      'hue-saturation': createProgram(gl, VERTEX_SRC, HUE_SAT_SRC),
+      curves: createProgram(gl, VERTEX_SRC, CURVES_SRC),
+      'color-balance': createProgram(gl, VERTEX_SRC, COLOR_BALANCE_SRC),
+      'gradient-map': createProgram(gl, VERTEX_SRC, GRADIENT_MAP_SRC),
+      'color-to-alpha': createProgram(gl, VERTEX_SRC, COLOR_TO_ALPHA_SRC),
+      noise: createProgram(gl, VERTEX_SRC, NOISE_SRC),
+      blur: createProgram(gl, VERTEX_SRC, BLUR_SRC),
+      mix: createProgram(gl, VERTEX_SRC, MIX_SRC),
+      sharpen: createProgram(gl, VERTEX_SRC, SHARPEN_SRC),
+      'line-art': createProgram(gl, VERTEX_SRC, LINE_ART_SRC),
+      lum: createProgram(gl, VERTEX_SRC, LUM_SRC),
+      xdog: createProgram(gl, VERTEX_SRC, XDOG_SRC),
+    };
+    const vao = gl.createVertexArray();
+    if (!vao) throw new Error('gl.createVertexArray returned null');
+    this.vao = vao;
+  }
+
+  apply(
+    kind: AdjustmentKind,
+    params: AdjustmentParams,
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.BLEND);
+
+    switch (kind) {
+      case 'gaussian-blur':
+        this.ensureScratch(doc);
+        this.runBlur(src, this.scratchAFbo!, doc, [1 / doc.width, 0], params.radius ?? 0);
+        this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [0, 1 / doc.height], params.radius ?? 0);
+        this.runMix(src, this.scratchB!, dstFbo, doc, mask);
+        break;
+      case 'motion-blur': {
+        this.ensureScratch(doc);
+        const ang = ((params.angle ?? 0) * Math.PI) / 180;
+        const dir: [number, number] = [Math.cos(ang) / doc.width, Math.sin(ang) / doc.height];
+        this.runBlur(src, this.scratchAFbo!, doc, dir, params.distance ?? 0);
+        this.runMix(src, this.scratchA!, dstFbo, doc, mask);
+        break;
+      }
+      case 'sharpen':
+        this.ensureScratch(doc);
+        this.runBlur(src, this.scratchAFbo!, doc, [1 / doc.width, 0], 2);
+        this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [0, 1 / doc.height], 2);
+        this.runSharpen(src, this.scratchB!, dstFbo, doc, params.amount ?? 0, mask);
+        break;
+      case 'curves':
+        this.runCurves(src, dstFbo, doc, params.curve ?? LINEAR_CURVE, params.curveMode ?? 'smooth', mask);
+        break;
+      case 'line-art':
+        if (params.lineMode === 'xdog') this.runXDoG(src, dstFbo, doc, params);
+        else this.runLineArt(src, dstFbo, doc, params);
+        break;
+      default:
+        this.runColor(kind, params, src, dstFbo, doc, mask);
+    }
+
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  private runColor(
+    kind: AdjustmentKind,
+    params: AdjustmentParams,
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    const program = this.programs[kind];
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    this.bindMask(program, mask, src);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    if (kind === 'brightness-contrast') {
+      gl.uniform1f(u('u_brightness'), params.brightness ?? 0);
+      gl.uniform1f(u('u_contrast'), params.contrast ?? 0);
+    } else if (kind === 'hue-saturation') {
+      gl.uniform1f(u('u_hue'), (params.hue ?? 0) / 360);
+      gl.uniform1f(u('u_saturation'), params.saturation ?? 0);
+      gl.uniform1f(u('u_value'), params.brightness ?? 0);
+    } else if (kind === 'color-balance') {
+      gl.uniform1f(u('u_cr'), params.cyanRed ?? 0);
+      gl.uniform1f(u('u_mg'), params.magentaGreen ?? 0);
+      gl.uniform1f(u('u_yb'), params.yellowBlue ?? 0);
+    } else if (kind === 'gradient-map') {
+      const sh = params.shadow ?? [0, 0, 0];
+      const hi = params.highlight ?? [1, 1, 1];
+      gl.uniform3f(u('u_shadow'), sh[0], sh[1], sh[2]);
+      gl.uniform3f(u('u_highlight'), hi[0], hi[1], hi[2]);
+    } else if (kind === 'color-to-alpha') {
+      const t = params.target ?? [1, 1, 1];
+      gl.uniform3f(u('u_target'), t[0], t[1], t[2]);
+      gl.uniform1f(u('u_threshold'), params.threshold ?? 0);
+    } else if (kind === 'noise') {
+      gl.uniform1f(u('u_amount'), params.amount ?? 0);
+      gl.uniform1f(u('u_mono'), params.mono ? 1 : 0);
+      gl.uniform1f(u('u_seed'), 17.0);
+    }
+    // Scene-linear docs: run the colour op in perceptual sRGB so it matches 8-bit.
+    gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+  }
+
+  private runLineArt(
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    params: AdjustmentParams,
+  ): void {
+    const gl = this.gl;
+    const program = this.programs['line-art'];
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniform2f(u('u_texel'), 1 / doc.width, 1 / doc.height);
+    gl.uniform1f(u('u_thickness'), params.radius ?? 1);
+    gl.uniform1f(u('u_threshold'), params.threshold ?? 0.12);
+    gl.uniform1f(u('u_strength'), 1 + (params.amount ?? 0.5) * 4);
+    gl.uniform1f(u('u_invert'), params.mono ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+  }
+
+  /** Inky line art via XDoG: luminance → two Gaussian blurs (σ, k·σ) → soft
+   *  Difference-of-Gaussians threshold. Output: lines on a transparent layer. */
+  private runXDoG(
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    params: AdjustmentParams,
+  ): void {
+    const gl = this.gl;
+    this.ensureScratch(doc);
+    this.ensureXDoGBuffers(doc);
+
+    // 1. luminance pre-pass.
+    gl.useProgram(this.programs.lum);
+    this.bindTex(this.programs.lum, 'u_src', src, 0);
+    this.drawTo(this.lumFbo!, doc);
+
+    // 2. two separable Gaussian blurs of the luminance (σ and k·σ).
+    const sigma = Math.max(0.8, params.radius ?? 2);
+    const k = 1.6;
+    this.runBlur(this.lumTex!, this.scratchAFbo!, doc, [1 / doc.width, 0], sigma);
+    this.runBlur(this.scratchA!, this.g1Fbo!, doc, [0, 1 / doc.height], sigma);
+    this.runBlur(this.lumTex!, this.scratchAFbo!, doc, [1 / doc.width, 0], sigma * k);
+    this.runBlur(this.scratchA!, this.g2Fbo!, doc, [0, 1 / doc.height], sigma * k);
+
+    // 3. XDoG combine. threshold→eps (centred), strength→phi (line crispness).
+    const program = this.programs.xdog;
+    gl.useProgram(program);
+    this.bindTex(program, 'u_g1', this.g1Tex!, 0);
+    this.bindTex(program, 'u_g2', this.g2Tex!, 1);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniform1f(u('u_tau'), 0.985);
+    gl.uniform1f(u('u_eps'), ((params.threshold ?? 0.5) - 0.5) * 0.2);
+    gl.uniform1f(u('u_phi'), 5 + (params.amount ?? 0.5) * 60);
+    gl.uniform1f(u('u_invert'), params.mono ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+  }
+
+  private ensureXDoGBuffers(doc: Size): void {
+    if (this.xdogSize?.width === doc.width && this.xdogSize.height === doc.height) return;
+    this.disposeXDoGBuffers();
+    const gl = this.gl;
+    this.lumTex = createTexture(gl, doc.width, doc.height);
+    this.lumFbo = createFramebuffer(gl, this.lumTex);
+    this.g1Tex = createTexture(gl, doc.width, doc.height);
+    this.g1Fbo = createFramebuffer(gl, this.g1Tex);
+    this.g2Tex = createTexture(gl, doc.width, doc.height);
+    this.g2Fbo = createFramebuffer(gl, this.g2Tex);
+    this.xdogSize = { width: doc.width, height: doc.height };
+  }
+
+  private disposeXDoGBuffers(): void {
+    const gl = this.gl;
+    if (this.lumFbo) gl.deleteFramebuffer(this.lumFbo);
+    if (this.lumTex) gl.deleteTexture(this.lumTex);
+    if (this.g1Fbo) gl.deleteFramebuffer(this.g1Fbo);
+    if (this.g1Tex) gl.deleteTexture(this.g1Tex);
+    if (this.g2Fbo) gl.deleteFramebuffer(this.g2Fbo);
+    if (this.g2Tex) gl.deleteTexture(this.g2Tex);
+    this.lumTex = this.g1Tex = this.g2Tex = null;
+    this.lumFbo = this.g1Fbo = this.g2Fbo = null;
+    this.xdogSize = null;
+  }
+
+  private runCurves(
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    curve: CurvePoint[],
+    mode: CurveInterp,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    this.uploadLut(curve, mode);
+    const program = this.programs.curves;
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    this.bindMask(program, mask, src);
+    this.bindTex(program, 'u_lut', this.lutTexture!, 3);
+    gl.uniform1f(gl.getUniformLocation(program, 'u_linear'), isFloatColor(gl) ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+  }
+
+  private runSharpen(
+    src: WebGLTexture,
+    blur: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    amount: number,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    const program = this.programs.sharpen;
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    this.bindMask(program, mask, src);
+    this.bindTex(program, 'u_blur', blur, 2);
+    gl.uniform1f(gl.getUniformLocation(program, 'u_amount'), amount);
+    this.drawTo(dstFbo, doc);
+  }
+
+  private runMix(
+    src: WebGLTexture,
+    other: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    const program = this.programs.mix;
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    this.bindMask(program, mask, src);
+    this.bindTex(program, 'u_other', other, 2);
+    this.drawTo(dstFbo, doc);
+  }
+
+  private runBlur(
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    dir: [number, number],
+    radius: number,
+  ): void {
+    const gl = this.gl;
+    const program = this.programs.blur;
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    gl.uniform2f(gl.getUniformLocation(program, 'u_dir'), dir[0], dir[1]);
+    gl.uniform1f(gl.getUniformLocation(program, 'u_radius'), radius);
+    this.drawTo(dstFbo, doc);
+  }
+
+  private uploadLut(curve: CurvePoint[], mode: CurveInterp = 'smooth'): void {
+    const gl = this.gl;
+    if (!this.lutTexture) {
+      this.lutTexture = createTexture(gl, 256, 1);
+    }
+    const bytes = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+      bytes[i] = Math.round(Math.min(1, Math.max(0, evalCurve(curve, i / 255, mode))) * 255);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 1, 0, gl.RED, gl.UNSIGNED_BYTE, bytes);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  private bindTex(program: WebGLProgram, name: string, tex: WebGLTexture, unit: number): void {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(gl.getUniformLocation(program, name), unit);
+  }
+
+  private bindMask(program: WebGLProgram, mask: WebGLTexture | null, fallback: WebGLTexture): void {
+    const gl = this.gl;
+    gl.uniform1f(gl.getUniformLocation(program, 'u_maskMode'), mask ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, mask ?? fallback);
+    gl.uniform1i(gl.getUniformLocation(program, 'u_mask'), 1);
+  }
+
+  private drawTo(fbo: WebGLFramebuffer, doc: Size): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  private ensureScratch(doc: Size): void {
+    if (this.scratchSize?.width === doc.width && this.scratchSize.height === doc.height) return;
+    const gl = this.gl;
+    this.disposeScratch();
+    this.scratchA = createTexture(gl, doc.width, doc.height);
+    this.scratchAFbo = createFramebuffer(gl, this.scratchA);
+    this.scratchB = createTexture(gl, doc.width, doc.height);
+    this.scratchBFbo = createFramebuffer(gl, this.scratchB);
+    this.scratchSize = { width: doc.width, height: doc.height };
+  }
+
+  private disposeScratch(): void {
+    const gl = this.gl;
+    if (this.scratchAFbo) gl.deleteFramebuffer(this.scratchAFbo);
+    if (this.scratchA) gl.deleteTexture(this.scratchA);
+    if (this.scratchBFbo) gl.deleteFramebuffer(this.scratchBFbo);
+    if (this.scratchB) gl.deleteTexture(this.scratchB);
+    this.scratchA = this.scratchB = null;
+    this.scratchAFbo = this.scratchBFbo = null;
+    this.scratchSize = null;
+  }
+
+  dispose(): void {
+    const gl = this.gl;
+    for (const p of Object.values(this.programs)) gl.deleteProgram(p);
+    gl.deleteVertexArray(this.vao);
+    if (this.lutTexture) gl.deleteTexture(this.lutTexture);
+    this.disposeScratch();
+    this.disposeXDoGBuffers();
+  }
+}

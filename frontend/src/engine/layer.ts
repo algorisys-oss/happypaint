@@ -1,0 +1,167 @@
+import { createFramebuffer, createTexture } from './renderer/gl-utils';
+import type { TextSpec } from './text/text-renderer';
+
+/**
+ * Layer — a single paintable bitmap, stored as a GPU texture with a
+ * framebuffer for painting into it. Pixel data lives only on the GPU;
+ * the UI sees just this metadata object.
+ */
+
+export type BlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'add'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'hard-light'
+  | 'soft-light'
+  | 'difference'
+  | 'exclusion'
+  | 'linear-burn'
+  | 'divide'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity'
+  // Subtractive pigment glaze (Kubelka-Munk) — overlaps mix like transparent
+  // paint (yellow over blue = green), not RGB multiply. Brush-only: deliberately
+  // omitted from the layer-panel BLEND_MODES list. See engine/color/pigment.ts.
+  | 'pigment';
+
+export interface Layer {
+  kind: 'layer';
+  id: string;
+  name: string;
+  visible: boolean;
+  /** 0..1 */
+  opacity: number;
+  blendMode: BlendMode;
+  /** Clipping mask: clip to the nearest non-clipped layer below (same container). */
+  clipped: boolean;
+  /** Locked: pixel edits (paint/erase/smudge/fill/transform/clear) are blocked. */
+  locked: boolean;
+  /** Alpha (transparency) lock: paint recolours only existing pixels; the
+   * layer's own alpha/silhouette never changes ("preserve alpha"). */
+  alphaLock: boolean;
+  /** Inherit alpha: the layer is masked by the composited alpha of the layers
+   * below it in its container (group, else the document) — like a clipping mask
+   * but to the whole stack below, not just the one layer under it. */
+  inheritAlpha: boolean;
+  /**
+   * Present & non-empty ⇒ a text (vector/object) layer: its content is defined
+   * by these editable text objects, re-rasterized into the texture. Painting is
+   * disabled until it's converted to a paint layer (the specs are dropped).
+   */
+  texts?: TextSpec[];
+  texture: WebGLTexture;
+  framebuffer: WebGLFramebuffer;
+  /**
+   * Non-destructive layer mask: a full-size RGBA texture (initialised opaque
+   * white = fully visible) whose red channel multiplies the layer's coverage at
+   * composite time. Painted black to hide / white to reveal, without touching the
+   * layer's own pixels. Absent ⇒ no mask. `maskActive` ⇒ painting/erasing targets
+   * the mask instead of the layer colour.
+   */
+  maskTexture?: WebGLTexture;
+  maskFramebuffer?: WebGLFramebuffer;
+  maskActive: boolean;
+  /** Mask effect on/off without deleting it (undefined/true = on). */
+  maskEnabled?: boolean;
+  /**
+   * Display-only supersampled render of a text layer (crisp when the canvas is
+   * zoomed past 100%). `displayScale` is the factor it was rendered at; the
+   * compositor samples this instead of `texture` when present. Not part of the
+   * data model (history/export/paint all use `texture`).
+   */
+  displayTexture?: WebGLTexture;
+  displayScale?: number;
+}
+
+/** True ⇒ a text/object layer (has at least one text object). */
+export function isTextLayer(node: LayerNode): boolean {
+  return node.kind === 'layer' && !!node.texts && node.texts.length > 0;
+}
+
+/** A group of paint layers (single-level, Procreate-style: no nested groups). */
+export interface LayerGroup {
+  kind: 'group';
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: BlendMode;
+  /** Bottom-to-top. */
+  children: Layer[];
+}
+
+export type LayerNode = Layer | LayerGroup;
+
+export function isGroup(node: LayerNode): node is LayerGroup {
+  return node.kind === 'group';
+}
+
+let groupNameCounter = 0;
+
+export function createGroup(name?: string, id?: string): LayerGroup {
+  return {
+    kind: 'group',
+    // `id` is injectable so recording replay can reuse the recorded id.
+    id: id ?? crypto.randomUUID(),
+    name: name ?? `Group ${++groupNameCounter}`,
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    children: [],
+  };
+}
+
+/** Premultiplied RGBA, each channel 0..1. */
+export type Rgba = [number, number, number, number];
+
+export function createLayer(
+  gl: WebGL2RenderingContext,
+  width: number,
+  height: number,
+  name: string,
+  fill?: Rgba,
+  id?: string,
+): Layer {
+  const texture = createTexture(gl, width, height);
+  const framebuffer = createFramebuffer(gl, texture);
+
+  // Initialize pixels — either the fill color or fully transparent.
+  const [r, g, b, a] = fill ?? [0, 0, 0, 0];
+  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+  gl.clearColor(r, g, b, a);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+  return {
+    kind: 'layer',
+    // `id` is injectable so recording replay can reuse the recorded id.
+    id: id ?? crypto.randomUUID(),
+    name,
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    clipped: false,
+    locked: false,
+    alphaLock: false,
+    inheritAlpha: false,
+    texture,
+    framebuffer,
+    maskActive: false,
+  };
+}
+
+export function destroyLayer(gl: WebGL2RenderingContext, layer: Layer): void {
+  gl.deleteFramebuffer(layer.framebuffer);
+  gl.deleteTexture(layer.texture);
+  if (layer.displayTexture) gl.deleteTexture(layer.displayTexture);
+  if (layer.maskFramebuffer) gl.deleteFramebuffer(layer.maskFramebuffer);
+  if (layer.maskTexture) gl.deleteTexture(layer.maskTexture);
+}

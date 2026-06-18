@@ -1,0 +1,53 @@
+import { defineConfig } from 'vite';
+import solid from 'vite-plugin-solid';
+import { VitePWA } from 'vite-plugin-pwa';
+import pkg from './package.json';
+
+export default defineConfig({
+  plugins: [
+    solid(),
+    // PWA: installable + offline app shell. User documents already persist in
+    // IndexedDB; the service worker precaches the built shell so the app loads
+    // offline. `prompt` mode installs a new build in the background but doesn't
+    // activate it until the user accepts — so assets never swap mid-stroke. The
+    // <PwaUpdate> component (via virtual:pwa-register/solid) owns registration
+    // and shows the "new version available" toast, so we disable auto-inject.
+    VitePWA({
+      registerType: 'prompt',
+      injectRegister: null,
+      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // The WebGL bundle is sizeable — don't skip precaching it.
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        cleanupOutdatedCaches: true,
+      },
+      // Hash router + relative base (GitHub Pages friendly).
+      manifest: {
+        name: 'HappyPaint',
+        short_name: 'HappyPaint',
+        description: 'A browser-based raster painting app for artists.',
+        start_url: '.',
+        scope: '.',
+        display: 'standalone',
+        background_color: '#1a1a1a',
+        theme_color: '#1a1a1a',
+        icons: [
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      devOptions: { enabled: false },
+    }),
+  ],
+  // App version (from package.json) baked in at build time — shown in the status bar.
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
+  // Relative asset paths so the build works from any host path (GitHub Pages).
+  base: './',
+  server: {
+    port: 5173,
+  },
+});

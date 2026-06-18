@@ -1,0 +1,341 @@
+import { createProgram, isFloatColor } from '../renderer/gl-utils';
+import { SRGB_GLSL } from '../color/color';
+import type { BrushTip } from './brush-tips';
+import { autoShapeCode } from './brush-tips';
+import type { GrainPattern } from './brush-grain';
+
+/** Grain settings resolved for a draw call. */
+export interface GrainDraw {
+  pattern: GrainPattern;
+  scale: number;
+  strength: number;
+}
+
+/**
+ * StampRenderer — draws batches of brush stamps (instanced quads with a
+ * radial-falloff shader) into a document-space framebuffer (the active-stroke
+ * texture). Output is premultiplied alpha, blended "over" so flow accumulates.
+ */
+
+// cx, cy, radius, alpha, rotation, aspect, r, g, b, hardness, grainOffX, grainOffY
+const FLOATS_PER_INSTANCE = 12;
+const MAX_INSTANCES = 1024;
+
+const VERTEX_SRC = `#version 300 es
+in vec2 a_corner;             // unit quad corner, (-1,-1)..(1,1)
+in vec4 a_inst;               // center.xy (doc px), radius (doc px), alpha
+in vec2 a_shape;              // rotation (radians), aspect (minor/major)
+in vec3 a_color;              // per-dab rgb (0..1), for colour dynamics
+in float a_hardness;          // per-dab edge hardness (auto tips)
+in vec2 a_grainOff;           // grain offset (doc px): shifts the tooth to follow the stroke
+uniform vec2 u_docSize;
+out vec2 v_local;
+out float v_alpha;
+out vec2 v_maskUv;
+out vec2 v_docPos;
+out vec3 v_color;
+out float v_hardness;
+out float v_aa;              // min edge feather in normalized units (radius-aware AA)
+out vec2 v_grainOff;
+void main() {
+  v_local = a_corner;         // falloff stays circular in corner space → ellipse in doc
+  v_alpha = a_inst.w;
+  v_color = a_color;
+  v_hardness = a_hardness;
+  v_grainOff = a_grainOff;
+  // Area-preserving ellipse: stretch one axis, shrink the other by sqrt(aspect).
+  float sc = sqrt(a_shape.y);
+  // Radius-aware AA: guarantee ~1.2 doc-px of edge feather regardless of brush
+  // size, so small/hard dabs don't alias. Measured on the minor half-extent
+  // (radius·sc, the tighter axis); capped at half-radius so a 1-2px dab stays a
+  // soft dot rather than vanishing into all-feather. Large brushes → tiny value
+  // (the artistic softness dominates), so they're unchanged.
+  v_aa = clamp(1.2 / max(1.0, a_inst.z * sc), 0.0, 0.5);
+  vec2 scaled = a_corner * vec2(a_inst.z / sc, a_inst.z * sc);
+  float c = cos(a_shape.x), s = sin(a_shape.x);
+  vec2 rot = vec2(scaled.x * c - scaled.y * s, scaled.x * s + scaled.y * c);
+  vec2 pos = a_inst.xy + rot;
+  v_maskUv = pos / u_docSize;
+  v_docPos = pos;             // doc px, for canvas-fixed grain
+  // doc px -> clip; no y-flip (framebuffer textures store doc orientation).
+  gl_Position = vec4(pos / u_docSize * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FRAGMENT_SRC = `#version 300 es
+precision highp float;
+${SRGB_GLSL}
+uniform float u_linear;       // 1.0 = scene-linear doc: linearize the brush colour
+uniform sampler2D u_mask;
+uniform float u_useMask;      // 1.0 = clip stamps to the selection mask
+uniform sampler2D u_tip;      // image tip alpha mask
+uniform float u_tipMode;      // 0 = procedural auto tip, 1 = image tip
+uniform float u_shape;        // auto tip: 0 circle, 1 gauss, 2 square
+uniform sampler2D u_grain;    // tileable grain pattern
+uniform float u_grainMode;    // 1.0 = modulate coverage by the grain
+uniform float u_grainScale;   // doc px per grain tile
+uniform float u_grainStrength;
+uniform sampler2D u_maskTip;  // dual-brush mask (a second image tip)
+uniform float u_maskMode2;    // 1.0 = carve coverage by the mask tip
+uniform float u_maskStrength; // 0..1 blend amount
+in vec2 v_local;
+in float v_alpha;
+in vec2 v_maskUv;
+in vec2 v_docPos;
+in vec3 v_color;
+in float v_hardness;
+in float v_aa;
+in vec2 v_grainOff;
+out vec4 outColor;
+void main() {
+  // Edge transition starts at 'inner': the harder of the artistic softness
+  // (v_hardness) and the radius-aware feather floor (keeps about 1px AA on small dabs).
+  float inner = min(v_hardness, 1.0 - v_aa);
+  float m;
+  if (u_tipMode > 0.5) {
+    m = texture(u_tip, v_local * 0.5 + 0.5).r;
+  } else if (u_shape < 0.5) {
+    m = 1.0 - smoothstep(inner, 1.0, length(v_local));            // circle
+  } else if (u_shape < 1.5) {
+    float d = length(v_local);
+    m = d >= 1.0 ? 0.0 : exp(-d * d * mix(2.0, 10.0, v_hardness)); // gaussian
+  } else {
+    float e = max(abs(v_local.x), abs(v_local.y));
+    m = 1.0 - smoothstep(inner, 1.0, e);                          // square
+  }
+  float a = m * v_alpha;
+  a *= mix(1.0, texture(u_mask, v_maskUv).r, u_useMask);
+  if (u_maskMode2 > 0.5) {
+    // Dual brush: carve coverage with a second tip in dab-local space, so the
+    // mask rotates/scales with the stamp (Krita masked-brush).
+    float md = texture(u_maskTip, v_local * 0.5 + 0.5).r;
+    a *= mix(1.0, md, u_maskStrength);
+  }
+  if (u_grainMode > 0.5) {
+    // Tooth/cutoff: grain is a canvas-fixed height map; coverage is blocked
+    // where the height is below a strength-driven threshold. Blocked pixels
+    // stay blocked across overlapping dabs, so the grain doesn't fill in.
+    // Subtract the per-dab offset so the tooth can follow the stroke (rolling
+    // grain) — zero offset = canvas-fixed paper tooth.
+    float g = texture(u_grain, (v_docPos - v_grainOff) / u_grainScale).r;
+    a *= smoothstep(u_grainStrength - 0.25, u_grainStrength + 0.05, g);
+  }
+  // Scene-linear docs store linear-light; the brush colour arrives sRGB-encoded
+  // (dynamics/HSV jitter ran in perceptual space), so linearize it here.
+  vec3 rgb = u_linear > 0.5 ? srgb2lin(v_color) : v_color;
+  outColor = vec4(rgb, 1.0) * a; // premultiplied
+}`;
+
+export class StampRenderer {
+  private readonly gl: WebGL2RenderingContext;
+  private readonly program: WebGLProgram;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly instanceBuffer: WebGLBuffer;
+  private readonly uDocSize: WebGLUniformLocation | null;
+  private readonly uLinear: WebGLUniformLocation | null;
+  private readonly uMask: WebGLUniformLocation | null;
+  private readonly uUseMask: WebGLUniformLocation | null;
+  private readonly uTip: WebGLUniformLocation | null;
+  private readonly uTipMode: WebGLUniformLocation | null;
+  private readonly uShape: WebGLUniformLocation | null;
+  private readonly uGrain: WebGLUniformLocation | null;
+  private readonly uGrainMode: WebGLUniformLocation | null;
+  private readonly uGrainScale: WebGLUniformLocation | null;
+  private readonly uGrainStrength: WebGLUniformLocation | null;
+  private readonly uMaskTip: WebGLUniformLocation | null;
+  private readonly uMaskMode2: WebGLUniformLocation | null;
+  private readonly uMaskStrength: WebGLUniformLocation | null;
+  /** Lazily-created GL textures for image tips, keyed by tip id. */
+  private readonly tipTextures = new Map<string, WebGLTexture>();
+  /** Lazily-created GL textures for grain patterns, keyed by pattern id. */
+  private readonly grainTextures = new Map<string, WebGLTexture>();
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl;
+    this.program = createProgram(gl, VERTEX_SRC, FRAGMENT_SRC);
+    this.uDocSize = gl.getUniformLocation(this.program, 'u_docSize');
+    this.uLinear = gl.getUniformLocation(this.program, 'u_linear');
+    this.uMask = gl.getUniformLocation(this.program, 'u_mask');
+    this.uUseMask = gl.getUniformLocation(this.program, 'u_useMask');
+    this.uTip = gl.getUniformLocation(this.program, 'u_tip');
+    this.uTipMode = gl.getUniformLocation(this.program, 'u_tipMode');
+    this.uShape = gl.getUniformLocation(this.program, 'u_shape');
+    this.uGrain = gl.getUniformLocation(this.program, 'u_grain');
+    this.uGrainMode = gl.getUniformLocation(this.program, 'u_grainMode');
+    this.uGrainScale = gl.getUniformLocation(this.program, 'u_grainScale');
+    this.uGrainStrength = gl.getUniformLocation(this.program, 'u_grainStrength');
+    this.uMaskTip = gl.getUniformLocation(this.program, 'u_maskTip');
+    this.uMaskMode2 = gl.getUniformLocation(this.program, 'u_maskMode2');
+    this.uMaskStrength = gl.getUniformLocation(this.program, 'u_maskStrength');
+
+    const vao = gl.createVertexArray();
+    if (!vao) throw new Error('gl.createVertexArray returned null');
+    this.vao = vao;
+    gl.bindVertexArray(vao);
+
+    const cornerBuffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const aCorner = gl.getAttribLocation(this.program, 'a_corner');
+    gl.enableVertexAttribArray(aCorner);
+    gl.vertexAttribPointer(aCorner, 2, gl.FLOAT, false, 0, 0);
+
+    const instanceBuffer = gl.createBuffer();
+    if (!instanceBuffer) throw new Error('gl.createBuffer returned null');
+    this.instanceBuffer = instanceBuffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, MAX_INSTANCES * FLOATS_PER_INSTANCE * 4, gl.DYNAMIC_DRAW);
+    const stride = FLOATS_PER_INSTANCE * 4;
+    const aInst = gl.getAttribLocation(this.program, 'a_inst');
+    gl.enableVertexAttribArray(aInst);
+    gl.vertexAttribPointer(aInst, 4, gl.FLOAT, false, stride, 0);
+    gl.vertexAttribDivisor(aInst, 1);
+    const aShape = gl.getAttribLocation(this.program, 'a_shape');
+    gl.enableVertexAttribArray(aShape);
+    gl.vertexAttribPointer(aShape, 2, gl.FLOAT, false, stride, 16);
+    gl.vertexAttribDivisor(aShape, 1);
+    const aColor = gl.getAttribLocation(this.program, 'a_color');
+    gl.enableVertexAttribArray(aColor);
+    gl.vertexAttribPointer(aColor, 3, gl.FLOAT, false, stride, 24);
+    gl.vertexAttribDivisor(aColor, 1);
+    const aHardness = gl.getAttribLocation(this.program, 'a_hardness');
+    gl.enableVertexAttribArray(aHardness);
+    gl.vertexAttribPointer(aHardness, 1, gl.FLOAT, false, stride, 36);
+    gl.vertexAttribDivisor(aHardness, 1);
+    const aGrainOff = gl.getAttribLocation(this.program, 'a_grainOff');
+    gl.enableVertexAttribArray(aGrainOff);
+    gl.vertexAttribPointer(aGrainOff, 2, gl.FLOAT, false, stride, 40);
+    gl.vertexAttribDivisor(aGrainOff, 1);
+
+    gl.bindVertexArray(null);
+  }
+
+  /**
+   * Draw `count` stamps (packed as FLOATS_PER_INSTANCE floats each) into the
+   * given framebuffer of size docWidth×docHeight.
+   */
+  draw(
+    framebuffer: WebGLFramebuffer,
+    docWidth: number,
+    docHeight: number,
+    data: Float32Array,
+    count: number,
+    tip: BrushTip,
+    mask: WebGLTexture | null = null,
+    wash = false,
+    grain: GrainDraw | null = null,
+    maskTip: BrushTip | null = null,
+    maskStrength = 0,
+  ): void {
+    if (count <= 0) return;
+    const gl = this.gl;
+    const tipTexture = tip.kind === 'image' ? this.resolveTip(tip) : null;
+    const grainTexture = grain ? this.resolveGrain(grain.pattern) : null;
+    // Dual-brush mask: only image tips carve; reuse the tip-texture cache by id.
+    const maskTexture =
+      maskTip && maskTip.kind === 'image' && maskStrength > 0 ? this.resolveTip(maskTip) : null;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, docWidth, docHeight);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    // Wash (non-buildup): take the per-pixel max of the premultiplied stamp and
+    // what's already in the stroke buffer, so overlapping stamps cap coverage
+    // at the strongest one instead of accumulating. (MAX ignores blendFunc.)
+    if (wash) gl.blendEquation(gl.MAX);
+
+    gl.uniform2f(this.uDocSize, docWidth, docHeight);
+    gl.uniform1f(this.uLinear, isFloatColor(gl) ? 1 : 0);
+    gl.uniform1f(this.uUseMask, mask ? 1 : 0);
+    gl.uniform1i(this.uMask, 1);
+    gl.uniform1f(this.uTipMode, tipTexture ? 1 : 0);
+    gl.uniform1f(this.uShape, tip.kind === 'auto' ? autoShapeCode(tip.shape) : 0);
+    gl.uniform1i(this.uTip, 2);
+    gl.uniform1f(this.uGrainMode, grainTexture ? 1 : 0);
+    gl.uniform1f(this.uGrainScale, grain ? Math.max(1, grain.scale) : 1);
+    gl.uniform1f(this.uGrainStrength, grain ? grain.strength : 0);
+    gl.uniform1i(this.uGrain, 3);
+    gl.uniform1f(this.uMaskMode2, maskTexture ? 1 : 0);
+    gl.uniform1f(this.uMaskStrength, maskStrength);
+    gl.uniform1i(this.uMaskTip, 4);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, maskTexture);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, grainTexture);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, tipTexture);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, mask);
+    gl.activeTexture(gl.TEXTURE0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
+    for (let offset = 0; offset < count; offset += MAX_INSTANCES) {
+      const n = Math.min(MAX_INSTANCES, count - offset);
+      gl.bufferSubData(
+        gl.ARRAY_BUFFER,
+        0,
+        data.subarray(offset * FLOATS_PER_INSTANCE, (offset + n) * FLOATS_PER_INSTANCE),
+      );
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    }
+
+    if (wash) gl.blendEquation(gl.FUNC_ADD); // restore default for other passes
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Lazily build (and cache) an R8 alpha texture for an image tip. */
+  private resolveTip(tip: Extract<BrushTip, { kind: 'image' }>): WebGLTexture | null {
+    const cached = this.tipTextures.get(tip.id);
+    if (cached) return cached;
+    const gl = this.gl;
+    const { size, data } = tip.generate();
+    const tex = gl.createTexture();
+    if (!tex) return null;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, size, size, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.tipTextures.set(tip.id, tex);
+    return tex;
+  }
+
+  /** Lazily build (and cache) a tiling R8 texture for a grain pattern. */
+  private resolveGrain(pattern: GrainPattern): WebGLTexture | null {
+    const cached = this.grainTextures.get(pattern.id);
+    if (cached) return cached;
+    const gl = this.gl;
+    const { size, data } = pattern.generate();
+    const tex = gl.createTexture();
+    if (!tex) return null;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, size, size, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.grainTextures.set(pattern.id, tex);
+    return tex;
+  }
+
+  dispose(): void {
+    this.gl.deleteProgram(this.program);
+    this.gl.deleteVertexArray(this.vao);
+    this.gl.deleteBuffer(this.instanceBuffer);
+    for (const tex of this.tipTextures.values()) this.gl.deleteTexture(tex);
+    for (const tex of this.grainTextures.values()) this.gl.deleteTexture(tex);
+    this.tipTextures.clear();
+    this.grainTextures.clear();
+  }
+}
+
+export { FLOATS_PER_INSTANCE };

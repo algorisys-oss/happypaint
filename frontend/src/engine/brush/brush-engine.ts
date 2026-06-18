@@ -1,0 +1,566 @@
+import type { BrushSettings } from './brush-presets';
+import type { BrushTip } from './brush-tips';
+import { getTip } from './brush-tips';
+import type { DynamicsState } from './dynamics';
+import { evalBindings } from './dynamics';
+import type { GrainDraw } from './stamp-renderer';
+import { getGrain } from './brush-grain';
+import { FLOATS_PER_INSTANCE, StampRenderer } from './stamp-renderer';
+import type { Rgb } from '../color/color';
+import { hsvToRgb01, rgb01ToHsv } from '../color/color';
+import type { Smoother } from '../stroke/smoothing';
+import { createSmoother } from '../stroke/smoothing';
+import type { Stabilizer } from '../stroke/stabilizer';
+import { createStabilizer } from '../stroke/stabilizer';
+import type { StampPoint, StrokeSampler } from '../stroke/stroke';
+import { createStrokeSampler } from '../stroke/stroke';
+import { gaussian, mulberry32, randomSeed } from '../util/rng';
+
+/**
+ * BrushEngine — turns input points into brush stamps and renders them into
+ * the active-stroke framebuffer. Composes the smoother (stabilizer), the
+ * spacing resampler, and per-stamp pressure dynamics.
+ */
+
+/** Speed (doc px/ms) that maps to a full 1.0 on the speed sensor. */
+const SPEED_REF = 5;
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
+/**
+ * A symmetry instance: a 2×2 linear map applied about a centre (cx, cy) in doc
+ * px — `p' = c + M·(p − c)`. Reflections (det < 0) and rotations (radial) are
+ * both expressed this way; each dab is replicated through every transform. The
+ * canonical stroke is just the identity transform.
+ */
+export interface SymmetryTransform {
+  m00: number;
+  m01: number;
+  m10: number;
+  m11: number;
+  cx: number;
+  cy: number;
+}
+
+const IDENTITY: SymmetryTransform = { m00: 1, m01: 0, m10: 0, m11: 1, cx: 0, cy: 0 };
+
+interface StrokeTarget {
+  framebuffer: WebGLFramebuffer;
+  width: number;
+  height: number;
+  /** Selection mask — stamps are clipped to it when present. */
+  mask: WebGLTexture | null;
+}
+
+export class BrushEngine {
+  private readonly stampRenderer: StampRenderer;
+  private sampler: StrokeSampler | null = null;
+  private smoother: Smoother | null = null;
+  /** Opt-in pulled-string stabilizer (null = off, the default). */
+  private stabilizer: Stabilizer | null = null;
+  private brush: BrushSettings | null = null;
+  private tip: BrushTip = getTip('round');
+  private grain: GrainDraw | null = null;
+  /** How much the grain follows the stroke (0 = canvas-fixed, 1 = locked to brush). */
+  private grainMove = 0;
+  /** Stroke origin for the rolling-grain offset (first dab's sample point). */
+  private grainOrigin: { x: number; y: number } | null = null;
+  private maskTip: BrushTip | null = null;
+  private maskStrength = 0;
+  private color: Rgb = [0, 0, 0];
+  private target: StrokeTarget | null = null;
+  /** Running bounds of everything stamped this stroke (doc px), for history. */
+  private bounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
+  /** Per-stroke state for dynamics sensors. */
+  private cumDist = 0;
+  private stampIndex = 0;
+  private prevPos: { x: number; y: number } | null = null;
+  private prevTime: number | null = null;
+  /** Last input point fed to add(); where the airbrush sprays while held. */
+  private lastInput: StampPoint | null = null;
+  /** Low-pass-filtered stroke speed (doc px/ms) for the speed sensor. */
+  private speedSmooth = 0;
+  /** Symmetry transforms each dab is replicated through (identity = no symmetry). */
+  private transforms: SymmetryTransform[] = [IDENTITY];
+  /** Stroke-end taper lengths (doc px); 0 = off. */
+  private taperEntry = 0;
+  private taperExit = 0;
+  /**
+   * Deferred tail: when exit taper is on, the most recent `taperExit` px of the
+   * stroke are held here (not yet drawn) so they can be ramped to a point once
+   * the stroke length is known. Each entry is one dab's instance block (all
+   * symmetry copies) at its base, untapered radius, plus its cumulative
+   * distance. Empty when exit taper is off.
+   */
+  private pending: { cumDist: number; data: Float32Array }[] = [];
+  /** Per-stroke seeded RNG — all per-dab randomness draws from this so a stroke
+   *  is reproducible from its seed (recording & replay). */
+  private rng: () => number = Math.random;
+  private seed = 0;
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.stampRenderer = new StampRenderer(gl);
+  }
+
+  get active(): boolean {
+    return this.brush !== null;
+  }
+
+  /** The current stroke's RNG seed (recorded so replay reproduces it). */
+  get strokeSeed(): number {
+    return this.seed;
+  }
+
+  begin(
+    brush: BrushSettings,
+    color: Rgb,
+    target: StrokeTarget,
+    first: StampPoint,
+    symmetry?: SymmetryTransform[],
+    seed?: number,
+  ): void {
+    this.brush = brush;
+    // Seed the per-stroke RNG (fresh for live strokes; the recorded seed on replay).
+    this.seed = seed ?? randomSeed();
+    this.rng = mulberry32(this.seed);
+    this.transforms = symmetry && symmetry.length > 0 ? symmetry : [IDENTITY];
+    this.tip = getTip(brush.tipId);
+    const gp = brush.grain && brush.grain.strength > 0 ? getGrain(brush.grain.id) : null;
+    this.grain = gp ? { pattern: gp, scale: brush.grain!.scale, strength: brush.grain!.strength } : null;
+    this.grainMove = gp ? Math.min(1, Math.max(0, brush.grain!.move ?? 0)) : 0;
+    this.grainOrigin = null;
+    // Dual-brush mask: only image tips carve (auto shapes have no texture).
+    const mt = brush.maskTip && brush.maskTip.strength > 0 ? getTip(brush.maskTip.id) : null;
+    this.maskTip = mt && mt.kind === 'image' ? mt : null;
+    this.maskStrength = brush.maskTip?.strength ?? 0;
+    this.color = color;
+    this.target = target;
+    this.bounds = null;
+    this.cumDist = 0;
+    this.stampIndex = 0;
+    this.prevPos = null;
+    this.prevTime = null;
+    this.speedSmooth = 0;
+    this.taperEntry = Math.max(0, brush.taper?.entry ?? 0);
+    this.taperExit = Math.max(0, brush.taper?.exit ?? 0);
+    this.pending = [];
+    this.smoother = createSmoother(brush.smoothing);
+    // Opt-in pulled-string stabilizer, stacked before the EMA smoother. Off
+    // unless the brush enables it with a positive strength.
+    const stab = brush.stabilizer;
+    this.stabilizer = stab && stab.enabled && stab.strength > 0
+      ? createStabilizer(stab.strength)
+      : null;
+    // Spacing tracks the per-dab radius so density stays constant as pressure
+    // tapers the stroke (the gap is `spacing` × the current dab diameter).
+    const sj = brush.spacingJitter ?? 0;
+    this.sampler = createStrokeSampler((sp) => {
+      const gap = brush.spacing * 2 * this.radiusForSpacing(sp);
+      // Random gap factor for an irregular cadence; floored so dabs never stack.
+      return sj > 0 ? gap * Math.max(0.15, 1 + (this.rng() * 2 - 1) * sj) : gap;
+    });
+    this.add([first]);
+  }
+
+  /** Dirty bounding box of the stroke so far (doc px), or null if nothing stamped. */
+  get strokeBounds(): { minX: number; minY: number; maxX: number; maxY: number } | null {
+    return this.bounds;
+  }
+
+  /** Feed raw input points (already in document space). */
+  add(points: StampPoint[]): void {
+    if (!this.brush || !this.sampler || !this.smoother || !this.target) return;
+    const stamps: StampPoint[] = [];
+    for (const p of points) {
+      // Pulled-string stabilizer (if on) may suppress a point while the brush
+      // is parked inside the leash; whatever it emits then feeds the EMA + sampler.
+      const stabilized = this.stabilizer ? this.stabilizer.next(p) : [p];
+      for (const sp of stabilized) {
+        stamps.push(...this.sampler.add(this.smoother.next(sp)));
+      }
+    }
+    if (points.length > 0) this.lastInput = points[points.length - 1];
+    this.emitStamps(stamps);
+  }
+
+  /** Spray `n` dabs at the last input point — the airbrush path. Bypasses the
+   *  distance sampler so coverage keeps building while the pointer is held. */
+  spray(n: number): void {
+    if (n <= 0 || !this.lastInput) return;
+    this.emitStamps(new Array<StampPoint>(n).fill(this.lastInput));
+  }
+
+  /** Airbrush rate (dabs/second) of the current brush; 0 = not an airbrush. */
+  get airbrushRate(): number {
+    return this.brush?.airbrush?.rate ?? 0;
+  }
+
+  /** Turn resampled stamp points into dabs (dynamics → instances → draw). */
+  private emitStamps(stamps: StampPoint[]): void {
+    if (stamps.length === 0 || !this.brush || !this.target) return;
+
+    const b = this.brush;
+    const dyn = b.dynamics;
+    const transforms = this.transforms;
+    const data = new Float32Array(stamps.length * transforms.length * FLOATS_PER_INSTANCE);
+    let w = 0; // running write offset into `data`
+    // Per-dab spans into `data` (offset + length) with the dab's distance along
+    // the stroke — used to route dabs through the taper (entry scale / deferred
+    // exit tail). `data` stores BASE (untapered) radius; taper scales at draw.
+    const dabMetas: { cumDist: number; off: number; len: number }[] = [];
+    const dabStride = transforms.length * FLOATS_PER_INSTANCE;
+    for (let i = 0; i < stamps.length; i++) {
+      const s = stamps[i];
+
+      // Stroke direction, distance, and speed for the angle/distance/speed sensors.
+      let dirAngle = 0;
+      if (this.prevPos) {
+        const ddx = s.x - this.prevPos.x;
+        const ddy = s.y - this.prevPos.y;
+        const dlen = Math.hypot(ddx, ddy);
+        if (dlen > 1e-3) dirAngle = Math.atan2(ddy, ddx);
+        this.cumDist += dlen;
+        if (this.prevTime != null && s.t != null) {
+          const dt = s.t - this.prevTime;
+          if (dt > 0) {
+            // Low-pass the raw segment speed: per-segment speed is noisy and
+            // makes speed-driven dynamics twitch (MyPaint filters it too).
+            this.speedSmooth += (dlen / dt - this.speedSmooth) * 0.3;
+          }
+        }
+      }
+      this.prevPos = { x: s.x, y: s.y };
+      if (s.t != null) this.prevTime = s.t;
+      const state: DynamicsState = {
+        pressure: Math.min(1, Math.max(0, s.pressure)),
+        speed: Math.min(1, this.speedSmooth / SPEED_REF),
+        tilt: Math.min(1, Math.hypot(s.tiltX ?? 0, s.tiltY ?? 0)),
+        angle: dirAngle / (Math.PI * 2) + 0.5,
+        distance: ((this.cumDist / (b.size * 4)) % 1 + 1) % 1,
+        fade: Math.min(1, this.stampIndex / 50),
+        random: this.rng(),
+      };
+      this.stampIndex++;
+
+      const cp = this.curvedPressure(s.pressure);
+      const shape = this.tiltShape(s);
+      // Size/flow: dynamics bindings when present, else the legacy scalar path.
+      const radius = dyn?.size?.length
+        ? Math.max(0.5, (b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine))) / 2)
+        : this.radiusFor(cp);
+      const alphaTarget = dyn?.flow?.length
+        ? Math.min(1, Math.max(0, b.flow * evalBindings(dyn.flow, state, dyn.flowCombine)))
+        : this.flowFor(cp);
+      // Opacity linearization: with buildup compositing, a denser stroke darkens
+      // more. Rescaling each dab's alpha by 1/dabsPerPixel makes a single pass
+      // reach the target coverage regardless of spacing (MyPaint's
+      // opaque_linearize) — and keeps per-dab-radius spacing from over-darkening
+      // tapered ends. No-op in wash mode (MAX caps overlap already) and when
+      // alphaTarget is 1 (opaque brushes).
+      const alpha = this.linearizeAlpha(alphaTarget);
+      // Hardness (softness) dynamics: scale the base hardness per dab.
+      const hardnessVal = dyn?.hardness?.length
+        ? Math.min(0.98, Math.max(0, b.hardness * evalBindings(dyn.hardness, state, dyn.hardnessCombine)))
+        : b.hardness;
+      // Ratio (squash) dynamics: multiply the tilt aspect per dab (thinner ellipse).
+      const aspect = dyn?.ratio?.length
+        ? Math.min(1, Math.max(0.15, shape.aspect * evalBindings(dyn.ratio, state, dyn.ratioCombine)))
+        : shape.aspect;
+
+      // Rotation source: tilt azimuth (default), stroke angle, or none; + jitter.
+      let rotation = shape.rotation;
+      if (dyn?.rotation) {
+        if (dyn.rotation.source === 'angle') rotation = dirAngle;
+        else if (dyn.rotation.source === 'none') rotation = 0;
+        if (dyn.rotation.jitter) rotation += (state.random * 2 - 1) * dyn.rotation.jitter * Math.PI;
+      }
+      // Spin dynamics: a sensor adds rotation (combined 0..1 × a full turn).
+      if (dyn?.spin?.length) rotation += evalBindings(dyn.spin, state, dyn.spinCombine) * Math.PI * 2;
+
+      // Scatter the dab position (fraction of brush size). Gaussian per-axis
+      // (natural spray: clustered with occasional outliers, vs a flat disc). σ is
+      // set so the radial RMS matches the old uniform spread (≈0.577·amt), so
+      // presets tuned for the previous scatter stay close; clamp the tail to 2·amt.
+      let px = s.x;
+      let py = s.y;
+      if (dyn?.scatter) {
+        const sigma = dyn.scatter * b.size * 0.41;
+        const lim = dyn.scatter * b.size * 2;
+        px += Math.max(-lim, Math.min(lim, gaussian(this.rng) * sigma));
+        py += Math.max(-lim, Math.min(lim, gaussian(this.rng) * sigma));
+      }
+
+      // Per-dab colour, optionally HSV-jittered (colour dynamics).
+      let cr = this.color[0];
+      let cg = this.color[1];
+      let cb = this.color[2];
+      if (dyn?.color) {
+        const j = dyn.color;
+        const hsv = rgb01ToHsv(cr, cg, cb);
+        const h = (((hsv.h + (this.rng() * 2 - 1) * (j.hue ?? 0) * 360) % 360) + 360) % 360;
+        const sv = Math.min(1, Math.max(0, hsv.s + (this.rng() * 2 - 1) * (j.sat ?? 0)));
+        const vv = Math.min(1, Math.max(0, hsv.v + (this.rng() * 2 - 1) * (j.val ?? 0)));
+        [cr, cg, cb] = hsvToRgb01(h, sv, vv);
+      }
+
+      // Bound by the major-axis radius (tilt elongates the ellipse), +1 for AA.
+      const r = radius / Math.sqrt(aspect) + 1;
+      const cosR = Math.cos(rotation);
+      const sinR = Math.sin(rotation);
+
+      // Rolling grain: offset the tooth by how far this dab has travelled from
+      // the stroke origin (× move). 0 = canvas-fixed; 1 = the texture locks to
+      // the brush and rolls along. Uses the pre-scatter sample point for travel.
+      let gx = 0;
+      let gy = 0;
+      if (this.grainMove > 0) {
+        if (!this.grainOrigin) this.grainOrigin = { x: s.x, y: s.y };
+        gx = (s.x - this.grainOrigin.x) * this.grainMove;
+        gy = (s.y - this.grainOrigin.y) * this.grainMove;
+      }
+
+      // Replicate the dab through every symmetry transform (identity included).
+      const dabOff = w;
+      for (let t = 0; t < transforms.length; t++) {
+        const tf = transforms[t];
+        let tx = px;
+        let ty = py;
+        let trot = rotation;
+        if (tf !== IDENTITY) {
+          const dx = px - tf.cx;
+          const dy = py - tf.cy;
+          tx = tf.cx + tf.m00 * dx + tf.m01 * dy;
+          ty = tf.cy + tf.m10 * dx + tf.m11 * dy;
+          // Rotate the dab orientation by the same linear map (handles mirror).
+          trot = Math.atan2(tf.m10 * cosR + tf.m11 * sinR, tf.m00 * cosR + tf.m01 * sinR);
+        }
+        data[w] = tx;
+        data[w + 1] = ty;
+        data[w + 2] = radius;
+        data[w + 3] = alpha;
+        data[w + 4] = trot;
+        data[w + 5] = aspect;
+        data[w + 6] = cr;
+        data[w + 7] = cg;
+        data[w + 8] = cb;
+        data[w + 9] = hardnessVal;
+        data[w + 10] = gx;
+        data[w + 11] = gy;
+        w += FLOATS_PER_INSTANCE;
+        if (!this.bounds) {
+          this.bounds = { minX: tx - r, minY: ty - r, maxX: tx + r, maxY: ty + r };
+        } else {
+          this.bounds.minX = Math.min(this.bounds.minX, tx - r);
+          this.bounds.minY = Math.min(this.bounds.minY, ty - r);
+          this.bounds.maxX = Math.max(this.bounds.maxX, tx + r);
+          this.bounds.maxY = Math.max(this.bounds.maxY, ty + r);
+        }
+      }
+      dabMetas.push({ cumDist: this.cumDist, off: dabOff, len: dabStride });
+    }
+
+    if (this.taperExit > 0) {
+      // Defer this batch; flush the dabs that are now safely in the stroke body.
+      for (const m of dabMetas) {
+        this.pending.push({ cumDist: m.cumDist, data: data.subarray(m.off, m.off + m.len) });
+      }
+      this.flushBody();
+      return;
+    }
+    if (this.taperEntry > 0) {
+      // Entry taper only — no deferral; scale each dab's radius in place.
+      for (const m of dabMetas) this.scaleDabRadius(data, m.off, m.len, this.entryFactor(m.cumDist));
+    }
+    this.drawInstances(data, stamps.length * transforms.length);
+  }
+
+  end(): void {
+    // Draw the stabilizer string out to where the pen actually lifted, so the
+    // line reaches the final cursor instead of stopping a leash-length short.
+    // The catch-up point goes straight to the sampler (the EMA would only crawl
+    // part-way to it on a single pass); the sampler interpolates the gap.
+    if (this.stabilizer && this.sampler) {
+      const tail: StampPoint[] = [];
+      for (const sp of this.stabilizer.finish()) tail.push(...this.sampler.add(sp));
+      if (tail.length > 0) this.emitStamps(tail);
+    }
+    this.finalizeTail();
+    this.brush = null;
+    this.sampler = null;
+    this.smoother = null;
+    this.stabilizer = null;
+    this.target = null;
+    this.pending = [];
+  }
+
+  dispose(): void {
+    this.stampRenderer.dispose();
+  }
+
+  // ── Taper (stroke-end thinning) ──
+
+  /** Entry ramp: 0 at the stroke start → 1 once `taperEntry` px have been drawn. */
+  private entryFactor(cumDist: number): number {
+    return this.taperEntry > 0 ? clamp01(cumDist / this.taperEntry) : 1;
+  }
+
+  /** Exit ramp: 1 in the body → 0 at the stroke end (within `taperExit` px). */
+  private exitFactor(cumDist: number, total: number): number {
+    return this.taperExit > 0 ? clamp01((total - cumDist) / this.taperExit) : 1;
+  }
+
+  /** Multiply a dab's radius (every symmetry copy) by `factor`, in place. */
+  private scaleDabRadius(buf: Float32Array, off: number, len: number, factor: number): void {
+    if (factor === 1) return;
+    for (let k = off; k < off + len; k += FLOATS_PER_INSTANCE) buf[k + 2] *= factor;
+  }
+
+  /**
+   * Draw the deferred dabs that are now `taperExit` px behind the stroke's
+   * leading edge — they're permanently in the body, so only entry taper applies.
+   * Called after every `add()` while exit taper is on.
+   */
+  private flushBody(): void {
+    const threshold = this.cumDist - this.taperExit;
+    let n = 0;
+    while (n < this.pending.length && this.pending[n].cumDist <= threshold) n++;
+    if (n === 0) return;
+    const ready = this.pending.splice(0, n);
+    this.drawPending(ready, (cumDist) => this.entryFactor(cumDist));
+  }
+
+  /** On stroke end, ramp and draw whatever tail is still deferred. */
+  private finalizeTail(): void {
+    if (this.pending.length === 0) return;
+    const total = this.cumDist;
+    // A degenerate stroke (a tap, no travel) has no direction to taper along —
+    // draw it at full size so a dotting/stippling tap still leaves a mark.
+    const degenerate = total <= 1;
+    this.drawPending(this.pending, (cumDist) =>
+      degenerate ? 1 : this.entryFactor(cumDist) * this.exitFactor(cumDist, total),
+    );
+    this.pending = [];
+  }
+
+  /** Concatenate deferred dab blocks, apply a per-dab radius factor, and draw. */
+  private drawPending(
+    items: { cumDist: number; data: Float32Array }[],
+    factorFor: (cumDist: number) => number,
+  ): void {
+    let total = 0;
+    for (const it of items) total += it.data.length;
+    if (total === 0) return;
+    const out = new Float32Array(total);
+    let o = 0;
+    for (const it of items) {
+      out.set(it.data, o);
+      this.scaleDabRadius(out, o, it.data.length, factorFor(it.cumDist));
+      o += it.data.length;
+    }
+    this.drawInstances(out, total / FLOATS_PER_INSTANCE);
+  }
+
+  /** Render an instance buffer with the current brush/tip/grain into the target. */
+  private drawInstances(data: Float32Array, count: number): void {
+    if (count === 0 || !this.brush || !this.target) return;
+    this.stampRenderer.draw(
+      this.target.framebuffer,
+      this.target.width,
+      this.target.height,
+      data,
+      count,
+      this.tip,
+      this.target.mask,
+      this.brush.wash,
+      this.grain,
+      this.maskTip,
+      this.maskStrength,
+    );
+  }
+
+  /**
+   * Radius (doc px) used to derive per-dab spacing. Uses the pressure (and tilt)
+   * at the stamp; speed/distance/etc. aren't known until the dab loop, so this
+   * is a pressure-driven estimate — the dominant term for size — matching how
+   * MyPaint/Krita space dabs by the current radius.
+   */
+  private radiusForSpacing(s: StampPoint): number {
+    const b = this.brush!;
+    const dyn = b.dynamics;
+    if (dyn?.size?.length) {
+      const state: DynamicsState = {
+        pressure: Math.min(1, Math.max(0, s.pressure)),
+        speed: 0,
+        tilt: Math.min(1, Math.hypot(s.tiltX ?? 0, s.tiltY ?? 0)),
+        angle: 0.5,
+        distance: 0,
+        fade: 0,
+        random: 0.5,
+      };
+      return Math.max(0.5, (b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine))) / 2);
+    }
+    return this.radiusFor(this.curvedPressure(s.pressure));
+  }
+
+  /**
+   * Opacity linearization (`opaqueLinearize`, default 0.9). Rescales a dab's
+   * target alpha to `1 - (1-a)^(1/dabsPerPixel)` so that the dabs overlapping a
+   * pixel build back up to `a`, independent of spacing. Skipped in wash mode and
+   * for fully opaque dabs (a no-op there).
+   */
+  private linearizeAlpha(a: number): number {
+    const b = this.brush!;
+    const lin = b.opaqueLinearize ?? 0.9;
+    // Skip for: wash (MAX already caps), opaque dabs, scatter brushes whose dabs
+    // don't tile along the path, and IMAGE-TIP brushes (chalk/bristle/spatter) —
+    // their tip texture carries its own coverage, so lowering per-dab alpha just
+    // makes the texture sparse and the stroke read as beaded/faint.
+    if (lin <= 0 || b.wash || a >= 0.999 || b.dynamics?.scatter || this.tip.kind === 'image') {
+      return a;
+    }
+    const dabsPerPixel = Math.max(1, 1 / Math.max(0.02, b.spacing));
+    const linearized = 1 - Math.pow(1 - a, 1 / dabsPerPixel);
+    return a + (linearized - a) * lin;
+  }
+
+  /** Apply the brush's pressure response curve (exponent) to raw pressure. */
+  private curvedPressure(pressure: number): number {
+    const p = Math.min(1, Math.max(0, pressure));
+    const curve = this.brush!.pressureCurve;
+    return curve === 1 ? p : Math.pow(p, curve);
+  }
+
+  /** Pressure → stamp radius (sizePressure blends between fixed and linear). */
+  private radiusFor(pressure: number): number {
+    const b = this.brush!;
+    // Floor at 15% of brush size: even the lightest touch leaves a visible
+    // mark (otherwise fully pressure-driven brushes vanish at low pressure).
+    const factor = Math.max(0.15, 1 - b.sizePressure + b.sizePressure * pressure);
+    return Math.max(0.5, (b.size * factor) / 2);
+  }
+
+  /** Pressure → stamp alpha. */
+  private flowFor(pressure: number): number {
+    const b = this.brush!;
+    const factor = 1 - b.flowPressure + b.flowPressure * pressure;
+    return Math.min(1, Math.max(0, b.flow * factor));
+  }
+
+  /**
+   * Pen tilt → an angled ellipse for the stamp. Tilt magnitude shrinks the
+   * minor axis (area-preserving in the shader); tilt azimuth sets the rotation.
+   * Returns the rotation (radians) and aspect (minor/major, 1 = round).
+   */
+  private tiltShape(s: StampPoint): { rotation: number; aspect: number } {
+    const strength = this.brush!.tiltStrength;
+    const tx = s.tiltX ?? 0;
+    const ty = s.tiltY ?? 0;
+    const mag = Math.min(1, Math.hypot(tx, ty));
+    if (strength <= 0 || mag < 1e-4) return { rotation: 0, aspect: 1 };
+    const MIN_ASPECT = 0.3; // hardest squash at full tilt (~3.3:1 ellipse)
+    return {
+      rotation: Math.atan2(ty, tx),
+      aspect: 1 - mag * strength * (1 - MIN_ASPECT),
+    };
+  }
+}

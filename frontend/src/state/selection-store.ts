@@ -1,0 +1,48 @@
+import { createStore } from 'solid-js/store';
+
+/**
+ * Selection store — selection availability for the UI plus dispatch to the
+ * engine (same registered-handler pattern as history-store). The engine owns
+ * the actual mask; the active canvas registers a handler on mount and reports
+ * whether a committed selection exists via setSelectionActive.
+ */
+
+export interface SelectionHandler {
+  selectAll(): void;
+  invert(): void;
+  feather(radiusPx: number): void;
+  clear(): void;
+}
+
+const [state, setState] = createStore({ active: false, feather: 0 });
+
+export const selectionState = state;
+
+let handler: SelectionHandler | null = null;
+
+export function registerSelectionHandler(h: SelectionHandler | null): void {
+  handler = h;
+  if (!h) setState({ active: false });
+}
+
+export function setSelectionActive(active: boolean): void {
+  setState('active', active);
+}
+
+export function selectAll(): void {
+  handler?.selectAll();
+}
+
+export function invertSelection(): void {
+  handler?.invert();
+}
+
+export function setSelectionFeather(radiusPx: number): void {
+  const px = Math.min(100, Math.max(0, Math.round(radiusPx)));
+  setState('feather', px);
+  handler?.feather(px);
+}
+
+export function clearSelection(): void {
+  handler?.clear();
+}

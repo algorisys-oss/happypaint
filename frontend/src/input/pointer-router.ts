@@ -1,0 +1,281 @@
+import type { GestureCallbacks, GestureRecognizer } from './gesture-recognizer';
+import { createGestureRecognizer } from './gesture-recognizer';
+import { createInputDebug } from './input-debug';
+import { createPalmRejector } from './palm-rejection';
+
+/**
+ * pointer-router — the single entry point for ALL pointer input on the canvas.
+ *
+ *   pen    → paints directly; every pen event (hover included) arms palm
+ *            rejection so resting-palm touches are swallowed.
+ *   mouse  → left button paints (pressure synthesized downstream).
+ *   touch  → fed to the gesture recognizer, which decides: paint, transform,
+ *            tap, hold-eyedropper, …
+ *
+ * The router knows nothing about brushes, viewports, or stores — it routes
+ * events to the sinks the canvas provides.
+ */
+
+export interface PaintSink {
+  begin(e: PointerEvent): void;
+  extend(e: PointerEvent): void;
+  end(): void;
+  cancel(): void;
+}
+
+export type GestureSink = Omit<
+  GestureCallbacks,
+  'strokeBegin' | 'strokeMove' | 'strokeEnd' | 'strokeCancel'
+>;
+
+export interface PointerRouter {
+  dispose(): void;
+}
+
+export function createPointerRouter(
+  canvas: HTMLCanvasElement,
+  paint: PaintSink,
+  gestures: GestureSink,
+): PointerRouter {
+  const debug = createInputDebug();
+  const palm = createPalmRejector();
+  const recognizer: GestureRecognizer = createGestureRecognizer({
+    strokeBegin: (e) => paint.begin(e),
+    strokeMove: (e) => paint.extend(e),
+    strokeEnd: () => paint.end(),
+    strokeCancel: () => paint.cancel(),
+    ...gestures,
+  });
+
+  /** Pointer id currently painting via pen or mouse (touch paints via recognizer). */
+  let directPointerId: number | null = null;
+  /** Debug: log the first few moves of each stroke (pressure visibility). */
+  let moveLogBudget = 0;
+
+  /** Start a pen/mouse stroke; a stale previous stroke means its pointerup
+   * was missed or arrived late (fast Apple Pencil lifts on iPadOS) — commit
+   * it instead of swallowing the new stroke. */
+  const beginDirect = (e: PointerEvent) => {
+    if (directPointerId !== null) {
+      debug?.log(`  stale stroke ${directPointerId} → commit`);
+      paint.end();
+      directPointerId = null;
+    }
+    directPointerId = e.pointerId;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer already retired (ultra-fast tap) — paint the stroke anyway.
+    }
+    paint.begin(e);
+    moveLogBudget = 3;
+    debug?.log(`  begin stroke ${e.pointerId} p=${e.pressure.toFixed(2)}`);
+  };
+
+  // ── iOS Safari: Touch Events are the reliable Apple Pencil path ──
+  // Safari's Pointer Events drop pointerdown/up on fast Pencil taps; the
+  // Touch Events layer (touchType 'stylus' + force) does not. When iOS-style
+  // touches are detected, they take over pen+finger input and pointer events
+  // are ignored (except mouse).
+  let touchMode = false;
+
+  // Safari exposes pen tilt on Touch as altitude/azimuth (radians); map it to
+  // the tiltX/tiltY degrees a PointerEvent would carry so downstream is uniform.
+  const tiltFromTouch = (t: Touch): { tiltX: number; tiltY: number } => {
+    const s = t as Touch & { altitudeAngle?: number; azimuthAngle?: number };
+    if (s.altitudeAngle === undefined) return { tiltX: 0, tiltY: 0 };
+    const mag = Math.max(0, Math.min(1, 1 - s.altitudeAngle / (Math.PI / 2)));
+    const az = s.azimuthAngle ?? 0;
+    return { tiltX: mag * Math.cos(az) * 90, tiltY: mag * Math.sin(az) * 90 };
+  };
+
+  const synthFromTouch = (
+    t: Touch,
+    e: TouchEvent,
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    stylus: boolean,
+  ): PointerEvent => {
+    const tilt = stylus ? tiltFromTouch(t) : { tiltX: 0, tiltY: 0 };
+    return {
+      type,
+      pointerId: t.identifier,
+      pointerType: stylus ? 'pen' : 'touch',
+      clientX: t.clientX,
+      clientY: t.clientY,
+      pressure: stylus ? Math.min(1, Math.max(0.02, t.force || 0.02)) : 0.5,
+      tiltX: tilt.tiltX,
+      tiltY: tilt.tiltY,
+      buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1,
+      button: type === 'pointerdown' ? 0 : -1,
+      timeStamp: e.timeStamp,
+      altKey: false,
+      shiftKey: false,
+      preventDefault() {},
+    } as unknown as PointerEvent;
+  };
+
+  const touchTypeOf = (t: Touch): string | undefined =>
+    (t as Touch & { touchType?: string }).touchType;
+
+  const onTouchStart = (e: TouchEvent) => {
+    const touches = Array.from(e.changedTouches);
+    if (touchTypeOf(touches[0]) === undefined) return; // not iOS — pointer events handle it
+    const firstFlip = !touchMode;
+    touchMode = true;
+    for (const t of touches) {
+      const stylus = touchTypeOf(t) === 'stylus';
+      debug?.log(`tstart ${stylus ? 'stylus' : 'touch'} ${t.identifier} f=${t.force.toFixed(2)}`);
+      if (stylus) {
+        palm.notePen(e.timeStamp, true);
+        recognizer.penOverride();
+        if (firstFlip && directPointerId !== null) {
+          // This contact already began via the pointer path — adopt it.
+          directPointerId = t.identifier;
+          debug?.log(`  adopt stroke as ${t.identifier}`);
+          continue;
+        }
+        beginDirect(synthFromTouch(t, e, 'pointerdown', true));
+      } else {
+        if (firstFlip) recognizer.penOverride(); // drop duplicated pointer-path state
+        if (palm.shouldIgnoreTouch(e.timeStamp)) {
+          debug?.log(`  touch ${t.identifier} → palm-ignored`);
+          continue;
+        }
+        recognizer.down(synthFromTouch(t, e, 'pointerdown', false));
+      }
+    }
+    e.preventDefault();
+  };
+
+  const onTouchMove = (e: TouchEvent) => {
+    if (!touchMode) return;
+    for (const t of Array.from(e.changedTouches)) {
+      const stylus = touchTypeOf(t) === 'stylus';
+      if (stylus) {
+        palm.notePen(e.timeStamp, false);
+        if (t.identifier === directPointerId) {
+          if (debug && moveLogBudget > 0) {
+            moveLogBudget--;
+            debug.log(`  tmv ${t.identifier} f=${t.force.toFixed(2)}`);
+          }
+          paint.extend(synthFromTouch(t, e, 'pointermove', true));
+        } else if (directPointerId === null) {
+          debug?.log(`tmv stylus ${t.identifier} no stroke → begin (healed)`);
+          recognizer.penOverride();
+          beginDirect(synthFromTouch(t, e, 'pointerdown', true));
+        }
+      } else {
+        recognizer.move(synthFromTouch(t, e, 'pointermove', false));
+      }
+    }
+    e.preventDefault();
+  };
+
+  const onTouchEnd = (e: TouchEvent) => {
+    if (!touchMode) return;
+    const cancel = e.type === 'touchcancel';
+    for (const t of Array.from(e.changedTouches)) {
+      const stylus = touchTypeOf(t) === 'stylus';
+      debug?.log(`${cancel ? 'tcancel' : 'tend'} ${stylus ? 'stylus' : 'touch'} ${t.identifier}`);
+      if (stylus) {
+        palm.notePenUp(e.timeStamp);
+        if (t.identifier === directPointerId) {
+          directPointerId = null;
+          paint.end(); // pen ink is deliberate — commit even on cancel
+        }
+      } else {
+        const synth = synthFromTouch(t, e, cancel ? 'pointercancel' : 'pointerup', false);
+        if (cancel) recognizer.cancel(synth);
+        else recognizer.up(synth);
+      }
+    }
+  };
+
+  const onPointerDown = (e: PointerEvent) => {
+    if (touchMode && e.pointerType !== 'mouse') return;
+    debug?.log(`down ${e.pointerType} ${e.pointerId} btn=${e.button}/${e.buttons}`);
+    if (e.pointerType === 'pen') {
+      palm.notePen(e.timeStamp, true);
+      // Pen always wins: a palm that slipped past rejection (landed during a
+      // pause) may own a touch "stroke" that would block the pen's.
+      recognizer.penOverride();
+      if (e.button === 0 || (e.buttons & 1) !== 0) beginDirect(e);
+    } else if (e.pointerType === 'mouse') {
+      if (e.button === 0) beginDirect(e);
+    } else {
+      if (palm.shouldIgnoreTouch(e.timeStamp)) {
+        debug?.log(`  touch ${e.pointerId} → palm-ignored`);
+        return;
+      }
+      canvas.setPointerCapture(e.pointerId);
+      recognizer.down(e);
+    }
+    e.preventDefault();
+  };
+
+  const onPointerMove = (e: PointerEvent) => {
+    if (touchMode && e.pointerType !== 'mouse') return;
+    if (e.pointerType === 'pen') {
+      palm.notePen(e.timeStamp, false);
+      // Self-heal a MISSED pointerdown (iPadOS Safari drops it on fast
+      // taps): a pen move with the tip engaged but no open stroke starts
+      // one. (No heal-END here — Safari can report buttons=0 on legit
+      // mid-stroke moves, which would truncate strokes.)
+      if (directPointerId === null && ((e.buttons & 1) !== 0 || e.pressure > 0)) {
+        debug?.log(`move pen ${e.pointerId} tip-down, no stroke → begin (healed)`);
+        recognizer.penOverride();
+        beginDirect(e);
+        return;
+      }
+    }
+    if (e.pointerId === directPointerId) {
+      if (debug && moveLogBudget > 0) {
+        moveLogBudget--;
+        debug.log(`  mv ${e.pointerId} p=${e.pressure.toFixed(2)} b=${e.buttons}`);
+      }
+      paint.extend(e);
+    } else if (e.pointerType === 'touch') {
+      recognizer.move(e);
+    }
+  };
+
+  const onPointerEnd = (e: PointerEvent) => {
+    if (touchMode && e.pointerType !== 'mouse') return;
+    debug?.log(`${e.type === 'pointercancel' ? 'cancel' : 'up'} ${e.pointerType} ${e.pointerId}`);
+    if (e.pointerType === 'pen') palm.notePenUp(e.timeStamp);
+    if (e.pointerId === directPointerId) {
+      directPointerId = null;
+      // Pen ink is deliberate: commit even on pointercancel (Safari sends
+      // cancel instead of up on fast lifts). Mouse cancel still drops.
+      if (e.type === 'pointercancel' && e.pointerType !== 'pen') paint.cancel();
+      else paint.end();
+    } else if (e.pointerType === 'touch') {
+      if (e.type === 'pointercancel') recognizer.cancel(e);
+      else recognizer.up(e);
+    }
+  };
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerEnd);
+  canvas.addEventListener('pointercancel', onPointerEnd);
+  canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+  canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+  canvas.addEventListener('touchend', onTouchEnd);
+  canvas.addEventListener('touchcancel', onTouchEnd);
+
+  return {
+    dispose() {
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerEnd);
+      canvas.removeEventListener('pointercancel', onPointerEnd);
+      canvas.removeEventListener('touchstart', onTouchStart);
+      canvas.removeEventListener('touchmove', onTouchMove);
+      canvas.removeEventListener('touchend', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchEnd);
+      recognizer.dispose();
+      debug?.dispose();
+    },
+  };
+}

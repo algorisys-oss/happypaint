@@ -1,0 +1,206 @@
+/* Docs — in-app user guide. Sticky TOC sidebar + scrollable article. Themed
+ * with the app's CSS variables so it follows light/dark. */
+
+.docs {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 2rem;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 1.5rem;
+  color: var(--fg);
+  /* The app shell is overflow:hidden, so the guide scrolls within itself. */
+  height: 100%;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+}
+
+/* ── Sidebar ── */
+.docs__nav {
+  position: sticky;
+  top: 1.5rem;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
+}
+
+.docs__home {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--fg);
+  text-decoration: none;
+  margin-bottom: 0.5rem;
+}
+
+.docs__nav nav {
+  display: flex;
+  flex-direction: column;
+}
+
+.docs__navlink {
+  display: block;
+  padding: 0.3rem 0.5rem;
+  border-radius: var(--radius, 6px);
+  color: var(--fg-muted);
+  text-decoration: none;
+  font-size: 0.88rem;
+  border-left: 2px solid transparent;
+}
+.docs__navlink:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+/* Scrollspy: the section currently in view. */
+.docs__navlink--active {
+  color: var(--fg);
+  background: var(--bg-hover);
+  border-left-color: var(--accent);
+  font-weight: 600;
+}
+
+.docs__back {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+
+/* ── Article ── */
+.docs__body {
+  min-width: 0;
+  line-height: 1.6;
+}
+
+.docs__hero h1 {
+  margin: 0 0 0.4rem;
+  font-size: 1.9rem;
+}
+.docs__hero p {
+  color: var(--fg-muted);
+  max-width: 60ch;
+}
+
+.docs__body section {
+  padding-top: 1.5rem;
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--border);
+  scroll-margin-top: 1rem;
+}
+
+.docs__body h2 {
+  margin: 0 0 0.6rem;
+  font-size: 1.4rem;
+}
+.docs__body h3 {
+  margin: 1.2rem 0 0.4rem;
+  font-size: 1.05rem;
+}
+.docs__body p {
+  margin: 0.5rem 0;
+}
+.docs__body ol,
+.docs__body ul {
+  margin: 0.5rem 0;
+  padding-left: 1.4rem;
+}
+.docs__body li {
+  margin: 0.3rem 0;
+}
+.docs__body ol {
+  display: grid;
+  gap: 0.3rem;
+}
+.docs__body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  padding: 0.05em 0.35em;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+}
+
+/* ── Tables ── */
+.docs__table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.6rem 0;
+  font-size: 0.9rem;
+}
+.docs__table td {
+  padding: 0.4rem 0.6rem;
+  border-top: 1px solid var(--border);
+  vertical-align: top;
+}
+.docs__k {
+  width: 30%;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+/* ── Figures ── */
+.docs__figure {
+  margin: 0.8rem 0;
+}
+.docs__img {
+  display: block;
+  max-width: 100%;
+  /* Tall panel screenshots are capped so they stay a reference, not a wall that
+   * buries the explanatory text below them. */
+  max-height: 70vh;
+  width: auto;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+  background: var(--bg-elevated);
+}
+.docs__figure figcaption {
+  margin-top: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--fg-muted);
+}
+
+.docs__note {
+  padding: 0.6rem 0.8rem;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-elevated);
+  border-radius: 0 6px 6px 0;
+  font-size: 0.9rem;
+  color: var(--fg-muted);
+}
+
+.docs__cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1.5rem;
+}
+
+.docs__footer {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
+/* ── Narrow screens: collapse the sidebar to a top bar ── */
+@media (max-width: 720px) {
+  .docs {
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+  .docs__nav {
+    position: static;
+    max-height: none;
+  }
+  .docs__nav nav {
+    flex-flow: row wrap;
+  }
+}

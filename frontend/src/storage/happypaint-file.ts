@@ -1,0 +1,243 @@
+import type { BlendMode } from '../engine/layer';
+import type { FileLayerData } from '../engine/paint-engine';
+import type { ColorDepth } from '../engine/renderer/gl-utils';
+import type { TextSpec } from '../engine/text/text-renderer';
+import { DEFAULT_DPI } from './document-db';
+
+/**
+ * happypaint-file — the native `.happypaint` document format.
+ *
+ * A custom binary container we own end-to-end, tuned for size and fast open:
+ *
+ *   [magic "HPNT"][u16 version][u16 flags][u32 manifestLen]
+ *   [manifest JSON — deflate-raw compressed, `manifestLen` bytes]
+ *   [chunk 0][chunk 1] …                  ← thumbnail + per-layer PNG blobs
+ *
+ * The manifest holds the layer tree plus a TOC (each chunk's offset/length into
+ * the chunk section), so a reader can pull the manifest + thumbnail without
+ * touching pixels, and slice any single layer lazily. Layers are stored cropped
+ * to their content bbox (empty layers carry no pixels) — the main size win.
+ *
+ * Pixels stay PNG (lossless, native encode/decode, zero deps); only the manifest
+ * is deflated (the PNG/JPEG chunks are already compressed). Slicing keeps layer
+ * bytes as Blobs — they never enter JS memory until decoded.
+ */
+
+const MAGIC = 'HPNT';
+// v4: text layers hold multiple objects (node.texts[]); v3 had a single node.text
+// (still read via back-compat); v2 added doc.dpi.
+// v5: per-layer non-destructive masks (full-canvas grayscale PNG chunk).
+const VERSION = 5;
+const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
+
+export const HAPPYPAINT_EXT = '.happypaint';
+export const HAPPYPAINT_MIME = 'application/x-happypaint';
+
+export interface HappyPaintMeta {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  /** Print resolution (pixels per inch). */
+  dpi?: number;
+  /** Document bit depth. Absent on files written before the depth selector. */
+  depth?: ColorDepth;
+  createdAt?: number;
+  updatedAt: number;
+}
+
+interface ManifestChunk {
+  offset: number;
+  len: number;
+}
+
+interface ManifestNode {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: BlendMode;
+  clipped?: boolean;
+  locked?: boolean;
+  alphaLock?: boolean;
+  inheritAlpha?: boolean;
+  bbox?: { x: number; y: number; width: number; height: number };
+  /** Layer pixels; absent for groups and empty layers. */
+  chunk?: ManifestChunk;
+  /** Non-destructive mask (full-canvas grayscale PNG); absent = none (v5+). */
+  mask?: ManifestChunk;
+  /** Present ⇒ text (vector/object) layer (v4+). */
+  texts?: TextSpec[];
+  /** @deprecated v3 single-text field; read via back-compat into `texts`. */
+  text?: TextSpec;
+  children?: ManifestNode[];
+}
+
+interface Manifest {
+  app: string;
+  doc: {
+    id: string;
+    name: string;
+    width: number;
+    height: number;
+    dpi: number;
+    bitDepth: number;
+    colorSpace: string;
+    /** Krita-style depth choice; `bitDepth`/`colorSpace` are derived from it. */
+    depth?: ColorDepth;
+    createdAt: number;
+    updatedAt: number;
+  };
+  thumbnail?: ManifestChunk;
+  nodes: ManifestNode[];
+}
+
+/** A node read back from a file: layers carry their cropped PNG + bbox. */
+export interface DecodedNode {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: BlendMode;
+  clipped?: boolean;
+  locked?: boolean;
+  alphaLock?: boolean;
+  inheritAlpha?: boolean;
+  bbox?: { x: number; y: number; width: number; height: number };
+  png?: Blob;
+  /** Non-destructive mask (full-canvas grayscale PNG); absent = none. */
+  maskPng?: Blob;
+  /** Present ⇒ text (vector/object) layer. */
+  texts?: TextSpec[];
+  children?: DecodedNode[];
+}
+
+export interface DecodedDocument {
+  meta: HappyPaintMeta;
+  width: number;
+  height: number;
+  thumbnail: Blob | null;
+  nodes: DecodedNode[];
+}
+
+async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** Encode a document to a `.happypaint` Blob. */
+export async function encodeHappyPaint(
+  meta: HappyPaintMeta,
+  nodes: FileLayerData[],
+  thumbnail: Blob | null,
+  appVersion: string,
+): Promise<Blob> {
+  const chunks: Blob[] = [];
+  let offset = 0;
+  const push = (b: Blob): ManifestChunk => {
+    const ref = { offset, len: b.size };
+    chunks.push(b);
+    offset += b.size;
+    return ref;
+  };
+
+  const thumb = thumbnail ? push(thumbnail) : undefined;
+
+  const toManifestNode = (n: FileLayerData): ManifestNode => {
+    if (n.children) {
+      return {
+        id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+        blendMode: n.blendMode, children: n.children.map(toManifestNode),
+      };
+    }
+    const m: ManifestNode = {
+      id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+      blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
+      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+    };
+    if (n.png && n.bbox) {
+      m.bbox = n.bbox;
+      m.chunk = push(n.png);
+    }
+    if (n.maskPng) m.mask = push(n.maskPng);
+    return m;
+  };
+
+  const bitDepth = meta.depth === '32-bit-float' ? 32 : meta.depth === '16-bit-float' ? 16 : 8;
+  const manifest: Manifest = {
+    app: appVersion,
+    doc: {
+      id: meta.id, name: meta.name, width: meta.width, height: meta.height,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: 'srgb', depth: meta.depth,
+      createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
+    },
+    thumbnail: thumb,
+    nodes: nodes.map(toManifestNode),
+  };
+
+  const manifestBytes = await deflate(new TextEncoder().encode(JSON.stringify(manifest)));
+
+  const header = new ArrayBuffer(HEADER_BYTES);
+  const dv = new DataView(header);
+  for (let i = 0; i < 4; i++) dv.setUint8(i, MAGIC.charCodeAt(i));
+  dv.setUint16(4, VERSION, true);
+  dv.setUint16(6, 0, true); // flags (reserved)
+  dv.setUint32(8, manifestBytes.byteLength, true);
+
+  return new Blob([header, manifestBytes, ...chunks], { type: HAPPYPAINT_MIME });
+}
+
+/** Decode a `.happypaint` Blob. Layer pixels are returned as lazily-sliced Blobs. */
+export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
+  const dv = new DataView(await file.slice(0, HEADER_BYTES).arrayBuffer());
+  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  if (magic !== MAGIC) throw new Error('Not a .happypaint file');
+  const version = dv.getUint16(4, true);
+  if (version > VERSION) throw new Error(`Unsupported .happypaint version ${version}`);
+  const manifestLen = dv.getUint32(8, true);
+
+  const manifestBytes = new Uint8Array(
+    await file.slice(HEADER_BYTES, HEADER_BYTES + manifestLen).arrayBuffer(),
+  );
+  const manifest = JSON.parse(new TextDecoder().decode(await inflate(manifestBytes))) as Manifest;
+
+  const base = HEADER_BYTES + manifestLen;
+  const slice = (c: ManifestChunk | undefined, type: string): Blob | null =>
+    c ? file.slice(base + c.offset, base + c.offset + c.len, type) : null;
+
+  const toDecoded = (n: ManifestNode): DecodedNode => {
+    if (n.children) {
+      return {
+        id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+        blendMode: n.blendMode, children: n.children.map(toDecoded),
+      };
+    }
+    const png = slice(n.chunk, 'image/png');
+    const maskPng = slice(n.mask, 'image/png');
+    // Back-compat: v3 files carry a single `text`; lift it into `texts`.
+    const texts = n.texts ?? (n.text ? [n.text] : undefined);
+    return {
+      id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
+      blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
+      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha,
+      bbox: n.bbox, png: png ?? undefined, maskPng: maskPng ?? undefined, texts,
+    };
+  };
+
+  const d = manifest.doc;
+  return {
+    meta: {
+      id: d.id, name: d.name, width: d.width, height: d.height,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, createdAt: d.createdAt, updatedAt: d.updatedAt,
+    },
+    width: d.width,
+    height: d.height,
+    thumbnail: slice(manifest.thumbnail, 'image/jpeg'),
+    nodes: manifest.nodes.map(toDecoded),
+  };
+}

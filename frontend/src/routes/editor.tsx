@@ -1,0 +1,771 @@
+import { A, Navigate, useNavigate, useParams } from '@solidjs/router';
+import type { Component, JSX } from 'solid-js';
+import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
+import Circle from 'lucide-solid/icons/circle';
+import CircleHelp from 'lucide-solid/icons/circle-help';
+import Film from 'lucide-solid/icons/film';
+import Square from 'lucide-solid/icons/square';
+import ImageDown from 'lucide-solid/icons/image-down';
+import Image from 'lucide-solid/icons/image';
+import Pin from 'lucide-solid/icons/pin';
+import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
+import Moon from 'lucide-solid/icons/moon';
+import Save from 'lucide-solid/icons/save';
+import Cloud from 'lucide-solid/icons/cloud';
+import SwatchBook from 'lucide-solid/icons/swatch-book';
+import Settings from 'lucide-solid/icons/settings';
+import Sun from 'lucide-solid/icons/sun';
+import Folder from 'lucide-solid/icons/folder';
+import Adjustments from '../components/adjustments/adjustments';
+import ViewMenu from '../components/view-menu/view-menu';
+import ToolMenu from '../components/tool-menu/tool-menu';
+import AppLogo from '../components/app-logo/app-logo';
+import BrushHud from '../components/brush-hud/brush-hud';
+import Notice from '../components/notice/notice';
+import ColorDropHud from '../components/color-drop/color-drop-hud';
+import TextPanel from '../components/text-panel/text-panel';
+import ReferenceWindow from '../components/reference-window/reference-window';
+import { loadReference } from '../state/reference-store';
+import PaintCanvas from '../components/canvas/paint-canvas';
+import HelpDialog from '../components/help-dialog/help-dialog';
+import LayerPanel from '../components/layer-panel/layer-panel';
+import SettingsDialog from '../components/settings-dialog/settings-dialog';
+import { settingsState } from '../state/settings-store';
+import StatusBar from '../components/status-bar/status-bar';
+import Toolbar from '../components/toolbar/toolbar';
+import type { InitialNode } from '../engine/paint-engine';
+import {
+  compositeToCanvas,
+  documentState,
+  exportHappyPaint,
+  exportPsd,
+  setDocumentName,
+  setOpenDocument,
+} from '../state/document-store';
+import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
+import { importHappyPaintBlob } from '../storage/import-document';
+import { isCloudStorageAvailable } from '../storage/cloud';
+import { PSD_EXT, PSD_MIME } from '../storage/psd-file';
+
+const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
+import { isCompact, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { recordingState, toggleRecording } from '../state/recording-store';
+import { replayState, setReplayListOpen } from '../state/replay-store';
+import RecordingsDialog from '../components/recordings/recordings-dialog';
+import ReplayBar from '../components/recordings/replay-bar';
+import { viewportState } from '../state/viewport-store';
+import { resetGuides } from '../state/guides-store';
+import { toolState } from '../state/tool-store';
+import { brushState, setOpacity, setSize, setStabilizer } from '../state/brush-store';
+import Spline from 'lucide-solid/icons/spline';
+import { openBrushLibrary } from '../components/brush-panel/brush-library';
+import { BRUSH_PRESETS } from '../engine/brush/brush-presets';
+import type { ColorDepth } from '../engine/renderer/gl-utils';
+import { DEFAULT_COLOR_DEPTH } from '../engine/renderer/gl-utils';
+import { DEFAULT_DPI, getDocument } from '../storage/document-db';
+import { embedDpi } from '../utils/image-dpi';
+
+/**
+ * Editor — the painting workspace for one saved document (`/editor/:id`).
+ * Loads layers from IndexedDB, autosaves via the canvas, exports PNG/JPEG.
+ */
+
+const activeBrushName = (): string =>
+  BRUSH_PRESETS.find((p) => p.id === brushState.presetId)?.name ?? 'Custom brush';
+
+interface LoadedDoc {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  dpi: number;
+  depth: ColorDepth;
+  layers: InitialNode[];
+}
+
+async function loadDoc(id: string): Promise<LoadedDoc | null> {
+  const stored = await getDocument(id);
+  if (!stored) return null;
+  // Restore the document's reference image + view state (global store).
+  void loadReference(stored.data.reference);
+
+  const decodeNode = async (n: (typeof stored.data.layers)[number]): Promise<InitialNode | null> => {
+    const common = {
+      name: n.name,
+      visible: n.visible,
+      opacity: n.opacity,
+      blendMode: n.blendMode,
+      clipped: n.clipped ?? false,
+      locked: n.locked ?? false,
+      alphaLock: n.alphaLock ?? false,
+      inheritAlpha: n.inheritAlpha ?? false,
+      // Back-compat: old docs stored a single `text`; lift into `texts`.
+      texts: n.texts ?? (n.text ? [n.text] : undefined),
+    };
+    if (n.children) {
+      const children: InitialNode[] = [];
+      for (const c of n.children) {
+        const decoded = await decodeNode(c);
+        if (decoded) children.push(decoded);
+      }
+      return { ...common, children };
+    }
+    if (!n.png) return null;
+    try {
+      const bitmap = await createImageBitmap(n.png);
+      const maskBitmap = n.maskPng
+        ? await createImageBitmap(n.maskPng).catch(() => undefined)
+        : undefined;
+      return { ...common, bitmap, maskBitmap };
+    } catch {
+      // Corrupt layer blob — skip it rather than refusing to open the doc.
+      return null;
+    }
+  };
+
+  const layers: InitialNode[] = [];
+  for (const n of stored.data.layers) {
+    const decoded = await decodeNode(n);
+    if (decoded) layers.push(decoded);
+  }
+  return {
+    id: stored.meta.id,
+    name: stored.meta.name,
+    width: stored.meta.width,
+    height: stored.meta.height,
+    dpi: stored.meta.dpi ?? DEFAULT_DPI,
+    // Pre-selector docs default to 16-bit float (the prior global behavior).
+    depth: stored.meta.depth ?? DEFAULT_COLOR_DEPTH,
+    layers,
+  };
+}
+
+const SAVE_LABEL = { saved: 'Saved', saving: 'Saving…', dirty: 'Unsaved', error: 'Save failed' };
+
+const Editor: Component = () => {
+  const params = useParams();
+  const navigate = useNavigate();
+  const [loaded] = createResource(() => params.id, loadDoc);
+  const [cloudOpen, setCloudOpen] = createSignal(false);
+  const [cloudMode, setCloudMode] = createSignal<'save' | 'load'>('save');
+  // Live document size: starts at the loaded dimensions but a canvas resize
+  // overrides it (the engine keeps the real bitmaps; this just reflows the UI).
+  // Reset whenever a different document loads.
+  const [sizeOverride, setSizeOverride] = createSignal<{ w: number; h: number } | null>(null);
+  createEffect(() => {
+    void params.id;
+    setSizeOverride(null);
+  });
+  const docW = () => sizeOverride()?.w ?? loaded()?.width ?? 0;
+  const docH = () => sizeOverride()?.h ?? loaded()?.height ?? 0;
+  // Header slot the Toolbar teleports its brush-dynamics / grid / image controls
+  // into (a signal so the Portal mounts reactively once the ref is set).
+  const [headerToolsEl, setHeaderToolsEl] = createSignal<HTMLDivElement>();
+
+  // Export dialog (PNG/JPEG + scale + quality).
+  const [exportOpen, setExportOpen] = createSignal(false);
+  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'psd'>('png');
+  const [exportScale, setExportScale] = createSignal(100);
+  const [exportQuality, setExportQuality] = createSignal(92);
+
+  // ── App-drawn pen cursor ──
+  // On Linux/Wayland, Chromium often stops painting the system cursor for a
+  // tablet pen while it hovers our own surfaces (the page is treated as a
+  // drawing target), so the pointer "disappears" over the panels/menus even
+  // though hover still works. We draw our own dot that follows the pen across
+  // the whole editor. It's suppressed over the canvas when a brush-type tool is
+  // active, since the brush ring already shows there (keeps drawing feel intact).
+  const [penPos, setPenPos] = createSignal<{ x: number; y: number } | null>(null);
+  onMount(() => {
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen') {
+        setPenPos(null); // mouse/touch shows the normal cursor — hide the pen dot
+        return;
+      }
+      const t = e.target as Element | null;
+      const overCanvasBrush =
+        !!t?.classList?.contains('paint-canvas') &&
+        (toolState.tool === 'brush' ||
+          toolState.tool === 'eraser' ||
+          toolState.tool === 'smudge');
+      setPenPos(overCanvasBrush ? null : { x: e.clientX, y: e.clientY });
+    };
+    const hide = () => setPenPos(null);
+    const onOut = (e: PointerEvent) => {
+      if (e.pointerType === 'pen' && !e.relatedTarget) hide(); // pen left the window
+    };
+    window.addEventListener('pointermove', onMove, { passive: true, capture: true });
+    window.addEventListener('pointerdown', onMove, { passive: true, capture: true });
+    window.addEventListener('pointerout', onOut, { passive: true });
+    window.addEventListener('blur', hide);
+    onCleanup(() => {
+      window.removeEventListener('pointermove', onMove, { capture: true });
+      window.removeEventListener('pointerdown', onMove, { capture: true });
+      window.removeEventListener('pointerout', onOut);
+      window.removeEventListener('blur', hide);
+    });
+  });
+
+  createEffect(() => {
+    const doc = loaded();
+    if (doc) {
+      setOpenDocument(doc.id, doc.name);
+      // Guides are global UI state, not saved per-document, so start every
+      // opened document with a clean slate — no grid/symmetry/perspective
+      // inherited from the previously open document. (This also clears the
+      // edit modes, which otherwise suspend painting — every canvas tap is
+      // consumed — leaving the pen looking dead on a touch device.)
+      resetGuides();
+    }
+  });
+
+  // ── Topbar overflow ("More") menu ──
+  // On compact viewports the ~8 secondary topbar actions collapse into a single
+  // kebab so the row never overflows a phone/tablet-portrait screen. The same
+  // descriptors render as inline icon buttons on desktop.
+  const [moreOpen, setMoreOpen] = createSignal(false);
+  let moreRef: HTMLDivElement | undefined;
+  onMount(() => {
+    const onDown = (e: PointerEvent) => {
+      if (moreRef && !moreRef.contains(e.target as Node)) setMoreOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    onCleanup(() => window.removeEventListener('pointerdown', onDown));
+  });
+
+  interface TopbarAction {
+    label: string;
+    icon: () => JSX.Element;
+    onClick: () => void;
+    active?: boolean;
+    /** Extra classes for the inline icon-button (e.g. the red record dot). */
+    cls?: Record<string, boolean>;
+  }
+  const secondaryActions = (): TopbarAction[] => [
+    {
+      label: recordingState.recording
+        ? `Stop recording · ${recordingState.count} steps`
+        : 'Record drawing (replay / time-lapse)',
+      icon: () =>
+        recordingState.recording ? (
+          <Square size={15} fill="currentColor" />
+        ) : (
+          <Circle size={16} fill="currentColor" />
+        ),
+      onClick: () => toggleRecording(),
+      active: recordingState.recording,
+      cls: { 'record-btn': true, 'is-recording': recordingState.recording },
+    },
+    { label: 'Replays — play back / download recordings', icon: () => <Film size={18} />, onClick: () => setReplayListOpen(true) },
+    { label: 'Save .happypaint (full document — layers, blend modes)', icon: () => <Save size={18} />, onClick: () => void saveHappyPaint() },
+    ...(isCloudStorageAvailable()
+      ? [
+          {
+            label: 'Google Drive — save / open in the cloud',
+            icon: () => <Cloud size={18} />,
+            onClick: () => {
+              setCloudMode('save');
+              setCloudOpen(true);
+            },
+          } as TopbarAction,
+        ]
+      : []),
+    { label: 'Export… (PNG · JPEG · PSD)', icon: () => <ImageDown size={18} />, onClick: () => setExportOpen(true) },
+    {
+      label: uiState.referenceOpen ? 'Hide reference window' : 'Reference image (colour-pick)',
+      icon: () => (
+        <span style={{ position: 'relative', display: 'inline-flex' }}>
+          <Image size={18} />
+          <Pin
+            size={11}
+            style={{ position: 'absolute', top: '-4px', right: '-5px', transform: 'rotate(20deg)' }}
+            fill="currentColor"
+          />
+        </span>
+      ),
+      onClick: () => toggleReference(),
+    },
+    { label: 'Shortcuts & gestures (?)', icon: () => <CircleHelp size={18} />, onClick: () => toggleHelp() },
+    {
+      label: uiState.theme === 'dark' ? 'Light theme' : 'Dark theme',
+      icon: () => (uiState.theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />),
+      onClick: () => toggleTheme(),
+    },
+    { label: 'Settings', icon: () => <Settings size={18} />, onClick: () => toggleSettings() },
+  ];
+
+  const exportImage = async (type: 'png' | 'jpeg', scalePct = 100, quality = 92) => {
+    const composite = compositeToCanvas();
+    if (!composite) return;
+    const scale = scalePct / 100;
+    const w = Math.max(1, Math.round(composite.width * scale));
+    const h = Math.max(1, Math.round(composite.height * scale));
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d')!;
+    // JPEG has no alpha — flatten onto white instead of black.
+    if (type === 'jpeg') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(composite, 0, 0, w, h);
+    const raw = await new Promise<Blob | null>((resolve) =>
+      out.toBlob(resolve, type === 'png' ? 'image/png' : 'image/jpeg', quality / 100),
+    );
+    if (!raw) return;
+    const blob = await embedDpi(raw, loaded()?.dpi ?? DEFAULT_DPI);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${documentState.documentName || 'drawing'}.${type === 'png' ? 'png' : 'jpg'}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  // Save the native .happypaint document — File System Access where available
+  // (real Save dialog), download fallback elsewhere (Firefox/Safari).
+  /** Save a Blob via the File System Access picker, falling back to a download. */
+  const saveBlob = async (blob: Blob, ext: string, description: string, mime: string) => {
+    const safe = (documentState.documentName || 'drawing').replace(/[\\/:*?"<>|]/g, '_');
+    const filename = `${safe}${ext}`;
+    const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> })
+      .showSaveFilePicker;
+    if (picker) {
+      try {
+        const handle = await picker({
+          suggestedName: filename,
+          types: [{ description, accept: { [mime]: [ext] } }],
+        });
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        return;
+      } catch (e) {
+        if ((e as DOMException)?.name === 'AbortError') return; // user cancelled
+        // any other failure → fall through to a plain download
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  const saveHappyPaint = async () => {
+    const blob = await exportHappyPaint();
+    if (blob) await saveBlob(blob, HAPPYPAINT_EXT, 'HappyPaint document', HAPPYPAINT_MIME);
+  };
+
+  const savePsd = async () => {
+    const blob = await exportPsd();
+    if (blob) await saveBlob(blob, PSD_EXT, 'Photoshop document', PSD_MIME);
+  };
+
+  return (
+    <Show when={params.id} fallback={<Navigate href="/" />}>
+      <Show
+        when={loaded()}
+        fallback={
+          <div class="editor editor--message">
+            <Show when={!loaded.loading} fallback={<p>Loading…</p>}>
+              <p>
+                Drawing not found. <A href="/">Back to gallery</A>
+              </p>
+            </Show>
+          </div>
+        }
+      >
+        {(doc) => (
+          <div class="editor">
+            <Show when={!uiState.chromeHidden}>
+              <header class="editor__topbar">
+                <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
+                  <AppLogo size={26} />
+                </A>
+                <input
+                  class="editor__name"
+                  value={documentState.documentName}
+                  aria-label="Drawing name"
+                  onChange={(e) => setDocumentName(e.currentTarget.value.trim() || 'Untitled')}
+                />
+                <Show
+                  when={
+                    toolState.tool === 'brush' ||
+                    toolState.tool === 'eraser' ||
+                    toolState.tool === 'smudge'
+                  }
+                >
+                  <div class="editor__brushstrip">
+                    <button
+                      class="button button--icon"
+                      data-tip={`Brushes — ${activeBrushName()}`}
+                      aria-label="Open brush library"
+                      onClick={() => openBrushLibrary()}
+                    >
+                      <SwatchBook size={18} />
+                    </button>
+                    <label class="toolbar__control" data-tip={`Brush size ( [ smaller · ] larger ) — up to ${settingsState.maxBrushSize}px (Settings)`}>
+                      Size
+                      <input
+                        type="range"
+                        min="1"
+                        max={settingsState.maxBrushSize}
+                        value={Math.min(brushState.size, settingsState.maxBrushSize)}
+                        onInput={(e) => setSize(Number(e.currentTarget.value))}
+                      />
+                      <input
+                        class="toolbar__value toolbar__value--edit"
+                        type="number"
+                        min="1"
+                        max={settingsState.maxBrushSize}
+                        value={Math.round(brushState.size)}
+                        onInput={(e) => setSize(Number(e.currentTarget.value))}
+                      />
+                    </label>
+                    <label class="toolbar__control" data-tip="Brush opacity">
+                      Opacity
+                      <input
+                        type="range"
+                        min="1"
+                        max="100"
+                        value={Math.round(brushState.opacity * 100)}
+                        onInput={(e) => setOpacity(Number(e.currentTarget.value) / 100)}
+                      />
+                      <span class="toolbar__value">{Math.round(brushState.opacity * 100)}%</span>
+                    </label>
+                    <button
+                      class="button button--icon editor__stab-toggle"
+                      classList={{ 'is-active': brushState.stabilizer }}
+                      data-tip={
+                        brushState.stabilizer
+                          ? `Stabilizer ON (${Math.round(brushState.stabilizerStrength * 100)}%) — pulled-string smoothing for clean inking`
+                          : 'Stabilizer off — pulled-string smoothing for clean inking (set Amount in brush settings)'
+                      }
+                      aria-label="Toggle brush stabilizer"
+                      aria-pressed={brushState.stabilizer}
+                      onClick={() => setStabilizer(!brushState.stabilizer)}
+                    >
+                      <Spline size={18} />
+                      <Show when={brushState.stabilizer}>
+                        <span class="editor__stab-amount">
+                          {Math.round(brushState.stabilizerStrength * 100)}
+                        </span>
+                      </Show>
+                    </button>
+                  </div>
+                </Show>
+                <span class="editor__save-status" data-status={documentState.saveStatus}>
+                  {SAVE_LABEL[documentState.saveStatus]}
+                </span>
+                {/* Toolbar teleports brush-dynamics / grid / image controls here. */}
+                <div class="editor__tools" ref={setHeaderToolsEl} />
+                <ViewMenu />
+                <Adjustments />
+                {/* Secondary actions: inline icon buttons on desktop, collapsed
+                    into a single "More" kebab on compact viewports. */}
+                <Show
+                  when={!isCompact()}
+                  fallback={
+                    <div class="editor__more" ref={moreRef}>
+                      <button
+                        class="button button--icon tip-right"
+                        classList={{ 'is-active': moreOpen() }}
+                        data-tip="More"
+                        aria-label="More actions"
+                        aria-expanded={moreOpen()}
+                        onClick={() => setMoreOpen((o) => !o)}
+                      >
+                        <MoreHorizontal size={18} />
+                      </button>
+                      <Show when={moreOpen()}>
+                        <div class="editor__more-menu" role="menu">
+                          <For each={secondaryActions()}>
+                            {(a) => (
+                              <button
+                                role="menuitem"
+                                classList={{ 'is-active': a.active }}
+                                onClick={() => {
+                                  a.onClick();
+                                  setMoreOpen(false);
+                                }}
+                              >
+                                {a.icon()}
+                                <span>{a.label}</span>
+                              </button>
+                            )}
+                          </For>
+                        </div>
+                      </Show>
+                    </div>
+                  }
+                >
+                  {/* Grouped into File / Capture / More so the bar stays tidy
+                      instead of a row of ~8 loose icons. */}
+                  <>
+                    <ToolMenu
+                      label="File — save & export"
+                      icon={() => <Folder size={18} />}
+                      items={() => [
+                        {
+                          label: 'Save .happypaint (full document — layers, blend modes)',
+                          icon: () => <Save size={16} />,
+                          onClick: () => void saveHappyPaint(),
+                        },
+                        {
+                          label: 'Export… (PNG · JPEG · PSD)',
+                          icon: () => <ImageDown size={16} />,
+                          onClick: () => setExportOpen(true),
+                        },
+                      ]}
+                    />
+                    <ToolMenu
+                      label="Capture — record & replays"
+                      buttonActive={() => recordingState.recording}
+                      buttonClass={() => ({
+                        'editor__capture-btn': true,
+                        'record-btn': recordingState.recording,
+                        'is-recording': recordingState.recording,
+                      })}
+                      icon={() =>
+                        recordingState.recording ? (
+                          <Square size={15} fill="currentColor" />
+                        ) : (
+                          <Circle size={16} fill="currentColor" />
+                        )
+                      }
+                      items={() => [
+                        {
+                          label: recordingState.recording
+                            ? `Stop recording · ${recordingState.count} steps`
+                            : 'Record drawing (replay / time-lapse)',
+                          icon: () =>
+                            recordingState.recording ? <Square size={16} /> : <Circle size={16} />,
+                          active: recordingState.recording,
+                          onClick: () => toggleRecording(),
+                        },
+                        {
+                          label: 'Replays — play back / download recordings',
+                          icon: () => <Film size={16} />,
+                          onClick: () => setReplayListOpen(true),
+                        },
+                      ]}
+                    />
+                    <ToolMenu
+                      label="More — reference, help, theme, settings"
+                      buttonActive={() => uiState.referenceOpen}
+                      icon={() => <MoreHorizontal size={18} />}
+                      items={() => [
+                        {
+                          label: uiState.referenceOpen
+                            ? 'Hide reference window'
+                            : 'Reference image (colour-pick)',
+                          icon: () => <Image size={16} />,
+                          active: uiState.referenceOpen,
+                          onClick: () => toggleReference(),
+                        },
+                        { divider: true },
+                        {
+                          label: 'Shortcuts & gestures (?)',
+                          icon: () => <CircleHelp size={16} />,
+                          onClick: () => toggleHelp(),
+                        },
+                        {
+                          label: uiState.theme === 'dark' ? 'Light theme' : 'Dark theme',
+                          icon: () => (uiState.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />),
+                          onClick: () => toggleTheme(),
+                        },
+                        {
+                          label: 'Settings',
+                          icon: () => <Settings size={16} />,
+                          onClick: () => toggleSettings(),
+                        },
+                      ]}
+                    />
+                  </>
+                </Show>
+                <span class="editor__zoom tip-right" data-tip="Zoom · 0 = fit · 1 = 100%">
+                  {Math.round(viewportState.scale * 100)}%
+                </span>
+              </header>
+
+              <Toolbar headerTools={headerToolsEl} />
+              {/* headerToolsEl accessor passed to the Toolbar for its Portal */}
+            </Show>
+
+            <div class="editor__main">
+              <div class="editor__stage">
+                <PaintCanvas
+                  docWidth={docW()}
+                  docHeight={docH()}
+                  dpi={doc().dpi}
+                  depth={doc().depth}
+                  documentId={doc().id}
+                  initialLayers={doc().layers}
+                  onDocResized={(w, h) => setSizeOverride({ w, h })}
+                />
+                <BrushHud />
+                <Notice />
+                <ColorDropHud />
+                <ReplayBar />
+                <Show when={toolState.tool === 'text' && toolState.textPanelOpen}>
+                  <TextPanel />
+                </Show>
+                <Show when={uiState.referenceOpen}>
+                  <ReferenceWindow />
+                </Show>
+              </div>
+              <Show when={!uiState.chromeHidden && uiState.layersPanelOpen}>
+                {/* On compact viewports the layer panel is a slide-in drawer;
+                    a dimming backdrop lets a tap outside dismiss it. */}
+                <Show when={isCompact()}>
+                  <div class="mobile-backdrop" onClick={() => toggleLayersPanel()} />
+                </Show>
+                <LayerPanel />
+              </Show>
+            </div>
+
+            <Show when={!uiState.chromeHidden}>
+              <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} />
+            </Show>
+
+            <Show when={uiState.helpOpen}>
+              <HelpDialog />
+            </Show>
+
+            <Show when={uiState.settingsOpen}>
+              <SettingsDialog />
+            </Show>
+
+            <Show when={exportOpen()}>
+              <div
+                class="dialog-backdrop"
+                onPointerDown={(e) => e.target === e.currentTarget && setExportOpen(false)}
+              >
+                <div class="dialog dialog--export" role="dialog" aria-label="Export image">
+                  <h2 class="dialog__title">Export image</h2>
+                  <div class="export__row">
+                    <span class="export__label">Format</span>
+                    <div class="export__seg">
+                      <button
+                        classList={{ 'is-active': exportFormat() === 'png' }}
+                        onClick={() => setExportFormat('png')}
+                      >
+                        PNG
+                      </button>
+                      <button
+                        classList={{ 'is-active': exportFormat() === 'jpeg' }}
+                        onClick={() => setExportFormat('jpeg')}
+                      >
+                        JPEG
+                      </button>
+                      <button
+                        classList={{ 'is-active': exportFormat() === 'psd' }}
+                        onClick={() => setExportFormat('psd')}
+                      >
+                        PSD
+                      </button>
+                    </div>
+                  </div>
+                  <Show
+                    when={exportFormat() !== 'psd'}
+                    fallback={
+                      <p class="export__note">
+                        Photoshop document — keeps layers, groups, opacity, blend modes and masks
+                        (full size). Opens in Photoshop, Krita, Photopea, …
+                      </p>
+                    }
+                  >
+                    <label class="export__row">
+                      <span class="export__label">Scale</span>
+                      <select
+                        class="brush-panel__select"
+                        value={String(exportScale())}
+                        onChange={(e) => setExportScale(Number(e.currentTarget.value))}
+                      >
+                        <option value="25">25%</option>
+                        <option value="50">50%</option>
+                        <option value="100">100%</option>
+                        <option value="200">200%</option>
+                      </select>
+                      <span class="export__dim">
+                        {Math.round((docW() * exportScale()) / 100)} ×{' '}
+                        {Math.round((docH() * exportScale()) / 100)} px
+                      </span>
+                    </label>
+                    <Show when={exportFormat() === 'jpeg'}>
+                      <label class="export__row">
+                        <span class="export__label">Quality</span>
+                        <input
+                          type="range"
+                          min="50"
+                          max="100"
+                          value={exportQuality()}
+                          onInput={(e) => setExportQuality(Number(e.currentTarget.value))}
+                        />
+                        <span class="export__dim">{exportQuality()}%</span>
+                      </label>
+                      <p class="export__note">JPEG is flattened onto white (no transparency).</p>
+                    </Show>
+                  </Show>
+                  <div class="dialog__actions">
+                    <button class="button" onClick={() => setExportOpen(false)}>
+                      Cancel
+                    </button>
+                    <button
+                      class="button button--primary"
+                      onClick={() => {
+                        const fmt = exportFormat();
+                        if (fmt === 'psd') void savePsd();
+                        else void exportImage(fmt, exportScale(), exportQuality());
+                        setExportOpen(false);
+                      }}
+                    >
+                      Export
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </Show>
+
+            <Show when={replayState.listOpen}>
+              <RecordingsDialog />
+            </Show>
+
+            <Show when={cloudOpen()}>
+              <CloudStorageDialog
+                initialMode={cloudMode()}
+                onClose={() => setCloudOpen(false)}
+                getDocumentBlob={async () => {
+                  const blob = await exportHappyPaint();
+                  if (!blob) return null;
+                  return { blob, name: documentState.documentName || 'drawing' };
+                }}
+                onOpenBlob={async (blob, name) => {
+                  const id = await importHappyPaintBlob(blob, name);
+                  navigate(`/editor/${id}`);
+                }}
+              />
+            </Show>
+
+            <Show when={penPos()}>
+              {(p) => (
+                <div
+                  class="pen-cursor"
+                  style={{ left: `${p().x}px`, top: `${p().y}px` }}
+                  aria-hidden="true"
+                />
+              )}
+            </Show>
+          </div>
+        )}
+      </Show>
+    </Show>
+  );
+};
+
+export default Editor;

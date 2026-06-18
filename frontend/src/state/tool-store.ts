@@ -1,0 +1,105 @@
+import { createStore } from 'solid-js/store';
+import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
+
+/**
+ * Tool store — which tool is active plus tool-specific settings that don't
+ * belong to the brush (fill tolerance, liquify mode/strength). Brush parameters
+ * live in brush-store.
+ */
+
+export type Tool =
+  | 'brush'
+  | 'eraser'
+  | 'fill'
+  | 'move'
+  | 'smudge'
+  | 'gradient'
+  | 'liquify'
+  | 'text'
+  | 'select-rect'
+  | 'select-ellipse'
+  | 'select-lasso'
+  | 'select-poly';
+
+export type { LiquifyMode };
+
+export function isSelectTool(tool: Tool): boolean {
+  return tool.startsWith('select-');
+}
+
+const [state, setState] = createStore<{
+  tool: Tool;
+  fillTolerance: number;
+  /** Grow the fill outward by N px so it tucks under anti-aliased edges (closes
+   *  the 1px halo at a brushed outline). Applies to Fill + ColorDrop. */
+  fillGrow: number;
+  liquifyMode: LiquifyMode;
+  liquifyStrength: number;
+  /** Smudge-tool smear strength (0..1). Decoupled from brush opacity so the
+   *  default smear is gentle rather than a full-strength push. */
+  smudgeStrength: number;
+  /** Fill mode (Alchemy-style): a brush stroke fills its closed silhouette with
+   *  a solid, hard-edged colour instead of painting a textured line. */
+  fillShapeMode: boolean;
+  /** The text object currently showing the per-object transform box (Text tool).
+   *  Null = none selected. Cleared when leaving the Text tool. */
+  activeText: { layerId: string; objIndex: number } | null;
+  /** Whether the floating Text options panel is shown. The user can close it to
+   *  clear the canvas; re-selecting the Text tool re-opens it. */
+  textPanelOpen: boolean;
+}>({
+  tool: 'brush',
+  fillTolerance: 0.15,
+  fillGrow: 1,
+  liquifyMode: 'push',
+  liquifyStrength: 0.5,
+  smudgeStrength: 0.4,
+  fillShapeMode: false,
+  activeText: null,
+  textPanelOpen: true,
+});
+
+export const toolState = state;
+
+export function setTool(tool: Tool): void {
+  setState('tool', tool);
+  // The per-object text transform box only lives under the Text tool.
+  if (tool !== 'text') setState('activeText', null);
+  // (Re-)entering the Text tool always re-opens its options panel, so a closed
+  // panel can be brought back simply by selecting the tool again.
+  if (tool === 'text') setState('textPanelOpen', true);
+}
+
+/** Show/hide the floating Text options panel (without leaving the Text tool). */
+export function setTextPanelOpen(open: boolean): void {
+  setState('textPanelOpen', open);
+}
+
+/** Select (or clear) the text object that shows the per-object transform box. */
+export function setActiveText(sel: { layerId: string; objIndex: number } | null): void {
+  setState('activeText', sel);
+}
+
+export function setFillTolerance(tolerance: number): void {
+  setState('fillTolerance', Math.min(1, Math.max(0, tolerance)));
+}
+
+export function setFillGrow(px: number): void {
+  setState('fillGrow', Math.min(8, Math.max(0, Math.round(px))));
+}
+
+export function toggleFillShapeMode(on?: boolean): void {
+  setState('fillShapeMode', (current) => on ?? !current);
+}
+
+export function setLiquifyMode(mode: LiquifyMode): void {
+  setState('liquifyMode', mode);
+}
+
+export function setLiquifyStrength(v: number): void {
+  setState('liquifyStrength', Math.min(1, Math.max(0, v)));
+}
+
+export function setSmudgeStrength(v: number): void {
+  setState('smudgeStrength', Math.min(1, Math.max(0, v)));
+}

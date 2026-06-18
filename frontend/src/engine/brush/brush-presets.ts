@@ -1,0 +1,1361 @@
+import type { BrushDynamics } from './dynamics';
+import type { BlendMode } from '../layer';
+
+/**
+ * Brush presets — brushes are data, not classes. The brush engine reads these
+ * settings; new brushes are new entries here (a user brush editor comes later).
+ */
+
+export interface BrushSettings {
+  /** Stamp diameter in document px (at full pressure). */
+  size: number;
+  /** Distance between stamps as a fraction of size (0.05 = very dense). */
+  spacing: number;
+  /**
+   * Random per-gap spacing jitter (0..1). Each dab's distance to the next is
+   * multiplied by a random factor in ~[1−j, 1+j] (floored so dabs never stack),
+   * for an irregular, hand-stippled cadence. 0 = even spacing (default).
+   */
+  spacingJitter?: number;
+  /** Stamp edge: 0 = fully soft falloff, ~0.98 = hard edge. */
+  hardness: number;
+  /** Per-stamp alpha; low values build up like an airbrush. */
+  flow: number;
+  /** Stroke-level opacity cap applied when compositing/flattening. */
+  opacity: number;
+  /** How strongly pressure drives size (0 = not at all, 1 = fully). */
+  sizePressure: number;
+  /** How strongly pressure drives flow. */
+  flowPressure: number;
+  /** Always-on EMA smoothing strength 0..1 (higher = smoother, laggier line). */
+  smoothing: number;
+  /**
+   * Opt-in **pulled-string** stabilizer for clean inking, stacked on top of the
+   * always-on `smoothing`. The brush trails the cursor on a string whose length
+   * scales with `strength`; while the cursor stays inside it the brush parks,
+   * and beyond it the brush is dragged along — the deliberate inker feel.
+   * Off by default (absent or `enabled: false`). See `stroke/stabilizer.ts`.
+   */
+  stabilizer?: { enabled: boolean; strength: number };
+  /**
+   * Wash (non-buildup) mode: overlapping stamps within one stroke take the
+   * per-pixel maximum coverage instead of accumulating, so passing back over
+   * an area doesn't darken it beyond the brush opacity. False = buildup
+   * (airbrush-style accumulation, the default).
+   */
+  wash: boolean;
+  /**
+   * How strongly pen tilt elongates the stamp into an angled ellipse (0 = the
+   * stamp stays round regardless of tilt, 1 = full calligraphic elongation).
+   * No effect without a tilting pen (mouse/finger report zero tilt).
+   */
+  tiltStrength: number;
+  /**
+   * Pressure response curve: the exponent applied to raw pressure before it
+   * drives size/flow. 1 = linear; <1 = soft (light touches register strongly);
+   * >1 = firm (you must press harder for full effect). Range ~0.33..3.
+   */
+  pressureCurve: number;
+  /** Brush tip (dab shape) id; see brush-tips.ts. */
+  tipId: string;
+  /**
+   * Optional sensor→curve dynamics. When a parameter is bound here it uses the
+   * dynamics system; otherwise the legacy scalar path (sizePressure etc.) runs.
+   */
+  dynamics?: BrushDynamics;
+  /**
+   * Optional canvas grain/texture: pattern id, tile size (doc px), strength, and
+   * `move` 0..1 — how much the grain follows the stroke (0 = canvas-fixed paper
+   * tooth, 1 = the texture rolls along locked to the brush). Default 0.
+   */
+  grain?: { id: string; scale: number; strength: number; move?: number };
+  /**
+   * Optional dual-brush mask: a second image tip multiplied into each dab in
+   * dab-local space, so it rotates/scales **with** the stamp (unlike grain,
+   * which is canvas-fixed). `id` references a brush tip; `strength` 0..1 blends
+   * the effect. Krita's "masked brush". Only image tips carve (auto shapes are
+   * ignored).
+   */
+  maskTip?: { id: string; strength: number };
+  /**
+   * Wet mixing (Photoshop Mixer-Brush style). Absent or `wetness` 0 = dry; any
+   * wetness routes the stroke through the smudge pickup path.
+   *   wetness — how strongly the brush picks up & smears the canvas (smear strength)
+   *   load    — paint in the reservoir; depletes along the stroke (reloads each stroke)
+   *   mix     — canvas-pickup vs reservoir-colour ratio (0 = all reservoir paint,
+   *             1 = all canvas pickup)
+   * The reservoir colour drifts toward the picked-up colour as you drag
+   * (contamination), so wet strokes blend like real paint.
+   */
+  wet?: {
+    wetness: number;
+    load: number;
+    mix: number;
+    /**
+     * Subtractive (Kubelka-Munk) colour mixing instead of RGB averaging, so wet
+     * paint blends like real pigment (yellow + blue = green). See
+     * `engine/color/pigment.ts`. Default false (legacy RGB lerp).
+     */
+    pigment?: boolean;
+  };
+  /**
+   * Opacity linearization (0..1, default 0.9). Rescales each dab's alpha so a
+   * stroke reaches its target opacity independent of dab spacing/density
+   * (MyPaint's `opaque_linearize`). 0 = raw accumulation (denser = darker).
+   * No effect on opaque (flow≈1), wash, or scatter brushes.
+   */
+  opaqueLinearize?: number;
+  /**
+   * How the stroke composites into the active layer (default 'normal'). Lets a
+   * brush paint *through* a blend mode — e.g. fire/glow brushes default to 'add'
+   * so they bloom without the user changing the layer's blend mode.
+   */
+  blendMode?: BlendMode;
+  /**
+   * Stroke-end taper (comic-inker feel). `entry`/`exit` are lengths in doc px
+   * over which the dab radius ramps from a fine point up to full size (entry)
+   * and back down to a point (exit), independent of pressure. 0 = no taper
+   * (default). Exit taper defers the stroke's tail until the pen lifts, so it's
+   * best on small/medium brushes (inkers/liners) where dab spacing stays dense
+   * enough that the shrinking tip doesn't bead.
+   */
+  taper?: { entry: number; exit: number };
+  /**
+   * Airbrush: keep depositing dabs over time while the stroke is held, even when
+   * the pointer is stationary (`rate` = dabs/second). Absent or 0 = off
+   * (movement-driven only). Builds up with the brush's flow/buildup.
+   */
+  airbrush?: { rate: number };
+}
+
+/** Library category for grouping presets (Krita/Procreate-style). */
+export type BrushCategory =
+  | 'Sketching'
+  | 'Ink'
+  | 'Marker'
+  | 'Paint'
+  | 'Watercolor'
+  | 'Airbrush'
+  | 'Charcoal & Chalk'
+  | 'Texture & FX'
+  | 'Effects';
+
+/** Display order for category groups in the brush library. */
+export const BRUSH_CATEGORIES: BrushCategory[] = [
+  'Sketching',
+  'Ink',
+  'Marker',
+  'Paint',
+  'Watercolor',
+  'Airbrush',
+  'Charcoal & Chalk',
+  'Texture & FX',
+  'Effects',
+];
+
+export interface BrushPreset extends BrushSettings {
+  id: string;
+  name: string;
+  category: BrushCategory;
+}
+
+/**
+ * A small, representative set shown as the toolbar quick-select strip (the full
+ * set lives in the library modal). Procreate/Krita keep only a few favorites on
+ * the main bar so it stays tidy.
+ */
+export const BRUSH_FAVORITES: string[] = [
+  'hard-round',
+  'pencil',
+  'ink',
+  'comic-inker',
+  'marker',
+  'soft-airbrush',
+  'watercolor',
+  'bristle',
+];
+
+export const BRUSH_PRESETS: BrushPreset[] = [
+  {
+    id: 'hard-round',
+    name: 'Hard Round',
+    category: 'Sketching',
+    size: 24,
+    spacing: 0.1,
+    hardness: 0.95,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.85,
+    // Flat clean round: pressure tapers width only, not opacity — every stroke
+    // lays the same solid tone (Procreate's monoline/hard-round feel).
+    flowPressure: 0,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0.4,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    id: 'soft-airbrush',
+    name: 'Soft Airbrush',
+    category: 'Airbrush',
+    size: 64,
+    spacing: 0.08,
+    hardness: 0.05,
+    // With opacity linearization, `flow` is per-pass coverage (no longer
+    // over-builds with overlap), so the old 0.12 read far too faint — a soft
+    // airbrush wants a visible-but-light single pass that builds across strokes.
+    flow: 0.35,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.8,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0.6,
+    pressureCurve: 0.7,
+    tipId: 'round',
+    airbrush: { rate: 25 }, // sprays while held, like a real airbrush
+  },
+  {
+    id: 'pencil',
+    name: 'Pencil',
+    category: 'Sketching',
+    size: 8,
+    // Tighter spacing for a continuous textured line (per-dab spacing keeps the
+    // light-pressure end from going gappy).
+    spacing: 0.15,
+    hardness: 0.7,
+    flow: 0.85,
+    opacity: 1,
+    sizePressure: 1,
+    flowPressure: 0.6,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 1.0,
+    pressureCurve: 1.4,
+    tipId: 'round',
+    grain: { id: 'paper', scale: 60, strength: 0.4 },
+  },
+  {
+    id: 'ink',
+    name: 'Ink',
+    category: 'Ink',
+    size: 9,
+    spacing: 0.1,
+    hardness: 0.98,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 1,
+    flowPressure: 0,
+    smoothing: 0.4,
+    wash: false,
+    tiltStrength: 0.2,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    id: 'chalk',
+    name: 'Chalk',
+    category: 'Charcoal & Chalk',
+    size: 26,
+    spacing: 0.09,
+    hardness: 0.5,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.5,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'chalk',
+    dynamics: {
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.6 }, { x: 1, y: 1 }] }],
+    },
+    // Fine isotropic sand that bites at the edges, not a coarse weave that
+    // punches persistent holes through the solid core.
+    grain: { id: 'paper', scale: 70, strength: 0.35 },
+  },
+  {
+    id: 'spatter',
+    name: 'Spatter',
+    category: 'Texture & FX',
+    size: 40,
+    spacing: 0.5,
+    hardness: 0.5,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'spatter',
+    dynamics: {
+      scatter: 0.5,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.04, sat: 0.15, val: 0.15 },
+    },
+  },
+  {
+    // Showcase of the dual-brush mask: a soft round carved by bristle streaks
+    // (the mask rotates/scales with each dab).
+    id: 'textured-round',
+    name: 'Textured Round',
+    category: 'Texture & FX',
+    size: 48,
+    spacing: 0.06,
+    hardness: 0.6,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.3,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'soft',
+    maskTip: { id: 'bristle', strength: 0.85 },
+  },
+  {
+    id: 'bristle',
+    name: 'Bristle',
+    category: 'Paint',
+    size: 30,
+    spacing: 0.05,
+    hardness: 0.5,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.6,
+    flowPressure: 0.3,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'bristle',
+    dynamics: {
+      rotation: { source: 'angle' }, // bristles rake along the stroke direction
+      size: [
+        { sensor: 'pressure', curve: [{ x: 0, y: 0.45 }, { x: 1, y: 1 }] },
+        { sensor: 'speed', curve: [{ x: 0, y: 1 }, { x: 1, y: 0.55 }] }, // faster = thinner
+      ],
+    },
+  },
+
+  // ── Natural-media library (params guided by Krita's default presets) ──
+  {
+    // Krita d)_Ink-2_Fineliner: tiny circle, spacing ~0.1, opaque, little size var.
+    id: 'fineliner',
+    name: 'Fineliner',
+    category: 'Ink',
+    size: 3,
+    spacing: 0.08,
+    hardness: 0.98,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.15,
+    flowPressure: 0,
+    smoothing: 0.5,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    // Showcase of pressure→hardness dynamics: a liner that's soft/feathered at a
+    // light touch and crisp when you press, with pressure→size too.
+    id: 'dynamic-liner',
+    name: 'Dynamic Liner',
+    category: 'Ink',
+    size: 10,
+    spacing: 0.06,
+    hardness: 0.95,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.6,
+    flowPressure: 0,
+    smoothing: 0.4,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    dynamics: {
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.25 }, { x: 1, y: 1 }] }],
+      hardness: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.35 }, { x: 1, y: 1 }] }],
+    },
+  },
+  {
+    // Krita d)_Ink-3_Gpen: smooth opaque pen with a touch more pressure→size.
+    id: 'gel-pen',
+    name: 'Gel Pen',
+    category: 'Ink',
+    size: 7,
+    spacing: 0.07,
+    hardness: 0.95,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0,
+    smoothing: 0.35,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    // Expressive brush pen — big pressure→size range + tilt shaping (Sumi-e).
+    id: 'sumi-e',
+    name: 'Sumi-e Brush',
+    category: 'Ink',
+    size: 30,
+    spacing: 0.06,
+    hardness: 0.85,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 1,
+    // Brush pen (Procreate ink-wash feel): pressure drives opacity as well as
+    // size, so a light touch reads thinner *and* lighter.
+    flowPressure: 0.5,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0.8,
+    pressureCurve: 1.3,
+    tipId: 'round',
+  },
+  {
+    // Krita e)_Marker_*: very tight spacing, flat even colour that does NOT
+    // over-build within a stroke → wash mode + an opacity cap below 1.
+    id: 'marker',
+    name: 'Marker',
+    category: 'Marker',
+    size: 30,
+    spacing: 0.04,
+    hardness: 0.9,
+    flow: 1,
+    opacity: 0.85,
+    sizePressure: 0.1,
+    flowPressure: 0,
+    smoothing: 0.25,
+    wash: true,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    // Dry textured charcoal — image tip + coarse grain, pressure on size & flow.
+    id: 'charcoal',
+    name: 'Charcoal',
+    category: 'Charcoal & Chalk',
+    size: 24,
+    spacing: 0.08,
+    hardness: 0.4,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.6,
+    flowPressure: 0.6,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0.5,
+    pressureCurve: 1.1,
+    tipId: 'chalk',
+    grain: { id: 'grain', scale: 50, strength: 0.5 },
+  },
+  {
+    // Softer, broader chalk/pastel — gentle pressure, fine paper grain.
+    id: 'soft-pastel',
+    name: 'Soft Pastel',
+    category: 'Charcoal & Chalk',
+    size: 32,
+    spacing: 0.07,
+    hardness: 0.5,
+    flow: 0.85,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.5,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'chalk',
+    grain: { id: 'paper', scale: 60, strength: 0.4 },
+  },
+  {
+    // Pastel C — soft chalk pastel over a strong paper tooth (Photoshop "Pastel"
+    // dry-media feel): semi-dry, broken textured edge, builds up with pressure.
+    // Buildup (not wash) so layered passes deepen the tone; a smooth press-to-
+    // deepen flow ramp gives the chalky tonal range, and tilt broadens it for
+    // side-of-stick shading. Heavier, toothier than Soft Pastel.
+    id: 'pastel-c',
+    name: 'Pastel C',
+    category: 'Charcoal & Chalk',
+    size: 28,
+    spacing: 0.06,
+    hardness: 0.45,
+    flow: 0.85,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.6,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0.5,
+    pressureCurve: 1.0,
+    tipId: 'chalk',
+    dynamics: {
+      flow: [
+        {
+          sensor: 'pressure',
+          interp: 'smooth',
+          curve: [{ x: 0, y: 0.25 }, { x: 0.5, y: 0.55 }, { x: 1, y: 1 }],
+        },
+      ],
+    },
+    grain: { id: 'paper', scale: 55, strength: 0.5 },
+  },
+  {
+    // Krita j)_Watercolor / colorsmudge: soft, low-flow buildup that drags and
+    // mixes the underlying colour (our wet path) over a paper grain. Transparent
+    // (multiply) like the other watercolours — overlapping washes deepen and the
+    // paper shows through, instead of an opaque cap.
+    id: 'watercolor',
+    name: 'Watercolor',
+    category: 'Watercolor',
+    blendMode: 'multiply',
+    size: 42,
+    spacing: 0.06,
+    hardness: 0.2,
+    flow: 0.4,
+    opacity: 0.7,
+    sizePressure: 0.3,
+    flowPressure: 0.6,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    grain: { id: 'paper', scale: 90, strength: 0.25 },
+    wet: { wetness: 0.75, load: 1, mix: 0.65, pigment: true },
+  },
+  {
+    // Krita i)_Wet_Paint / colorsmudge: bristly oil that smears & deposits paint.
+    id: 'oil-paint',
+    name: 'Oil Paint',
+    category: 'Paint',
+    size: 26,
+    spacing: 0.05,
+    hardness: 0.5,
+    flow: 0.95,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.3,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'bristle',
+    dynamics: { rotation: { source: 'angle' } },
+    wet: { wetness: 0.75, load: 1, mix: 0.5, pigment: true },
+  },
+  {
+    // Krita k)_Blender_*: pushes existing colour around with almost no paint of
+    // its own (mostly smear — a low wet rate keeps the deposit minimal).
+    id: 'blender',
+    name: 'Blender',
+    category: 'Texture & FX',
+    size: 30,
+    spacing: 0.05,
+    hardness: 0.5,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    wet: { wetness: 0.75, load: 1, mix: 0.94, pigment: true },
+  },
+  {
+    // Tighter, harder airbrush that still builds gradually (linearized flow).
+    id: 'hard-airbrush',
+    name: 'Hard Airbrush',
+    category: 'Airbrush',
+    size: 40,
+    spacing: 0.06,
+    hardness: 0.6,
+    flow: 0.5,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0.7,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 0.8,
+    tipId: 'round',
+    airbrush: { rate: 30 },
+  },
+
+  // ── Added library brushes (spread across categories) ──
+  {
+    // Soft graphite (6B): grainy, pressure-driven darkness, tilt broadens it.
+    id: 'graphite',
+    name: 'Graphite',
+    category: 'Sketching',
+    size: 7,
+    spacing: 0.07,
+    hardness: 0.55,
+    flow: 0.85,
+    opacity: 1,
+    sizePressure: 0.7,
+    flowPressure: 0.6,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0.6,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    grain: { id: 'grain', scale: 36, strength: 0.32 },
+  },
+  {
+    // Dry, rough ink — chalk tip over fine grain for a drybrush ink edge.
+    id: 'dry-ink',
+    name: 'Dry Ink',
+    category: 'Ink',
+    size: 11,
+    spacing: 0.07,
+    hardness: 0.85,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.4,
+    // Drybrush ink — expressive: pressure lightens the stroke (ink-wash feel).
+    flowPressure: 0.4,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0.2,
+    pressureCurve: 1.1,
+    tipId: 'chalk',
+    grain: { id: 'grain', scale: 34, strength: 0.3 },
+  },
+  {
+    // Chisel marker — square nib + tilt for calligraphic edges; wash (no buildup).
+    id: 'chisel-marker',
+    name: 'Chisel Marker',
+    category: 'Marker',
+    size: 24,
+    spacing: 0.05,
+    hardness: 0.9,
+    flow: 0.9,
+    opacity: 0.92,
+    sizePressure: 0.2,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: true,
+    tiltStrength: 0.9,
+    pressureCurve: 1.0,
+    tipId: 'square',
+  },
+  {
+    // Flat paint brush — square tip raked along the stroke; smears a little.
+    id: 'flat-brush',
+    name: 'Flat Brush',
+    category: 'Paint',
+    size: 30,
+    spacing: 0.05,
+    hardness: 0.6,
+    flow: 0.95,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.3,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'square',
+    dynamics: { rotation: { source: 'angle' } },
+    wet: { wetness: 0.75, load: 1, mix: 0.7, pigment: true },
+  },
+  {
+    // Loose wet wash — very soft, low-flow watercolour that mixes underlying paint.
+    id: 'wet-wash',
+    name: 'Wet Wash',
+    category: 'Watercolor',
+    blendMode: 'multiply',
+    size: 60,
+    spacing: 0.05,
+    hardness: 0.1,
+    flow: 0.55,
+    opacity: 0.6,
+    sizePressure: 0.2,
+    flowPressure: 0.5,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    grain: { id: 'paper', scale: 100, strength: 0.25 },
+    // Strong wet pickup so it visibly drags and blends the underlying colour.
+    wet: { wetness: 0.75, load: 1, mix: 0.3, pigment: true },
+  },
+  {
+    // Compressed charcoal — dark, dense, coarse grain; pressure on size & flow.
+    id: 'compressed-charcoal',
+    name: 'Compressed Charcoal',
+    category: 'Charcoal & Chalk',
+    size: 20,
+    spacing: 0.07,
+    hardness: 0.6,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.6,
+    flowPressure: 0.4,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0.6,
+    pressureCurve: 1.1,
+    tipId: 'chalk',
+    grain: { id: 'grain', scale: 42, strength: 0.45 },
+  },
+  {
+    // Soft glow — wide, fully-soft airbrush that builds up. Set the layer blend
+    // mode to Add for a true light bloom.
+    id: 'glow',
+    name: 'Glow',
+    category: 'Effects',
+    blendMode: 'add',
+    size: 56,
+    spacing: 0.05,
+    hardness: 0.0,
+    flow: 0.22,
+    opacity: 1,
+    sizePressure: 0.25,
+    flowPressure: 0.6,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 0.7,
+    tipId: 'soft',
+  },
+  {
+    // Fire — scattered warm flecks (use an orange/red colour); per-stamp hue,
+    // saturation and value jitter give a flickering ember look.
+    id: 'fire',
+    name: 'Fire',
+    category: 'Effects',
+    blendMode: 'add',
+    size: 46,
+    spacing: 0.4,
+    hardness: 0.4,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'spatter',
+    dynamics: {
+      scatter: 0.6,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.06, sat: 0.2, val: 0.25 },
+    },
+  },
+  {
+    // Flame — a continuous, soft glowing flame body (vs. Fire's scattered
+    // flecks). Tapers with pressure and flickers via hue/value jitter; paint
+    // upward with a warm colour, layer set to Add for a real flame glow.
+    id: 'flame',
+    name: 'Flame',
+    category: 'Effects',
+    blendMode: 'add',
+    size: 40,
+    spacing: 0.04,
+    hardness: 0.1,
+    flow: 0.5,
+    opacity: 1,
+    sizePressure: 0.7,
+    flowPressure: 0.5,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 0.8,
+    tipId: 'soft',
+    dynamics: {
+      scatter: 0.12,
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.25 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.7 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.05, sat: 0.15, val: 0.2 },
+    },
+  },
+  {
+    // Sparkle — tiny scattered bright dots of varying size; great for stars/magic.
+    id: 'sparkle',
+    name: 'Sparkle',
+    category: 'Effects',
+    blendMode: 'add',
+    size: 26,
+    spacing: 0.6,
+    hardness: 0.9,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.2,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    dynamics: {
+      scatter: 0.85,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.2 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.02, sat: 0.1, val: 0.3 },
+    },
+  },
+  {
+    // Embers — soft scattered glowing specks drifting off the stroke.
+    id: 'embers',
+    name: 'Embers',
+    category: 'Effects',
+    blendMode: 'add',
+    size: 32,
+    spacing: 0.5,
+    hardness: 0.2,
+    flow: 0.85,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'soft',
+    dynamics: {
+      scatter: 0.7,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.3 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.05, sat: 0.2, val: 0.25 },
+    },
+  },
+  {
+    // Clouds — lumpy "cauliflower" cloud tip (per-dab rotation jitter so the
+    // lobes never align), mottled grain, low-flow buildup, and airbrush dwell so
+    // holding in place piles up density into volumetric cloud masses. Paint a
+    // light colour on its own layer (normal blend).
+    id: 'clouds',
+    name: 'Clouds',
+    category: 'Effects',
+    size: 150,
+    spacing: 0.05,
+    hardness: 0.0,
+    flow: 0.09,
+    opacity: 1,
+    sizePressure: 0.2,
+    flowPressure: 0.5,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 0.8,
+    tipId: 'cloud',
+    grain: { id: 'grain', scale: 96, strength: 0.5, move: 0.15 },
+    dynamics: {
+      scatter: 0.22,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.65 }, { x: 1, y: 1 }] }],
+    },
+    opaqueLinearize: 0,
+    airbrush: { rate: 22 },
+  },
+  {
+    // Fog / Mist — very wide, very soft, very low flow: a near-featureless pale
+    // haze for atmospheric depth (smoother than Clouds — faint, high-scale grain
+    // only). Airbrush dwell builds the haze in place. Lower the layer opacity for
+    // distance.
+    id: 'fog',
+    name: 'Fog',
+    category: 'Effects',
+    size: 240,
+    spacing: 0.05,
+    hardness: 0.0,
+    flow: 0.045,
+    opacity: 1,
+    sizePressure: 0.15,
+    flowPressure: 0.4,
+    smoothing: 0.4,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 0.8,
+    tipId: 'soft',
+    grain: { id: 'grain', scale: 160, strength: 0.2, move: 0 },
+    opaqueLinearize: 0,
+    airbrush: { rate: 16 },
+  },
+  {
+    // Smoke — soft plume that **thins with stroke speed** (fast flicks taper into
+    // wisps) plus rotation jitter, scatter and grain for turbulence. Buildup so
+    // overlapping drifts darken. Paint upward in curves.
+    id: 'smoke',
+    name: 'Smoke',
+    category: 'Effects',
+    size: 96,
+    spacing: 0.04,
+    hardness: 0.05,
+    flow: 0.12,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0.5,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 0.85,
+    tipId: 'soft',
+    grain: { id: 'grain', scale: 64, strength: 0.5, move: 0.2 },
+    dynamics: {
+      scatter: 0.25,
+      rotation: { source: 'none', jitter: 1 },
+      // random base variation × speed thinning (faster → smaller → wisps).
+      size: [
+        { sensor: 'random', curve: [{ x: 0, y: 0.6 }, { x: 1, y: 1 }] },
+        { sensor: 'speed', curve: [{ x: 0, y: 1 }, { x: 1, y: 0.4 }] },
+      ],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.6 }, { x: 1, y: 1 }] }],
+    },
+    opaqueLinearize: 0,
+  },
+  {
+    // Nebula — soft scattered cosmic gas on Add. Hue jitter is kept TIGHT (~⅛ of
+    // the wheel) so it stays in a coherent family around your picked colour, with
+    // strong value/sat jitter for glowing brightness variation. Pair with
+    // Starfield on top over a dark layer.
+    id: 'nebula',
+    name: 'Nebula',
+    category: 'Effects',
+    blendMode: 'add',
+    size: 110,
+    spacing: 0.08,
+    hardness: 0.0,
+    flow: 0.14,
+    opacity: 1,
+    sizePressure: 0.25,
+    flowPressure: 0.3,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 0.9,
+    tipId: 'cloud',
+    grain: { id: 'grain', scale: 80, strength: 0.45, move: 0.1 },
+    dynamics: {
+      scatter: 0.55,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.13, sat: 0.35, val: 0.45 },
+    },
+  },
+  {
+    // Starfield — dense field of stars on the soft 4-point **star** tip. The size
+    // distribution is power-law (concave curve): most dabs are near-points, a
+    // rare few bloom into bright spiked stars. Scatter spreads them off the path.
+    id: 'starfield',
+    name: 'Starfield',
+    category: 'Effects',
+    blendMode: 'add',
+    size: 18,
+    spacing: 0.35,
+    spacingJitter: 0.8,
+    hardness: 0.85,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.15,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'star',
+    dynamics: {
+      scatter: 0.92,
+      rotation: { source: 'none', jitter: 1 },
+      // Power-law: ~70% of the random range maps to tiny points (0.06..0.16),
+      // the top ~30% ramps up to full-size bright stars.
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.06 }, { x: 0.7, y: 0.16 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.05, sat: 0.15, val: 0.35 },
+    },
+  },
+  {
+    // Electric — a thin glowing energy line on Add: a crisp bright core (high
+    // hardness) that blooms where the jittered path overlaps itself. Strong
+    // scatter + spacing jitter make it crackle erratically like an arc. NOTE: a
+    // brush can't *branch* — a true branching-bolt generator is still on the
+    // roadmap; this is the freehand "energy/spark" tool. Pale blue-white on a
+    // dark layer.
+    id: 'lightning',
+    name: 'Electric',
+    category: 'Effects',
+    blendMode: 'add',
+    size: 6,
+    spacing: 0.05,
+    spacingJitter: 0.7,
+    hardness: 0.8,
+    flow: 0.95,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.2,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    dynamics: {
+      scatter: 0.5,
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.7 }, { x: 1, y: 1 }] }],
+    },
+  },
+
+  // ── Comics & illustration kit ──
+  {
+    // The workhorse comic inker: crisp opaque line, strong pressure→size, and
+    // entry/exit taper for confident tapering strokes (the G-pen feel).
+    id: 'comic-inker',
+    name: 'Comic Inker',
+    category: 'Ink',
+    size: 12,
+    spacing: 0.05,
+    hardness: 0.97,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.85,
+    flowPressure: 0,
+    smoothing: 0.4,
+    wash: false,
+    tiltStrength: 0.2,
+    pressureCurve: 1.1,
+    tipId: 'round',
+    taper: { entry: 16, exit: 26 },
+  },
+  {
+    // Flatting brush: hard-edged, fully opaque, no pressure variance — for
+    // laying clean colour flats under line art. Wash (no buildup) so overlaps
+    // stay a single even tone.
+    id: 'flatting',
+    name: 'Flatting',
+    category: 'Marker',
+    size: 40,
+    spacing: 0.04,
+    hardness: 0.99,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: true,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    // Gouache: opaque matte body colour that covers and lightly mixes, over a
+    // faint paper tooth (distinct from glossy oil).
+    id: 'gouache',
+    name: 'Gouache',
+    category: 'Paint',
+    size: 28,
+    spacing: 0.05,
+    hardness: 0.7,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.2,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0.2,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    grain: { id: 'paper', scale: 80, strength: 0.15 },
+    wet: { wetness: 0.75, load: 1, mix: 0.5, pigment: true },
+  },
+  {
+    // Palette knife: hard square edge that smears existing paint with very
+    // little deposit of its own; rakes along the stroke direction.
+    id: 'palette-knife',
+    name: 'Palette Knife',
+    category: 'Paint',
+    size: 36,
+    spacing: 0.04,
+    hardness: 0.85,
+    flow: 0.7,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0.4,
+    pressureCurve: 1.0,
+    tipId: 'square',
+    dynamics: { rotation: { source: 'angle' } },
+    wet: { wetness: 0.75, load: 1, mix: 0.2, pigment: true },
+  },
+  {
+    // Stipple: scattered hard dots whose size rides pressure — for stippled
+    // shading and organic texture (skin, foliage, grain).
+    id: 'stipple',
+    name: 'Stipple',
+    category: 'Texture & FX',
+    size: 24,
+    spacing: 0.5,
+    hardness: 0.85,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    dynamics: {
+      scatter: 0.6,
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.6 }, { x: 1, y: 1 }] }],
+    },
+  },
+  {
+    // Screentone: lays down a regular halftone dot pattern wherever it passes —
+    // manga/comic shading. Pick a grey/black; raise the brush size for big
+    // fills. Grain `scale` controls dot frequency.
+    id: 'screentone',
+    name: 'Screentone',
+    category: 'Marker',
+    size: 50,
+    spacing: 0.04,
+    hardness: 0.95,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: true,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    grain: { id: 'halftone', scale: 20, strength: 1 },
+  },
+
+  // ── Graphite pencil family (H→B grades + specialty) ──
+  {
+    // 6B: the softest, darkest graphite. Size, darkness AND edge are driven by
+    // explicit pressure→response curves (the Size/Flow/Hardness curve editors in
+    // the brush panel), not the scalar sizePressure/flowPressure/pressureCurve —
+    // those are inert while these bindings exist. The curves give a wide,
+    // shapeable range you can tune by eye: a faint, feathered, toothy touch that
+    // presses up to a rich near-black with a crisper edge. Coarse grain keeps the
+    // tooth; tilt broadens it for side-of-lead shading.
+    id: 'pencil-6b',
+    name: '6B Pencil',
+    category: 'Sketching',
+    size: 19,
+    spacing: 0.07,
+    hardness: 0.5,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.9,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0.7,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    dynamics: {
+      // Flow→pressure: rises FAST so normal drawing pressure already lays dark
+      // graphite, and a firm press is near-black (base flow 1.0). A light touch
+      // still reads (0.22) for faint shading; the curve is convex (steep early,
+      // levelling near the top) rather than the old concave ramp that stayed
+      // light until you nearly maxed out the pen.
+      flow: [
+        {
+          sensor: 'pressure',
+          interp: 'smooth',
+          curve: [{ x: 0, y: 0.22 }, { x: 0.25, y: 0.62 }, { x: 0.55, y: 0.9 }, { x: 1, y: 1 }],
+        },
+      ],
+      // Size→pressure: a soft lead spreads modestly as you bear down.
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] }],
+      // Hardness→pressure: feathered at a light touch, crisper when pressed
+      // (multiplies the base 0.5 hardness, so it never gets hard-edged).
+      hardness: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.6 }, { x: 1, y: 1 }] }],
+    },
+    // Lighter tooth so a firm press can reach near-black (the grain was capping
+    // max darkness); still enough bite for a graphite texture.
+    grain: { id: 'grain', scale: 30, strength: 0.28 },
+  },
+  {
+    // Mechanical pencil: ultra-fine, near-constant width, precise. Barely any
+    // size variance; a touch of stabilizer for clean technical strokes.
+    id: 'mechanical-pencil',
+    name: 'Mechanical Pencil',
+    category: 'Sketching',
+    size: 2.5,
+    spacing: 0.08,
+    hardness: 0.85,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.15,
+    flowPressure: 0.3,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.2,
+    tipId: 'round',
+    grain: { id: 'grain', scale: 28, strength: 0.15 },
+  },
+  {
+    // Colored pencil: waxy, semi-opaque buildup that layers over its own tooth
+    // (Prismacolor feel). Buildup (not wash) so repeated passes deepen the tone;
+    // paper grain for the characteristic broken edge.
+    id: 'colored-pencil',
+    name: 'Colored Pencil',
+    category: 'Sketching',
+    size: 8,
+    spacing: 0.07,
+    hardness: 0.5,
+    flow: 0.6,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.7,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0.4,
+    pressureCurve: 1.1,
+    tipId: 'round',
+    grain: { id: 'paper', scale: 50, strength: 0.4 },
+  },
+
+  // ── Transparent watercolor & more oils ──
+  // Watercolors use blendMode 'multiply' — real watercolor pigment is
+  // transparent, so overlapping washes deepen and the white paper (lower
+  // layers) shows through, instead of an opaque cap. opacity < 1 keeps a single
+  // pass light; layering does the darkening, like wet pigment glazes.
+  {
+    // Broad flat transparent wash. Wash mode keeps one pass even (no streaky
+    // over-build within the stroke); the `pigment` glaze makes overlapping
+    // washes mix subtractively (yellow over blue = green), like real pigment.
+    id: 'watercolor-wash',
+    name: 'Watercolor Wash',
+    category: 'Watercolor',
+    blendMode: 'pigment',
+    size: 70,
+    spacing: 0.05,
+    hardness: 0.15,
+    flow: 0.5,
+    opacity: 0.5,
+    sizePressure: 0.15,
+    flowPressure: 0.4,
+    smoothing: 0.3,
+    wash: true,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    // Faint paper tooth → subtle granulation as pigment settles.
+    grain: { id: 'paper', scale: 110, strength: 0.2 },
+  },
+  {
+    // Wet-on-wet: soft blooming edges that drag and mix the underlying colour
+    // (wet pickup path). Transparent (multiply) with stronger granulation.
+    id: 'watercolor-wet',
+    name: 'Wet-on-Wet',
+    category: 'Watercolor',
+    blendMode: 'multiply',
+    size: 56,
+    spacing: 0.05,
+    hardness: 0.05,
+    flow: 0.45,
+    opacity: 0.55,
+    sizePressure: 0.2,
+    flowPressure: 0.5,
+    smoothing: 0.35,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    grain: { id: 'paper', scale: 90, strength: 0.3 },
+    wet: { wetness: 0.7, load: 1, mix: 0.5, pigment: true },
+  },
+  {
+    // Dry brush: broken pigment skipping over rough paper tooth — chalk tip +
+    // coarse grain for the characteristic ragged watercolour edge. Overlaps glaze
+    // subtractively (`pigment`), so layered colours mix like real paint.
+    id: 'watercolor-dry',
+    name: 'Dry Brush',
+    category: 'Watercolor',
+    blendMode: 'pigment',
+    size: 40,
+    spacing: 0.06,
+    hardness: 0.4,
+    flow: 0.6,
+    opacity: 0.6,
+    sizePressure: 0.4,
+    flowPressure: 0.5,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.1,
+    tipId: 'chalk',
+    grain: { id: 'grain', scale: 40, strength: 0.45 },
+  },
+  {
+    // Impasto: thick, opaque oil with canvas tooth that smears the paint under
+    // it as you drag (heavy load, moderate pickup). Rakes along the stroke.
+    id: 'impasto',
+    name: 'Impasto',
+    category: 'Paint',
+    size: 30,
+    spacing: 0.04,
+    hardness: 0.6,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.2,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'bristle',
+    grain: { id: 'canvas', scale: 60, strength: 0.3 },
+    dynamics: { rotation: { source: 'angle' } },
+    wet: { wetness: 0.6, load: 1, mix: 0.6, pigment: true },
+  },
+  {
+    // Fan blender: soft bristle fan that pushes and blends wet oil with almost
+    // no paint of its own (high mix = mostly canvas pickup). For softening edges.
+    id: 'fan-blender',
+    name: 'Fan Blender',
+    category: 'Paint',
+    size: 38,
+    spacing: 0.04,
+    hardness: 0.4,
+    flow: 0.8,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0.2,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'bristle',
+    dynamics: { rotation: { source: 'angle' } },
+    wet: { wetness: 0.85, load: 1, mix: 0.85, pigment: true },
+  },
+];
+
+export function getPreset(id: string): BrushPreset {
+  return BRUSH_PRESETS.find((p) => p.id === id) ?? BRUSH_PRESETS[0];
+}

@@ -1,0 +1,562 @@
+import { createStore } from 'solid-js/store';
+import type { BrushSettings } from '../engine/brush/brush-presets';
+import { BRUSH_PRESETS, getPreset } from '../engine/brush/brush-presets';
+import type { CurveInterp, CurvePoint, SensorBinding } from '../engine/brush/dynamics';
+import type { BlendMode } from '../engine/layer';
+import { settingsState } from './settings-store';
+
+const DEFAULT_SIZE_CURVE: CurvePoint[] = [
+  { x: 0, y: 0.15 },
+  { x: 1, y: 1 },
+];
+/** Editor starting curves for flow (pressure ramps it) and hardness (flat = the
+ *  base hardness; drag down at low pressure to soften light touches). */
+const DEFAULT_FLOW_CURVE: CurvePoint[] = [
+  { x: 0, y: 0.3 },
+  { x: 1, y: 1 },
+];
+const DEFAULT_HARDNESS_CURVE: CurvePoint[] = [
+  { x: 0, y: 1 },
+  { x: 1, y: 1 },
+];
+
+/**
+ * Default interpolation for a parameter's editor curve: if the base brush ships
+ * a pressure binding, keep its own interpolation (preserve the original look);
+ * otherwise default to `smooth`, so freshly-shaped curves are smooth by default.
+ */
+function baseCurveMode(bindings: SensorBinding[] | undefined): CurveInterp {
+  const binding = bindings?.find((b) => b.sensor === 'pressure');
+  return binding ? (binding.interp ?? 'linear') : 'smooth';
+}
+
+/**
+ * Brush store — the active preset plus the user's live overrides (size,
+ * opacity, color). The engine receives a plain BrushSettings snapshot at
+ * stroke start via effectiveBrush().
+ */
+
+interface BrushUiState {
+  presetId: string;
+  size: number;
+  opacity: number;
+  spacing: number;
+  hardness: number;
+  flow: number;
+  sizePressure: number;
+  flowPressure: number;
+  smoothing: number;
+  /** Opt-in pulled-string stabilizer (clean inking): on/off + strength 0..1. */
+  stabilizer: boolean;
+  stabilizerStrength: number;
+  /** Non-buildup mode; a user toggle that persists across preset changes. */
+  wash: boolean;
+  /** Tilt → stamp-shape strength (0..1); adopts the preset default on switch. */
+  tiltStrength: number;
+  /** Pressure response exponent (~0.33..3); adopts the preset default. */
+  pressureCurve: number;
+  /** Brush tip id; adopts the preset default on switch, user-overridable. */
+  tipId: string;
+  /** Grain pattern id ('none' = off), tile size (doc px), and strength 0..1. */
+  grainId: string;
+  grainScale: number;
+  grainStrength: number;
+  /** Grain movement 0..1: 0 = canvas-fixed tooth, 1 = grain rolls with the brush. */
+  grainMove: number;
+  /** Dual-brush mask tip id ('none' = off) + carve strength 0..1. */
+  maskTipId: string;
+  maskStrength: number;
+  /** Per-dab colour jitter 0..1 (overrides the preset's colour dynamics). */
+  colorJitter: number;
+  /** Random per-dab position scatter, fraction of brush size (0 = off). */
+  scatter: number;
+  /** Random per-dab rotation jitter 0..1 (→ ±jitter·π). */
+  angleJitter: number;
+  /** Random per-dab size jitter 0..1 (shrinks dabs randomly toward 1−jitter). */
+  sizeJitter: number;
+  /** Random per-gap spacing jitter 0..1 (irregular dab cadence). */
+  spacingJitter: number;
+  /** Wet mixing (Mixer-Brush). wetness 0 = dry; load = reservoir; mix = canvas ratio. */
+  wetness: number;
+  wetLoad: number;
+  wetMix: number;
+  /** Opacity linearization 0..1 (spacing-independent buildup); default 0.9. */
+  opaqueLinearize: number;
+  /** Stroke-end taper lengths in doc px (0 = off); the inker feel. */
+  taperEntry: number;
+  taperExit: number;
+  /** Airbrush rate (dabs/sec) — sprays while held; 0 = off. */
+  airbrushRate: number;
+  /** How the stroke composites into the layer (default 'normal'). */
+  blendMode: BlendMode;
+  /** User-edited pressure→size response curve; null = use base/scalar. */
+  sizeCurve: CurvePoint[] | null;
+  /** Pressure→flow / pressure→hardness response curves; null = base/none. */
+  flowCurve: CurvePoint[] | null;
+  hardnessCurve: CurvePoint[] | null;
+  /** Per-curve interpolation: 'smooth' (monotone cubic) or 'linear' segments. */
+  sizeCurveMode: CurveInterp;
+  flowCurveMode: CurveInterp;
+  hardnessCurveMode: CurveInterp;
+  /** Speed→squash amount (0 = round, 1 = strong elliptical squash when fast). */
+  squash: number;
+  /** Speed→spin amount (0 = none, 1 = up to a full turn added when fast). */
+  spin: number;
+  /**
+   * Full base settings when a custom/library brush is active (carries the
+   * fields not exposed as overrides: spacing, hardness, flow, *Pressure,
+   * smoothing, base dynamics). null = a built-in preset is the base.
+   */
+  customBase: BrushSettings | null;
+}
+
+/** Wet settings from a brush, honouring the legacy scalar `wetMix` (old saved brushes). */
+function wetFrom(b: BrushSettings): { wetness: number; load: number; mix: number } {
+  if (b.wet) return b.wet;
+  const legacy = (b as { wetMix?: number }).wetMix;
+  if (legacy && legacy > 0) return { wetness: 0.75, load: 1, mix: 1 - legacy };
+  return { wetness: 0, load: 1, mix: 0.5 };
+}
+
+const first = BRUSH_PRESETS[0];
+const firstWet = wetFrom(first);
+
+const [state, setState] = createStore<BrushUiState>({
+  presetId: first.id,
+  size: first.size,
+  opacity: first.opacity,
+  spacing: first.spacing,
+  hardness: first.hardness,
+  flow: first.flow,
+  sizePressure: first.sizePressure,
+  flowPressure: first.flowPressure,
+  smoothing: first.smoothing,
+  stabilizer: first.stabilizer?.enabled ?? false,
+  stabilizerStrength: first.stabilizer?.strength ?? 0.5,
+  wash: false,
+  tiltStrength: first.tiltStrength,
+  pressureCurve: first.pressureCurve,
+  tipId: first.tipId,
+  grainId: first.grain?.id ?? 'none',
+  grainScale: first.grain?.scale ?? 160,
+  grainStrength: first.grain?.strength ?? 0.5,
+  grainMove: first.grain?.move ?? 0,
+  maskTipId: first.maskTip?.id ?? 'none',
+  maskStrength: first.maskTip?.strength ?? 0.7,
+  colorJitter: 0,
+  scatter: first.dynamics?.scatter ?? 0,
+  angleJitter: first.dynamics?.rotation?.jitter ?? 0,
+  sizeJitter: 0,
+  flowCurve: null,
+  hardnessCurve: null,
+  squash: 0,
+  spin: 0,
+  spacingJitter: first.spacingJitter ?? 0,
+  wetness: firstWet.wetness,
+  wetLoad: firstWet.load,
+  wetMix: firstWet.mix,
+  opaqueLinearize: first.opaqueLinearize ?? 0.9,
+  taperEntry: first.taper?.entry ?? 0,
+  taperExit: first.taper?.exit ?? 0,
+  airbrushRate: first.airbrush?.rate ?? 0,
+  blendMode: first.blendMode ?? 'normal',
+  sizeCurve: null,
+  sizeCurveMode: baseCurveMode(first.dynamics?.size),
+  flowCurveMode: baseCurveMode(first.dynamics?.flow),
+  hardnessCurveMode: baseCurveMode(first.dynamics?.hardness),
+  customBase: null,
+});
+
+export const brushState = state;
+
+export function setPreset(presetId: string): void {
+  const preset = getPreset(presetId);
+  const presetWet = wetFrom(preset);
+  // Selecting a preset adopts its defaults (color and wash stay the user's).
+  setState({
+    presetId: preset.id,
+    customBase: null,
+    sizeCurve: null,
+    sizeCurveMode: baseCurveMode(preset.dynamics?.size),
+    flowCurveMode: baseCurveMode(preset.dynamics?.flow),
+    hardnessCurveMode: baseCurveMode(preset.dynamics?.hardness),
+    size: preset.size,
+    opacity: preset.opacity,
+    spacing: preset.spacing,
+    hardness: preset.hardness,
+    flow: preset.flow,
+    sizePressure: preset.sizePressure,
+    flowPressure: preset.flowPressure,
+    smoothing: preset.smoothing,
+    stabilizer: preset.stabilizer?.enabled ?? false,
+    stabilizerStrength: preset.stabilizer?.strength ?? 0.5,
+    tiltStrength: preset.tiltStrength,
+    pressureCurve: preset.pressureCurve,
+    tipId: preset.tipId,
+    grainId: preset.grain?.id ?? 'none',
+    grainScale: preset.grain?.scale ?? 160,
+    grainStrength: preset.grain?.strength ?? 0.5,
+    grainMove: preset.grain?.move ?? 0,
+    maskTipId: preset.maskTip?.id ?? 'none',
+    maskStrength: preset.maskTip?.strength ?? 0.7,
+    wetness: presetWet.wetness,
+    wetLoad: presetWet.load,
+    wetMix: presetWet.mix,
+    scatter: preset.dynamics?.scatter ?? 0,
+    angleJitter: preset.dynamics?.rotation?.jitter ?? 0,
+    sizeJitter: 0,
+    flowCurve: null,
+    hardnessCurve: null,
+    squash: 0,
+    spin: 0,
+    spacingJitter: preset.spacingJitter ?? 0,
+    opaqueLinearize: preset.opaqueLinearize ?? 0.9,
+    taperEntry: preset.taper?.entry ?? 0,
+    taperExit: preset.taper?.exit ?? 0,
+    airbrushRate: preset.airbrush?.rate ?? 0,
+    blendMode: preset.blendMode ?? 'normal',
+  });
+}
+
+/** Apply a full brush (a saved/custom library brush) as the working brush. */
+export function applyBrush(b: BrushSettings & { id?: string }): void {
+  const bWet = wetFrom(b);
+  setState({
+    presetId: b.id ?? '',
+    customBase: { ...b },
+    sizeCurve: null,
+    sizeCurveMode: baseCurveMode(b.dynamics?.size),
+    flowCurveMode: baseCurveMode(b.dynamics?.flow),
+    hardnessCurveMode: baseCurveMode(b.dynamics?.hardness),
+    size: b.size,
+    opacity: b.opacity,
+    spacing: b.spacing,
+    hardness: b.hardness,
+    flow: b.flow,
+    sizePressure: b.sizePressure,
+    flowPressure: b.flowPressure,
+    smoothing: b.smoothing,
+    stabilizer: b.stabilizer?.enabled ?? false,
+    stabilizerStrength: b.stabilizer?.strength ?? 0.5,
+    wash: b.wash,
+    tiltStrength: b.tiltStrength,
+    pressureCurve: b.pressureCurve,
+    tipId: b.tipId,
+    grainId: b.grain?.id ?? 'none',
+    grainScale: b.grain?.scale ?? 160,
+    grainStrength: b.grain?.strength ?? 0.5,
+    grainMove: b.grain?.move ?? 0,
+    maskTipId: b.maskTip?.id ?? 'none',
+    maskStrength: b.maskTip?.strength ?? 0.7,
+    scatter: b.dynamics?.scatter ?? 0,
+    angleJitter: b.dynamics?.rotation?.jitter ?? 0,
+    sizeJitter: 0,
+    flowCurve: null,
+    hardnessCurve: null,
+    squash: 0,
+    spin: 0,
+    spacingJitter: b.spacingJitter ?? 0,
+    wetness: bWet.wetness,
+    wetLoad: bWet.load,
+    wetMix: bWet.mix,
+    opaqueLinearize: b.opaqueLinearize ?? 0.9,
+    taperEntry: b.taper?.entry ?? 0,
+    taperExit: b.taper?.exit ?? 0,
+    airbrushRate: b.airbrush?.rate ?? 0,
+    blendMode: b.blendMode ?? 'normal',
+    colorJitter: 0, // the base's own colour dynamics apply
+  });
+}
+
+export function setSize(size: number): void {
+  // Ceiling is user-configurable in Settings (default 1000, up to 10000 — like
+  // Krita). Guard against NaN from an empty/half-typed numeric field.
+  if (!Number.isFinite(size)) return;
+  setState('size', Math.min(settingsState.maxBrushSize, Math.max(1, size)));
+}
+
+export function setOpacity(opacity: number): void {
+  setState('opacity', Math.min(1, Math.max(0.01, opacity)));
+}
+
+export function setBrushBlendMode(mode: BlendMode): void {
+  setState('blendMode', mode);
+}
+
+export function setSpacing(v: number): void {
+  setState('spacing', Math.min(2, Math.max(0.02, v)));
+}
+
+export function setHardness(v: number): void {
+  setState('hardness', Math.min(1, Math.max(0, v)));
+}
+
+export function setFlow(v: number): void {
+  setState('flow', Math.min(1, Math.max(0.01, v)));
+}
+
+export function setSizePressure(v: number): void {
+  setState('sizePressure', Math.min(1, Math.max(0, v)));
+}
+
+export function setFlowPressure(v: number): void {
+  setState('flowPressure', Math.min(1, Math.max(0, v)));
+}
+
+export function setSmoothing(v: number): void {
+  setState('smoothing', Math.min(1, Math.max(0, v)));
+}
+
+export function setStabilizer(on: boolean): void {
+  setState('stabilizer', on);
+}
+
+export function setStabilizerStrength(v: number): void {
+  setState('stabilizerStrength', Math.min(1, Math.max(0, v)));
+}
+
+export function setWash(wash: boolean): void {
+  setState('wash', wash);
+}
+
+export function toggleWash(): void {
+  setState('wash', (w) => !w);
+}
+
+export function setTiltStrength(v: number): void {
+  setState('tiltStrength', Math.min(1, Math.max(0, v)));
+}
+
+export function setPressureCurve(exponent: number): void {
+  setState('pressureCurve', Math.min(3, Math.max(1 / 3, exponent)));
+}
+
+export function setTip(tipId: string): void {
+  setState('tipId', tipId);
+}
+
+export function setGrain(grainId: string): void {
+  setState('grainId', grainId);
+}
+
+export function setGrainStrength(v: number): void {
+  setState('grainStrength', Math.min(1, Math.max(0, v)));
+}
+
+export function setGrainMove(v: number): void {
+  setState('grainMove', Math.min(1, Math.max(0, v)));
+}
+
+export function setGrainScale(v: number): void {
+  setState('grainScale', Math.min(600, Math.max(16, Math.round(v))));
+}
+
+export function setMaskTip(maskTipId: string): void {
+  setState('maskTipId', maskTipId);
+}
+
+export function setMaskStrength(v: number): void {
+  setState('maskStrength', Math.min(1, Math.max(0, v)));
+}
+
+export function setColorJitter(v: number): void {
+  setState('colorJitter', Math.min(1, Math.max(0, v)));
+}
+
+export function setScatter(v: number): void {
+  setState('scatter', Math.min(2, Math.max(0, v)));
+}
+
+export function setAngleJitter(v: number): void {
+  setState('angleJitter', Math.min(1, Math.max(0, v)));
+}
+
+export function setSizeJitter(v: number): void {
+  setState('sizeJitter', Math.min(1, Math.max(0, v)));
+}
+
+export function setSpacingJitter(v: number): void {
+  setState('spacingJitter', Math.min(1, Math.max(0, v)));
+}
+
+export function setWetness(v: number): void {
+  setState('wetness', Math.min(1, Math.max(0, v)));
+}
+
+export function setWetLoad(v: number): void {
+  setState('wetLoad', Math.min(1, Math.max(0, v)));
+}
+
+export function setWetMix(v: number): void {
+  setState('wetMix', Math.min(1, Math.max(0, v)));
+}
+
+export function setOpaqueLinearize(v: number): void {
+  setState('opaqueLinearize', Math.min(1, Math.max(0, v)));
+}
+
+export function setTaperEntry(v: number): void {
+  setState('taperEntry', Math.min(300, Math.max(0, Math.round(v))));
+}
+
+export function setTaperExit(v: number): void {
+  setState('taperExit', Math.min(300, Math.max(0, Math.round(v))));
+}
+
+export function setAirbrushRate(v: number): void {
+  setState('airbrushRate', Math.min(60, Math.max(0, Math.round(v))));
+}
+
+/** Revert all live tweaks back to the active source's defaults (preset or saved
+ *  brush) — the brush editor's "Reset" button. */
+export function resetBrush(): void {
+  const base = state.customBase;
+  if (base) applyBrush({ ...base, id: state.presetId });
+  else setPreset(state.presetId);
+}
+
+export function setSizeCurve(points: CurvePoint[]): void {
+  setState('sizeCurve', points);
+}
+export function setSizeCurveMode(m: CurveInterp): void {
+  setState('sizeCurveMode', m);
+}
+export function setFlowCurveMode(m: CurveInterp): void {
+  setState('flowCurveMode', m);
+}
+export function setHardnessCurveMode(m: CurveInterp): void {
+  setState('hardnessCurveMode', m);
+}
+
+/** The pressure→size curve to show in the editor (override, base, or default). */
+export function sizeCurveDisplay(): CurvePoint[] {
+  if (state.sizeCurve) return state.sizeCurve;
+  const base = state.customBase ?? getPreset(state.presetId);
+  const binding = base.dynamics?.size?.find((b) => b.sensor === 'pressure');
+  return binding ? binding.curve : DEFAULT_SIZE_CURVE;
+}
+
+export function setFlowCurve(points: CurvePoint[]): void {
+  setState('flowCurve', points);
+}
+export function flowCurveDisplay(): CurvePoint[] {
+  if (state.flowCurve) return state.flowCurve;
+  const base = state.customBase ?? getPreset(state.presetId);
+  const binding = base.dynamics?.flow?.find((b) => b.sensor === 'pressure');
+  return binding ? binding.curve : DEFAULT_FLOW_CURVE;
+}
+
+export function setHardnessCurve(points: CurvePoint[]): void {
+  setState('hardnessCurve', points);
+}
+export function hardnessCurveDisplay(): CurvePoint[] {
+  if (state.hardnessCurve) return state.hardnessCurve;
+  const base = state.customBase ?? getPreset(state.presetId);
+  const binding = base.dynamics?.hardness?.find((b) => b.sensor === 'pressure');
+  return binding ? binding.curve : DEFAULT_HARDNESS_CURVE;
+}
+
+export function setSquash(v: number): void {
+  setState('squash', Math.min(1, Math.max(0, v)));
+}
+export function setSpin(v: number): void {
+  setState('spin', Math.min(1, Math.max(0, v)));
+}
+
+/** Snapshot of preset + overrides for the engine (plain data, not reactive). */
+export function effectiveBrush(): BrushSettings {
+  const base = state.customBase ?? getPreset(state.presetId);
+  // Layer the user's overrides onto the base dynamics.
+  const cj = state.colorJitter;
+
+  // Size bindings: the pressure-curve override (or base), plus optional random
+  // size jitter (multiplied in, shrinking dabs toward 1−jitter).
+  let sizeBindings = state.sizeCurve
+    ? [{ sensor: 'pressure' as const, curve: state.sizeCurve, interp: state.sizeCurveMode }]
+    : base.dynamics?.size;
+  if (state.sizeJitter > 0) {
+    sizeBindings = [
+      ...(sizeBindings ?? []),
+      { sensor: 'random' as const, curve: [{ x: 0, y: 0 }, { x: 1, y: 1 }], min: 1 - state.sizeJitter, max: 1 },
+    ];
+  }
+
+  // Rotation: keep the base's source (tilt/angle/none); jitter is authoritative.
+  const baseRot = base.dynamics?.rotation;
+  const rotation =
+    baseRot || state.angleJitter > 0
+      ? { source: baseRot?.source ?? ('none' as const), jitter: state.angleJitter }
+      : undefined;
+
+  const color = cj > 0 ? { hue: cj * 0.25, sat: cj * 0.3, val: cj * 0.3 } : base.dynamics?.color;
+
+  // Pressure→flow / pressure→hardness: the curve override, else the base binding.
+  const flow = state.flowCurve
+    ? [{ sensor: 'pressure' as const, curve: state.flowCurve, interp: state.flowCurveMode }]
+    : base.dynamics?.flow;
+  const hardness = state.hardnessCurve
+    ? [{ sensor: 'pressure' as const, curve: state.hardnessCurve, interp: state.hardnessCurveMode }]
+    : base.dynamics?.hardness;
+  // Speed→squash (fast = thinner) and speed→spin (fast = more rotation). Synthesize
+  // from the slider when set, else keep the base brush's binding.
+  const ratio =
+    state.squash > 0
+      ? [{ sensor: 'speed' as const, curve: [{ x: 0, y: 1 }, { x: 1, y: 1 - state.squash }] }]
+      : base.dynamics?.ratio;
+  const spin =
+    state.spin > 0
+      ? [{ sensor: 'speed' as const, curve: [{ x: 0, y: 0 }, { x: 1, y: state.spin }] }]
+      : base.dynamics?.spin;
+
+  const dynamics = {
+    ...base.dynamics,
+    size: sizeBindings,
+    flow,
+    hardness,
+    ratio,
+    spin,
+    rotation,
+    scatter: state.scatter > 0 ? state.scatter : undefined,
+    color,
+  };
+
+  return {
+    ...base,
+    spacingJitter: state.spacingJitter,
+    size: state.size,
+    opacity: state.opacity,
+    spacing: state.spacing,
+    hardness: state.hardness,
+    flow: state.flow,
+    sizePressure: state.sizePressure,
+    flowPressure: state.flowPressure,
+    smoothing: state.smoothing,
+    stabilizer: state.stabilizer
+      ? { enabled: true, strength: state.stabilizerStrength }
+      : undefined,
+    wash: state.wash,
+    tiltStrength: state.tiltStrength,
+    pressureCurve: state.pressureCurve,
+    tipId: state.tipId,
+    wet:
+      state.wetness > 0
+        ? { wetness: state.wetness, load: state.wetLoad, mix: state.wetMix, pigment: base.wet?.pigment }
+        : undefined,
+    opaqueLinearize: state.opaqueLinearize,
+    taper:
+      state.taperEntry > 0 || state.taperExit > 0
+        ? { entry: state.taperEntry, exit: state.taperExit }
+        : undefined,
+    blendMode: state.blendMode,
+    dynamics,
+    grain:
+      state.grainId === 'none'
+        ? undefined
+        : { id: state.grainId, scale: state.grainScale, strength: state.grainStrength, move: state.grainMove },
+    maskTip:
+      state.maskTipId === 'none'
+        ? undefined
+        : { id: state.maskTipId, strength: state.maskStrength },
+    airbrush: state.airbrushRate > 0 ? { rate: state.airbrushRate } : undefined,
+  };
+}
