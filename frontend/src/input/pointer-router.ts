@@ -21,6 +21,14 @@ export interface PaintSink {
   extend(e: PointerEvent): void;
   end(): void;
   cancel(): void;
+  /**
+   * A second contact appeared (true) or left (false) during an active pen/mouse
+   * interaction — Procreate's "second finger" modifier. While a pen/mouse owns
+   * input, extra touches are already swallowed (palm rejection / pen wins), so
+   * forwarding them here as a constrain signal disturbs nothing. The sink
+   * decides whether it means anything (e.g. constrain a marquee).
+   */
+  secondaryContact?(active: boolean): void;
 }
 
 export type GestureSink = Omit<
@@ -49,8 +57,26 @@ export function createPointerRouter(
 
   /** Pointer id currently painting via pen or mouse (touch paints via recognizer). */
   let directPointerId: number | null = null;
+  /** A finger held as a "second finger" constrain modifier during a pen/mouse
+   * interaction (the first such extra contact only). */
+  let constrainTouchId: number | null = null;
   /** Debug: log the first few moves of each stroke (pressure visibility). */
   let moveLogBudget = 0;
+
+  /** Treat an extra touch as the constrain modifier if a pen/mouse owns input
+   * and none is claimed yet. Returns true if this contact was consumed. */
+  const claimConstrainTouch = (id: number): boolean => {
+    if (directPointerId === null || constrainTouchId !== null) return false;
+    constrainTouchId = id;
+    paint.secondaryContact?.(true);
+    return true;
+  };
+  /** Release the constrain finger (on its lift, or when the direct stroke ends). */
+  const releaseConstrainTouch = () => {
+    if (constrainTouchId === null) return;
+    constrainTouchId = null;
+    paint.secondaryContact?.(false);
+  };
 
   /** Start a pen/mouse stroke; a stale previous stroke means its pointerup
    * was missed or arrived late (fast Apple Pencil lifts on iPadOS) — commit
@@ -137,6 +163,10 @@ export function createPointerRouter(
         beginDirect(synthFromTouch(t, e, 'pointerdown', true));
       } else {
         if (firstFlip) recognizer.penOverride(); // drop duplicated pointer-path state
+        if (claimConstrainTouch(t.identifier)) {
+          debug?.log(`  touch ${t.identifier} → constrain finger`);
+          continue;
+        }
         if (palm.shouldIgnoreTouch(e.timeStamp)) {
           debug?.log(`  touch ${t.identifier} → palm-ignored`);
           continue;
@@ -164,7 +194,7 @@ export function createPointerRouter(
           recognizer.penOverride();
           beginDirect(synthFromTouch(t, e, 'pointerdown', true));
         }
-      } else {
+      } else if (t.identifier !== constrainTouchId) {
         recognizer.move(synthFromTouch(t, e, 'pointermove', false));
       }
     }
@@ -181,8 +211,11 @@ export function createPointerRouter(
         palm.notePenUp(e.timeStamp);
         if (t.identifier === directPointerId) {
           directPointerId = null;
+          releaseConstrainTouch(); // the interaction owning the modifier ended
           paint.end(); // pen ink is deliberate — commit even on cancel
         }
+      } else if (t.identifier === constrainTouchId) {
+        releaseConstrainTouch();
       } else {
         const synth = synthFromTouch(t, e, cancel ? 'pointercancel' : 'pointerup', false);
         if (cancel) recognizer.cancel(synth);
@@ -203,6 +236,11 @@ export function createPointerRouter(
     } else if (e.pointerType === 'mouse') {
       if (e.button === 0) beginDirect(e);
     } else {
+      if (claimConstrainTouch(e.pointerId)) {
+        debug?.log(`  touch ${e.pointerId} → constrain finger`);
+        e.preventDefault();
+        return;
+      }
       if (palm.shouldIgnoreTouch(e.timeStamp)) {
         debug?.log(`  touch ${e.pointerId} → palm-ignored`);
         return;
@@ -234,6 +272,8 @@ export function createPointerRouter(
         debug.log(`  mv ${e.pointerId} p=${e.pressure.toFixed(2)} b=${e.buttons}`);
       }
       paint.extend(e);
+    } else if (e.pointerId === constrainTouchId) {
+      // The held constrain finger — tracked, but its motion drives nothing.
     } else if (e.pointerType === 'touch') {
       recognizer.move(e);
     }
@@ -245,10 +285,13 @@ export function createPointerRouter(
     if (e.pointerType === 'pen') palm.notePenUp(e.timeStamp);
     if (e.pointerId === directPointerId) {
       directPointerId = null;
+      releaseConstrainTouch(); // the interaction owning the modifier ended
       // Pen ink is deliberate: commit even on pointercancel (Safari sends
       // cancel instead of up on fast lifts). Mouse cancel still drops.
       if (e.type === 'pointercancel' && e.pointerType !== 'pen') paint.cancel();
       else paint.end();
+    } else if (e.pointerId === constrainTouchId) {
+      releaseConstrainTouch();
     } else if (e.pointerType === 'touch') {
       if (e.type === 'pointercancel') recognizer.cancel(e);
       else recognizer.up(e);

@@ -52,6 +52,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Shift + drag', 'Add to selection'],
       ['Alt + drag', 'Subtract from selection'],
       ['Shift + Alt + drag', 'Intersect with selection'],
+      ['Shift while dragging (rect / ellipse)', 'Constrain to a square / circle'],
+      ['Second finger while dragging (touch)', 'Constrain to a square / circle'],
       ['Shift (polygon lasso)', 'Constrain segment to 45°'],
       ['Ctrl + A', 'Select all'],
       ['Ctrl + D', 'Deselect'],

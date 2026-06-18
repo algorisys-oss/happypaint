@@ -410,7 +410,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Make', v: 'Rect / ellipse / lasso / polygon. Shift = add, Alt = subtract, Shift+Alt = intersect. With the polygon lasso, hold Shift to constrain a segment to 45°.' },
+              { k: 'Make', v: 'Rect / ellipse / lasso / polygon. Shift = add, Alt = subtract, Shift+Alt = intersect. While dragging a rect/ellipse, hold Shift (or rest a second finger on touch) to constrain to a square / circle. With the polygon lasso, hold Shift to constrain a segment to 45°.' },
               { k: 'Commands', v: 'Select all (Ctrl+A), invert (Ctrl+Shift+I), deselect (Ctrl+D), feather (soft edge).' },
               { k: 'From a layer', v: 'Ctrl/⌘-click a layer thumbnail (or "Select pixels") to select its opaque pixels.' },
               { k: 'Transform', v: 'Move tool: drag to move, corner/edge handles to scale, rotate handle to rotate; Enter commits, Esc cancels. Works on the layer or just the selection.' },

@@ -1506,6 +1506,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let selDragStart: SelPoint | null = null; // rect/ellipse anchor
     let lassoPoints: SelPoint[] = []; // freehand lasso path
     let polyPoints: SelPoint[] = []; // polygon vertices (across taps)
+    let selLastDoc: SelPoint | null = null; // last marquee end (doc space) for re-render
+    let selShift = false; // keyboard Shift held during the marquee drag
+    // Procreate-style: a second finger added during a pen/mouse marquee drag
+    // toggles circle/square constrain (no keyboard on a bare tablet). Set by the
+    // pointer-router's secondaryContact signal; only consulted mid-marquee.
+    let touchConstrain = false;
     let polyCursor: SelPoint | null = null; // live cursor for the rubber-band edge
 
     /** Live filled-silhouette preview for fill mode (Alchemy). Drawn each frame
@@ -1639,6 +1645,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       return { x: from.x + Math.cos(ang) * dist, y: from.y + Math.sin(ang) * dist };
     };
 
+    /** Constrain a marquee end-point so the box is a perfect square (rect) /
+     *  circle (ellipse) — anchored at the drag start, sized to the larger axis. */
+    const constrainSquare = (from: SelPoint, to: SelPoint): SelPoint => {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const s = Math.max(Math.abs(dx), Math.abs(dy));
+      return {
+        x: from.x + (dx < 0 ? -s : s),
+        y: from.y + (dy < 0 ? -s : s),
+      };
+    };
+
     const commitPoly = () => {
       if (polyPoints.length > 2) {
         engine.setSelectionPreview(polyPoints, selMode);
@@ -1700,13 +1718,25 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         lassoPoints.push(p);
         engine.setSelectionPreview(lassoPoints, selMode);
       } else if (selDragStart) {
-        const poly =
-          tool === 'select-ellipse'
-            ? ellipsePolygon(selDragStart, p)
-            : rectPolygon(selDragStart, p);
-        engine.setSelectionPreview(poly, selMode);
+        selLastDoc = p;
+        selShift = e.shiftKey;
+        pushMarquee(p);
       }
       markDirty();
+    };
+
+    /** Render the rect/ellipse marquee preview for the given end-point. Shift
+     * (keyboard) or a second finger (touch) constrains to a square / circle.
+     * The add/subtract mode was locked at pointer-down, so reusing Shift here is
+     * unambiguous. Shared by drag-extend and the secondary-contact toggle. */
+    const pushMarquee = (rawEnd: SelPoint) => {
+      if (!selDragStart) return;
+      const end = selShift || touchConstrain ? constrainSquare(selDragStart, rawEnd) : rawEnd;
+      const poly =
+        toolState.tool === 'select-ellipse'
+          ? ellipsePolygon(selDragStart, end)
+          : rectPolygon(selDragStart, end);
+      engine.setSelectionPreview(poly, selMode);
     };
 
     const selectionEnd = (cancel: boolean) => {
@@ -1714,6 +1744,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (cancel) engine.cancelSelectionPreview();
       else engine.commitSelectionPreview();
       selDragStart = null;
+      selLastDoc = null;
       lassoPoints = [];
       markDirty();
     };
@@ -2585,6 +2616,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           engine.cancelStroke();
         }
         markDirty();
+      },
+      // A second finger added during a pen/mouse interaction (Procreate-style).
+      // Only meaningful mid-marquee: toggles circle/square constrain and live-
+      // updates the preview. Ignored otherwise, so a resting palm during normal
+      // painting has no effect.
+      secondaryContact(active: boolean) {
+        touchConstrain = active;
+        if (selDragStart && selLastDoc) {
+          pushMarquee(selLastDoc);
+          markDirty();
+        }
       },
     };
 
