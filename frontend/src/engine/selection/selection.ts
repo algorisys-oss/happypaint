@@ -9,6 +9,9 @@ export interface SelPoint {
   y: number;
 }
 
+/** Boolean combination mode for a new selection against the committed one. */
+export type SelMode = 'replace' | 'add' | 'subtract' | 'intersect';
+
 /** Rasterize a closed polygon into `mask`, writing `value` (1=add, 0=subtract). */
 export function rasterizePolygon(
   mask: Uint8Array,

@@ -51,10 +51,12 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['Shift + drag', 'Add to selection'],
       ['Alt + drag', 'Subtract from selection'],
+      ['Shift + Alt + drag', 'Intersect with selection'],
+      ['Shift (polygon lasso)', 'Constrain segment to 45°'],
       ['Ctrl + A', 'Select all'],
       ['Ctrl + D', 'Deselect'],
       ['Ctrl + Shift + I', 'Invert selection'],
-      ['Ctrl/⌘ + click layer thumbnail', 'Select that layer’s pixels (+Shift add · +Alt subtract)'],
+      ['Ctrl/⌘ + click layer thumbnail', 'Select that layer’s pixels (+Shift add · +Alt subtract · +Shift+Alt intersect)'],
       ['Enter', 'Close polygon / apply transform'],
       ['Esc', 'Cancel selection / transform'],
     ],

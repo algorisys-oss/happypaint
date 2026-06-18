@@ -27,7 +27,7 @@ import {
   ROT_OFFSET_PX,
   transformGeometry,
 } from './transform-overlay';
-import type { SelPoint } from '../../engine/selection/selection';
+import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon } from '../../engine/selection/selection';
 import { putDocument } from '../../storage/document-db';
 import { referenceForSave } from '../../state/reference-store';
@@ -1502,7 +1502,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     // ── Selection tool state ──
-    let selMode: 'replace' | 'add' | 'subtract' = 'replace';
+    let selMode: SelMode = 'replace';
     let selDragStart: SelPoint | null = null; // rect/ellipse anchor
     let lassoPoints: SelPoint[] = []; // freehand lasso path
     let polyPoints: SelPoint[] = []; // polygon vertices (across taps)
@@ -1619,8 +1619,25 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       });
     };
 
-    const selModeFrom = (e: PointerEvent): 'replace' | 'add' | 'subtract' =>
-      e.altKey ? 'subtract' : e.shiftKey ? 'add' : 'replace';
+    const selModeFrom = (e: PointerEvent): SelMode =>
+      e.shiftKey && e.altKey
+        ? 'intersect'
+        : e.altKey
+          ? 'subtract'
+          : e.shiftKey
+            ? 'add'
+            : 'replace';
+
+    /** Snap `to` onto a 45° ray from `from` (Photoshop polygonal-lasso Shift). */
+    const constrainTo45 = (from: SelPoint, to: SelPoint): SelPoint => {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist === 0) return { x: to.x, y: to.y };
+      const step = Math.PI / 4;
+      const ang = Math.round(Math.atan2(dy, dx) / step) * step;
+      return { x: from.x + Math.cos(ang) * dist, y: from.y + Math.sin(ang) * dist };
+    };
 
     const commitPoly = () => {
       if (polyPoints.length > 2) {
@@ -1645,15 +1662,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const tool = toolState.tool;
       const p = toDocRaw(e.clientX, e.clientY);
       if (tool === 'select-poly') {
+        // The boolean mode is locked from the modifiers at the first vertex; for
+        // later vertices Shift instead constrains the segment to 45° increments.
         if (polyPoints.length === 0) selMode = selModeFrom(e);
-        // Tapping near the first vertex closes the polygon.
+        // Tapping near the first vertex closes the polygon (uses the raw point).
         const first = polyPoints[0];
         const closeDist = 12 / viewportState.scale;
         if (first && polyPoints.length > 2 && Math.hypot(p.x - first.x, p.y - first.y) < closeDist) {
           commitPoly();
           return;
         }
-        polyPoints.push(p);
+        const last = polyPoints[polyPoints.length - 1];
+        polyPoints.push(last && e.shiftKey ? constrainTo45(last, p) : p);
         engine.setSelectionPreview(polyPoints, selMode);
         markDirty();
         return;
@@ -2643,9 +2663,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         docSize(),
       );
       setPointerReadout(p.x, p.y);
-      // Track the cursor for the polygon-select rubber-band edge.
+      // Track the cursor for the polygon-select rubber-band edge. Holding Shift
+      // constrains the edge to 45° increments from the last vertex.
       if (toolState.tool === 'select-poly' && polyPoints.length > 0) {
-        polyCursor = p;
+        const last = polyPoints[polyPoints.length - 1];
+        polyCursor = e.shiftKey ? constrainTo45(last, p) : p;
         markDirty();
       }
     };

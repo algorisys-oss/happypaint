@@ -334,12 +334,21 @@ const Thumb: Component<{ id: string }> = (props) => {
     if (pixels && ctx) ctx.putImageData(new ImageData(pixels, THUMB_W, THUMB_H), 0, 0);
   });
   // Ctrl/Cmd+click selects the layer's opaque pixels (Krita-style). +Shift adds,
-  // +Alt subtracts. A plain click falls through to the row (selects the layer).
+  // +Alt subtracts, +Shift+Alt intersects. A plain click falls through to the
+  // row (selects the layer).
   const onClick = (e: MouseEvent) => {
     if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
     e.stopPropagation();
-    selectLayerOpaque(props.id, e.shiftKey ? 'add' : e.altKey ? 'subtract' : 'replace');
+    const mode =
+      e.shiftKey && e.altKey
+        ? 'intersect'
+        : e.altKey
+          ? 'subtract'
+          : e.shiftKey
+            ? 'add'
+            : 'replace';
+    selectLayerOpaque(props.id, mode);
   };
   return (
     <canvas

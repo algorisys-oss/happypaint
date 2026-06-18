@@ -38,7 +38,7 @@ import {
   isFloatColor,
   type ColorDepth,
 } from './renderer/gl-utils';
-import type { SelPoint } from './selection/selection';
+import type { SelMode, SelPoint } from './selection/selection';
 import { featherMask, maskHasContent, rasterizePolygon } from './selection/selection';
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
@@ -455,15 +455,26 @@ export class PaintEngine {
    * committed selection.
    */
   /** Last shape preview, recorded as one command on commit. */
-  private lastSelPreview: { points: SelPoint[]; mode: 'replace' | 'add' | 'subtract' } | null = null;
+  private lastSelPreview: { points: SelPoint[]; mode: SelMode } | null = null;
 
-  setSelectionPreview(points: SelPoint[], mode: 'replace' | 'add' | 'subtract'): void {
+  setSelectionPreview(points: SelPoint[], mode: SelMode): void {
     if (this.contextLost) return;
     this.lastSelPreview = { points, mode };
     const { width: w, height: h } = this.doc;
     const mask = new Uint8Array(w * h);
-    if (mode !== 'replace' && this.selectionBase) mask.set(this.selectionBase);
-    rasterizePolygon(mask, w, h, points, mode === 'subtract' ? 0 : 1);
+    if (mode === 'intersect') {
+      // base ∩ polygon — rasterize the polygon alone, then keep only the
+      // pixels already in the committed selection (empty if nothing selected).
+      if (this.selectionBase) {
+        const poly = new Uint8Array(w * h);
+        rasterizePolygon(poly, w, h, points, 1);
+        const base = this.selectionBase;
+        for (let i = 0; i < mask.length; i++) mask[i] = base[i] && poly[i] ? 1 : 0;
+      }
+    } else {
+      if (mode !== 'replace' && this.selectionBase) mask.set(this.selectionBase);
+      rasterizePolygon(mask, w, h, points, mode === 'subtract' ? 0 : 1);
+    }
     this.selectionWorking = mask;
     this.uploadSelectionMask(mask);
     this.options.onNeedsRender?.();
@@ -510,18 +521,23 @@ export class PaintEngine {
    * for soft edges. Returns false when there's nothing to do (empty layer, group,
    * or lost context).
    */
-  selectFromLayerAlpha(id: string, mode: 'replace' | 'add' | 'subtract' = 'replace'): boolean {
+  selectFromLayerAlpha(id: string, mode: SelMode = 'replace'): boolean {
     if (this.contextLost) return false;
     const node = this.findNode(id)?.node;
     if (!node || isGroup(node)) return false;
     const { width: w, height: h } = this.doc;
     const pixels = this.readLayerRegion(node, this.fullRect());
     const mask = new Uint8Array(w * h);
-    if (mode !== 'replace' && this.selectionBase) mask.set(this.selectionBase);
+    const base = mode !== 'replace' ? this.selectionBase : null;
+    if (base && mode !== 'intersect') mask.set(base);
     let anyOpaque = false;
     for (let m = 0; m < mask.length; m++) {
-      if (pixels[m * 4 + 3] > 0) {
-        anyOpaque = true;
+      const opaque = pixels[m * 4 + 3] > 0;
+      if (opaque) anyOpaque = true;
+      if (mode === 'intersect') {
+        // base ∩ layer-alpha: keep pixels both selected and opaque.
+        mask[m] = base && base[m] && opaque ? 1 : 0;
+      } else if (opaque) {
         mask[m] = mode === 'subtract' ? 0 : 1;
       }
     }
@@ -1561,11 +1577,11 @@ export class PaintEngine {
 
       // Selection
       case 'selectShape':
-        this.setSelectionPreview(a.points as SelPoint[], a.mode as 'replace' | 'add' | 'subtract');
+        this.setSelectionPreview(a.points as SelPoint[], a.mode as SelMode);
         this.commitSelectionPreview();
         break;
       case 'selectAll': this.selectAll(); break;
-      case 'selectFromLayerAlpha': this.selectFromLayerAlpha(a.id as string, a.mode as 'replace' | 'add' | 'subtract'); break;
+      case 'selectFromLayerAlpha': this.selectFromLayerAlpha(a.id as string, a.mode as SelMode); break;
       case 'invertSelection': this.invertSelection(); break;
       case 'deselect': this.deselect(); break;
       case 'setSelectionFeather': this.setSelectionFeather(a.radius as number); break;

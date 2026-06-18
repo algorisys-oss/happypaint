@@ -2,6 +2,7 @@ import { createStore, reconcile } from 'solid-js/store';
 import type { LayerMeta } from '../engine/paint-engine';
 import type { ColorDepth } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
+import type { SelMode } from '../engine/selection/selection';
 
 /**
  * Document store — reactive mirror of the engine's layer stack METADATA
@@ -40,7 +41,7 @@ export interface DocumentHandler {
   toggleMaskEnabled(id: string): void;
   invertMask(id: string): void;
   /** Selection from a layer's opaque pixels (Ctrl+click thumbnail). */
-  selectLayerOpaque(id: string, mode: 'replace' | 'add' | 'subtract'): void;
+  selectLayerOpaque(id: string, mode: SelMode): void;
   layerThumbnail(id: string, width: number, height: number): Uint8ClampedArray | null;
   /** Flattened document as a 2D canvas (export). */
   compositeToCanvas(): HTMLCanvasElement | null;
@@ -161,7 +162,7 @@ export const deleteMask = (id: string) => handler?.deleteMask(id);
 export const toggleMaskActive = (id: string) => handler?.toggleMaskActive(id);
 export const toggleMaskEnabled = (id: string) => handler?.toggleMaskEnabled(id);
 export const invertMask = (id: string) => handler?.invertMask(id);
-export const selectLayerOpaque = (id: string, mode: 'replace' | 'add' | 'subtract' = 'replace') =>
+export const selectLayerOpaque = (id: string, mode: SelMode = 'replace') =>
   handler?.selectLayerOpaque(id, mode);
 
 /** Find a layer's metadata by id (descends into groups). */
