@@ -516,6 +516,18 @@ const Editor: Component = () => {
                           icon: () => <Save size={16} />,
                           onClick: () => void saveHappyPaint(),
                         },
+                        ...(isCloudStorageAvailable()
+                          ? [
+                              {
+                                label: 'Google Drive — save / open in the cloud',
+                                icon: () => <Cloud size={16} />,
+                                onClick: () => {
+                                  setCloudMode('save');
+                                  setCloudOpen(true);
+                                },
+                              },
+                            ]
+                          : []),
                         {
                           label: 'Export… (PNG · JPEG · PSD)',
                           icon: () => <ImageDown size={16} />,
