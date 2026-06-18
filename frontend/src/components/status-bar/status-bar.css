@@ -56,6 +56,11 @@
   opacity: 0.6;
 }
 
+.statusbar__credit {
+  font-size: 10px;
+  opacity: 0.6;
+}
+
 .statusbar__strong {
   color: var(--fg);
   font-weight: 500;

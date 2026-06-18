@@ -423,6 +423,12 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
       <div class="statusbar__section statusbar__version" data-tip="HappyPaint version">
         v{__APP_VERSION__}
       </div>
+
+      {/* Copyright (hidden on narrow screens to keep the bar tidy).
+          The "Made with ❤️ in India" tagline lives on the gallery footer. */}
+      <div class="statusbar__section statusbar__credit statusbar__hide-sm">
+        © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd
+      </div>
     </footer>
   );
 };

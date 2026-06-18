@@ -224,7 +224,8 @@ const Gallery: Component = () => {
       </Show>
 
       <footer class="gallery__footer">
-        © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd · HappyPaint v{__APP_VERSION__}
+        © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd · HappyPaint v{__APP_VERSION__} · Made
+        with ❤️ in India
       </footer>
     </main>
   );
