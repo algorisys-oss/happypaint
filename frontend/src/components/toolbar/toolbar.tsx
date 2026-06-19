@@ -33,6 +33,9 @@ import Layers from 'lucide-solid/icons/layers';
 import Move from 'lucide-solid/icons/move';
 import Pentagon from 'lucide-solid/icons/pentagon';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
+import WandSparkles from 'lucide-solid/icons/wand-sparkles';
+import Workflow from 'lucide-solid/icons/workflow';
+import Grid2x2 from 'lucide-solid/icons/grid-2x2';
 import PaintBucket from 'lucide-solid/icons/paint-bucket';
 import Redo2 from 'lucide-solid/icons/redo-2';
 import Undo2 from 'lucide-solid/icons/undo-2';
@@ -120,10 +123,12 @@ import {
   setFillTolerance,
   setLiquifyMode,
   setLiquifyStrength,
+  setSelectTolerance,
   setSmudgeStrength,
   setTextPanelOpen,
   setTool,
   toggleFillShapeMode,
+  toggleSelectContiguous,
   toolState,
 } from '../../state/tool-store';
 import type { LiquifyMode } from '../../state/tool-store';
@@ -1307,7 +1312,44 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
         >
           <Pentagon size={ICON_SIZE} />
         </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'select-wand' }}
+          data-tip="Magic wand — tap a colour to select it (W) · Shift adds, Alt subtracts"
+          aria-label="Magic wand select"
+          onClick={() => setTool('select-wand')}
+        >
+          <WandSparkles size={ICON_SIZE} />
+        </button>
       </div>
+
+      <Show when={toolState.tool === 'select-wand'}>
+        <label class="toolbar__control" data-tip="Magic-wand colour tolerance">
+          Tolerance
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(toolState.selectTolerance * 100)}
+            onInput={(e) => setSelectTolerance(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(toolState.selectTolerance * 100)}</span>
+        </label>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.selectContiguous }}
+          data-tip={
+            toolState.selectContiguous
+              ? 'Contiguous — only the connected region (tap to select all matching pixels)'
+              : 'Global — every matching pixel (tap for connected region only)'
+          }
+          aria-label="Toggle contiguous"
+          aria-pressed={toolState.selectContiguous}
+          onClick={() => toggleSelectContiguous()}
+        >
+          {toolState.selectContiguous ? <Workflow size={ICON_SIZE} /> : <Grid2x2 size={ICON_SIZE} />}
+        </button>
+      </Show>
 
       <Show when={toolState.tool === 'fill'}>
         <label class="toolbar__control" data-tip="Fill tolerance">

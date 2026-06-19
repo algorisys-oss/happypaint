@@ -19,7 +19,8 @@ export type Tool =
   | 'select-rect'
   | 'select-ellipse'
   | 'select-lasso'
-  | 'select-poly';
+  | 'select-poly'
+  | 'select-wand';
 
 export type { LiquifyMode };
 
@@ -41,6 +42,12 @@ const [state, setState] = createStore<{
   /** Fill mode (Alchemy-style): a brush stroke fills its closed silhouette with
    *  a solid, hard-edged colour instead of painting a textured line. */
   fillShapeMode: boolean;
+  /** Magic-wand (select-wand) colour tolerance (0..1) — its own threshold,
+   *  separate from the fill tool's. */
+  selectTolerance: number;
+  /** Magic wand: flood the connected region (true) vs every matching pixel in
+   *  the layer (false). */
+  selectContiguous: boolean;
   /** The text object currently showing the per-object transform box (Text tool).
    *  Null = none selected. Cleared when leaving the Text tool. */
   activeText: { layerId: string; objIndex: number } | null;
@@ -55,6 +62,8 @@ const [state, setState] = createStore<{
   liquifyStrength: 0.5,
   smudgeStrength: 0.4,
   fillShapeMode: false,
+  selectTolerance: 0.15,
+  selectContiguous: true,
   activeText: null,
   textPanelOpen: true,
 });
@@ -102,4 +111,12 @@ export function setLiquifyStrength(v: number): void {
 
 export function setSmudgeStrength(v: number): void {
   setState('smudgeStrength', Math.min(1, Math.max(0, v)));
+}
+
+export function setSelectTolerance(tolerance: number): void {
+  setState('selectTolerance', Math.min(1, Math.max(0, tolerance)));
+}
+
+export function toggleSelectContiguous(on?: boolean): void {
+  setState('selectContiguous', (current) => on ?? !current);
 }

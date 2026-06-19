@@ -1705,6 +1705,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const selectionBegin = (e: PointerEvent) => {
       const tool = toolState.tool;
       const p = toDocRaw(e.clientX, e.clientY);
+      if (tool === 'select-wand') {
+        // Magic wand: one tap selects the matching colour region on the active
+        // layer. Shift/Alt add/subtract via the same modifier rules as marquees.
+        engine.selectByColor(p, toolState.selectTolerance, selModeFrom(e), toolState.selectContiguous);
+        markDirty();
+        return;
+      }
       if (tool === 'select-poly') {
         // The boolean mode is locked from the modifiers at the first vertex; for
         // later vertices Shift instead constrains the segment to 45° increments.
@@ -1766,7 +1773,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     const selectionEnd = (cancel: boolean) => {
-      if (toolState.tool === 'select-poly') return; // poly commits on close
+      // Poly commits on close; the wand commits immediately on tap (no drag).
+      if (toolState.tool === 'select-poly' || toolState.tool === 'select-wand') return;
       if (cancel) engine.cancelSelectionPreview();
       else engine.commitSelectionPreview();
       selDragStart = null;
@@ -2877,6 +2885,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-select-lasso':
           setTool('select-lasso');
+          break;
+        case 'tool-select-wand':
+          setTool('select-wand');
           break;
         case 'toggle-fill-shape':
           toggleFillShapeMode();

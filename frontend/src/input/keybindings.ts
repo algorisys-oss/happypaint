@@ -24,6 +24,7 @@ export type ActionId =
   | 'tool-text'
   | 'tool-select-rect'
   | 'tool-select-lasso'
+  | 'tool-select-wand'
   | 'brush-size-down'
   | 'brush-size-up'
   | 'toggle-fill-shape'
@@ -56,6 +57,7 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-text', label: 'Text', category: 'Tools', defaults: ['t'] },
   { id: 'tool-select-rect', label: 'Rectangle select', category: 'Tools', defaults: ['m'] },
   { id: 'tool-select-lasso', label: 'Lasso select', category: 'Tools', defaults: ['l'] },
+  { id: 'tool-select-wand', label: 'Magic wand select', category: 'Tools', defaults: ['w'] },
   { id: 'brush-size-down', label: 'Brush size down', category: 'Brush', defaults: ['['] },
   { id: 'brush-size-up', label: 'Brush size up', category: 'Brush', defaults: [']'] },
   { id: 'toggle-fill-shape', label: 'Fill mode (silhouette)', category: 'Brush', defaults: ['f'] },

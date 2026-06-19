@@ -20,6 +20,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['T', 'Text'],
       ['M', 'Rectangle select'],
       ['L', 'Lasso select'],
+      ['W', 'Magic wand — tap a colour to select it'],
       ['[ / ]', 'Brush size down / up'],
       ['F', 'Fill mode — brush strokes fill their closed silhouette (Alchemy-style)'],
       ['Draw & hold', 'QuickShape — snap to line / ellipse / rect / polygon'],

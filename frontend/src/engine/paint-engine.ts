@@ -560,6 +560,60 @@ export class PaintEngine {
     return true;
   }
 
+  /**
+   * Magic-wand selection: select pixels matching the colour at `point` on the
+   * active layer. `contiguous` = the flood-connected region (Photoshop's
+   * "Contiguous" / Procreate's Automatic); else every matching pixel in the
+   * layer. Combined with the current selection via `mode`. Returns false when
+   * there's nothing to do (out of bounds, empty layer, or empty result).
+   */
+  selectByColor(
+    point: { x: number; y: number },
+    tolerance: number,
+    mode: SelMode = 'replace',
+    contiguous = true,
+  ): boolean {
+    if (this.contextLost) return false;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible) return false;
+    const { width: w, height: h } = this.doc;
+    const sx = Math.floor(point.x);
+    const sy = Math.floor(point.y);
+    const pixels = this.readLayerRegion(layer, this.fullRect());
+    const region = this.colorMatchMask(pixels, sx, sy, tolerance, null, contiguous);
+    if (!region) return false;
+
+    // Combine the matched region with the committed selection per mode — mirrors
+    // selectFromLayerAlpha so the wand obeys the same Shift/Alt add/subtract rules.
+    const base = mode !== 'replace' ? this.selectionBase : null;
+    const mask = new Uint8Array(w * h);
+    if (base && mode !== 'intersect') mask.set(base);
+    let any = false;
+    for (let m = 0; m < mask.length; m++) {
+      const hit = region[m] === 1;
+      if (hit) any = true;
+      if (mode === 'intersect') mask[m] = base && base[m] && hit ? 1 : 0;
+      else if (hit) mask[m] = mode === 'subtract' ? 0 : 1;
+    }
+    if (!any) return false;
+    this.record('selectByColor', { point, tolerance, mode, contiguous });
+
+    const before = this.snapshotMask();
+    if (maskHasContent(mask)) {
+      this.selectionBase = mask;
+      this.selectionWorking = null;
+      this.uploadSelectionMask(mask, true);
+      this.options.onSelectionChanged?.(true);
+    } else {
+      this.selectionBase = null;
+      this.selectionWorking = null;
+      this.options.onSelectionChanged?.(false);
+    }
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+    return true;
+  }
+
   /** Invert the committed selection (selected ↔ unselected). Self-inverse. */
   invertSelection(): void {
     if (this.contextLost || !this.selectionBase) return;
@@ -690,6 +744,58 @@ export class PaintEngine {
    * `src`), or null if the seed is out of bounds / outside the selection. Shared
    * by `floodFill` (one-shot) and the ColorDrop preview session.
    */
+  /**
+   * Build a colour-match mask over `src` from the seed pixel at (sx,sy): 1 where
+   * a pixel matches the seed colour within `tolerance` (0..1). `contiguous`
+   * floods the 4-connected region from the seed; otherwise every matching pixel
+   * in the layer is selected. `sel`, if given, confines the match to the
+   * selected area. Returns null if the seed is out of bounds or outside `sel`.
+   * Shared by the bucket fill (`computeFill`) and the magic wand (`selectByColor`).
+   */
+  private colorMatchMask(
+    src: Uint8Array | Float32Array,
+    sx: number,
+    sy: number,
+    tolerance: number,
+    sel: Uint8Array | null,
+    contiguous: boolean,
+  ): Uint8Array | null {
+    const { width: w, height: h } = this.doc;
+    if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null;
+    if (sel && !sel[sy * w + sx]) return null;
+    const float = src instanceof Float32Array;
+    const FULL = float ? 1 : 255;
+    const si = (sy * w + sx) * 4;
+    const seed = [src[si], src[si + 1], src[si + 2], src[si + 3]];
+    const tol = Math.min(1, Math.max(0, tolerance)) * FULL;
+    const matches = (i: number) =>
+      Math.abs(src[i] - seed[0]) <= tol &&
+      Math.abs(src[i + 1] - seed[1]) <= tol &&
+      Math.abs(src[i + 2] - seed[2]) <= tol &&
+      Math.abs(src[i + 3] - seed[3]) <= tol;
+    const mask = new Uint8Array(w * h);
+    if (!contiguous) {
+      for (let m = 0; m < mask.length; m++) {
+        if (sel && !sel[m]) continue;
+        if (matches(m * 4)) mask[m] = 1;
+      }
+      return mask;
+    }
+    const stack: number[] = [sx, sy];
+    while (stack.length > 0) {
+      const y = stack.pop()!;
+      const x = stack.pop()!;
+      const m = y * w + x;
+      if (mask[m] || (sel && !sel[m]) || !matches(m * 4)) continue;
+      mask[m] = 1;
+      if (x > 0) stack.push(x - 1, y);
+      if (x < w - 1) stack.push(x + 1, y);
+      if (y > 0) stack.push(x, y - 1);
+      if (y < h - 1) stack.push(x, y + 1);
+    }
+    return mask;
+  }
+
   private computeFill(
     src: Uint8Array | Float32Array,
     sx: number,
@@ -701,40 +807,26 @@ export class PaintEngine {
     grow = 0,
   ): { rect: Rect; before: Uint8Array | Float32Array; after: Uint8Array | Float32Array } | null {
     const { width: w, height: h } = this.doc;
-    if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null;
-    if (sel && !sel[sy * w + sx]) return null;
     const float = src instanceof Float32Array;
     const FULL = float ? 1 : 255;
-    const si = (sy * w + sx) * 4;
-    const seed = [src[si], src[si + 1], src[si + 2], src[si + 3]];
-    const tol = Math.min(1, Math.max(0, tolerance)) * FULL;
+    const mask = this.colorMatchMask(src, sx, sy, tolerance, sel, true);
+    if (!mask) return null;
 
-    const mask = new Uint8Array(w * h);
-    const stack: number[] = [sx, sy];
-    let minX = sx;
-    let minY = sy;
-    let maxX = sx;
-    let maxY = sy;
-    const matches = (i: number) =>
-      Math.abs(src[i] - seed[0]) <= tol &&
-      Math.abs(src[i + 1] - seed[1]) <= tol &&
-      Math.abs(src[i + 2] - seed[2]) <= tol &&
-      Math.abs(src[i + 3] - seed[3]) <= tol;
-    while (stack.length > 0) {
-      const y = stack.pop()!;
-      const x = stack.pop()!;
-      const m = y * w + x;
-      if (mask[m] || (sel && !sel[m]) || !matches(m * 4)) continue;
-      mask[m] = 1;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      if (x > 0) stack.push(x - 1, y);
-      if (x < w - 1) stack.push(x + 1, y);
-      if (y > 0) stack.push(x, y - 1);
-      if (y < h - 1) stack.push(x, y + 1);
+    // Bounding box of the matched region (the fill + grow + history work within it).
+    let minX = w;
+    let minY = h;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!mask[y * w + x]) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
     }
+    if (maxX < 0) return null;
 
     // Grow the mask outward by `grow` px (4-connected dilation, within the
     // selection) so the fill tucks under anti-aliased edges — closes the 1px
@@ -1582,6 +1674,10 @@ export class PaintEngine {
         break;
       case 'selectAll': this.selectAll(); break;
       case 'selectFromLayerAlpha': this.selectFromLayerAlpha(a.id as string, a.mode as SelMode); break;
+      case 'selectByColor':
+        this.selectByColor(a.point as { x: number; y: number }, a.tolerance as number,
+          a.mode as SelMode, a.contiguous as boolean);
+        break;
       case 'invertSelection': this.invertSelection(); break;
       case 'deselect': this.deselect(); break;
       case 'setSelectionFeather': this.setSelectionFeather(a.radius as number); break;
