@@ -33,6 +33,8 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   noise: 'Noise',
   bloom: 'Bloom',
   'chromatic-aberration': 'Chromatic Aberration',
+  halftone: 'Halftone',
+  glitch: 'Glitch',
   'line-art': 'Line Art (→ new layer)',
 };
 
@@ -54,6 +56,8 @@ export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
   'noise',
   'bloom',
   'chromatic-aberration',
+  'halftone',
+  'glitch',
   'line-art',
 ];
 

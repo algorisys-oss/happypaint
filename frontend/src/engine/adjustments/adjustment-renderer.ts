@@ -32,6 +32,8 @@ export type AdjustmentKind =
   | 'noise'
   | 'bloom'
   | 'chromatic-aberration'
+  | 'halftone'
+  | 'glitch'
   | 'line-art';
 
 export interface AdjustmentParams {
@@ -61,7 +63,8 @@ export interface AdjustmentParams {
   distance?: number; // motion-blur, doc px (0..50)
   amount?: number; // sharpen / noise / line-art strength · black-white mix, 0..1
   levels?: number; // posterize: tones per channel (2..255)
-  mono?: boolean; // noise · line-art (white lines instead of black)
+  cellSize?: number; // halftone: dot cell size, doc px
+  mono?: boolean; // noise · line-art (white lines instead of black) · halftone (black ink)
   // line-art also reuses: threshold (edge cutoff 0..1), radius (line thickness, texels)
   lineMode?: 'sobel' | 'xdog'; // line-art method (edges vs inky Difference-of-Gaussians)
 }
@@ -105,6 +108,10 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { threshold: 0.6, amount: 0.5, radius: 15 };
     case 'chromatic-aberration':
       return { amount: 0.3 };
+    case 'halftone':
+      return { cellSize: 6, angle: 15, mono: true };
+    case 'glitch':
+      return { amount: 0.5 };
     case 'line-art':
       // Default to XDoG (inkier, single clean contours); Sobel re-seeds its own
       // defaults when picked in the panel.
@@ -146,7 +153,10 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
     case 'noise':
     case 'bloom':
     case 'chromatic-aberration':
+    case 'glitch':
       return (p.amount ?? 0) <= 0;
+    case 'halftone':
+      return false; // always screens
     case 'line-art':
       return false; // always extracts edges
   }
@@ -407,6 +417,60 @@ void main() {
   outColor = mix(sg, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
+// Halftone — newspaper-style dot screen. Each pixel belongs to a rotated grid
+// cell; the cell's luminance sets a dot radius (darker = bigger), and the pixel
+// is ink if it falls inside the dot, else white. `mono` = black ink vs the cell
+// colour. Single pass through runColor.
+const HALFTONE_SRC = `${HEAD}
+uniform vec2 u_size;   // doc px
+uniform float u_scale; // cell size, doc px
+uniform float u_angle; // grid rotation, radians
+uniform float u_color; // 0 = black ink, 1 = keep cell colour
+vec3 straight(vec2 uv) {
+  vec4 s = texture(u_src, uv);
+  return clamp(toWork(s.a > 0.0 ? s.rgb / s.a : s.rgb), 0.0, 1.0);
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec2 px = v_uv * u_size;
+  float c = cos(u_angle), sn = sin(u_angle);
+  vec2 rp = vec2(c * px.x - sn * px.y, sn * px.x + c * px.y);
+  vec2 ccr = (floor(rp / u_scale) + 0.5) * u_scale;
+  vec2 cellPx = vec2(c * ccr.x + sn * ccr.y, -sn * ccr.x + c * ccr.y);
+  vec3 cellRgb = straight(cellPx / u_size);
+  float L = dot(cellRgb, vec3(0.299, 0.587, 0.114));
+  float radius = (1.0 - L) * (u_scale * 0.72);
+  float dist = length(rp - ccr);
+  float ink = 1.0 - smoothstep(radius - 1.0, radius + 1.0, dist);
+  vec3 dotColor = u_color > 0.5 ? cellRgb : vec3(0.0);
+  vec3 o = mix(vec3(1.0), dotColor, ink);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+// Glitch — horizontal band tears + RGB channel split, like a corrupt signal.
+// Deterministic (fixed seed) so replays match.
+const GLITCH_SRC = `${HEAD}
+uniform float u_amount; // 0..1
+uniform float u_seed;
+float rand(float x) { return fract(sin(x * 12.9898 + u_seed) * 43758.5453); }
+void main() {
+  float band = floor(v_uv.y * 24.0);
+  float r = rand(band);
+  float shift = (r > 0.7 ? (rand(band + 1.0) - 0.5) : 0.0) * u_amount * 0.12;
+  vec2 uv = vec2(fract(v_uv.x + shift), v_uv.y);
+  float ca = u_amount * 0.012 * rand(band + 5.0);
+  vec4 sr = texture(u_src, uv + vec2(ca, 0.0));
+  vec4 sg = texture(u_src, uv);
+  vec4 sb = texture(u_src, uv - vec2(ca, 0.0));
+  vec3 cr = toWork(sr.a > 0.0 ? sr.rgb / sr.a : sr.rgb);
+  vec3 cg = toWork(sg.a > 0.0 ? sg.rgb / sg.a : sg.rgb);
+  vec3 cb = toWork(sb.a > 0.0 ? sb.rgb / sb.a : sb.rgb);
+  vec3 o = vec3(cr.r, cg.g, cb.b);
+  float a = sg.a;
+  outColor = mix(texture(u_src, v_uv), vec4(fromWork(o) * a, a), keepAt());
+}`;
+
 // Bloom bright-pass — keep only pixels brighter than the threshold, as a
 // straight-colour light map (alpha = 1) that the separable blur then spreads.
 const BLOOM_BRIGHT_SRC = `#version 300 es
@@ -552,6 +616,8 @@ export class AdjustmentRenderer {
       threshold: createProgram(gl, VERTEX_SRC, THRESHOLD_SRC),
       posterize: createProgram(gl, VERTEX_SRC, POSTERIZE_SRC),
       'chromatic-aberration': createProgram(gl, VERTEX_SRC, CHROMATIC_SRC),
+      halftone: createProgram(gl, VERTEX_SRC, HALFTONE_SRC),
+      glitch: createProgram(gl, VERTEX_SRC, GLITCH_SRC),
       'bloom-bright': createProgram(gl, VERTEX_SRC, BLOOM_BRIGHT_SRC),
       'bloom-combine': createProgram(gl, VERTEX_SRC, BLOOM_COMBINE_SRC),
       noise: createProgram(gl, VERTEX_SRC, NOISE_SRC),
@@ -665,6 +731,14 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_levels'), params.levels ?? 4);
     } else if (kind === 'chromatic-aberration') {
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
+    } else if (kind === 'halftone') {
+      gl.uniform2f(u('u_size'), doc.width, doc.height);
+      gl.uniform1f(u('u_scale'), Math.max(2, params.cellSize ?? 6));
+      gl.uniform1f(u('u_angle'), ((params.angle ?? 15) * Math.PI) / 180);
+      gl.uniform1f(u('u_color'), params.mono ? 0 : 1);
+    } else if (kind === 'glitch') {
+      gl.uniform1f(u('u_amount'), params.amount ?? 0);
+      gl.uniform1f(u('u_seed'), 23.0);
     }
     // Scene-linear docs: run the colour op in perceptual sRGB so it matches 8-bit.
     gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);

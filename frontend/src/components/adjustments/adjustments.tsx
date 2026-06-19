@@ -329,6 +329,41 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
         />
       </Match>
 
+      <Match when={props.kind === 'halftone'}>
+        <Slider
+          label="Cell size"
+          min={2}
+          max={40}
+          value={Math.round(p().cellSize ?? 6)}
+          onInput={(v) => setAdjustmentParam({ cellSize: v })}
+        />
+        <Slider
+          label="Angle"
+          min={0}
+          max={360}
+          value={Math.round(p().angle ?? 15)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+        <label class="adj-check">
+          <input
+            type="checkbox"
+            checked={!(p().mono ?? true)}
+            onChange={(e) => setAdjustmentParam({ mono: !e.currentTarget.checked })}
+          />
+          Keep colour
+        </label>
+      </Match>
+
+      <Match when={props.kind === 'glitch'}>
+        <Slider
+          label="Amount"
+          min={0}
+          max={100}
+          value={Math.round((p().amount ?? 0.5) * 100)}
+          onInput={(v) => setAdjustmentParam({ amount: v / 100 })}
+        />
+      </Match>
+
       <Match when={props.kind === 'line-art'}>
         <div class="adj-row adj-row--type">
           <span class="adj-row__label">Method</span>
