@@ -1,0 +1,42 @@
+/* Camera capture dialog — wider than the default dialog to fit a live preview. */
+.camera-dialog {
+  width: min(640px, 94vw);
+}
+
+.camera-dialog__stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.camera-dialog__video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.camera-dialog__loading {
+  position: absolute;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.85rem;
+}
+
+.camera-dialog__error {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+  padding: 0.5rem 0;
+}
+
+.camera-dialog .dialog__actions {
+  align-items: center;
+}

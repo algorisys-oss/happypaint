@@ -12,6 +12,7 @@ import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
 import Moon from 'lucide-solid/icons/moon';
 import Save from 'lucide-solid/icons/save';
 import Cloud from 'lucide-solid/icons/cloud';
+import Camera from 'lucide-solid/icons/camera';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
 import Settings from 'lucide-solid/icons/settings';
 import Sun from 'lucide-solid/icons/sun';
@@ -48,6 +49,9 @@ import { isCloudStorageAvailable } from '../storage/cloud';
 import { PSD_EXT, PSD_MIME } from '../storage/psd-file';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
+const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
+import { isCameraAvailable } from '../utils/camera';
+import { insertImageBlob } from '../state/clipboard-store';
 import { isCompact, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
 import { recordingState, toggleRecording } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
@@ -148,6 +152,7 @@ const Editor: Component = () => {
   const [loaded] = createResource(() => params.id, loadDoc);
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cloudMode, setCloudMode] = createSignal<'save' | 'load'>('save');
+  const [cameraOpen, setCameraOpen] = createSignal(false);
   // Live document size: starts at the loaded dimensions but a canvas resize
   // overrides it (the engine keeps the real bitmaps; this just reflows the UI).
   // Reset whenever a different document loads.
@@ -271,6 +276,15 @@ const Editor: Component = () => {
         ]
       : []),
     { label: 'Export… (PNG · JPEG · PSD)', icon: () => <ImageDown size={18} />, onClick: () => setExportOpen(true) },
+    ...(isCameraAvailable()
+      ? [
+          {
+            label: 'Insert a photo from the camera',
+            icon: () => <Camera size={18} />,
+            onClick: () => setCameraOpen(true),
+          } as TopbarAction,
+        ]
+      : []),
     {
       label: uiState.referenceOpen ? 'Hide reference window' : 'Reference image (colour-pick)',
       icon: () => (
@@ -533,6 +547,15 @@ const Editor: Component = () => {
                           icon: () => <ImageDown size={16} />,
                           onClick: () => setExportOpen(true),
                         },
+                        ...(isCameraAvailable()
+                          ? [
+                              {
+                                label: 'Insert a photo from the camera',
+                                icon: () => <Camera size={16} />,
+                                onClick: () => setCameraOpen(true),
+                              },
+                            ]
+                          : []),
                       ]}
                     />
                     <ToolMenu
@@ -746,6 +769,14 @@ const Editor: Component = () => {
 
             <Show when={replayState.listOpen}>
               <RecordingsDialog />
+            </Show>
+
+            <Show when={cameraOpen()}>
+              <CameraCapture
+                captureLabel="Insert"
+                onCapture={(blob) => insertImageBlob(blob)}
+                onClose={() => setCameraOpen(false)}
+              />
             </Show>
 
             <Show when={cloudOpen()}>

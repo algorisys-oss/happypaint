@@ -7,6 +7,8 @@
 export interface ClipboardHandler {
   /** Open a file picker and insert the chosen image as a new layer. */
   insertImageFile(): void;
+  /** Insert an already-decoded image (e.g. a camera capture) as a new layer. */
+  insertImageBlob(blob: Blob): void;
   copy(): void;
   cut(): void;
   paste(): void;
@@ -21,6 +23,7 @@ export function registerClipboardHandler(h: ClipboardHandler | null): void {
 }
 
 export const insertImageFile = (): void => handler?.insertImageFile();
+export const insertImageBlob = (blob: Blob): void => handler?.insertImageBlob(blob);
 export const copySelection = (): void => handler?.copy();
 export const cutSelection = (): void => handler?.cut();
 export const pasteClipboard = (): void => handler?.paste();

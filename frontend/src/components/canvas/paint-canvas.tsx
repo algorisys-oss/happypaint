@@ -342,6 +342,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!file || !file.type.startsWith('image/')) return;
       void createImageBitmap(file).then(insertBitmap).catch(() => {});
     };
+    const insertImageFromBlob = (blob: Blob) => {
+      void createImageBitmap(blob).then(insertBitmap).catch(() => {});
+    };
     const pickImageFile = () => {
       const input = document.createElement('input');
       input.type = 'file';
@@ -367,6 +370,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     registerClipboardHandler({
       insertImageFile: pickImageFile,
+      insertImageBlob: insertImageFromBlob,
       copy: doCopy,
       cut: doCut,
       paste: doPaste,

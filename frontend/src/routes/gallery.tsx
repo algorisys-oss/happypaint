@@ -5,6 +5,7 @@ import Plus from 'lucide-solid/icons/plus';
 import FolderOpen from 'lucide-solid/icons/folder-open';
 import BookOpen from 'lucide-solid/icons/book-open';
 import Cloud from 'lucide-solid/icons/cloud';
+import Camera from 'lucide-solid/icons/camera';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Copy from 'lucide-solid/icons/copy';
 import AppLogo from '../components/app-logo/app-logo';
@@ -17,8 +18,11 @@ import { importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
 import { psdToStored, PSD_EXT } from '../storage/psd-file';
 import { resetTextStyle } from '../state/text-store';
+import { createDocumentFromImage } from '../storage/image-document';
+import { isCameraAvailable } from '../utils/camera';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
+const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
 
 /**
  * Gallery (home) — saved documents from IndexedDB: open, delete, create new.
@@ -29,6 +33,7 @@ const Gallery: Component = () => {
   const [docs, { refetch }] = createResource(listDocuments);
   const [dialogOpen, setDialogOpen] = createSignal(false);
   const [cloudOpen, setCloudOpen] = createSignal(false);
+  const [cameraOpen, setCameraOpen] = createSignal(false);
 
   // Object URLs for thumbnails, revoked on route teardown.
   const urls: string[] = [];
@@ -58,6 +63,12 @@ const Gallery: Component = () => {
     // A brand-new canvas starts from a clean slate: drop any text style picked
     // up from a previously-edited document (e.g. a leftover outline/background).
     resetTextStyle();
+    navigate(`/editor/${id}`);
+  };
+
+  const newFromCamera = async (blob: Blob) => {
+    const id = await createDocumentFromImage(blob, 'Camera photo');
+    resetTextStyle(); // fresh canvas — drop any leftover text style
     navigate(`/editor/${id}`);
   };
 
@@ -149,6 +160,11 @@ const Gallery: Component = () => {
             <Cloud size={16} /> Google Drive
           </button>
         </Show>
+        <Show when={isCameraAvailable()}>
+          <button class="button" onClick={() => setCameraOpen(true)}>
+            <Camera size={16} /> Camera
+          </button>
+        </Show>
         <A class="button" href="/docs">
           <BookOpen size={16} /> Guide
         </A>
@@ -220,6 +236,14 @@ const Gallery: Component = () => {
           initialMode="load"
           onClose={() => setCloudOpen(false)}
           onOpenBlob={(blob, name) => openCloudBlob(blob, name)}
+        />
+      </Show>
+
+      <Show when={cameraOpen()}>
+        <CameraCapture
+          captureLabel="Create"
+          onCapture={(blob) => void newFromCamera(blob)}
+          onClose={() => setCameraOpen(false)}
         />
       </Show>
 
