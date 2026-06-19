@@ -229,9 +229,13 @@ body {
   color: var(--fg-muted);
   font-size: 0.85rem;
   flex: 1;
+  min-width: 0; /* let number inputs/selects shrink instead of overflowing the row */
 }
 
-.dialog__field input {
+.dialog__field input,
+.dialog__field select {
+  width: 100%;
+  box-sizing: border-box;
   background: var(--bg);
   color: var(--fg);
   border: 1px solid var(--border);
