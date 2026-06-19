@@ -1277,6 +1277,28 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ),
     );
 
+    // The move tool always targets the *current* layer (Procreate/Photoshop).
+    // Switching the active layer mid-move re-targets the box: commit a transform
+    // the user has already dragged, else cancel the untouched session (restoring
+    // any consumed selection) so the fresh session lifts the new layer through it.
+    createEffect(
+      on(
+        () => documentState.activeLayerId,
+        () => {
+          if (toolState.tool !== 'move') return;
+          const moved =
+            !!xform &&
+            (xform.dx !== 0 || xform.dy !== 0 || xform.scale !== 1 ||
+              xform.rotation !== 0 || (xform.scaleY !== undefined && xform.scaleY !== 1));
+          if (moved) applyXform();
+          else cancelXform();
+          ensureXform();
+          markDirty();
+        },
+        { defer: true },
+      ),
+    );
+
     // ── Gradient state ──
     let gradStart: { x: number; y: number } | null = null;
 
