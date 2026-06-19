@@ -795,6 +795,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       toggleMaskActive: (id) => engine.toggleMaskActive(id),
       toggleMaskEnabled: (id) => engine.toggleMaskEnabled(id),
       invertMask: (id) => engine.invertMask(id),
+      maskFromSelection: (id) => engine.maskFromSelection(id),
+      selectFromMask: (id) => engine.selectFromMask(id),
       selectLayerOpaque: (id, mode) => engine.selectFromLayerAlpha(id, mode),
       layerThumbnail: (id, w, h) => engine.layerThumbnail(id, w, h),
       compositeToCanvas: () => engine.compositeToCanvas(),

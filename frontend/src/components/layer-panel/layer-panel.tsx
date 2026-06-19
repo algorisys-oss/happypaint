@@ -50,7 +50,10 @@ import {
   toggleMaskActive,
   toggleMaskEnabled,
   invertMask,
+  maskFromSelection,
+  selectFromMask,
 } from '../../state/document-store';
+import { selectionState } from '../../state/selection-store';
 
 /**
  * LayerPanel — layer tree UI (top first; groups indent their children).
@@ -732,7 +735,19 @@ const LayerMenu: Component = () => {
                       onSelect={() => addMask(node().id)}
                     />
                   </Show>
+                  <Show when={selectionState.active}>
+                    <MenuItem
+                      icon={<Contrast size={ICON} />}
+                      label="Mask from selection"
+                      onSelect={() => maskFromSelection(node().id)}
+                    />
+                  </Show>
                   <Show when={node().hasMask}>
+                    <MenuItem
+                      icon={<BoxSelect size={ICON} />}
+                      label="Selection from mask"
+                      onSelect={() => selectFromMask(node().id)}
+                    />
                     <MenuItem
                       icon={<Contrast size={ICON} />}
                       label={node().maskActive ? 'Edit layer' : 'Edit mask'}

@@ -561,6 +561,88 @@ export class PaintEngine {
   }
 
   /**
+   * Build the layer's non-destructive mask from the current selection (Photoshop
+   * "Add layer mask from selection"). Coverage = the feathered selection (white =
+   * visible); consumes the selection. Returns false with no selection.
+   */
+  maskFromSelection(id: string): boolean {
+    if (this.contextLost || !this.selectionBase) return false;
+    const node = this.findNode(id)?.node;
+    if (!node || isGroup(node)) return false;
+    const { width: w, height: h } = this.doc;
+    const gl = this.gl;
+    // Coverage 0..255 from the (optionally feathered) selection.
+    const cov =
+      this.featherRadius > 0
+        ? featherMask(this.selectionBase, w, h, this.featherRadius)
+        : Uint8Array.from(this.selectionBase, (v) => (v ? 255 : 0));
+    this.record('maskFromSelection', { id });
+    if (!node.maskTexture) {
+      const tex = createTexture(gl, w, h);
+      node.maskTexture = tex;
+      node.maskFramebuffer = createFramebuffer(gl, tex);
+    }
+    // Pack coverage into RGBA (r=g=b=coverage, a=1) matching the doc format.
+    gl.bindTexture(gl.TEXTURE_2D, node.maskTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    if (isFloatColor(gl)) {
+      const data = new Float32Array(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        const c = cov[i] / 255;
+        data[i * 4] = c; data[i * 4 + 1] = c; data[i * 4 + 2] = c; data[i * 4 + 3] = 1;
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.FLOAT, data);
+    } else {
+      const data = new Uint8Array(w * h * 4);
+      for (let i = 0; i < w * h; i++) {
+        const c = cov[i];
+        data[i * 4] = c; data[i * 4 + 1] = c; data[i * 4 + 2] = c; data[i * 4 + 3] = 255;
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    node.maskEnabled = true;
+    node.maskActive = true;
+    this.clearSelection(); // the selection has moved into the mask
+    this.layersChanged();
+    this.contentChanged();
+    return true;
+  }
+
+  /**
+   * Replace the current selection with the layer's mask coverage (mask →
+   * selection). Binary (coverage > 50%). Returns false if the layer has no mask
+   * or the mask is empty.
+   */
+  selectFromMask(id: string): boolean {
+    if (this.contextLost) return false;
+    const node = this.findNode(id)?.node;
+    if (!node || isGroup(node) || !node.maskTexture) return false;
+    const { width: w, height: h } = this.doc;
+    const px = this.readLayerRegion(node, this.fullRect(), true); // read the mask fb
+    const thr = px instanceof Float32Array ? 0.5 : 127;
+    const mask = new Uint8Array(w * h);
+    let any = false;
+    for (let m = 0; m < mask.length; m++) {
+      if (px[m * 4] > thr) {
+        mask[m] = 1;
+        any = true;
+      }
+    }
+    if (!any) return false;
+    this.record('selectFromMask', { id });
+    const before = this.snapshotMask();
+    this.selectionBase = mask;
+    this.selectionWorking = null;
+    this.uploadSelectionMask(mask, true);
+    this.options.onSelectionChanged?.(true);
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+    return true;
+  }
+
+  /**
    * Magic-wand selection: select pixels matching the colour at `point` on the
    * active layer. `contiguous` = the flood-connected region (Photoshop's
    * "Contiguous" / Procreate's Automatic); else every matching pixel in the
@@ -1804,6 +1886,8 @@ export class PaintEngine {
       case 'setSelectionFeather': this.setSelectionFeather(a.radius as number); break;
       case 'growSelection': this.growSelection(a.deltaPx as number); break;
       case 'smoothSelection': this.smoothSelection(a.px as number); break;
+      case 'maskFromSelection': this.maskFromSelection(a.id as string); break;
+      case 'selectFromMask': this.selectFromMask(a.id as string); break;
 
       // Layers
       case 'duplicateLayer': this.duplicateLayer(a.id as string, a.newId as string); break;

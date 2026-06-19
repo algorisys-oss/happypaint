@@ -40,6 +40,10 @@ export interface DocumentHandler {
   toggleMaskActive(id: string): void;
   toggleMaskEnabled(id: string): void;
   invertMask(id: string): void;
+  /** Build the layer's mask from the current selection (consumes it). */
+  maskFromSelection(id: string): void;
+  /** Replace the selection with the layer's mask coverage. */
+  selectFromMask(id: string): void;
   /** Selection from a layer's opaque pixels (Ctrl+click thumbnail). */
   selectLayerOpaque(id: string, mode: SelMode): void;
   layerThumbnail(id: string, width: number, height: number): Uint8ClampedArray | null;
@@ -165,6 +169,8 @@ export const deleteMask = (id: string) => handler?.deleteMask(id);
 export const toggleMaskActive = (id: string) => handler?.toggleMaskActive(id);
 export const toggleMaskEnabled = (id: string) => handler?.toggleMaskEnabled(id);
 export const invertMask = (id: string) => handler?.invertMask(id);
+export const maskFromSelection = (id: string) => handler?.maskFromSelection(id);
+export const selectFromMask = (id: string) => handler?.selectFromMask(id);
 export const selectLayerOpaque = (id: string, mode: SelMode = 'replace') =>
   handler?.selectLayerOpaque(id, mode);
 
