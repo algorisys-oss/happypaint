@@ -22,6 +22,7 @@ export type AdjustmentKind =
   | 'invert'
   | 'threshold'
   | 'posterize'
+  | 'levels'
   | 'curves'
   | 'color-balance'
   | 'gradient-map'
@@ -63,6 +64,12 @@ export interface AdjustmentParams {
   distance?: number; // motion-blur, doc px (0..50)
   amount?: number; // sharpen / noise / line-art strength · black-white mix, 0..1
   levels?: number; // posterize: tones per channel (2..255)
+  // levels adjustment (all 0..1 except gamma 0.1..~3)
+  inBlack?: number;
+  inWhite?: number;
+  gamma?: number;
+  outBlack?: number;
+  outWhite?: number;
   cellSize?: number; // halftone: dot cell size, doc px
   mono?: boolean; // noise · line-art (white lines instead of black) · halftone (black ink)
   // line-art also reuses: threshold (edge cutoff 0..1), radius (line thickness, texels)
@@ -88,6 +95,8 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { threshold: 0.5 };
     case 'posterize':
       return { levels: 4 };
+    case 'levels':
+      return { inBlack: 0, inWhite: 1, gamma: 1, outBlack: 0, outWhite: 1 };
     case 'curves':
       return { curve: LINEAR_CURVE.map((p) => ({ ...p })), curveMode: 'smooth' };
     case 'color-balance':
@@ -137,6 +146,9 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
     case 'threshold':
     case 'posterize':
       return false; // always remaps
+    case 'levels':
+      return (p.inBlack ?? 0) === 0 && (p.inWhite ?? 1) === 1 && (p.gamma ?? 1) === 1 &&
+        (p.outBlack ?? 0) === 0 && (p.outWhite ?? 1) === 1;
     case 'curves':
       return curveIsLinear(p.curve);
     case 'color-balance':
@@ -345,6 +357,25 @@ void main() {
   vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
   float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
   vec3 o = vec3(lum >= u_threshold ? 1.0 : 0.0);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+const LEVELS_SRC = `${HEAD}
+uniform float u_inBlack;
+uniform float u_inWhite;
+uniform float u_gamma;
+uniform float u_outBlack;
+uniform float u_outWhite;
+vec3 levels(vec3 c) {
+  vec3 n = clamp((c - u_inBlack) / max(u_inWhite - u_inBlack, 1e-4), 0.0, 1.0);
+  n = pow(n, vec3(1.0 / max(u_gamma, 1e-3)));
+  return u_outBlack + n * (u_outWhite - u_outBlack);
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  vec3 o = clamp(levels(rgb), 0.0, 1.0);
   outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
@@ -615,6 +646,7 @@ export class AdjustmentRenderer {
       invert: createProgram(gl, VERTEX_SRC, INVERT_SRC),
       threshold: createProgram(gl, VERTEX_SRC, THRESHOLD_SRC),
       posterize: createProgram(gl, VERTEX_SRC, POSTERIZE_SRC),
+      levels: createProgram(gl, VERTEX_SRC, LEVELS_SRC),
       'chromatic-aberration': createProgram(gl, VERTEX_SRC, CHROMATIC_SRC),
       halftone: createProgram(gl, VERTEX_SRC, HALFTONE_SRC),
       glitch: createProgram(gl, VERTEX_SRC, GLITCH_SRC),
@@ -729,6 +761,12 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_threshold'), params.threshold ?? 0.5);
     } else if (kind === 'posterize') {
       gl.uniform1f(u('u_levels'), params.levels ?? 4);
+    } else if (kind === 'levels') {
+      gl.uniform1f(u('u_inBlack'), params.inBlack ?? 0);
+      gl.uniform1f(u('u_inWhite'), params.inWhite ?? 1);
+      gl.uniform1f(u('u_gamma'), params.gamma ?? 1);
+      gl.uniform1f(u('u_outBlack'), params.outBlack ?? 0);
+      gl.uniform1f(u('u_outWhite'), params.outWhite ?? 1);
     } else if (kind === 'chromatic-aberration') {
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
     } else if (kind === 'halftone') {

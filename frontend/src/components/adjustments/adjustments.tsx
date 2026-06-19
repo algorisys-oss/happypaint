@@ -188,6 +188,44 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
         />
       </Match>
 
+      <Match when={props.kind === 'levels'}>
+        <Slider
+          label="In black"
+          min={0}
+          max={100}
+          value={Math.round((p().inBlack ?? 0) * 100)}
+          onInput={(v) => setAdjustmentParam({ inBlack: v / 100 })}
+        />
+        <Slider
+          label="In white"
+          min={0}
+          max={100}
+          value={Math.round((p().inWhite ?? 1) * 100)}
+          onInput={(v) => setAdjustmentParam({ inWhite: v / 100 })}
+        />
+        <Slider
+          label="Gamma"
+          min={10}
+          max={300}
+          value={Math.round((p().gamma ?? 1) * 100)}
+          onInput={(v) => setAdjustmentParam({ gamma: v / 100 })}
+        />
+        <Slider
+          label="Out black"
+          min={0}
+          max={100}
+          value={Math.round((p().outBlack ?? 0) * 100)}
+          onInput={(v) => setAdjustmentParam({ outBlack: v / 100 })}
+        />
+        <Slider
+          label="Out white"
+          min={0}
+          max={100}
+          value={Math.round((p().outWhite ?? 1) * 100)}
+          onInput={(v) => setAdjustmentParam({ outWhite: v / 100 })}
+        />
+      </Match>
+
       <Match when={props.kind === 'curves'}>
         <div class="adj-curve">
           <CurveEditor

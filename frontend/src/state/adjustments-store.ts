@@ -23,6 +23,7 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   invert: 'Invert',
   threshold: 'Threshold',
   posterize: 'Posterize',
+  levels: 'Levels',
   curves: 'Curves',
   'color-balance': 'Color Balance',
   'gradient-map': 'Gradient Map',
@@ -46,6 +47,7 @@ export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
   'invert',
   'threshold',
   'posterize',
+  'levels',
   'curves',
   'color-balance',
   'gradient-map',
@@ -62,7 +64,7 @@ export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
 ];
 
 /** Index where the "filter" group starts (for a menu divider). */
-export const ADJUSTMENT_FILTER_START = 10;
+export const ADJUSTMENT_FILTER_START = 11;
 
 let handler: AdjustmentHandler | null = null;
 
