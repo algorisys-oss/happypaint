@@ -28,6 +28,7 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   'color-balance': 'Color Balance',
   'gradient-map': 'Gradient Map',
   'color-to-alpha': 'Color to Alpha',
+  'replace-color': 'Replace Color',
   'gaussian-blur': 'Gaussian Blur',
   'motion-blur': 'Motion Blur',
   sharpen: 'Sharpen',
@@ -52,6 +53,7 @@ export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
   'color-balance',
   'gradient-map',
   'color-to-alpha',
+  'replace-color',
   'gaussian-blur',
   'motion-blur',
   'sharpen',
@@ -64,7 +66,7 @@ export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
 ];
 
 /** Index where the "filter" group starts (for a menu divider). */
-export const ADJUSTMENT_FILTER_START = 11;
+export const ADJUSTMENT_FILTER_START = 12;
 
 let handler: AdjustmentHandler | null = null;
 

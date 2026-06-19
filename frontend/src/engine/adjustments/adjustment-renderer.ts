@@ -27,6 +27,7 @@ export type AdjustmentKind =
   | 'color-balance'
   | 'gradient-map'
   | 'color-to-alpha'
+  | 'replace-color'
   | 'gaussian-blur'
   | 'motion-blur'
   | 'sharpen'
@@ -55,9 +56,10 @@ export interface AdjustmentParams {
   // gradient-map (straight RGB 0..1)
   shadow?: [number, number, number];
   highlight?: [number, number, number];
-  // color-to-alpha
-  target?: [number, number, number]; // colour to knock out (straight RGB 0..1)
-  threshold?: number; // 0..1 tolerance — higher removes more near the target
+  // color-to-alpha · replace-color
+  target?: [number, number, number]; // colour to knock out / replace (straight RGB 0..1)
+  threshold?: number; // 0..1 tolerance — higher removes/affects more near the target
+  replace?: [number, number, number]; // replace-color: the new colour (straight RGB 0..1)
   // blur / sharpen / noise
   radius?: number; // gaussian-blur, doc px (0..50)
   angle?: number; // motion-blur, degrees
@@ -105,6 +107,8 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { shadow: [0, 0, 0], highlight: [1, 1, 1] };
     case 'color-to-alpha':
       return { target: [1, 1, 1], threshold: 0 };
+    case 'replace-color':
+      return { target: [1, 1, 1], replace: [0.2, 0.45, 1], threshold: 0.3 };
     case 'gaussian-blur':
       return { radius: 0 };
     case 'motion-blur':
@@ -157,6 +161,8 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return false; // always remaps
     case 'color-to-alpha':
       return false; // always knocks out the target tint
+    case 'replace-color':
+      return false; // always remaps the matched colour
     case 'gaussian-blur':
       return (p.radius ?? 0) <= 0;
     case 'motion-blur':
@@ -305,6 +311,38 @@ void main() {
   vec3 outRgb = alpha > 1e-4 ? clamp(u_target + (rgb - u_target) / alpha, 0.0, 1.0) : rgb;
   float outA = a * alpha;
   outColor = mix(s, vec4(fromWork(outRgb) * outA, outA), keepAt());
+}`;
+
+// Replace Color (Photoshop "Replace Color" / Procreate "Recolor"): pixels near
+// the target colour take the replacement's hue + saturation while keeping their
+// own value, so shading/volume is preserved. `threshold` widens the affected range.
+const REPLACE_COLOR_SRC = `${HEAD}
+uniform vec3 u_target;
+uniform vec3 u_replace;
+uniform float u_threshold; // 0..1 colour-distance range
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  float dist = distance(rgb, clamp(u_target, 0.0, 1.0)) / 1.732; // 0..1
+  float w = 1.0 - smoothstep(u_threshold, u_threshold + 0.12, dist);
+  vec3 ph = rgb2hsv(rgb);
+  vec3 rh = rgb2hsv(clamp(u_replace, 0.0, 1.0));
+  vec3 recolored = hsv2rgb(vec3(rh.x, rh.y, ph.z)); // new hue+sat, keep value
+  vec3 o = mix(rgb, recolored, w);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
 const NOISE_SRC = `${HEAD}
@@ -642,6 +680,7 @@ export class AdjustmentRenderer {
       'color-balance': createProgram(gl, VERTEX_SRC, COLOR_BALANCE_SRC),
       'gradient-map': createProgram(gl, VERTEX_SRC, GRADIENT_MAP_SRC),
       'color-to-alpha': createProgram(gl, VERTEX_SRC, COLOR_TO_ALPHA_SRC),
+      'replace-color': createProgram(gl, VERTEX_SRC, REPLACE_COLOR_SRC),
       'black-white': createProgram(gl, VERTEX_SRC, BLACK_WHITE_SRC),
       invert: createProgram(gl, VERTEX_SRC, INVERT_SRC),
       threshold: createProgram(gl, VERTEX_SRC, THRESHOLD_SRC),
@@ -751,6 +790,12 @@ export class AdjustmentRenderer {
       const t = params.target ?? [1, 1, 1];
       gl.uniform3f(u('u_target'), t[0], t[1], t[2]);
       gl.uniform1f(u('u_threshold'), params.threshold ?? 0);
+    } else if (kind === 'replace-color') {
+      const t = params.target ?? [1, 1, 1];
+      const rep = params.replace ?? [0.2, 0.45, 1];
+      gl.uniform3f(u('u_target'), t[0], t[1], t[2]);
+      gl.uniform3f(u('u_replace'), rep[0], rep[1], rep[2]);
+      gl.uniform1f(u('u_threshold'), params.threshold ?? 0.3);
     } else if (kind === 'noise') {
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
       gl.uniform1f(u('u_mono'), params.mono ? 1 : 0);

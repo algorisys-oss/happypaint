@@ -290,6 +290,42 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
         />
       </Match>
 
+      <Match when={props.kind === 'replace-color'}>
+        <div class="adj-row adj-row--color">
+          <span class="adj-row__label">From</span>
+          <input
+            type="color"
+            value={toHex(p().target ?? [1, 1, 1])}
+            onInput={(e) => setAdjustmentParam({ target: fromHex(e.currentTarget.value) })}
+          />
+          <button
+            class="button button--icon adj-eyedropper"
+            classList={{ 'is-active': adjustmentsState.sampling }}
+            data-tip="Sample the colour to replace — click the canvas"
+            aria-label="Sample colour from canvas"
+            aria-pressed={adjustmentsState.sampling}
+            onClick={() => setAdjustmentSampling(!adjustmentsState.sampling)}
+          >
+            <Pipette size={16} />
+          </button>
+        </div>
+        <div class="adj-row adj-row--color">
+          <span class="adj-row__label">To</span>
+          <input
+            type="color"
+            value={toHex(p().replace ?? [0.2, 0.45, 1])}
+            onInput={(e) => setAdjustmentParam({ replace: fromHex(e.currentTarget.value) })}
+          />
+        </div>
+        <Slider
+          label="Range"
+          min={0}
+          max={100}
+          value={Math.round((p().threshold ?? 0.3) * 100)}
+          onInput={(v) => setAdjustmentParam({ threshold: v / 100 })}
+        />
+      </Match>
+
       <Match when={props.kind === 'gaussian-blur'}>
         <Slider
           label="Radius"
