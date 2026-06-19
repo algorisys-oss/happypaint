@@ -295,6 +295,40 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
         </label>
       </Match>
 
+      <Match when={props.kind === 'bloom'}>
+        <Slider
+          label="Threshold"
+          min={0}
+          max={100}
+          value={Math.round((p().threshold ?? 0.6) * 100)}
+          onInput={(v) => setAdjustmentParam({ threshold: v / 100 })}
+        />
+        <Slider
+          label="Intensity"
+          min={0}
+          max={100}
+          value={Math.round((p().amount ?? 0.5) * 100)}
+          onInput={(v) => setAdjustmentParam({ amount: v / 100 })}
+        />
+        <Slider
+          label="Radius"
+          min={1}
+          max={50}
+          value={Math.round(p().radius ?? 15)}
+          onInput={(v) => setAdjustmentParam({ radius: v })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'chromatic-aberration'}>
+        <Slider
+          label="Amount"
+          min={0}
+          max={100}
+          value={Math.round((p().amount ?? 0.3) * 100)}
+          onInput={(v) => setAdjustmentParam({ amount: v / 100 })}
+        />
+      </Match>
+
       <Match when={props.kind === 'line-art'}>
         <div class="adj-row adj-row--type">
           <span class="adj-row__label">Method</span>

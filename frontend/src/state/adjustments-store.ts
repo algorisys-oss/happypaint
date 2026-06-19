@@ -31,6 +31,8 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   'motion-blur': 'Motion Blur',
   sharpen: 'Sharpen',
   noise: 'Noise',
+  bloom: 'Bloom',
+  'chromatic-aberration': 'Chromatic Aberration',
   'line-art': 'Line Art (→ new layer)',
 };
 
@@ -50,6 +52,8 @@ export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
   'motion-blur',
   'sharpen',
   'noise',
+  'bloom',
+  'chromatic-aberration',
   'line-art',
 ];
 

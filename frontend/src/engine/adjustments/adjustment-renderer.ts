@@ -30,6 +30,8 @@ export type AdjustmentKind =
   | 'motion-blur'
   | 'sharpen'
   | 'noise'
+  | 'bloom'
+  | 'chromatic-aberration'
   | 'line-art';
 
 export interface AdjustmentParams {
@@ -99,6 +101,10 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { amount: 0 };
     case 'noise':
       return { amount: 0, mono: true };
+    case 'bloom':
+      return { threshold: 0.6, amount: 0.5, radius: 15 };
+    case 'chromatic-aberration':
+      return { amount: 0.3 };
     case 'line-art':
       // Default to XDoG (inkier, single clean contours); Sobel re-seeds its own
       // defaults when picked in the panel.
@@ -138,6 +144,8 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return (p.distance ?? 0) <= 0;
     case 'sharpen':
     case 'noise':
+    case 'bloom':
+    case 'chromatic-aberration':
       return (p.amount ?? 0) <= 0;
     case 'line-art':
       return false; // always extracts edges
@@ -380,6 +388,55 @@ void main() {
   outColor = mix(s, sharp, keepAt());
 }`;
 
+// Chromatic aberration — radial RGB split (fringing toward the edges, like a
+// cheap lens). Sample R outward, B inward of the centre; G stays put. Single
+// pass through runColor; un-premultiplies each channel-sample so the fringe is
+// clean over transparency.
+const CHROMATIC_SRC = `${HEAD}
+uniform float u_amount; // 0..1
+void main() {
+  vec2 shift = (v_uv - 0.5) * u_amount * 0.04; // up to ~4% of half-extent at corners
+  vec4 sr = texture(u_src, v_uv + shift);
+  vec4 sg = texture(u_src, v_uv);
+  vec4 sb = texture(u_src, v_uv - shift);
+  vec3 cr = toWork(sr.a > 0.0 ? sr.rgb / sr.a : sr.rgb);
+  vec3 cg = toWork(sg.a > 0.0 ? sg.rgb / sg.a : sg.rgb);
+  vec3 cb = toWork(sb.a > 0.0 ? sb.rgb / sb.a : sb.rgb);
+  vec3 o = vec3(cr.r, cg.g, cb.b);
+  float a = sg.a;
+  outColor = mix(sg, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+// Bloom bright-pass — keep only pixels brighter than the threshold, as a
+// straight-colour light map (alpha = 1) that the separable blur then spreads.
+const BLOOM_BRIGHT_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform float u_threshold; // 0..1 luminance cutoff
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec3 rgb = s.a > 0.0 ? s.rgb / s.a : s.rgb;
+  float lum = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+  float k = smoothstep(u_threshold, min(u_threshold + 0.25, 1.0), lum) * step(0.0001, s.a);
+  outColor = vec4(clamp(rgb, 0.0, 1.0) * k, 1.0);
+}`;
+
+// Bloom combine — screen the blurred light map over the source (only where the
+// layer is opaque, so the glow doesn't bleed into empty canvas).
+const BLOOM_COMBINE_SRC = `${HEAD}
+uniform sampler2D u_bloom;
+uniform float u_intensity;
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 base = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  vec3 glow = toWork(clamp(texture(u_bloom, v_uv).rgb, 0.0, 1.0)) * u_intensity;
+  vec3 o = 1.0 - (1.0 - base) * (1.0 - glow); // screen
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
 // One-click photo → line art: a Sobel edge detector on luminance. Outputs
 // black (or white) lines on a TRANSPARENT background so it drops onto a new
 // layer over the original photo. Not mask-aware — it writes a full fresh layer.
@@ -494,6 +551,9 @@ export class AdjustmentRenderer {
       invert: createProgram(gl, VERTEX_SRC, INVERT_SRC),
       threshold: createProgram(gl, VERTEX_SRC, THRESHOLD_SRC),
       posterize: createProgram(gl, VERTEX_SRC, POSTERIZE_SRC),
+      'chromatic-aberration': createProgram(gl, VERTEX_SRC, CHROMATIC_SRC),
+      'bloom-bright': createProgram(gl, VERTEX_SRC, BLOOM_BRIGHT_SRC),
+      'bloom-combine': createProgram(gl, VERTEX_SRC, BLOOM_COMBINE_SRC),
       noise: createProgram(gl, VERTEX_SRC, NOISE_SRC),
       blur: createProgram(gl, VERTEX_SRC, BLUR_SRC),
       mix: createProgram(gl, VERTEX_SRC, MIX_SRC),
@@ -539,6 +599,9 @@ export class AdjustmentRenderer {
         this.runBlur(src, this.scratchAFbo!, doc, [1 / doc.width, 0], 2);
         this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [0, 1 / doc.height], 2);
         this.runSharpen(src, this.scratchB!, dstFbo, doc, params.amount ?? 0, mask);
+        break;
+      case 'bloom':
+        this.runBloom(src, dstFbo, doc, params, mask);
         break;
       case 'curves':
         this.runCurves(src, dstFbo, doc, params.curve ?? LINEAR_CURVE, params.curveMode ?? 'smooth', mask);
@@ -600,6 +663,8 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_threshold'), params.threshold ?? 0.5);
     } else if (kind === 'posterize') {
       gl.uniform1f(u('u_levels'), params.levels ?? 4);
+    } else if (kind === 'chromatic-aberration') {
+      gl.uniform1f(u('u_amount'), params.amount ?? 0);
     }
     // Scene-linear docs: run the colour op in perceptual sRGB so it matches 8-bit.
     gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);
@@ -723,6 +788,37 @@ export class AdjustmentRenderer {
     this.bindMask(program, mask, src);
     this.bindTex(program, 'u_blur', blur, 2);
     gl.uniform1f(gl.getUniformLocation(program, 'u_amount'), amount);
+    this.drawTo(dstFbo, doc);
+  }
+
+  /** Bloom: bright-pass → separable blur → screen the glow back over the source. */
+  private runBloom(
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    params: AdjustmentParams,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    this.ensureScratch(doc);
+    // 1. Bright-pass into scratchA.
+    const bright = this.programs['bloom-bright'];
+    gl.useProgram(bright);
+    this.bindTex(bright, 'u_src', src, 0);
+    gl.uniform1f(gl.getUniformLocation(bright, 'u_threshold'), params.threshold ?? 0.6);
+    this.drawTo(this.scratchAFbo!, doc);
+    // 2. Separable Gaussian blur (scratchA → scratchB → scratchA).
+    const radius = params.radius ?? 15;
+    this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [1 / doc.width, 0], radius);
+    this.runBlur(this.scratchB!, this.scratchAFbo!, doc, [0, 1 / doc.height], radius);
+    // 3. Screen the blurred glow back over the source.
+    const combine = this.programs['bloom-combine'];
+    gl.useProgram(combine);
+    this.bindTex(combine, 'u_src', src, 0);
+    this.bindMask(combine, mask, src);
+    this.bindTex(combine, 'u_bloom', this.scratchA!, 2);
+    gl.uniform1f(gl.getUniformLocation(combine, 'u_intensity'), params.amount ?? 0.5);
+    gl.uniform1f(gl.getUniformLocation(combine, 'u_linear'), isFloatColor(gl) ? 1 : 0);
     this.drawTo(dstFbo, doc);
   }
 
