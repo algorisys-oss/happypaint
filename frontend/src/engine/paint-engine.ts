@@ -39,7 +39,7 @@ import {
   type ColorDepth,
 } from './renderer/gl-utils';
 import type { SelMode, SelPoint } from './selection/selection';
-import { featherMask, maskHasContent, rasterizePolygon } from './selection/selection';
+import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, smoothMask } from './selection/selection';
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
@@ -654,6 +654,47 @@ export class PaintEngine {
       this.uploadSelectionMask(this.selectionBase, true);
       this.options.onNeedsRender?.();
     }
+  }
+
+  /** Commit a refined committed mask + push selection history (shared by the
+   *  grow/shrink/smooth refines). Empty result deselects. */
+  private replaceSelection(next: Uint8Array, before: Uint8Array | null): void {
+    if (maskHasContent(next)) {
+      this.selectionBase = next;
+      this.selectionWorking = null;
+      this.uploadSelectionMask(next, true);
+      this.options.onSelectionChanged?.(true);
+    } else {
+      this.selectionBase = null;
+      this.selectionWorking = null;
+      this.options.onSelectionChanged?.(false);
+    }
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+  }
+
+  /** Grow (`deltaPx` > 0) or shrink (`deltaPx` < 0) the committed selection by N
+   *  doc px (Photoshop Select › Modify › Expand/Contract). Undoable. */
+  growSelection(deltaPx: number): void {
+    if (this.contextLost || !this.selectionBase) return;
+    const r = Math.min(200, Math.abs(Math.round(deltaPx)));
+    if (r === 0) return;
+    this.record('growSelection', { deltaPx });
+    const before = this.snapshotMask();
+    const { width: w, height: h } = this.doc;
+    const next = deltaPx > 0 ? dilateMask(this.selectionBase, w, h, r) : erodeMask(this.selectionBase, w, h, r);
+    this.replaceSelection(next, before);
+  }
+
+  /** Smooth (round jagged edges of) the committed selection by N doc px. Undoable. */
+  smoothSelection(px: number): void {
+    if (this.contextLost || !this.selectionBase) return;
+    const r = Math.min(100, Math.round(px));
+    if (r <= 0) return;
+    this.record('smoothSelection', { px });
+    const before = this.snapshotMask();
+    const { width: w, height: h } = this.doc;
+    this.replaceSelection(smoothMask(this.selectionBase, w, h, r), before);
   }
 
   cancelSelectionPreview(): void {
@@ -1681,6 +1722,8 @@ export class PaintEngine {
       case 'invertSelection': this.invertSelection(); break;
       case 'deselect': this.deselect(); break;
       case 'setSelectionFeather': this.setSelectionFeather(a.radius as number); break;
+      case 'growSelection': this.growSelection(a.deltaPx as number); break;
+      case 'smoothSelection': this.smoothSelection(a.px as number); break;
 
       // Layers
       case 'duplicateLayer': this.duplicateLayer(a.id as string, a.newId as string); break;

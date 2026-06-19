@@ -36,6 +36,8 @@ import SquareDashed from 'lucide-solid/icons/square-dashed';
 import WandSparkles from 'lucide-solid/icons/wand-sparkles';
 import Workflow from 'lucide-solid/icons/workflow';
 import Grid2x2 from 'lucide-solid/icons/grid-2x2';
+import Expand from 'lucide-solid/icons/expand';
+import Shrink from 'lucide-solid/icons/shrink';
 import PaintBucket from 'lucide-solid/icons/paint-bucket';
 import Redo2 from 'lucide-solid/icons/redo-2';
 import Undo2 from 'lucide-solid/icons/undo-2';
@@ -113,10 +115,13 @@ import {
 import { historyState, redo, undo } from '../../state/history-store';
 import {
   clearSelection,
+  growSelection,
   invertSelection,
   selectAll,
+  SELECTION_REFINE_STEP,
   selectionState,
   setSelectionFeather,
+  smoothSelection,
 } from '../../state/selection-store';
 import {
   isSelectTool,
@@ -1383,6 +1388,33 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
             onClick={() => invertSelection()}
           >
             <Contrast size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip={`Expand selection ${SELECTION_REFINE_STEP}px`}
+            aria-label="Expand selection"
+            disabled={!selectionState.active}
+            onClick={() => growSelection(SELECTION_REFINE_STEP)}
+          >
+            <Expand size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip={`Contract selection ${SELECTION_REFINE_STEP}px`}
+            aria-label="Contract selection"
+            disabled={!selectionState.active}
+            onClick={() => growSelection(-SELECTION_REFINE_STEP)}
+          >
+            <Shrink size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip={`Smooth selection ${SELECTION_REFINE_STEP}px`}
+            aria-label="Smooth selection"
+            disabled={!selectionState.active}
+            onClick={() => smoothSelection(SELECTION_REFINE_STEP)}
+          >
+            <Waves size={ICON_SIZE} />
           </button>
           <button
             class="button button--icon"

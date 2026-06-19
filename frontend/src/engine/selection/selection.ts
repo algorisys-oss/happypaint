@@ -113,6 +113,58 @@ export function featherMask(
   return out;
 }
 
+/**
+ * Separable box **dilation** (grow) of a binary mask by `radius` px: a pixel is
+ * set if any pixel within the square window is set. Running-window OR (a count
+ * of set pixels in the window), the same sliding technique as featherMask, so
+ * it stays O(width·height) regardless of radius. Edge samples clamp to the
+ * border (so a selection touching the canvas edge grows cleanly).
+ */
+export function dilateMask(binary: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  const r = Math.max(1, Math.round(radius));
+  const clamp = (v: number, hi: number) => (v < 0 ? 0 : v > hi ? hi : v);
+  const tmp = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    let cnt = 0;
+    for (let k = -r; k <= r; k++) cnt += binary[row + clamp(k, width - 1)] ? 1 : 0;
+    for (let x = 0; x < width; x++) {
+      tmp[row + x] = cnt > 0 ? 1 : 0;
+      cnt += (binary[row + clamp(x + r + 1, width - 1)] ? 1 : 0) - (binary[row + clamp(x - r, width - 1)] ? 1 : 0);
+    }
+  }
+  const out = new Uint8Array(width * height);
+  for (let x = 0; x < width; x++) {
+    let cnt = 0;
+    for (let k = -r; k <= r; k++) cnt += tmp[clamp(k, height - 1) * width + x] ? 1 : 0;
+    for (let y = 0; y < height; y++) {
+      out[y * width + x] = cnt > 0 ? 1 : 0;
+      cnt += (tmp[clamp(y + r + 1, height - 1) * width + x] ? 1 : 0) - (tmp[clamp(y - r, height - 1) * width + x] ? 1 : 0);
+    }
+  }
+  return out;
+}
+
+/** Box **erosion** (shrink) by `radius` px — dilation of the complement. Treats
+ *  outside-canvas as selected, so the canvas edge isn't eaten away. */
+export function erodeMask(binary: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  const inv = new Uint8Array(binary.length);
+  for (let i = 0; i < inv.length; i++) inv[i] = binary[i] ? 0 : 1;
+  const dil = dilateMask(inv, width, height, radius);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < out.length; i++) out[i] = dil[i] ? 0 : 1;
+  return out;
+}
+
+/** **Smooth** a binary mask: box-blur its coverage and re-threshold at 50%,
+ *  rounding jagged corners and filling small nicks. */
+export function smoothMask(binary: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  const soft = featherMask(binary, width, height, radius); // 0..255 coverage
+  const out = new Uint8Array(width * height);
+  for (let i = 0; i < out.length; i++) out[i] = soft[i] >= 128 ? 1 : 0;
+  return out;
+}
+
 /** True if any byte in the mask is set (Uint32 stride for speed). */
 export function maskHasContent(mask: Uint8Array): boolean {
   const words = new Uint32Array(mask.buffer, mask.byteOffset, mask.byteLength >> 2);

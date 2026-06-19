@@ -11,6 +11,10 @@ export interface SelectionHandler {
   selectAll(): void;
   invert(): void;
   feather(radiusPx: number): void;
+  /** Grow (>0) or shrink (<0) the selection by N doc px. */
+  grow(deltaPx: number): void;
+  /** Round jagged edges by N doc px. */
+  smooth(px: number): void;
   clear(): void;
 }
 
@@ -41,6 +45,17 @@ export function setSelectionFeather(radiusPx: number): void {
   const px = Math.min(100, Math.max(0, Math.round(radiusPx)));
   setState('feather', px);
   handler?.feather(px);
+}
+
+/** Step size (doc px) for one Expand/Contract/Smooth click. */
+export const SELECTION_REFINE_STEP = 2;
+
+export function growSelection(deltaPx: number): void {
+  handler?.grow(deltaPx);
+}
+
+export function smoothSelection(px: number): void {
+  handler?.smooth(px);
 }
 
 export function clearSelection(): void {

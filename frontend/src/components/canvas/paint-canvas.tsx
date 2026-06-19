@@ -422,6 +422,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       selectAll: () => engine.selectAll(),
       invert: () => engine.invertSelection(),
       feather: (px) => engine.setSelectionFeather(px),
+      grow: (deltaPx) => engine.growSelection(deltaPx),
+      smooth: (px) => engine.smoothSelection(px),
       clear: () => engine.deselect(),
     });
     // ── Recording mode: start/stop the engine's command log; persist on stop. ──
