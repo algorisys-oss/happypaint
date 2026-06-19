@@ -38,6 +38,7 @@ import Workflow from 'lucide-solid/icons/workflow';
 import Grid2x2 from 'lucide-solid/icons/grid-2x2';
 import Expand from 'lucide-solid/icons/expand';
 import Shrink from 'lucide-solid/icons/shrink';
+import Frame from 'lucide-solid/icons/frame';
 import PaintBucket from 'lucide-solid/icons/paint-bucket';
 import Redo2 from 'lucide-solid/icons/redo-2';
 import Undo2 from 'lucide-solid/icons/undo-2';
@@ -107,6 +108,7 @@ import { pushEscape } from '../../utils/escape-stack';
 import { hexToRgb01 } from '../../engine/color/color';
 import {
   documentState,
+  setDistortMode,
   transformApply,
   transformCancel,
   transformRotate,
@@ -1258,6 +1260,17 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
             onClick={() => transformScale(1.1)}
           >
             <ZoomIn size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': documentState.distortMode }}
+            data-tip="Distort — drag the 4 corners freely (perspective)"
+            aria-label="Distort"
+            aria-pressed={documentState.distortMode}
+            disabled={!documentState.transformPending}
+            onClick={() => setDistortMode(true)}
+          >
+            <Frame size={ICON_SIZE} />
           </button>
           <button
             class="button button--icon"

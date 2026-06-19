@@ -32,6 +32,21 @@ void main() {
   gl_Position = vec4(p.xy, 0.0, 1.0);
 }`;
 
+// Projective (4-corner distort) variant: u_matrix is a homography mapping the
+// unit square to an arbitrary destination quad. Keeping gl_Position.w = p.z lets
+// the hardware interpolate v_uv perspective-correctly (no two-triangle artifact).
+// u_uvRect addresses the content's bbox region within the doc-sized texture.
+const DISTORT_VERTEX_SRC = `#version 300 es
+in vec2 a_pos;
+uniform mat3 u_matrix;
+uniform vec4 u_uvRect;        // content bbox in texture UV: (x, y, width, height)
+out vec2 v_uv;
+void main() {
+  v_uv = u_uvRect.xy + a_pos * u_uvRect.zw;
+  vec3 p = u_matrix * vec3(a_pos, 1.0);
+  gl_Position = vec4(p.xy, 0.0, p.z);
+}`;
+
 // Multiply a source texture's coverage by a mask's red channel (layer masks).
 // Premultiplied alpha → scaling all four channels by mask.r scales coverage.
 const MASKMUL_FRAGMENT_SRC = `#version 300 es
@@ -319,9 +334,39 @@ function docTransformMatrix(target: Size, t: DocTransform): Float32Array {
   ]);
 }
 
+/**
+ * Homography mapping the unit square corners (0,0),(1,0),(1,1),(0,1) to four
+ * arbitrary destination points (Heckbert's square→quad). Returned column-major
+ * for `p = M · vec3(u,v,1)`. Falls back to the affine form for a parallelogram.
+ */
+function quadHomography(c: { x: number; y: number }[]): Float32Array {
+  const [p0, p1, p2, p3] = c;
+  const { x: x0, y: y0 } = p0, { x: x1, y: y1 } = p1, { x: x2, y: y2 } = p2, { x: x3, y: y3 } = p3;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
+  const dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+  let a: number, b: number, d: number, e: number, g: number, h: number;
+  if (Math.abs(dx3) < 1e-9 && Math.abs(dy3) < 1e-9) {
+    a = x1 - x0; b = x2 - x1; d = y1 - y0; e = y2 - y1; g = 0; h = 0;
+  } else {
+    const den = dx1 * dy2 - dx2 * dy1 || 1e-9;
+    g = (dx3 * dy2 - dx2 * dy3) / den;
+    h = (dx1 * dy3 - dx3 * dy1) / den;
+    a = x1 - x0 + g * x1; b = x3 - x0 + h * x3;
+    d = y1 - y0 + g * y1; e = y3 - y0 + h * y3;
+  }
+  return new Float32Array([a, d, g, b, e, h, x0, y0, 1]);
+}
+
 export class Compositor {
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
+  private readonly distortProgram: WebGLProgram;
+  private readonly uDistortMatrix: WebGLUniformLocation | null;
+  private readonly uDistortUvRect: WebGLUniformLocation | null;
+  private readonly uDistortOpacity: WebGLUniformLocation | null;
+  private readonly uDistortMaskMode: WebGLUniformLocation | null;
+  private readonly uDistortGray: WebGLUniformLocation | null;
+  private readonly uDistortOetf: WebGLUniformLocation | null;
   private readonly antsProgram: WebGLProgram;
   private readonly vao: WebGLVertexArrayObject;
   private readonly gradientProgram: WebGLProgram;
@@ -364,6 +409,16 @@ export class Compositor {
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
     this.program = createProgram(gl, VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
+    this.distortProgram = createProgram(gl, DISTORT_VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
+    this.uDistortMatrix = gl.getUniformLocation(this.distortProgram, 'u_matrix');
+    this.uDistortUvRect = gl.getUniformLocation(this.distortProgram, 'u_uvRect');
+    this.uDistortOpacity = gl.getUniformLocation(this.distortProgram, 'u_opacity');
+    this.uDistortMaskMode = gl.getUniformLocation(this.distortProgram, 'u_maskMode');
+    this.uDistortGray = gl.getUniformLocation(this.distortProgram, 'u_grayscale');
+    this.uDistortOetf = gl.getUniformLocation(this.distortProgram, 'u_oetf');
+    gl.useProgram(this.distortProgram);
+    gl.uniform1i(gl.getUniformLocation(this.distortProgram, 'u_tex'), 0);
+    gl.uniform1i(gl.getUniformLocation(this.distortProgram, 'u_selMask'), 1);
     this.uMatrix = gl.getUniformLocation(this.program, 'u_matrix');
     this.uOpacity = gl.getUniformLocation(this.program, 'u_opacity');
     this.uSelMask = gl.getUniformLocation(this.program, 'u_selMask');
@@ -1174,6 +1229,40 @@ export class Compositor {
     gl.viewport(0, 0, target.width, target.height);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.drawQuad(texture, docTransformMatrix(target, t), 1);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /**
+   * Draw the content texture's bbox region through a 4-corner projective
+   * transform (free distort). `uvRect` is the content bbox in texture UV;
+   * `clipCorners` are the destination corners in clip space, in unit-square
+   * order (0,0),(1,0),(1,1),(0,1). Perspective-correct via the homography +
+   * gl_Position.w in DISTORT_VERTEX_SRC.
+   */
+  drawTextureDistorted(
+    framebuffer: WebGLFramebuffer,
+    texture: WebGLTexture,
+    target: Size,
+    uvRect: [number, number, number, number],
+    clipCorners: { x: number; y: number }[],
+  ): void {
+    const gl = this.gl;
+    gl.useProgram(this.distortProgram);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.uniformMatrix3fv(this.uDistortMatrix, false, quadHomography(clipCorners));
+    gl.uniform4f(this.uDistortUvRect, uvRect[0], uvRect[1], uvRect[2], uvRect[3]);
+    gl.uniform1f(this.uDistortOpacity, 1);
+    gl.uniform1f(this.uDistortMaskMode, 0);
+    gl.uniform1f(this.uDistortGray, 0);
+    gl.uniform1f(this.uDistortOetf, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }

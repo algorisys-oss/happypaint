@@ -87,6 +87,8 @@ const [state, setState] = createStore<{
   saveStatus: SaveStatus;
   /** A transform session (move tool) has uncommitted changes. */
   transformPending: boolean;
+  /** The active transform session is in free 4-corner distort mode. */
+  distortMode: boolean;
   /** Bit depth actually in use this session (after any GPU downgrade). */
   activeColorDepth: ColorDepth | null;
 }>({
@@ -97,6 +99,7 @@ const [state, setState] = createStore<{
   documentName: 'Untitled',
   saveStatus: 'saved',
   transformPending: false,
+  distortMode: false,
   activeColorDepth: null,
 });
 
@@ -209,6 +212,11 @@ export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLa
 
 export function setTransformPending(pending: boolean): void {
   setState('transformPending', pending);
+  if (!pending) setState('distortMode', false); // a session end always exits distort
+}
+
+export function setDistortMode(on: boolean): void {
+  setState('distortMode', on);
 }
 
 export const transformRotate = (d: number) => handler?.transformRotate(d);

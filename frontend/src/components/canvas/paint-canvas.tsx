@@ -958,12 +958,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           overlayCtx.clearRect(0, 0, v.width, v.height);
           if (guidesActive() && guidesState.visible) drawGuides(overlayCtx, v, viewportState, docSize());
           if (documentState.transformPending && xform) {
-            const b = engine.transformBounds;
-            if (b) {
-              drawTransformBox(
-                overlayCtx, b, xform, viewportState, v, docSize(),
-                ROT_OFFSET_PX / viewportState.scale,
-              );
+            if (engine.distortActive) {
+              drawDistortBox(overlayCtx);
+            } else {
+              const b = engine.transformBounds;
+              if (b) {
+                drawTransformBox(
+                  overlayCtx, b, xform, viewportState, v, docSize(),
+                  ROT_OFFSET_PX / viewportState.scale,
+                );
+              }
             }
           }
           drawPolyDraft(overlayCtx);
@@ -1227,6 +1231,52 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       pushXform();
     };
 
+    // ── Free 4-corner distort (Move tool → Distort) ──
+    let distortDrag: number | null = null;
+    const grabDistortCorner = (p: Pt): boolean => {
+      const corners = engine.distortCorners;
+      if (!corners) return false;
+      const hitR = HANDLE_HIT_PX / viewportState.scale;
+      for (let i = 0; i < 4; i++) {
+        if (Math.hypot(p.x - corners[i].x, p.y - corners[i].y) <= hitR) {
+          distortDrag = i;
+          return true;
+        }
+      }
+      return false;
+    };
+    const dragDistortCorner = (p: Pt) => {
+      const corners = engine.distortCorners;
+      if (distortDrag == null || !corners) return;
+      const next = corners.map((c) => ({ x: c.x, y: c.y }));
+      next[distortDrag] = { x: p.x, y: p.y };
+      engine.setDistortCorners(next);
+      markDirty();
+    };
+    const drawDistortBox = (ctx: CanvasRenderingContext2D) => {
+      const corners = engine.distortCorners;
+      if (!corners) return;
+      const v = viewSize();
+      const doc = docSize();
+      const pts = corners.map((c) => documentToScreen(c, viewportState, v, doc));
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < 4; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+      ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.rect(pts[i].x - 5, pts[i].y - 5, 10, 10);
+        ctx.fillStyle = i === distortDrag ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
     const ensureXform = (): DocTransform | null => {
       if (!xform) {
         engine.beginTransform();
@@ -1276,6 +1326,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (prev === 'move' && tool !== 'move') applyXform();
           else if (tool === 'move') {
             ensureXform();
+            markDirty();
+          }
+        },
+        { defer: true },
+      ),
+    );
+
+    // Toggling Distort (toolbar, during a move session) switches the box to free
+    // 4-corner mode; the engine seeds the quad from the current bounds.
+    createEffect(
+      on(
+        () => documentState.distortMode,
+        (dm) => {
+          if (dm && engine.moveActive && !engine.distortActive) {
+            engine.beginDistort();
             markDirty();
           }
         },
@@ -2262,6 +2327,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const t = ensureXform();
           if (!t) return;
           const p = toDocRaw(e.clientX, e.clientY);
+          // Distort: only the 4 corner handles act (drag each freely).
+          if (engine.distortActive) {
+            grabDistortCorner(p);
+            markDirty();
+            return;
+          }
           // Grab a corner (scale) or rotate handle if the pointer is on one;
           // otherwise drag anywhere to move.
           if (grabTransformHandle(p)) {
@@ -2431,6 +2502,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           selectionExtend(e);
           return;
         }
+        if (tool === 'move' && distortDrag != null) {
+          dragDistortCorner(toDocRaw(e.clientX, e.clientY));
+          return;
+        }
         if (tool === 'move' && handleDrag) {
           dragTransformHandle(toDocRaw(e.clientX, e.clientY));
           return;
@@ -2570,6 +2645,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           dragBase = null;
           moveStartDoc = null;
           handleDrag = null;
+          distortDrag = null;
         } else if (engine.liquifyActive) {
           engine.endLiquify();
         } else if (engine.smudgeActive) {
@@ -2639,6 +2715,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           dragBase = null;
           moveStartDoc = null;
           handleDrag = null;
+          distortDrag = null;
         } else if (engine.liquifyActive) {
           engine.cancelLiquify();
         } else if (engine.smudgeActive) {

@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { createSignal, For, onCleanup, onMount } from 'solid-js';
+import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth } from '../../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH } from '../../engine/renderer/gl-utils';
 import { DEFAULT_DPI } from '../../storage/document-db';
@@ -7,8 +7,9 @@ import { pushEscape } from '../../utils/escape-stack';
 
 /**
  * NewDocumentDialog — name + canvas size + print resolution (presets or custom).
- * Sizes are clamped to safe WebGL texture limits. DPI is print metadata only —
- * it doesn't change the pixel dimensions, just the physical size on export/print.
+ * Width/Height can be entered in px, inches, mm or cm; physical units convert to
+ * pixels through the DPI. Sizes are clamped to safe WebGL texture limits. DPI is
+ * print metadata — it sets the physical size, not extra pixels.
  */
 
 export interface NewDocumentSpec {
@@ -19,18 +20,37 @@ export interface NewDocumentSpec {
   depth: ColorDepth;
 }
 
-// Bit-depth choices (Krita-style). 16-bit float is the default — smoother
-// gradients without the memory cost of 32-bit. No web-practical 16-bit integer.
 const DEPTHS: { value: ColorDepth; label: string; hint: string }[] = [
   { value: '8-bit', label: '8-bit', hint: 'Standard, smallest memory' },
   { value: '16-bit-float', label: '16-bit float', hint: 'Smoother gradients — recommended' },
   { value: '32-bit-float', label: '32-bit float', hint: 'HDR / pro, ~2× the memory' },
 ];
 
+type Unit = 'px' | 'in' | 'mm' | 'cm';
+const UNITS: { value: Unit; label: string }[] = [
+  { value: 'px', label: 'px' },
+  { value: 'in', label: 'inch' },
+  { value: 'cm', label: 'cm' },
+  { value: 'mm', label: 'mm' },
+];
+
 const MIN_SIZE = 64;
 const MAX_SIZE = 4096;
 const MIN_DPI = 1;
 const MAX_DPI = 1200;
+
+/** Pixels per one of `unit` at `dpi` (1 in = 2.54 cm = 25.4 mm). */
+const pxPerUnit = (unit: Unit, dpi: number): number =>
+  unit === 'px' ? 1 : unit === 'in' ? dpi : unit === 'cm' ? dpi / 2.54 : dpi / 25.4;
+const toPx = (value: number, unit: Unit, dpi: number) => value * pxPerUnit(unit, dpi);
+const fromPx = (px: number, unit: Unit, dpi: number) => px / pxPerUnit(unit, dpi);
+/** px values are integers; physical values keep 2 decimals. */
+const roundUnit = (v: number, unit: Unit) => (unit === 'px' ? Math.round(v) : Math.round(v * 100) / 100);
+
+const clampSize = (v: number) =>
+  Math.min(MAX_SIZE, Math.max(MIN_SIZE, Math.round(v) || MIN_SIZE));
+const clampDpi = (v: number) =>
+  Math.min(MAX_DPI, Math.max(MIN_DPI, Math.round(v) || DEFAULT_DPI));
 
 // Screen presets carry the web-standard 72; print/art presets default to 300.
 const PRESETS = [
@@ -42,12 +62,7 @@ const PRESETS = [
   { label: 'Letter Print (2550 × 3300)', width: 2550, height: 3300, dpi: 300 },
 ];
 
-const clampSize = (v: number) =>
-  Math.min(MAX_SIZE, Math.max(MIN_SIZE, Math.round(v) || MIN_SIZE));
-const clampDpi = (v: number) =>
-  Math.min(MAX_DPI, Math.max(MIN_DPI, Math.round(v) || DEFAULT_DPI));
-
-/** Physical size label for the given pixel dims at `dpi` (e.g. "6.83 × 5.12 in"). */
+/** Physical size label for pixel dims at `dpi` (e.g. "6.83 × 5.12 in"). */
 const physicalSize = (w: number, h: number, dpi: number): string => {
   if (!(dpi > 0)) return '';
   const inch = (px: number) => Math.round((px / dpi) * 100) / 100;
@@ -59,17 +74,39 @@ const NewDocumentDialog: Component<{
   onClose(): void;
 }> = (props) => {
   const [name, setName] = createSignal('Untitled');
-  const [width, setWidth] = createSignal(PRESETS[0].width);
-  const [height, setHeight] = createSignal(PRESETS[0].height);
+  const [unit, setUnit] = createSignal<Unit>('px');
+  // width/height are stored in the *current* unit; px is derived via the DPI.
+  const [width, setWidth] = createSignal<number>(PRESETS[0].width);
+  const [height, setHeight] = createSignal<number>(PRESETS[0].height);
   const [dpi, setDpi] = createSignal(PRESETS[0].dpi);
   const [depth, setDepth] = createSignal<ColorDepth>(DEFAULT_COLOR_DEPTH);
   onMount(() => onCleanup(pushEscape(() => props.onClose())));
 
+  const widthPx = () => clampSize(toPx(width(), unit(), clampDpi(dpi())));
+  const heightPx = () => clampSize(toPx(height(), unit(), clampDpi(dpi())));
+
+  // Switching unit preserves the physical size (convert the current values).
+  const changeUnit = (next: Unit) => {
+    const d = clampDpi(dpi());
+    const wpx = toPx(width(), unit(), d);
+    const hpx = toPx(height(), unit(), d);
+    setUnit(next);
+    setWidth(roundUnit(fromPx(wpx, next, d), next));
+    setHeight(roundUnit(fromPx(hpx, next, d), next));
+  };
+
+  const usePreset = (p: (typeof PRESETS)[number]) => {
+    setUnit('px'); // presets are defined in pixels
+    setWidth(p.width);
+    setHeight(p.height);
+    setDpi(p.dpi);
+  };
+
   const create = () => {
     props.onCreate({
       name: name().trim() || 'Untitled',
-      width: clampSize(width()),
-      height: clampSize(height()),
+      width: widthPx(),
+      height: heightPx(),
       dpi: clampDpi(dpi()),
       depth: depth(),
     });
@@ -99,13 +136,10 @@ const NewDocumentDialog: Component<{
                 <button
                   class="button"
                   classList={{
-                    'is-active': width() === p.width && height() === p.height && dpi() === p.dpi,
+                    'is-active':
+                      unit() === 'px' && width() === p.width && height() === p.height && dpi() === p.dpi,
                   }}
-                  onClick={() => {
-                    setWidth(p.width);
-                    setHeight(p.height);
-                    setDpi(p.dpi);
-                  }}
+                  onClick={() => usePreset(p)}
                 >
                   {p.label}
                 </button>
@@ -119,8 +153,8 @@ const NewDocumentDialog: Component<{
             Width
             <input
               type="number"
-              min={MIN_SIZE}
-              max={MAX_SIZE}
+              min={0}
+              step={unit() === 'px' ? 1 : 0.01}
               value={width()}
               onInput={(e) => setWidth(Number(e.currentTarget.value))}
             />
@@ -129,11 +163,17 @@ const NewDocumentDialog: Component<{
             Height
             <input
               type="number"
-              min={MIN_SIZE}
-              max={MAX_SIZE}
+              min={0}
+              step={unit() === 'px' ? 1 : 0.01}
               value={height()}
               onInput={(e) => setHeight(Number(e.currentTarget.value))}
             />
+          </label>
+          <label class="dialog__field">
+            Unit
+            <select value={unit()} onChange={(e) => changeUnit(e.currentTarget.value as Unit)}>
+              <For each={UNITS}>{(u) => <option value={u.value}>{u.label}</option>}</For>
+            </select>
           </label>
           <label class="dialog__field">
             DPI
@@ -147,7 +187,12 @@ const NewDocumentDialog: Component<{
           </label>
         </div>
 
-        <p class="dialog__hint">{physicalSize(clampSize(width()), clampSize(height()), clampDpi(dpi()))}</p>
+        <p class="dialog__hint">
+          {physicalSize(widthPx(), heightPx(), clampDpi(dpi()))}
+          <Show when={unit() !== 'px'}>
+            {' '}· {widthPx()} × {heightPx()} px
+          </Show>
+        </p>
 
         <label class="dialog__field">
           Color depth

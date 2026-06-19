@@ -1131,6 +1131,9 @@ export class PaintEngine {
     /** Bounding box (doc px) of the content being transformed — for the UI box. */
     bounds: Rect;
     t: DocTransform;
+    /** Free 4-corner distort destination (doc px, order TL,TR,BR,BL). Null =
+     *  affine mode (`t`); set ⇒ projective distort. */
+    quad: { x: number; y: number }[] | null;
   } | null = null;
 
   get moveActive(): boolean {
@@ -1140,6 +1143,51 @@ export class PaintEngine {
   /** Untransformed bounds (doc px) of the content in the active transform session. */
   get transformBounds(): Rect | null {
     return this.transformState?.bounds ?? null;
+  }
+
+  /** True while the active transform session is in free 4-corner distort mode. */
+  get distortActive(): boolean {
+    return this.transformState?.quad != null;
+  }
+
+  /** Current distort destination corners (doc px, TL,TR,BR,BL), or null. */
+  get distortCorners(): { x: number; y: number }[] | null {
+    return this.transformState?.quad ?? null;
+  }
+
+  /** True when any distort corner has moved from its starting bbox position. */
+  private quadMovedFrom(b: Rect, quad: { x: number; y: number }[]): boolean {
+    const ref = [
+      { x: b.x, y: b.y }, { x: b.x + b.width, y: b.y },
+      { x: b.x + b.width, y: b.y + b.height }, { x: b.x, y: b.y + b.height },
+    ];
+    return quad.some((p, i) => Math.abs(p.x - ref[i].x) > 1e-3 || Math.abs(p.y - ref[i].y) > 1e-3);
+  }
+
+  /** Switch the active session into free 4-corner distort, seeding the quad from
+   *  the content bounds (so it starts as an identity transform). */
+  beginDistort(): void {
+    const s = this.transformState;
+    if (!s || s.quad) return;
+    const b = s.bounds;
+    s.quad = [
+      { x: b.x, y: b.y },
+      { x: b.x + b.width, y: b.y },
+      { x: b.x + b.width, y: b.y + b.height },
+      { x: b.x, y: b.y + b.height },
+    ];
+    s.t = { dx: 0, dy: 0, scale: 1, rotation: 0 }; // distort ignores the affine part
+    this.redrawTransformed();
+    this.options.onNeedsRender?.();
+  }
+
+  /** Update the distort destination corners (doc px, TL,TR,BR,BL) and re-preview. */
+  setDistortCorners(corners: { x: number; y: number }[]): void {
+    const s = this.transformState;
+    if (!s || !s.quad || corners.length !== 4 || this.contextLost) return;
+    s.quad = corners.map((p) => ({ x: p.x, y: p.y }));
+    this.redrawTransformed();
+    this.options.onNeedsRender?.();
   }
 
   /**
@@ -1194,6 +1242,7 @@ export class PaintEngine {
       savedSelection,
       bounds,
       t: { dx: 0, dy: 0, scale: 1, rotation: 0 },
+      quad: null,
     };
   }
 
@@ -1267,7 +1316,23 @@ export class PaintEngine {
     if (!this.contextLost) {
       const { dx, dy, scale, scaleY, rotation } = s.t;
       const nonUniform = scaleY !== undefined && Math.abs(scaleY - scale) > 1e-4;
-      if (dx !== 0 || dy !== 0 || scale !== 1 || rotation !== 0 || (scaleY !== undefined && scaleY !== 1)) {
+      const quadMoved = !!s.quad && this.quadMovedFrom(s.bounds, s.quad);
+      const affineMoved =
+        dx !== 0 || dy !== 0 || scale !== 1 || rotation !== 0 || (scaleY !== undefined && scaleY !== 1);
+      if (quadMoved) {
+        // Distort always bakes to pixels (no resolution-independent text path).
+        this.record('distort', { corners: s.quad });
+        const after = this.readLayerRegion(s.layer, this.fullRect());
+        if (isTextLayer(s.layer)) {
+          this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
+        } else {
+          this.history.push(
+            createLayerRegionEntry(this.gl, s.layer, this.fullRect(), s.before, after, () =>
+              this.contentChanged(),
+            ),
+          );
+        }
+      } else if (affineMoved) {
         this.record('transform', { t: s.t });
         if (isTextLayer(s.layer) && !nonUniform) {
           // Text stays resolution-independent: bake the transform into the specs
@@ -1386,7 +1451,16 @@ export class PaintEngine {
     if (s.restTexture) {
       this.compositor.drawTextureOnto(s.layer.framebuffer, s.restTexture, this.doc, 1, 'normal');
     }
-    this.compositor.drawTextureTransformed(s.layer.framebuffer, s.contentTexture, this.doc, s.t);
+    if (s.quad) {
+      const { width: w, height: h } = this.doc;
+      const b = s.bounds;
+      const uvRect: [number, number, number, number] = [b.x / w, b.y / h, b.width / w, b.height / h];
+      // Reuse the affine path's doc→clip convention (no flip): doc(X,Y) → clip(2X/w−1, 2Y/h−1).
+      const clip = s.quad.map((p) => ({ x: (2 * p.x) / w - 1, y: (2 * p.y) / h - 1 }));
+      this.compositor.drawTextureDistorted(s.layer.framebuffer, s.contentTexture, this.doc, uvRect, clip);
+    } else {
+      this.compositor.drawTextureTransformed(s.layer.framebuffer, s.contentTexture, this.doc, s.t);
+    }
   }
 
   // ── Smudge tool ──
@@ -1698,6 +1772,12 @@ export class PaintEngine {
       case 'transform':
         this.beginTransform();
         this.setTransformParams(a.t as DocTransform);
+        this.endTransform();
+        break;
+      case 'distort':
+        this.beginTransform();
+        this.beginDistort();
+        this.setDistortCorners(a.corners as { x: number; y: number }[]);
         this.endTransform();
         break;
 
