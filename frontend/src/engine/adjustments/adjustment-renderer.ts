@@ -18,6 +18,10 @@ import type { Size } from '../../utils/coords';
 export type AdjustmentKind =
   | 'brightness-contrast'
   | 'hue-saturation'
+  | 'black-white'
+  | 'invert'
+  | 'threshold'
+  | 'posterize'
   | 'curves'
   | 'color-balance'
   | 'gradient-map'
@@ -53,7 +57,8 @@ export interface AdjustmentParams {
   radius?: number; // gaussian-blur, doc px (0..50)
   angle?: number; // motion-blur, degrees
   distance?: number; // motion-blur, doc px (0..50)
-  amount?: number; // sharpen / noise / line-art strength, 0..1
+  amount?: number; // sharpen / noise / line-art strength · black-white mix, 0..1
+  levels?: number; // posterize: tones per channel (2..255)
   mono?: boolean; // noise · line-art (white lines instead of black)
   // line-art also reuses: threshold (edge cutoff 0..1), radius (line thickness, texels)
   lineMode?: 'sobel' | 'xdog'; // line-art method (edges vs inky Difference-of-Gaussians)
@@ -70,6 +75,14 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { brightness: 0, contrast: 0 };
     case 'hue-saturation':
       return { hue: 0, saturation: 0, brightness: 0 };
+    case 'black-white':
+      return { amount: 1 };
+    case 'invert':
+      return {};
+    case 'threshold':
+      return { threshold: 0.5 };
+    case 'posterize':
+      return { levels: 4 };
     case 'curves':
       return { curve: LINEAR_CURVE.map((p) => ({ ...p })), curveMode: 'smooth' };
     case 'color-balance':
@@ -105,6 +118,12 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return (p.brightness ?? 0) === 0 && (p.contrast ?? 0) === 0;
     case 'hue-saturation':
       return (p.hue ?? 0) === 0 && (p.saturation ?? 0) === 0 && (p.brightness ?? 0) === 0;
+    case 'black-white':
+      return (p.amount ?? 0) <= 0;
+    case 'invert':
+    case 'threshold':
+    case 'posterize':
+      return false; // always remaps
     case 'curves':
       return curveIsLinear(p.curve);
     case 'color-balance':
@@ -280,6 +299,48 @@ void main() {
   outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());
 }`;
 
+const INVERT_SRC = `${HEAD}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  vec3 o = clamp(1.0 - rgb, 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+const BLACK_WHITE_SRC = `${HEAD}
+uniform float u_amount; // 0..1 mix toward grey
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  float lum = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+  vec3 o = mix(rgb, vec3(lum), u_amount);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+const THRESHOLD_SRC = `${HEAD}
+uniform float u_threshold; // 0..1 luminance cutoff
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+  vec3 o = vec3(lum >= u_threshold ? 1.0 : 0.0);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+const POSTERIZE_SRC = `${HEAD}
+uniform float u_levels; // 2..255 tones per channel
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  float n = max(u_levels, 2.0) - 1.0;
+  vec3 o = floor(rgb * n + 0.5) / n;
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
 const BLUR_SRC = `#version 300 es
 precision highp float;
 uniform sampler2D u_src;
@@ -429,6 +490,10 @@ export class AdjustmentRenderer {
       'color-balance': createProgram(gl, VERTEX_SRC, COLOR_BALANCE_SRC),
       'gradient-map': createProgram(gl, VERTEX_SRC, GRADIENT_MAP_SRC),
       'color-to-alpha': createProgram(gl, VERTEX_SRC, COLOR_TO_ALPHA_SRC),
+      'black-white': createProgram(gl, VERTEX_SRC, BLACK_WHITE_SRC),
+      invert: createProgram(gl, VERTEX_SRC, INVERT_SRC),
+      threshold: createProgram(gl, VERTEX_SRC, THRESHOLD_SRC),
+      posterize: createProgram(gl, VERTEX_SRC, POSTERIZE_SRC),
       noise: createProgram(gl, VERTEX_SRC, NOISE_SRC),
       blur: createProgram(gl, VERTEX_SRC, BLUR_SRC),
       mix: createProgram(gl, VERTEX_SRC, MIX_SRC),
@@ -529,6 +594,12 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
       gl.uniform1f(u('u_mono'), params.mono ? 1 : 0);
       gl.uniform1f(u('u_seed'), 17.0);
+    } else if (kind === 'black-white') {
+      gl.uniform1f(u('u_amount'), params.amount ?? 1);
+    } else if (kind === 'threshold') {
+      gl.uniform1f(u('u_threshold'), params.threshold ?? 0.5);
+    } else if (kind === 'posterize') {
+      gl.uniform1f(u('u_levels'), params.levels ?? 4);
     }
     // Scene-linear docs: run the colour op in perceptual sRGB so it matches 8-bit.
     gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);

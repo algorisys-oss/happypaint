@@ -19,6 +19,10 @@ export interface AdjustmentHandler {
 export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   'brightness-contrast': 'Brightness & Contrast',
   'hue-saturation': 'Hue, Saturation, Brightness',
+  'black-white': 'Black & White',
+  invert: 'Invert',
+  threshold: 'Threshold',
+  posterize: 'Posterize',
   curves: 'Curves',
   'color-balance': 'Color Balance',
   'gradient-map': 'Gradient Map',
@@ -34,6 +38,10 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
 export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
   'brightness-contrast',
   'hue-saturation',
+  'black-white',
+  'invert',
+  'threshold',
+  'posterize',
   'curves',
   'color-balance',
   'gradient-map',
@@ -46,7 +54,7 @@ export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
 ];
 
 /** Index where the "filter" group starts (for a menu divider). */
-export const ADJUSTMENT_FILTER_START = 6;
+export const ADJUSTMENT_FILTER_START = 10;
 
 let handler: AdjustmentHandler | null = null;
 

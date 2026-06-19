@@ -154,6 +154,40 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
         <HueSatPanel />
       </Match>
 
+      <Match when={props.kind === 'black-white'}>
+        <Slider
+          label="Amount"
+          min={0}
+          max={100}
+          value={Math.round((p().amount ?? 1) * 100)}
+          onInput={(v) => setAdjustmentParam({ amount: v / 100 })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'invert'}>
+        <p class="adj-hint">Inverts the colours. Apply or Cancel.</p>
+      </Match>
+
+      <Match when={props.kind === 'threshold'}>
+        <Slider
+          label="Level"
+          min={0}
+          max={100}
+          value={Math.round((p().threshold ?? 0.5) * 100)}
+          onInput={(v) => setAdjustmentParam({ threshold: v / 100 })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'posterize'}>
+        <Slider
+          label="Levels"
+          min={2}
+          max={16}
+          value={Math.round(p().levels ?? 4)}
+          onInput={(v) => setAdjustmentParam({ levels: v })}
+        />
+      </Match>
+
       <Match when={props.kind === 'curves'}>
         <div class="adj-curve">
           <CurveEditor

@@ -226,3 +226,9 @@
   gap: 0.5rem;
   margin-top: 0.25rem;
 }
+
+.adj-hint {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+}
