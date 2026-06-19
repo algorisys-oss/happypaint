@@ -23,6 +23,11 @@ import { rasterizeTexts, textSpecBounds } from './text/text-renderer';
 import { Recorder } from './recording/recorder';
 import type { RecCommand, Recording } from './recording/recorder';
 
+/** Mesh-warp control lattice size (WARP_N × WARP_N draggable points) and the
+ *  fine render-grid resolution each redraw subdivides the lattice into. */
+const WARP_N = 4;
+const WARP_GRID = 12;
+
 /** Normalize legacy singular `text` and current `texts[]` to an array (or undefined). */
 function normalizeTexts(node: { texts?: TextSpec[]; text?: TextSpec }): TextSpec[] | undefined {
   if (node.texts && node.texts.length > 0) return node.texts;
@@ -1216,6 +1221,9 @@ export class PaintEngine {
     /** Free 4-corner distort destination (doc px, order TL,TR,BR,BL). Null =
      *  affine mode (`t`); set ⇒ projective distort. */
     quad: { x: number; y: number }[] | null;
+    /** Mesh-warp control lattice: 4×4 points (row-major), doc px. Null = not in
+     *  warp mode. Mutually exclusive with `quad`. */
+    warp: { x: number; y: number }[] | null;
   } | null = null;
 
   get moveActive(): boolean {
@@ -1246,6 +1254,16 @@ export class PaintEngine {
     return quad.some((p, i) => Math.abs(p.x - ref[i].x) > 1e-3 || Math.abs(p.y - ref[i].y) > 1e-3);
   }
 
+  /** True when any warp control point has moved from its starting lattice spot. */
+  private warpMovedFrom(b: Rect, warp: { x: number; y: number }[]): boolean {
+    return warp.some((p, i) => {
+      const c = i % WARP_N, r = (i / WARP_N) | 0;
+      const rx = b.x + (b.width * c) / (WARP_N - 1);
+      const ry = b.y + (b.height * r) / (WARP_N - 1);
+      return Math.abs(p.x - rx) > 1e-3 || Math.abs(p.y - ry) > 1e-3;
+    });
+  }
+
   /** Switch the active session into free 4-corner distort, seeding the quad from
    *  the content bounds (so it starts as an identity transform). */
   beginDistort(): void {
@@ -1270,6 +1288,67 @@ export class PaintEngine {
     s.quad = corners.map((p) => ({ x: p.x, y: p.y }));
     this.redrawTransformed();
     this.options.onNeedsRender?.();
+  }
+
+  /** True while the active session is in mesh-warp mode. */
+  get warpActive(): boolean {
+    return this.transformState?.warp != null;
+  }
+
+  /** Current 4×4 warp control lattice (doc px, row-major), or null. */
+  get warpPoints(): { x: number; y: number }[] | null {
+    return this.transformState?.warp ?? null;
+  }
+
+  /** Switch the active session into mesh warp, seeding a 4×4 control lattice over
+   *  the content bounds (so it starts as an identity transform). */
+  beginWarp(): void {
+    const s = this.transformState;
+    if (!s || s.warp) return;
+    const b = s.bounds;
+    const pts: { x: number; y: number }[] = [];
+    for (let r = 0; r < WARP_N; r++) {
+      for (let c = 0; c < WARP_N; c++) {
+        pts.push({ x: b.x + (b.width * c) / (WARP_N - 1), y: b.y + (b.height * r) / (WARP_N - 1) });
+      }
+    }
+    s.warp = pts;
+    s.quad = null;
+    s.t = { dx: 0, dy: 0, scale: 1, rotation: 0 };
+    this.redrawTransformed();
+    this.options.onNeedsRender?.();
+  }
+
+  /** Update the warp control lattice (doc px, row-major 4×4) and re-preview. */
+  setWarpPoints(points: { x: number; y: number }[]): void {
+    const s = this.transformState;
+    if (!s || !s.warp || points.length !== WARP_N * WARP_N || this.contextLost) return;
+    s.warp = points.map((p) => ({ x: p.x, y: p.y }));
+    this.redrawTransformed();
+    this.options.onNeedsRender?.();
+  }
+
+  /** Sample the warp lattice at (u,v) ∈ [0,1]² via bicubic Catmull-Rom (smooth,
+   *  interpolating). The lattice is WARP_N×WARP_N, so WARP_N−1 spline segments. */
+  private sampleWarp(pts: { x: number; y: number }[], u: number, v: number): { x: number; y: number } {
+    const seg = WARP_N - 1;
+    const at = (cx: number, cy: number) => {
+      const ix = cx < 0 ? 0 : cx > WARP_N - 1 ? WARP_N - 1 : cx;
+      const iy = cy < 0 ? 0 : cy > WARP_N - 1 ? WARP_N - 1 : cy;
+      return pts[iy * WARP_N + ix];
+    };
+    const cr = (a: number, b: number, c: number, d: number, t: number) => {
+      const t2 = t * t, t3 = t2 * t;
+      return 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+    };
+    const gx = u * seg, ix = Math.min(seg - 1, Math.max(0, Math.floor(gx))), tx = gx - ix;
+    const gy = v * seg, iy = Math.min(seg - 1, Math.max(0, Math.floor(gy))), ty = gy - iy;
+    const rowAt = (cy: number, axis: 'x' | 'y') =>
+      cr(at(ix - 1, cy)[axis], at(ix, cy)[axis], at(ix + 1, cy)[axis], at(ix + 2, cy)[axis], tx);
+    return {
+      x: cr(rowAt(iy - 1, 'x'), rowAt(iy, 'x'), rowAt(iy + 1, 'x'), rowAt(iy + 2, 'x'), ty),
+      y: cr(rowAt(iy - 1, 'y'), rowAt(iy, 'y'), rowAt(iy + 1, 'y'), rowAt(iy + 2, 'y'), ty),
+    };
   }
 
   /**
@@ -1325,6 +1404,7 @@ export class PaintEngine {
       bounds,
       t: { dx: 0, dy: 0, scale: 1, rotation: 0 },
       quad: null,
+      warp: null,
     };
   }
 
@@ -1399,11 +1479,12 @@ export class PaintEngine {
       const { dx, dy, scale, scaleY, rotation } = s.t;
       const nonUniform = scaleY !== undefined && Math.abs(scaleY - scale) > 1e-4;
       const quadMoved = !!s.quad && this.quadMovedFrom(s.bounds, s.quad);
+      const warpMoved = !!s.warp && this.warpMovedFrom(s.bounds, s.warp);
       const affineMoved =
         dx !== 0 || dy !== 0 || scale !== 1 || rotation !== 0 || (scaleY !== undefined && scaleY !== 1);
-      if (quadMoved) {
-        // Distort always bakes to pixels (no resolution-independent text path).
-        this.record('distort', { corners: s.quad });
+      if (quadMoved || warpMoved) {
+        // Distort/warp always bake to pixels (no resolution-independent text path).
+        this.record(warpMoved ? 'warp' : 'distort', warpMoved ? { points: s.warp } : { corners: s.quad });
         const after = this.readLayerRegion(s.layer, this.fullRect());
         if (isTextLayer(s.layer)) {
           this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
@@ -1533,12 +1614,32 @@ export class PaintEngine {
     if (s.restTexture) {
       this.compositor.drawTextureOnto(s.layer.framebuffer, s.restTexture, this.doc, 1, 'normal');
     }
-    if (s.quad) {
-      const { width: w, height: h } = this.doc;
-      const b = s.bounds;
+    const { width: w, height: h } = this.doc;
+    const b = s.bounds;
+    // doc→clip uses the affine path's convention (no flip): doc(X,Y) → clip(2X/w−1, 2Y/h−1).
+    const toClip = (p: { x: number; y: number }) => ({ x: (2 * p.x) / w - 1, y: (2 * p.y) / h - 1 });
+    if (s.warp) {
+      // Tile the content bbox into a fine grid; each cell is drawn projectively to
+      // its Catmull-Rom-interpolated destination quad (smooth overall warp).
+      const G = WARP_GRID;
+      const pts = s.warp;
+      for (let gy = 0; gy < G; gy++) {
+        for (let gx = 0; gx < G; gx++) {
+          const u0 = gx / G, u1 = (gx + 1) / G, v0 = gy / G, v1 = (gy + 1) / G;
+          const uvRect: [number, number, number, number] = [
+            b.x / w + (u0 * b.width) / w, b.y / h + (v0 * b.height) / h,
+            ((u1 - u0) * b.width) / w, ((v1 - v0) * b.height) / h,
+          ];
+          const clip = [
+            toClip(this.sampleWarp(pts, u0, v0)), toClip(this.sampleWarp(pts, u1, v0)),
+            toClip(this.sampleWarp(pts, u1, v1)), toClip(this.sampleWarp(pts, u0, v1)),
+          ];
+          this.compositor.drawTextureDistorted(s.layer.framebuffer, s.contentTexture, this.doc, uvRect, clip);
+        }
+      }
+    } else if (s.quad) {
       const uvRect: [number, number, number, number] = [b.x / w, b.y / h, b.width / w, b.height / h];
-      // Reuse the affine path's doc→clip convention (no flip): doc(X,Y) → clip(2X/w−1, 2Y/h−1).
-      const clip = s.quad.map((p) => ({ x: (2 * p.x) / w - 1, y: (2 * p.y) / h - 1 }));
+      const clip = s.quad.map(toClip);
       this.compositor.drawTextureDistorted(s.layer.framebuffer, s.contentTexture, this.doc, uvRect, clip);
     } else {
       this.compositor.drawTextureTransformed(s.layer.framebuffer, s.contentTexture, this.doc, s.t);
@@ -1860,6 +1961,12 @@ export class PaintEngine {
         this.beginTransform();
         this.beginDistort();
         this.setDistortCorners(a.corners as { x: number; y: number }[]);
+        this.endTransform();
+        break;
+      case 'warp':
+        this.beginTransform();
+        this.beginWarp();
+        this.setWarpPoints(a.points as { x: number; y: number }[]);
         this.endTransform();
         break;
 

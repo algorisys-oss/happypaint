@@ -960,7 +960,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           overlayCtx.clearRect(0, 0, v.width, v.height);
           if (guidesActive() && guidesState.visible) drawGuides(overlayCtx, v, viewportState, docSize());
           if (documentState.transformPending && xform) {
-            if (engine.distortActive) {
+            if (engine.warpActive) {
+              drawWarpBox(overlayCtx);
+            } else if (engine.distortActive) {
               drawDistortBox(overlayCtx);
             } else {
               const b = engine.transformBounds;
@@ -1279,6 +1281,68 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.restore();
     };
 
+    // ── Mesh warp (Move tool → Warp) ──
+    let warpDrag: number | null = null;
+    const WARP_N = 4;
+    const grabWarpPoint = (p: Pt): boolean => {
+      const pts = engine.warpPoints;
+      if (!pts) return false;
+      const hitR = HANDLE_HIT_PX / viewportState.scale;
+      for (let i = 0; i < pts.length; i++) {
+        if (Math.hypot(p.x - pts[i].x, p.y - pts[i].y) <= hitR) {
+          warpDrag = i;
+          return true;
+        }
+      }
+      return false;
+    };
+    const dragWarpPoint = (p: Pt) => {
+      const pts = engine.warpPoints;
+      if (warpDrag == null || !pts) return;
+      const next = pts.map((c) => ({ x: c.x, y: c.y }));
+      next[warpDrag] = { x: p.x, y: p.y };
+      engine.setWarpPoints(next);
+      markDirty();
+    };
+    const drawWarpBox = (ctx: CanvasRenderingContext2D) => {
+      const pts = engine.warpPoints;
+      if (!pts) return;
+      const v = viewSize();
+      const doc = docSize();
+      const sp = pts.map((c) => documentToScreen(c, viewportState, v, doc));
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(80,160,255,0.6)';
+      for (let r = 0; r < WARP_N; r++) {
+        ctx.beginPath();
+        for (let c = 0; c < WARP_N; c++) {
+          const s = sp[r * WARP_N + c];
+          if (c === 0) ctx.moveTo(s.x, s.y);
+          else ctx.lineTo(s.x, s.y);
+        }
+        ctx.stroke();
+      }
+      for (let c = 0; c < WARP_N; c++) {
+        ctx.beginPath();
+        for (let r = 0; r < WARP_N; r++) {
+          const s = sp[r * WARP_N + c];
+          if (r === 0) ctx.moveTo(s.x, s.y);
+          else ctx.lineTo(s.x, s.y);
+        }
+        ctx.stroke();
+      }
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+      for (let i = 0; i < sp.length; i++) {
+        ctx.beginPath();
+        ctx.arc(sp[i].x, sp[i].y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = i === warpDrag ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
     const ensureXform = (): DocTransform | null => {
       if (!xform) {
         engine.beginTransform();
@@ -1343,6 +1407,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         (dm) => {
           if (dm && engine.moveActive && !engine.distortActive) {
             engine.beginDistort();
+            markDirty();
+          }
+        },
+        { defer: true },
+      ),
+    );
+
+    // Toggling Warp switches the box to a draggable mesh lattice.
+    createEffect(
+      on(
+        () => documentState.warpMode,
+        (wm) => {
+          if (wm && engine.moveActive && !engine.warpActive) {
+            engine.beginWarp();
             markDirty();
           }
         },
@@ -2329,6 +2407,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const t = ensureXform();
           if (!t) return;
           const p = toDocRaw(e.clientX, e.clientY);
+          // Warp: drag the mesh control points.
+          if (engine.warpActive) {
+            grabWarpPoint(p);
+            markDirty();
+            return;
+          }
           // Distort: only the 4 corner handles act (drag each freely).
           if (engine.distortActive) {
             grabDistortCorner(p);
@@ -2504,6 +2588,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           selectionExtend(e);
           return;
         }
+        if (tool === 'move' && warpDrag != null) {
+          dragWarpPoint(toDocRaw(e.clientX, e.clientY));
+          return;
+        }
         if (tool === 'move' && distortDrag != null) {
           dragDistortCorner(toDocRaw(e.clientX, e.clientY));
           return;
@@ -2648,6 +2736,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           moveStartDoc = null;
           handleDrag = null;
           distortDrag = null;
+          warpDrag = null;
         } else if (engine.liquifyActive) {
           engine.endLiquify();
         } else if (engine.smudgeActive) {
@@ -2718,6 +2807,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           moveStartDoc = null;
           handleDrag = null;
           distortDrag = null;
+          warpDrag = null;
         } else if (engine.liquifyActive) {
           engine.cancelLiquify();
         } else if (engine.smudgeActive) {

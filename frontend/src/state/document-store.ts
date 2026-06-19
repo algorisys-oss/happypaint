@@ -93,6 +93,8 @@ const [state, setState] = createStore<{
   transformPending: boolean;
   /** The active transform session is in free 4-corner distort mode. */
   distortMode: boolean;
+  /** The active transform session is in mesh-warp mode. */
+  warpMode: boolean;
   /** Bit depth actually in use this session (after any GPU downgrade). */
   activeColorDepth: ColorDepth | null;
 }>({
@@ -104,6 +106,7 @@ const [state, setState] = createStore<{
   saveStatus: 'saved',
   transformPending: false,
   distortMode: false,
+  warpMode: false,
   activeColorDepth: null,
 });
 
@@ -218,11 +221,15 @@ export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLa
 
 export function setTransformPending(pending: boolean): void {
   setState('transformPending', pending);
-  if (!pending) setState('distortMode', false); // a session end always exits distort
+  if (!pending) setState({ distortMode: false, warpMode: false }); // session end exits distort/warp
 }
 
 export function setDistortMode(on: boolean): void {
-  setState('distortMode', on);
+  setState({ distortMode: on, warpMode: on ? false : state.warpMode });
+}
+
+export function setWarpMode(on: boolean): void {
+  setState({ warpMode: on, distortMode: on ? false : state.distortMode });
 }
 
 export const transformRotate = (d: number) => handler?.transformRotate(d);

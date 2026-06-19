@@ -109,6 +109,7 @@ import { hexToRgb01 } from '../../engine/color/color';
 import {
   documentState,
   setDistortMode,
+  setWarpMode,
   transformApply,
   transformCancel,
   transformRotate,
@@ -1271,6 +1272,17 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
             onClick={() => setDistortMode(true)}
           >
             <Frame size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': documentState.warpMode }}
+            data-tip="Warp — bend the content with a mesh"
+            aria-label="Warp"
+            aria-pressed={documentState.warpMode}
+            disabled={!documentState.transformPending}
+            onClick={() => setWarpMode(true)}
+          >
+            <Grid3x3 size={ICON_SIZE} />
           </button>
           <button
             class="button button--icon"
