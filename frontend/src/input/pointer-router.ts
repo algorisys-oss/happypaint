@@ -63,6 +63,49 @@ export function createPointerRouter(
   /** Debug: log the first few moves of each stroke (pressure visibility). */
   let moveLogBudget = 0;
 
+  // ── Pen end-grace (bounce de-splitting) ──
+  // Budget digitisers (and some drivers) emit a spurious pointerup mid-stroke
+  // when tip pressure momentarily dips to ~0; the tip then re-engages and the
+  // stroke visually continues. Without coalescing, that commits one undo entry
+  // per fragment, so a single drawn line needs several undos. We DEFER a pen's
+  // end by a short grace window: if the same pen re-contacts close to where it
+  // lifted (in space + time), it's a bounce → continue the stroke; otherwise
+  // the timer commits the end as usual. Proximity is the real guard, so two
+  // *intentional* fast strokes (hatching) that land apart never merge.
+  const RECONNECT_MS = 80;
+  const RECONNECT_DIST2 = 16 * 16; // CSS px², squared distance from the lift point
+  let pendingEnd: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  const clearPendingEnd = () => {
+    if (!pendingEnd) return;
+    clearTimeout(pendingEnd.timer);
+    pendingEnd = null;
+  };
+  /** Commit a deferred pen end for real (grace expired or a new stroke arrived). */
+  const flushPendingEnd = () => {
+    if (!pendingEnd) return;
+    clearTimeout(pendingEnd.timer);
+    pendingEnd = null;
+    directPointerId = null;
+    releaseConstrainTouch();
+    paint.end();
+  };
+  /** Defer this pen pointer's end; the timer commits it if no re-contact lands. */
+  const scheduleEnd = (e: PointerEvent) => {
+    clearPendingEnd();
+    const timer = setTimeout(() => {
+      pendingEnd = null;
+      directPointerId = null;
+      releaseConstrainTouch();
+      paint.end();
+    }, RECONNECT_MS);
+    pendingEnd = { id: e.pointerId, x: e.clientX, y: e.clientY, timer };
+  };
+  /** Is `e` a re-contact close enough to a pending lift to be the same stroke? */
+  const reconnects = (e: PointerEvent): boolean =>
+    pendingEnd !== null &&
+    (e.clientX - pendingEnd.x) ** 2 + (e.clientY - pendingEnd.y) ** 2 <= RECONNECT_DIST2;
+
   /** Treat an extra touch as the constrain modifier if a pen/mouse owns input
    * and none is claimed yet. Returns true if this contact was consumed. */
   const claimConstrainTouch = (id: number): boolean => {
@@ -82,6 +125,19 @@ export function createPointerRouter(
    * was missed or arrived late (fast Apple Pencil lifts on iPadOS) — commit
    * it instead of swallowing the new stroke. */
   const beginDirect = (e: PointerEvent) => {
+    // A pen still in its end-grace window: a nearby re-contact is a bounce →
+    // continue the same stroke (one undo entry); a far one is a new stroke, so
+    // commit the deferred end first.
+    if (pendingEnd) {
+      if (e.pointerType === 'pen' && reconnects(e)) {
+        debug?.log(`  pen ${e.pointerId} re-contact → continue (bounce)`);
+        clearPendingEnd();
+        directPointerId = e.pointerId; // adopt id (a bounce may re-id the pen)
+        paint.extend(e);
+        return;
+      }
+      flushPendingEnd();
+    }
     if (directPointerId !== null) {
       debug?.log(`  stale stroke ${directPointerId} → commit`);
       paint.end();
@@ -255,11 +311,23 @@ export function createPointerRouter(
     if (touchMode && e.pointerType !== 'mouse') return;
     if (e.pointerType === 'pen') {
       palm.notePen(e.timeStamp, false);
-      // Self-heal a MISSED pointerdown (iPadOS Safari drops it on fast
-      // taps): a pen move with the tip engaged but no open stroke starts
-      // one. (No heal-END here — Safari can report buttons=0 on legit
-      // mid-stroke moves, which would truncate strokes.)
-      if (directPointerId === null && ((e.buttons & 1) !== 0 || e.pressure > 0)) {
+      if (pendingEnd && pendingEnd.id === e.pointerId) {
+        // Pen in its end-grace window: a tip-down move re-engaging near the lift
+        // point is a bounce → continue the stroke. A hover (or a move that has
+        // wandered off) is left for the grace timer to commit.
+        const tipDown = (e.buttons & 1) !== 0 || e.pressure > 0;
+        if (tipDown && reconnects(e)) {
+          debug?.log(`  pen ${e.pointerId} move re-engage → continue (bounce)`);
+          clearPendingEnd(); // falls through to extend; directPointerId still set
+        } else {
+          return;
+        }
+      } else if (directPointerId === null && (e.buttons & 1) !== 0) {
+        // Self-heal a MISSED pointerdown (iPadOS Safari drops it on fast taps):
+        // a pen move with the tip actually engaged (buttons, not mere hover
+        // pressure — which would spawn phantom strokes) and no open stroke
+        // starts one. (No heal-END here — Safari can report buttons=0 on legit
+        // mid-stroke moves, which would truncate strokes.)
         debug?.log(`move pen ${e.pointerId} tip-down, no stroke → begin (healed)`);
         recognizer.penOverride();
         beginDirect(e);
@@ -284,11 +352,18 @@ export function createPointerRouter(
     debug?.log(`${e.type === 'pointercancel' ? 'cancel' : 'up'} ${e.pointerType} ${e.pointerId}`);
     if (e.pointerType === 'pen') palm.notePenUp(e.timeStamp);
     if (e.pointerId === directPointerId) {
+      // Pen: defer the end briefly so a contact/pressure bounce (spurious up
+      // followed by re-contact) continues the same stroke instead of splitting
+      // it into a second undo entry. Pen ink is deliberate, so both up and
+      // cancel commit — just after the grace window.
+      if (e.pointerType === 'pen') {
+        scheduleEnd(e);
+        return;
+      }
       directPointerId = null;
       releaseConstrainTouch(); // the interaction owning the modifier ended
-      // Pen ink is deliberate: commit even on pointercancel (Safari sends
-      // cancel instead of up on fast lifts). Mouse cancel still drops.
-      if (e.type === 'pointercancel' && e.pointerType !== 'pen') paint.cancel();
+      // Mouse cancel drops the stroke; mouse up commits.
+      if (e.type === 'pointercancel') paint.cancel();
       else paint.end();
     } else if (e.pointerId === constrainTouchId) {
       releaseConstrainTouch();
@@ -309,6 +384,7 @@ export function createPointerRouter(
 
   return {
     dispose() {
+      clearPendingEnd();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerEnd);
