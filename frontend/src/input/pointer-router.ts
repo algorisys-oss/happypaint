@@ -67,13 +67,18 @@ export function createPointerRouter(
   // Budget digitisers (and some drivers) emit a spurious pointerup mid-stroke
   // when tip pressure momentarily dips to ~0; the tip then re-engages and the
   // stroke visually continues. Without coalescing, that commits one undo entry
-  // per fragment, so a single drawn line needs several undos. We DEFER a pen's
-  // end by a short grace window: if the same pen re-contacts close to where it
-  // lifted (in space + time), it's a bounce → continue the stroke; otherwise
-  // the timer commits the end as usual. Proximity is the real guard, so two
-  // *intentional* fast strokes (hatching) that land apart never merge.
-  const RECONNECT_MS = 80;
-  const RECONNECT_DIST2 = 16 * 16; // CSS px², squared distance from the lift point
+  // per fragment, so a single drawn line needs several undos — and, worse, the
+  // flattened fragment leaves a GAP because the next fragment starts a fresh
+  // sampler that can't interpolate across the seam. We DEFER a pen's end by a
+  // grace window: if the same pen re-contacts close to where it lifted (in
+  // space + time), it's a bounce → continue the stroke; otherwise the timer
+  // commits the end as usual. Proximity is the real guard, so two *intentional*
+  // strokes (hatching) that land apart never merge — which lets the time window
+  // be generous. SLOW, light tracing (a Huion H64 fluttering around its tip
+  // pressure threshold) is the worst case: dips last well over 80ms, so the
+  // window must be long enough to ride them out or the line comes out dashed.
+  const RECONNECT_MS = 200;
+  const RECONNECT_DIST2 = 24 * 24; // CSS px², squared distance from the lift point
   let pendingEnd: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
 
   const clearPendingEnd = () => {
