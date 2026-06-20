@@ -2097,6 +2097,34 @@ body {
   position: relative;
 }
 
+/* Floating "exit Zen" affordance — only mounted while chrome is hidden. Sits in
+   a corner, faint so it doesn't distract, solidifying on hover/focus. */
+.editor__zen-exit {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  border-radius: 8px;
+  background: var(--bg-panel, rgba(30, 30, 30, 0.6));
+  color: var(--fg-muted);
+  opacity: 0.35;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.editor__zen-exit:hover,
+.editor__zen-exit:focus-visible {
+  opacity: 1;
+  color: var(--fg);
+}
+
 /* ── Brush HUD ── */
 .brush-hud {
   position: absolute;

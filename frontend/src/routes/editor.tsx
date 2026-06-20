@@ -8,6 +8,7 @@ import Square from 'lucide-solid/icons/square';
 import ImageDown from 'lucide-solid/icons/image-down';
 import Image from 'lucide-solid/icons/image';
 import Pin from 'lucide-solid/icons/pin';
+import Minimize2 from 'lucide-solid/icons/minimize-2';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
 import Moon from 'lucide-solid/icons/moon';
 import Save from 'lucide-solid/icons/save';
@@ -52,7 +53,7 @@ const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
-import { isCompact, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { isCompact, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
 import { recordingState, toggleRecording } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
 import RecordingsDialog from '../components/recordings/recordings-dialog';
@@ -666,6 +667,19 @@ const Editor: Component = () => {
 
             <Show when={!uiState.chromeHidden}>
               <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} />
+            </Show>
+
+            {/* Zen mode hides all chrome incl. the toolbar that toggled it — keep
+                one always-visible affordance (besides Tab / four-finger tap). */}
+            <Show when={uiState.chromeHidden}>
+              <button
+                class="editor__zen-exit"
+                data-tip="Exit Zen mode (Tab)"
+                aria-label="Exit Zen mode"
+                onClick={() => toggleChrome()}
+              >
+                <Minimize2 size={18} />
+              </button>
             </Show>
 
             <Show when={uiState.helpOpen}>

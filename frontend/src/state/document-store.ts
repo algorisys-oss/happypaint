@@ -189,6 +189,21 @@ export function findLayerMeta(id: string, layers: LayerMeta[] = state.layers): L
   return null;
 }
 
+/**
+ * Why the active layer can't be cleared (a human-readable reason), or null if
+ * it can. Shared by the Delete shortcut and the toolbar Clear button so both
+ * give the same feedback instead of silently no-opping.
+ */
+export function activeLayerClearBlock(): string | null {
+  const id = state.activeLayerId;
+  const meta = id ? findLayerMeta(id) : null;
+  if (!meta) return 'No active layer';
+  if (meta.kind === 'group') return 'Select a layer to clear, not a group';
+  if (meta.locked) return 'Layer is locked';
+  if (meta.texts && meta.texts.length > 0) return 'Convert text layer to a paint layer first';
+  return null;
+}
+
 /** Toggle the lock flag on a paint layer. */
 export function toggleLocked(id: string): void {
   const meta = findLayerMeta(id);

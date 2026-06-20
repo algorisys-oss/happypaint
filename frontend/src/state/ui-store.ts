@@ -151,6 +151,11 @@ export function toggleBrushPanel(): void {
 
 export function toggleChrome(): void {
   setState('chromeHidden', (hidden) => !hidden);
+  if (state.chromeHidden) {
+    // Entering Zen: the chrome (incl. the button that got us here) is gone, so
+    // surface the ways back out.
+    flashNotice('Zen mode — Tab, ⊕ button, or four-finger tap to exit', 2600);
+  }
 }
 
 export function toggleGrayscale(on?: boolean): void {

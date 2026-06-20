@@ -40,6 +40,7 @@ import { createPressureProvider } from '../../input/pressure';
 import { brushState, effectiveBrush, setSize } from '../../state/brush-store';
 import { currentHex, pushRecent, setHex } from '../../state/color-store';
 import {
+  activeLayerClearBlock,
   addTextObject,
   bumpContentVersion,
   createTextLayer,
@@ -142,6 +143,20 @@ interface PaintCanvasProps {
 }
 
 const AUTOSAVE_DELAY_MS = 2000;
+
+/** True only for controls you TYPE into — text/number/search inputs,
+ *  textareas, contenteditable. Range sliders, checkboxes, colour swatches and
+ *  buttons return false so global canvas shortcuts keep firing while they hold
+ *  focus. */
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  if (target instanceof HTMLInputElement) {
+    const nonText = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file']);
+    return !nonText.has(target.type);
+  }
+  return false;
+}
 
 const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   const navigate = useNavigate();
@@ -2924,7 +2939,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     // ── Keyboard navigation ──
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      // Only bail when focus is in a TEXT-ENTRY control (typing). Sliders
+      // (range), checkboxes, colour swatches and buttons should NOT swallow
+      // canvas shortcuts — otherwise tapping e.g. a brush-size slider parks
+      // focus there and Ctrl+A / Delete silently stop working.
+      if (isTextEntryTarget(e.target)) return;
       // Settings dialog (incl. shortcut capture) owns the keyboard while open.
       if (uiState.settingsOpen) return;
       // An open adjustment session owns Enter/Esc (Apply/Cancel) and shouldn't
@@ -2996,13 +3015,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         e.preventDefault();
         return;
       }
+      // Tab: Zen mode — hide/show all chrome for a distraction-free canvas
+      // (Photoshop/Procreate convention). Ignore the modifier combos so
+      // Ctrl/Alt+Tab stay with the OS/browser.
+      if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        toggleChrome();
+        e.preventDefault();
+        return;
+      }
       if (e.key === 'Delete' || e.key === 'Backspace') {
-        const id = documentState.activeLayerId;
-        if (id) {
-          engine.clearLayer(id);
-          markDirty();
-          e.preventDefault();
+        e.preventDefault();
+        const block = activeLayerClearBlock();
+        if (block) {
+          flashNotice(block); // locked / group / text layer — say why, don't no-op silently
+          return;
         }
+        engine.clearLayer(documentState.activeLayerId!);
+        markDirty();
         return;
       }
       if (e.key === 'Escape') {

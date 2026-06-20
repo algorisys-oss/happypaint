@@ -107,6 +107,8 @@ import { colorState, currentHex, setPickerPos, togglePicker } from '../../state/
 import { pushEscape } from '../../utils/escape-stack';
 import { hexToRgb01 } from '../../engine/color/color';
 import {
+  activeLayerClearBlock,
+  clearLayer,
   documentState,
   setDistortMode,
   setWarpMode,
@@ -142,9 +144,11 @@ import {
 import type { LiquifyMode } from '../../state/tool-store';
 import { settingsState } from '../../state/settings-store';
 import {
+  flashNotice,
   isCompact,
   setToolbarPos,
   setToolbarSize,
+  toggleChrome,
   toggleLayersPanel,
   toggleToolbarOrientation,
   uiState,
@@ -1483,6 +1487,34 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
           onClick={() => redo()}
         >
           <Redo2 size={ICON_SIZE} />
+        </button>
+      </div>
+
+      <div class="toolbar__group" role="group" aria-label="Canvas">
+        <button
+          class="button button--icon"
+          data-tip="Clear layer (Delete · clears the selection if active)"
+          aria-label="Clear layer"
+          onClick={() => {
+            const block = activeLayerClearBlock();
+            if (block) {
+              flashNotice(block);
+              return;
+            }
+            clearLayer(documentState.activeLayerId!);
+          }}
+        >
+          <Trash2 size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': uiState.chromeHidden }}
+          data-tip="Zen mode — hide UI (Tab · four-finger tap)"
+          aria-label="Zen mode"
+          aria-pressed={uiState.chromeHidden}
+          onClick={() => toggleChrome()}
+        >
+          <Maximize2 size={ICON_SIZE} />
         </button>
       </div>
 
