@@ -629,7 +629,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     hardness: 0.85,
     flow: 1,
     opacity: 1,
-    sizePressure: 0.4,
+    // Strong pressure→width so the drybrush ink tapers thin-to-thick like a real
+    // loaded brush (matches the Sumi-e feel), not just lightens.
+    sizePressure: 0.85,
     // Drybrush ink — expressive: pressure lightens the stroke (ink-wash feel).
     flowPressure: 0.4,
     smoothing: 0.3,
@@ -1187,8 +1189,10 @@ export const BRUSH_PRESETS: BrushPreset[] = [
           curve: [{ x: 0, y: 0.22 }, { x: 0.25, y: 0.62 }, { x: 0.55, y: 0.9 }, { x: 1, y: 1 }],
         },
       ],
-      // Size→pressure: a soft lead spreads modestly as you bear down.
-      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] }],
+      // Size→pressure: a soft 6B lead has wide width range — a light touch is
+      // skinny graphite, bearing down lays a broad dark stroke (stronger taper
+      // to match the Sumi-e thick-thin feel).
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.3 }, { x: 1, y: 1 }] }],
       // Hardness→pressure: feathered at a light touch, crisper when pressed
       // (multiplies the base 0.5 hardness, so it never gets hard-edged).
       hardness: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.6 }, { x: 1, y: 1 }] }],
@@ -1229,7 +1233,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     hardness: 0.5,
     flow: 0.6,
     opacity: 1,
-    sizePressure: 0.4,
+    // Stronger pressure→width: a light touch lays a fine coloured line, pressing
+    // broadens it for the same thick-thin range as the graphite pencils.
+    sizePressure: 0.7,
     flowPressure: 0.7,
     smoothing: 0.15,
     wash: false,
