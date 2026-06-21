@@ -29,6 +29,15 @@ export interface PaintSink {
    * decides whether it means anything (e.g. constrain a marquee).
    */
   secondaryContact?(active: boolean): void;
+  /**
+   * The pen lifted but its end is being DEFERRED — a possible tip-pressure
+   * bounce during slow tracing (see the end-grace logic below). The stroke is
+   * provisionally paused: it may resume on a nearby re-contact, or commit when
+   * the grace window expires. The sink uses this to pause "draw-and-hold"
+   * detection (QuickShape) so a momentary tip dip isn't mistaken for an
+   * intentional hold and snapped to a shape. No-op for sinks that don't care.
+   */
+  strokeDeferred?(): void;
 }
 
 export type GestureSink = Omit<
@@ -47,6 +56,15 @@ export function createPointerRouter(
 ): PointerRouter {
   const debug = createInputDebug();
   const palm = createPalmRejector();
+  // Milliseconds since the previous logged event — exposes dip durations during
+  // a budget pen's tip chatter (the up→down gap), which is what we tune the
+  // reconnect window against. Cheap; only computed when ?debug is on.
+  let lastLogTs = 0;
+  const dt = (e: { timeStamp: number }): string => {
+    const d = lastLogTs ? Math.round(e.timeStamp - lastLogTs) : 0;
+    lastLogTs = e.timeStamp;
+    return `+${d}ms`;
+  };
   const recognizer: GestureRecognizer = createGestureRecognizer({
     strokeBegin: (e) => paint.begin(e),
     strokeMove: (e) => paint.extend(e),
@@ -75,12 +93,54 @@ export function createPointerRouter(
   // commits the end as usual. Proximity is the real guard, so two *intentional*
   // strokes (hatching) that land apart never merge — which lets the time window
   // be generous. SLOW, light tracing (a Huion H64 fluttering around its tip
-  // pressure threshold) is the worst case: dips last well over 80ms, so the
-  // window must be long enough to ride them out or the line comes out dashed.
-  const RECONNECT_MS = 200;
-  const RECONNECT_DIST2 = 24 * 24; // CSS px², squared distance from the lift point
-  let pendingEnd: { id: number; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
+  // pressure threshold) is the worst case: dips can last well past any fixed
+  // window, so a single 200ms timer still left slow strokes dashed.
+  //
+  // The fix: BUFFER-AND-REPLAY the dip's real path. A H64 trace proved the pen
+  // keeps emitting pointermoves *during* the dip (buttons=0 / pressure 0) that
+  // carry its true positions as it traces on — the driver just flags them as
+  // "hover". The old code threw them away and, on re-contact, drew a straight
+  // line from lift→re-contact (the spurious "connector"). Instead we now buffer
+  // those hover positions while the end is deferred and, when the tip
+  // re-engages, REPLAY them into the same stroke — so the ink follows the pen's
+  // actual curve, no chord and no gap. If the pen never re-engages (a genuine
+  // lift), the buffer is DISCARDED on commit, so no phantom trail is left.
+  //
+  // The proximity anchor SLIDES to follow each buffered hover (not pinned to the
+  // lift): a continuous chatter-trace can wander a whole letter away from where
+  // the dip began, and we must keep following it — replaying the real path makes
+  // that safe (no long straight bridge results). The hard cap (RECONNECT_MAX_MS)
+  // still commits a pen left resting; `strokeDeferred` pauses QuickShape's hold
+  // timer meanwhile so a dip isn't mistaken for an intentional draw-and-hold.
+  // Continue a stroke across a lift ONLY when real positions were captured in
+  // between (buffered hover) — we never draw a blind straight bridge, so a fresh
+  // stroke can't be fused to the last one by a phantom connector. The chatter
+  // keeps itself alive through its continuous hover stream (re-arming the timer
+  // every ~16ms), so the timeout can be short: a genuine lift stops the hover and
+  // commits within RECONNECT_MS, before the next stroke starts.
+  const RECONNECT_MS = 110; // commit this long after the hover stream stops (a real lift)
+  const RECONNECT_MAX_MS = 500; // absolute cap from the lift — still rides the H64's ~400ms dips
+  const RECONNECT_DIST2 = 24 * 24; // CSS px², squared distance from the (sliding) anchor
+  const MAX_DIP_POINTS = 256; // defensive cap on a single dip's buffered path
+  let pendingEnd: {
+    id: number;
+    x: number;
+    y: number;
+    startedAt: number;
+    /** Real hover positions captured during the dip, replayed on re-contact. */
+    buffered: PointerEvent[];
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
 
+  /** Flatten the deferred pen end into the engine and drop ownership. The dip's
+   * buffered path is DISCARDED here — a commit means no re-contact came, i.e. a
+   * genuine lift, so replaying it would smear phantom ink past the stroke. */
+  const commitEnd = () => {
+    pendingEnd = null;
+    directPointerId = null;
+    releaseConstrainTouch();
+    paint.end();
+  };
   const clearPendingEnd = () => {
     if (!pendingEnd) return;
     clearTimeout(pendingEnd.timer);
@@ -90,25 +150,48 @@ export function createPointerRouter(
   const flushPendingEnd = () => {
     if (!pendingEnd) return;
     clearTimeout(pendingEnd.timer);
-    pendingEnd = null;
-    directPointerId = null;
-    releaseConstrainTouch();
-    paint.end();
+    commitEnd();
+  };
+  /** A re-contact confirmed the dip: replay its buffered path into the stroke so
+   * the ink follows the pen's real curve, then drop the pending end (the caller
+   * extends with the re-contact point next). */
+  const resumeFromDip = () => {
+    if (!pendingEnd) return;
+    const path = pendingEnd.buffered;
+    clearPendingEnd();
+    for (const b of path) paint.extend(b);
   };
   /** Defer this pen pointer's end; the timer commits it if no re-contact lands. */
   const scheduleEnd = (e: PointerEvent) => {
     clearPendingEnd();
-    const timer = setTimeout(() => {
-      pendingEnd = null;
-      directPointerId = null;
-      releaseConstrainTouch();
-      paint.end();
-    }, RECONNECT_MS);
-    pendingEnd = { id: e.pointerId, x: e.clientX, y: e.clientY, timer };
+    const timer = setTimeout(commitEnd, RECONNECT_MS);
+    pendingEnd = { id: e.pointerId, x: e.clientX, y: e.clientY, startedAt: e.timeStamp, buffered: [], timer };
+    paint.strokeDeferred?.(); // pause draw-and-hold detection while the tip is up
   };
-  /** Is `e` a re-contact close enough to a pending lift to be the same stroke? */
+  /**
+   * A nearby hover during the grace window: the pen is still tracing on, below
+   * its tip-activation threshold. Capture its position (to replay on resume),
+   * slide the anchor to follow it, and re-arm the short timer. Past the hard cap,
+   * commit now (a resting pen).
+   */
+  const extendGrace = (e: PointerEvent) => {
+    if (!pendingEnd) return;
+    if (e.timeStamp - pendingEnd.startedAt >= RECONNECT_MAX_MS) {
+      flushPendingEnd();
+      return;
+    }
+    if (pendingEnd.buffered.length < MAX_DIP_POINTS) pendingEnd.buffered.push(e);
+    pendingEnd.x = e.clientX;
+    pendingEnd.y = e.clientY;
+    clearTimeout(pendingEnd.timer);
+    pendingEnd.timer = setTimeout(commitEnd, RECONNECT_MS);
+  };
+  /** Is `e` a re-contact that continues the deferred stroke? Requires BOTH a
+   * captured dip path to replay (so we never bridge blind — no phantom connector
+   * to a genuinely new stroke) AND proximity to where the pen last hovered. */
   const reconnects = (e: PointerEvent): boolean =>
     pendingEnd !== null &&
+    pendingEnd.buffered.length > 0 &&
     (e.clientX - pendingEnd.x) ** 2 + (e.clientY - pendingEnd.y) ** 2 <= RECONNECT_DIST2;
 
   /** Treat an extra touch as the constrain modifier if a pen/mouse owns input
@@ -136,7 +219,7 @@ export function createPointerRouter(
     if (pendingEnd) {
       if (e.pointerType === 'pen' && reconnects(e)) {
         debug?.log(`  pen ${e.pointerId} re-contact → continue (bounce)`);
-        clearPendingEnd();
+        resumeFromDip(); // replay the dip's real path, then extend to here
         directPointerId = e.pointerId; // adopt id (a bounce may re-id the pen)
         paint.extend(e);
         return;
@@ -156,7 +239,7 @@ export function createPointerRouter(
     }
     paint.begin(e);
     moveLogBudget = 3;
-    debug?.log(`  begin stroke ${e.pointerId} p=${e.pressure.toFixed(2)}`);
+    debug?.log(`  begin stroke ${e.pointerId} p=${e.pressure.toFixed(2)} ${dt(e)}`);
   };
 
   // ── iOS Safari: Touch Events are the reliable Apple Pencil path ──
@@ -287,7 +370,7 @@ export function createPointerRouter(
 
   const onPointerDown = (e: PointerEvent) => {
     if (touchMode && e.pointerType !== 'mouse') return;
-    debug?.log(`down ${e.pointerType} ${e.pointerId} btn=${e.button}/${e.buttons}`);
+    debug?.log(`down ${e.pointerType} ${e.pointerId} btn=${e.button}/${e.buttons} ${dt(e)}`);
     if (e.pointerType === 'pen') {
       palm.notePen(e.timeStamp, true);
       // Pen always wins: a palm that slipped past rejection (landed during a
@@ -318,13 +401,16 @@ export function createPointerRouter(
       palm.notePen(e.timeStamp, false);
       if (pendingEnd && pendingEnd.id === e.pointerId) {
         // Pen in its end-grace window: a tip-down move re-engaging near the lift
-        // point is a bounce → continue the stroke. A hover (or a move that has
-        // wandered off) is left for the grace timer to commit.
+        // point is a bounce → continue the stroke. A *hover* near the lift point
+        // means the pen is still lingering on/just above the surface (a tip dip
+        // during slow tracing) → re-arm the grace window so the dip can't split
+        // the stroke. A move that has wandered off is left for the timer.
         const tipDown = (e.buttons & 1) !== 0 || e.pressure > 0;
         if (tipDown && reconnects(e)) {
           debug?.log(`  pen ${e.pointerId} move re-engage → continue (bounce)`);
-          clearPendingEnd(); // falls through to extend; directPointerId still set
+          resumeFromDip(); // replay the dip's real path; falls through to extend
         } else {
+          if (reconnects(e)) extendGrace(e); // nearby hover → buffer + keep waiting
           return;
         }
       } else if (directPointerId === null && (e.buttons & 1) !== 0) {
@@ -354,7 +440,7 @@ export function createPointerRouter(
 
   const onPointerEnd = (e: PointerEvent) => {
     if (touchMode && e.pointerType !== 'mouse') return;
-    debug?.log(`${e.type === 'pointercancel' ? 'cancel' : 'up'} ${e.pointerType} ${e.pointerId}`);
+    debug?.log(`${e.type === 'pointercancel' ? 'cancel' : 'up'} ${e.pointerType} ${e.pointerId} ${dt(e)}`);
     if (e.pointerType === 'pen') palm.notePenUp(e.timeStamp);
     if (e.pointerId === directPointerId) {
       // Pen: defer the end briefly so a contact/pressure bounce (spurious up

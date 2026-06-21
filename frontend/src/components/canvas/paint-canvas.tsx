@@ -2332,6 +2332,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     }
 
     const paintSink: PaintSink = {
+      // The pen lifted into the router's end-grace window (a possible tip-pressure
+      // dip during slow tracing). Pause QuickShape's idle timer: a real
+      // draw-and-hold keeps the tip down (never defers), so this only suppresses
+      // an accidental shape snap during a dip. A genuine resume re-arms the timer
+      // via the next noteShapePoint; a real end resets it.
+      strokeDeferred() {
+        clearShapeHold();
+      },
       begin(e) {
         if (replayActive || replayState.exporting) return; // disabled during replay/export
         // Color-to-Alpha eyedropper armed: this click samples the target colour
