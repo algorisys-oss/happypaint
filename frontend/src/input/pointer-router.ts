@@ -464,6 +464,13 @@ export function createPointerRouter(
     }
   };
 
+  // Press-and-hold (the touch-and-hold eyedropper, QuickShape, etc.) otherwise
+  // trips the system context-menu gesture on Windows/Edge touch and Android,
+  // which then swallows the follow-up pointermove/up — freezing the loupe. Kill
+  // the canvas context menu so the hold stays ours. (Right-click on desktop has
+  // no menu here anyway.)
+  const onContextMenu = (e: Event) => e.preventDefault();
+  canvas.addEventListener('contextmenu', onContextMenu);
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerEnd);
@@ -476,6 +483,7 @@ export function createPointerRouter(
   return {
     dispose() {
       clearPendingEnd();
+      canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerEnd);

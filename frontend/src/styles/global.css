@@ -2667,6 +2667,13 @@ body {
   display: block;
   cursor: crosshair;
   touch-action: none;
+  /* iOS hijacks a stationary long-press with its magnifier/selection callout,
+     which then swallows every touchmove/touchend — freezing the touch-and-hold
+     eyedropper and orphaning its loupe. -webkit-touch-callout doesn't inherit
+     from body, so suppress it (and selection) on the canvas itself. */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .paint-canvas--move {

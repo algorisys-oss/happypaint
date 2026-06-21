@@ -961,6 +961,69 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     });
     const docSize = () => ({ width: props.docWidth, height: props.docHeight });
 
+    // Eyedropper loupe (touch-and-hold / drag): Procreate-style split circle that
+    // floats above the finger — top half = colour under the crosshair (live),
+    // bottom half = the colour that was active before the pick started. `previous`
+    // is captured once at the start of the hold so it stays the "before" colour.
+    let loupe: { x: number; y: number; current: string; previous: string } | null = null;
+    // Mouse/pen eyedropper drag: Alt+press starts it, moving the pointer keeps
+    // sampling live (loupe follows), release commits. Touch uses the hold gesture
+    // instead. While true, the orphan-clearing move listener leaves the loupe be.
+    let eyedropDrag = false;
+
+    const drawEyedropperLoupe = (ctx: CanvasRenderingContext2D) => {
+      if (!loupe) return;
+      const v = viewSize();
+      const R = 30; // circle radius, CSS px
+      const GAP = 46; // how far above the finger the loupe floats
+      // Float above the touch point so the finger doesn't cover it; flip below
+      // when near the top edge, and clamp horizontally to stay on-canvas.
+      const cx = Math.max(R + 2, Math.min(v.width - R - 2, loupe.x));
+      let cy = loupe.y - GAP;
+      if (cy - R < 2) cy = loupe.y + GAP;
+      ctx.save();
+      // Drop shadow on the disc.
+      ctx.shadowColor = 'rgba(0,0,0,0.35)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.fillStyle = '#000';
+      ctx.fill();
+      ctx.restore();
+      ctx.save();
+      // Top half = newly sampled colour (PI→2PI sweeps over the top in y-down space).
+      ctx.beginPath();
+      ctx.moveTo(cx - R, cy);
+      ctx.arc(cx, cy, R, Math.PI, Math.PI * 2);
+      ctx.closePath();
+      ctx.fillStyle = loupe.current;
+      ctx.fill();
+      // Bottom half = previous colour.
+      ctx.beginPath();
+      ctx.moveTo(cx + R, cy);
+      ctx.arc(cx, cy, R, 0, Math.PI);
+      ctx.closePath();
+      ctx.fillStyle = loupe.previous;
+      ctx.fill();
+      // Divider + double ring (white over dark) so it reads on any background.
+      ctx.beginPath();
+      ctx.moveTo(cx - R, cy);
+      ctx.lineTo(cx + R, cy);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+      ctx.stroke();
+      ctx.restore();
+    };
+
     // ── Render loop ──
     const frame = () => {
       // Airbrush: while a stroke is held, spray dabs on a clock (no-op unless the
@@ -993,6 +1056,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           drawFillDraft(overlayCtx);
           drawShapeHandles(overlayCtx);
           drawTextTransformBox(overlayCtx);
+          drawEyedropperLoupe(overlayCtx);
         }
       }
       rafId = requestAnimationFrame(frame);
@@ -2342,6 +2406,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       begin(e) {
         if (replayActive || replayState.exporting) return; // disabled during replay/export
+        // Any fresh interaction clears a leftover eyedropper loupe — self-heals if
+        // a hold ever ends without its holdEnd reaching us.
+        if (loupe) {
+          loupe = null;
+          markDirty();
+        }
         // Color-to-Alpha eyedropper armed: this click samples the target colour
         // from the canvas (composited doc) and feeds it to the adjustment.
         if (adjustmentsState.sampling) {
@@ -2408,8 +2478,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           selectionBegin(e);
           return;
         }
-        // Alt+click (mouse/pen) = eyedropper, like every desktop paint app.
+        // Alt+drag (mouse/pen) = eyedropper, like every desktop paint app: sample
+        // on press and keep sampling live as the pointer drags (loupe follows),
+        // commit on release.
         if (e.altKey) {
+          eyedropDrag = true;
           pickAt({ x: e.clientX, y: e.clientY });
           return;
         }
@@ -2555,6 +2628,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       extend(e) {
+        // Eyedropper drag (Alt+mouse/pen): keep sampling the colour under the
+        // pointer; the loupe tracks and the active colour updates live.
+        if (eyedropDrag) {
+          pickAt({ x: e.clientX, y: e.clientY });
+          return;
+        }
         const tool = toolState.tool;
         // Fill mode: accumulate the path (coalesced for fidelity); the overlay
         // redraws the live silhouette each frame.
@@ -2692,6 +2771,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       end() {
+        // Eyedropper drag committed: the colour was already applied live; just
+        // drop the loupe.
+        if (eyedropDrag) {
+          eyedropDrag = false;
+          loupe = null;
+          markDirty();
+          return;
+        }
         pressureOf = null;
         snapLine = null;
         snapOrigin = null;
@@ -2775,6 +2862,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       cancel() {
+        if (eyedropDrag) {
+          eyedropDrag = false;
+          loupe = null;
+          markDirty();
+          return;
+        }
         pressureOf = null;
         snapLine = null;
         snapOrigin = null;
@@ -2859,9 +2952,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     const pickAt = (client: { x: number; y: number }) => {
-      const docPoint = screenToDocument(clientToLocal(client.x, client.y), viewportState, viewSize(), docSize());
+      const local = clientToLocal(client.x, client.y);
+      const docPoint = screenToDocument(local, viewportState, viewSize(), docSize());
       const hex = engine.pickColor(docPoint);
+      // Capture the pre-pick colour once (start of the hold), then keep it as the
+      // loupe's "previous" half for the rest of the drag.
+      const previous = loupe ? loupe.previous : currentHex();
       if (hex) setHex(hex);
+      loupe = { x: local.x, y: local.y, current: hex ?? previous, previous };
+      markDirty(); // repaint the overlay so the loupe follows the finger
     };
 
     const gestureSink: GestureSink = {
@@ -2904,10 +3003,39 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       holdBegin: pickAt,
       holdMove: pickAt,
-      holdEnd() {},
+      holdEnd() {
+        loupe = null;
+        markDirty(); // clear the loupe from the overlay
+      },
     };
 
     const router = createPointerRouter(canvas, paintSink, gestureSink);
+
+    // Eyedropper-loupe safety net. The loupe lives only while a single-finger
+    // hold is in progress; it's normally cleared by the recognizer's holdEnd on
+    // lift. But iOS can hijack a long-press (system callout / force-touch) and
+    // swallow the matching touchend, orphaning the loupe. A window-level release
+    // listener guarantees it clears the instant *any* pointer lifts — the picked
+    // colour was already committed live during the drag, so this only hides the
+    // overlay chip, never loses the selection.
+    const clearLoupe = () => {
+      if (loupe) {
+        loupe = null;
+        markDirty();
+      }
+    };
+    // Any non-touch activity (mouse move/click, pen) means the touch hold is over
+    // — so a lingering loupe is an orphan; clear it. Touch moves keep it alive via
+    // holdMove, so they're excluded here.
+    const clearLoupeIfNotTouch = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && !eyedropDrag) clearLoupe();
+    };
+    window.addEventListener('pointerup', clearLoupe);
+    window.addEventListener('pointercancel', clearLoupe);
+    window.addEventListener('touchend', clearLoupe);
+    window.addEventListener('touchcancel', clearLoupe);
+    window.addEventListener('pointermove', clearLoupeIfNotTouch);
+    window.addEventListener('pointerdown', clearLoupeIfNotTouch);
 
     // ── Wheel navigation ──
     const onWheel = (e: WheelEvent) => {
@@ -3171,6 +3299,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       registerAdjustmentHandler(null);
       setTransformPending(false);
       router.dispose();
+      window.removeEventListener('pointerup', clearLoupe);
+      window.removeEventListener('pointercancel', clearLoupe);
+      window.removeEventListener('touchend', clearLoupe);
+      window.removeEventListener('touchcancel', clearLoupe);
+      window.removeEventListener('pointermove', clearLoupeIfNotTouch);
+      window.removeEventListener('pointerdown', clearLoupeIfNotTouch);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('pointermove', onHover);
       canvas.removeEventListener('pointerleave', onHoverLeave);
