@@ -2,7 +2,9 @@
    readable single-column document on the app's themed background. */
 
 .legal {
-  min-height: 100vh;
+  /* The app shell is overflow:hidden, so the page must scroll within itself
+     (matches .docs) — otherwise long policies get clipped with no scrollbar. */
+  height: 100%;
   background: var(--bg);
   color: var(--fg);
   overflow-y: auto;
