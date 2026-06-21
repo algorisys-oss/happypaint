@@ -21,6 +21,13 @@ export default defineConfig({
         // The WebGL bundle is sizeable — don't skip precaching it.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
+        // Workbox's default navigation fallback serves the cached index.html for
+        // EVERY navigation request. That breaks the Google Drive OAuth popup: its
+        // navigation to /oauth-callback.html was being answered with the SPA shell
+        // (the app gallery loaded in the popup, the callback script never ran, so
+        // the auth code was never posted back and the dialog hung on "Connecting…").
+        // Exclude the callback page so the real static file is served instead.
+        navigateFallbackDenylist: [/oauth-callback\.html$/],
       },
       // Hash router + relative base (GitHub Pages friendly).
       manifest: {

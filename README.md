@@ -62,6 +62,8 @@ Uses [bun](https://bun.sh) as the package manager (lockfile: `bun.lock`).
 cd frontend
 bun install
 bun run dev        # dev server at http://localhost:5173
+bun run dev --host # also expose on the LAN — open the printed network URL on
+                   # an iPad/tablet (same Wi-Fi) to test pen/touch on-device
 ```
 
 Other scripts:

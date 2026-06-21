@@ -97,6 +97,16 @@ body {
   padding-top: 1.5rem;
   color: var(--fg-muted);
   font-size: 0.78rem;
+  line-height: 1.8;
+}
+
+.gallery__footer a {
+  color: var(--fg-muted);
+  text-decoration: underline;
+}
+
+.gallery__footer a:hover {
+  color: var(--accent);
 }
 
 .gallery__grid {

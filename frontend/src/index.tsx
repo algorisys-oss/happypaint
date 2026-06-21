@@ -13,6 +13,8 @@ initCloudStorage();
 const Gallery = lazy(() => import('./routes/gallery'));
 const Editor = lazy(() => import('./routes/editor'));
 const Docs = lazy(() => import('./routes/docs'));
+const Privacy = lazy(() => import('./routes/privacy'));
+const Terms = lazy(() => import('./routes/terms'));
 
 const root = document.getElementById('root');
 
@@ -26,6 +28,8 @@ render(
       <Route path="/" component={Gallery} />
       <Route path="/editor/:id?" component={Editor} />
       <Route path="/docs" component={Docs} />
+      <Route path="/privacy" component={Privacy} />
+      <Route path="/terms" component={Terms} />
     </HashRouter>
   ),
   root,

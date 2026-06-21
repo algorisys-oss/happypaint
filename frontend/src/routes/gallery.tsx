@@ -250,6 +250,8 @@ const Gallery: Component = () => {
       <footer class="gallery__footer">
         © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd · HappyPaint v{__APP_VERSION__} · Made
         with ❤️ in India
+        <br />
+        <A href="/privacy">Privacy Policy</A> · <A href="/terms">Terms of Service</A>
       </footer>
     </main>
   );
