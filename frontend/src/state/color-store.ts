@@ -30,12 +30,12 @@ function loadPickerPos(): PickerPos | null {
   return null;
 }
 
-export type PickerMode = 'square' | 'wheel' | 'sliders';
+export type PickerMode = 'square' | 'wheel' | 'triangle' | 'sliders';
 
 function loadPickerMode(): PickerMode {
   try {
     const m = localStorage.getItem(PICKER_MODE_KEY);
-    if (m === 'square' || m === 'wheel' || m === 'sliders') return m;
+    if (m === 'square' || m === 'wheel' || m === 'triangle' || m === 'sliders') return m;
   } catch {
     /* storage unavailable */
   }

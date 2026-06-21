@@ -1,4 +1,4 @@
-import { type Component, For, Show, Switch, Match } from 'solid-js';
+import { type Component, For, Show, Switch, Match, createEffect } from 'solid-js';
 import Plus from 'lucide-solid/icons/plus';
 import X from 'lucide-solid/icons/x';
 import {
@@ -11,7 +11,7 @@ import {
   setPickerMode,
 } from '../../state/color-store';
 import type { PickerMode } from '../../state/color-store';
-import { hsvToHex } from '../../engine/color/color';
+import { hsvToHex, hsvToRgb01 } from '../../engine/color/color';
 
 /**
  * ColorPicker — switchable HSV pickers (Square SV+hue, hue Wheel, Sliders) plus
@@ -60,8 +60,51 @@ const RING_GRADIENT = 'conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)'
 const MODES: Array<{ id: PickerMode; label: string }> = [
   { id: 'square', label: 'Square' },
   { id: 'wheel', label: 'Wheel' },
+  { id: 'triangle', label: 'Triangle' },
   { id: 'sliders', label: 'Sliders' },
 ];
+
+// ── HSV triangle geometry (corners in fractional 0..1 box coords) ──
+// Hue (full S+V) at top, white bottom-right, black bottom-left. A point's
+// barycentric weights map to S/V: V = wHue + wWhite (= 1 − wBlack), S = wHue / V.
+const TRI = {
+  hue: { x: 0.5, y: 0.04 },
+  white: { x: 0.95, y: 0.74 },
+  black: { x: 0.05, y: 0.74 },
+};
+
+/** Barycentric weights [hue, white, black] of a fractional point in the box. */
+function triBary(px: number, py: number): [number, number, number] {
+  const { hue: a, white: b, black: c } = TRI;
+  const den = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+  const wa = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / den;
+  const wb = ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / den;
+  return [wa, wb, 1 - wa - wb];
+}
+
+/** Paint the SV triangle for hue `h` into a square canvas (transparent outside). */
+function drawTriangle(ctx: CanvasRenderingContext2D, size: number, h: number): void {
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const [wHue, wWhite, wBlack] = triBary((px + 0.5) / size, (py + 0.5) / size);
+      const i = (py * size + px) * 4;
+      if (wHue < 0 || wWhite < 0 || wBlack < 0) {
+        d[i + 3] = 0;
+        continue;
+      }
+      const v = wHue + wWhite;
+      const s = v > 0 ? wHue / v : 0;
+      const [r, g, b] = hsvToRgb01(h, s, v);
+      d[i] = r * 255;
+      d[i + 1] = g * 255;
+      d[i + 2] = b * 255;
+      d[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
 
 const ColorPicker: Component = () => {
   const hueColor = () => `hsl(${colorState.h}, 100%, 50%)`;
@@ -84,6 +127,52 @@ const ColorPicker: Component = () => {
   const ringCursor = () => {
     const a = ((colorState.h - 90) * Math.PI) / 180;
     return { x: 50 + 42 * Math.cos(a), y: 50 + 42 * Math.sin(a) };
+  };
+
+  const triDrag = makeDrag((el, e) => {
+    const r = el.getBoundingClientRect();
+    let [wHue, wWhite, wBlack] = triBary((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+    // Outside the triangle: clamp negative weights and renormalise (projects the
+    // grab onto the nearest valid S/V).
+    wHue = Math.max(0, wHue);
+    wWhite = Math.max(0, wWhite);
+    wBlack = Math.max(0, wBlack);
+    const sum = wHue + wWhite + wBlack || 1;
+    const v = (wHue + wWhite) / sum;
+    const s = v > 0 ? wHue / sum / v : 0;
+    setHsv({ s: clamp01(s), v: clamp01(v) });
+  });
+
+  // Triangle cursor: place at the barycentric position of the current S/V.
+  const triCursor = () => {
+    const wHue = colorState.s * colorState.v;
+    const wWhite = colorState.v * (1 - colorState.s);
+    const wBlack = 1 - colorState.v;
+    return {
+      x: (wHue * TRI.hue.x + wWhite * TRI.white.x + wBlack * TRI.black.x) * 100,
+      y: (wHue * TRI.hue.y + wWhite * TRI.white.y + wBlack * TRI.black.y) * 100,
+    };
+  };
+
+  const TriangleSv: Component = () => {
+    let canvas: HTMLCanvasElement | undefined;
+    createEffect(() => {
+      const h = colorState.h; // re-render the triangle whenever hue changes
+      const ctx = canvas?.getContext('2d');
+      if (ctx) drawTriangle(ctx, canvas!.width, h);
+    });
+    return (
+      <div
+        class="color-picker__tri"
+        onPointerDown={triDrag.onPointerDown}
+        onPointerMove={triDrag.onPointerMove}
+        onPointerUp={triDrag.onPointerUp}
+        onPointerCancel={triDrag.onPointerCancel}
+      >
+        <canvas ref={canvas} width={150} height={150} class="color-picker__tri-canvas" />
+        <div class="color-picker__tri-cursor" style={{ left: `${triCursor().x}%`, top: `${triCursor().y}%` }} />
+      </div>
+    );
   };
 
   const SvSquare: Component = () => (
@@ -163,6 +252,24 @@ const ColorPicker: Component = () => {
             </div>
             <div class="color-picker__wheel-sv">
               <SvSquare />
+            </div>
+          </div>
+        </Match>
+
+        <Match when={colorState.pickerMode === 'triangle'}>
+          <div class="color-picker__wheel">
+            <div
+              class="color-picker__ring"
+              style={{ background: RING_GRADIENT }}
+              onPointerDown={ringDrag.onPointerDown}
+              onPointerMove={ringDrag.onPointerMove}
+              onPointerUp={ringDrag.onPointerUp}
+              onPointerCancel={ringDrag.onPointerCancel}
+            >
+              <div class="color-picker__ring-cursor" style={{ left: `${ringCursor().x}%`, top: `${ringCursor().y}%` }} />
+            </div>
+            <div class="color-picker__wheel-tri">
+              <TriangleSv />
             </div>
           </div>
         </Match>

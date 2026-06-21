@@ -818,8 +818,11 @@ body {
 .toolbar__color-button {
   width: 1.9rem;
   height: 1.9rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  /* Circular swatch with a theme-aware ring so the current colour stays clearly
+     visible against any chrome — incl. a near-black swatch on the dark theme. */
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--fg-muted), 0 1px 2px rgba(0, 0, 0, 0.35);
   cursor: pointer;
   padding: 0;
 }
@@ -951,6 +954,41 @@ body {
 .color-picker__wheel-sv .color-picker__sv {
   aspect-ratio: auto;
   height: 100%;
+}
+
+/* Triangle mode — SV triangle inscribed in the hue ring. */
+.color-picker__wheel-tri {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58%;
+  height: 58%;
+  transform: translate(-50%, -50%);
+}
+
+.color-picker__tri {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.color-picker__tri-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.color-picker__tri-cursor {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 /* Sliders mode */
