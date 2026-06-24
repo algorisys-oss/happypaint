@@ -289,7 +289,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
   // ── Brush-size cursor ring (mouse/pen, brushy tools): a circle matching the
   // brush diameter so you can gauge size before painting. ──
-  const [cursor, setCursor] = createSignal<{ x: number; y: number } | null>(null);
+  // tiltX/tiltY are the raw PointerEvent degrees (0 for mouse) so the cursor can
+  // preview a tilt-angled chisel dab; see cursorTransform().
+  const [cursor, setCursor] = createSignal<{
+    x: number;
+    y: number;
+    tiltX: number;
+    tiltY: number;
+  } | null>(null);
   const cursorTool = () =>
     toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';
   // Square-tipped brushes (Flat Brush, Chisel Marker, the Square tip) stamp a
@@ -299,13 +306,39 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const tip = getTip(brushState.tipId);
     return tip.kind === 'auto' && tip.shape === 'square';
   };
+  // Tilt-angled dab preview: when a tilt-oriented brush (rotation source = 'tilt',
+  // i.e. the default — NOT 'angle'/'none') has tiltStrength > 0, the engine rotates
+  // and squashes each dab to the pen's tilt azimuth (brush-engine tiltShape). Mirror
+  // that exact math here so the hover cursor previews the chisel angle before you
+  // draw. Pen-only — mouse reports zero tilt, so this degenerates to the identity
+  // transform and the cursor stays a plain circle/square. Returns a CSS transform.
+  const cursorTransform = () => {
+    const base = 'translate(-50%, -50%)';
+    if (toolState.tool === 'smudge') return base;
+    const c = cursor();
+    if (!c) return base;
+    const txN = Math.max(-1, Math.min(1, c.tiltX / 90));
+    const tyN = Math.max(-1, Math.min(1, c.tiltY / 90));
+    const mag = Math.min(1, Math.hypot(txN, tyN));
+    const eb = effectiveBrush();
+    const src = eb.dynamics?.rotation?.source; // undefined ⇒ default 'tilt'
+    const tiltOriented = (src === undefined || src === 'tilt') && eb.tiltStrength > 0;
+    if (!tiltOriented || mag < 1e-4) return base;
+    const MIN_ASPECT = 0.3; // matches brush-engine tiltShape
+    const aspect = 1 - mag * eb.tiltStrength * (1 - MIN_ASPECT);
+    const sc = Math.sqrt(aspect); // major axis along local X (1/sc), minor along Y (sc)
+    // atan2(tilt) is the doc-space dab azimuth; add the view rotation so the cursor
+    // lines up with the dab as displayed when the canvas is rotated.
+    const theta = Math.atan2(tyN, txN) + viewportState.rotation;
+    return `${base} rotate(${theta}rad) scale(${(1 / sc).toFixed(4)}, ${sc.toFixed(4)})`;
+  };
   const updateCursor = (e: PointerEvent) => {
     if (e.pointerType === 'touch' || !cursorTool() || !canvasRef) {
       setCursor(null);
       return;
     }
     const r = canvasRef.getBoundingClientRect();
-    setCursor({ x: e.clientX - r.left, y: e.clientY - r.top });
+    setCursor({ x: e.clientX - r.left, y: e.clientY - r.top, tiltX: e.tiltX, tiltY: e.tiltY });
   };
 
   const cancelTextEditor = () => setTextEdit(null);
@@ -3422,6 +3455,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 top: `${c().y}px`,
                 width: `${d()}px`,
                 height: `${d()}px`,
+                transform: cursorTransform(),
               }}
             />
           );
