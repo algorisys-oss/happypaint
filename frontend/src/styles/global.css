@@ -2488,14 +2488,20 @@ body {
 .layer-panel__multibar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.35rem;
   padding: 0.35rem 0.5rem;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elevated));
 }
 
+.layer-panel__multibar .button--small {
+  flex: none;
+}
+
 .layer-panel__multibar-count {
   flex: 1;
+  min-width: max-content;
   font-size: 0.78rem;
   color: var(--fg-muted);
 }

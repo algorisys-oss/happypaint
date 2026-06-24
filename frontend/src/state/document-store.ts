@@ -70,6 +70,8 @@ export interface DocumentHandler {
   rasterizeTextLayer(id: string): void;
   /** Merge all visible layers into a new layer on top (originals kept); returns its id. */
   stampVisible(): string | null;
+  /** Flatten the whole document to a single layer (discards the rest); returns its id. */
+  flattenImage(): string | null;
   /** Create a non-destructive adjustment layer above the active node; returns its id. */
   createAdjustmentLayer(kind: AdjustmentKind): string | null;
   /** Live preview of an adjustment layer's params during a drag (no undo step). */
@@ -249,6 +251,7 @@ export const removeTextObject = (id: string, index: number): void =>
 export const textLayerAt = (p: { x: number; y: number }) => handler?.textLayerAt(p) ?? null;
 export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLayer(id);
 export const stampVisible = (): string | null => handler?.stampVisible() ?? null;
+export const flattenImage = (): string | null => handler?.flattenImage() ?? null;
 export const createAdjustmentLayer = (kind: AdjustmentKind): string | null =>
   handler?.createAdjustmentLayer(kind) ?? null;
 export const previewAdjustmentParams = (id: string, params: AdjustmentParams): void =>

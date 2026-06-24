@@ -413,6 +413,7 @@ const Docs: Component = () => {
               { k: 'Groups', v: 'Bundle layers under one folder with its own opacity/blend, applied to the group as a whole. Single-level (no nested groups). Multi-select rows (swipe-right) to group.' },
               { k: 'Actions', v: 'Add, duplicate, merge down, clear, delete, reorder (drag the grip), rename (double-click), and “Select pixels” (selection from the layer’s opaque pixels).' },
               { k: 'Merge visible', v: 'Combine all visible layers into a new “Merged” layer on top, leaving the originals intact (Photoshop “Stamp Visible”). The panel header’s merge button (touch-friendly) or Ctrl/⌘+Shift+Alt+E.' },
+              { k: 'Flatten image', v: 'Collapse the whole document into one layer, discarding the rest (hidden layers included). In any layer’s ⋯ menu. One undo step.' },
             ]}
           />
           <h3>Blend modes &amp; what they do</h3>

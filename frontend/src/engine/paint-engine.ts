@@ -2062,6 +2062,9 @@ export class PaintEngine {
       case 'stampVisible':
         this.stampVisible(a.id as string);
         break;
+      case 'flattenImage':
+        this.flattenImage(a.id as string);
+        break;
       case 'createAdjustmentLayer':
         this.createAdjustmentLayer(a.kind as AdjustmentKind, a.id as string, a.params as AdjustmentParams);
         break;
@@ -2445,6 +2448,38 @@ export class PaintEngine {
     );
     if (newId) this.record('stampVisible', { id: newId });
     return newId;
+  }
+
+  /**
+   * Flatten the whole document to a single layer: composite the visible stack
+   * into one new "Flattened" layer and replace all existing layers/groups with
+   * it (hidden layers are discarded — Photoshop "Flatten Image"). Undoable in one
+   * step (the prior tree is kept alive for undo). Returns the new layer id.
+   */
+  flattenImage(id?: string): string | null {
+    if (this.contextLost || this.activeStroke || this.doc.layers.length === 0) return null;
+    const merged = createLayer(this.gl, this.doc.width, this.doc.height, 'Flattened', undefined, id);
+    this.compositor.compositeDocument(this.doc, merged.framebuffer);
+    const before = this.captureStructure(); // refs to the prior tree (textures kept alive)
+    const mergedPixels = this.readLayerRegion(merged, this.fullRect());
+    this.doc.layers = [merged];
+    this.activeLayerId = merged.id;
+    this.record('flattenImage', { id: merged.id });
+    this.history.push({
+      bytes: mergedPixels.byteLength,
+      undo: () => {
+        destroyLayer(this.gl, merged);
+        this.restoreStructure(before);
+      },
+      redo: () => {
+        this.reviveLayer(merged, mergedPixels);
+        this.doc.layers = [merged];
+        this.activeLayerId = merged.id;
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+    return merged.id;
   }
 
   /** Insert an image as a new layer, centred and scaled to fit the document. */

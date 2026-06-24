@@ -19,6 +19,7 @@ import Merge from 'lucide-solid/icons/merge';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
 import Pencil from 'lucide-solid/icons/pencil';
 import CopyPlus from 'lucide-solid/icons/copy-plus';
+import Layers from 'lucide-solid/icons/layers';
 import Plus from 'lucide-solid/icons/plus';
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Trash2 from 'lucide-solid/icons/trash-2';
@@ -56,6 +57,7 @@ import {
   selectFromMask,
   createAdjustmentLayer,
   stampVisible,
+  flattenImage,
   previewAdjustmentParams,
   commitAdjustmentParams,
 } from '../../state/document-store';
@@ -974,6 +976,11 @@ const LayerMenu: Component = () => {
                       else if (node().adjustmentKind) flashNotice('Adjustment baked into the layer below');
                       mergeDown(node().id);
                     }}
+                  />
+                  <MenuItem
+                    icon={<Layers size={ICON} />}
+                    label="Flatten image"
+                    onSelect={() => flattenImage()}
                   />
                   <MenuItem
                     icon={<ArrowDownToLine size={ICON} />}

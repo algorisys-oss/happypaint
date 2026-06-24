@@ -843,6 +843,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return id;
       },
+      flattenImage: () => {
+        const id = engine.flattenImage();
+        markDirty();
+        return id;
+      },
       createAdjustmentLayer: (kind) => {
         const id = engine.createAdjustmentLayer(kind);
         markDirty();
