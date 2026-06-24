@@ -1045,9 +1045,10 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     taper: { entry: 16, exit: 26 },
   },
   {
-    // Hard chisel-flat inker — square nib with crisp, fully-opaque edges. The nib
-    // stays fixed (tilt rakes it) so stroke direction gives calligraphic thick/thin;
-    // wash:false keeps overlaps solid black. Tapered ends for clean ink starts/stops.
+    // Hard chisel inker — square nib with crisp, fully-opaque edges. Under pen
+    // tilt the nib elongates into an angled chisel (calligraphic thick/thin, like
+    // Chisel Marker but harder + opaque); with mouse/finger it's a clean uniform
+    // hard nib. wash:false keeps overlaps solid black; tapered ends for clean ink.
     id: 'chisel-inker',
     name: 'Chisel Inker',
     category: 'Ink',
@@ -1060,7 +1061,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     flowPressure: 0,
     smoothing: 0.35,
     wash: false,
-    tiltStrength: 0.6,
+    tiltStrength: 1.0,
     pressureCurve: 1.1,
     tipId: 'square',
     taper: { entry: 12, exit: 20 },

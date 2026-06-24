@@ -3367,15 +3367,12 @@ export class PaintEngine {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
     if (!loc || isGroup(loc.node) || loc.index <= 0) return;
-    // Adjustment layers filter at composite time over the whole stack below —
-    // merging one down (into a single layer) has no well-defined pixel result,
-    // so it's blocked (the UI hides the menu item too).
-    const belowNode = loc.container[loc.index - 1];
-    if (isAdjustmentLayer(loc.node) || (belowNode && isAdjustmentLayer(belowNode))) return;
-    this.record('mergeDown', { id });
     const upper = loc.node;
     const below = loc.container[loc.index - 1];
     if (isGroup(below)) return; // merging into groups comes later
+    // Can't merge a pixel/text layer down INTO an adjustment layer (no pixels).
+    if (isAdjustmentLayer(below)) return;
+    this.record('mergeDown', { id });
     const lower = below;
     const parentId = loc.parent?.id ?? null;
     const index = loc.index;
@@ -3383,11 +3380,26 @@ export class PaintEngine {
     const upperPixels = this.readLayerRegion(upper, this.fullRect());
 
     const blend = () => {
-      if (upper.visible && upper.opacity > 0) {
-        this.compositor.drawTextureOnto(
-          lower.framebuffer, upper.texture, this.doc, upper.opacity, upper.blendMode,
+      if (!(upper.visible && upper.opacity > 0)) return;
+      if (isAdjustmentLayer(upper)) {
+        // Bake the adjustment destructively into the layer below: filter the
+        // lower layer's pixels, then composite the result back over them at the
+        // adjustment's opacity/blend (honouring its mask) — matching the live look.
+        const gl = this.gl;
+        const stex = createTexture(gl, this.doc.width, this.doc.height);
+        const sfbo = createFramebuffer(gl, stex);
+        const mask = upper.maskTexture && upper.maskEnabled !== false ? upper.maskTexture : null;
+        this.adjustRenderer.apply(
+          upper.adjustmentKind!, upper.adjustmentParams ?? {}, lower.texture, sfbo, this.doc, mask,
         );
+        this.compositor.drawTextureOnto(lower.framebuffer, stex, this.doc, upper.opacity, upper.blendMode);
+        gl.deleteFramebuffer(sfbo);
+        gl.deleteTexture(stex);
+        return;
       }
+      this.compositor.drawTextureOnto(
+        lower.framebuffer, upper.texture, this.doc, upper.opacity, upper.blendMode,
+      );
     };
     // Merging into/over a text layer rasterizes it (the survivor becomes pixels).
     const lowerTexts = lower.texts;

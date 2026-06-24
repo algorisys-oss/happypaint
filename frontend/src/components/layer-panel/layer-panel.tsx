@@ -981,16 +981,15 @@ const LayerMenu: Component = () => {
                       onSelect={() => rasterizeTextLayer(node().id)}
                     />
                   </Show>
-                  <Show when={!node().adjustmentKind}>
-                    <MenuItem
-                      icon={<Merge size={ICON} />}
-                      label="Merge down"
-                      onSelect={() => {
-                        if (node().texts?.length) flashNotice('Text layer rasterized on merge');
-                        mergeDown(node().id);
-                      }}
-                    />
-                  </Show>
+                  <MenuItem
+                    icon={<Merge size={ICON} />}
+                    label={node().adjustmentKind ? 'Merge down (bake)' : 'Merge down'}
+                    onSelect={() => {
+                      if (node().texts?.length) flashNotice('Text layer rasterized on merge');
+                      else if (node().adjustmentKind) flashNotice('Adjustment baked into the layer below');
+                      mergeDown(node().id);
+                    }}
+                  />
                   <MenuItem
                     icon={<ArrowDownToLine size={ICON} />}
                     label={node().clipped ? 'Release clipping mask' : 'Clipping mask'}
