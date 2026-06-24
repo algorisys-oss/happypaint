@@ -68,6 +68,8 @@ export interface DocumentHandler {
   textLayerAt(p: { x: number; y: number }): { id: string; index: number; spec: TextSpec } | null;
   /** Drop a text layer's objects, converting it to a plain (non-editable) paint layer. */
   rasterizeTextLayer(id: string): void;
+  /** Merge all visible layers into a new layer on top (originals kept); returns its id. */
+  stampVisible(): string | null;
   /** Create a non-destructive adjustment layer above the active node; returns its id. */
   createAdjustmentLayer(kind: AdjustmentKind): string | null;
   /** Live preview of an adjustment layer's params during a drag (no undo step). */
@@ -246,6 +248,7 @@ export const removeTextObject = (id: string, index: number): void =>
   handler?.removeTextObject(id, index);
 export const textLayerAt = (p: { x: number; y: number }) => handler?.textLayerAt(p) ?? null;
 export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLayer(id);
+export const stampVisible = (): string | null => handler?.stampVisible() ?? null;
 export const createAdjustmentLayer = (kind: AdjustmentKind): string | null =>
   handler?.createAdjustmentLayer(kind) ?? null;
 export const previewAdjustmentParams = (id: string, params: AdjustmentParams): void =>

@@ -2059,6 +2059,9 @@ export class PaintEngine {
       case 'insertImage':
         if (a._bitmap) this.insertImage(a._bitmap as ImageBitmap, a.id as string);
         break;
+      case 'stampVisible':
+        this.stampVisible(a.id as string);
+        break;
       case 'createAdjustmentLayer':
         this.createAdjustmentLayer(a.kind as AdjustmentKind, a.id as string, a.params as AdjustmentParams);
         break;
@@ -2420,6 +2423,28 @@ export class PaintEngine {
       },
     });
     this.layersChanged();
+  }
+
+  /**
+   * Merge all VISIBLE layers into a new "Merged" layer inserted above the active
+   * one, leaving the originals intact — Photoshop's "Stamp Visible"
+   * (Ctrl+Shift+Alt+E). Composites the visible stack straight into the new
+   * layer's framebuffer (no readback; correct in 8-bit and float docs). Returns
+   * the new layer id, or null.
+   */
+  stampVisible(id?: string): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    let newId: string | null = null;
+    this.addFilledLayer(
+      'Merged',
+      (layer) => {
+        newId = layer.id;
+        this.compositor.compositeDocument(this.doc, layer.framebuffer);
+      },
+      id,
+    );
+    if (newId) this.record('stampVisible', { id: newId });
+    return newId;
   }
 
   /** Insert an image as a new layer, centred and scaled to fit the document. */

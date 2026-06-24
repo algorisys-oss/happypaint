@@ -838,6 +838,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       removeTextObject: (id, index) => engine.removeTextObject(id, index),
       textLayerAt: (p) => engine.textLayerAt(p),
       rasterizeTextLayer: (id) => engine.rasterizeTextLayer(id),
+      stampVisible: () => {
+        const id = engine.stampVisible();
+        markDirty();
+        return id;
+      },
       createAdjustmentLayer: (kind) => {
         const id = engine.createAdjustmentLayer(kind);
         markDirty();
@@ -3128,6 +3133,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         if (e.shiftKey) redo();
         else undo();
+        e.preventDefault();
+        return;
+      }
+      // Ctrl/Cmd+Shift+Alt+E: merge all visible layers into a new layer on top,
+      // keeping the originals (Photoshop "Stamp Visible"). e.code so Alt's
+      // character remap on some layouts doesn't hide the E.
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.altKey &&
+        (e.code === 'KeyE' || e.key === 'e' || e.key === 'E')
+      ) {
+        engine.stampVisible();
+        markDirty();
         e.preventDefault();
         return;
       }

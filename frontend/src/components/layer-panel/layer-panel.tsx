@@ -18,6 +18,7 @@ import LockOpen from 'lucide-solid/icons/lock-open';
 import Merge from 'lucide-solid/icons/merge';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
 import Pencil from 'lucide-solid/icons/pencil';
+import CopyPlus from 'lucide-solid/icons/copy-plus';
 import Plus from 'lucide-solid/icons/plus';
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Trash2 from 'lucide-solid/icons/trash-2';
@@ -54,6 +55,7 @@ import {
   maskFromSelection,
   selectFromMask,
   createAdjustmentLayer,
+  stampVisible,
   previewAdjustmentParams,
   commitAdjustmentParams,
 } from '../../state/document-store';
@@ -1116,6 +1118,14 @@ const LayerPanel: Component = () => {
               </div>
             </Show>
           </div>
+          <button
+            class="button button--icon"
+            data-tip="Merge visible to new layer"
+            aria-label="Merge visible to new layer"
+            onClick={() => stampVisible()}
+          >
+            <CopyPlus size={ICON} />
+          </button>
           <button class="button button--icon" data-tip="Add layer" aria-label="Add layer" onClick={() => addLayer()}>
             <Plus size={ICON} />
           </button>

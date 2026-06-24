@@ -83,6 +83,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['Ctrl + Z', 'Undo'],
       ['Ctrl + Shift + Z', 'Redo'],
+      ['Ctrl + Shift + Alt + E', 'Merge visible → new layer (also the Layers-panel merge button)'],
       ['Delete / Backspace', 'Clear active layer'],
     ],
   },

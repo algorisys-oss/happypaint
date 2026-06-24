@@ -412,6 +412,7 @@ const Docs: Component = () => {
               { k: 'Inherit alpha', v: 'Clip the layer to the composited alpha of everything below it in its container (a whole-stack clipping mask).' },
               { k: 'Groups', v: 'Bundle layers under one folder with its own opacity/blend, applied to the group as a whole. Single-level (no nested groups). Multi-select rows (swipe-right) to group.' },
               { k: 'Actions', v: 'Add, duplicate, merge down, clear, delete, reorder (drag the grip), rename (double-click), and “Select pixels” (selection from the layer’s opaque pixels).' },
+              { k: 'Merge visible', v: 'Combine all visible layers into a new “Merged” layer on top, leaving the originals intact (Photoshop “Stamp Visible”). The panel header’s merge button (touch-friendly) or Ctrl/⌘+Shift+Alt+E.' },
             ]}
           />
           <h3>Blend modes &amp; what they do</h3>
@@ -676,6 +677,7 @@ const Docs: Component = () => {
                   { k: 'Ctrl+A / Ctrl+D / Ctrl+Shift+I', v: 'Select all / Deselect / Invert.' },
                   { k: '+ / − / 0 / 1 / 5', v: 'Zoom in/out / fit / 100% / reset rotation.' },
                   { k: 'Ctrl+[ / Ctrl+]', v: 'Rotate canvas ∓15°.' },
+                  { k: 'Ctrl+Shift+Alt+E', v: 'Merge visible → new layer (Stamp Visible).' },
                   { k: 'Ctrl+Y', v: 'Grayscale value-check view.' },
                   { k: 'Tab', v: 'Zen mode (hide UI).' },
                   { k: 'Delete', v: 'Clear layer.' },
