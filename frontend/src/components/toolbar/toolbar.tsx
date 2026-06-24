@@ -47,7 +47,10 @@ import ColorPicker from '../color-picker/color-picker';
 import {
   brushState,
   effectiveBrush,
-  setColorJitter,
+  setHueJitter,
+  setSatJitter,
+  setValJitter,
+  setPressureDarken,
   setFlow,
   setFlowPressure,
   setGrain,
@@ -683,16 +686,49 @@ const BrushControls: Component = () => {
           />
           <span class="toolbar__value">{Math.round(brushState.spacingJitter * 100)}%</span>
         </label>
-        <label class="brush-panel__row" data-tip="Per-dab colour jitter (hue/sat/value)">
-          <span class="brush-panel__name">Color</span>
+        <label class="brush-panel__row" data-tip="Hue jitter — random per-dab hue shift around the colour wheel">
+          <span class="brush-panel__name">Hue·J</span>
           <input
             type="range"
             min="0"
             max="100"
-            value={Math.round(brushState.colorJitter * 100)}
-            onInput={(e) => setColorJitter(Number(e.currentTarget.value) / 100)}
+            value={Math.round(brushState.hueJitter * 100)}
+            onInput={(e) => setHueJitter(Number(e.currentTarget.value) / 100)}
           />
-          <span class="toolbar__value">{Math.round(brushState.colorJitter * 100)}%</span>
+          <span class="toolbar__value">{Math.round(brushState.hueJitter * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Saturation jitter — random per-dab saturation shift">
+          <span class="brush-panel__name">Sat·J</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.satJitter * 100)}
+            onInput={(e) => setSatJitter(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.satJitter * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Value jitter — random per-dab brightness shift">
+          <span class="brush-panel__name">Val·J</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.valJitter * 100)}
+            onInput={(e) => setValJitter(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.valJitter * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Pressure → darken — harder press lays down a deeper colour (deterministic, not random)">
+          <span class="brush-panel__name">Press→Dark</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.pressureDarken * 100)}
+            onInput={(e) => setPressureDarken(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.pressureDarken * 100)}%</span>
         </label>
       </section>
 

@@ -66,8 +66,12 @@ interface BrushUiState {
   /** Dual-brush mask tip id ('none' = off) + carve strength 0..1. */
   maskTipId: string;
   maskStrength: number;
-  /** Per-dab colour jitter 0..1 (overrides the preset's colour dynamics). */
-  colorJitter: number;
+  /** Per-dab colour dynamics (authoritative; seeded from the brush's
+   *  `dynamics.color` on adopt). Random HSV jitter 0..1 + pressure→darken 0..1. */
+  hueJitter: number;
+  satJitter: number;
+  valJitter: number;
+  pressureDarken: number;
   /** Random per-dab position scatter, fraction of brush size (0 = off). */
   scatter: number;
   /** Random per-dab rotation jitter 0..1 (→ ±jitter·π). */
@@ -118,6 +122,23 @@ function wetFrom(b: BrushSettings): { wetness: number; load: number; mix: number
   return { wetness: 0, load: 1, mix: 0.5 };
 }
 
+/** Seed the live colour-dynamics sliders from a brush's `dynamics.color` so the
+ *  panel reflects (and can edit/disable) the preset/saved brush's own values. */
+function colorFrom(b: BrushSettings): {
+  hueJitter: number;
+  satJitter: number;
+  valJitter: number;
+  pressureDarken: number;
+} {
+  const c = b.dynamics?.color;
+  return {
+    hueJitter: c?.hue ?? 0,
+    satJitter: c?.sat ?? 0,
+    valJitter: c?.val ?? 0,
+    pressureDarken: c?.pressureDarken ?? 0,
+  };
+}
+
 const first = BRUSH_PRESETS[0];
 const firstWet = wetFrom(first);
 
@@ -143,7 +164,7 @@ const [state, setState] = createStore<BrushUiState>({
   grainMove: first.grain?.move ?? 0,
   maskTipId: first.maskTip?.id ?? 'none',
   maskStrength: first.maskTip?.strength ?? 0.7,
-  colorJitter: 0,
+  ...colorFrom(first),
   scatter: first.dynamics?.scatter ?? 0,
   angleJitter: first.dynamics?.rotation?.jitter ?? 0,
   sizeJitter: 0,
@@ -202,6 +223,7 @@ export function setPreset(presetId: string): void {
     wetness: presetWet.wetness,
     wetLoad: presetWet.load,
     wetMix: presetWet.mix,
+    ...colorFrom(preset),
     scatter: preset.dynamics?.scatter ?? 0,
     angleJitter: preset.dynamics?.rotation?.jitter ?? 0,
     sizeJitter: 0,
@@ -248,6 +270,7 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     grainMove: b.grain?.move ?? 0,
     maskTipId: b.maskTip?.id ?? 'none',
     maskStrength: b.maskTip?.strength ?? 0.7,
+    ...colorFrom(b),
     scatter: b.dynamics?.scatter ?? 0,
     angleJitter: b.dynamics?.rotation?.jitter ?? 0,
     sizeJitter: 0,
@@ -264,7 +287,6 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     taperExit: b.taper?.exit ?? 0,
     airbrushRate: b.airbrush?.rate ?? 0,
     blendMode: b.blendMode ?? 'normal',
-    colorJitter: 0, // the base's own colour dynamics apply
   });
 }
 
@@ -359,8 +381,18 @@ export function setMaskStrength(v: number): void {
   setState('maskStrength', Math.min(1, Math.max(0, v)));
 }
 
-export function setColorJitter(v: number): void {
-  setState('colorJitter', Math.min(1, Math.max(0, v)));
+const clampUnit = (v: number) => Math.min(1, Math.max(0, v));
+export function setHueJitter(v: number): void {
+  setState('hueJitter', clampUnit(v));
+}
+export function setSatJitter(v: number): void {
+  setState('satJitter', clampUnit(v));
+}
+export function setValJitter(v: number): void {
+  setState('valJitter', clampUnit(v));
+}
+export function setPressureDarken(v: number): void {
+  setState('pressureDarken', clampUnit(v));
 }
 
 export function setScatter(v: number): void {
@@ -467,7 +499,6 @@ export function setSpin(v: number): void {
 export function effectiveBrush(): BrushSettings {
   const base = state.customBase ?? getPreset(state.presetId);
   // Layer the user's overrides onto the base dynamics.
-  const cj = state.colorJitter;
 
   // Size bindings: the pressure-curve override (or base), plus optional random
   // size jitter (multiplied in, shrinking dabs toward 1−jitter).
@@ -488,7 +519,18 @@ export function effectiveBrush(): BrushSettings {
       ? { source: baseRot?.source ?? ('none' as const), jitter: state.angleJitter }
       : undefined;
 
-  const color = cj > 0 ? { hue: cj * 0.25, sat: cj * 0.3, val: cj * 0.3 } : base.dynamics?.color;
+  // Colour dynamics are authoritative from the sliders (seeded from the brush's
+  // own `dynamics.color` on adopt), so zeroing them genuinely disables colour
+  // dynamics rather than falling back to the base.
+  const color =
+    state.hueJitter > 0 || state.satJitter > 0 || state.valJitter > 0 || state.pressureDarken > 0
+      ? {
+          hue: state.hueJitter,
+          sat: state.satJitter,
+          val: state.valJitter,
+          pressureDarken: state.pressureDarken,
+        }
+      : undefined;
 
   // Pressure→flow / pressure→hardness: the curve override, else the base binding.
   const flow = state.flowCurve

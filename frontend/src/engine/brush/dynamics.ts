@@ -59,11 +59,15 @@ export interface RotationDynamic {
   jitter?: number;
 }
 
-/** Per-dab random colour jitter (each 0..1: hue as a fraction of the wheel). */
+/** Per-dab colour dynamics: random HSV jitter (each 0..1: hue as a fraction of
+ *  the wheel) plus a deterministic pressure→darken (Krita-style sensor colour). */
 export interface ColorDynamic {
   hue?: number;
   sat?: number;
   val?: number;
+  /** Pressure → darken (0..1): at full pressure the dab's value is scaled by
+   *  `1 - pressureDarken`, so a harder press lays down a deeper colour. */
+  pressureDarken?: number;
 }
 
 export interface BrushDynamics {

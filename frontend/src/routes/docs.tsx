@@ -330,7 +330,8 @@ const Docs: Component = () => {
               { k: 'Size·J', v: 'Varies each stamp’s size for uneven, hand-made line weight.' },
               { k: 'Angle·J', v: 'Randomly rotates each stamp — breaks up the repeat in textured tips.' },
               { k: 'Space·J', v: 'Varies the gap between stamps so the cadence isn’t perfectly even.' },
-              { k: 'Color', v: 'Shifts each dab’s hue/saturation/value slightly for lively, painterly color.' },
+              { k: 'Hue·J / Sat·J / Val·J', v: 'Independently jitter each dab’s hue, saturation, and value for lively, painterly colour. Seeded from the brush, so they show (and let you tune) the preset’s own colour dynamics.' },
+              { k: 'Press→Dark', v: 'Pressure darkens the dab colour — a harder press lays down a deeper, richer colour (deterministic, not random). Great for pencils/pastels.' },
             ]}
           />
 

@@ -328,8 +328,11 @@ export class BrushEngine {
         const j = dyn.color;
         const hsv = rgb01ToHsv(cr, cg, cb);
         const h = (((hsv.h + (this.rng() * 2 - 1) * (j.hue ?? 0) * 360) % 360) + 360) % 360;
-        const sv = Math.min(1, Math.max(0, hsv.s + (this.rng() * 2 - 1) * (j.sat ?? 0)));
-        const vv = Math.min(1, Math.max(0, hsv.v + (this.rng() * 2 - 1) * (j.val ?? 0)));
+        const sv = clamp01(hsv.s + (this.rng() * 2 - 1) * (j.sat ?? 0));
+        // Random value jitter, then a deterministic pressure→darken (harder press
+        // = deeper colour). `state.pressure` is the curved/clamped per-dab pressure.
+        let vv = clamp01(hsv.v + (this.rng() * 2 - 1) * (j.val ?? 0));
+        if (j.pressureDarken) vv *= 1 - j.pressureDarken * state.pressure;
         [cr, cg, cb] = hsvToRgb01(h, sv, vv);
       }
 
