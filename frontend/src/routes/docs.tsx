@@ -544,6 +544,7 @@ const Docs: Component = () => {
               { k: 'Add text', v: 'Click empty canvas to type. If a text layer is active the new text is added to it (multiple text objects per layer); otherwise a new text layer is created.' },
               { k: 'Edit', v: 'Tap an existing text with the Text tool to edit wording/style. Clearing all its text deletes that object.' },
               { k: 'Move / box', v: 'Drag a text object with the Text tool; a per-object box gives corner-scale (font size), a rotate knob, and move — all staying editable vector.' },
+              { k: 'Wrap width', v: 'Drag the box’s right-edge handle to set a wrap column — words reflow to that width. Drag it wide to fit the text again. Stays editable vector.' },
               { k: 'Scale / rotate', v: 'The Move tool (V) also scales/rotates a text layer crisply (it re-renders at the new size).' },
               { k: 'Convert to paint layer', v: 'Layer menu → bakes the text to pixels so you can paint on it. Painting is otherwise disabled on a text layer.' },
               { k: 'Auto-rasterize', v: 'Liquify/Warp, an adjustment, a non-uniform stretch, or merging a text layer down rasterizes it automatically, then proceeds.' },

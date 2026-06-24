@@ -1660,7 +1660,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let textHandleDrag:
       | { kind: 'corner'; opp: Pt2; corner0: Pt2; base: TextSpec }
       | { kind: 'rotate'; center: Pt2; a0: number; base: TextSpec }
+      | { kind: 'width'; origin: Pt2; ux: number; uy: number; base: TextSpec }
       | null = null;
+    const MIN_BOX_WIDTH = 8; // doc px — keep the wrap column from collapsing to 0
+    /** Right-edge midpoint of a text quad — the box-width (wrap) handle. */
+    const textWidthPoint = (quad: { corners: Pt2[] }): Pt2 => ({
+      x: (quad.corners[1].x + quad.corners[2].x) / 2,
+      y: (quad.corners[1].y + quad.corners[2].y) / 2,
+    });
 
     /** Rotate-handle position for a text object's quad (matches drawHandleBox). */
     const textRotatePoint = (quad: { corners: Pt2[]; center: Pt2 }): Pt2 => {
@@ -1704,6 +1711,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return true;
         }
       }
+      // Right-edge handle → set the wrap width (boxWidth). Projects onto the text's
+      // local x-axis, so dragging it left/right narrows/widens the column.
+      if (near(textWidthPoint(quad))) {
+        if (!engine.beginTextObjectEdit(sel.layerId, sel.objIndex)) return false;
+        textHandleDrag = {
+          kind: 'width',
+          origin: { x: base.x, y: base.y },
+          ux: Math.cos(base.rotation),
+          uy: Math.sin(base.rotation),
+          base,
+        };
+        return true;
+      }
       return false;
     };
 
@@ -1724,6 +1744,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           y: d.center.y + sin * rx + cos * ry,
           rotation: base.rotation + da,
         });
+      } else if (d.kind === 'width') {
+        // Project the pointer onto the local x-axis from the block origin → column width.
+        const w = (p.x - d.origin.x) * d.ux + (p.y - d.origin.y) * d.uy;
+        engine.previewTextObjectSpec({ ...base, boxWidth: Math.max(MIN_BOX_WIDTH, w) });
       } else {
         const l0 = Math.hypot(d.corner0.x - d.opp.x, d.corner0.y - d.opp.y) || 1;
         const k = Math.max(0.05, Math.hypot(p.x - d.opp.x, p.y - d.opp.y) / l0);
@@ -1983,8 +2007,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ny /= len;
       const off = ROT_OFFSET_PX / viewportState.scale;
       const rotate = { x: topMid.x + nx * off, y: topMid.y + ny * off };
-      drawHandleBox(ctx, quad.corners, [], rotate, viewportState, viewSize(), docSize(), {
-        edges: false,
+      // The single right-edge handle sets the wrap width (boxWidth); pass it as the
+      // only edge midpoint so drawHandleBox renders it alongside the corner handles.
+      drawHandleBox(ctx, quad.corners, [textWidthPoint(quad)], rotate, viewportState, viewSize(), docSize(), {
+        edges: true,
       });
     };
 
