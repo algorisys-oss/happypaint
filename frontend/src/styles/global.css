@@ -2779,6 +2779,12 @@ body {
   mix-blend-mode: difference;
 }
 
+/* Square-tipped brushes (Flat Brush, Chisel Marker, Square tip) get a square
+   outline so the cursor matches the dab the brush actually stamps. */
+.brush-cursor--square {
+  border-radius: 0;
+}
+
 /* Live text-tool editor: a transparent textarea overlaid on the canvas, styled
    to match the text being typed (WYSIWYG). Rasterized into a layer on commit. */
 .text-editor {

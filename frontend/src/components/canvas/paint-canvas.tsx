@@ -38,6 +38,7 @@ import { createPointerRouter } from '../../input/pointer-router';
 import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
 import { brushState, effectiveBrush, setSize } from '../../state/brush-store';
+import { getTip } from '../../engine/brush/brush-tips';
 import { currentHex, pushRecent, setHex } from '../../state/color-store';
 import {
   activeLayerClearBlock,
@@ -291,6 +292,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   const [cursor, setCursor] = createSignal<{ x: number; y: number } | null>(null);
   const cursorTool = () =>
     toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';
+  // Square-tipped brushes (Flat Brush, Chisel Marker, the Square tip) stamp a
+  // square dab, so the size cursor should be square too rather than a circle.
+  const cursorSquare = () => {
+    if (toolState.tool === 'smudge') return false; // smudge doesn't stamp a tip mask
+    const tip = getTip(brushState.tipId);
+    return tip.kind === 'auto' && tip.shape === 'square';
+  };
   const updateCursor = (e: PointerEvent) => {
     if (e.pointerType === 'touch' || !cursorTool() || !canvasRef) {
       setCursor(null);
@@ -3408,6 +3416,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return (
             <div
               class="brush-cursor"
+              classList={{ 'brush-cursor--square': cursorSquare() }}
               style={{
                 left: `${c().x}px`,
                 top: `${c().y}px`,
