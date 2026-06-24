@@ -12,9 +12,22 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="HappyPaint" />
     <title>HappyPaint</title>
+    <meta name="description" content="HappyPaint — a browser-based raster painting app for artists. Natural-media brushes, layers, and pressure/tilt support." />
   </head>
   <body>
     <div id="root"></div>
+    <!--
+      Crawler-/no-JS-visible footer. Once the SPA boots, the homepage renders its
+      own footer with these links; this <noscript> fallback guarantees an
+      indexable, easily accessible link to the (static, responsive) Privacy Policy
+      and Terms for bots that don't run JavaScript — required for Google OAuth
+      app verification.
+    -->
+    <noscript>
+      <footer style="text-align:center;padding:1rem;font-family:system-ui,sans-serif">
+        <a href="/privacy.html">Privacy Policy</a> · <a href="/terms.html">Terms of Service</a>
+      </footer>
+    </noscript>
     <script src="/src/index.tsx" type="module"></script>
   </body>
 </html>

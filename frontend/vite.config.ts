@@ -27,7 +27,11 @@ export default defineConfig({
         // (the app gallery loaded in the popup, the callback script never ran, so
         // the auth code was never posted back and the dialog hung on "Connecting…").
         // Exclude the callback page so the real static file is served instead.
-        navigateFallbackDenylist: [/oauth-callback\.html$/],
+        // Same reason for the static legal pages (privacy.html / terms.html):
+        // they're the crawler-accessible, hash-free Privacy/Terms URLs used for
+        // Google OAuth verification, so navigations to them must hit the real
+        // file, not the SPA shell.
+        navigateFallbackDenylist: [/oauth-callback\.html$/, /privacy\.html$/, /terms\.html$/],
       },
       // Hash router + relative base (GitHub Pages friendly).
       manifest: {

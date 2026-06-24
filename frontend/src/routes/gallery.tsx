@@ -251,7 +251,12 @@ const Gallery: Component = () => {
         © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd · HappyPaint v{__APP_VERSION__} · Made
         with ❤️ in India
         <br />
-        <A href="/privacy">Privacy Policy</A> · <A href="/terms">Terms of Service</A>
+        {/* target="_blank" makes @solidjs/router's global anchor interceptor bail
+            (it skips anchors with a target), so these reach the real static files
+            instead of being hash-routed to a non-existent /#/privacy.html. Matches
+            yappy's status-bar legal links. */}
+        <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a> ·{' '}
+        <a href="/terms.html" target="_blank" rel="noopener noreferrer">Terms of Service</a>
       </footer>
     </main>
   );
