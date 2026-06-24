@@ -1,0 +1,46 @@
+.grad-stops {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.grad-stops__bar {
+  position: relative;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  margin: 10px 2px 12px; /* room for handles below the bar */
+  cursor: copy;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+.grad-stops__handle {
+  position: absolute;
+  top: 100%;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -3px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  cursor: grab;
+  transition: transform 0.08s;
+}
+
+.grad-stops__handle.is-selected {
+  transform: scale(1.25);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.grad-stops__handle:active {
+  cursor: grabbing;
+}
+
+.grad-stops__color {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--fg-muted);
+}

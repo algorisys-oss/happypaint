@@ -5,6 +5,7 @@ import Wand2 from 'lucide-solid/icons/wand-2';
 import type { AdjustmentKind } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
+import GradientStops, { gradientStopsOf } from './gradient-stops';
 import {
   ADJUSTMENT_FILTER_START,
   ADJUSTMENT_KINDS,
@@ -244,22 +245,11 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
       </Match>
 
       <Match when={props.kind === 'gradient-map'}>
-        <div class="adj-row adj-row--color">
-          <span class="adj-row__label">Shadow</span>
-          <input
-            type="color"
-            value={toHex(p().shadow)}
-            onInput={(e) => setAdjustmentParam({ shadow: fromHex(e.currentTarget.value) })}
-          />
-        </div>
-        <div class="adj-row adj-row--color">
-          <span class="adj-row__label">Highlight</span>
-          <input
-            type="color"
-            value={toHex(p().highlight)}
-            onInput={(e) => setAdjustmentParam({ highlight: fromHex(e.currentTarget.value) })}
-          />
-        </div>
+        <GradientStops
+          stops={gradientStopsOf(p())}
+          onPreview={(stops) => setAdjustmentParam({ gradientStops: stops })}
+          onCommit={(stops) => setAdjustmentParam({ gradientStops: stops })}
+        />
       </Match>
 
       <Match when={props.kind === 'color-to-alpha'}>

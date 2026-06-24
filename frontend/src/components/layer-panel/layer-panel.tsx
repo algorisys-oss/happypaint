@@ -61,6 +61,7 @@ import { selectionState } from '../../state/selection-store';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
+import GradientStops, { gradientStopsOf } from '../adjustments/gradient-stops';
 
 const toHex = (c?: [number, number, number]): string =>
   '#' +
@@ -248,38 +249,20 @@ const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) => {
         </div>
       </Show>
 
-      {/* Gradient Map: shadow + highlight colour stops. */}
+      {/* Gradient Map: multi-stop gradient editor. */}
       <Show when={props.node().adjustmentKind === 'gradient-map'}>
-        <label class="layer-panel__control" data-tip="Shadow colour">
-          Shadow
-          <input
-            type="color"
-            value={toHex(params().shadow)}
-            onInput={(e) => {
-              if (!before) begin();
-              preview({ shadow: fromHex(e.currentTarget.value) });
-            }}
-            onChange={() => {
-              commit();
-              before = null;
-            }}
-          />
-        </label>
-        <label class="layer-panel__control" data-tip="Highlight colour">
-          Highlight
-          <input
-            type="color"
-            value={toHex(params().highlight)}
-            onInput={(e) => {
-              if (!before) begin();
-              preview({ highlight: fromHex(e.currentTarget.value) });
-            }}
-            onChange={() => {
-              commit();
-              before = null;
-            }}
-          />
-        </label>
+        <GradientStops
+          stops={gradientStopsOf(params())}
+          onPreview={(stops) => {
+            if (!before) begin();
+            preview({ gradientStops: stops });
+          }}
+          onCommit={(stops) => {
+            const prev = before ?? params();
+            commitAdjustmentParams(props.node().id, prev, { ...params(), gradientStops: stops });
+            before = null;
+          }}
+        />
       </Show>
 
       {/* Slider / colour / checkbox fields. */}

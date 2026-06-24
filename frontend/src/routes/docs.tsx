@@ -517,7 +517,7 @@ const Docs: Component = () => {
               { k: 'Curves', v: 'Reshape the tonal response by bending a curve — lift shadows, drop highlights, add an S-curve for contrast.' },
               { k: 'Levels', v: 'Set input black/white points + gamma and the output range — quick contrast and tonal mapping.' },
               { k: 'Color Balance', v: 'Push midtones along Cyan–Red, Magenta–Green, Yellow–Blue to warm/cool or correct a cast.' },
-              { k: 'Gradient Map', v: 'Map tones by brightness onto a shadow→highlight gradient — duotones and stylized grades.' },
+              { k: 'Gradient Map', v: 'Map tones by brightness onto a multi-stop gradient — drag the bar to add colour stops, drag them to reorder, double-click to delete, click to recolour. Two stops = a duotone; more = rich stylized grades.' },
               { k: 'Black & White / Invert / Threshold / Posterize', v: 'Desaturate with control; invert colours; 1-bit luminance stencil; reduce to N tone steps.' },
               { k: 'Replace Color / Color to Alpha', v: 'Recolour pixels near a target colour (preserving shading); or knock a colour out to transparency.' },
               { k: 'Blur / Sharpen / Noise', v: 'Gaussian (uniform) and Motion (angle+distance) blur; sharpen edges; add (mono) noise to fight banding.' },

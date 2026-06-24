@@ -38,6 +38,12 @@ export type AdjustmentKind =
   | 'glitch'
   | 'line-art';
 
+/** A gradient-map colour stop: `pos` 0..1 along the tonal axis, straight RGB 0..1. */
+export interface GradientStop {
+  pos: number;
+  color: [number, number, number];
+}
+
 export interface AdjustmentParams {
   // brightness-contrast / hue-saturation
   brightness?: number; // -1..1
@@ -53,7 +59,10 @@ export interface AdjustmentParams {
   cyanRed?: number;
   magentaGreen?: number;
   yellowBlue?: number;
-  // gradient-map (straight RGB 0..1)
+  // gradient-map: multi-stop gradient (≥2 stops, any positions) sampled by
+  // luminance. `shadow`/`highlight` are the legacy 2-stop form, kept so files
+  // saved before multi-stop still read (lifted into `gradientStops` on use).
+  gradientStops?: GradientStop[];
   shadow?: [number, number, number];
   highlight?: [number, number, number];
   // color-to-alpha · replace-color
@@ -76,6 +85,36 @@ export interface AdjustmentParams {
   mono?: boolean; // noise · line-art (white lines instead of black) · halftone (black ink)
   // line-art also reuses: threshold (edge cutoff 0..1), radius (line thickness, texels)
   lineMode?: 'sobel' | 'xdog'; // line-art method (edges vs inky Difference-of-Gaussians)
+}
+
+/** Resolve a gradient-map's stops, lifting the legacy shadow/highlight pair. */
+export function gradientStopsOf(params: AdjustmentParams): GradientStop[] {
+  if (params.gradientStops && params.gradientStops.length >= 2) return params.gradientStops;
+  return [
+    { pos: 0, color: params.shadow ?? [0, 0, 0] },
+    { pos: 1, color: params.highlight ?? [1, 1, 1] },
+  ];
+}
+
+/** Sample the gradient (sorted stops) at t∈0..1 — linear between stops, clamped at the ends. */
+function sampleGradient(sorted: GradientStop[], t: number): [number, number, number] {
+  if (sorted.length === 0) return [t, t, t];
+  if (t <= sorted[0].pos) return sorted[0].color;
+  const last = sorted[sorted.length - 1];
+  if (t >= last.pos) return last.color;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (t >= a.pos && t <= b.pos) {
+      const f = b.pos === a.pos ? 0 : (t - a.pos) / (b.pos - a.pos);
+      return [
+        a.color[0] + (b.color[0] - a.color[0]) * f,
+        a.color[1] + (b.color[1] - a.color[1]) * f,
+        a.color[2] + (b.color[2] - a.color[2]) * f,
+      ];
+    }
+  }
+  return last.color;
 }
 
 const LINEAR_CURVE: CurvePoint[] = [
@@ -104,7 +143,12 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
     case 'color-balance':
       return { cyanRed: 0, magentaGreen: 0, yellowBlue: 0 };
     case 'gradient-map':
-      return { shadow: [0, 0, 0], highlight: [1, 1, 1] };
+      return {
+        gradientStops: [
+          { pos: 0, color: [0, 0, 0] },
+          { pos: 1, color: [1, 1, 1] },
+        ],
+      };
     case 'color-to-alpha':
       return { target: [1, 1, 1], threshold: 0 };
     case 'replace-color':
@@ -277,14 +321,13 @@ void main() {
 }`;
 
 const GRADIENT_MAP_SRC = `${HEAD}
-uniform vec3 u_shadow;
-uniform vec3 u_highlight;
+uniform sampler2D u_grad; // 256x1 RGB gradient, indexed by luminance
 void main() {
   vec4 s = texture(u_src, v_uv);
   float a = s.a;
   vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
   float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
-  vec3 o = mix(u_shadow, u_highlight, lum);
+  vec3 o = texture(u_grad, vec2(lum, 0.5)).rgb;
   outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
@@ -660,6 +703,7 @@ export class AdjustmentRenderer {
   private scratchBFbo: WebGLFramebuffer | null = null;
   private scratchSize: Size | null = null;
   private lutTexture: WebGLTexture | null = null;
+  private gradTexture: WebGLTexture | null = null;
 
   // XDoG line-art needs three extra doc-sized buffers: a luminance copy and the
   // two Gaussian-blurred results (σ and k·σ). Allocated lazily, resized with doc.
@@ -782,10 +826,8 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_mg'), params.magentaGreen ?? 0);
       gl.uniform1f(u('u_yb'), params.yellowBlue ?? 0);
     } else if (kind === 'gradient-map') {
-      const sh = params.shadow ?? [0, 0, 0];
-      const hi = params.highlight ?? [1, 1, 1];
-      gl.uniform3f(u('u_shadow'), sh[0], sh[1], sh[2]);
-      gl.uniform3f(u('u_highlight'), hi[0], hi[1], hi[2]);
+      this.uploadGradient(gradientStopsOf(params));
+      this.bindTex(program, 'u_grad', this.gradTexture!, 3);
     } else if (kind === 'color-to-alpha') {
       const t = params.target ?? [1, 1, 1];
       gl.uniform3f(u('u_target'), t[0], t[1], t[2]);
@@ -1027,6 +1069,26 @@ export class AdjustmentRenderer {
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
+  /** Build/upload the 256×1 RGB gradient LUT from the stops (sampled by luminance). */
+  private uploadGradient(stops: GradientStop[]): void {
+    const gl = this.gl;
+    if (!this.gradTexture) this.gradTexture = createTexture(gl, 256, 1);
+    const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+    const bytes = new Uint8Array(256 * 4);
+    for (let i = 0; i < 256; i++) {
+      const c = sampleGradient(sorted, i / 255);
+      bytes[i * 4] = Math.round(c[0] * 255);
+      bytes[i * 4 + 1] = Math.round(c[1] * 255);
+      bytes[i * 4 + 2] = Math.round(c[2] * 255);
+      bytes[i * 4 + 3] = 255;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.gradTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
   private bindTex(program: WebGLProgram, name: string, tex: WebGLTexture, unit: number): void {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -1076,6 +1138,7 @@ export class AdjustmentRenderer {
     for (const p of Object.values(this.programs)) gl.deleteProgram(p);
     gl.deleteVertexArray(this.vao);
     if (this.lutTexture) gl.deleteTexture(this.lutTexture);
+    if (this.gradTexture) gl.deleteTexture(this.gradTexture);
     this.disposeScratch();
     this.disposeXDoGBuffers();
   }
