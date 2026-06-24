@@ -65,8 +65,8 @@ import { brushState, setOpacity, setSize, setStabilizer } from '../state/brush-s
 import Spline from 'lucide-solid/icons/spline';
 import { openBrushLibrary } from '../components/brush-panel/brush-library';
 import { BRUSH_PRESETS } from '../engine/brush/brush-presets';
-import type { ColorDepth } from '../engine/renderer/gl-utils';
-import { DEFAULT_COLOR_DEPTH } from '../engine/renderer/gl-utils';
+import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
+import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
 
@@ -85,6 +85,7 @@ interface LoadedDoc {
   height: number;
   dpi: number;
   depth: ColorDepth;
+  colorSpace: ColorSpace;
   layers: InitialNode[];
 }
 
@@ -145,6 +146,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     dpi: stored.meta.dpi ?? DEFAULT_DPI,
     // Pre-selector docs default to 16-bit float (the prior global behavior).
     depth: stored.meta.depth ?? DEFAULT_COLOR_DEPTH,
+    colorSpace: stored.meta.colorSpace ?? DEFAULT_COLOR_SPACE,
     layers,
   };
 }
@@ -644,6 +646,7 @@ const Editor: Component = () => {
                   docHeight={docH()}
                   dpi={doc().dpi}
                   depth={doc().depth}
+                  colorSpace={doc().colorSpace}
                   documentId={doc().id}
                   initialLayers={doc().layers}
                   onDocResized={(w, h) => setSizeOverride({ w, h })}
@@ -670,7 +673,7 @@ const Editor: Component = () => {
             </div>
 
             <Show when={!uiState.chromeHidden}>
-              <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} />
+              <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} colorSpace={doc().colorSpace} />
             </Show>
 
             {/* Zen mode hides all chrome incl. the toolbar that toggled it — keep

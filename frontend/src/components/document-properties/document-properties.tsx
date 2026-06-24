@@ -1,5 +1,5 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import type { ColorDepth } from '../../engine/renderer/gl-utils';
+import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { documentState, resizeCanvas, scaleImage } from '../../state/document-store';
 import type { LayerMeta } from '../../state/document-store';
 import { getDocumentSize } from '../../storage/document-db';
@@ -37,6 +37,7 @@ const DocumentProperties: Component<{
   height: number;
   dpi: number;
   depth: ColorDepth;
+  colorSpace: ColorSpace;
   onClose(): void;
 }> = (props) => {
   onMount(() => onCleanup(pushEscape(() => props.onClose())));
@@ -123,7 +124,7 @@ const DocumentProperties: Component<{
         ? `${DEPTH_LABEL[props.depth]} (running as ${DEPTH_LABEL[active()!]})`
         : DEPTH_LABEL[props.depth],
     },
-    { label: 'Color space', value: 'sRGB' },
+    { label: 'Color space', value: props.colorSpace === 'display-p3' ? 'Display-P3' : 'sRGB' },
     { label: 'Layers', value: String(countLayers(documentState.layers)) },
     { label: 'Memory', value: `~${formatBytes(memBytes())}` },
     { label: 'Size on disk', value: diskSize() },

@@ -35,13 +35,16 @@ function normalizeTexts(node: { texts?: TextSpec[]; text?: TextSpec }): TextSpec
   return undefined;
 }
 import {
+  applyColorSpace,
   colorFormatOf,
   configureColorFormat,
   createFramebuffer,
   createTexture,
   DEFAULT_COLOR_DEPTH,
+  DEFAULT_COLOR_SPACE,
   isFloatColor,
   type ColorDepth,
+  type ColorSpace,
 } from './renderer/gl-utils';
 import type { SelMode, SelPoint } from './selection/selection';
 import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, smoothMask } from './selection/selection';
@@ -88,6 +91,8 @@ export interface PaintEngineOptions {
   docHeight: number;
   /** Document bit depth (Krita-style). Omitted ⇒ DEFAULT_COLOR_DEPTH. */
   colorDepth?: ColorDepth;
+  /** Document display colour space. Omitted ⇒ DEFAULT_COLOR_SPACE (sRGB). */
+  colorSpace?: ColorSpace;
   /** Restore a saved document; omitted/empty = fresh default layers. */
   initialLayers?: InitialNode[];
   /** Called when the engine needs the UI to schedule a redraw. */
@@ -271,6 +276,8 @@ export class PaintEngine {
   private readonly options: PaintEngineOptions;
   /** The bit depth actually in use (after any GPU-capability downgrade). */
   private activeColorDepth: ColorDepth = DEFAULT_COLOR_DEPTH;
+  /** The colour space actually in use (after any browser/GPU downgrade to sRGB). */
+  private activeColorSpace: ColorSpace = DEFAULT_COLOR_SPACE;
   private contextLost = false;
   private readonly handleContextLost: (e: Event) => void;
   private readonly handleContextRestored: () => void;
@@ -303,6 +310,10 @@ export class PaintEngine {
     this.adjustRenderer = new AdjustmentRenderer(gl);
     // Let the compositor run adjustment-layer passes through the same renderer.
     this.compositor.adjust = this.adjustRenderer;
+    // Tag the display canvas with the document's colour space (P3 falls back to
+    // sRGB where unsupported); the compositor re-encodes sRGB→P3 on present.
+    this.activeColorSpace = applyColorSpace(gl, options.colorSpace ?? DEFAULT_COLOR_SPACE);
+    this.compositor.displayP3 = this.activeColorSpace === 'display-p3';
     this.liquifyRenderer = new LiquifyRenderer(gl);
     this.brushEngine = new BrushEngine(gl);
     this.smudgeRenderer = new SmudgeRenderer(gl);
@@ -3849,6 +3860,11 @@ export class PaintEngine {
     return this.activeColorDepth;
   }
 
+  /** The colour space actually in use (after any downgrade to sRGB). */
+  get colorSpace(): ColorSpace {
+    return this.activeColorSpace;
+  }
+
   // ── Liquify (forward-warp tool: push / twirl / pinch / expand) ──
 
   get liquifyActive(): boolean {
@@ -4339,6 +4355,8 @@ export class PaintEngine {
     this.adjustRenderer = new AdjustmentRenderer(gl);
     // Let the compositor run adjustment-layer passes through the same renderer.
     this.compositor.adjust = this.adjustRenderer;
+    this.activeColorSpace = applyColorSpace(gl, this.options.colorSpace ?? DEFAULT_COLOR_SPACE);
+    this.compositor.displayP3 = this.activeColorSpace === 'display-p3';
     this.liquifyRenderer = new LiquifyRenderer(gl);
     this.brushEngine = new BrushEngine(gl);
     this.smudgeRenderer = new SmudgeRenderer(gl);

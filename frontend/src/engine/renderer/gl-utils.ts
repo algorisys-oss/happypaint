@@ -143,6 +143,32 @@ export function colorFormatOf(gl: WebGL2RenderingContext): ColorFormat {
   return colorFormatFor(gl);
 }
 
+/**
+ * Document display colour space (working/output gamut). Compositing stays sRGB
+ * internally; 'display-p3' only tags the display canvas + re-encodes on present.
+ */
+export type ColorSpace = 'srgb' | 'display-p3';
+
+/** Colour space used when none is stored (the long-standing sRGB behaviour). */
+export const DEFAULT_COLOR_SPACE: ColorSpace = 'srgb';
+
+/**
+ * Put the context's default framebuffer in the requested colour space, returning
+ * the *effective* space — falls back to 'srgb' where the browser/GPU can't tag
+ * the drawing buffer Display-P3 (so the caller can tell the user about a
+ * downgrade, mirroring the depth path). Safe to call repeatedly (context restore).
+ */
+export function applyColorSpace(gl: WebGL2RenderingContext, requested: ColorSpace): ColorSpace {
+  const ctx = gl as unknown as { drawingBufferColorSpace?: string };
+  if (!('drawingBufferColorSpace' in ctx)) return 'srgb';
+  try {
+    ctx.drawingBufferColorSpace = requested;
+    return ctx.drawingBufferColorSpace === 'display-p3' ? 'display-p3' : 'srgb';
+  } catch {
+    return 'srgb';
+  }
+}
+
 /** Create an RGBA color texture sized width×height (format per configureColorFormat). */
 export function createTexture(
   gl: WebGL2RenderingContext,

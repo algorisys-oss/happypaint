@@ -4,7 +4,7 @@ import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { isAdjustmentLayer, isGroup } from './layer';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { PIGMENT_GLSL } from './color/pigment';
-import { rgbToLinear, SRGB_GLSL } from './color/color';
+import { P3_GLSL, rgbToLinear, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
 
 /**
@@ -63,12 +63,14 @@ void main() {
 const FRAGMENT_SRC = `#version 300 es
 precision highp float;
 ${SRGB_GLSL}
+${P3_GLSL}
 uniform sampler2D u_tex;
 uniform float u_opacity;
 uniform sampler2D u_selMask;
 uniform float u_maskMode;     // 0 = off, 1 = keep selected, -1 = keep unselected
 uniform float u_grayscale;    // 0 = colour, 1 = desaturate (value-check view)
 uniform float u_oetf;         // 1 = encode linear→sRGB (final present of a scene-linear doc)
+uniform float u_gamut;        // 1 = re-encode sRGB→Display-P3 (final present of a P3 doc)
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
@@ -88,6 +90,13 @@ void main() {
   // weights are linear over the premultiplied rgb, so alpha is untouched.
   float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   outColor = vec4(mix(c.rgb, vec3(lum), u_grayscale), c.a);
+  // P3-tagged canvas: re-encode the sRGB present into Display-P3 so our sRGB
+  // content displays correctly (in-gamut sRGB is unchanged; only set on the
+  // final present of a P3 document). Straight → convert → re-premultiply.
+  if (u_gamut > 0.5) {
+    vec3 s = outColor.a > 0.0 ? outColor.rgb / outColor.a : outColor.rgb;
+    outColor.rgb = srgb2displayP3(s) * outColor.a;
+  }
 }`;
 
 const GRADIENT_FRAGMENT_SRC = `#version 300 es
@@ -382,6 +391,10 @@ export class Compositor {
   private readonly uMaskMode: WebGLUniformLocation | null;
   private readonly uGrayscale: WebGLUniformLocation | null;
   private readonly uOetf: WebGLUniformLocation | null;
+  private readonly uGamut: WebGLUniformLocation | null;
+  /** When true, the final present re-encodes sRGB→Display-P3 (P3 document on a
+   *  P3-tagged canvas). Set by the engine; sRGB docs leave it false (no-op). */
+  displayP3 = false;
   /** When true, the final stage→screen blit is desaturated (value-check view).
    *  Non-destructive: only the present is affected, never the layer pixels. */
   grayscale = false;
@@ -429,10 +442,12 @@ export class Compositor {
     this.uMaskMode = gl.getUniformLocation(this.program, 'u_maskMode');
     this.uGrayscale = gl.getUniformLocation(this.program, 'u_grayscale');
     this.uOetf = gl.getUniformLocation(this.program, 'u_oetf');
+    this.uGamut = gl.getUniformLocation(this.program, 'u_gamut');
     gl.useProgram(this.program);
     gl.uniform1f(this.uMaskMode, 0);
     gl.uniform1f(this.uGrayscale, 0);
     gl.uniform1f(this.uOetf, 0);
+    gl.uniform1f(this.uGamut, 0);
     gl.uniform1i(this.uSelMask, 1); // mask always lives on unit 1
     this.antsProgram = createProgram(gl, VERTEX_SRC, ANTS_FRAGMENT_SRC, { a_pos: 0 });
     this.uAntsMatrix = gl.getUniformLocation(this.antsProgram, 'u_matrix');
@@ -537,7 +552,10 @@ export class Compositor {
     // kept u_oetf = 0. 8-bit docs stay sRGB throughout, so u_oetf never trips.
     const oetf = isFloatColor(gl);
     if (oetf) gl.uniform1f(this.uOetf, 1);
+    // P3 document on a P3-tagged canvas: re-encode sRGB→Display-P3 on this blit.
+    if (this.displayP3) gl.uniform1f(this.uGamut, 1);
     this.drawQuad(this.stageTexture!, matrix, 1);
+    if (this.displayP3) gl.uniform1f(this.uGamut, 0);
     if (oetf) gl.uniform1f(this.uOetf, 0);
     if (this.grayscale) gl.uniform1f(this.uGrayscale, 0);
 

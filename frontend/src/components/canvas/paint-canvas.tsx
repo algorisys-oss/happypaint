@@ -5,7 +5,7 @@ import { hexToRgb01 } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
 import type { DocTransform, InitialNode } from '../../engine/paint-engine';
 import { PaintEngine } from '../../engine/paint-engine';
-import type { ColorDepth } from '../../engine/renderer/gl-utils';
+import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { circleThrough, drawGuides, guidesActive, VP_HANDLE_RADIUS } from './guides-overlay';
 import {
   guidesState,
@@ -49,6 +49,7 @@ import {
   registerDocumentHandler,
   removeTextObject,
   setActiveColorDepth,
+  setActiveColorSpace,
   setActiveLayer,
   textLayerAt,
   setLayersMeta,
@@ -135,6 +136,8 @@ interface PaintCanvasProps {
   dpi: number;
   /** Document bit depth (8-bit / 16-bit float / 32-bit float). */
   depth: ColorDepth;
+  /** Document display colour space (sRGB / Display-P3). */
+  colorSpace: ColorSpace;
   /** Persistence identity; strokes autosave to this IndexedDB document. */
   documentId: string;
   initialLayers?: InitialNode[];
@@ -325,6 +328,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       docWidth: props.docWidth,
       docHeight: props.docHeight,
       colorDepth: props.depth,
+      colorSpace: props.colorSpace,
       initialLayers: props.initialLayers,
       onNeedsRender: markDirty,
       onHistoryChange: setHistoryAvailability,
@@ -350,6 +354,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         d === '32-bit-float' ? '32-bit float' : d === '16-bit-float' ? '16-bit float' : '8-bit';
       flashNotice(`${label(props.depth)} not supported here — using ${label(engine.colorDepth)}`, 3000);
     }
+    // Tell the artist if Display-P3 couldn't be tagged here (falls back to sRGB).
+    if (props.colorSpace === 'display-p3' && engine.colorSpace !== 'display-p3') {
+      flashNotice('Display-P3 not supported here — using sRGB', 3000);
+    }
+    setActiveColorSpace(engine.colorSpace);
+    onCleanup(() => setActiveColorSpace(null));
 
     // ── Image insert + clipboard ──
     let clipboardRegion: { rect: { x: number; y: number; width: number; height: number }; pixels: Uint8Array | Float32Array } | null = null;
@@ -644,6 +654,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               width: props.docWidth,
               height: props.docHeight,
               dpi: props.dpi,
+              depth: props.depth,
+              colorSpace: props.colorSpace,
               updatedAt: Date.now(),
               thumbnail,
             },
@@ -859,6 +871,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             height: props.docHeight,
             dpi: props.dpi,
             depth: props.depth,
+            colorSpace: props.colorSpace,
             updatedAt: Date.now(),
           },
           nodes,
@@ -926,6 +939,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             height: props.docHeight,
             dpi: props.dpi,
             depth: props.depth,
+            colorSpace: props.colorSpace,
             updatedAt: Date.now(),
             thumbnail,
           },

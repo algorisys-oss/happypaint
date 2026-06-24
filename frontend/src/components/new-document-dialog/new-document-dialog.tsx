@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import type { ColorDepth } from '../../engine/renderer/gl-utils';
-import { DEFAULT_COLOR_DEPTH } from '../../engine/renderer/gl-utils';
+import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
+import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../../engine/renderer/gl-utils';
 import { DEFAULT_DPI } from '../../storage/document-db';
 import { pushEscape } from '../../utils/escape-stack';
 
@@ -18,6 +18,7 @@ export interface NewDocumentSpec {
   height: number;
   dpi: number;
   depth: ColorDepth;
+  colorSpace: ColorSpace;
 }
 
 const DEPTHS: { value: ColorDepth; label: string; hint: string }[] = [
@@ -25,6 +26,24 @@ const DEPTHS: { value: ColorDepth; label: string; hint: string }[] = [
   { value: '16-bit-float', label: '16-bit float', hint: 'Smoother gradients — recommended' },
   { value: '32-bit-float', label: '32-bit float', hint: 'HDR / pro, ~2× the memory' },
 ];
+
+const COLOR_SPACES: { value: ColorSpace; label: string; hint: string }[] = [
+  { value: 'srgb', label: 'sRGB', hint: 'Standard web/display gamut' },
+  { value: 'display-p3', label: 'Display-P3', hint: 'Wide gamut (P3 screens)' },
+];
+
+/** True when the browser can tag a WebGL canvas Display-P3 (else only sRGB). */
+const p3Supported = (() => {
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') as unknown as { drawingBufferColorSpace?: string } | null;
+    if (!gl || !('drawingBufferColorSpace' in gl)) return false;
+    gl.drawingBufferColorSpace = 'display-p3';
+    return gl.drawingBufferColorSpace === 'display-p3';
+  } catch {
+    return false;
+  }
+})();
 
 type Unit = 'px' | 'in' | 'mm' | 'cm';
 const UNITS: { value: Unit; label: string }[] = [
@@ -80,6 +99,7 @@ const NewDocumentDialog: Component<{
   const [height, setHeight] = createSignal<number>(PRESETS[0].height);
   const [dpi, setDpi] = createSignal(PRESETS[0].dpi);
   const [depth, setDepth] = createSignal<ColorDepth>(DEFAULT_COLOR_DEPTH);
+  const [colorSpace, setColorSpace] = createSignal<ColorSpace>(DEFAULT_COLOR_SPACE);
   onMount(() => onCleanup(pushEscape(() => props.onClose())));
 
   const widthPx = () => clampSize(toPx(width(), unit(), clampDpi(dpi())));
@@ -109,6 +129,7 @@ const NewDocumentDialog: Component<{
       height: heightPx(),
       dpi: clampDpi(dpi()),
       depth: depth(),
+      colorSpace: p3Supported ? colorSpace() : 'srgb',
     });
   };
 
@@ -203,6 +224,21 @@ const NewDocumentDialog: Component<{
           </select>
         </label>
         <p class="dialog__hint">{depthHint()}</p>
+
+        <Show when={p3Supported}>
+          <label class="dialog__field">
+            Color space
+            <select
+              value={colorSpace()}
+              onChange={(e) => setColorSpace(e.currentTarget.value as ColorSpace)}
+            >
+              <For each={COLOR_SPACES}>{(s) => <option value={s.value}>{s.label}</option>}</For>
+            </select>
+          </label>
+          <p class="dialog__hint">
+            {COLOR_SPACES.find((s) => s.value === colorSpace())?.hint ?? ''}
+          </p>
+        </Show>
 
         <div class="dialog__actions">
           <button class="button" onClick={() => props.onClose()}>

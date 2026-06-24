@@ -1,6 +1,6 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode } from '../engine/layer';
-import type { ColorDepth } from '../engine/renderer/gl-utils';
+import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 
 /**
@@ -62,6 +62,8 @@ export interface StoredDocMeta {
    * treated as 16-bit float (the prior global default). Stores the *requested*
    * depth, so a doc reopened on a more capable GPU regains its chosen precision. */
   depth?: ColorDepth;
+  /** Document display colour space. Absent ⇒ sRGB (docs before the selector). */
+  colorSpace?: ColorSpace;
   updatedAt: number;
   thumbnail: Blob | null;
 }

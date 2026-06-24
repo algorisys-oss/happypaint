@@ -1,7 +1,7 @@
 import { createStore, reconcile } from 'solid-js/store';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { LayerMeta } from '../engine/paint-engine';
-import type { ColorDepth } from '../engine/renderer/gl-utils';
+import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { SelMode } from '../engine/selection/selection';
 
@@ -104,6 +104,7 @@ const [state, setState] = createStore<{
   warpMode: boolean;
   /** Bit depth actually in use this session (after any GPU downgrade). */
   activeColorDepth: ColorDepth | null;
+  activeColorSpace: ColorSpace | null;
 }>({
   layers: [],
   activeLayerId: null,
@@ -115,6 +116,7 @@ const [state, setState] = createStore<{
   distortMode: false,
   warpMode: false,
   activeColorDepth: null,
+  activeColorSpace: null,
 });
 
 export const documentState = state;
@@ -153,6 +155,10 @@ export function setSaveStatus(status: SaveStatus): void {
 
 export function setActiveColorDepth(depth: ColorDepth | null): void {
   setState('activeColorDepth', depth);
+}
+
+export function setActiveColorSpace(space: ColorSpace | null): void {
+  setState('activeColorSpace', space);
 }
 
 // ── Dispatched layer actions (UI calls these) ──

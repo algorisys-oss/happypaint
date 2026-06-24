@@ -43,6 +43,24 @@ vec3 lin2srgb(vec3 c) {
   return mix(hi, lo, step(c, vec3(0.0031308)));
 }`;
 
+/**
+ * GLSL: re-encode an sRGB-encoded colour into Display-P3 encoding (P3 shares the
+ * sRGB transfer curve, so this is a linear-light primaries rotation, sRGB→P3).
+ * In-gamut sRGB maps to in-gamut P3, so the displayed colour is unchanged — this
+ * is what lets a P3-tagged canvas show our sRGB content correctly. Requires
+ * `SRGB_GLSL` (uses `srgb2lin`/`lin2srgb`). Matrix: linear Rec.709 → linear P3.
+ */
+export const P3_GLSL = `
+vec3 srgb2displayP3(vec3 c) {
+  vec3 lin = srgb2lin(c);
+  vec3 p3 = vec3(
+    dot(vec3(0.8224621, 0.1775380, 0.0000000), lin),
+    dot(vec3(0.0331941, 0.9668058, 0.0000000), lin),
+    dot(vec3(0.0170827, 0.0723974, 0.9105199), lin)
+  );
+  return lin2srgb(p3);
+}`;
+
 /** Parse "#rrggbb" (or "#rgb") to 0..1 channels. Falls back to black. */
 export function hexToRgb01(hex: string): Rgb {
   const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());

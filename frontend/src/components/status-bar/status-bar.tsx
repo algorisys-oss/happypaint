@@ -28,7 +28,7 @@ import {
   zoomAt,
 } from '../../state/viewport-store';
 import { getPreset } from '../../engine/brush/brush-presets';
-import type { ColorDepth } from '../../engine/renderer/gl-utils';
+import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import DocumentProperties from '../document-properties/document-properties';
 import './status-bar.css';
 
@@ -148,7 +148,7 @@ const RotationDial: Component = () => {
   );
 };
 
-const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth }> = (props) => {
+const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth; colorSpace: ColorSpace }> = (props) => {
   const [propsOpen, setPropsOpen] = createSignal(false);
   const toolLabel = () => TOOL_LABELS[toolState.tool] ?? toolState.tool;
   const brushName = () => getPreset(brushState.presetId).name;
@@ -269,6 +269,9 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         </span>
         <span class="statusbar__muted">{props.dpi} DPI</span>
         <span class="statusbar__muted">{DEPTH_BADGE[props.depth]}</span>
+        <Show when={props.colorSpace === 'display-p3'}>
+          <span class="statusbar__muted">P3</span>
+        </Show>
       </button>
       <Show when={propsOpen()}>
         <DocumentProperties
@@ -276,6 +279,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
           height={props.docHeight}
           dpi={props.dpi}
           depth={props.depth}
+          colorSpace={props.colorSpace}
           onClose={() => setPropsOpen(false)}
         />
       </Show>

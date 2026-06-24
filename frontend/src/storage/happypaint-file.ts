@@ -1,7 +1,7 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode } from '../engine/layer';
 import type { FileLayerData } from '../engine/paint-engine';
-import type { ColorDepth } from '../engine/renderer/gl-utils';
+import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import { DEFAULT_DPI } from './document-db';
 
@@ -43,6 +43,8 @@ export interface HappyPaintMeta {
   dpi?: number;
   /** Document bit depth. Absent on files written before the depth selector. */
   depth?: ColorDepth;
+  /** Document display colour space. Absent ⇒ sRGB (files before the selector). */
+  colorSpace?: ColorSpace;
   createdAt?: number;
   updatedAt: number;
 }
@@ -181,7 +183,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: 'srgb', depth: meta.depth,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth,
       createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
     },
     thumbnail: thumb,
@@ -242,7 +244,9 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, createdAt: d.createdAt, updatedAt: d.updatedAt,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth,
+      colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
+      createdAt: d.createdAt, updatedAt: d.updatedAt,
     },
     width: d.width,
     height: d.height,
