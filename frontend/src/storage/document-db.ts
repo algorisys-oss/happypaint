@@ -1,3 +1,4 @@
+import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode } from '../engine/layer';
 import type { ColorDepth } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
@@ -40,6 +41,9 @@ export interface StoredNode {
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
   text?: TextSpec;
+  /** Present ⇒ a non-destructive adjustment layer (carries no pixels). */
+  adjustmentKind?: AdjustmentKind;
+  adjustmentParams?: AdjustmentParams;
   /** Present ⇒ this node is a group (single-level). */
   children?: StoredNode[];
 }

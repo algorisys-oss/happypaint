@@ -2569,6 +2569,58 @@ body {
   border-top: 1px solid var(--border);
 }
 
+/* Adjustment-layer: add menu (header) + param editor (footer). */
+.layer-panel__adjust-add {
+  position: relative;
+}
+.layer-panel__adjust-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 30;
+  min-width: 168px;
+  margin-top: 4px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+}
+.layer-panel__adjust-menu-item {
+  text-align: left;
+  padding: 0.4rem 0.55rem;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.layer-panel__adjust-menu-item:hover {
+  background: var(--accent);
+  color: #fff;
+}
+.layer-panel__adjust {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px dashed var(--border);
+}
+.layer-panel__adjust-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
+}
+.layer-panel__adjust-empty {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
 .layer-panel__control {
   display: flex;
   align-items: center;

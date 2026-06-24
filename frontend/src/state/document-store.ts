@@ -1,4 +1,5 @@
 import { createStore, reconcile } from 'solid-js/store';
+import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { LayerMeta } from '../engine/paint-engine';
 import type { ColorDepth } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
@@ -67,6 +68,12 @@ export interface DocumentHandler {
   textLayerAt(p: { x: number; y: number }): { id: string; index: number; spec: TextSpec } | null;
   /** Drop a text layer's objects, converting it to a plain (non-editable) paint layer. */
   rasterizeTextLayer(id: string): void;
+  /** Create a non-destructive adjustment layer above the active node; returns its id. */
+  createAdjustmentLayer(kind: AdjustmentKind): string | null;
+  /** Live preview of an adjustment layer's params during a drag (no undo step). */
+  previewAdjustmentParams(id: string, params: AdjustmentParams): void;
+  /** Commit an adjustment-param change as one undo step (drag release). */
+  commitAdjustmentParams(id: string, before: AdjustmentParams, after: AdjustmentParams): void;
   /** Transform session controls (move tool). */
   transformRotate(deltaRadians: number): void;
   transformScale(factor: number): void;
@@ -233,6 +240,15 @@ export const removeTextObject = (id: string, index: number): void =>
   handler?.removeTextObject(id, index);
 export const textLayerAt = (p: { x: number; y: number }) => handler?.textLayerAt(p) ?? null;
 export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLayer(id);
+export const createAdjustmentLayer = (kind: AdjustmentKind): string | null =>
+  handler?.createAdjustmentLayer(kind) ?? null;
+export const previewAdjustmentParams = (id: string, params: AdjustmentParams): void =>
+  handler?.previewAdjustmentParams(id, params);
+export const commitAdjustmentParams = (
+  id: string,
+  before: AdjustmentParams,
+  after: AdjustmentParams,
+): void => handler?.commitAdjustmentParams(id, before, after);
 
 export function setTransformPending(pending: boolean): void {
   setState('transformPending', pending);

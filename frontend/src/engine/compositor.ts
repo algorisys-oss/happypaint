@@ -1,6 +1,7 @@
+import type { AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
-import { isGroup } from './layer';
+import { isAdjustmentLayer, isGroup } from './layer';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { PIGMENT_GLSL } from './color/pigment';
 import { rgbToLinear, SRGB_GLSL } from './color/color';
@@ -384,6 +385,9 @@ export class Compositor {
   /** When true, the final stage→screen blit is desaturated (value-check view).
    *  Non-destructive: only the present is affected, never the layer pixels. */
   grayscale = false;
+  /** Set by the engine so adjustment layers can run a filter pass at composite
+   *  time over the stack below them. Null ⇒ adjustment layers no-op. */
+  adjust: AdjustmentRenderer | null = null;
   private readonly uAntsMatrix: WebGLUniformLocation | null;
   private readonly uAntsTexel: WebGLUniformLocation | null;
   private readonly uAntsTime: WebGLUniformLocation | null;
@@ -717,6 +721,14 @@ export class Compositor {
         this.compositeResult(tex, node.blendMode, node.opacity, target, doc);
         continue;
       }
+      // Non-destructive adjustment layer: filter the composite-so-far below it.
+      // (A clipped adjustment above a real base is consumed in its clip family
+      //  instead — see buildFamily; reaching here means it applies whole-stack.)
+      if (isAdjustmentLayer(node)) {
+        i++;
+        this.applyAdjustmentLayer(node, target, doc);
+        continue;
+      }
       // Collect the clip family above a non-clipped base.
       const family: Layer[] = [node];
       let j = i + 1;
@@ -751,6 +763,40 @@ export class Compositor {
         }
       }
     }
+  }
+
+  /**
+   * Apply a non-destructive adjustment layer: snapshot the composite-so-far on
+   * `target` (the stack below), run the adjustment shader over it, then blend the
+   * adjusted result back over the original at the layer's opacity/blend mode
+   * (opacity = strength: a lerp toward the filtered look). No-op without an
+   * AdjustmentRenderer, an off/empty layer, or a default (screen) target.
+   */
+  private applyAdjustmentLayer(
+    layer: Layer,
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+  ): void {
+    if (!this.adjust || !layer.adjustmentKind || !layer.visible || layer.opacity <= 0) return;
+    if (!target.fbo) return; // can't read back the default framebuffer here
+    const gl = this.gl;
+    // Snapshot the lower composite into the backdrop scratch.
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+    gl.blitFramebuffer(
+      0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    // Filter backdrop → content (the adjustment renderer uses its own scratch/VAO).
+    this.adjust.apply(
+      layer.adjustmentKind, layer.adjustmentParams ?? {},
+      this.backdropTexture!, this.contentFramebuffer!, doc, null,
+    );
+    // Restore our quad VAO, mask the adjusted result (if the layer has a mask),
+    // then composite it over the original.
+    gl.bindVertexArray(this.vao);
+    const masked = this.applyMask(this.contentTexture!, layer, doc);
+    this.compositeResult(masked, layer.blendMode, layer.opacity, target, doc);
   }
 
   /** Draw one paint layer (with live-stroke overlay handling) onto a target. */
@@ -1072,6 +1118,30 @@ export class Compositor {
     // Clipped layers: src·dstA keeps the base's alpha (true clipping).
     const clipBlend = () => gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     for (const layer of clipped) {
+      // A clipped adjustment layer filters the family-so-far, staying within the
+      // base's alpha (clip-to-layer-below scope) instead of drawing pixels.
+      if (isAdjustmentLayer(layer)) {
+        if (this.adjust && layer.adjustmentKind && layer.visible && layer.opacity > 0) {
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.familyFramebuffer);
+          gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+          gl.blitFramebuffer(
+            0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
+            gl.COLOR_BUFFER_BIT, gl.NEAREST,
+          );
+          this.adjust.apply(
+            layer.adjustmentKind, layer.adjustmentParams ?? {},
+            this.backdropTexture!, this.contentFramebuffer!, doc, null,
+          );
+          gl.bindVertexArray(this.vao);
+          const masked = this.applyMask(this.contentTexture!, layer, doc);
+          gl.useProgram(this.program);
+          this.bindTarget(familyTarget, doc);
+          gl.enable(gl.BLEND);
+          clipBlend();
+          this.drawQuad(masked, DOC_SPACE_MATRIX, layer.opacity);
+        }
+        continue;
+      }
       const active =
         stroke && stroke.layerId === layer.id && !(layer.alphaLock && stroke.erase) && !stroke.maskTarget;
       if (active && stroke.erase) {

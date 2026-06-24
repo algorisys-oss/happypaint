@@ -19,6 +19,7 @@ import Merge from 'lucide-solid/icons/merge';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
 import Pencil from 'lucide-solid/icons/pencil';
 import Plus from 'lucide-solid/icons/plus';
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Type from 'lucide-solid/icons/type';
 import X from 'lucide-solid/icons/x';
@@ -52,8 +53,24 @@ import {
   invertMask,
   maskFromSelection,
   selectFromMask,
+  createAdjustmentLayer,
+  previewAdjustmentParams,
+  commitAdjustmentParams,
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
+import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
+import type { CurvePoint } from '../../engine/brush/dynamics';
+import CurveEditor from '../brush-panel/curve-editor';
+
+const toHex = (c?: [number, number, number]): string =>
+  '#' +
+  (c ?? [0, 0, 0])
+    .map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0'))
+    .join('');
+const fromHex = (hex: string): [number, number, number] => {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+};
 
 /**
  * LayerPanel — layer tree UI (top first; groups indent their children).
@@ -68,6 +85,260 @@ const THUMB_W = 44;
 const THUMB_H = 33;
 const ICON = 15;
 const MENU_W = 184;
+
+/**
+ * Adjustment-layer kinds offered in the panel, with their editable params.
+ * `scale` maps the integer slider value → the engine param value. This is the
+ * first slice (Brightness/Contrast end-to-end) plus a few simple siblings; the
+ * full adjustment set can be added here as their editors are wired.
+ */
+type AdjField =
+  | { type?: 'range'; key: keyof AdjustmentParams; label: string; min: number; max: number; scale: number }
+  | { type: 'color'; key: keyof AdjustmentParams; label: string }
+  | { type: 'check'; key: keyof AdjustmentParams; label: string };
+const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField[] }[] = [
+  {
+    kind: 'brightness-contrast',
+    label: 'Brightness / Contrast',
+    fields: [
+      { key: 'brightness', label: 'Brightness', min: -100, max: 100, scale: 0.01 },
+      { key: 'contrast', label: 'Contrast', min: -100, max: 100, scale: 0.01 },
+    ],
+  },
+  {
+    kind: 'hue-saturation',
+    label: 'Hue / Saturation',
+    fields: [
+      { key: 'hue', label: 'Hue', min: -180, max: 180, scale: 1 },
+      { key: 'saturation', label: 'Saturation', min: -100, max: 100, scale: 0.01 },
+    ],
+  },
+  {
+    kind: 'black-white',
+    label: 'Black & White',
+    fields: [{ key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 }],
+  },
+  {
+    kind: 'color-balance',
+    label: 'Color Balance',
+    fields: [
+      { key: 'cyanRed', label: 'Cyan ⇆ Red', min: -100, max: 100, scale: 0.01 },
+      { key: 'magentaGreen', label: 'Magenta ⇆ Green', min: -100, max: 100, scale: 0.01 },
+      { key: 'yellowBlue', label: 'Yellow ⇆ Blue', min: -100, max: 100, scale: 0.01 },
+    ],
+  },
+  {
+    kind: 'levels',
+    label: 'Levels',
+    fields: [
+      { key: 'inBlack', label: 'In Black', min: 0, max: 100, scale: 0.01 },
+      { key: 'inWhite', label: 'In White', min: 0, max: 100, scale: 0.01 },
+      { key: 'gamma', label: 'Gamma', min: 10, max: 300, scale: 0.01 },
+      { key: 'outBlack', label: 'Out Black', min: 0, max: 100, scale: 0.01 },
+      { key: 'outWhite', label: 'Out White', min: 0, max: 100, scale: 0.01 },
+    ],
+  },
+  {
+    kind: 'posterize',
+    label: 'Posterize',
+    fields: [{ key: 'levels', label: 'Levels', min: 2, max: 32, scale: 1 }],
+  },
+  {
+    kind: 'threshold',
+    label: 'Threshold',
+    fields: [{ key: 'threshold', label: 'Threshold', min: 0, max: 100, scale: 0.01 }],
+  },
+  {
+    kind: 'gaussian-blur',
+    label: 'Gaussian Blur',
+    fields: [{ key: 'radius', label: 'Radius', min: 0, max: 50, scale: 1 }],
+  },
+  {
+    kind: 'motion-blur',
+    label: 'Motion Blur',
+    fields: [
+      { key: 'angle', label: 'Angle', min: 0, max: 360, scale: 1 },
+      { key: 'distance', label: 'Distance', min: 0, max: 50, scale: 1 },
+    ],
+  },
+  {
+    kind: 'sharpen',
+    label: 'Sharpen',
+    fields: [{ key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 }],
+  },
+  {
+    kind: 'noise',
+    label: 'Noise',
+    fields: [{ key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 }],
+  },
+  {
+    kind: 'chromatic-aberration',
+    label: 'Chromatic Aberration',
+    fields: [{ key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 }],
+  },
+  {
+    kind: 'bloom',
+    label: 'Bloom',
+    fields: [
+      { key: 'threshold', label: 'Threshold', min: 0, max: 100, scale: 0.01 },
+      { key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 },
+      { key: 'radius', label: 'Radius', min: 0, max: 50, scale: 1 },
+    ],
+  },
+  {
+    kind: 'halftone',
+    label: 'Halftone',
+    fields: [
+      { key: 'cellSize', label: 'Cell size', min: 2, max: 24, scale: 1 },
+      { key: 'angle', label: 'Angle', min: 0, max: 90, scale: 1 },
+      { type: 'check', key: 'mono', label: 'Black ink' },
+    ],
+  },
+  {
+    kind: 'glitch',
+    label: 'Glitch',
+    fields: [{ key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 }],
+  },
+  {
+    kind: 'replace-color',
+    label: 'Replace Color',
+    fields: [
+      { type: 'color', key: 'target', label: 'From' },
+      { type: 'color', key: 'replace', label: 'To' },
+      { key: 'threshold', label: 'Tolerance', min: 0, max: 100, scale: 0.01 },
+    ],
+  },
+  // Rich-widget kinds (no plain sliders) — handled specially in AdjustmentEditor.
+  { kind: 'curves', label: 'Curves', fields: [] },
+  { kind: 'gradient-map', label: 'Gradient Map', fields: [] },
+  { kind: 'invert', label: 'Invert', fields: [] },
+];
+
+/** Re-editable parameters for the selected adjustment layer. Every edit previews
+ *  live (no history); each gesture commits once (one undo step). `before` is
+ *  captured at gesture start so undo restores the pre-drag state. */
+const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) => {
+  const spec = () => ADJUSTMENT_LAYERS.find((a) => a.kind === props.node().adjustmentKind);
+  const params = (): AdjustmentParams => props.node().adjustmentParams ?? {};
+  let before: AdjustmentParams | null = null;
+  const begin = () => (before = { ...params() });
+  const preview = (patch: Partial<AdjustmentParams>) =>
+    previewAdjustmentParams(props.node().id, { ...params(), ...patch });
+  const commit = () =>
+    commitAdjustmentParams(props.node().id, before ?? params(), { ...params() });
+  // Discrete change (colour-picker close, mode toggle): one self-contained step.
+  const commitPatch = (patch: Partial<AdjustmentParams>) => {
+    const prev = { ...params() };
+    commitAdjustmentParams(props.node().id, prev, { ...prev, ...patch });
+  };
+
+  return (
+    <div class="layer-panel__adjust">
+      <div class="layer-panel__adjust-title">{spec()?.label ?? 'Adjustment'}</div>
+
+      {/* Curves: reuse the brush response-curve editor (commit on drag release). */}
+      <Show when={props.node().adjustmentKind === 'curves'}>
+        <div onPointerDown={begin} onPointerUp={commit}>
+          <CurveEditor
+            points={params().curve ?? [{ x: 0, y: 0 }, { x: 1, y: 1 }]}
+            mode={params().curveMode ?? 'smooth'}
+            onChange={(pts: CurvePoint[]) => preview({ curve: pts })}
+            onModeChange={(m) => commitPatch({ curveMode: m })}
+          />
+        </div>
+      </Show>
+
+      {/* Gradient Map: shadow + highlight colour stops. */}
+      <Show when={props.node().adjustmentKind === 'gradient-map'}>
+        <label class="layer-panel__control" data-tip="Shadow colour">
+          Shadow
+          <input
+            type="color"
+            value={toHex(params().shadow)}
+            onInput={(e) => {
+              if (!before) begin();
+              preview({ shadow: fromHex(e.currentTarget.value) });
+            }}
+            onChange={() => {
+              commit();
+              before = null;
+            }}
+          />
+        </label>
+        <label class="layer-panel__control" data-tip="Highlight colour">
+          Highlight
+          <input
+            type="color"
+            value={toHex(params().highlight)}
+            onInput={(e) => {
+              if (!before) begin();
+              preview({ highlight: fromHex(e.currentTarget.value) });
+            }}
+            onChange={() => {
+              commit();
+              before = null;
+            }}
+          />
+        </label>
+      </Show>
+
+      {/* Slider / colour / checkbox fields. */}
+      <For each={spec()?.fields ?? []}>
+        {(f) => {
+          if (f.type === 'color') {
+            return (
+              <label class="layer-panel__control" data-tip={f.label}>
+                {f.label}
+                <input
+                  type="color"
+                  value={toHex(params()[f.key] as [number, number, number])}
+                  onInput={(e) => {
+                    if (!before) begin();
+                    preview({ [f.key]: fromHex(e.currentTarget.value) });
+                  }}
+                  onChange={() => {
+                    commit();
+                    before = null;
+                  }}
+                />
+              </label>
+            );
+          }
+          if (f.type === 'check') {
+            return (
+              <label class="layer-panel__control" data-tip={f.label}>
+                <input
+                  type="checkbox"
+                  checked={!!params()[f.key]}
+                  onChange={(e) => commitPatch({ [f.key]: e.currentTarget.checked })}
+                />
+                {f.label}
+              </label>
+            );
+          }
+          return (
+            <label class="layer-panel__control" data-tip={f.label}>
+              {f.label}
+              <input
+                type="range"
+                min={f.min}
+                max={f.max}
+                value={Math.round(((params()[f.key] as number) ?? 0) / f.scale)}
+                onPointerDown={begin}
+                onInput={(e) => preview({ [f.key]: Number(e.currentTarget.value) * f.scale })}
+                onChange={commit}
+              />
+            </label>
+          );
+        }}
+      </For>
+
+      <Show when={props.node().adjustmentKind === 'invert'}>
+        <div class="layer-panel__adjust-empty">No options</div>
+      </Show>
+    </div>
+  );
+};
 
 /** Alpha-lock glyph — a transparency checkerboard (the universal "alpha" mark,
  * as in Procreate/Krita/Photoshop), clipped to a rounded swatch. */
@@ -503,6 +774,11 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
                 T
               </span>
             </Show>
+            <Show when={node().adjustmentKind}>
+              <span class="layer-row__text-badge" title="Adjustment layer (non-destructive)">
+                <Contrast size={11} />
+              </span>
+            </Show>
           </span>
         </Show>
         <Show
@@ -705,24 +981,28 @@ const LayerMenu: Component = () => {
                       onSelect={() => rasterizeTextLayer(node().id)}
                     />
                   </Show>
-                  <MenuItem
-                    icon={<Merge size={ICON} />}
-                    label="Merge down"
-                    onSelect={() => {
-                      if (node().texts?.length) flashNotice('Text layer rasterized on merge');
-                      mergeDown(node().id);
-                    }}
-                  />
+                  <Show when={!node().adjustmentKind}>
+                    <MenuItem
+                      icon={<Merge size={ICON} />}
+                      label="Merge down"
+                      onSelect={() => {
+                        if (node().texts?.length) flashNotice('Text layer rasterized on merge');
+                        mergeDown(node().id);
+                      }}
+                    />
+                  </Show>
                   <MenuItem
                     icon={<ArrowDownToLine size={ICON} />}
                     label={node().clipped ? 'Release clipping mask' : 'Clipping mask'}
                     onSelect={() => toggleClipped(node().id)}
                   />
-                  <MenuItem
-                    icon={<AlphaLockIcon size={ICON} />}
-                    label={node().alphaLock ? 'Release alpha lock' : 'Alpha lock'}
-                    onSelect={() => toggleAlphaLock(node().id)}
-                  />
+                  <Show when={!node().adjustmentKind}>
+                    <MenuItem
+                      icon={<AlphaLockIcon size={ICON} />}
+                      label={node().alphaLock ? 'Release alpha lock' : 'Alpha lock'}
+                      onSelect={() => toggleAlphaLock(node().id)}
+                    />
+                  </Show>
                   <MenuItem
                     icon={<InheritAlphaIcon size={ICON} />}
                     label={node().inheritAlpha ? 'Release inherit alpha' : 'Inherit alpha'}
@@ -819,12 +1099,41 @@ const LayerPanel: Component = () => {
   const active = () => findMeta(documentState.layers, documentState.activeLayerId);
   // Top first at every level.
   const reversedTop = () => [...documentState.layers].reverse();
+  const [adjMenu, setAdjMenu] = createSignal(false);
 
   return (
     <aside class="layer-panel" aria-label="Layers">
       <header class="layer-panel__header">
         <span>Layers</span>
         <div class="layer-panel__header-actions">
+          <div class="layer-panel__adjust-add">
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': adjMenu() }}
+              data-tip="Add adjustment layer"
+              aria-label="Add adjustment layer"
+              onClick={() => setAdjMenu((v) => !v)}
+            >
+              <SlidersHorizontal size={ICON} />
+            </button>
+            <Show when={adjMenu()}>
+              <div class="layer-panel__adjust-menu" onPointerLeave={() => setAdjMenu(false)}>
+                <For each={ADJUSTMENT_LAYERS}>
+                  {(a) => (
+                    <button
+                      class="layer-panel__adjust-menu-item"
+                      onClick={() => {
+                        createAdjustmentLayer(a.kind);
+                        setAdjMenu(false);
+                      }}
+                    >
+                      {a.label}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
           <button class="button button--icon" data-tip="Add layer" aria-label="Add layer" onClick={() => addLayer()}>
             <Plus size={ICON} />
           </button>
@@ -883,6 +1192,9 @@ const LayerPanel: Component = () => {
       <Show when={active()}>
         {(node) => (
           <footer class="layer-panel__detail">
+            <Show when={node().adjustmentKind}>
+              <AdjustmentEditor node={node} />
+            </Show>
             <label class="layer-panel__control" data-tip="Opacity">
               Opacity
               <input

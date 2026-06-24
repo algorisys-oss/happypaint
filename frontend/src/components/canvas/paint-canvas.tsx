@@ -278,6 +278,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const id = documentState.activeLayerId;
     return !!id && !!findLayerMeta(id)?.texts?.length;
   };
+  const activeIsAdjustmentLayer = () => {
+    const id = documentState.activeLayerId;
+    return !!id && !!findLayerMeta(id)?.adjustmentKind;
+  };
 
   // ── Brush-size cursor ring (mouse/pen, brushy tools): a circle matching the
   // brush diameter so you can gauge size before painting. ──
@@ -822,6 +826,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       removeTextObject: (id, index) => engine.removeTextObject(id, index),
       textLayerAt: (p) => engine.textLayerAt(p),
       rasterizeTextLayer: (id) => engine.rasterizeTextLayer(id),
+      createAdjustmentLayer: (kind) => {
+        const id = engine.createAdjustmentLayer(kind);
+        markDirty();
+        return id;
+      },
+      previewAdjustmentParams: (id, params) => {
+        engine.previewAdjustmentParams(id, params);
+        markDirty();
+      },
+      commitAdjustmentParams: (id, before, after) => {
+        engine.commitAdjustmentParams(id, before, after);
+        markDirty();
+      },
       exportHappyPaint: async () => {
         const nodes = await engine.serializeLayersForFile();
         const composite = engine.compositeToCanvas();
@@ -2491,6 +2508,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (isPaintTool(tool) && activeIsTextLayer()) {
           flashNotice('Text layer — “Convert to paint layer” to draw on it');
           return;
+        }
+        // Adjustment layers hold no pixels — block painting unless the mask is
+        // the active target (you CAN paint an adjustment layer's mask).
+        if (isPaintTool(tool) && activeIsAdjustmentLayer()) {
+          const m = findLayerMeta(documentState.activeLayerId ?? '');
+          if (!(m?.maskActive && m?.hasMask)) {
+            flashNotice('Adjustment layer — add & select its mask, or pick a paint layer');
+            return;
+          }
         }
         if (tool === 'fill') {
           const hex = currentHex();

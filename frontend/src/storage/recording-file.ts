@@ -31,6 +31,8 @@ interface ManifestNode {
   alphaLock?: boolean;
   inheritAlpha?: boolean;
   texts?: FileLayerData['texts'];
+  adjustmentKind?: FileLayerData['adjustmentKind'];
+  adjustmentParams?: FileLayerData['adjustmentParams'];
   bbox?: FileLayerData['bbox'];
   chunk?: ChunkRef;
   children?: ManifestNode[];
@@ -76,6 +78,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.png && n.bbox) {
       m.bbox = n.bbox;
@@ -134,6 +137,7 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
           blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
           alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
           bbox: n.bbox, png: slice(n.chunk),
         };
 

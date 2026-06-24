@@ -16,7 +16,7 @@ import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
 import type { Rect } from './history/history';
 import { createLayerRegionEntry, History } from './history/history';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
-import { createGroup, createLayer, destroyLayer, isGroup, isTextLayer } from './layer';
+import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isTextLayer } from './layer';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
 import { rasterizeTexts, textSpecBounds } from './text/text-renderer';
@@ -77,6 +77,9 @@ export interface InitialNode {
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
   text?: TextSpec;
+  /** Present ⇒ rebuild as a non-destructive adjustment layer. */
+  adjustmentKind?: AdjustmentKind;
+  adjustmentParams?: AdjustmentParams;
   children?: InitialNode[];
 }
 
@@ -126,6 +129,10 @@ export interface LayerMeta {
   children?: LayerMeta[];
   /** Present & non-empty ⇒ a text (vector/object) layer; the editable objects. */
   texts?: TextSpec[];
+  /** Present ⇒ a non-destructive adjustment layer of this kind. */
+  adjustmentKind?: AdjustmentKind;
+  /** The adjustment layer's current parameters (re-editable). */
+  adjustmentParams?: AdjustmentParams;
 }
 
 /** Serialized node for persistence (children ⇒ group, png ⇒ paint layer). */
@@ -146,6 +153,9 @@ export interface SerializedNode {
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
   text?: TextSpec;
+  /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
+  adjustmentKind?: AdjustmentKind;
+  adjustmentParams?: AdjustmentParams;
   children?: SerializedNode[];
 }
 
@@ -174,6 +184,9 @@ export interface FileLayerData {
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
   text?: TextSpec;
+  /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
+  adjustmentKind?: AdjustmentKind;
+  adjustmentParams?: AdjustmentParams;
   children?: FileLayerData[];
 }
 
@@ -288,6 +301,8 @@ export class PaintEngine {
     );
     this.compositor = new Compositor(gl);
     this.adjustRenderer = new AdjustmentRenderer(gl);
+    // Let the compositor run adjustment-layer passes through the same renderer.
+    this.compositor.adjust = this.adjustRenderer;
     this.liquifyRenderer = new LiquifyRenderer(gl);
     this.brushEngine = new BrushEngine(gl);
     this.smudgeRenderer = new SmudgeRenderer(gl);
@@ -336,6 +351,9 @@ export class PaintEngine {
     // Painting is disabled on text (vector/object) layers — convert to a paint
     // layer first (the UI surfaces a hint and blocks before reaching here).
     if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return;
+    // Adjustment layers hold no pixels, but their MASK is paintable — block a
+    // stroke unless the mask is the active target.
+    if (isAdjustmentLayer(layer) && !(layer.maskActive && layer.maskTexture)) return;
     this.clearStrokeBuffer();
     this.airbrushLast = null;
     this.airbrushAccum = 0;
@@ -1022,7 +1040,7 @@ export class PaintEngine {
   floodFill(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): void {
     if (this.contextLost || this.interactionActive) return;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return;
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isAdjustmentLayer(layer)) return;
     this.record('floodFill', { point, color, tolerance, grow });
     const pixels = this.readLayerRegion(layer, this.fullRect());
     const res = this.computeFill(
@@ -1060,7 +1078,7 @@ export class PaintEngine {
   beginColorDrop(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): boolean {
     if (this.contextLost || this.interactionActive || this.colorDrop) return false;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return false;
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isAdjustmentLayer(layer)) return false;
     this.colorDrop = { layer, original: this.readLayerRegion(layer, this.fullRect()), last: null };
     this.updateColorDrop(point, color, tolerance, grow);
     return true;
@@ -1129,7 +1147,7 @@ export class PaintEngine {
     if (this.contextLost || this.interactionActive) return;
     if (points.length < 3) return;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return;
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isAdjustmentLayer(layer)) return;
     this.record('fillShape', { points, color, symmetry });
     const { width: w, height: h } = this.doc;
 
@@ -1686,7 +1704,7 @@ export class PaintEngine {
   ): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || isTextLayer(layer)) return;
+    if (!layer || !layer.visible || isTextLayer(layer) || isAdjustmentLayer(layer)) return;
     const smoother = createSmoother(0.3);
     const smudgeSpacing = Math.max(1, size * 0.25);
     const sampler = createStrokeSampler(() => smudgeSpacing); // smudge size is constant
@@ -1806,7 +1824,7 @@ export class PaintEngine {
   beginGradient(opacity: number): void {
     if (this.contextLost || this.interactionActive) return;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || isTextLayer(layer)) return;
+    if (!layer || !layer.visible || isTextLayer(layer) || isAdjustmentLayer(layer)) return;
     this.clearStrokeBuffer();
     // Reuses the active-stroke overlay for live preview + flatten.
     this.activeStroke = { opacity, erase: false, layerId: layer.id, blendMode: 'normal' };
@@ -2030,6 +2048,12 @@ export class PaintEngine {
       case 'insertImage':
         if (a._bitmap) this.insertImage(a._bitmap as ImageBitmap, a.id as string);
         break;
+      case 'createAdjustmentLayer':
+        this.createAdjustmentLayer(a.kind as AdjustmentKind, a.id as string, a.params as AdjustmentParams);
+        break;
+      case 'updateAdjustmentParams':
+        this.previewAdjustmentParams(a.id as string, a.params as AdjustmentParams);
+        break;
     }
   }
 
@@ -2068,6 +2092,8 @@ export class PaintEngine {
       maskEnabled: isGroup(n) ? true : n.maskEnabled !== false,
       children: isGroup(n) ? n.children.map(meta) : undefined,
       texts: isGroup(n) ? undefined : n.texts,
+      adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
+      adjustmentParams: isGroup(n) ? undefined : n.adjustmentParams,
     });
     return this.doc.layers.map(meta);
   }
@@ -2282,6 +2308,74 @@ export class PaintEngine {
       },
     });
     this.layersChanged();
+  }
+
+  /**
+   * Insert a non-destructive adjustment layer above the active node. It owns no
+   * pixels; at composite time it filters the stack below it (or, when clipped,
+   * just the layer beneath). Returns the new layer id, or null.
+   */
+  createAdjustmentLayer(kind: AdjustmentKind, id?: string, params?: AdjustmentParams): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const loc = this.findNode(this.activeLayerId);
+    const parentId = loc?.parent?.id ?? null;
+    const index = loc ? loc.index + 1 : this.doc.layers.length;
+    const container = this.containerOf(parentId);
+    if (!container) return null;
+    const layer = createLayer(this.gl, this.doc.width, this.doc.height, this.adjustmentLayerName(kind), undefined, id);
+    layer.adjustmentKind = kind;
+    layer.adjustmentParams = params ?? defaultParams(kind);
+    container.splice(index, 0, layer);
+    this.activeLayerId = layer.id;
+    this.record('createAdjustmentLayer', { kind, id: layer.id, params: layer.adjustmentParams });
+    this.history.push({
+      bytes: 64,
+      undo: () => {
+        destroyLayer(this.gl, layer);
+        this.removeNode(layer.id);
+      },
+      redo: () => {
+        this.reviveLayer(layer, null);
+        this.containerOf(parentId)?.splice(index, 0, layer);
+        this.activeLayerId = layer.id;
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+    return layer.id;
+  }
+
+  /** Live param update during a slider drag — recomposites, no history/record. */
+  previewAdjustmentParams(id: string, params: AdjustmentParams): void {
+    const layer = this.paintLayerById(id);
+    if (!layer || !isAdjustmentLayer(layer)) return;
+    layer.adjustmentParams = { ...params };
+    this.layersChanged();
+  }
+
+  /** Commit an adjustment-param change as a single undo step (slider release). */
+  commitAdjustmentParams(id: string, before: AdjustmentParams, after: AdjustmentParams): void {
+    const layer = this.paintLayerById(id);
+    if (!layer || !isAdjustmentLayer(layer)) return;
+    layer.adjustmentParams = { ...after };
+    this.record('updateAdjustmentParams', { id, params: layer.adjustmentParams });
+    this.history.push({
+      bytes: 64,
+      undo: () => {
+        layer.adjustmentParams = { ...before };
+        this.layersChanged();
+      },
+      redo: () => {
+        layer.adjustmentParams = { ...after };
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+  }
+
+  private adjustmentLayerName(kind: AdjustmentKind): string {
+    // Title-case the kind id, e.g. 'brightness-contrast' → 'Brightness Contrast'.
+    return kind.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   }
 
   /**
@@ -3273,6 +3367,11 @@ export class PaintEngine {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
     if (!loc || isGroup(loc.node) || loc.index <= 0) return;
+    // Adjustment layers filter at composite time over the whole stack below —
+    // merging one down (into a single layer) has no well-defined pixel result,
+    // so it's blocked (the UI hides the menu item too).
+    const belowNode = loc.container[loc.index - 1];
+    if (isAdjustmentLayer(loc.node) || (belowNode && isAdjustmentLayer(belowNode))) return;
     this.record('mergeDown', { id });
     const upper = loc.node;
     const below = loc.container[loc.index - 1];
@@ -3410,8 +3509,11 @@ export class PaintEngine {
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
-        alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts, maskPng,
+        alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts,
+        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
       };
+      // Adjustment layers carry no pixels — persist just the recipe.
+      if (node.adjustmentKind) return base;
       const pixels = this.readLayerRegion(node, this.fullRect());
       const rect = contentBounds(pixels, w, h);
       if (!rect) return base; // empty layer — no bbox/png (mask, if any, still saved)
@@ -3438,6 +3540,8 @@ export class PaintEngine {
       alphaLock: layer.alphaLock,
       inheritAlpha: layer.inheritAlpha,
       texts: layer.texts,
+      adjustmentKind: layer.adjustmentKind,
+      adjustmentParams: layer.adjustmentParams,
       png,
       maskPng,
     };
@@ -3530,6 +3634,10 @@ export class PaintEngine {
       layer.inheritAlpha = s.inheritAlpha ?? false;
       const texts = normalizeTexts(s);
       if (texts) layer.texts = texts;
+      if (s.adjustmentKind) {
+        layer.adjustmentKind = s.adjustmentKind;
+        layer.adjustmentParams = s.adjustmentParams ?? defaultParams(s.adjustmentKind);
+      }
       if (s.bitmap) {
         gl.bindTexture(gl.TEXTURE_2D, layer.texture);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -4217,6 +4325,8 @@ export class PaintEngine {
     this.liquifyState = null;
     this.compositor = new Compositor(gl);
     this.adjustRenderer = new AdjustmentRenderer(gl);
+    // Let the compositor run adjustment-layer passes through the same renderer.
+    this.compositor.adjust = this.adjustRenderer;
     this.liquifyRenderer = new LiquifyRenderer(gl);
     this.brushEngine = new BrushEngine(gl);
     this.smudgeRenderer = new SmudgeRenderer(gl);

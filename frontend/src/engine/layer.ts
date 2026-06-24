@@ -1,3 +1,4 @@
+import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { createFramebuffer, createTexture } from './renderer/gl-utils';
 import type { TextSpec } from './text/text-renderer';
 
@@ -57,6 +58,16 @@ export interface Layer {
    * disabled until it's converted to a paint layer (the specs are dropped).
    */
   texts?: TextSpec[];
+  /**
+   * Present ⇒ a non-destructive **adjustment layer**: it owns no pixels of its
+   * own; at composite time it runs `adjustmentKind` (with `adjustmentParams`)
+   * over the composite of the layers below it. With `clipped`/`inheritAlpha`
+   * the effect is scoped to the layer(s) beneath. Painting is disabled (like a
+   * text layer). The `texture`/`framebuffer` are still allocated (unused) so the
+   * layer plumbing stays uniform.
+   */
+  adjustmentKind?: AdjustmentKind;
+  adjustmentParams?: AdjustmentParams;
   texture: WebGLTexture;
   framebuffer: WebGLFramebuffer;
   /**
@@ -84,6 +95,13 @@ export interface Layer {
 /** True ⇒ a text/object layer (has at least one text object). */
 export function isTextLayer(node: LayerNode): boolean {
   return node.kind === 'layer' && !!node.texts && node.texts.length > 0;
+}
+
+/** True ⇒ a non-destructive adjustment layer (composites a filter over layers below).
+ *  Returns a plain boolean (not a type predicate) so it doesn't narrow callers
+ *  that already hold a `Layer` to `never` in the false branch. */
+export function isAdjustmentLayer(node: LayerNode): boolean {
+  return node.kind === 'layer' && !!(node as Layer).adjustmentKind;
 }
 
 /** A group of paint layers (single-level, Procreate-style: no nested groups). */

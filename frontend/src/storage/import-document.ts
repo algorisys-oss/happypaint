@@ -28,6 +28,7 @@ export async function decodedToStored(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.png && n.bbox) {
       const bmp = await createImageBitmap(n.png);

@@ -1,3 +1,4 @@
+import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode } from '../engine/layer';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth } from '../engine/renderer/gl-utils';
@@ -70,6 +71,9 @@ interface ManifestNode {
   texts?: TextSpec[];
   /** @deprecated v3 single-text field; read via back-compat into `texts`. */
   text?: TextSpec;
+  /** Present ⇒ non-destructive adjustment layer (carries no pixel chunk) (v5+). */
+  adjustmentKind?: AdjustmentKind;
+  adjustmentParams?: AdjustmentParams;
   children?: ManifestNode[];
 }
 
@@ -109,6 +113,9 @@ export interface DecodedNode {
   maskPng?: Blob;
   /** Present ⇒ text (vector/object) layer. */
   texts?: TextSpec[];
+  /** Present ⇒ non-destructive adjustment layer. */
+  adjustmentKind?: AdjustmentKind;
+  adjustmentParams?: AdjustmentParams;
   children?: DecodedNode[];
 }
 
@@ -159,6 +166,7 @@ export async function encodeHappyPaint(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.png && n.bbox) {
       m.bbox = n.bbox;
@@ -226,6 +234,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha,
       bbox: n.bbox, png: png ?? undefined, maskPng: maskPng ?? undefined, texts,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
   };
 

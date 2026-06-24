@@ -43,6 +43,7 @@ export async function fileLayersToInitial(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     // Place the bbox-cropped PNG back onto a full-document canvas → a bitmap the
     // engine uploads as the layer's starting pixels.

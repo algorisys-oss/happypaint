@@ -106,6 +106,8 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       inheritAlpha: n.inheritAlpha ?? false,
       // Back-compat: old docs stored a single `text`; lift into `texts`.
       texts: n.texts ?? (n.text ? [n.text] : undefined),
+      adjustmentKind: n.adjustmentKind,
+      adjustmentParams: n.adjustmentParams,
     };
     if (n.children) {
       const children: InitialNode[] = [];
@@ -115,6 +117,8 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       }
       return { ...common, children };
     }
+    // Adjustment layers carry no pixels — rebuild from the recipe alone.
+    if (n.adjustmentKind) return { ...common };
     if (!n.png) return null;
     try {
       const bitmap = await createImageBitmap(n.png);
