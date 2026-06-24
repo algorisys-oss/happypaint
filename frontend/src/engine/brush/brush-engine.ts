@@ -25,6 +25,19 @@ import { gaussian, mulberry32, randomSeed } from '../util/rng';
 /** Speed (doc px/ms) that maps to a full 1.0 on the speed sensor. */
 const SPEED_REF = 5;
 
+/**
+ * Drawing-angle robustness. The stroke direction feeds the `angle` sensor and the
+ * `angle` rotation source (flat / chisel / bristle rake). Two guards, matching
+ * Krita's direction-history handling:
+ *  - `DIR_MIN_DIST` — ignore sub-threshold segments (slow drift, a U-turn's pivot,
+ *    airbrush spray at one point) instead of letting `atan2` of near-zero motion
+ *    snap the angle to 0 (horizontal); hold the last good direction instead.
+ *  - `DIR_FOLLOW` — EMA the *unit direction vector* (robust across the atan2 wrap)
+ *    so the angle de-jitters yet still tracks real turns within a few dabs.
+ */
+const DIR_MIN_DIST = 0.25; // doc px
+const DIR_FOLLOW = 0.5;
+
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /**
@@ -76,6 +89,8 @@ export class BrushEngine {
   private stampIndex = 0;
   private prevPos: { x: number; y: number } | null = null;
   private prevTime: number | null = null;
+  /** Smoothed unit stroke-direction vector; null until the stroke first moves. */
+  private dirVec: { x: number; y: number } | null = null;
   /** Last input point fed to add(); where the airbrush sprays while held. */
   private lastInput: StampPoint | null = null;
   /** Low-pass-filtered stroke speed (doc px/ms) for the speed sensor. */
@@ -140,6 +155,7 @@ export class BrushEngine {
     this.stampIndex = 0;
     this.prevPos = null;
     this.prevTime = null;
+    this.dirVec = null;
     this.speedSmooth = 0;
     this.taperEntry = Math.max(0, brush.taper?.entry ?? 0);
     this.taperExit = Math.max(0, brush.taper?.exit ?? 0);
@@ -213,12 +229,26 @@ export class BrushEngine {
       const s = stamps[i];
 
       // Stroke direction, distance, and speed for the angle/distance/speed sensors.
-      let dirAngle = 0;
+      // Direction is held + EMA-smoothed (see DIR_MIN_DIST / DIR_FOLLOW): a stamp
+      // that barely moved keeps the last good angle rather than snapping to 0.
+      let dirAngle = this.dirVec ? Math.atan2(this.dirVec.y, this.dirVec.x) : 0;
       if (this.prevPos) {
         const ddx = s.x - this.prevPos.x;
         const ddy = s.y - this.prevPos.y;
         const dlen = Math.hypot(ddx, ddy);
-        if (dlen > 1e-3) dirAngle = Math.atan2(ddy, ddx);
+        if (dlen > DIR_MIN_DIST) {
+          const ix = ddx / dlen;
+          const iy = ddy / dlen;
+          if (!this.dirVec) {
+            this.dirVec = { x: ix, y: iy };
+          } else {
+            const nx = this.dirVec.x + (ix - this.dirVec.x) * DIR_FOLLOW;
+            const ny = this.dirVec.y + (iy - this.dirVec.y) * DIR_FOLLOW;
+            const nlen = Math.hypot(nx, ny) || 1;
+            this.dirVec = { x: nx / nlen, y: ny / nlen };
+          }
+          dirAngle = Math.atan2(this.dirVec.y, this.dirVec.x);
+        }
         this.cumDist += dlen;
         if (this.prevTime != null && s.t != null) {
           const dt = s.t - this.prevTime;
