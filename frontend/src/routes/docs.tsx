@@ -634,7 +634,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'New', v: 'Name, size (64–4096 px; presets incl. A4/Letter, in px/in/mm/cm), DPI, and bit depth.' },
               { k: 'Bit depth', v: '8-bit (standard), 16-bit float (smoother gradients — recommended), or 32-bit float (HDR/pro). Float docs composite in scene-linear light for correct edges and glow.' },
-              { k: 'Colour space', v: 'sRGB, or Display-P3 wide gamut on capable browsers/screens (a “P3” badge shows in the status bar). Falls back to sRGB elsewhere.' },
+              { k: 'Colour space', v: 'Documents are sRGB. (Wide-gamut Display-P3 support is built into the display pipeline but the selector is hidden until the wide-gamut painting/import side lands — it’d look identical to sRGB until then.)' },
               { k: 'Document properties', v: 'Click the size/DPI in the status bar to view depth/colour space, and to Resize the canvas (crop/extend with a 3×3 anchor) or Scale the image (resample all layers).' },
               { k: 'Autosave', v: 'Every change saves to the browser (IndexedDB), debounced and flushed when you hide the tab. Offline-capable (PWA) — installable, works without a connection.' },
               { k: '.happypaint', v: 'The portable document file: all layers, masks, groups, editable text, depth/DPI in one file. Save from the header, reopen from the gallery — the only format that preserves everything.' },

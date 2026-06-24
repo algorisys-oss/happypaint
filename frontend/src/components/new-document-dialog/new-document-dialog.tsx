@@ -32,6 +32,16 @@ const COLOR_SPACES: { value: ColorSpace; label: string; hint: string }[] = [
   { value: 'display-p3', label: 'Display-P3', hint: 'Wide gamut (P3 screens)' },
 ];
 
+/**
+ * The Color-space selector is hidden for now. Phase A wired the Display-P3
+ * *display* path (canvas tag + present re-encode + persistence), but until A.2
+ * lands the *capture* side — a P3 colour picker and P3 image-import
+ * preservation — a P3 document looks identical to sRGB (all content is in-gamut
+ * sRGB), so offering the choice would be a visible no-op. The engine/persistence
+ * support stays in place; flip this to `true` (with A.2) to re-expose it.
+ */
+const COLOR_SPACE_UI = false;
+
 /** True when the browser can tag a WebGL canvas Display-P3 (else only sRGB). */
 const p3Supported = (() => {
   try {
@@ -129,7 +139,7 @@ const NewDocumentDialog: Component<{
       height: heightPx(),
       dpi: clampDpi(dpi()),
       depth: depth(),
-      colorSpace: p3Supported ? colorSpace() : 'srgb',
+      colorSpace: COLOR_SPACE_UI && p3Supported ? colorSpace() : 'srgb',
     });
   };
 
@@ -225,7 +235,7 @@ const NewDocumentDialog: Component<{
         </label>
         <p class="dialog__hint">{depthHint()}</p>
 
-        <Show when={p3Supported}>
+        <Show when={COLOR_SPACE_UI && p3Supported}>
           <label class="dialog__field">
             Color space
             <select
