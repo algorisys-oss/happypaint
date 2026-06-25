@@ -43,6 +43,7 @@ import {
   selectLayerOpaque,
   setActiveLayer,
   setLayerProps,
+  commitLayerProps,
   toggleClipped,
   toggleAlphaLock,
   toggleInheritAlpha,
@@ -641,7 +642,7 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
 
   const commitRename = (value: string) => {
     const name = value.trim();
-    if (name) setLayerProps(node().id, { name });
+    if (name) commitLayerProps(node().id, { name: node().name }, { name });
     setRenaming(null);
   };
 
@@ -748,7 +749,7 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
           aria-label={node().visible ? 'Hide' : 'Show'}
           onClick={(e) => {
             e.stopPropagation();
-            setLayerProps(node().id, { visible: !node().visible });
+            commitLayerProps(node().id, { visible: node().visible }, { visible: !node().visible });
           }}
         >
           {node().visible ? <Eye size={ICON} /> : <EyeOff size={ICON} />}
@@ -1088,6 +1089,9 @@ function findMeta(nodes: LayerMeta[], id: string | null): LayerMeta | undefined 
 
 const LayerPanel: Component = () => {
   const active = () => findMeta(documentState.layers, documentState.activeLayerId);
+  // Opacity the slider held when the current drag began — committed as one undo
+  // step on release (onChange), while onInput updates live without history.
+  let opacityBaseline: number | null = null;
   // Top first at every level.
   const reversedTop = () => [...documentState.layers].reverse();
   const [adjMenu, setAdjMenu] = createSignal(false);
@@ -1201,9 +1205,25 @@ const LayerPanel: Component = () => {
                 min="0"
                 max="100"
                 value={Math.round(node().opacity * 100)}
-                onInput={(e) =>
-                  setLayerProps(node().id, { opacity: Number(e.currentTarget.value) / 100 })
-                }
+                onPointerDown={() => {
+                  if (opacityBaseline === null) opacityBaseline = node().opacity;
+                }}
+                onFocus={() => {
+                  if (opacityBaseline === null) opacityBaseline = node().opacity;
+                }}
+                onInput={(e) => {
+                  if (opacityBaseline === null) opacityBaseline = node().opacity;
+                  setLayerProps(node().id, { opacity: Number(e.currentTarget.value) / 100 });
+                }}
+                onChange={(e) => {
+                  const before = opacityBaseline ?? node().opacity;
+                  opacityBaseline = null;
+                  commitLayerProps(
+                    node().id,
+                    { opacity: before },
+                    { opacity: Number(e.currentTarget.value) / 100 },
+                  );
+                }}
               />
             </label>
             <label class="layer-panel__control" data-tip="Blend mode (overlay renders as normal for now)">
@@ -1211,7 +1231,11 @@ const LayerPanel: Component = () => {
               <select
                 value={node().blendMode}
                 onChange={(e) =>
-                  setLayerProps(node().id, { blendMode: e.currentTarget.value as BlendMode })
+                  commitLayerProps(
+                    node().id,
+                    { blendMode: node().blendMode },
+                    { blendMode: e.currentTarget.value as BlendMode },
+                  )
                 }
               >
                 <For each={BLEND_MODES}>{(m) => <option value={m.id}>{m.label}</option>}</For>

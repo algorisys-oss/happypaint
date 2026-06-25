@@ -2129,15 +2129,50 @@ export class PaintEngine {
       locked?: boolean;
     },
   ): void {
+    if (!this.findNode(id)) return;
+    this.record('setLayerProps', { id, props });
+    this.applyLayerProps(id, props);
+  }
+
+  /** Assign metadata to a node and refresh UI/render — no history, no recording. */
+  private applyLayerProps(
+    id: string,
+    props: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & {
+      locked?: boolean;
+    },
+  ): void {
     const node = this.findNode(id)?.node;
     if (!node) return;
-    this.record('setLayerProps', { id, props });
     const { locked, ...rest } = props;
     Object.assign(node, rest);
     // `locked` lives on paint layers only — never stamp it onto a group.
     if (locked !== undefined && !isGroup(node)) node.locked = locked;
     this.emitLayers();
     this.options.onNeedsRender?.();
+  }
+
+  /**
+   * Apply a metadata change (opacity / blend mode / visibility / name / lock)
+   * and push a single undo entry. The UI captures `before` at the start of a
+   * gesture (e.g. an opacity-slider drag) and calls this once on commit, so a
+   * whole drag collapses into one reversible step rather than many.
+   */
+  commitLayerProps(
+    id: string,
+    before: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & { locked?: boolean },
+    after: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & { locked?: boolean },
+  ): void {
+    if (!this.findNode(id)) return;
+    // No-op (e.g. drag returned to its start value) — apply but don't record history.
+    const changed = (Object.keys(after) as (keyof typeof after)[]).some((k) => after[k] !== before[k]);
+    this.record('setLayerProps', { id, props: after });
+    this.applyLayerProps(id, after);
+    if (!changed) return;
+    this.history.push({
+      bytes: 128,
+      undo: () => this.applyLayerProps(id, before),
+      redo: () => this.applyLayerProps(id, after),
+    });
   }
 
   /** Clear a layer (or just the selected region, when a selection exists). */

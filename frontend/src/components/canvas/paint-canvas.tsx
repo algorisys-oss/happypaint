@@ -878,6 +878,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     registerDocumentHandler({
       setActiveLayer: (id) => engine.setActiveLayer(id),
       setLayerProps: (id, props_) => engine.setLayerProps(id, props_),
+      commitLayerProps: (id, before, after) => engine.commitLayerProps(id, before, after),
       addLayer: () => engine.addLayer(),
       deleteLayer: (id) => engine.deleteLayer(id),
       duplicateLayer: (id) => engine.duplicateLayer(id),

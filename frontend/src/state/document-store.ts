@@ -21,6 +21,12 @@ export interface DocumentHandler {
     id: string,
     props: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>>,
   ): void;
+  /** Apply a metadata change and push one undo entry (UI passes the pre-gesture `before`). */
+  commitLayerProps(
+    id: string,
+    before: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>>,
+    after: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>>,
+  ): void;
   addLayer(): void;
   deleteLayer(id: string): void;
   duplicateLayer(id: string): void;
@@ -170,6 +176,8 @@ export function setActiveColorSpace(space: ColorSpace | null): void {
 export const setActiveLayer = (id: string) => handler?.setActiveLayer(id);
 export const setLayerProps: DocumentHandler['setLayerProps'] = (id, props) =>
   handler?.setLayerProps(id, props);
+export const commitLayerProps: DocumentHandler['commitLayerProps'] = (id, before, after) =>
+  handler?.commitLayerProps(id, before, after);
 export const addLayer = () => handler?.addLayer();
 export const deleteLayer = (id: string) => handler?.deleteLayer(id);
 export const duplicateLayer = (id: string) => handler?.duplicateLayer(id);
