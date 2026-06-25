@@ -254,8 +254,10 @@ const Gallery: Component = () => {
         <br />
         {/* target="_blank" makes @solidjs/router's global anchor interceptor bail
             (it skips anchors with a target), so these reach the real static files
-            instead of being hash-routed to a non-existent /#/privacy.html. Matches
-            yappy's status-bar legal links. */}
+            instead of being hash-routed to a non-existent /#/privacy.html. These
+            are the hash-free static pages (public/privacy.html, public/terms.html)
+            registered on the Google OAuth consent screen. Matches yappy's
+            status-bar legal links. */}
         <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a> ·{' '}
         <a href="/terms.html" target="_blank" rel="noopener noreferrer">Terms of Service</a>
       </footer>

@@ -3,7 +3,9 @@ import type { Component } from 'solid-js';
 /**
  * AppLogo — the HappyPaint "HP" mark: just the letters + a brush sweep, no
  * background (accent-coloured so it reads on any surface). Inline SVG so it
- * stays crisp at any size; favicon.svg matches.
+ * stays crisp at any size. The browser-tab favicon (public/favicon.svg) uses the
+ * filled-square variant (white HP on the accent square) so it stays legible at
+ * 16px; this background-less variant is for in-app UI surfaces.
  */
 
 const AppLogo: Component<{ size?: number }> = (props) => {

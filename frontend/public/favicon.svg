@@ -1,4 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <text x="16" y="19" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-weight="800" fill="#4c8dff">HP</text>
-  <path d="M6 26c5 1.6 14 1.6 20 0" fill="none" stroke="#4c8dff" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Branded HP mark: white "HP" + brush sweep on the accent square, matching
+       the PWA app icon (icon-maskable.svg / icon-512.png). The filled square
+       reads far better as a tiny browser-tab favicon than thin transparent
+       letters. -->
+  <rect width="32" height="32" rx="7" fill="#4c8dff"/>
+  <text x="16" y="20" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="800" fill="#ffffff">HP</text>
+  <path d="M7.5 25.5c5.3 1.6 11.7 1.6 17 0" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="2.2" stroke-linecap="round"/>
 </svg>
