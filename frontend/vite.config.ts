@@ -8,12 +8,17 @@ export default defineConfig({
     solid(),
     // PWA: installable + offline app shell. User documents already persist in
     // IndexedDB; the service worker precaches the built shell so the app loads
-    // offline. `prompt` mode installs a new build in the background but doesn't
-    // activate it until the user accepts — so assets never swap mid-stroke. The
-    // <PwaUpdate> component (via virtual:pwa-register/solid) owns registration
-    // and shows the "new version available" toast, so we disable auto-inject.
+    // offline. `autoUpdate` mode (with skipWaiting + clientsClaim) installs a new
+    // build in the background and takes over immediately, then the <PwaUpdate>
+    // component reloads into it. We switched off `prompt` mode because critical
+    // SW fixes (e.g. the oauth-callback navigation denylist below) otherwise sat
+    // dormant until each user happened to accept the update toast — a stale SW
+    // kept hijacking the OAuth popup for them. Documents autosave to IndexedDB, so
+    // the occasional mid-session reload is safe. Registration is owned by the
+    // <PwaUpdate> component (via virtual:pwa-register/solid), so we disable
+    // auto-inject.
     VitePWA({
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       injectRegister: null,
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       workbox: {
@@ -21,6 +26,11 @@ export default defineConfig({
         // The WebGL bundle is sizeable — don't skip precaching it.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,
+        // Take control on first activation and claim open clients, so a freshly
+        // installed SW (with up-to-date caches + the denylist below) governs
+        // fetches without waiting for every tab to close first.
+        skipWaiting: true,
+        clientsClaim: true,
         // Workbox's default navigation fallback serves the cached index.html for
         // EVERY navigation request. That breaks the Google Drive OAuth popup: its
         // navigation to /oauth-callback.html was being answered with the SPA shell

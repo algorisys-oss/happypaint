@@ -1,41 +1,37 @@
 import type { Component } from 'solid-js';
-import { Show } from 'solid-js';
 import { useRegisterSW } from 'virtual:pwa-register/solid';
 
+/** Re-check for a new service worker this often (ms) for long-lived sessions. */
+const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000; // hourly
+
 /**
- * PwaUpdate — surfaces a "New version available" toast when a fresh build has
- * been deployed. The service worker is registered in `prompt` mode (see
- * vite.config), so a new SW installs in the background but does NOT take over
- * until the user accepts — assets never swap mid-stroke. "Reload" activates the
- * waiting SW and reloads into the new version; "Later" dismisses (the update is
- * still applied on the next natural load). Registration lives here (not the
- * injected script) so we own these callbacks.
+ * PwaUpdate — owns service-worker registration and keeps the app current.
+ *
+ * The SW is registered in `autoUpdate` mode (see vite.config): a new build
+ * installs in the background, takes over immediately (skipWaiting + clientsClaim),
+ * and `useRegisterSW` reloads the page into it. We auto-update rather than prompt
+ * because a stale SW could otherwise keep hijacking the OAuth popup until the user
+ * happened to accept an update toast. Documents autosave to IndexedDB, so the
+ * occasional reload is safe.
+ *
+ * Registration lives here (not the injected script — `injectRegister: null`) so we
+ * own the lifecycle callbacks: on first registration we poll periodically so a
+ * long-open tab still picks up a deploy without a manual refresh.
+ *
+ * Renders nothing — there's no toast in autoUpdate mode.
  */
 const PwaUpdate: Component = () => {
-  const {
-    needRefresh: [needRefresh, setNeedRefresh],
-    updateServiceWorker,
-  } = useRegisterSW();
+  useRegisterSW({
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration) return;
+      setInterval(() => {
+        // `update()` is a no-op when offline / already current.
+        void registration.update();
+      }, UPDATE_CHECK_INTERVAL_MS);
+    },
+  });
 
-  return (
-    <Show when={needRefresh()}>
-      <div class="pwa-toast" role="alert" aria-live="assertive">
-        <span class="pwa-toast__msg">New version available</span>
-        <button
-          class="button button--primary pwa-toast__btn"
-          onClick={() => void updateServiceWorker(true)}
-        >
-          Reload
-        </button>
-        <button
-          class="button button--ghost pwa-toast__btn"
-          onClick={() => setNeedRefresh(false)}
-        >
-          Later
-        </button>
-      </div>
-    </Show>
-  );
+  return null;
 };
 
 export default PwaUpdate;
