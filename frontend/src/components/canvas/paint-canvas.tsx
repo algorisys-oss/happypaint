@@ -92,7 +92,7 @@ import {
   setPointerReadout,
   setViewSize,
 } from '../../state/pointer-readout';
-import { actionForEvent } from '../../state/settings-store';
+import { actionForEvent, docBrushSize } from '../../state/settings-store';
 import {
   fitToView,
   panBy,
@@ -2678,7 +2678,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           engine.beginLiquify(
             toDocRaw(e.clientX, e.clientY),
             toolState.liquifyMode,
-            brushState.size,
+            docBrushSize(brushState.size, viewportState.scale),
             toolState.liquifyStrength,
           );
           markDirty();
@@ -2688,12 +2688,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const p = toDocRaw(e.clientX, e.clientY);
           const sym = strokeSymmetry();
           const strength = toolState.smudgeStrength;
-          engine.beginSmudge({ ...p, pressure: 1 }, brushState.size, strength, null, sym);
+          const smSize = docBrushSize(brushState.size, viewportState.scale);
+          engine.beginSmudge({ ...p, pressure: 1 }, smSize, strength, null, sym);
           armSnap(p);
           if (engine.smudgeActive) {
             resetShapeState();
             lastShift = e.shiftKey;
-            shapeCtx = { kind: 'smudge', size: brushState.size, opacity: strength, color: null, sym };
+            shapeCtx = { kind: 'smudge', size: smSize, opacity: strength, color: null, sym };
             shapePts = [p];
             armShapeHold();
           }
@@ -2721,7 +2722,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         pressureOf = createPressureProvider(e.pointerType);
         const hex = currentHex();
-        const eb = effectiveBrush();
+        // Bake the size-scaling mode at stroke start: in 'screen' mode the UI
+        // size is screen px, converted to doc px here so the mark's on-screen
+        // thickness stays uniform across zoom (Procreate's Scaling property).
+        const eb0 = effectiveBrush();
+        const ebSize = docBrushSize(eb0.size, viewportState.scale);
+        const eb = ebSize === eb0.size ? eb0 : { ...eb0, size: ebSize };
         // Wet brush: route through the smudge pickup path, depositing fresh
         // colour at the wet rate while dragging the underlying colour.
         if (tool === 'brush' && eb.wet && eb.wet.wetness > 0) {
@@ -3505,7 +3511,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       <canvas ref={overlayRef} class="guides-overlay" aria-hidden="true" />
       <Show when={cursorTool() ? cursor() : null}>
         {(c) => {
-          const d = () => Math.max(2, brushState.size * viewportState.scale);
+          // Cursor diameter in screen px. docBrushSize() folds in the scaling
+          // mode, so in 'screen' mode the ring stays a constant size on screen.
+          const d = () =>
+            Math.max(2, docBrushSize(brushState.size, viewportState.scale) * viewportState.scale);
           return (
             <div
               class="brush-cursor"

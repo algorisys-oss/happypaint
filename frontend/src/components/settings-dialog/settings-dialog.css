@@ -80,6 +80,22 @@
   border-color: var(--accent);
 }
 
+.settings__select {
+  padding: 0.28rem 0.5rem;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.settings__select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .settings__binding {
   display: flex;
   align-items: center;

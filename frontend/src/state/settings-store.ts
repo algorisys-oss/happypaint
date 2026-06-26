@@ -10,6 +10,18 @@ import { type ActionId, KEY_ACTIONS, eventToCombo } from '../input/keybindings';
  * default(s). `actionForEvent` does the reverse lookup the canvas needs.
  */
 
+/**
+ * How a brush's `size` value maps to the mark it lays down (Procreate's
+ * "Scaling" property):
+ *   'canvas' — size is in **document px**: the stroke is always that many doc
+ *     px wide regardless of zoom (it just *looks* bigger when zoomed in). This
+ *     is the default and matches Krita/Photoshop.
+ *   'screen' — size is in **screen px**: the engine converts it to doc px at
+ *     stroke start (size ÷ zoom) so the mark's on-screen thickness stays
+ *     uniform no matter how far you've zoomed in/out.
+ */
+export type BrushSizeScaling = 'canvas' | 'screen';
+
 interface SettingsState {
   /** Per-action override; absent = use the action's built-in default. */
   keybindings: Partial<Record<ActionId, string>>;
@@ -17,6 +29,8 @@ interface SettingsState {
    * (default 1000, allowed up to 10000). The size slider tops out here and the
    * numeric field / `setSize` clamp to it. */
   maxBrushSize: number;
+  /** Whether brush size is measured in canvas (doc) px or screen px. */
+  brushSizeScaling: BrushSizeScaling;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -25,10 +39,16 @@ const STORAGE_KEY = 'happypaint-settings';
 export const BRUSH_SIZE_HARD_MAX = 10000;
 export const DEFAULT_MAX_BRUSH_SIZE = 1000;
 
+export const DEFAULT_BRUSH_SIZE_SCALING: BrushSizeScaling = 'canvas';
+
 function clampMaxBrushSize(n: unknown): number {
   const v = Math.round(Number(n));
   if (!Number.isFinite(v)) return DEFAULT_MAX_BRUSH_SIZE;
   return Math.min(BRUSH_SIZE_HARD_MAX, Math.max(10, v));
+}
+
+function coerceScaling(v: unknown): BrushSizeScaling {
+  return v === 'screen' ? 'screen' : DEFAULT_BRUSH_SIZE_SCALING;
 }
 
 function load(): SettingsState {
@@ -40,13 +60,18 @@ function load(): SettingsState {
         return {
           keybindings: parsed.keybindings,
           maxBrushSize: clampMaxBrushSize(parsed.maxBrushSize ?? DEFAULT_MAX_BRUSH_SIZE),
+          brushSizeScaling: coerceScaling(parsed.brushSizeScaling),
         };
       }
     }
   } catch {
     /* storage unavailable / corrupt — fall back to defaults */
   }
-  return { keybindings: {}, maxBrushSize: DEFAULT_MAX_BRUSH_SIZE };
+  return {
+    keybindings: {},
+    maxBrushSize: DEFAULT_MAX_BRUSH_SIZE,
+    brushSizeScaling: DEFAULT_BRUSH_SIZE_SCALING,
+  };
 }
 
 const [state, setState] = createStore<SettingsState>(load());
@@ -113,4 +138,23 @@ export function resetAllKeybindings(): void {
 export function setMaxBrushSize(n: number): void {
   setState('maxBrushSize', clampMaxBrushSize(n));
   persist();
+}
+
+/** Set how brush size is measured (canvas/doc px vs screen px). */
+export function setBrushSizeScaling(mode: BrushSizeScaling): void {
+  setState('brushSizeScaling', coerceScaling(mode));
+  persist();
+}
+
+/**
+ * Convert a UI brush-size value into the **document-px** size the engine
+ * should paint, honouring the current scaling mode. In 'screen' mode the
+ * value is screen px, so we divide by the viewport zoom so the on-screen
+ * thickness stays constant; in 'canvas' mode it's already doc px. Bake this
+ * at stroke start (like Procreate) — the size is fixed for the whole stroke.
+ */
+export function docBrushSize(uiSize: number, viewportScale: number): number {
+  if (state.brushSizeScaling !== 'screen') return uiSize;
+  const s = viewportScale > 0 ? viewportScale : 1;
+  return uiSize / s;
 }

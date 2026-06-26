@@ -6,6 +6,7 @@ import {
   combosFor,
   resetAllKeybindings,
   resetKeybinding,
+  setBrushSizeScaling,
   setKeybinding,
   setMaxBrushSize,
   settingsState,
@@ -144,6 +145,26 @@ const SettingsDialog: Component = () => {
               >
                 <RotateCcw size={13} />
               </button>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Size scaling
+              <span class="settings__sublabel">
+                Canvas = fixed document px; Screen = uniform on-screen thickness across zoom (Procreate)
+              </span>
+            </span>
+            <div class="settings__binding">
+              <select
+                class="settings__select"
+                value={settingsState.brushSizeScaling}
+                onChange={(e) =>
+                  setBrushSizeScaling(e.currentTarget.value === 'screen' ? 'screen' : 'canvas')
+                }
+              >
+                <option value="canvas">Relative to canvas</option>
+                <option value="screen">Relative to screen</option>
+              </select>
             </div>
           </div>
         </section>
