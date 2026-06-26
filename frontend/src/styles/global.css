@@ -542,6 +542,11 @@ body {
   gap: 0.25rem;
   flex-shrink: 0;
 }
+/* MP4 is the recommended (fast, exact-timing) export — accent it. */
+.replays__export-primary {
+  color: var(--accent);
+  border-color: var(--accent);
+}
 
 .replay-bar {
   position: absolute;

@@ -6,6 +6,7 @@ import GitBranch from 'lucide-solid/icons/git-branch';
 import X from 'lucide-solid/icons/x';
 import {
   replayBranch,
+  replayCancelExport,
   replayExit,
   replayPause,
   replayRestart,
@@ -32,6 +33,9 @@ const ReplayBar: Component = () => {
             <div class="replay-bar__fill" style={{ width: `${Math.round(replayState.exportPct * 100)}%` }} />
           </div>
           <span class="replay-bar__time">{Math.round(replayState.exportPct * 100)}%</span>
+          <button class="button button--icon" aria-label="Cancel export" onClick={() => replayCancelExport()}>
+            <X size={16} />
+          </button>
         </div>
       </Show>
       <Show when={replayState.active && !replayState.exporting}>

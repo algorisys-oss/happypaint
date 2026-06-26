@@ -58,6 +58,7 @@ export interface ReplayController {
   branch: () => void;
   exit: () => void;
   exportVideo: (meta: RecordingMeta, format: 'webm' | 'mp4' | 'gif') => void;
+  cancelExport: () => void;
 }
 
 let ctrl: ReplayController | null = null;
@@ -75,3 +76,4 @@ export const replayBranch = (): void => ctrl?.branch();
 export const replayExit = (): void => ctrl?.exit();
 export const replayExportVideo = (m: RecordingMeta, format: 'webm' | 'mp4' | 'gif'): void =>
   ctrl?.exportVideo(m, format);
+export const replayCancelExport = (): void => ctrl?.cancelExport();

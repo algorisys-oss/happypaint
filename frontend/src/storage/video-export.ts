@@ -13,6 +13,18 @@ import { applyPalette, GIFEncoder, quantize } from 'gifenc';
 type RenderFrame = (f: number) => void;
 type OnProgress = (pct: number) => void;
 
+/** Thrown when an export is cancelled (user or stall watchdog). */
+export class ExportAborted extends Error {
+  constructor() {
+    super('Export aborted');
+    this.name = 'ExportAborted';
+  }
+}
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const checkAbort = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw new ExportAborted();
+};
+
 /** webm: drive a manual captureStream at `fps`, paced in real time. */
 export async function renderToWebm(
   cap: HTMLCanvasElement,
@@ -20,6 +32,7 @@ export async function renderToWebm(
   totalFrames: number,
   renderFrame: RenderFrame,
   onProgress: OnProgress,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   const mime =
     ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(
@@ -34,15 +47,20 @@ export async function renderToWebm(
   };
   const stopped = new Promise<void>((res) => (mr.onstop = () => res()));
   mr.start();
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-  for (let f = 0; f < totalFrames; f++) {
-    renderFrame(f);
-    track.requestFrame();
-    onProgress((f + 1) / totalFrames);
-    await sleep(1000 / fps);
+  try {
+    for (let f = 0; f < totalFrames; f++) {
+      checkAbort(signal);
+      renderFrame(f);
+      track.requestFrame();
+      onProgress((f + 1) / totalFrames);
+      await sleep(1000 / fps);
+    }
+  } finally {
+    if (mr.state !== 'inactive') mr.stop();
   }
-  mr.stop();
-  await stopped;
+  // Don't trust onstop to always fire — race it against a short deadline so a
+  // wedged MediaRecorder can't pin the UI in the export state forever.
+  await Promise.race([stopped, sleep(4000)]);
   return new Blob(chunks, { type: mime || 'video/webm' });
 }
 
@@ -69,21 +87,27 @@ export async function renderToMp4(
   renderFrame: RenderFrame,
   onProgress: OnProgress,
   codec: string,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   const muxer = new Muxer({
     target: new ArrayBufferTarget(),
     video: { codec: 'avc', width: cap.width, height: cap.height },
     fastStart: 'in-memory',
   });
+  // Capture an async encoder error so it surfaces as a rejected flush() rather
+  // than an uncatchable throw inside the browser-invoked callback.
+  let encErr: unknown = null;
   const encoder = new VideoEncoder({
     output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
     error: (e) => {
-      throw e;
+      encErr = e;
     },
   });
   encoder.configure({ codec, width: cap.width, height: cap.height, bitrate: 12_000_000, framerate: fps });
   const usPerFrame = 1_000_000 / fps;
   for (let f = 0; f < totalFrames; f++) {
+    checkAbort(signal);
+    if (encErr) throw encErr;
     renderFrame(f);
     const frame = new VideoFrame(cap, {
       timestamp: Math.round(f * usPerFrame),
@@ -92,9 +116,10 @@ export async function renderToMp4(
     encoder.encode(frame, { keyFrame: f % fps === 0 });
     frame.close();
     onProgress((f + 1) / totalFrames);
-    if (f % 8 === 0) await new Promise<void>((r) => setTimeout(r, 0)); // keep the UI alive
+    if (f % 8 === 0) await sleep(0); // keep the UI alive
   }
   await encoder.flush();
+  if (encErr) throw encErr;
   muxer.finalize();
   return new Blob([muxer.target.buffer], { type: 'video/mp4' });
 }
@@ -107,12 +132,14 @@ export async function renderToGif(
   totalFrames: number,
   renderFrame: RenderFrame,
   onProgress: OnProgress,
+  signal?: AbortSignal,
 ): Promise<Blob> {
   const ctx = cap.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('no 2d context');
   const gif = GIFEncoder();
   const delay = Math.round(1000 / fps); // ms between frames
   for (let f = 0; f < totalFrames; f++) {
+    checkAbort(signal);
     renderFrame(f);
     const { data } = ctx.getImageData(0, 0, cap.width, cap.height);
     const palette = quantize(data, 256);
@@ -120,7 +147,7 @@ export async function renderToGif(
     // `repeat: 0` on the first frame writes the loop block → loops forever.
     gif.writeFrame(index, cap.width, cap.height, { palette, delay, repeat: f === 0 ? 0 : undefined });
     onProgress((f + 1) / totalFrames);
-    if (f % 4 === 0) await new Promise<void>((r) => setTimeout(r, 0)); // keep the UI alive
+    if (f % 4 === 0) await sleep(0); // keep the UI alive
   }
   gif.finish();
   return new Blob([gif.bytesView()], { type: 'image/gif' });

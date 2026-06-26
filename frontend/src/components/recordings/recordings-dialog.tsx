@@ -75,8 +75,8 @@ const RecordingsDialog: Component = () => {
                       <Play size={16} />
                     </button>
                     <button
-                      class="button button--icon"
-                      data-tip="Export time-lapse MP4"
+                      class="button button--icon replays__export-primary"
+                      data-tip="Export time-lapse MP4 (recommended)"
                       aria-label="Export MP4"
                       onClick={() => {
                         setReplayListOpen(false);

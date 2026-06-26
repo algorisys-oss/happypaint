@@ -73,7 +73,7 @@ import {
 import { getRecording, putRecording } from '../../storage/recording-db';
 import type { RecordingMeta } from '../../storage/recording-db';
 import { fileLayersToInitial, prepareCommands } from '../../storage/recording-replay';
-import { canExportMp4, renderToGif, renderToMp4, renderToWebm } from '../../storage/video-export';
+import { canExportMp4, ExportAborted, renderToGif, renderToMp4, renderToWebm } from '../../storage/video-export';
 import { patchReplay, registerReplayController, replayState } from '../../state/replay-store';
 import { registerSelectionHandler, setSelectionActive } from '../../state/selection-store';
 import {
@@ -606,6 +606,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         replayRaf = requestAnimationFrame(replayTick);
       }
     };
+    // Active video-export abort handle (user cancel or stall watchdog).
+    let exportAbort: AbortController | null = null;
     const replayController = {
       play: (meta: RecordingMeta) => {
         void (async () => {
@@ -806,23 +808,37 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               if (composite) cctx.drawImage(composite, 0, 0, ow, oh);
             }
           };
-          const onProgress = (p: number) => patchReplay({ exportPct: p });
+          // Abort handle for user cancel + a stall watchdog: if progress hasn't
+          // advanced for STALL_MS (a wedged encoder), auto-abort so the UI can't
+          // get pinned in the export state with a frozen bar.
+          const abort = new AbortController();
+          exportAbort = abort;
+          const STALL_MS = 30_000;
+          let lastTick = Date.now();
+          const onProgress = (p: number) => {
+            lastTick = Date.now();
+            patchReplay({ exportPct: p });
+          };
+          const watchdog = setInterval(() => {
+            if (Date.now() - lastTick > STALL_MS) abort.abort('stalled');
+          }, 2_000);
 
           patchReplay({ exporting: true, exportPct: 0 });
           try {
             if (!cctx) throw new Error('no 2d context');
+            const sig = abort.signal;
             let blob: Blob;
             let ext: string;
             if (format === 'gif') {
-              blob = await renderToGif(cap, fps, totalFrames, renderFrame, onProgress);
+              blob = await renderToGif(cap, fps, totalFrames, renderFrame, onProgress, sig);
               ext = 'gif';
             } else {
               const mp4Codec = format === 'mp4' ? await canExportMp4(ow, oh) : null;
               if (mp4Codec) {
-                blob = await renderToMp4(cap, fps, totalFrames, renderFrame, onProgress, mp4Codec);
+                blob = await renderToMp4(cap, fps, totalFrames, renderFrame, onProgress, mp4Codec, sig);
                 ext = 'mp4';
               } else {
-                blob = await renderToWebm(cap, fps, totalFrames, renderFrame, onProgress);
+                blob = await renderToWebm(cap, fps, totalFrames, renderFrame, onProgress, sig);
                 ext = 'webm';
               }
             }
@@ -837,9 +853,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 ? 'mp4 unsupported here — exported .webm'
                 : `${ext === 'gif' ? 'GIF' : 'Video'} exported (.${ext})`,
             );
-          } catch {
-            flashNotice('Export not supported in this browser');
+          } catch (e) {
+            // Distinguish a deliberate/stalled abort from a genuine failure.
+            flashNotice(
+              e instanceof ExportAborted
+                ? abort.signal.reason === 'stalled'
+                  ? 'Export stalled — cancelled'
+                  : 'Export cancelled'
+                : 'Export not supported in this browser',
+            );
           } finally {
+            clearInterval(watchdog);
+            if (exportAbort === abort) exportAbort = null;
             // Restore the user's document.
             engine.loadLayers(await fileLayersToInitial(snap, w, h), snapActive);
             markDirty();
@@ -847,6 +872,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
         })();
       },
+      cancelExport: () => exportAbort?.abort(),
     };
     registerReplayController(replayController);
 
