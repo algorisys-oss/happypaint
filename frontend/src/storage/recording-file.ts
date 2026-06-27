@@ -1,5 +1,5 @@
 import type { FileLayerData } from '../engine/paint-engine';
-import type { RecCommand, Recording } from '../engine/recording/recorder';
+import type { RecCommand, RecInteraction, Recording } from '../engine/recording/recorder';
 
 /**
  * recording-file — the portable `.happypaint-rec` container for a recording.
@@ -44,6 +44,8 @@ interface Manifest {
   doc: { width: number; height: number; activeLayerId: string | null };
   nodes: ManifestNode[];
   commands: RecCommand[];
+  /** Parallel UI/cursor track (optional). */
+  interactions?: RecInteraction[];
 }
 
 async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
@@ -97,6 +99,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
     },
     nodes: rec.docInit.layers.map(toNode),
     commands: rec.commands,
+    interactions: rec.interactions,
   };
 
   const manifestBytes = await deflate(new TextEncoder().encode(JSON.stringify(manifest)));
@@ -151,5 +154,6 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
       layers: manifest.nodes.map(toLayer),
     },
     commands: manifest.commands,
+    interactions: manifest.interactions,
   };
 }

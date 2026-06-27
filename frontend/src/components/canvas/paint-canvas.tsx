@@ -67,10 +67,15 @@ import {
 } from '../../state/history-store';
 import {
   registerRecordingToggle,
+  registerScreenCaptureToggle,
+  registerUiActionRecorder,
   setRecording,
   setRecordingCount,
+  setScreenCapturing,
 } from '../../state/recording-store';
-import { getRecording, putRecording } from '../../storage/recording-db';
+import { getRecording, putRecording, putScreenRecording } from '../../storage/recording-db';
+import type { RecInteraction } from '../../engine/recording/recorder';
+import { isScreenCaptureSupported, startScreenCapture, type ScreenCaptureHandle } from '../../storage/screen-capture';
 import type { RecordingMeta } from '../../storage/recording-db';
 import { fileLayersToInitial, prepareCommands } from '../../storage/recording-replay';
 import { canExportMp4, ExportAborted, renderToGif, renderToMp4, renderToWebm } from '../../storage/video-export';
@@ -85,7 +90,8 @@ import {
 import { isSelectTool, setActiveText, setFillTolerance, setTool, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { textObjectQuad } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
-import { flashNotice, toggleChrome, toggleGrayscale, toggleHelp, uiState } from '../../state/ui-store';
+import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleGrayscale, toggleHelp, uiState } from '../../state/ui-store';
+import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
   pointerReadout,
@@ -562,6 +568,65 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     registerRecordingToggle(onRecordToggle);
 
+    // ── Full-UI screencast capture (getDisplayMedia) — the Procreate-style
+    // "record everything you see" option, parallel to the command log. ──
+    let screenHandle: ScreenCaptureHandle | null = null;
+    const saveScreenRecording = (blob: Blob, mime: string) => {
+      setScreenCapturing(false);
+      screenHandle = null;
+      if (!blob.size) {
+        flashNotice('Screen capture was empty');
+        return;
+      }
+      void putScreenRecording(
+        {
+          id: crypto.randomUUID(),
+          docId: props.documentId,
+          name: `Screen capture ${new Date().toLocaleString()}`,
+          createdAt: Date.now(),
+          durationMs: 0,
+          commandCount: 0,
+          kind: 'screen',
+          mime,
+        },
+        blob,
+      ).catch(() => {});
+      flashNotice('Screen capture saved — open Replays to play/download');
+    };
+    const onScreenToggle = () => {
+      if (screenHandle) {
+        const h = screenHandle;
+        void h.stop().then((blob) => saveScreenRecording(blob, h.mime));
+        return;
+      }
+      if (!isScreenCaptureSupported()) {
+        flashNotice('Screen capture is not supported in this browser');
+        return;
+      }
+      void startScreenCapture((blob) => {
+        // User stopped sharing via the browser's own UI.
+        const mime = screenHandle?.mime ?? blob.type;
+        saveScreenRecording(blob, mime);
+      })
+        .then((handle) => {
+          screenHandle = handle;
+          setScreenCapturing(true);
+          flashNotice('Screen capture started — draw, then stop to save');
+        })
+        .catch(() => {
+          // User dismissed the picker, or permission denied.
+          setScreenCapturing(false);
+          flashNotice('Screen capture cancelled');
+        });
+    };
+    registerScreenCaptureToggle(onScreenToggle);
+
+    // Store setters (tool pick, panel toggle) call recordUiAction → here → the
+    // engine's interaction track, so replay can re-issue them on the real UI.
+    registerUiActionRecorder((action, payload) =>
+      engine.recordInteraction({ kind: 'ui', action, payload }),
+    );
+
     // ── Replay: rebuild the recording's start state in the live engine and step
     // the command log; snapshot/restore the user's document around it. ──
     let replayRaf = 0;
@@ -578,6 +643,57 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // The loaded recording's start state, kept so "replay again" can reload it.
     let replayInit: import('../../engine/paint-engine').InitialNode[] | null = null;
     let replayInitActive: string | null = null;
+    // Interaction track for the active replay: the ghost cursor traces these.
+    let replayInteractions: RecInteraction[] = [];
+    let replayGhost: { x: number; y: number; down: boolean } | null = null;
+    // UI-action playback cursor + the user's UI state, restored when replay ends.
+    let replayUiIdx = 0;
+    let savedUi: { tool: typeof toolState.tool; layers: boolean; brush: boolean } | null = null;
+    // Dispatch UI actions (tool/panel) due at-or-before `ms` to the real stores.
+    const applyUiUpTo = (ms: number) => {
+      while (replayUiIdx < replayInteractions.length) {
+        const it = replayInteractions[replayUiIdx];
+        if (it.t > ms) break;
+        if (it.kind === 'ui' && it.action) applyUiAction(it.action, it.payload);
+        replayUiIdx++;
+      }
+    };
+    const restoreUi = () => {
+      if (!savedUi) return;
+      setTool(savedUi.tool);
+      setLayersPanelOpen(savedUi.layers);
+      setBrushPanelOpen(savedUi.brush);
+      savedUi = null;
+    };
+    // The last pointer sample at-or-before `ms` (document space), or null.
+    const cursorAt = (ms: number): { x: number; y: number; down: boolean } | null => {
+      let found: RecInteraction | null = null;
+      for (const it of replayInteractions) {
+        if (it.kind !== 'pointer') continue;
+        if (it.t > ms) break;
+        found = it;
+      }
+      return found ? { x: found.x ?? 0, y: found.y ?? 0, down: !!found.down } : null;
+    };
+    // Draw the ghost cursor onto the overlay (screen space) during replay.
+    const drawReplayCursor = (ctx: CanvasRenderingContext2D) => {
+      if (!replayActive || !replayGhost) return;
+      const s = documentToScreen(replayGhost, viewportState, viewSize(), docSize());
+      const r = replayGhost.down ? 9 : 7;
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      ctx.fillStyle = replayGhost.down ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.5)';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.85)';
+      ctx.fill();
+      ctx.restore();
+    };
 
     const replayStop = () => {
       if (replayRaf) cancelAnimationFrame(replayRaf);
@@ -594,6 +710,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.applyCommand(replayCmds[replayCursor]);
         replayCursor++;
       }
+      replayGhost = cursorAt(replayElapsed);
+      applyUiUpTo(replayElapsed);
       markDirty();
       patchReplay({
         index: replayCursor,
@@ -624,9 +742,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const rec = await getRecording(meta.id);
           if (!rec) return;
           if (!replayActive) {
-            // First entry: snapshot the user's current document to restore later.
+            // First entry: snapshot the user's current document + UI to restore.
             savedDoc = await engine.serializeLayersForFile();
             savedActive = documentState.activeLayerId;
+            savedUi = {
+              tool: toolState.tool,
+              layers: uiState.layersPanelOpen,
+              brush: uiState.brushPanelOpen,
+            };
           }
           await prepareCommands(rec.commands); // decode any inserted-image payloads
           const init = await fileLayersToInitial(rec.docInit.layers, rec.docInit.width, rec.docInit.height);
@@ -635,6 +758,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           replayStop(); // cancel any prior loop BEFORE we arm this one
           engine.loadLayers(init, rec.docInit.activeLayerId);
           replayCmds = rec.commands;
+          replayInteractions = rec.interactions ?? [];
+          replayGhost = cursorAt(0);
+          replayUiIdx = 0;
+          applyUiUpTo(0);
           replayCursor = 0;
           replayElapsed = 0;
           // Timeline ends at the last action, not the idle gap before Stop.
@@ -674,15 +801,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (t < replayElapsed) {
           engine.loadLayers(replayInit, replayInitActive);
           replayCursor = 0;
+          replayUiIdx = 0; // UI actions re-applied from the start (idempotent)
         }
         while (replayCursor < replayCmds.length && replayCmds[replayCursor].t <= t) {
           engine.applyCommand(replayCmds[replayCursor]);
           replayCursor++;
         }
+        applyUiUpTo(t);
         // Scrubbing pauses playback; press play to resume from here.
         replayStop();
         replayPlaying = false;
         replayElapsed = t;
+        replayGhost = cursorAt(t);
         markDirty();
         patchReplay({ index: replayCursor, elapsedMs: t, playing: false });
       },
@@ -692,6 +822,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.loadLayers(replayInit, replayInitActive);
         replayCursor = 0;
         replayElapsed = 0;
+        replayGhost = cursorAt(0);
+        replayUiIdx = 0;
+        applyUiUpTo(0);
         replaySpeed = replayState.speed;
         replayPlaying = true;
         replayClock = performance.now();
@@ -706,6 +839,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (!replayActive) return;
         replayStop();
         replayActive = false;
+        replayInteractions = [];
+        replayGhost = null;
+        restoreUi();
         void (async () => {
           const layers = await engine.serializeLayers(); // the replayed-to-here state
           const composite = engine.compositeToCanvas();
@@ -747,6 +883,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       exit: () => {
         replayStop();
         replayActive = false;
+        replayInteractions = [];
+        replayGhost = null;
+        restoreUi();
         // Restore the user's document.
         if (savedDoc) {
           void fileLayersToInitial(savedDoc, props.docWidth, props.docHeight).then((init) => {
@@ -793,6 +932,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const durSec = Math.min(20, Math.max(3, Math.round(effDur / 1000) || 3));
           const totalFrames = Math.max(2, durSec * fps);
           let cursor = 0;
+          const exportInteractions = rec.interactions ?? [];
+          // Last pointer sample at-or-before `ms`, mapped into export space.
+          const exportCursorAt = (ms: number): { x: number; y: number; down: boolean } | null => {
+            let found: RecInteraction | null = null;
+            for (const it of exportInteractions) {
+              if (it.kind !== 'pointer') continue;
+              if (it.t > ms) break;
+              found = it;
+            }
+            return found ? { x: (found.x ?? 0) * (ow / w), y: (found.y ?? 0) * (oh / h), down: !!found.down } : null;
+          };
           const renderFrame = (f: number) => {
             const t = (f / (totalFrames - 1)) * effDur;
             while (cursor < rec.commands.length && rec.commands[cursor].t <= t) {
@@ -806,6 +956,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               cctx.fillStyle = '#fff';
               cctx.fillRect(0, 0, ow, oh);
               if (composite) cctx.drawImage(composite, 0, 0, ow, oh);
+              const gc = exportCursorAt(t);
+              if (gc) {
+                const r = (gc.down ? 9 : 7) * (ow / w);
+                cctx.lineWidth = 2 * (ow / w);
+                cctx.strokeStyle = 'rgba(0,0,0,0.85)';
+                cctx.fillStyle = gc.down ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.5)';
+                cctx.beginPath();
+                cctx.arc(gc.x, gc.y, r, 0, Math.PI * 2);
+                cctx.fill();
+                cctx.stroke();
+              }
             }
           };
           // Abort handle for user cancel + a stall watchdog: if progress hasn't
@@ -880,7 +1041,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       stopRecPoll();
       replayStop();
       registerRecordingToggle(null);
+      registerScreenCaptureToggle(null);
+      registerUiActionRecorder(null);
       registerReplayController(null);
+      // Tear down any in-flight screencast so its display stream is released.
+      if (screenHandle) void screenHandle.stop().catch(() => {});
+      screenHandle = null;
+      setScreenCapturing(false);
       setRecording(false);
     });
 
@@ -1195,6 +1362,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           drawShapeHandles(overlayCtx);
           drawTextTransformBox(overlayCtx);
           drawEyedropperLoupe(overlayCtx);
+          drawReplayCursor(overlayCtx);
         }
       }
       rafId = requestAnimationFrame(frame);
@@ -3190,6 +3358,30 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     const router = createPointerRouter(canvas, paintSink, gestureSink);
 
+    // ── Interaction track: sample the primary pointer (document space) while
+    // recording, so replay/export can show a ghost cursor tracing the user's
+    // movement — including hover between strokes, which the command log omits.
+    // Passive observers on the same element; they never affect the router. ──
+    let recCursorDown = false;
+    let lastCursorRec = 0;
+    const recCursor = (e: PointerEvent, down?: boolean) => {
+      if (!engine.isRecording || !e.isPrimary) return;
+      if (down !== undefined) recCursorDown = down;
+      const now = performance.now();
+      // Throttle continuous moves; always log discrete down/up transitions.
+      if (down === undefined && now - lastCursorRec < 33) return;
+      lastCursorRec = now;
+      const p = toDocRaw(e.clientX, e.clientY);
+      engine.recordInteraction({ kind: 'pointer', x: p.x, y: p.y, down: recCursorDown, pt: e.pointerType });
+    };
+    const recMove = (e: PointerEvent) => recCursor(e);
+    const recDown = (e: PointerEvent) => recCursor(e, true);
+    const recUp = (e: PointerEvent) => recCursor(e, false);
+    canvas.addEventListener('pointermove', recMove, { passive: true });
+    canvas.addEventListener('pointerdown', recDown, { passive: true });
+    canvas.addEventListener('pointerup', recUp, { passive: true });
+    canvas.addEventListener('pointercancel', recUp, { passive: true });
+
     // Eyedropper-loupe safety net. The loupe lives only while a single-finger
     // hold is in progress; it's normally cleared by the recognizer's holdEnd on
     // lift. But iOS can hijack a long-press (system callout / force-touch) and
@@ -3492,6 +3684,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       registerAdjustmentHandler(null);
       setTransformPending(false);
       router.dispose();
+      canvas.removeEventListener('pointermove', recMove);
+      canvas.removeEventListener('pointerdown', recDown);
+      canvas.removeEventListener('pointerup', recUp);
+      canvas.removeEventListener('pointercancel', recUp);
       window.removeEventListener('pointerup', clearLoupe);
       window.removeEventListener('pointercancel', clearLoupe);
       window.removeEventListener('touchend', clearLoupe);

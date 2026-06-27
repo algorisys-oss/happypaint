@@ -1918,6 +1918,15 @@ export class PaintEngine {
   }
 
   /**
+   * Append an interaction-track entry (cursor sample or UI action) to the active
+   * recording. No-op when not recording. The UI feeds these; the engine just
+   * timestamps them on the same clock as commands.
+   */
+  recordInteraction(i: Omit<import('./recording/recorder').RecInteraction, 't'>): void {
+    this.recorder?.pushInteraction(i);
+  }
+
+  /**
    * Apply one recorded command — the replay primitive. Dispatches `op` to the
    * matching engine method. Unknown ops are ignored (forward-compat).
    */

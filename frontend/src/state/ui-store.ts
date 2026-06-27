@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
+import { recordUiAction } from './recording-store';
 
 /**
  * Responsive layout mode — reactive accessors backed by `matchMedia`, the single
@@ -141,12 +142,24 @@ export function toggleTheme(): void {
   setTheme(state.theme === 'dark' ? 'light' : 'dark');
 }
 
+/** Set the Layers panel open state explicitly (records to the interaction track). */
+export function setLayersPanelOpen(open: boolean): void {
+  setState('layersPanelOpen', open);
+  recordUiAction('panel.layers', open);
+}
+
 export function toggleLayersPanel(): void {
-  setState('layersPanelOpen', (open) => !open);
+  setLayersPanelOpen(!state.layersPanelOpen);
+}
+
+/** Set the Brush panel open state explicitly (records to the interaction track). */
+export function setBrushPanelOpen(open: boolean): void {
+  setState('brushPanelOpen', open);
+  recordUiAction('panel.brush', open);
 }
 
 export function toggleBrushPanel(): void {
-  setState('brushPanelOpen', (open) => !open);
+  setBrushPanelOpen(!state.brushPanelOpen);
 }
 
 export function toggleChrome(): void {

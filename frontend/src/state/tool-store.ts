@@ -1,5 +1,6 @@
 import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
+import { recordUiAction } from './recording-store';
 
 /**
  * Tool store — which tool is active plus tool-specific settings that don't
@@ -77,6 +78,7 @@ export function setTool(tool: Tool): void {
   // (Re-)entering the Text tool always re-opens its options panel, so a closed
   // panel can be brought back simply by selecting the tool again.
   if (tool === 'text') setState('textPanelOpen', true);
+  recordUiAction('tool.set', tool);
 }
 
 /** Show/hide the floating Text options panel (without leaving the Text tool). */

@@ -19,11 +19,25 @@ export interface RecordingMeta {
   createdAt: number;
   durationMs: number;
   commandCount: number;
+  /**
+   * Recording flavour. `commands` (default / undefined for back-compat) is the
+   * editable, replayable command log. `screen` is a full-UI screencast video
+   * (getDisplayMedia) — played/downloaded as-is, not replayed through the engine.
+   */
+  kind?: 'commands' | 'screen';
+  /** Container mime type, for `screen` recordings (e.g. `video/webm`). */
+  mime?: string;
 }
 
 interface RecordingData {
   id: string;
   recording: Recording;
+}
+
+interface ScreenData {
+  id: string;
+  /** The captured screencast video blob. */
+  video: Blob;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -64,6 +78,27 @@ export async function putRecording(meta: RecordingMeta, recording: Recording): P
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
   });
+}
+
+/** Persist a full-UI screencast video (kind: 'screen') + its meta. */
+export async function putScreenRecording(meta: RecordingMeta, video: Blob): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([META, DATA], 'readwrite');
+  tx.objectStore(META).put(meta);
+  tx.objectStore(DATA).put({ id: meta.id, video } satisfies ScreenData);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
+  });
+}
+
+/** The video blob for a `screen` recording (null if missing / wrong kind). */
+export async function getScreenVideo(id: string): Promise<Blob | null> {
+  const db = await openDb();
+  const row = await asPromise(
+    db.transaction(DATA, 'readonly').objectStore(DATA).get(id) as IDBRequest<ScreenData | undefined>,
+  );
+  return row?.video ?? null;
 }
 
 /** List recordings (lightweight meta), newest first; optionally filtered by doc. */

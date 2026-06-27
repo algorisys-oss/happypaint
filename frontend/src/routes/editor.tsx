@@ -4,6 +4,7 @@ import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMou
 import Circle from 'lucide-solid/icons/circle';
 import CircleHelp from 'lucide-solid/icons/circle-help';
 import Film from 'lucide-solid/icons/film';
+import MonitorPlay from 'lucide-solid/icons/monitor-play';
 import Square from 'lucide-solid/icons/square';
 import ImageDown from 'lucide-solid/icons/image-down';
 import Image from 'lucide-solid/icons/image';
@@ -54,7 +55,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { isCompact, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
-import { recordingState, toggleRecording } from '../state/recording-store';
+import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
 import RecordingsDialog from '../components/recordings/recordings-dialog';
 import ReplayBar from '../components/recordings/replay-bar';
@@ -589,6 +590,19 @@ const Editor: Component = () => {
                             recordingState.recording ? <Square size={16} /> : <Circle size={16} />,
                           active: recordingState.recording,
                           onClick: () => toggleRecording(),
+                        },
+                        {
+                          label: recordingState.screenCapturing
+                            ? 'Stop screen capture'
+                            : 'Screen capture (full UI — menus & cursor)',
+                          icon: () =>
+                            recordingState.screenCapturing ? (
+                              <Square size={16} />
+                            ) : (
+                              <MonitorPlay size={16} />
+                            ),
+                          active: recordingState.screenCapturing,
+                          onClick: () => toggleScreenCapture(),
                         },
                         {
                           label: 'Replays — play back / download recordings',
