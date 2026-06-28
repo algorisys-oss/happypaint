@@ -31,6 +31,12 @@ interface SettingsState {
   maxBrushSize: number;
   /** Whether brush size is measured in canvas (doc) px or screen px. */
   brushSizeScaling: BrushSizeScaling;
+  /** Global "always use pen pressure for Size" — Photoshop's options-bar
+   *  override. When on, pressure fully drives size for *any* brush, ignoring its
+   *  own dynamics. */
+  forceSizePressure: boolean;
+  /** Global "always use pen pressure for Opacity" (drives per-dab flow). */
+  forceOpacityPressure: boolean;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -61,6 +67,8 @@ function load(): SettingsState {
           keybindings: parsed.keybindings,
           maxBrushSize: clampMaxBrushSize(parsed.maxBrushSize ?? DEFAULT_MAX_BRUSH_SIZE),
           brushSizeScaling: coerceScaling(parsed.brushSizeScaling),
+          forceSizePressure: !!parsed.forceSizePressure,
+          forceOpacityPressure: !!parsed.forceOpacityPressure,
         };
       }
     }
@@ -71,6 +79,8 @@ function load(): SettingsState {
     keybindings: {},
     maxBrushSize: DEFAULT_MAX_BRUSH_SIZE,
     brushSizeScaling: DEFAULT_BRUSH_SIZE_SCALING,
+    forceSizePressure: false,
+    forceOpacityPressure: false,
   };
 }
 
@@ -144,6 +154,24 @@ export function setMaxBrushSize(n: number): void {
 export function setBrushSizeScaling(mode: BrushSizeScaling): void {
   setState('brushSizeScaling', coerceScaling(mode));
   persist();
+}
+
+/** Global "always use pressure for Size" override (Photoshop-style). */
+export function setForceSizePressure(on: boolean): void {
+  setState('forceSizePressure', on);
+  persist();
+}
+export function toggleForceSizePressure(): void {
+  setForceSizePressure(!state.forceSizePressure);
+}
+
+/** Global "always use pressure for Opacity" override (drives per-dab flow). */
+export function setForceOpacityPressure(on: boolean): void {
+  setState('forceOpacityPressure', on);
+  persist();
+}
+export function toggleForceOpacityPressure(): void {
+  setForceOpacityPressure(!state.forceOpacityPressure);
 }
 
 /**

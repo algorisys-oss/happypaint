@@ -32,6 +32,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ## Index
 <!-- newest first; add a line here in the same commit as each release -->
 
+- [0.117.0](0.117.0.md) — Global pen-pressure overrides
 - [0.116.2](0.116.2.md) — Versioning policy
 - [0.116.1](0.116.1.md) — Release-notes process
 - [0.116.0](0.116.0.md) — Compact mobile/tablet topbar + iPad breakpoint fix

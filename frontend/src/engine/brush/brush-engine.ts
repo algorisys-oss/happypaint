@@ -274,13 +274,19 @@ export class BrushEngine {
 
       const cp = this.curvedPressure(s.pressure);
       const shape = this.tiltShape(s);
-      // Size/flow: dynamics bindings when present, else the legacy scalar path.
-      const radius = dyn?.size?.length
-        ? Math.max(0.5, (b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine))) / 2)
-        : this.radiusFor(cp);
-      const alphaTarget = dyn?.flow?.length
-        ? Math.min(1, Math.max(0, b.flow * evalBindings(dyn.flow, state, dyn.flowCombine)))
-        : this.flowFor(cp);
+      // Size/flow: a global force-pressure override wins (pen pressure fully
+      // drives the parameter, path-independent), else dynamics bindings when
+      // present, else the legacy scalar path.
+      const radius = b.forceSizePressure
+        ? Math.max(0.5, (b.size * Math.max(0.15, cp)) / 2)
+        : dyn?.size?.length
+          ? Math.max(0.5, (b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine))) / 2)
+          : this.radiusFor(cp);
+      const alphaTarget = b.forceFlowPressure
+        ? Math.min(1, Math.max(0, b.flow * cp))
+        : dyn?.flow?.length
+          ? Math.min(1, Math.max(0, b.flow * evalBindings(dyn.flow, state, dyn.flowCombine)))
+          : this.flowFor(cp);
       // Opacity linearization: with buildup compositing, a denser stroke darkens
       // more. Rescaling each dab's alpha by 1/dabsPerPixel makes a single pass
       // reach the target coverage regardless of spacing (MyPaint's
@@ -520,6 +526,10 @@ export class BrushEngine {
   private radiusForSpacing(s: StampPoint): number {
     const b = this.brush!;
     const dyn = b.dynamics;
+    // Mirror the dab loop: the global size-pressure override is path-independent.
+    if (b.forceSizePressure) {
+      return Math.max(0.5, (b.size * Math.max(0.15, this.curvedPressure(s.pressure))) / 2);
+    }
     if (dyn?.size?.length) {
       const state: DynamicsState = {
         pressure: Math.min(1, Math.max(0, s.pressure)),

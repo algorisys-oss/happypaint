@@ -19,6 +19,7 @@ import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Eraser from 'lucide-solid/icons/eraser';
 import Waves from 'lucide-solid/icons/waves';
 import Spline from 'lucide-solid/icons/spline';
+import PenTool from 'lucide-solid/icons/pen-tool';
 import Check from 'lucide-solid/icons/check';
 import CircleDashed from 'lucide-solid/icons/circle-dashed';
 import Fingerprint from 'lucide-solid/icons/fingerprint-pattern';
@@ -145,7 +146,11 @@ import {
   toolState,
 } from '../../state/tool-store';
 import type { LiquifyMode } from '../../state/tool-store';
-import { settingsState } from '../../state/settings-store';
+import {
+  settingsState,
+  toggleForceSizePressure,
+  toggleForceOpacityPressure,
+} from '../../state/settings-store';
 import {
   flashNotice,
   isCompact,
@@ -591,6 +596,33 @@ const BrushControls: Component = () => {
 
       <section class="brush-section">
         <h4 class="brush-section__title">Pressure curves</h4>
+        {/* Global Photoshop-style overrides: force pen pressure to drive
+            size/opacity for ANY brush, regardless of its own dynamics. Big
+            touch targets so they're easy to flip on a tablet. */}
+        <div class="brush-panel__force" role="group" aria-label="Force pen pressure">
+          <button
+            type="button"
+            class="brush-panel__force-btn"
+            classList={{ 'is-active': settingsState.forceSizePressure }}
+            aria-pressed={settingsState.forceSizePressure}
+            data-tip="Force pen pressure → size for every brush (overrides the brush's own setting)"
+            onClick={() => toggleForceSizePressure()}
+          >
+            <PenTool size={15} />
+            Pressure → Size
+          </button>
+          <button
+            type="button"
+            class="brush-panel__force-btn"
+            classList={{ 'is-active': settingsState.forceOpacityPressure }}
+            aria-pressed={settingsState.forceOpacityPressure}
+            data-tip="Force pen pressure → opacity for every brush (overrides the brush's own setting)"
+            onClick={() => toggleForceOpacityPressure()}
+          >
+            <PenTool size={15} />
+            Pressure → Opacity
+          </button>
+        </div>
         <label class="brush-panel__row" data-tip="How much pressure drives size">
           <span class="brush-panel__name">Size·P</span>
           <input

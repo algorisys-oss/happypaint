@@ -1378,6 +1378,47 @@ body {
   flex-shrink: 0;
 }
 
+/* Force-pressure overrides — two side-by-side toggle pills. Big, finger-sized
+   hit targets (≥44px tall on coarse pointers) so they're tablet-friendly. */
+.brush-panel__force {
+  display: flex;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+.brush-panel__force-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 34px;
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.brush-panel__force-btn:hover {
+  color: var(--fg);
+  border-color: var(--fg-muted);
+}
+.brush-panel__force-btn.is-active {
+  color: #fff;
+  background: var(--accent, #4a8cff);
+  border-color: var(--accent, #4a8cff);
+}
+@media (pointer: coarse) {
+  .brush-panel__force-btn {
+    min-height: 44px;
+  }
+}
+
 .brush-panel__color {
   flex: 1;
   height: 24px;

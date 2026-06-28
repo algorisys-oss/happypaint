@@ -572,6 +572,10 @@ export function effectiveBrush(): BrushSettings {
     flow: state.flow,
     sizePressure: state.sizePressure,
     flowPressure: state.flowPressure,
+    // Global Photoshop-style pressure overrides — force pressure to drive
+    // size/opacity for any brush, regardless of its own dynamics.
+    forceSizePressure: settingsState.forceSizePressure,
+    forceFlowPressure: settingsState.forceOpacityPressure,
     smoothing: state.smoothing,
     stabilizer: state.stabilizer
       ? { enabled: true, strength: state.stabilizerStrength }

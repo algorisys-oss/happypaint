@@ -27,6 +27,15 @@ export interface BrushSettings {
   sizePressure: number;
   /** How strongly pressure drives flow. */
   flowPressure: number;
+  /**
+   * Global override (Photoshop's "Always use pressure for Size/Opacity"): when
+   * set, pen pressure fully drives the parameter regardless of the brush's own
+   * dynamics — across both the legacy scalar path and any sensor bindings.
+   * Layered on by `effectiveBrush()` from the app-wide setting, not stored in
+   * presets. The `pressureCurve` still shapes the response.
+   */
+  forceSizePressure?: boolean;
+  forceFlowPressure?: boolean;
   /** Always-on EMA smoothing strength 0..1 (higher = smoother, laggier line). */
   smoothing: number;
   /**
