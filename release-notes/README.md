@@ -1,0 +1,44 @@
+# Release notes
+
+One Markdown file per shipped version: `release-notes/<version>.md` (e.g.
+`0.116.0.md`). Created as part of the **"ship it"** workflow (see `CLAUDE.md`,
+step 2) — never skipped. Newest at the top of the index below.
+
+The version is the one in `frontend/package.json` (shown in the status bar). For
+the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
+`docs/bugs/bug-fixes.md`. These notes are the user-facing per-release summary.
+
+## Template
+
+```markdown
+# <version> — <short title> (<YYYY-MM-DD>)
+
+## Highlights
+- One-line, user-facing summary of the headline change(s).
+
+## Features
+- New capabilities.
+
+## Fixes
+- Bugs fixed (symptom → cause, briefly).
+
+## Internal / tests / docs
+- Infra, test, refactor, doc changes.
+
+## Breaking changes / migration
+- Anything users must adjust (or "None").
+```
+
+## Index
+<!-- newest first; add a line here in the same commit as each release -->
+
+- [0.116.1](0.116.1.md) — Release-notes process
+- [0.116.0](0.116.0.md) — Compact mobile/tablet topbar + iPad breakpoint fix
+- [0.115.3](0.115.3.md) — Cache headers in the build + reliable version tap
+- [0.115.2](0.115.2.md) — Faster PWA updates on iOS
+- [0.115.1](0.115.1.md) — iPad-portrait topbar overflow fix
+- [0.115.0](0.115.0.md) — Consolidated View / panels menu
+
+> Per-release notes start at **0.115.0** (the first release after this folder was
+> introduced, 2026-06-28). The full prior history lives in `git log` and the
+> running `docs/learnings.md`.
