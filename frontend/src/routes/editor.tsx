@@ -33,7 +33,11 @@ import PaintCanvas from '../components/canvas/paint-canvas';
 import HelpDialog from '../components/help-dialog/help-dialog';
 import LayerPanel from '../components/layer-panel/layer-panel';
 import SettingsDialog from '../components/settings-dialog/settings-dialog';
-import { settingsState } from '../state/settings-store';
+import {
+  settingsState,
+  toggleForceSizePressure,
+  toggleForceOpacityPressure,
+} from '../state/settings-store';
 import StatusBar from '../components/status-bar/status-bar';
 import Toolbar from '../components/toolbar/toolbar';
 import type { InitialNode } from '../engine/paint-engine';
@@ -64,6 +68,7 @@ import { resetGuides } from '../state/guides-store';
 import { toolState } from '../state/tool-store';
 import { brushState, setOpacity, setSize, setStabilizer } from '../state/brush-store';
 import Spline from 'lucide-solid/icons/spline';
+import PenTool from 'lucide-solid/icons/pen-tool';
 import { openBrushLibrary } from '../components/brush-panel/brush-library';
 import { BRUSH_PRESETS } from '../engine/brush/brush-presets';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
@@ -483,6 +488,38 @@ const Editor: Component = () => {
                           {Math.round(brushState.stabilizerStrength * 100)}
                         </span>
                       </Show>
+                    </button>
+                    {/* Photoshop-style global pressure overrides — always-visible
+                        quick toggles. The "S"/"O" badge marks size vs opacity. */}
+                    <button
+                      class="button button--icon editor__press-toggle"
+                      classList={{ 'is-active': settingsState.forceSizePressure }}
+                      data-tip={
+                        settingsState.forceSizePressure
+                          ? 'Pen pressure → Size: ON for all brushes (overrides brush setting)'
+                          : 'Force pen pressure → Size for all brushes'
+                      }
+                      aria-label="Force pen pressure for size"
+                      aria-pressed={settingsState.forceSizePressure}
+                      onClick={() => toggleForceSizePressure()}
+                    >
+                      <PenTool size={16} />
+                      <span class="editor__press-badge">S</span>
+                    </button>
+                    <button
+                      class="button button--icon editor__press-toggle"
+                      classList={{ 'is-active': settingsState.forceOpacityPressure }}
+                      data-tip={
+                        settingsState.forceOpacityPressure
+                          ? 'Pen pressure → Opacity: ON for all brushes (overrides brush setting)'
+                          : 'Force pen pressure → Opacity for all brushes'
+                      }
+                      aria-label="Force pen pressure for opacity"
+                      aria-pressed={settingsState.forceOpacityPressure}
+                      onClick={() => toggleForceOpacityPressure()}
+                    >
+                      <PenTool size={16} />
+                      <span class="editor__press-badge">O</span>
                     </button>
                   </div>
                 </Show>

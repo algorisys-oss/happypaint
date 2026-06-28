@@ -2161,6 +2161,28 @@ body {
   line-height: 1;
 }
 
+/* Force-pressure quick toggles in the brushstrip (next to the stabilizer). The
+   pen icon + an "S"/"O" badge distinguishes size vs opacity. */
+.editor__press-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  position: relative;
+}
+.editor__press-toggle.is-active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.editor__press-toggle.is-active svg {
+  color: #fff;
+}
+.editor__press-badge {
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
 /* Aux controls teleported into the header (color, brush dynamics, grid, image). */
 .editor__tools {
   display: flex;
