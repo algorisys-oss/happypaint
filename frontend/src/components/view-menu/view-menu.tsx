@@ -1,7 +1,17 @@
 import { type Component, createSignal, For, Show } from 'solid-js';
 import Eye from 'lucide-solid/icons/eye';
 import Check from 'lucide-solid/icons/check';
-import { toggleGrayscale, uiState } from '../../state/ui-store';
+import {
+  toggleBrushPanel,
+  toggleChrome,
+  toggleGrayscale,
+  toggleHelp,
+  toggleLayersPanel,
+  toggleReference,
+  toggleSettings,
+  toggleToolbarOrientation,
+  uiState,
+} from '../../state/ui-store';
 import { toggleFillShapeMode, toolState } from '../../state/tool-store';
 import {
   guidesState,
@@ -9,15 +19,32 @@ import {
   toggleSymmetryAxis,
   toggleSymmetryEditing,
 } from '../../state/guides-store';
+import { combosFor } from '../../state/settings-store';
+import { type ActionId, formatCombo } from '../../input/keybindings';
 import './view-menu.css';
 
 /**
- * View menu — a finger-friendly home for the *non-destructive* view toggles
- * (grayscale value-check, fill mode, symmetry mirrors). These are modes/views,
- * deliberately kept out of the Adjustments menu (which holds destructive pixel
- * ops). Mirrors Krita/Photoshop, where these live under "View". Each item is a
- * checkbox-style toggle; the menu stays open so several can be flipped at once.
+ * View menu — the single, discoverable home for *non-destructive* view state:
+ * view modes (grayscale value-check, fill mode, symmetry mirrors) **and** the
+ * show/hide toggles for panels (Layers, Brush, Reference, …) and the workspace
+ * chrome (Zen mode, toolbar orientation). Mirrors Krita/Photoshop's "View" /
+ * "Window" menus and the sibling yappy app, where panel visibility lives in one
+ * checkbox menu instead of being scattered across toolbars. Destructive pixel
+ * ops stay in the Adjustments menu. Each item is a checkbox-style toggle and the
+ * menu stays open so several can be flipped at once.
  */
+
+type MenuItem =
+  | { divider: true }
+  | { header: string }
+  | { label: string; active: boolean; onClick: () => void; disabled?: boolean; shortcut?: string };
+
+/** Primary (first) combo currently bound to an action, pretty-printed. */
+const shortcutFor = (id: ActionId): string => {
+  const combo = combosFor(id)[0];
+  return combo ? formatCombo(combo) : '';
+};
+
 const ViewMenu: Component = () => {
   const [open, setOpen] = createSignal(false);
 
@@ -32,16 +59,21 @@ const ViewMenu: Component = () => {
   const anyActive = () =>
     uiState.grayscale || toolState.fillShapeMode || symOn() || (guideOn() && !guidesState.visible);
 
-  const items = () => [
-    { label: 'Grayscale (value-check)', active: uiState.grayscale, onClick: () => toggleGrayscale() },
-    { label: 'Fill mode (silhouette)', active: toolState.fillShapeMode, onClick: () => toggleFillShapeMode() },
+  const items = (): MenuItem[] => [
+    { header: 'View' },
+    { label: 'Grayscale (value-check)', active: uiState.grayscale, shortcut: 'Ctrl + Y', onClick: () => toggleGrayscale() },
+    {
+      label: 'Fill mode (silhouette)',
+      active: toolState.fillShapeMode,
+      shortcut: shortcutFor('toggle-fill-shape'),
+      onClick: () => toggleFillShapeMode(),
+    },
     {
       label: 'Show guides (snapping stays on)',
       active: guidesState.visible,
       disabled: !guideOn(),
       onClick: () => toggleGuidesVisible(),
     },
-    { divider: true as const },
     { label: 'Symmetry — vertical', active: symVert(), onClick: () => toggleSymmetryAxis('vertical') },
     { label: 'Symmetry — horizontal', active: symHoriz(), onClick: () => toggleSymmetryAxis('horizontal') },
     {
@@ -50,6 +82,46 @@ const ViewMenu: Component = () => {
       disabled: !symOn(),
       onClick: () => toggleSymmetryEditing(),
     },
+    { divider: true },
+    { header: 'Panels' },
+    {
+      label: 'Layers',
+      active: uiState.layersPanelOpen,
+      shortcut: shortcutFor('toggle-layers-panel'),
+      onClick: () => toggleLayersPanel(),
+    },
+    {
+      label: 'Brush settings',
+      active: uiState.brushPanelOpen,
+      shortcut: shortcutFor('toggle-brush-panel'),
+      onClick: () => toggleBrushPanel(),
+    },
+    {
+      label: 'Reference image',
+      active: uiState.referenceOpen,
+      shortcut: shortcutFor('toggle-reference'),
+      onClick: () => toggleReference(),
+    },
+    { label: 'Settings', active: uiState.settingsOpen, onClick: () => toggleSettings() },
+    {
+      label: 'Shortcuts & gestures',
+      active: uiState.helpOpen,
+      shortcut: shortcutFor('toggle-help'),
+      onClick: () => toggleHelp(),
+    },
+    { divider: true },
+    { header: 'Workspace' },
+    {
+      label: 'Zen mode (hide all chrome)',
+      active: uiState.chromeHidden,
+      shortcut: 'Tab',
+      onClick: () => toggleChrome(),
+    },
+    {
+      label: 'Horizontal toolbar',
+      active: uiState.toolbar.orientation === 'horizontal',
+      onClick: () => toggleToolbarOrientation(),
+    },
   ];
 
   return (
@@ -57,8 +129,8 @@ const ViewMenu: Component = () => {
       <button
         class="button button--icon tip-right"
         classList={{ 'is-active': open() || anyActive() }}
-        data-tip="View toggles (grayscale · fill · symmetry)"
-        aria-label="View toggles"
+        data-tip="View · panels · workspace"
+        aria-label="View and panels menu"
         aria-haspopup="menu"
         aria-expanded={open()}
         onClick={() => setOpen((o) => !o)}
@@ -72,6 +144,8 @@ const ViewMenu: Component = () => {
             {(item) =>
               'divider' in item ? (
                 <div class="view-menu__divider" />
+              ) : 'header' in item ? (
+                <div class="view-menu__header">{item.header}</div>
               ) : (
                 <button
                   class="view-menu__item"
@@ -86,7 +160,10 @@ const ViewMenu: Component = () => {
                       <Check size={14} />
                     </Show>
                   </span>
-                  {item.label}
+                  <span class="view-menu__label">{item.label}</span>
+                  <Show when={item.shortcut}>
+                    <span class="view-menu__shortcut">{item.shortcut}</span>
+                  </Show>
                 </button>
               )
             }

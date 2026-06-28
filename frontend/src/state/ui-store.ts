@@ -11,6 +11,11 @@ import { recordUiAction } from './recording-store';
  */
 const PHONE_QUERY = '(max-width: 600px)';
 const COMPACT_QUERY = '(max-width: 900px)';
+// Tablet in portrait (incl. the 12.9" iPad at 1024px, which is wider than the
+// compact breakpoint yet still too narrow for the full inline topbar). Coarse
+// pointer keeps narrow *laptops* on the roomy desktop layout. Drives the
+// topbar's overflow-collapse so the View / Adjustments menus never clip.
+const TABLET_QUERY = '(max-width: 1024px) and (pointer: coarse)';
 
 function watchMedia(query: string): () => boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return () => false;
@@ -27,6 +32,11 @@ function watchMedia(query: string): () => boolean {
 export const isPhone = watchMedia(PHONE_QUERY);
 /** True on compact viewports (≤900px) — phones and tablet-portrait. Reactive. */
 export const isCompact = watchMedia(COMPACT_QUERY);
+/** True on tablets in portrait (≤1024px + coarse pointer). Reactive. */
+export const isTabletPortrait = watchMedia(TABLET_QUERY);
+/** Topbar should collapse its secondary actions into the "More" menu. True for
+ *  compact viewports and portrait tablets (where the inline bar overflows). */
+export const isTopbarCramped = (): boolean => isCompact() || isTabletPortrait();
 
 /**
  * UI store — global, non-pixel UI state (theme, panel visibility, …).

@@ -45,7 +45,9 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['P', 'Edit perspective points — drag the VP handles on the canvas'],
       ['Ctrl + Y', 'Grayscale value-check view (non-destructive; status-bar toggle too)'],
       ['Tab', 'Zen mode — hide/show all UI (four-finger tap too; ⊟ button to exit)'],
-      ['⋯ menu → Reference', 'Floating reference window — import an image, pan/zoom, click to eyedrop its colours'],
+      ['Alt + L', 'Layers panel show/hide (View menu lists all panels)'],
+      ['Alt + B', 'Brush settings panel show/hide'],
+      ['Alt + R', 'Reference window — import an image, pan/zoom, click to eyedrop its colours'],
     ],
   },
   {

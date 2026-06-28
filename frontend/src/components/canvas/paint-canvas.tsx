@@ -90,7 +90,7 @@ import {
 import { isSelectTool, setActiveText, setFillTolerance, setTool, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { textObjectQuad } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
-import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleGrayscale, toggleHelp, uiState } from '../../state/ui-store';
+import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
@@ -3664,6 +3664,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'rotate-reset':
           resetRotation(viewSize());
+          break;
+        case 'toggle-layers-panel':
+          toggleLayersPanel();
+          break;
+        case 'toggle-brush-panel':
+          toggleBrushPanel();
+          break;
+        case 'toggle-reference':
+          toggleReference();
           break;
         case 'toggle-help':
           toggleHelp();

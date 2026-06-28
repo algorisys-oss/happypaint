@@ -54,7 +54,7 @@ const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
-import { isCompact, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { isCompact, isTopbarCramped, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
 import RecordingsDialog from '../components/recordings/recordings-dialog';
@@ -486,12 +486,16 @@ const Editor: Component = () => {
                 </span>
                 {/* Toolbar teleports brush-dynamics / grid / image controls here. */}
                 <div class="editor__tools" ref={setHeaderToolsEl} />
+                {/* Right-pinned menu cluster — never shrinks/clips, so View &
+                    Adjustments stay reachable even when the left side overflows. */}
+                <div class="editor__menus">
                 <ViewMenu />
                 <Adjustments />
                 {/* Secondary actions: inline icon buttons on desktop, collapsed
-                    into a single "More" kebab on compact viewports. */}
+                    into a single "More" kebab on compact + tablet-portrait
+                    viewports (where the inline bar would overflow / clip). */}
                 <Show
-                  when={!isCompact()}
+                  when={!isTopbarCramped()}
                   fallback={
                     <div class="editor__more" ref={moreRef}>
                       <button
@@ -647,6 +651,7 @@ const Editor: Component = () => {
                 <span class="editor__zoom tip-right" data-tip="Zoom · 0 = fit · 1 = 100%">
                   {Math.round(viewportState.scale * 100)}%
                 </span>
+                </div>
               </header>
 
               <Toolbar headerTools={headerToolsEl} />

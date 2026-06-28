@@ -38,6 +38,9 @@ export type ActionId =
   | 'rotate-left'
   | 'rotate-right'
   | 'rotate-reset'
+  | 'toggle-layers-panel'
+  | 'toggle-brush-panel'
+  | 'toggle-reference'
   | 'toggle-help';
 
 export interface KeyAction {
@@ -71,6 +74,9 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'toggle-symmetry-move-axis', label: 'Move symmetry axis', category: 'View', defaults: ['shift+y'] },
   { id: 'toggle-perspective-edit', label: 'Edit perspective points', category: 'View', defaults: ['p'] },
   { id: 'rotate-reset', label: 'Reset canvas rotation', category: 'View', defaults: ['5'] },
+  { id: 'toggle-layers-panel', label: 'Layers panel', category: 'View', defaults: ['alt+l'] },
+  { id: 'toggle-brush-panel', label: 'Brush settings panel', category: 'View', defaults: ['alt+b'] },
+  { id: 'toggle-reference', label: 'Reference window', category: 'View', defaults: ['alt+r'] },
   { id: 'toggle-help', label: 'Shortcuts & gestures', category: 'View', defaults: ['?'] },
 ];
 

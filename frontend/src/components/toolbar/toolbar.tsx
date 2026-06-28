@@ -149,8 +149,10 @@ import { settingsState } from '../../state/settings-store';
 import {
   flashNotice,
   isCompact,
+  setBrushPanelOpen,
   setToolbarPos,
   setToolbarSize,
+  toggleBrushPanel,
   toggleChrome,
   toggleLayersPanel,
   toggleToolbarOrientation,
@@ -936,7 +938,10 @@ const closeOnOutsidePointer = (
 };
 
 const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (props) => {
-  const [brushPanelOpen, setBrushPanelOpen] = createSignal(false);
+  // Brush panel open-state lives in the ui-store (single source of truth) so the
+  // View menu and recording replay can drive it too; `maximized` stays local
+  // (purely a toolbar-internal display concern).
+  const brushPanelOpen = () => uiState.brushPanelOpen;
   const [maximized, setMaximized] = createSignal(false);
   const [guidesPanelOpen, setGuidesPanelOpen] = createSignal(false);
   // Guides panel chrome: floating position (null = docked to the toolbar) +
@@ -1609,7 +1614,7 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
           data-tip="Brush dynamics (wash, tilt, pressure)"
           aria-label="Brush settings"
           aria-expanded={brushPanelOpen()}
-          onClick={() => setBrushPanelOpen((o) => !o)}
+          onClick={() => toggleBrushPanel()}
         >
           <SlidersHorizontal size={ICON_SIZE} />
         </button>

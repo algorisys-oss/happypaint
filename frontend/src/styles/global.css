@@ -2874,12 +2874,39 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-/* Compact: let the topbar wrap as a safety net so nothing is ever clipped,
-   even after the secondary actions collapse into the "More" menu. */
-@media (max-width: 900px) {
+/* Right-pinned menu cluster (View · Adjustments · File/Capture/More · zoom).
+   margin-left:auto hugs it to the right edge; flex:0 0 auto means it never
+   shrinks, so these menus stay visible while the left side (name / brushstrip /
+   teleported tools) takes the slack and shrinks or wraps first. */
+.editor__menus {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+/* Compact + tablet-portrait: let the topbar wrap as a safety net so nothing is
+   ever clipped, even after the secondary actions collapse into "More". The
+   pinned cluster wraps as a unit to its own right-aligned row if needed. */
+@media (max-width: 900px), (max-width: 1024px) and (pointer: coarse) {
   .editor__topbar {
     flex-wrap: wrap;
     row-gap: 0.2rem;
+  }
+}
+
+/* Tablet portrait: tighten the wide left-side controls so the bar stays one row
+   where it can (the 12.9" iPad at 1024px is just past the compact breakpoint). */
+@media (max-width: 1024px) and (pointer: coarse) {
+  .editor__name {
+    width: 8rem;
+  }
+  .editor__brushstrip {
+    gap: 0.6rem;
+  }
+  .editor__brushstrip input[type='range'] {
+    width: 84px;
   }
 }
 /* Phone: drop the non-essential save-status text (autosave is silent) and the

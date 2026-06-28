@@ -22,6 +22,20 @@
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
   display: flex;
   flex-direction: column;
+  /* The menu now spans view modes + panels + workspace; cap it so it never
+     runs off short viewports and scrolls instead. */
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+}
+
+.view-menu__header {
+  padding: 0.45rem 0.6rem 0.2rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted, var(--fg));
+  opacity: 0.6;
 }
 
 .view-menu__item {
@@ -58,6 +72,20 @@
   width: 14px;
   flex: none;
   color: var(--accent);
+}
+
+.view-menu__label {
+  flex: 1 1 auto;
+}
+
+/* Right-aligned shortcut hint (e.g. "Alt + L"). */
+.view-menu__shortcut {
+  flex: none;
+  margin-left: 0.75rem;
+  font-size: 0.72rem;
+  opacity: 0.55;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .view-menu__divider {
