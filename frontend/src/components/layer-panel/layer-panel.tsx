@@ -4,6 +4,7 @@ import { Portal } from 'solid-js/web';
 import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line';
 import BoxSelect from 'lucide-solid/icons/box-select';
 import Check from 'lucide-solid/icons/check';
+import ClipboardPaste from 'lucide-solid/icons/clipboard-paste';
 import Contrast from 'lucide-solid/icons/contrast';
 import Copy from 'lucide-solid/icons/copy';
 import Eraser from 'lucide-solid/icons/eraser';
@@ -63,6 +64,7 @@ import {
   commitAdjustmentParams,
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
+import { pasteImageFromSystem } from '../../state/clipboard-store';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
@@ -402,6 +404,14 @@ export const BRUSH_BLEND_MODES: Array<{ id: BlendMode; label: string }> = [
   ...BLEND_MODES,
   { id: 'pigment', label: 'Pigment Glaze' },
 ];
+
+// Async Clipboard read (paste an image straight off the system clipboard) is
+// only offered where the browser supports it — notably touch-only iPadOS
+// Safari, which has no Cmd+V. We can't peek the clipboard's contents without
+// prompting, so the menu item attempts the read on click and falls back to the
+// file picker if it holds no image.
+const clipboardReadSupported =
+  typeof navigator !== 'undefined' && typeof navigator.clipboard?.read === 'function';
 
 // ── Context-menu state (single panel → module-level avoids prop-drilling) ──
 const [menu, setMenu] = createSignal<{ node: LayerMeta; x: number; y: number } | null>(null);
@@ -957,6 +967,13 @@ const LayerMenu: Component = () => {
                     label="Duplicate"
                     onSelect={() => duplicateLayer(node().id)}
                   />
+                  <Show when={clipboardReadSupported}>
+                    <MenuItem
+                      icon={<ClipboardPaste size={ICON} />}
+                      label="Paste from clipboard"
+                      onSelect={() => pasteImageFromSystem()}
+                    />
+                  </Show>
                   <MenuItem
                     icon={<BoxSelect size={ICON} />}
                     label="Select pixels"

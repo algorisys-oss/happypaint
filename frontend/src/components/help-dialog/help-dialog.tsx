@@ -90,6 +90,15 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Images & clipboard',
+    rows: [
+      ['Insert image button', 'Pick a file / photo → new layer (also drag-drop onto the canvas)'],
+      ['Paste image button', 'Drop the clipboard image as a new layer — one tap on iPad (no Cmd+V needed)'],
+      ['Layers ⋯ → Paste from clipboard', 'Same clipboard paste from a layer’s context menu'],
+      ['Ctrl/Cmd + V', 'Paste an image (or copied region) onto the canvas'],
+    ],
+  },
+  {
     title: 'Touch gestures (Procreate-style)',
     rows: [
       ['One finger', 'Paint with the active tool'],

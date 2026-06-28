@@ -11,6 +11,7 @@ import Grid3x3 from 'lucide-solid/icons/grid-3x3';
 import Crosshair from 'lucide-solid/icons/crosshair';
 import Eye from 'lucide-solid/icons/eye';
 import ImagePlus from 'lucide-solid/icons/image-plus';
+import ClipboardPaste from 'lucide-solid/icons/clipboard-paste';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import BoxSelect from 'lucide-solid/icons/box-select';
 import Contrast from 'lucide-solid/icons/contrast';
@@ -163,7 +164,7 @@ import {
   toggleToolbarOrientation,
   uiState,
 } from '../../state/ui-store';
-import { insertImageFile } from '../../state/clipboard-store';
+import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
 import {
   guidesState,
   setGridSize,
@@ -2012,6 +2013,14 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
         onClick={() => insertImageFile()}
       >
         <ImagePlus size={ICON_SIZE} />
+      </button>
+      <button
+        class="button button--icon tip-right"
+        data-tip="Paste image from clipboard"
+        aria-label="Paste image from clipboard"
+        onClick={() => pasteImageFromSystem()}
+      >
+        <ClipboardPaste size={ICON_SIZE} />
       </button>
       <button
         class="button button--icon tip-right"

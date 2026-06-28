@@ -457,6 +457,31 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       input.onchange = () => insertImageFromFile(input.files?.[0]);
       input.click();
     };
+    // Touch-only paste: read an image straight off the system clipboard via the
+    // async Clipboard API (iPadOS Safari supports this without a Cmd+V or an
+    // editable field). Falls back to the file picker if there's no image on the
+    // clipboard, or the API is unavailable / the read is denied.
+    const pasteImageFromSystem = async () => {
+      try {
+        const clip = navigator.clipboard as Clipboard & {
+          read?: () => Promise<ClipboardItem[]>;
+        };
+        if (typeof clip?.read === 'function') {
+          const items = await clip.read();
+          for (const item of items) {
+            const imgType = item.types.find((t) => t.startsWith('image/'));
+            if (imgType) {
+              const blob = await item.getType(imgType);
+              insertImageFromBlob(blob);
+              return;
+            }
+          }
+        }
+      } catch {
+        // Unsupported, permission denied, or empty clipboard — fall through.
+      }
+      pickImageFile();
+    };
     const doCopy = () => {
       clipboardRegion = engine.copyRegion();
     };
@@ -476,6 +501,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     registerClipboardHandler({
       insertImageFile: pickImageFile,
       insertImageBlob: insertImageFromBlob,
+      pasteImageFromSystem: () => void pasteImageFromSystem(),
       copy: doCopy,
       cut: doCut,
       paste: doPaste,

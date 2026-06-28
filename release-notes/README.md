@@ -32,6 +32,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ## Index
 <!-- newest first; add a line here in the same commit as each release -->
 
+- [0.117.2](0.117.2.md) — Paste image from clipboard
 - [0.117.1](0.117.1.md) — Pressure overrides in the brushstrip
 - [0.117.0](0.117.0.md) — Global pen-pressure overrides
 - [0.116.2](0.116.2.md) — Versioning policy
