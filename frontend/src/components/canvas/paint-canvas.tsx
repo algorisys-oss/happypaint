@@ -457,30 +457,101 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       input.onchange = () => insertImageFromFile(input.files?.[0]);
       input.click();
     };
+    // Load an image from a (usually cross-origin) URL and insert it as a layer.
+    // Tries fetch first; on a CORS/network failure falls back to an <img> load,
+    // which still rejects via createImageBitmap if the host serves no CORS
+    // headers (tainted). Returns whether an image was inserted.
+    const insertImageFromUrl = async (url: string): Promise<boolean> => {
+      try {
+        const res = await fetch(url, { mode: 'cors' });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob.type.startsWith('image/')) {
+            insertImageFromBlob(blob);
+            return true;
+          }
+        }
+      } catch {
+        // fall through to the <img> path
+      }
+      return await new Promise<boolean>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () =>
+          void createImageBitmap(img)
+            .then((bmp) => {
+              insertBitmap(bmp);
+              resolve(true);
+            })
+            .catch(() => resolve(false));
+        img.onerror = () => resolve(false);
+        img.src = url;
+      });
+    };
+    // Pull the first http(s) image URL out of the clipboard's text payloads —
+    // Safari often copies an image as a link/HTML (e.g. from Pinterest) rather
+    // than as a raw bitmap.
+    const imageUrlFromClipboard = async (items: ClipboardItem[]): Promise<string | null> => {
+      const firstUrl = (text: string): string | null =>
+        text
+          .split(/[\r\n]+/)
+          .map((l) => l.trim())
+          .find((l) => /^https?:\/\//i.test(l)) ?? null;
+      for (const item of items) {
+        if (item.types.includes('text/uri-list')) {
+          const url = firstUrl(await (await item.getType('text/uri-list')).text());
+          if (url) return url;
+        }
+      }
+      for (const item of items) {
+        if (item.types.includes('text/html')) {
+          const html = await (await item.getType('text/html')).text();
+          const m = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+          if (m && /^https?:\/\//i.test(m[1])) return m[1];
+        }
+      }
+      for (const item of items) {
+        if (item.types.includes('text/plain')) {
+          const text = (await (await item.getType('text/plain')).text()).trim();
+          if (/^https?:\/\/\S+\.(png|jpe?g|gif|webp|avif|bmp)(\?|#|$)/i.test(text)) return text;
+        }
+      }
+      return null;
+    };
     // Touch-only paste: read an image straight off the system clipboard via the
     // async Clipboard API (iPadOS Safari supports this without a Cmd+V or an
-    // editable field). Falls back to the file picker if there's no image on the
-    // clipboard, or the API is unavailable / the read is denied.
+    // editable field). Handles a raw bitmap *or* a copied image link/HTML, and
+    // shows a notice (rather than silently opening the file picker) when the
+    // clipboard holds no usable image.
     const pasteImageFromSystem = async () => {
       try {
         const clip = navigator.clipboard as Clipboard & {
           read?: () => Promise<ClipboardItem[]>;
         };
-        if (typeof clip?.read === 'function') {
-          const items = await clip.read();
-          for (const item of items) {
-            const imgType = item.types.find((t) => t.startsWith('image/'));
-            if (imgType) {
-              const blob = await item.getType(imgType);
-              insertImageFromBlob(blob);
-              return;
-            }
+        if (typeof clip?.read !== 'function') {
+          flashNotice('Clipboard paste is not supported here — use the Insert image button', 3500);
+          return;
+        }
+        const items = await clip.read();
+        // 1) A raw image blob on the clipboard.
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            insertImageFromBlob(await item.getType(imgType));
+            return;
           }
         }
+        // 2) A copied image link / HTML (common from Pinterest & web galleries).
+        const url = await imageUrlFromClipboard(items);
+        if (url) {
+          if (await insertImageFromUrl(url)) return;
+          flashNotice("Couldn't load that image (the site may block cross-site access) — save it to Photos, then Insert image", 4500);
+          return;
+        }
+        flashNotice('No image on the clipboard — copy an image first, or use the Insert image button', 4000);
       } catch {
-        // Unsupported, permission denied, or empty clipboard — fall through.
+        flashNotice('Clipboard access was blocked — use the Insert image button instead', 3500);
       }
-      pickImageFile();
     };
     const doCopy = () => {
       clipboardRegion = engine.copyRegion();
