@@ -1,0 +1,41 @@
+# Static hosting (Hostinger / LiteSpeed) cache policy for the Vite build.
+# Vite copies this file from public/ into dist/, so it ships with every deploy.
+#
+# Goal: PWA updates land immediately. The service-worker entry (sw.js) and the
+# app shell (index.html) must NEVER be HTTP-cached — a stale copy would keep
+# serving the old build until its TTL expired, which is exactly the iPad-Safari
+# "update takes forever" symptom. Content-hashed build assets (assets/*.js|css,
+# fonts) are immutable and cached for a year.
+
+<IfModule mod_headers.c>
+  # Hashed build assets — safe to cache forever (the filename changes when the
+  # content does). This also matches sw.js, but the no-cache rule below is
+  # listed AFTER it and wins for sw.js (last matching Header set takes effect).
+  <FilesMatch "\.(js|css|woff2|woff|ttf|otf)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+
+  # Fixed-name images/icons — a moderate cache so an icon swap isn't stuck for a
+  # year, but they're not refetched every load.
+  <FilesMatch "\.(png|svg|jpe?g|gif|webp|ico)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+
+  # The SW registration script + app shell — always revalidate so a new deploy
+  # is picked up at once. Must come AFTER the broad asset rule above to override
+  # it for sw.js.
+  <FilesMatch "(^|/)(sw\.js|index\.html)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
+
+  # Web app manifest — small, and may change between builds; revalidate.
+  <FilesMatch "\.webmanifest$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
+
+# Note: the app uses a hash router (start_url '.', base './'), so no SPA
+# rewrite is needed — every route is index.html#/…, and the static pages
+# (privacy.html, terms.html, oauth-callback.html) are served as real files.
