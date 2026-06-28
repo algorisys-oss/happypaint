@@ -492,6 +492,11 @@ body {
   display: flex;
   align-items: center;
   gap: 0.6rem;
+  /* Always allow wrap as a clip-proof safety net: with the menu cluster pinned
+     right (margin-left:auto) a wide screen stays one row; a too-narrow one wraps
+     the cluster to its own row instead of pushing it off-screen. */
+  flex-wrap: wrap;
+  row-gap: 0.2rem;
   padding: 0.15rem 0.6rem;
   min-height: 40px;
   background: var(--bg-elevated);
@@ -2886,28 +2891,44 @@ body {
   flex: 0 0 auto;
 }
 
-/* Compact + tablet-portrait: let the topbar wrap as a safety net so nothing is
-   ever clipped, even after the secondary actions collapse into "More". The
-   pinned cluster wraps as a unit to its own right-aligned row if needed. */
-@media (max-width: 900px), (max-width: 1024px) and (pointer: coarse) {
-  .editor__topbar {
-    flex-wrap: wrap;
-    row-gap: 0.2rem;
-  }
+/* Compact / tablet-portrait topbar — class-driven (JS `isTopbarCramped`) rather
+   than a pointer media query, because iPadOS desktop-mode Safari mis-reports its
+   pointer type. Keep only the brush essentials + View/Adjust/≡ inline: the name
+   and save-status move into the ≡ menu and zoom lives in the status bar.
+   (Wrap is on the base .editor__topbar rule.) */
+.editor__topbar--compact .editor__save-status,
+.editor__topbar--compact .editor__zoom {
+  display: none;
+}
+.editor__topbar--compact .editor__brushstrip {
+  gap: 0.6rem;
+}
+.editor__topbar--compact .editor__brushstrip input[type='range'] {
+  width: 84px;
 }
 
-/* Tablet portrait: tighten the wide left-side controls so the bar stays one row
-   where it can (the 12.9" iPad at 1024px is just past the compact breakpoint). */
-@media (max-width: 1024px) and (pointer: coarse) {
-  .editor__name {
-    width: 8rem;
-  }
-  .editor__brushstrip {
-    gap: 0.6rem;
-  }
-  .editor__brushstrip input[type='range'] {
-    width: 84px;
-  }
+/* Rename field + save status relocated into the ≡ menu on compact/tablet. */
+.editor__more-rename {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.35rem 0.6rem 0.1rem;
+  font-size: 0.7rem;
+  color: var(--fg-muted);
+}
+.editor__more-rename input {
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.4rem 0.5rem;
+}
+.editor__more-status {
+  padding: 0.1rem 0.6rem 0.2rem;
+  font-size: 0.7rem;
+  color: var(--fg-muted);
 }
 /* Phone: drop the non-essential save-status text (autosave is silent) and the
    inline Size/Opacity strip (it's wide and forces the topbar to wrap to 3 rows;

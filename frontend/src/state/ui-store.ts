@@ -11,11 +11,14 @@ import { recordUiAction } from './recording-store';
  */
 const PHONE_QUERY = '(max-width: 600px)';
 const COMPACT_QUERY = '(max-width: 900px)';
-// Tablet in portrait (incl. the 12.9" iPad at 1024px, which is wider than the
-// compact breakpoint yet still too narrow for the full inline topbar). Coarse
-// pointer keeps narrow *laptops* on the roomy desktop layout. Drives the
-// topbar's overflow-collapse so the View / Adjustments menus never clip.
-const TABLET_QUERY = '(max-width: 1024px) and (pointer: coarse)';
+// Tablet in portrait (incl. the 12.9" iPad at 1024px, wider than the compact
+// breakpoint yet still too narrow for the full inline topbar). We gate on a
+// *width* query + a touch-capability check rather than `(pointer: coarse)`:
+// iPadOS Safari defaults to "Request Desktop Website", where it reports a FINE
+// pointer and `(pointer: coarse)` is false — so a pointer-gated query silently
+// excludes the very devices we're targeting. `maxTouchPoints` stays truthy
+// there, and keeps non-touch laptops on the roomy desktop layout.
+const TABLET_WIDTH_QUERY = '(max-width: 1024px)';
 
 function watchMedia(query: string): () => boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return () => false;
@@ -32,8 +35,15 @@ function watchMedia(query: string): () => boolean {
 export const isPhone = watchMedia(PHONE_QUERY);
 /** True on compact viewports (≤900px) — phones and tablet-portrait. Reactive. */
 export const isCompact = watchMedia(COMPACT_QUERY);
-/** True on tablets in portrait (≤1024px + coarse pointer). Reactive. */
-export const isTabletPortrait = watchMedia(TABLET_QUERY);
+/** Touch capability — static per device. Reliable on iPadOS desktop-mode Safari
+ *  where `(pointer: coarse)` is not. */
+const hasTouch =
+  typeof navigator !== 'undefined' &&
+  (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
+const isTabletWidth = watchMedia(TABLET_WIDTH_QUERY);
+/** True on touch tablets in portrait (≤1024px wide + a touch input). Reactive on
+ *  width; width-based so it fires even on iPadOS desktop-mode Safari. */
+export const isTabletPortrait = (): boolean => hasTouch && isTabletWidth();
 /** Topbar should collapse its secondary actions into the "More" menu. True for
  *  compact viewports and portrait tablets (where the inline bar overflows). */
 export const isTopbarCramped = (): boolean => isCompact() || isTabletPortrait();

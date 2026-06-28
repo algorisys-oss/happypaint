@@ -405,16 +405,21 @@ const Editor: Component = () => {
         {(doc) => (
           <div class="editor">
             <Show when={!uiState.chromeHidden}>
-              <header class="editor__topbar">
+              <header class="editor__topbar" classList={{ 'editor__topbar--compact': isTopbarCramped() }}>
                 <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
                   <AppLogo size={26} />
                 </A>
-                <input
-                  class="editor__name"
-                  value={documentState.documentName}
-                  aria-label="Drawing name"
-                  onChange={(e) => setDocumentName(e.currentTarget.value.trim() || 'Untitled')}
-                />
+                {/* Name lives in the topbar on desktop; on compact/tablet it
+                    moves into the ≡ menu (Rename) to free room for the brush
+                    strip + View/Adjust. */}
+                <Show when={!isTopbarCramped()}>
+                  <input
+                    class="editor__name"
+                    value={documentState.documentName}
+                    aria-label="Drawing name"
+                    onChange={(e) => setDocumentName(e.currentTarget.value.trim() || 'Untitled')}
+                  />
+                </Show>
                 <Show
                   when={
                     toolState.tool === 'brush' ||
@@ -510,6 +515,25 @@ const Editor: Component = () => {
                       </button>
                       <Show when={moreOpen()}>
                         <div class="editor__more-menu" role="menu">
+                          {/* Rename — the topbar name input moves here on
+                              compact/tablet. */}
+                          <label class="editor__more-rename">
+                            <span>Drawing name</span>
+                            <input
+                              value={documentState.documentName}
+                              aria-label="Drawing name"
+                              onChange={(e) =>
+                                setDocumentName(e.currentTarget.value.trim() || 'Untitled')
+                              }
+                            />
+                          </label>
+                          <span
+                            class="editor__more-status"
+                            data-status={documentState.saveStatus}
+                          >
+                            {SAVE_LABEL[documentState.saveStatus]}
+                          </span>
+                          <hr />
                           <For each={secondaryActions()}>
                             {(a) => (
                               <button
