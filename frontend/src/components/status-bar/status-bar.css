@@ -50,10 +50,25 @@
   min-width: 8px;
 }
 
+/* Also a <button> (tap to check for updates) — reset button chrome, keep the
+   muted version look, and give a subtle hover so it reads as tappable. */
 .statusbar__version {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   opacity: 0.6;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+}
+
+.statusbar__version:hover {
+  opacity: 1;
+  background: var(--bg);
 }
 
 .statusbar__credit {

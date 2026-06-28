@@ -18,7 +18,8 @@ import { pointerReadout } from '../../state/pointer-readout';
 import { setFillGrow, setFillTolerance, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { beginColorDropDrag } from '../../state/color-drop';
 import { guidesState, setPerspectiveEditing, toggleSymmetryAxis, toggleSymmetryEditing } from '../../state/guides-store';
-import { toggleGrayscale, uiState } from '../../state/ui-store';
+import { flashNotice, toggleGrayscale, uiState } from '../../state/ui-store';
+import { checkForAppUpdate } from '../pwa-update/pwa-update';
 import {
   MAX_SCALE,
   MIN_SCALE,
@@ -423,10 +424,23 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         </button>
       </div>
 
-      {/* App version */}
-      <div class="statusbar__section statusbar__version" data-tip="HappyPaint version">
+      {/* App version — tap to force a service-worker update check (the iOS
+          "hard refresh" the browser doesn't offer). Reloads into the new build
+          if one is found, else confirms you're current. */}
+      <button
+        class="statusbar__section statusbar__version"
+        data-tip="Tap to check for updates"
+        aria-label="Check for app updates"
+        onClick={async () => {
+          flashNotice('Checking for updates…');
+          const result = await checkForAppUpdate();
+          if (result === 'updating') flashNotice('Update found — reloading…');
+          else if (result === 'current') flashNotice('You’re on the latest version');
+          else flashNotice('Updates unavailable here');
+        }}
+      >
         v{__APP_VERSION__}
-      </div>
+      </button>
 
       {/* Copyright (hidden on narrow screens to keep the bar tidy).
           The "Made with ❤️ in India" tagline lives on the gallery footer. */}

@@ -3,6 +3,47 @@ import { useRegisterSW } from 'virtual:pwa-register/solid';
 
 /** Re-check for a new service worker this often (ms) for long-lived sessions. */
 const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000; // hourly
+/** Don't fire more than one update() check within this window (debounce focus
+ *  events, which can fire in bursts). */
+const MIN_CHECK_GAP_MS = 30 * 1000;
+
+/** The live SW registration, captured on registration so other UI (e.g. the
+ *  status-bar version label) can trigger a manual update check. */
+let swRegistration: ServiceWorkerRegistration | undefined;
+let lastCheck = 0;
+
+/** Ask the service worker to re-fetch and compare itself. A no-op (and harmless)
+ *  when offline or already current; debounced so rapid focus events don't spam
+ *  the network. */
+function runUpdateCheck(force = false): void {
+  if (!swRegistration) return;
+  const now = Date.now();
+  if (!force && now - lastCheck < MIN_CHECK_GAP_MS) return;
+  lastCheck = now;
+  void swRegistration.update();
+}
+
+/**
+ * Manual "check for updates" — wired to a tap on the version label. Forces a SW
+ * update check (bypassing the debounce). In autoUpdate mode a newly-found build
+ * activates immediately (skipWaiting + clientsClaim) and `useRegisterSW` reloads
+ * the page into it, so the caller doesn't reload itself.
+ *
+ * Returns what happened so the UI can give feedback:
+ *  - `'updating'`  — a new build is installing; an auto-reload is imminent.
+ *  - `'current'`   — already on the latest build.
+ *  - `'unavailable'` — no service worker (dev server, or registration failed).
+ */
+export async function checkForAppUpdate(): Promise<'updating' | 'current' | 'unavailable'> {
+  if (!swRegistration) return 'unavailable';
+  try {
+    await swRegistration.update();
+  } catch {
+    return 'unavailable';
+  }
+  // A new worker downloading/installing means autoUpdate will reload us shortly.
+  return swRegistration.installing || swRegistration.waiting ? 'updating' : 'current';
+}
 
 /**
  * PwaUpdate — owns service-worker registration and keeps the app current.
@@ -15,8 +56,12 @@ const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000; // hourly
  * occasional reload is safe.
  *
  * Registration lives here (not the injected script — `injectRegister: null`) so we
- * own the lifecycle callbacks: on first registration we poll periodically so a
- * long-open tab still picks up a deploy without a manual refresh.
+ * own the lifecycle callbacks. Detecting a new build is the lazy part on iOS:
+ *  - the hourly timer is *suspended* while a standalone PWA is backgrounded, so a
+ *    long-open tab can't rely on it;
+ *  - so we also re-check on `visibilitychange`→visible (returning to the app — the
+ *    common case) and on `online`. These fire exactly when an update would matter.
+ * A manual check is exposed via `checkForAppUpdate()` (status-bar version tap).
  *
  * Renders nothing — there's no toast in autoUpdate mode.
  */
@@ -24,10 +69,18 @@ const PwaUpdate: Component = () => {
   useRegisterSW({
     onRegisteredSW(_swUrl, registration) {
       if (!registration) return;
-      setInterval(() => {
-        // `update()` is a no-op when offline / already current.
-        void registration.update();
-      }, UPDATE_CHECK_INTERVAL_MS);
+      swRegistration = registration;
+
+      // Fallback poll for sessions that stay foregrounded for hours.
+      setInterval(() => runUpdateCheck(), UPDATE_CHECK_INTERVAL_MS);
+
+      // The reliable iOS triggers: re-check whenever the app comes back to the
+      // foreground or the network returns. Debounced inside runUpdateCheck().
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') runUpdateCheck();
+      });
+      window.addEventListener('focus', () => runUpdateCheck());
+      window.addEventListener('online', () => runUpdateCheck(true));
     },
   });
 
