@@ -2046,6 +2046,32 @@ body {
   overflow-y: auto;
 }
 
+.help__search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 0.85rem;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.9rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.help__search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.help__empty {
+  margin: 0.5rem 0 0;
+  color: var(--fg-muted);
+  font-size: 0.9rem;
+}
+
 .help__columns {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

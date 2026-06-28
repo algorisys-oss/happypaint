@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { For, onCleanup, onMount } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { toggleHelp } from '../../state/ui-store';
 import { pushEscape } from '../../utils/escape-stack';
 
@@ -117,6 +117,26 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
 
 const HelpDialog: Component = () => {
   onMount(() => onCleanup(pushEscape(() => toggleHelp(false))));
+  const [query, setQuery] = createSignal('');
+  let inputRef: HTMLInputElement | undefined;
+  onMount(() => inputRef?.focus());
+
+  // Filter sections by the query, matching either the key chord or its
+  // description (case-insensitive). Sections with no surviving rows drop out.
+  const filtered = createMemo(() => {
+    const q = query().trim().toLowerCase();
+    if (!q) return SECTIONS;
+    return SECTIONS.map((s) => ({
+      title: s.title,
+      rows: s.rows.filter(
+        ([key, desc]) =>
+          key.toLowerCase().includes(q) ||
+          desc.toLowerCase().includes(q) ||
+          s.title.toLowerCase().includes(q),
+      ),
+    })).filter((s) => s.rows.length > 0);
+  });
+
   return (
     <div
       class="dialog-backdrop"
@@ -124,27 +144,41 @@ const HelpDialog: Component = () => {
     >
       <div class="dialog dialog--help" role="dialog" aria-label="Shortcuts and gestures">
         <h2 class="dialog__title">Shortcuts &amp; gestures</h2>
-        <div class="help__columns">
-          <For each={SECTIONS}>
-            {(section) => (
-              <section class="help__section">
-                <h3>{section.title}</h3>
-                <table>
-                  <tbody>
-                    <For each={section.rows}>
-                      {([key, desc]) => (
-                        <tr>
-                          <td class="help__key">{key}</td>
-                          <td>{desc}</td>
-                        </tr>
-                      )}
-                    </For>
-                  </tbody>
-                </table>
-              </section>
-            )}
-          </For>
-        </div>
+        <input
+          ref={inputRef}
+          class="help__search"
+          type="search"
+          placeholder="Search shortcuts &amp; gestures…"
+          aria-label="Search shortcuts and gestures"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+        />
+        <Show
+          when={filtered().length > 0}
+          fallback={<p class="help__empty">No matches for “{query().trim()}”.</p>}
+        >
+          <div class="help__columns">
+            <For each={filtered()}>
+              {(section) => (
+                <section class="help__section">
+                  <h3>{section.title}</h3>
+                  <table>
+                    <tbody>
+                      <For each={section.rows}>
+                        {([key, desc]) => (
+                          <tr>
+                            <td class="help__key">{key}</td>
+                            <td>{desc}</td>
+                          </tr>
+                        )}
+                      </For>
+                    </tbody>
+                  </table>
+                </section>
+              )}
+            </For>
+          </div>
+        </Show>
         <p class="help__license">
           HappyPaint v{__APP_VERSION__} · free software under{' '}
           <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer">

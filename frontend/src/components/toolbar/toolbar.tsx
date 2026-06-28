@@ -2,6 +2,7 @@ import type { Component } from 'solid-js';
 import { createEffect, createSignal, For, onCleanup, onMount } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import Brush from 'lucide-solid/icons/brush';
+import Scaling from 'lucide-solid/icons/scaling';
 import TypeIcon from 'lucide-solid/icons/type';
 import GripVertical from 'lucide-solid/icons/grip-vertical';
 import Maximize2 from 'lucide-solid/icons/maximize-2';
@@ -151,6 +152,7 @@ import {
   settingsState,
   toggleForceSizePressure,
   toggleForceOpacityPressure,
+  setBrushSizeScaling,
 } from '../../state/settings-store';
 import {
   flashNotice,
@@ -369,6 +371,21 @@ const BrushControls: Component = () => {
             onInput={(e) => setSize(Number(e.currentTarget.value))}
           />
         </label>
+        <button
+          class="brush-panel__toggle"
+          classList={{ 'is-active': settingsState.brushSizeScaling === 'screen' }}
+          aria-pressed={settingsState.brushSizeScaling === 'screen'}
+          title="Size scaling — Canvas: brush is a fixed document width (looks bigger when zoomed). Screen: on-screen thickness stays constant across zoom (Procreate). Baked at stroke start."
+          onClick={() =>
+            setBrushSizeScaling(settingsState.brushSizeScaling === 'screen' ? 'canvas' : 'screen')
+          }
+        >
+          <Scaling size={16} />
+          <span class="brush-panel__toggle-label">Size scaling</span>
+          <span class="brush-panel__toggle-state">
+            {settingsState.brushSizeScaling === 'screen' ? 'Screen' : 'Canvas'}
+          </span>
+        </button>
         <label class="brush-panel__row" data-tip="Brush opacity">
           <span class="brush-panel__name">Opacity</span>
           <input
