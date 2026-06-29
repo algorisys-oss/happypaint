@@ -6,6 +6,11 @@ import { lazy } from 'solid-js';
 import App from './app';
 import { initCloudStorage } from './storage/cloud';
 import { flashNotice } from './state/ui-store';
+// Bundled OFL cursive font so the built-in "Cursive" text style renders the same
+// everywhere (the old stack named proprietary system fonts absent on Linux/iPad,
+// falling back to a non-cursive generic). 400 + 700 so bold has a real weight.
+import '@fontsource/dancing-script/400.css';
+import '@fontsource/dancing-script/700.css';
 import './styles/global.css';
 
 // Register cloud storage providers + restore the last-used session (once).

@@ -32,7 +32,9 @@ export const BUILTIN_FONTS: FontOption[] = [
   { label: 'Rounded', family: '"Segoe UI", "Helvetica Neue", Arial, sans-serif' },
   { label: 'Condensed', family: '"Arial Narrow", "Roboto Condensed", sans-serif' },
   { label: 'Slab', family: '"Rockwell", "Roboto Slab", Georgia, serif' },
-  { label: 'Cursive', family: '"Brush Script MT", "Comic Sans MS", cursive' },
+  // Dancing Script is bundled (@fontsource, imported in index.tsx) so this
+  // renders a real script everywhere, not the OS-dependent `cursive` fallback.
+  { label: 'Cursive', family: '"Dancing Script", "Brush Script MT", cursive' },
 ];
 
 const FONTS_KEY = 'happypaint-custom-fonts';

@@ -1,6 +1,6 @@
 {
   "name": "happypaint-frontend",
-  "version": "0.120.0",
+  "version": "0.120.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/dancing-script": "^5.2.8",
     "@solidjs/router": "^0.15.3",
     "ag-psd": "^30.1.1",
     "gifenc": "^1.0.3",
