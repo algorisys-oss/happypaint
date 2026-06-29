@@ -30,8 +30,10 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ```
 
 ## Index
-<!-- newest first; add a line here in the same commit as each release -->
+<!-- newest first by ship date; version order is NOT strictly monotonic — 0.5.0
+     was a deliberate maintainer-requested reset (2026-06-29) below the 0.1xx line -->
 
+- [0.5.0](0.5.0.md) — Version reset (from 0.125.1)
 - [0.125.1](0.125.1.md) — Fan-corner dabs: investigated & dropped
 - [0.125.0](0.125.0.md) — Curvature mode for the Pen (phase 5)
 - [0.124.0](0.124.0.md) — Editable Pen paths (phase 4)
