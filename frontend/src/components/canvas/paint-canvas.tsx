@@ -113,6 +113,8 @@ import {
 import { documentToScreen, screenToDocument } from '../../utils/coords';
 import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
+import { constrainHandleVec, flattenSubpath } from '../../engine/stroke/bezier-path';
+import type { PathAnchor } from '../../engine/stroke/bezier-path';
 
 /**
  * PaintCanvas — mounts the display <canvas>, owns the render loop, and wires
@@ -1486,6 +1488,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           drawPolyDraft(overlayCtx);
           drawFillDraft(overlayCtx);
+          drawPenDraft(overlayCtx);
           drawShapeHandles(overlayCtx);
           drawTextTransformBox(overlayCtx);
           drawEyedropperLoupe(overlayCtx);
@@ -1540,12 +1543,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
 
-    // Switching tools commits any open QuickShape edit.
+    // Switching tools commits any open QuickShape edit, and bakes (or drops) an
+    // in-progress Pen path so it isn't left dangling on the overlay.
     createEffect(
       on(
         () => toolState.tool,
         () => {
           if (shapeEdit) commitShapeEdit();
+          if (penAnchors.length >= 2) penCommit(false);
+          else if (penAnchors.length > 0) penReset();
         },
         { defer: true },
       ),
@@ -2223,6 +2229,79 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let touchConstrain = false;
     let polyCursor: SelPoint | null = null; // live cursor for the rubber-band edge
 
+    // ── Pen tool (vector bezier path; phase 2: build a path, commit as a stroke) ──
+    // Anchors are in document space; handles are relative offsets (bezier-path).
+    let penAnchors: PathAnchor[] = [];
+    let penCursor: SelPoint | null = null; // rubber-band cursor (doc space)
+    let penDragIdx = -1; // anchor whose out-handle is being dragged (pointer held), -1 = none
+    /** Constrain handles to 45° — Shift, a held second finger, or the on-screen toggle. */
+    const penConstrainOn = (shift: boolean) => shift || touchConstrain || toolState.penConstrain;
+    const penReset = () => {
+      penAnchors = [];
+      penCursor = null;
+      penDragIdx = -1;
+    };
+    /** Bake the path into the active layer as one brush stroke, then reset. */
+    const penCommit = (closed: boolean) => {
+      if (penAnchors.length >= 2) {
+        const poly = flattenSubpath({ anchors: penAnchors, closed }, 2);
+        const hex = currentHex();
+        const ctx: ShapeCtx = {
+          kind: 'brush',
+          eb: effectiveBrush(),
+          color: hexToRgb01(hex),
+          erase: false,
+          sym: strokeSymmetry(),
+        };
+        restrokePath(poly, ctx);
+        engine.endStroke();
+        pushRecent(hex);
+      }
+      penReset();
+      markDirty();
+    };
+    const penBegin = (e: PointerEvent) => {
+      const p = toDocRaw(e.clientX, e.clientY);
+      // Click within ~12px (screen) of the first anchor closes + commits the path.
+      const first = penAnchors[0];
+      if (first && penAnchors.length >= 2 && Math.hypot(p.x - first.x, p.y - first.y) < 12 / viewportState.scale) {
+        penCommit(true);
+        return;
+      }
+      penAnchors = [...penAnchors, { x: p.x, y: p.y, kind: 'corner' }];
+      penDragIdx = penAnchors.length - 1; // a drag now curves this anchor
+      penCursor = p;
+      markDirty();
+    };
+    const penDrag = (e: PointerEvent) => {
+      if (penDragIdx < 0) return;
+      const p = toDocRaw(e.clientX, e.clientY);
+      const a = penAnchors[penDragIdx];
+      let ox = p.x - a.x;
+      let oy = p.y - a.y;
+      if (penConstrainOn(e.shiftKey)) {
+        const c = constrainHandleVec(ox, oy);
+        ox = c.x;
+        oy = c.y;
+      }
+      // Drag = smooth anchor: out-handle follows the cursor, in-handle mirrors.
+      penAnchors = penAnchors.map((an, i) =>
+        i === penDragIdx ? { ...an, outX: ox, outY: oy, inX: -ox, inY: -oy, kind: 'smooth' as const } : an,
+      );
+      penCursor = p;
+      markDirty();
+    };
+    const penEnd = () => {
+      penDragIdx = -1;
+      markDirty();
+    };
+    const penBackspace = () => {
+      if (penAnchors.length === 0) return;
+      penAnchors = penAnchors.slice(0, -1);
+      penDragIdx = -1;
+      markDirty();
+    };
+
     /** Live filled-silhouette preview for fill mode (Alchemy). Drawn each frame
      * while dragging; the real opaque fill commits to the layer on release. */
     const drawFillDraft = (ctx: CanvasRenderingContext2D) => {
@@ -2282,6 +2361,66 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.strokeStyle = 'rgba(0,0,0,0.5)';
         ctx.stroke();
       }
+      ctx.restore();
+    };
+
+    /** Draw the in-progress Pen path (bezier preview line + rubber-band, control
+     *  handles, anchor squares) on the overlay until it's committed. */
+    const drawPenDraft = (ctx: CanvasRenderingContext2D) => {
+      if (toolState.tool !== 'pen' || penAnchors.length === 0) return;
+      const v = viewSize();
+      const doc = docSize();
+      // Preview polyline: the placed anchors, plus a rubber-band corner at the
+      // cursor while hovering (not while dragging a handle).
+      const preview =
+        penCursor && penDragIdx < 0
+          ? [...penAnchors, { x: penCursor.x, y: penCursor.y, kind: 'corner' as const }]
+          : penAnchors;
+      const poly = flattenSubpath({ anchors: preview, closed: false }, 2).map((p) =>
+        documentToScreen(p, viewportState, v, doc),
+      );
+      ctx.save();
+      if (poly.length > 1) {
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+        ctx.beginPath();
+        ctx.moveTo(poly[0].x, poly[0].y);
+        for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+        ctx.stroke();
+      }
+      // Control handles (leader line + circle) for any anchor that has them.
+      for (const a of penAnchors) {
+        const s = documentToScreen(a, viewportState, v, doc);
+        const handle = (hx?: number, hy?: number) => {
+          if (hx === undefined || hy === undefined) return;
+          const h = documentToScreen({ x: a.x + hx, y: a.y + hy }, viewportState, v, doc);
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(80,160,255,0.6)';
+          ctx.beginPath();
+          ctx.moveTo(s.x, s.y);
+          ctx.lineTo(h.x, h.y);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, 3, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(80,160,255,1)';
+          ctx.fill();
+        };
+        handle(a.inX, a.inY);
+        handle(a.outX, a.outY);
+      }
+      // Anchor squares; the first is larger + tinted once the path can close.
+      const closeable = penAnchors.length >= 2;
+      penAnchors.forEach((a, i) => {
+        const s = documentToScreen(a, viewportState, v, doc);
+        const r = i === 0 && closeable ? 4.5 : 3;
+        ctx.fillStyle = i === 0 ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.rect(s.x - r, s.y - r, 2 * r, 2 * r);
+        ctx.fill();
+        ctx.stroke();
+      });
       ctx.restore();
     };
 
@@ -2937,6 +3076,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           selectionBegin(e);
           return;
         }
+        if (tool === 'pen') {
+          penBegin(e);
+          return;
+        }
         // Alt+drag (mouse/pen) = eyedropper, like every desktop paint app: sample
         // on press and keep sampling live as the pointer drags (loupe follows),
         // commit on release.
@@ -3115,6 +3258,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         const tool = toolState.tool;
+        // Pen: dragging after placing an anchor curves it (out-handle follows).
+        if (tool === 'pen') {
+          penDrag(e);
+          return;
+        }
         // Fill mode: accumulate the path (coalesced for fidelity); the overlay
         // redraws the live silhouette each frame.
         if (fillStroke) {
@@ -3257,6 +3405,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           eyedropDrag = false;
           loupe = null;
           markDirty();
+          return;
+        }
+        // Pen: releasing ends the current anchor's handle drag; the path keeps
+        // building (commits on close-click / Enter / tool switch).
+        if (toolState.tool === 'pen') {
+          penEnd();
           return;
         }
         pressureOf = null;
@@ -3572,6 +3726,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         polyCursor = e.shiftKey ? constrainTo45(last, p) : p;
         markDirty();
       }
+      // Pen rubber-band: track the cursor for the live segment from the last anchor.
+      if (toolState.tool === 'pen' && penAnchors.length > 0) {
+        penCursor = p;
+        markDirty();
+      }
     };
     const onHoverLeave = () => clearPointerReadout();
     canvas.addEventListener('pointermove', onHover, { passive: true });
@@ -3663,6 +3822,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           e.preventDefault();
           return;
         }
+        if (toolState.tool === 'pen' && penAnchors.length >= 2) {
+          penCommit(false); // finish as an open path
+          e.preventDefault();
+          return;
+        }
       }
       if (e.key === '?') {
         toggleHelp();
@@ -3674,6 +3838,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Ctrl/Alt+Tab stay with the OS/browser.
       if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         toggleChrome();
+        e.preventDefault();
+        return;
+      }
+      // Pen: Backspace removes the last placed anchor while building (before the
+      // layer-clear binding below claims it).
+      if (e.key === 'Backspace' && toolState.tool === 'pen' && penAnchors.length > 0) {
+        penBackspace();
         e.preventDefault();
         return;
       }
@@ -3695,6 +3866,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (shapeEdit) {
           cancelShapeEdit();
+          e.preventDefault();
+          return;
+        }
+        if (toolState.tool === 'pen' && penAnchors.length > 0) {
+          penReset(); // discard the in-progress path
+          markDirty();
           e.preventDefault();
           return;
         }
@@ -3733,6 +3910,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-text':
           setTool('text');
+          break;
+        case 'tool-pen':
+          setTool('pen');
           break;
         case 'tool-select-rect':
           setTool('select-rect');

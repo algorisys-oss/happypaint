@@ -17,6 +17,7 @@ export type Tool =
   | 'gradient'
   | 'liquify'
   | 'text'
+  | 'pen'
   | 'select-rect'
   | 'select-ellipse'
   | 'select-lasso'
@@ -55,6 +56,9 @@ const [state, setState] = createStore<{
   /** Whether the floating Text options panel is shown. The user can close it to
    *  clear the canvas; re-selecting the Text tool re-opens it. */
   textPanelOpen: boolean;
+  /** Pen tool: persistent "clock method" 45° constrain toggle — the keyboard-free
+   *  stand-in for Shift (also reachable by holding a second finger while dragging). */
+  penConstrain: boolean;
 }>({
   tool: 'brush',
   fillTolerance: 0.15,
@@ -67,6 +71,7 @@ const [state, setState] = createStore<{
   selectContiguous: true,
   activeText: null,
   textPanelOpen: true,
+  penConstrain: false,
 });
 
 export const toolState = state;
@@ -101,6 +106,11 @@ export function setFillGrow(px: number): void {
 
 export function toggleFillShapeMode(on?: boolean): void {
   setState('fillShapeMode', (current) => on ?? !current);
+}
+
+/** Toggle the Pen tool's persistent 45° constrain ("clock method"). */
+export function togglePenConstrain(on?: boolean): void {
+  setState('penConstrain', (current) => on ?? !current);
 }
 
 export function setLiquifyMode(mode: LiquifyMode): void {

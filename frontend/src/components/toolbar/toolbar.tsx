@@ -20,6 +20,7 @@ import Droplet from 'lucide-solid/icons/droplet';
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Eraser from 'lucide-solid/icons/eraser';
 import Waves from 'lucide-solid/icons/waves';
+import Triangle from 'lucide-solid/icons/triangle';
 import Spline from 'lucide-solid/icons/spline';
 import PenTool from 'lucide-solid/icons/pen-tool';
 import Check from 'lucide-solid/icons/check';
@@ -144,6 +145,7 @@ import {
   setTextPanelOpen,
   setTool,
   toggleFillShapeMode,
+  togglePenConstrain,
   toggleSelectContiguous,
   toolState,
 } from '../../state/tool-store';
@@ -1277,7 +1279,30 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
         >
           <TypeIcon size={ICON_SIZE} />
         </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'pen' }}
+          data-tip="Pen (P) — click to add anchors, click-drag for curves; tap the first point or Enter to finish, Esc to cancel, Backspace to undo a point"
+          aria-label="Pen"
+          onClick={() => setTool('pen')}
+        >
+          <PenTool size={ICON_SIZE} />
+        </button>
       </div>
+
+      <Show when={toolState.tool === 'pen'}>
+        <div class="toolbar__group" role="group" aria-label="Pen options">
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.penConstrain }}
+            data-tip="Clock method — constrain handles to 45°, keyboard-free (the stand-in for Shift; also: hold a second finger while dragging)"
+            aria-label="Constrain handles to 45°"
+            onClick={() => togglePenConstrain()}
+          >
+            <Triangle size={ICON_SIZE} />
+          </button>
+        </div>
+      </Show>
 
       <Show when={toolState.tool === 'liquify'}>
         <div class="toolbar__group" role="group" aria-label="Liquify">

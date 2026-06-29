@@ -32,6 +32,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ## Index
 <!-- newest first; add a line here in the same commit as each release -->
 
+- [0.122.0](0.122.0.md) — Pen tool (vector bezier paths)
 - [0.121.1](0.121.1.md) — Pen tool groundwork (geometry core)
 - [0.121.0](0.121.0.md) — Per-channel Curves + histogram
 - [0.120.1](0.120.1.md) — The Cursive text font is actually cursive

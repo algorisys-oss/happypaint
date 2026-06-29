@@ -22,6 +22,7 @@ export type ActionId =
   | 'tool-move'
   | 'tool-smudge'
   | 'tool-text'
+  | 'tool-pen'
   | 'tool-select-rect'
   | 'tool-select-lasso'
   | 'tool-select-wand'
@@ -58,6 +59,7 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-move', label: 'Move / transform', category: 'Tools', defaults: ['v'] },
   { id: 'tool-smudge', label: 'Smudge', category: 'Tools', defaults: ['s'] },
   { id: 'tool-text', label: 'Text', category: 'Tools', defaults: ['t'] },
+  { id: 'tool-pen', label: 'Pen (vector path)', category: 'Tools', defaults: ['p'] },
   { id: 'tool-select-rect', label: 'Rectangle select', category: 'Tools', defaults: ['m'] },
   { id: 'tool-select-lasso', label: 'Lasso select', category: 'Tools', defaults: ['l'] },
   { id: 'tool-select-wand', label: 'Magic wand select', category: 'Tools', defaults: ['w'] },
