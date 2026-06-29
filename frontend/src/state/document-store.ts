@@ -85,6 +85,14 @@ export interface DocumentHandler {
   removePathObject(id: string, index: number): void;
   /** Drop a path layer's objects → a plain (non-editable) paint layer. */
   rasterizePathLayer(id: string): void;
+  /** Begin a live path drag-edit (snapshot for one undo entry). */
+  beginPathEdit(id: string): void;
+  /** Re-rasterize one path object live (no history) during a drag. */
+  previewPathObject(id: string, index: number, spec: PathSpec): void;
+  /** Commit a path drag-edit (one undo entry). */
+  commitPathEdit(id: string, index: number): void;
+  /** Abandon a path drag-edit, restoring the pre-drag state. */
+  cancelPathEdit(id: string): void;
   /** Merge all visible layers into a new layer on top (originals kept); returns its id. */
   stampVisible(): string | null;
   /** Flatten the whole document to a single layer (discards the rest); returns its id. */
@@ -279,6 +287,11 @@ export const updatePathObject = (id: string, index: number, spec: PathSpec): voi
 export const removePathObject = (id: string, index: number): void =>
   handler?.removePathObject(id, index);
 export const rasterizePathLayer = (id: string): void => handler?.rasterizePathLayer(id);
+export const beginPathEdit = (id: string): void => handler?.beginPathEdit(id);
+export const previewPathObject = (id: string, index: number, spec: PathSpec): void =>
+  handler?.previewPathObject(id, index, spec);
+export const commitPathEdit = (id: string, index: number): void => handler?.commitPathEdit(id, index);
+export const cancelPathEdit = (id: string): void => handler?.cancelPathEdit(id);
 export const stampVisible = (): string | null => handler?.stampVisible() ?? null;
 export const flattenImage = (): string | null => handler?.flattenImage() ?? null;
 export const createAdjustmentLayer = (kind: AdjustmentKind): string | null =>

@@ -44,10 +44,15 @@ import {
   activeLayerClearBlock,
   addPathObject,
   addTextObject,
+  beginPathEdit,
   bumpContentVersion,
+  cancelPathEdit,
+  commitPathEdit,
   createPathLayer,
   createTextLayer,
   documentState,
+  previewPathObject,
+  updatePathObject,
   findLayerMeta,
   registerDocumentHandler,
   removeTextObject,
@@ -115,8 +120,17 @@ import {
 import { documentToScreen, screenToDocument } from '../../utils/coords';
 import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
-import { constrainHandleVec, flattenSubpath } from '../../engine/stroke/bezier-path';
-import type { PathAnchor, PathSpec } from '../../engine/stroke/bezier-path';
+import {
+  closestSegment,
+  constrainHandleVec,
+  deleteAnchor,
+  flattenSubpath,
+  insertAnchorAtSegment,
+  moveAnchor,
+  setHandle,
+  toggleAnchorKind,
+} from '../../engine/stroke/bezier-path';
+import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
 
 /**
  * PaintCanvas — mounts the display <canvas>, owns the render loop, and wires
@@ -1242,6 +1256,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       updatePathObject: (id, index, spec) => engine.updatePathObject(id, index, spec),
       removePathObject: (id, index) => engine.removePathObject(id, index),
       rasterizePathLayer: (id) => engine.rasterizePathLayer(id),
+      beginPathEdit: (id) => engine.beginPathEdit(id),
+      previewPathObject: (id, index, spec) => engine.previewPathObject(id, index, spec),
+      commitPathEdit: (id, index) => engine.commitPathEdit(id, index),
+      cancelPathEdit: (id) => engine.cancelPathEdit(id),
       stampVisible: () => {
         const id = engine.stampVisible();
         markDirty();
@@ -1500,6 +1518,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           drawPolyDraft(overlayCtx);
           drawFillDraft(overlayCtx);
           drawPenDraft(overlayCtx);
+          drawPenEdit(overlayCtx);
           drawShapeHandles(overlayCtx);
           drawTextTransformBox(overlayCtx);
           drawEyedropperLoupe(overlayCtx);
@@ -1561,8 +1580,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         () => toolState.tool,
         () => {
           if (shapeEdit) commitShapeEdit();
+          if (penEditDrag) {
+            cancelPathEdit(penEditActiveId());
+            penEditDrag = null;
+            penEditBase = null;
+          }
           if (penAnchors.length >= 2) penCommit(false);
           else if (penAnchors.length > 0) penReset();
+          markDirty(); // show/hide the pen edit overlay for the new tool
         },
         { defer: true },
       ),
@@ -2245,6 +2270,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let penAnchors: PathAnchor[] = [];
     let penCursor: SelPoint | null = null; // rubber-band cursor (doc space)
     let penDragIdx = -1; // anchor whose out-handle is being dragged (pointer held), -1 = none
+    // Phase 4 — editing a committed path: which handle/anchor is being dragged,
+    // and a clone of the path spec captured at drag start (the drag base).
+    type PenHit = { pathIdx: number; subIdx: number; anchorIdx: number; target: 'anchor' | 'in' | 'out' };
+    let penEditDrag: PenHit | null = null;
+    let penEditBase: PathSpec | null = null;
     /** Constrain handles to 45° — Shift, a held second finger, or the on-screen toggle. */
     const penConstrainOn = (shift: boolean) => shift || touchConstrain || toolState.penConstrain;
     const penReset = () => {
@@ -2252,6 +2282,62 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       penCursor = null;
       penDragIdx = -1;
     };
+
+    // ── Path editing helpers (operate on the active path layer's specs from meta) ──
+    /** The active path layer's PathSpec[] (null if the active layer isn't one). */
+    const activePathSpecs = (): PathSpec[] | null => {
+      if (!activeIsPathLayer()) return null;
+      return findLayerMeta(documentState.activeLayerId ?? '')?.paths ?? null;
+    };
+    const replaceSub = (spec: PathSpec, subIdx: number, sub: Subpath): PathSpec => ({
+      ...spec,
+      subpaths: spec.subpaths.map((s, i) => (i === subIdx ? sub : s)),
+    });
+    /** Hit-test the active path's handles/anchors (out → in → anchor order). */
+    const hitPenEditTarget = (p: SelPoint): PenHit | null => {
+      const specs = activePathSpecs();
+      if (!specs) return null;
+      const r = 8 / viewportState.scale;
+      for (const target of ['out', 'in', 'anchor'] as const) {
+        for (let pi = 0; pi < specs.length; pi++) {
+          const subs = specs[pi].subpaths;
+          for (let si = 0; si < subs.length; si++) {
+            const anchors = subs[si].anchors;
+            for (let ai = 0; ai < anchors.length; ai++) {
+              const a = anchors[ai];
+              let hx = a.x;
+              let hy = a.y;
+              if (target === 'out') {
+                if (a.outX === undefined) continue;
+                hx = a.x + a.outX;
+                hy = a.y + (a.outY ?? 0);
+              } else if (target === 'in') {
+                if (a.inX === undefined) continue;
+                hx = a.x + a.inX;
+                hy = a.y + (a.inY ?? 0);
+              }
+              if (Math.hypot(p.x - hx, p.y - hy) < r) return { pathIdx: pi, subIdx: si, anchorIdx: ai, target };
+            }
+          }
+        }
+      }
+      return null;
+    };
+    /** Nearest path segment to `p` (for Alt-insert), or null. */
+    const hitPenSegment = (p: SelPoint): { pathIdx: number; subIdx: number; seg: number; t: number } | null => {
+      const specs = activePathSpecs();
+      if (!specs) return null;
+      const tol = 8 / viewportState.scale;
+      for (let pi = 0; pi < specs.length; pi++) {
+        const subs = specs[pi].subpaths;
+        for (let si = 0; si < subs.length; si++) {
+          const hit = closestSegment(subs[si], p.x, p.y, tol);
+          if (hit) return { pathIdx: pi, subIdx: si, seg: hit.seg, t: hit.t };
+        }
+      }
+      return null;
+    };
+    const penEditActiveId = () => documentState.activeLayerId ?? '';
     /** Commit the path as an editable object on a vector path layer (a new layer,
      *  or appended to the active path layer), then reset. The layer rasterizes it
      *  with the active brush; the spec stays for re-editing (Phase 4). */
@@ -2274,6 +2360,52 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const penBegin = (e: PointerEvent) => {
       const p = toDocRaw(e.clientX, e.clientY);
+      // ── Edit an existing path (only when not mid-build) ──
+      if (penAnchors.length === 0) {
+        const specs = activePathSpecs();
+        if (specs && specs.length) {
+          const id = penEditActiveId();
+          const hit = hitPenEditTarget(p);
+          if (hit) {
+            const spec = specs[hit.pathIdx];
+            const sub = spec.subpaths[hit.subIdx];
+            // Cmd/Ctrl-click an anchor → delete it (keeps ≥2 per subpath).
+            if ((e.metaKey || e.ctrlKey) && hit.target === 'anchor') {
+              const next = deleteAnchor(sub, hit.anchorIdx);
+              if (next !== sub) updatePathObject(id, hit.pathIdx, replaceSub(spec, hit.subIdx, next));
+              markDirty();
+              return;
+            }
+            // Alt-click an anchor → toggle corner ↔ smooth.
+            if (e.altKey && hit.target === 'anchor') {
+              const anchors = toggleAnchorKind(sub.anchors, hit.anchorIdx);
+              updatePathObject(id, hit.pathIdx, replaceSub(spec, hit.subIdx, { ...sub, anchors }));
+              markDirty();
+              return;
+            }
+            // Otherwise start dragging this anchor/handle (live preview). JSON
+            // clone — `spec` is a Solid store proxy that structuredClone rejects.
+            penEditBase = JSON.parse(JSON.stringify(spec)) as PathSpec;
+            penEditDrag = hit;
+            beginPathEdit(id);
+            markDirty();
+            return;
+          }
+          // Alt-click a segment → insert an anchor (de Casteljau split).
+          if (e.altKey) {
+            const seg = hitPenSegment(p);
+            if (seg) {
+              const spec = specs[seg.pathIdx];
+              const next = insertAnchorAtSegment(spec.subpaths[seg.subIdx], seg.seg, seg.t);
+              updatePathObject(id, seg.pathIdx, replaceSub(spec, seg.subIdx, next));
+              markDirty();
+              return;
+            }
+          }
+          // else: empty space → fall through to start a NEW path on this layer.
+        }
+      }
+      // ── Build a new path ──
       // Click within ~12px (screen) of the first anchor closes + commits the path.
       const first = penAnchors[0];
       if (first && penAnchors.length >= 2 && Math.hypot(p.x - first.x, p.y - first.y) < 12 / viewportState.scale) {
@@ -2286,6 +2418,29 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     };
     const penDrag = (e: PointerEvent) => {
+      // Dragging a committed path's anchor/handle (live preview).
+      if (penEditDrag && penEditBase) {
+        const p = toDocRaw(e.clientX, e.clientY);
+        const { pathIdx, subIdx, anchorIdx, target } = penEditDrag;
+        const sub = penEditBase.subpaths[subIdx];
+        let anchors: PathAnchor[];
+        if (target === 'anchor') {
+          anchors = moveAnchor(sub.anchors, anchorIdx, p.x, p.y);
+        } else {
+          const a = sub.anchors[anchorIdx];
+          let hx = p.x - a.x;
+          let hy = p.y - a.y;
+          if (penConstrainOn(e.shiftKey)) {
+            const c = constrainHandleVec(hx, hy);
+            hx = c.x;
+            hy = c.y;
+          }
+          anchors = setHandle(sub.anchors, anchorIdx, target, hx, hy);
+        }
+        previewPathObject(penEditActiveId(), pathIdx, replaceSub(penEditBase, subIdx, { ...sub, anchors }));
+        markDirty();
+        return;
+      }
       if (penDragIdx < 0) return;
       const p = toDocRaw(e.clientX, e.clientY);
       const a = penAnchors[penDragIdx];
@@ -2304,6 +2459,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     };
     const penEnd = () => {
+      if (penEditDrag) {
+        commitPathEdit(penEditActiveId(), penEditDrag.pathIdx);
+        penEditDrag = null;
+        penEditBase = null;
+        markDirty();
+        return;
+      }
       penDragIdx = -1;
       markDirty();
     };
@@ -2433,6 +2595,52 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.fill();
         ctx.stroke();
       });
+      ctx.restore();
+    };
+
+    /** Editable anchors + handles of the active path layer (Pen tool, not mid-build),
+     *  so a committed path can be re-shaped by dragging. */
+    const drawPenEdit = (ctx: CanvasRenderingContext2D) => {
+      if (toolState.tool !== 'pen' || penAnchors.length > 0) return;
+      const specs = activePathSpecs();
+      if (!specs || !specs.length) return;
+      const v = viewSize();
+      const doc = docSize();
+      ctx.save();
+      for (const spec of specs) {
+        for (const sub of spec.subpaths) {
+          for (const a of sub.anchors) {
+            const s = documentToScreen(a, viewportState, v, doc);
+            const handle = (hx?: number, hy?: number) => {
+              if (hx === undefined || hy === undefined) return;
+              const h = documentToScreen({ x: a.x + hx, y: a.y + hy }, viewportState, v, doc);
+              ctx.lineWidth = 1;
+              ctx.strokeStyle = 'rgba(80,160,255,0.6)';
+              ctx.beginPath();
+              ctx.moveTo(s.x, s.y);
+              ctx.lineTo(h.x, h.y);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(h.x, h.y, 3, 0, Math.PI * 2);
+              ctx.fillStyle = 'rgba(80,160,255,1)';
+              ctx.fill();
+            };
+            handle(a.inX, a.inY);
+            handle(a.outX, a.outY);
+          }
+          for (const a of sub.anchors) {
+            const s = documentToScreen(a, viewportState, v, doc);
+            const r = 3.5;
+            ctx.fillStyle = a.kind === 'smooth' ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
+            ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.rect(s.x - r, s.y - r, 2 * r, 2 * r);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+      }
       ctx.restore();
     };
 
@@ -3742,9 +3950,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         polyCursor = e.shiftKey ? constrainTo45(last, p) : p;
         markDirty();
       }
-      // Pen rubber-band: track the cursor for the live segment from the last anchor.
-      if (toolState.tool === 'pen' && penAnchors.length > 0) {
-        penCursor = p;
+      // Pen: track the cursor for the rubber-band while building; also keep the
+      // edit overlay (active path layer) repainting as the pointer moves.
+      if (toolState.tool === 'pen') {
+        if (penAnchors.length > 0) penCursor = p;
         markDirty();
       }
     };
@@ -3882,6 +4091,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (shapeEdit) {
           cancelShapeEdit();
+          e.preventDefault();
+          return;
+        }
+        if (toolState.tool === 'pen' && penEditDrag) {
+          cancelPathEdit(penEditActiveId()); // abandon the drag-edit, restore the path
+          penEditDrag = null;
+          penEditBase = null;
+          markDirty();
           e.preventDefault();
           return;
         }

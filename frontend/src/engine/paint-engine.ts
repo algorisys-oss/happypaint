@@ -31,6 +31,12 @@ const WARP_N = 4;
 const WARP_GRID = 12;
 
 /** Normalize legacy singular `text` and current `texts[]` to an array (or undefined). */
+/** Deep-clone a path spec / array. Proxy-safe (Solid store proxies break
+ *  `structuredClone`, but a `PathSpec` is plain JSON). */
+function clonePaths<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
 function normalizeTexts(node: { texts?: TextSpec[]; text?: TextSpec }): TextSpec[] | undefined {
   if (node.texts && node.texts.length > 0) return node.texts;
   if (node.text) return [node.text];
@@ -2957,7 +2963,16 @@ export class PaintEngine {
   private rasterizePathSpec(layer: Layer, spec: PathSpec): void {
     const s = spec.stroke;
     if (!s) return; // fill is a later increment; the Pen produces strokes
-    const brush: BrushSettings = { ...getPreset(s.brushId), size: s.size, opacity: 1 };
+    // Smoothing/stabilizer make the brush LAG behind its input — fine for
+    // freehand, but a path must trace its polyline exactly (the EMA otherwise
+    // falls short of a far endpoint). Disable both for faithful vector raster.
+    const brush: BrushSettings = {
+      ...getPreset(s.brushId),
+      size: s.size,
+      opacity: 1,
+      smoothing: 0,
+      stabilizer: undefined,
+    };
     const color: Rgb = s.color;
     for (const sub of spec.subpaths) {
       const poly = flattenSubpath(sub, 2);
@@ -3001,7 +3016,7 @@ export class PaintEngine {
   /** New vector-path layer holding one path object; returns its id. */
   createPathLayer(spec: PathSpec, layerId?: string): string | null {
     if (this.contextLost || this.activeStroke) return null;
-    const paths = [structuredClone(spec)];
+    const paths = [clonePaths(spec)];
     let newId: string | null = null;
     this.addFilledLayer(
       'Path',
@@ -3023,7 +3038,7 @@ export class PaintEngine {
     if (!layer || !isPathLayer(layer) || layer.locked) return;
     this.record('addPathObject', { id, spec });
     this.mutatePathLayer(layer, () => {
-      layer.paths = [...(layer.paths ?? []), structuredClone(spec)];
+      layer.paths = [...(layer.paths ?? []), clonePaths(spec)];
     });
   }
 
@@ -3036,7 +3051,7 @@ export class PaintEngine {
     this.record('updatePathObject', { id, index, spec });
     this.mutatePathLayer(layer, () => {
       const next = [...layer.paths!];
-      next[index] = structuredClone(spec);
+      next[index] = clonePaths(spec);
       layer.paths = next;
     });
   }
@@ -3062,6 +3077,88 @@ export class PaintEngine {
     this.record('rasterizePathLayer', { id });
     layer.paths = undefined;
     this.layersChanged();
+  }
+
+  // ── Live path editing (drag anchors/handles): preview without history, then
+  //    commit one undo entry. Mirrors the adjustment preview/commit pattern. ──
+  private pathEditState: {
+    layerId: string;
+    before: Uint8Array | Float32Array;
+    beforePaths: PathSpec[];
+  } | null = null;
+
+  /** Snapshot a path layer before a drag-edit so a single undo entry can restore
+   *  both its pixels and its specs. */
+  beginPathEdit(id: string): void {
+    if (this.contextLost) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer)) return;
+    this.pathEditState = {
+      layerId: id,
+      before: this.readLayerRegion(layer, this.fullRect()),
+      beforePaths: clonePaths(layer.paths!),
+    };
+  }
+
+  /** Re-rasterize one path object with a new spec, WITHOUT pushing history
+   *  (live drag preview). */
+  previewPathObject(id: string, index: number, spec: PathSpec): void {
+    if (this.contextLost) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer)) return;
+    if (index < 0 || index >= layer.paths!.length) return;
+    const next = [...layer.paths!];
+    next[index] = clonePaths(spec);
+    layer.paths = next;
+    this.renderPathLayer(layer);
+    this.contentChanged();
+  }
+
+  /** Finish a drag-edit: push one undo entry (pre-drag → current) restoring both
+   *  pixels and specs, and record the resulting spec for replay. */
+  commitPathEdit(id: string, index: number): void {
+    const s = this.pathEditState;
+    this.pathEditState = null;
+    if (!s || s.layerId !== id || this.contextLost) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer)) return;
+    const rect = this.fullRect();
+    const after = this.readLayerRegion(layer, rect);
+    const afterPaths = clonePaths(layer.paths!);
+    const beforePaths = s.beforePaths;
+    if (index >= 0 && index < afterPaths.length) {
+      this.record('updatePathObject', { id, index, spec: afterPaths[index] });
+    }
+    const region = createLayerRegionEntry(this.gl, layer, rect, s.before, after, () =>
+      this.contentChanged(),
+    );
+    this.history.push({
+      bytes: region.bytes,
+      undo: () => {
+        region.undo();
+        layer.paths = beforePaths;
+        this.layersChanged();
+      },
+      redo: () => {
+        region.redo();
+        layer.paths = afterPaths;
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /** Abandon a drag-edit, restoring the pre-drag specs + pixels. */
+  cancelPathEdit(id: string): void {
+    const s = this.pathEditState;
+    if (!s || s.layerId !== id) return;
+    this.pathEditState = null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer)) return;
+    layer.paths = s.beforePaths;
+    this.renderPathLayer(layer);
+    this.contentChanged();
   }
 
   /** True while a text object is being dragged (between begin/end text move). */
