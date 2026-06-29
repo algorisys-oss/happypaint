@@ -147,6 +147,7 @@ export type BrushCategory =
   | 'Airbrush'
   | 'Charcoal & Chalk'
   | 'Texture & FX'
+  | 'Nature'
   | 'Effects';
 
 /** Display order for category groups in the brush library. */
@@ -159,6 +160,7 @@ export const BRUSH_CATEGORIES: BrushCategory[] = [
   'Airbrush',
   'Charcoal & Chalk',
   'Texture & FX',
+  'Nature',
   'Effects',
 ];
 
@@ -1591,6 +1593,64 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     pressureCurve: 1.0,
     tipId: 'square',
     wet: { wetness: 0.4, load: 1, mix: 0.5, pigment: true },
+  },
+
+  // ── Nature / environment (Phase-2: scatter-stamp brushes on new image tips) ──
+  {
+    // Foliage — one dab drops a clump of leaves; scatter spreads them off the
+    // path, per-dab rotation tumbles each cluster, and hue/sat/val jitter gives
+    // natural leaf-colour variation. Pick a green and dab/scrub to build trees
+    // and bushes; press for bigger clumps.
+    id: 'foliage',
+    name: 'Foliage',
+    category: 'Nature',
+    size: 64,
+    spacing: 0.38,
+    spacingJitter: 0.4,
+    hardness: 0.9,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'leaf',
+    dynamics: {
+      scatter: 0.5,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.06, sat: 0.25, val: 0.3 },
+    },
+  },
+  {
+    // Grass — tufts of upright blades that tile into continuous turf as you drag
+    // a horizontal stroke. Rotation stays OFF so blades always point up; light
+    // scatter + random blade-height (size) jitter keep the baseline natural, and
+    // hue/val jitter varies the green. Press for taller blades.
+    id: 'grass',
+    name: 'Grass',
+    category: 'Nature',
+    size: 50,
+    spacing: 0.16,
+    spacingJitter: 0.3,
+    hardness: 0.9,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'grass',
+    dynamics: {
+      scatter: 0.15,
+      rotation: { source: 'none', jitter: 0 },
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.6 }, { x: 1, y: 1 }] }],
+      color: { hue: 0.05, sat: 0.2, val: 0.25 },
+    },
   },
 ];
 

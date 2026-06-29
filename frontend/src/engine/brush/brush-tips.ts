@@ -165,6 +165,102 @@ function starTip(): TipMask {
   return { size: s, data };
 }
 
+// A clump of small leaves: each leaf is a parabola-tapered pointed oval at a
+// random position/orientation/size, unioned (max) into a cluster with a faint
+// midrib vein and a global rim fade. Rotated per-dab (via dynamics) + colour
+// jitter, one stamp paints a believable foliage clump for trees/bushes.
+// Deterministic so replays match.
+function leafTip(): TipMask {
+  const s = TIP_SIZE;
+  const rng = mulberry32(hashSeed('leaf'));
+  const half = s / 2;
+  const leaves = Array.from({ length: 16 }, () => {
+    const ang = rng() * Math.PI * 2;
+    const rad = Math.sqrt(rng()) * 0.6 * half; // cluster placement, centre-biased
+    return {
+      cx: half + Math.cos(ang) * rad,
+      cy: half + Math.sin(ang) * rad,
+      th: rng() * Math.PI * 2, // leaf orientation
+      L: (0.16 + rng() * 0.14) * s, // half-length (px)
+      W: (0.05 + rng() * 0.035) * s, // half-width (px)
+      a: 0.75 + 0.25 * rng(),
+    };
+  });
+  const data = new Uint8Array(s * s);
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      let v = 0;
+      for (const lf of leaves) {
+        const dx = x + 0.5 - lf.cx;
+        const dy = y + 0.5 - lf.cy;
+        const co = Math.cos(lf.th);
+        const si = Math.sin(lf.th);
+        const u = (dx * co + dy * si) / lf.L; // along length, ±1 at the tips
+        if (Math.abs(u) >= 1) continue;
+        const w = -dx * si + dy * co; // across the leaf (px)
+        const hw = lf.W * (1 - u * u); // parabolic taper → pointed both ends
+        if (hw <= 0) continue;
+        const e = Math.abs(w) / hw;
+        if (e >= 1) continue;
+        const vein = 1 - 0.25 * (1 - smoothstep(0, 0.12 * lf.W, Math.abs(w)));
+        v = Math.max(v, (1 - smoothstep(0.7, 1, e)) * lf.a * vein);
+      }
+      const nx = ((x + 0.5) / s) * 2 - 1;
+      const ny = ((y + 0.5) / s) * 2 - 1;
+      const env = 1 - smoothstep(0.85, 1, Math.hypot(nx, ny));
+      data[y * s + x] = Math.round(Math.min(1, v) * env * 255);
+    }
+  }
+  return { size: s, data };
+}
+
+// A tuft of grass blades rising from the bottom of the tip: each blade is a
+// curved, tapered stroke splatted point-by-point from a wide base to a fine
+// point, leaning a little. The mask is asymmetric (blades point "up"), so the
+// Grass preset keeps rotation off; side edges fade so dabs tile into continuous
+// turf along a horizontal stroke. Deterministic so replays match.
+function grassTip(): TipMask {
+  const s = TIP_SIZE;
+  const rng = mulberry32(hashSeed('grass'));
+  const data = new Uint8Array(s * s);
+  const baseY = s * 0.96; // blades grow up from near the bottom edge
+  for (let i = 0; i < 18; i++) {
+    const baseX = s * (0.12 + 0.76 * rng());
+    const topY = s * (0.08 + 0.42 * rng()); // varied blade heights
+    const curve = (rng() * 2 - 1) * 0.22 * s; // sideways lean
+    const r0 = 1.6 + rng() * 1.1; // base half-width
+    const a = 0.7 + 0.3 * rng();
+    const N = 48;
+    for (let k = 0; k <= N; k++) {
+      const f = k / N; // 0 at base → 1 at tip
+      const cy = baseY - f * (baseY - topY);
+      const cx = baseX + curve * f * f; // curve grows toward the tip
+      const r = Math.max(0.4, r0 * (1 - f)); // taper to a point
+      const x0 = Math.max(0, Math.floor(cx - r));
+      const x1 = Math.min(s - 1, Math.ceil(cx + r));
+      const y0 = Math.max(0, Math.floor(cy - r));
+      const y1 = Math.min(s - 1, Math.ceil(cy + r));
+      for (let yy = y0; yy <= y1; yy++) {
+        for (let xx = x0; xx <= x1; xx++) {
+          const dd = Math.hypot(xx + 0.5 - cx, yy + 0.5 - cy) / r;
+          if (dd >= 1) continue;
+          const cov = (1 - dd) * a * 255;
+          const idx = yy * s + xx;
+          if (cov > data[idx]) data[idx] = cov;
+        }
+      }
+    }
+  }
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const nx = ((x + 0.5) / s) * 2 - 1;
+      const env = 1 - smoothstep(0.8, 1, Math.abs(nx)); // fade L/R for tiling
+      if (env < 1) data[y * s + x] = Math.round(data[y * s + x] * env);
+    }
+  }
+  return { size: s, data };
+}
+
 export const BRUSH_TIPS: BrushTip[] = [
   { id: 'round', name: 'Round', kind: 'auto', shape: 'circle' },
   { id: 'soft', name: 'Soft', kind: 'auto', shape: 'gauss' },
@@ -174,6 +270,8 @@ export const BRUSH_TIPS: BrushTip[] = [
   { id: 'bristle', name: 'Bristle', kind: 'image', generate: bristleTip },
   { id: 'cloud', name: 'Cloud', kind: 'image', generate: cloudTip },
   { id: 'star', name: 'Star', kind: 'image', generate: starTip },
+  { id: 'leaf', name: 'Leaf', kind: 'image', generate: leafTip },
+  { id: 'grass', name: 'Grass', kind: 'image', generate: grassTip },
 ];
 
 /**
