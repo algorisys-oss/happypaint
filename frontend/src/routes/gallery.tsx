@@ -1,6 +1,6 @@
 import { A, useNavigate } from '@solidjs/router';
 import type { Component } from 'solid-js';
-import { createResource, createSignal, For, lazy, onCleanup, Show } from 'solid-js';
+import { createResource, createSignal, For, lazy, Match, onCleanup, Show, Switch } from 'solid-js';
 import Plus from 'lucide-solid/icons/plus';
 import FolderOpen from 'lucide-solid/icons/folder-open';
 import BookOpen from 'lucide-solid/icons/book-open';
@@ -182,6 +182,27 @@ const Gallery: Component = () => {
         />
       </section>
 
+      <Switch>
+        <Match when={docs.error}>
+          <section class="gallery__state">
+            <p>Couldn't load your drawings.</p>
+            <button class="button" onClick={() => refetch()}>Try again</button>
+          </section>
+        </Match>
+        <Match when={docs.loading && docs() === undefined}>
+          <section class="gallery__state">
+            <p>Loading your drawings…</p>
+          </section>
+        </Match>
+        <Match when={(docs() ?? []).length === 0}>
+          <section class="gallery__state gallery__state--empty">
+            <p>No drawings yet.</p>
+            <button class="button button--primary" onClick={() => setDialogOpen(true)}>
+              <Plus size={16} /> Create your first drawing
+            </button>
+          </section>
+        </Match>
+        <Match when={(docs() ?? []).length > 0}>
       <section class="gallery__grid">
         <For each={docs() ?? []}>
           {(doc) => (
@@ -227,6 +248,8 @@ const Gallery: Component = () => {
           )}
         </For>
       </section>
+        </Match>
+      </Switch>
 
       <Show when={dialogOpen()}>
         <NewDocumentDialog onCreate={(spec) => void create(spec)} onClose={() => setDialogOpen(false)} />

@@ -32,6 +32,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ## Index
 <!-- newest first; add a line here in the same commit as each release -->
 
+- [0.119.6](0.119.6.md) — Friendlier empty & error states
 - [0.119.5](0.119.5.md) — No more white-screen crashes
 - [0.119.4](0.119.4.md) — Recover artwork after a graphics reset
 - [0.119.3](0.119.3.md) — Opacity works on wet brushes

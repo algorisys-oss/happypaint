@@ -396,6 +396,17 @@ const Editor: Component = () => {
   return (
     <Show when={params.id} fallback={<Navigate href="/" />}>
       <Show
+        when={!loaded.error}
+        fallback={
+          <div class="editor editor--message">
+            <p>
+              This drawing couldn't be opened — it may be corrupted.{' '}
+              <A href="/">Back to gallery</A>
+            </p>
+          </div>
+        }
+      >
+      <Show
         when={loaded()}
         fallback={
           <div class="editor editor--message">
@@ -908,6 +919,7 @@ const Editor: Component = () => {
             </Show>
           </div>
         )}
+      </Show>
       </Show>
     </Show>
   );
