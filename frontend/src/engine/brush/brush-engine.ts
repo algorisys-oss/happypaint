@@ -15,6 +15,7 @@ import { createStabilizer } from '../stroke/stabilizer';
 import type { StampPoint, StrokeSampler } from '../stroke/stroke';
 import { createStrokeSampler } from '../stroke/stroke';
 import { gaussian, mulberry32, randomSeed } from '../util/rng';
+import { addTilesForBox } from '../history/tile-grid';
 
 /**
  * BrushEngine — turns input points into brush stamps and renders them into
@@ -84,6 +85,9 @@ export class BrushEngine {
   private target: StrokeTarget | null = null;
   /** Running bounds of everything stamped this stroke (doc px), for history. */
   private bounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
+  /** Packed keys of the 256² tiles any dab touched this stroke (tile-based
+   *  history snapshots only these instead of the whole `bounds`). */
+  private tiles: Set<number> = new Set();
   /** Per-stroke state for dynamics sensors. */
   private cumDist = 0;
   private stampIndex = 0;
@@ -151,6 +155,7 @@ export class BrushEngine {
     this.color = color;
     this.target = target;
     this.bounds = null;
+    this.tiles = new Set();
     this.cumDist = 0;
     this.stampIndex = 0;
     this.prevPos = null;
@@ -181,6 +186,11 @@ export class BrushEngine {
   /** Dirty bounding box of the stroke so far (doc px), or null if nothing stamped. */
   get strokeBounds(): { minX: number; minY: number; maxX: number; maxY: number } | null {
     return this.bounds;
+  }
+
+  /** Packed keys of the 256² tiles this stroke painted into (see tile-grid). */
+  get strokeTiles(): Set<number> {
+    return this.tiles;
   }
 
   /** Feed raw input points (already in document space). */
@@ -394,6 +404,9 @@ export class BrushEngine {
           this.bounds.maxX = Math.max(this.bounds.maxX, tx + r);
           this.bounds.maxY = Math.max(this.bounds.maxY, ty + r);
         }
+        // Record the tiles this dab covers (base radius is a superset of the
+        // tapered draw radius, so never misses a painted pixel).
+        addTilesForBox(this.tiles, tx - r, ty - r, tx + r, ty + r);
       }
       dabMetas.push({ cumDist: this.cumDist, off: dabOff, len: dabStride });
     }

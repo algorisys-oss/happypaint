@@ -13,8 +13,9 @@ import type { PaintDocument } from './document';
 import { createDocument, destroyDocument, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
 import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
-import type { Rect } from './history/history';
-import { createLayerRegionEntry, History } from './history/history';
+import type { Rect, TileSnapshot } from './history/history';
+import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
+import { tileKeyToRect } from './history/tile-grid';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isTextLayer } from './layer';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
@@ -414,6 +415,11 @@ export class PaintEngine {
     this.brushEngine.add(points);
   }
 
+  /** Approximate bytes retained by the undo/redo stacks (diagnostics). */
+  get historyBytes(): number {
+    return this.history.bytes;
+  }
+
   /**
    * Airbrush: while a stroke is held, spray dabs at the last point on a clock
    * (`rate` dabs/sec) so coverage builds even when stationary. Driven once per
@@ -461,21 +467,51 @@ export class PaintEngine {
     // edits into the layer as before.
     const target = maskTarget ? layer.maskFramebuffer : layer.framebuffer;
     if (!target) return;
-    const before = this.readLayerRegion(layer, rect, maskTarget);
-    this.compositor.drawTextureOnto(
-      target,
-      this.strokeTexture,
-      this.doc,
-      opacity,
-      erase ? 'erase' : blendMode,
-      0,
-      0,
-      maskTarget ? false : layer.alphaLock,
-    );
-    const after = this.readLayerRegion(layer, rect, maskTarget);
-    this.history.push(
-      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged(), maskTarget),
-    );
+
+    // Tile-based history: snapshot only the 256² tiles the stroke actually
+    // painted, when that's meaningfully smaller than the whole dirty bbox (a
+    // sparse stroke across a big canvas). Otherwise keep the single-region
+    // snapshot (fewer GL reads for dense strokes, same memory).
+    const tileRects: Rect[] = [];
+    let tileArea = 0;
+    for (const key of this.brushEngine.strokeTiles) {
+      const tr = tileKeyToRect(key, this.doc.width, this.doc.height);
+      if (tr) {
+        tileRects.push(tr);
+        tileArea += tr.width * tr.height;
+      }
+    }
+    const flatten = () =>
+      this.compositor.drawTextureOnto(
+        target,
+        this.strokeTexture,
+        this.doc,
+        opacity,
+        erase ? 'erase' : blendMode,
+        0,
+        0,
+        maskTarget ? false : layer.alphaLock,
+      );
+
+    if (tileRects.length > 0 && tileArea < rect.width * rect.height * 0.75) {
+      const befores = tileRects.map((r) => this.readLayerRegion(layer, r, maskTarget));
+      flatten();
+      const tiles: TileSnapshot[] = tileRects.map((r, i) => ({
+        rect: r,
+        before: befores[i],
+        after: this.readLayerRegion(layer, r, maskTarget),
+      }));
+      this.history.push(
+        createTileSnapshotEntry(this.gl, layer, tiles, () => this.contentChanged(), maskTarget),
+      );
+    } else {
+      const before = this.readLayerRegion(layer, rect, maskTarget);
+      flatten();
+      const after = this.readLayerRegion(layer, rect, maskTarget);
+      this.history.push(
+        createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged(), maskTarget),
+      );
+    }
     this.contentChanged();
   }
 

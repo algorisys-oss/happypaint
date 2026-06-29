@@ -39,6 +39,11 @@ export class History {
     return this.redoStack.length > 0;
   }
 
+  /** Approximate bytes retained by both stacks (diagnostics / tests). */
+  get bytes(): number {
+    return this.totalBytes;
+  }
+
   push(entry: HistoryEntry): void {
     this.undoStack.push(entry);
     this.totalBytes += entry.bytes;
@@ -116,5 +121,46 @@ export function createLayerRegionEntry(
     bytes: before.byteLength + after.byteLength,
     undo: () => write(before),
     redo: () => write(after),
+  };
+}
+
+/** One snapshotted 256² tile (clamped at doc edges): its rect + before/after px. */
+export interface TileSnapshot {
+  rect: Rect;
+  before: Uint8Array | Float32Array;
+  after: Uint8Array | Float32Array;
+}
+
+/**
+ * History entry restoring a set of individual tiles of a layer (tile-based
+ * history). Like `createLayerRegionEntry` but writes each touched 256² tile
+ * back independently, so a sparse stroke whose bounding box spans most of the
+ * document only retains the few tiles it actually painted.
+ */
+export function createTileSnapshotEntry(
+  gl: WebGL2RenderingContext,
+  layer: Layer,
+  tiles: TileSnapshot[],
+  onApplied: () => void,
+  mask = false,
+): HistoryEntry {
+  const write = (pick: 'before' | 'after') => {
+    const tex = mask ? layer.maskTexture : layer.texture;
+    if (!tex) return;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    for (const t of tiles) {
+      const px = t[pick];
+      const type = px instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE;
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, t.rect.x, t.rect.y, t.rect.width, t.rect.height, gl.RGBA, type, px);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    onApplied();
+  };
+  let bytes = 0;
+  for (const t of tiles) bytes += t.before.byteLength + t.after.byteLength;
+  return {
+    bytes,
+    undo: () => write('before'),
+    redo: () => write('after'),
   };
 }
