@@ -74,7 +74,7 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'rotate-right', label: 'Rotate canvas right 15°', category: 'View', defaults: ['ctrl+]'] },
   { id: 'toggle-symmetry', label: 'Symmetry on/off', category: 'View', defaults: ['y'] },
   { id: 'toggle-symmetry-move-axis', label: 'Move symmetry axis', category: 'View', defaults: ['shift+y'] },
-  { id: 'toggle-perspective-edit', label: 'Edit perspective points', category: 'View', defaults: ['p'] },
+  { id: 'toggle-perspective-edit', label: 'Edit perspective points', category: 'View', defaults: ['shift+p'] },
   { id: 'rotate-reset', label: 'Reset canvas rotation', category: 'View', defaults: ['5'] },
   { id: 'toggle-layers-panel', label: 'Layers panel', category: 'View', defaults: ['alt+l'] },
   { id: 'toggle-brush-panel', label: 'Brush settings panel', category: 'View', defaults: ['alt+b'] },

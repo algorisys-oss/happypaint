@@ -42,7 +42,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['1', 'Zoom 100%'],
       ['Y', 'Symmetry on/off (status-bar mirror toggles too)'],
       ['Shift + Y', 'Move symmetry axis — drag the canvas to reposition'],
-      ['P', 'Edit perspective points — drag the VP handles on the canvas'],
+      ['Shift + P', 'Edit perspective points — drag the VP handles on the canvas'],
       ['Ctrl + Y', 'Grayscale value-check view (non-destructive; status-bar toggle too)'],
       ['Tab', 'Zen mode — hide/show all UI (four-finger tap too; ⊟ button to exit)'],
       ['Alt + L', 'Layers panel show/hide (View menu lists all panels)'],
@@ -78,6 +78,19 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Move tool (V)', 'Scale/rotate stays crisp & editable (corners = uniform)'],
       ['Layer menu', '“Convert to paint layer” bakes text to pixels'],
       ['Liquify / adjust / merge', 'Auto-rasterizes the text layer'],
+    ],
+  },
+  {
+    title: 'Pen (P)',
+    rows: [
+      ['Anchor mode', 'Click = corner point · click-drag = smooth Bézier curve'],
+      ['Curvature mode', 'Tap points and a smooth curve is fitted through them'],
+      ['Click the first point', 'Close the path (commit)'],
+      ['Double-tap / Enter', 'Finish as an open path (keyboard-free on tablet)'],
+      ['Backspace', 'Remove the last point · Esc cancels'],
+      ['Shift / hold 2nd finger', 'Constrain handles to 45° (or the Constrain toggle)'],
+      ['Drag an anchor/handle', 'Reshape a finished path · Alt-click a segment adds a point'],
+      ['Layer menu', '“Convert to paint layer” bakes the path to pixels'],
     ],
   },
   {

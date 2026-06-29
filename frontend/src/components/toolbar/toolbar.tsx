@@ -22,6 +22,7 @@ import Eraser from 'lucide-solid/icons/eraser';
 import Waves from 'lucide-solid/icons/waves';
 import Triangle from 'lucide-solid/icons/triangle';
 import Spline from 'lucide-solid/icons/spline';
+import Waypoints from 'lucide-solid/icons/waypoints';
 import PenTool from 'lucide-solid/icons/pen-tool';
 import Magnet from 'lucide-solid/icons/magnet';
 import Check from 'lucide-solid/icons/check';
@@ -1287,7 +1288,7 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'pen' }}
-          data-tip="Pen (P) — click to add anchors, click-drag for curves; tap the first point or Enter to finish, Esc to cancel, Backspace to undo a point"
+          data-tip="Pen (P) — click to add anchors, click-drag for curves; tap the first point to close, double-tap or Enter to finish open, Esc to cancel, Backspace to undo a point"
           aria-label="Pen"
           onClick={() => setTool('pen')}
         >
@@ -1297,24 +1298,33 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
 
       <Show when={toolState.tool === 'pen'}>
         <div class="toolbar__group" role="group" aria-label="Pen options">
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.penMode === 'pen' }}
-            data-tip="Pen — place anchor points (click = corner, click-drag = curve)"
-            aria-label="Pen mode"
-            onClick={() => setPenMode('pen')}
-          >
-            <PenTool size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.penMode === 'curvature' }}
-            data-tip="Curvature — click through points and a smooth curve is fitted through them"
-            aria-label="Curvature mode"
-            onClick={() => setPenMode('curvature')}
-          >
-            <Spline size={ICON_SIZE} />
-          </button>
+          {/* Pen vs Curvature is a mutually-exclusive mode — render as a joined
+              segmented control so the always-on selection reads as "one of two
+              modes", not a stuck toggle. */}
+          <div class="toolbar__seg" role="radiogroup" aria-label="Pen mode">
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': toolState.penMode === 'pen' }}
+              role="radio"
+              aria-checked={toolState.penMode === 'pen'}
+              data-tip="Pen — place anchor points (click = corner, click-drag = curve)"
+              aria-label="Pen mode"
+              onClick={() => setPenMode('pen')}
+            >
+              <Waypoints size={ICON_SIZE} />
+            </button>
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': toolState.penMode === 'curvature' }}
+              role="radio"
+              aria-checked={toolState.penMode === 'curvature'}
+              data-tip="Curvature — tap through points and a smooth curve is fitted through them; tap the first point to close, double-tap or Enter to finish open"
+              aria-label="Curvature mode"
+              onClick={() => setPenMode('curvature')}
+            >
+              <Spline size={ICON_SIZE} />
+            </button>
+          </div>
           <button
             class="button button--icon"
             classList={{ 'is-active': toolState.penConstrain }}

@@ -809,6 +809,32 @@ body {
   flex: 0 0 auto;
 }
 
+/* Segmented control for mutually-exclusive sub-modes (e.g. Pen vs Curvature):
+   two icon buttons joined into one pill so an always-on radio selection reads as
+   "pick one of N modes" rather than a stuck toggle. The pair occupies one grid
+   row (two 34px segments). */
+.toolbar__seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.toolbar__seg .button--icon {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+.toolbar__seg .button--icon + .button--icon {
+  border-left: 1px solid var(--border);
+}
+.toolbar__seg .button--icon.is-active {
+  background: var(--accent);
+  color: #fff;
+}
+.toolbar__seg .button--icon.is-active svg {
+  color: #fff;
+}
+
 /* When the user has dragged it, inline left/top take over. */
 .toolbar--floating {
   top: auto;

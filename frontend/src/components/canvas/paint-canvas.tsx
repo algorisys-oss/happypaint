@@ -2283,11 +2283,28 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let penEditBase: PathSpec | null = null;
     /** Constrain handles to 45° — Shift, a held second finger, or the on-screen toggle. */
     const penConstrainOn = (shift: boolean) => shift || touchConstrain || toolState.penConstrain;
+    // Double-tap detection so a path can be finished without the keyboard (Enter)
+    // — essential on a tablet. Two quick taps in roughly the same spot end the
+    // in-progress path as an OPEN curve; tapping the first point still closes it.
+    let penLastTapT = 0;
+    let penLastTapPt: Pt | null = null;
+    const PEN_DBLTAP_MS = 350;
+    const penDoubleTap = (e: PointerEvent, sp: Pt): boolean => {
+      if (!penLastTapPt) return false;
+      const dt = e.timeStamp - penLastTapT;
+      const near = Math.hypot(sp.x - penLastTapPt.x, sp.y - penLastTapPt.y) < 12 / viewportState.scale;
+      return near && dt > 0 && dt < PEN_DBLTAP_MS;
+    };
+    const penRecordTap = (e: PointerEvent, sp: Pt) => {
+      penLastTapT = e.timeStamp;
+      penLastTapPt = sp;
+    };
     const penReset = () => {
       penAnchors = [];
       penCurvePoints = [];
       penCursor = null;
       penDragIdx = -1;
+      penLastTapPt = null;
     };
     /** Is a new path being built right now (either mode)? */
     const penBuilding = () =>
@@ -2392,8 +2409,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // ── Curvature mode: each click adds a through-point (no path editing) ──
       if (toolState.penMode === 'curvature') {
         const sp = penSnapPoint(p);
+        // Click back on the first point (≥3 placed) → close + commit the curve.
+        const cFirst = penCurvePoints[0];
+        if (
+          cFirst &&
+          penCurvePoints.length >= 3 &&
+          Math.hypot(sp.x - cFirst.x, sp.y - cFirst.y) < 12 / viewportState.scale
+        ) {
+          penCommit(true);
+          return;
+        }
+        // Double-tap (keyboard-free finish, esp. tablet) → end as an open curve.
+        if (penCommittable() && penDoubleTap(e, sp)) {
+          penCommit(false);
+          return;
+        }
         penCurvePoints = [...penCurvePoints, { x: sp.x, y: sp.y }];
         penCursor = sp;
+        penRecordTap(e, sp);
         markDirty();
         return;
       }
@@ -2456,9 +2489,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       const sp = penSnapPoint(p);
+      // Double-tap (keyboard-free finish, esp. tablet) → end as an open path.
+      if (penCommittable() && penDoubleTap(e, sp)) {
+        penCommit(false);
+        return;
+      }
       penAnchors = [...penAnchors, { x: sp.x, y: sp.y, kind: 'corner' }];
       penDragIdx = penAnchors.length - 1; // a drag now curves this anchor
       penCursor = sp;
+      penRecordTap(e, sp);
       markDirty();
     };
     const penDrag = (e: PointerEvent) => {
@@ -2616,17 +2655,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.stroke();
       }
       if (curvature) {
-        // Curvature: just the clicked through-points as dots.
-        for (const p of penCurvePoints) {
+        // Curvature: the clicked through-points as dots. The first grows + tints
+        // once the curve can close (≥3), signalling "tap here to close".
+        const cCloseable = penCurvePoints.length >= 3;
+        penCurvePoints.forEach((p, i) => {
           const s = documentToScreen(p, viewportState, v, doc);
+          const r = i === 0 && cCloseable ? 5 : 3.5;
           ctx.beginPath();
-          ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(80,160,255,1)';
+          ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+          ctx.fillStyle = i === 0 ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
           ctx.fill();
           ctx.lineWidth = 1;
           ctx.strokeStyle = 'rgba(0,0,0,0.5)';
           ctx.stroke();
-        }
+        });
         ctx.restore();
         return;
       }
