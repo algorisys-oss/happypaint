@@ -672,6 +672,39 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tipId: 'square',
   },
   {
+    // Twist calligraphy — a chisel nib whose edge follows the pen's BARREL
+    // ROTATION (Apple Pencil Pro, Wacom Art Pen), not tilt. Rotate the pen to
+    // change the stroke's angled edge like a real broad nib. A flat `ratio`
+    // binding holds the nib elongated regardless of tilt so the twist reads.
+    id: 'twist-calligraphy',
+    name: 'Twist Calligraphy',
+    category: 'Marker',
+    size: 28,
+    spacing: 0.04,
+    hardness: 0.92,
+    flow: 0.95,
+    opacity: 0.95,
+    sizePressure: 0.3,
+    flowPressure: 0,
+    smoothing: 0.2,
+    wash: true,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'square',
+    dynamics: {
+      rotation: { source: 'twist' },
+      ratio: [
+        {
+          sensor: 'random',
+          curve: [
+            { x: 0, y: 0.34 },
+            { x: 1, y: 0.34 },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // Flat paint brush — square tip raked along the stroke; smears a little.
     id: 'flat-brush',
     name: 'Flat Brush',

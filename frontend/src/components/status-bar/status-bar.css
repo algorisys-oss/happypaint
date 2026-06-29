@@ -112,12 +112,12 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #3ec46d;
+  background: var(--success, #3ec46d);
   flex-shrink: 0;
 }
 
 .statusbar__dot.is-dirty {
-  background: #e0a23c;
+  background: var(--warning, #e0a23c);
 }
 
 /* Colour swatch */

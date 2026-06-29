@@ -18,8 +18,23 @@ export interface StampPoint {
    */
   tiltX?: number;
   tiltY?: number;
+  /**
+   * Pen barrel rotation (twist) in **degrees**, 0..360. Reported by pens with a
+   * rotation sensor (Apple Pencil Pro, Wacom Art Pen) via `PointerEvent.twist`
+   * or iOS `Touch.rotationAngle`. Optional — devices without the sensor (and
+   * non-pen sources) omit it, leaving it 0. Drives stamp rotation when a brush's
+   * rotation source is 'twist'.
+   */
+  twist?: number;
   /** Event timestamp (ms); used to derive stroke speed. */
   t?: number;
+}
+
+/** Shortest-arc interpolation between two angles in degrees (handles 350°→10°
+ *  the short way through 0° rather than the long way through 180°). */
+function lerpAngleDeg(a: number, b: number, t: number): number {
+  let d = ((b - a) % 360 + 540) % 360 - 180; // signed delta in (-180, 180]
+  return ((a + d * t) % 360 + 360) % 360;
 }
 
 /** Defensive cap: a single input segment never emits more than this. */
@@ -60,6 +75,8 @@ export function createStrokeSampler(spacingFor: (p: StampPoint) => number): Stro
       const pty = prev.tiltY ?? 0;
       const tiltDx = (p.tiltX ?? 0) - ptx;
       const tiltDy = (p.tiltY ?? 0) - pty;
+      const pTwist = prev.twist ?? 0;
+      const twist = p.twist ?? 0;
       const pt = prev.t ?? 0;
       const tDelta = (p.t ?? 0) - pt;
 
@@ -75,6 +92,7 @@ export function createStrokeSampler(spacingFor: (p: StampPoint) => number): Stro
           pressure: prev.pressure + (p.pressure - prev.pressure) * t,
           tiltX: ptx + tiltDx * t,
           tiltY: pty + tiltDy * t,
+          twist: lerpAngleDeg(pTwist, twist, t),
           t: pt + tDelta * t,
         };
         out.push(s);

@@ -106,7 +106,7 @@
   font-size: 0.66rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #e0a23c;
+  color: var(--warning, #e0a23c);
 }
 
 .settings__key {

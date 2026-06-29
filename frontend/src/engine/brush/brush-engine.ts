@@ -275,6 +275,7 @@ export class BrushEngine {
         pressure: Math.min(1, Math.max(0, s.pressure)),
         speed: Math.min(1, this.speedSmooth / SPEED_REF),
         tilt: Math.min(1, Math.hypot(s.tiltX ?? 0, s.tiltY ?? 0)),
+        twist: (((s.twist ?? 0) % 360) + 360) % 360 / 360,
         angle: dirAngle / (Math.PI * 2) + 0.5,
         distance: ((this.cumDist / (b.size * 4)) % 1 + 1) % 1,
         fade: Math.min(1, this.stampIndex / 50),
@@ -317,6 +318,8 @@ export class BrushEngine {
       let rotation = shape.rotation;
       if (dyn?.rotation) {
         if (dyn.rotation.source === 'angle') rotation = dirAngle;
+        // Barrel twist: map the 0..1 sensor (0..360°) onto a full turn.
+        else if (dyn.rotation.source === 'twist') rotation = state.twist * Math.PI * 2;
         else if (dyn.rotation.source === 'none') rotation = 0;
         if (dyn.rotation.jitter) rotation += (state.random * 2 - 1) * dyn.rotation.jitter * Math.PI;
       }
@@ -548,6 +551,7 @@ export class BrushEngine {
         pressure: Math.min(1, Math.max(0, s.pressure)),
         speed: 0,
         tilt: Math.min(1, Math.hypot(s.tiltX ?? 0, s.tiltY ?? 0)),
+        twist: (((s.twist ?? 0) % 360) + 360) % 360 / 360,
         angle: 0.5,
         distance: 0,
         fade: 0,

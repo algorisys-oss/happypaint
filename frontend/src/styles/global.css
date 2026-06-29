@@ -7,6 +7,25 @@
   --border: #333;
   --radius: 8px;
 
+  /* Semantic tokens (theme-aware). Many components already reference these with
+     a fallback — defining them here makes those usages flip with the theme. */
+  --danger: #e5484d;
+  --success: #3ec46d;
+  --warning: #e0a23c;
+  /* Text/icon colour that sits on top of --accent / --danger fills. */
+  --on-accent: #ffffff;
+  /* Hover lifts: translucent so they read on any surface. Dark theme lightens. */
+  --bg-hover: rgba(255, 255, 255, 0.08);
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  /* Floating panels / popovers (semi-opaque over the canvas). */
+  --panel: rgba(30, 30, 34, 0.92);
+  --bg-panel: rgba(30, 30, 30, 0.6);
+  /* Drop-shadow colour for elevated chrome. */
+  --shadow: rgba(0, 0, 0, 0.45);
+  /* Transparency checkerboard squares (thumbnails, swatches, reference window). */
+  --checker-a: #3a3a3a;
+  --checker-b: #444444;
+
   color-scheme: dark;
 }
 
@@ -17,6 +36,20 @@
   --fg-muted: #6e6e73;
   --accent: #2f74e8;
   --border: #d9d9de;
+
+  /* Light-theme overrides for the semantic tokens above. */
+  --danger: #d23b3b;
+  --success: #2ea85a;
+  --warning: #c07d18;
+  --on-accent: #ffffff;
+  /* Light theme darkens on hover (translucent black) instead of lightening. */
+  --bg-hover: rgba(0, 0, 0, 0.06);
+  --surface-hover: rgba(0, 0, 0, 0.05);
+  --panel: rgba(255, 255, 255, 0.95);
+  --bg-panel: rgba(255, 255, 255, 0.72);
+  --shadow: rgba(0, 0, 0, 0.18);
+  --checker-a: #c8c8cc;
+  --checker-b: #e2e2e6;
 
   color-scheme: light;
 }
@@ -215,7 +248,7 @@ body {
   align-items: center;
   justify-content: center;
   background:
-    conic-gradient(#3a3a3a 25%, #444 0 50%, #3a3a3a 0 75%, #444 0) 0 0 / 16px 16px;
+    conic-gradient(var(--checker-a) 25%, var(--checker-b) 0 50%, var(--checker-a) 0 75%, var(--checker-b) 0) 0 0 / 16px 16px;
 }
 
 .doc-card__thumb img {
@@ -933,7 +966,7 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0.6rem;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
 }
 
 /* Detached/floating palette — driven by inline left/top in screen coords. */
@@ -1211,7 +1244,7 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0.6rem;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
@@ -1276,7 +1309,7 @@ body {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 18px 50px var(--shadow);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1694,7 +1727,7 @@ body {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 40px var(--shadow);
   padding: 0.8rem;
   display: flex;
   flex-direction: column;
@@ -1855,7 +1888,7 @@ body {
   border: 1px solid var(--border);
   border-radius: 6px;
   background:
-    conic-gradient(#3a3a3a 25%, #444 0 50%, #3a3a3a 0 75%, #444 0) 0 0 / 12px 12px;
+    conic-gradient(var(--checker-a) 25%, var(--checker-b) 0 50%, var(--checker-a) 0 75%, var(--checker-b) 0) 0 0 / 12px 12px;
   image-rendering: auto;
 }
 .brush-lib__capture-fields {
@@ -2738,7 +2771,7 @@ body {
   border-radius: 3px;
   /* checkerboard shows layer transparency */
   background:
-    conic-gradient(#555 25%, #777 0 50%, #555 0 75%, #777 0) 0 0 / 12px 12px;
+    conic-gradient(var(--checker-a) 25%, var(--checker-b) 0 50%, var(--checker-a) 0 75%, var(--checker-b) 0) 0 0 / 12px 12px;
 }
 
 /* Text layers get a Photoshop-style "T" badge over the thumbnail. */
@@ -2873,7 +2906,7 @@ body {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 8px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 8px 28px var(--shadow);
   font-size: 0.85rem;
 }
 
@@ -3141,7 +3174,7 @@ body {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--shadow);
 }
 .editor__more-menu button {
   display: flex;
@@ -3193,7 +3226,7 @@ body {
     max-width: 100% !important;
     max-height: 75vh;
     border-radius: 14px 14px 0 0;
-    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 -8px 28px var(--shadow);
     padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
     z-index: 60;
     animation: sheet-up 0.16s ease-out;
@@ -3277,7 +3310,7 @@ body {
     right: 0;
     bottom: 0;
     z-index: 30;
-    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.4);
+    box-shadow: -8px 0 24px var(--shadow);
     padding-top: env(safe-area-inset-top);
     padding-right: env(safe-area-inset-right);
     animation: drawer-in 0.18s ease-out;

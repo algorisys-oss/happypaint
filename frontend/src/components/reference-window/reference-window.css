@@ -6,7 +6,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 34px var(--shadow);
   overflow: hidden;
   min-width: 160px;
   min-height: 160px;
@@ -120,7 +120,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 4px 12px var(--shadow);
   pointer-events: none;
 }
 .ref-window__loupe-swatch {

@@ -9,7 +9,7 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 12px;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 12px 34px var(--shadow);
   display: flex;
   flex-direction: column;
   gap: 0.5rem;

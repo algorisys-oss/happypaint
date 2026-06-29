@@ -55,7 +55,7 @@ import {
   type ColorSpace,
 } from './renderer/gl-utils';
 import type { SelMode, SelPoint } from './selection/selection';
-import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, smoothMask } from './selection/selection';
+import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, rasterizeContoursEvenOdd, smoothMask } from './selection/selection';
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
@@ -2959,10 +2959,12 @@ export class PaintEngine {
     layer.displayScale = undefined; // content changed → regenerate any crisp display texture
   }
 
-  /** Stroke one PathSpec into `layer.framebuffer` via the brush engine. */
+  /** Rasterize one PathSpec into `layer.framebuffer`: fill first (under), then
+   *  stroke through the brush engine (on top). Either may be absent. */
   private rasterizePathSpec(layer: Layer, spec: PathSpec): void {
+    this.rasterizePathFill(layer, spec);
     const s = spec.stroke;
-    if (!s) return; // fill is a later increment; the Pen produces strokes
+    if (!s) return; // fill-only path: done
     // Smoothing/stabilizer make the brush LAG behind its input — fine for
     // freehand, but a path must trace its polyline exactly (the EMA otherwise
     // falls short of a far endpoint). Disable both for faithful vector raster.
@@ -2997,6 +2999,68 @@ export class PaintEngine {
         false,
       );
     }
+  }
+
+  /** Fill the closed subpaths of a PathSpec into `layer.framebuffer` (source-over,
+   *  even-odd across subpaths so islands become holes). No-op when the spec has no
+   *  fill or no closed subpath. Mirrors `fillShape`'s premultiplied/linear math but
+   *  composites at the fill opacity rather than a hard opaque fill. */
+  private rasterizePathFill(layer: Layer, spec: PathSpec): void {
+    const f = spec.fill;
+    if (!f) return;
+    const { width: w, height: h } = this.doc;
+    // Flatten every closed subpath to a polyline contour (open subpaths can't fill).
+    const contours: { x: number; y: number }[][] = [];
+    for (const sub of spec.subpaths) {
+      if (!sub.closed || sub.anchors.length < 3) continue;
+      const poly = flattenSubpath(sub, 2);
+      if (poly.length >= 3) contours.push(poly);
+    }
+    if (contours.length === 0) return;
+
+    const mask = new Uint8Array(w * h);
+    rasterizeContoursEvenOdd(mask, w, h, contours);
+
+    // Bounds of the filled region (skip the readback/write if empty).
+    let minX = w;
+    let minY = h;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!mask[y * w + x]) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (maxX < minX) return;
+
+    const rect: Rect = { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    const pixels = this.readLayerRegion(layer, rect);
+    const float = pixels instanceof Float32Array;
+    const FULL = float ? 1 : 255;
+    const enc = (v: number) => (float ? v : Math.round(v));
+    const c = float ? rgbToLinear(f.color) : f.color; // scene-linear docs store linear-light
+    const fa = Math.max(0, Math.min(1, f.opacity));
+    const inv = 1 - fa;
+    // Premultiplied source-over: out = fillPremult + dst·(1 − fillAlpha).
+    const fr = c[0] * FULL * fa;
+    const fg = c[1] * FULL * fa;
+    const fb = c[2] * FULL * fa;
+    const faFull = FULL * fa;
+    for (let y = 0; y < rect.height; y++) {
+      for (let x = 0; x < rect.width; x++) {
+        if (!mask[(rect.y + y) * w + (rect.x + x)]) continue;
+        const i = (y * rect.width + x) * 4;
+        pixels[i] = enc(fr + pixels[i] * inv);
+        pixels[i + 1] = enc(fg + pixels[i + 1] * inv);
+        pixels[i + 2] = enc(fb + pixels[i + 2] * inv);
+        pixels[i + 3] = enc(faFull + pixels[i + 3] * inv);
+      }
+    }
+    this.writeLayerRegion(layer, rect, pixels);
   }
 
   /** Snapshot → mutate the paths → re-rasterize → push one undo entry. */

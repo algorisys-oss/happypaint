@@ -251,12 +251,15 @@ export function createPointerRouter(
 
   // Safari exposes pen tilt on Touch as altitude/azimuth (radians); map it to
   // the tiltX/tiltY degrees a PointerEvent would carry so downstream is uniform.
-  const tiltFromTouch = (t: Touch): { tiltX: number; tiltY: number } => {
-    const s = t as Touch & { altitudeAngle?: number; azimuthAngle?: number };
-    if (s.altitudeAngle === undefined) return { tiltX: 0, tiltY: 0 };
+  // Barrel rotation (Apple Pencil Pro) rides on `Touch.rotationAngle` (radians,
+  // not PointerEvent.twist on iOS), so surface it as twist degrees here too.
+  const tiltFromTouch = (t: Touch): { tiltX: number; tiltY: number; twist: number } => {
+    const s = t as Touch & { altitudeAngle?: number; azimuthAngle?: number; rotationAngle?: number };
+    const twist = ((((s.rotationAngle ?? 0) * 180) / Math.PI) % 360 + 360) % 360;
+    if (s.altitudeAngle === undefined) return { tiltX: 0, tiltY: 0, twist };
     const mag = Math.max(0, Math.min(1, 1 - s.altitudeAngle / (Math.PI / 2)));
     const az = s.azimuthAngle ?? 0;
-    return { tiltX: mag * Math.cos(az) * 90, tiltY: mag * Math.sin(az) * 90 };
+    return { tiltX: mag * Math.cos(az) * 90, tiltY: mag * Math.sin(az) * 90, twist };
   };
 
   const synthFromTouch = (
@@ -265,7 +268,7 @@ export function createPointerRouter(
     type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
     stylus: boolean,
   ): PointerEvent => {
-    const tilt = stylus ? tiltFromTouch(t) : { tiltX: 0, tiltY: 0 };
+    const tilt = stylus ? tiltFromTouch(t) : { tiltX: 0, tiltY: 0, twist: 0 };
     return {
       type,
       pointerId: t.identifier,
@@ -275,6 +278,7 @@ export function createPointerRouter(
       pressure: stylus ? Math.min(1, Math.max(0.02, t.force || 0.02)) : 0.5,
       tiltX: tilt.tiltX,
       tiltY: tilt.tiltY,
+      twist: tilt.twist,
       buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1,
       button: type === 'pointerdown' ? 0 : -1,
       timeStamp: e.timeStamp,
@@ -470,15 +474,54 @@ export function createPointerRouter(
   // the canvas context menu so the hold stays ours. (Right-click on desktop has
   // no menu here anyway.)
   const onContextMenu = (e: Event) => e.preventDefault();
+
+  // Involuntary pointer-capture loss (a DOM mutation, an OS interruption, or
+  // another element grabbing the pointer) means no more move/up events reach us
+  // for this pointer — the stroke would hang with `directPointerId` stuck and
+  // the next tap would be mis-read as a stale-stroke commit. Commit what we have.
+  // Skipped for the normal implicit release that fires *after* pointerup: a
+  // mouse/touch up already cleared `directPointerId`, and a pen up has a deferred
+  // end whose grace timer owns the commit.
+  const onLostPointerCapture = (e: PointerEvent) => {
+    if (e.pointerId !== directPointerId) return;
+    if (pendingEnd && pendingEnd.id === e.pointerId) return;
+    debug?.log(`  lost capture ${e.pointerId} → commit hung stroke`);
+    directPointerId = null;
+    releaseConstrainTouch();
+    paint.end();
+  };
+
+  // Window blur / tab hide mid-interaction (app switch, OS notification, alt-tab,
+  // a stylus shortcut popping a system panel): the matching pointerup/touchend
+  // often never arrives, so commit an in-progress stroke instead of hanging, and
+  // clear any active touch gesture. Pen ink is deliberate — commit, don't drop.
+  const onWindowBlur = () => {
+    if (pendingEnd) flushPendingEnd();
+    else if (directPointerId !== null) {
+      directPointerId = null;
+      releaseConstrainTouch();
+      paint.end();
+    }
+    recognizer.penOverride(); // cancel any active touch stroke/hold/transform
+  };
+  // On tablets/phones an app-switch often fires `visibilitychange` (hidden)
+  // rather than `blur` — treat a hide the same way so strokes never hang there.
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') onWindowBlur();
+  };
+
   canvas.addEventListener('contextmenu', onContextMenu);
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerEnd);
   canvas.addEventListener('pointercancel', onPointerEnd);
+  canvas.addEventListener('lostpointercapture', onLostPointerCapture);
   canvas.addEventListener('touchstart', onTouchStart, { passive: false });
   canvas.addEventListener('touchmove', onTouchMove, { passive: false });
   canvas.addEventListener('touchend', onTouchEnd);
   canvas.addEventListener('touchcancel', onTouchEnd);
+  window.addEventListener('blur', onWindowBlur);
+  document.addEventListener('visibilitychange', onVisibility);
 
   return {
     dispose() {
@@ -488,10 +531,13 @@ export function createPointerRouter(
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerEnd);
       canvas.removeEventListener('pointercancel', onPointerEnd);
+      canvas.removeEventListener('lostpointercapture', onLostPointerCapture);
       canvas.removeEventListener('touchstart', onTouchStart);
       canvas.removeEventListener('touchmove', onTouchMove);
       canvas.removeEventListener('touchend', onTouchEnd);
       canvas.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
       recognizer.dispose();
       debug?.dispose();
     },

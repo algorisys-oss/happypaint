@@ -50,6 +50,50 @@ export function rasterizePolygon(
   }
 }
 
+/**
+ * Even-odd fill across *multiple* closed contours into `mask` (writes 1 inside).
+ * Crossings from every contour share one scanline tally, so nested subpaths
+ * (an island inside a path) cancel to a hole — exactly what a vector fill needs.
+ */
+export function rasterizeContoursEvenOdd(
+  mask: Uint8Array,
+  width: number,
+  height: number,
+  contours: SelPoint[][],
+): void {
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const c of contours) {
+    for (const p of c) {
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+  }
+  if (!Number.isFinite(minY)) return;
+  const y0 = Math.max(0, Math.floor(minY));
+  const y1 = Math.min(height - 1, Math.ceil(maxY));
+  const xs: number[] = [];
+  for (let y = y0; y <= y1; y++) {
+    const cy = y + 0.5;
+    xs.length = 0;
+    for (const pts of contours) {
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const a = pts[j];
+        const b = pts[i];
+        if (a.y <= cy === b.y <= cy) continue;
+        xs.push(a.x + ((cy - a.y) / (b.y - a.y)) * (b.x - a.x));
+      }
+    }
+    xs.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const xStart = Math.max(0, Math.round(xs[k]));
+      const xEnd = Math.min(width - 1, Math.round(xs[k + 1]) - 1);
+      if (xEnd < xStart) continue;
+      mask.fill(1, y * width + xStart, y * width + xEnd + 1);
+    }
+  }
+}
+
 export function rectPolygon(a: SelPoint, b: SelPoint): SelPoint[] {
   return [
     { x: a.x, y: a.y },

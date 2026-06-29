@@ -12,7 +12,15 @@
  * this system for parameters it explicitly binds via `BrushDynamics`.
  */
 
-export type SensorType = 'pressure' | 'speed' | 'tilt' | 'angle' | 'distance' | 'fade' | 'random';
+export type SensorType =
+  | 'pressure'
+  | 'speed'
+  | 'tilt'
+  | 'twist'
+  | 'angle'
+  | 'distance'
+  | 'fade'
+  | 'random';
 
 /** A response-curve control point; both axes are 0..1, x ascending. */
 export interface CurvePoint {
@@ -53,8 +61,9 @@ export type CombineMode = 'multiply' | 'add' | 'max' | 'min';
 
 /** How a stamp's rotation is chosen (rotation is an angle, not a 0..1 factor). */
 export interface RotationDynamic {
-  /** tilt = pen tilt azimuth (default), angle = stroke direction, none = 0. */
-  source: 'tilt' | 'angle' | 'none';
+  /** tilt = pen tilt azimuth (default), angle = stroke direction, twist = pen
+   *  barrel rotation, none = 0. */
+  source: 'tilt' | 'angle' | 'twist' | 'none';
   /** Random rotation added each stamp, 0..1 → ±jitter·π. */
   jitter?: number;
 }
@@ -97,6 +106,8 @@ export interface DynamicsState {
   pressure: number;
   speed: number;
   tilt: number;
+  /** Pen barrel rotation mapped to 0..1 (0 = 0°, 1 = 360°). 0 without a sensor. */
+  twist: number;
   /** Stroke direction mapped to 0..1 (0 = −180°, 1 = +180°). */
   angle: number;
   /** Periodic 0..1 along the stroke. */
@@ -194,6 +205,8 @@ export function sensorValue(sensor: SensorType, s: DynamicsState): number {
       return s.speed;
     case 'tilt':
       return s.tilt;
+    case 'twist':
+      return s.twist;
     case 'angle':
       return s.angle;
     case 'distance':

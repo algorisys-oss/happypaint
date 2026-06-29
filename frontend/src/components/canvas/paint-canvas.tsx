@@ -1669,6 +1669,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       raw: number,
       tiltX = 0,
       tiltY = 0,
+      twist = 0,
     ) => {
       const p = screenToDocument(clientToLocal(clientX, clientY), viewportState, viewSize(), docSize());
       return {
@@ -1677,6 +1678,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Normalize raw tilt (±90°) to a unit-ish vector for the brush dynamics.
         tiltX: Math.max(-1, Math.min(1, tiltX / 90)),
         tiltY: Math.max(-1, Math.min(1, tiltY / 90)),
+        // Barrel rotation in degrees (0..360); brush dynamics map it to rotation.
+        twist: ((twist % 360) + 360) % 360,
         t: timeStamp,
       };
     };
@@ -2367,9 +2370,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (anchors.length >= 2) {
         const hex = currentHex();
         const eb = effectiveBrush();
+        // Filling needs a closed contour, so turning Fill on implies closing.
+        const doClose = closed || toolState.penFill;
+        const rgb = hexToRgb01(hex);
         const spec: PathSpec = {
-          subpaths: [{ anchors, closed }],
-          stroke: { brushId: brushState.presetId, size: eb.size, color: hexToRgb01(hex), opacity: eb.opacity },
+          subpaths: [{ anchors, closed: doClose }],
+          stroke: { brushId: brushState.presetId, size: eb.size, color: rgb, opacity: eb.opacity },
+          ...(toolState.penFill ? { fill: { color: rgb, opacity: eb.opacity } } : {}),
         };
         const activeId = documentState.activeLayerId;
         const intoPathLayer = activeId && findLayerMeta(activeId)?.paths?.length ? activeId : null;
@@ -2384,8 +2391,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const p = toDocRaw(e.clientX, e.clientY);
       // ── Curvature mode: each click adds a through-point (no path editing) ──
       if (toolState.penMode === 'curvature') {
-        penCurvePoints = [...penCurvePoints, { x: p.x, y: p.y }];
-        penCursor = p;
+        const sp = penSnapPoint(p);
+        penCurvePoints = [...penCurvePoints, { x: sp.x, y: sp.y }];
+        penCursor = sp;
         markDirty();
         return;
       }
@@ -2398,15 +2406,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (hit) {
             const spec = specs[hit.pathIdx];
             const sub = spec.subpaths[hit.subIdx];
-            // Cmd/Ctrl-click an anchor → delete it (keeps ≥2 per subpath).
-            if ((e.metaKey || e.ctrlKey) && hit.target === 'anchor') {
+            // Cmd/Ctrl-click an anchor → delete it (keeps ≥2 per subpath). The
+            // tablet "delete" edit-mode does the same with a plain tap.
+            if (
+              (e.metaKey || e.ctrlKey || toolState.penEditMode === 'delete') &&
+              hit.target === 'anchor'
+            ) {
               const next = deleteAnchor(sub, hit.anchorIdx);
               if (next !== sub) updatePathObject(id, hit.pathIdx, replaceSub(spec, hit.subIdx, next));
               markDirty();
               return;
             }
-            // Alt-click an anchor → toggle corner ↔ smooth.
-            if (e.altKey && hit.target === 'anchor') {
+            // Alt-click an anchor → toggle corner ↔ smooth. The tablet "convert"
+            // edit-mode does the same with a plain tap.
+            if ((e.altKey || toolState.penEditMode === 'convert') && hit.target === 'anchor') {
               const anchors = toggleAnchorKind(sub.anchors, hit.anchorIdx);
               updatePathObject(id, hit.pathIdx, replaceSub(spec, hit.subIdx, { ...sub, anchors }));
               markDirty();
@@ -2420,8 +2433,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             markDirty();
             return;
           }
-          // Alt-click a segment → insert an anchor (de Casteljau split).
-          if (e.altKey) {
+          // Alt-click a segment → insert an anchor (de Casteljau split). The
+          // tablet "insert" edit-mode does the same with a plain tap.
+          if (e.altKey || toolState.penEditMode === 'insert') {
             const seg = hitPenSegment(p);
             if (seg) {
               const spec = specs[seg.pathIdx];
@@ -2441,9 +2455,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         penCommit(true);
         return;
       }
-      penAnchors = [...penAnchors, { x: p.x, y: p.y, kind: 'corner' }];
+      const sp = penSnapPoint(p);
+      penAnchors = [...penAnchors, { x: sp.x, y: sp.y, kind: 'corner' }];
       penDragIdx = penAnchors.length - 1; // a drag now curves this anchor
-      penCursor = p;
+      penCursor = sp;
       markDirty();
     };
     const penDrag = (e: PointerEvent) => {
@@ -3028,6 +3043,38 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const gridSnapOn = () => guidesState.grid.enabled && guidesState.grid.snap;
 
+    /** Snap a doc point for the Pen tool (gated by `toolState.penSnap`): pull to
+     *  the nearest grid intersection (when a grid is shown), align H/V with the
+     *  previous anchor (when H/V snap is on), and snap onto a nearby existing
+     *  anchor so paths can share points cleanly. */
+    const penSnapPoint = (p: { x: number; y: number }): { x: number; y: number } => {
+      if (!toolState.penSnap) return p;
+      let out = { x: p.x, y: p.y };
+      if (guidesState.grid.enabled) out = snapToGridNode(out);
+      // H/V align to the previous build anchor (axis-lock when within tolerance).
+      const prev = penAnchors[penAnchors.length - 1];
+      if (guidesState.snapHV && prev) {
+        const tol = 8 / viewportState.scale;
+        if (Math.abs(out.x - prev.x) < tol) out.x = prev.x;
+        if (Math.abs(out.y - prev.y) < tol) out.y = prev.y;
+      }
+      // Snap onto a nearby existing anchor (current build + committed paths).
+      const tol = 10 / viewportState.scale;
+      let best: { x: number; y: number } | null = null;
+      let bestD = tol;
+      const consider = (a: { x: number; y: number }) => {
+        const d = Math.hypot(a.x - out.x, a.y - out.y);
+        if (d < bestD) {
+          bestD = d;
+          best = { x: a.x, y: a.y };
+        }
+      };
+      for (let i = 0; i < penAnchors.length - 1; i++) consider(penAnchors[i]);
+      const specs = activePathSpecs();
+      if (specs) for (const s of specs) for (const sub of s.subpaths) for (const a of sub.anchors) consider(a);
+      return best ?? out;
+    };
+
     /** Arm line snapping (perspective VPs, H/V, and/or grid) for a stroke
      * starting at doc point `o`; the axis is chosen on the first moves. Grid
      * snap anchors the line to the nearest grid intersection. */
@@ -3499,7 +3546,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const color = hexToRgb01(hex);
         // Grid snap: start the stroke exactly on the nearest grid intersection
         // (so there's no lead-in tail before the axis locks).
-        const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY);
+        const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist);
         if (gridSnapOn()) {
           const n = snapToGridNode(fp);
           fp.x = n.x;
@@ -3662,7 +3709,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const snapping = snapLine !== null || snapOrigin !== null || snapCurve !== null;
         engine.continueStroke(
           (events.length > 0 ? events : [e]).map((ev) => {
-            const sp = toDocPoint(ev.clientX, ev.clientY, ev.timeStamp, ev.pressure, ev.tiltX, ev.tiltY);
+            const sp = toDocPoint(ev.clientX, ev.clientY, ev.timeStamp, ev.pressure, ev.tiltX, ev.tiltY, ev.twist);
             if (snapping) {
               const s = applySnap({ x: sp.x, y: sp.y });
               sp.x = s.x;

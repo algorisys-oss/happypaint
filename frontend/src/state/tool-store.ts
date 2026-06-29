@@ -62,6 +62,16 @@ const [state, setState] = createStore<{
   /** Pen sub-mode: 'pen' = place anchors (corner/curve); 'curvature' = click
    *  through-points and a smooth Catmull-Rom curve is fitted through them. */
   penMode: 'pen' | 'curvature';
+  /** Pen tool: fill closed paths with the current colour (in addition to the
+   *  stroked outline). The fill sits under the stroke. */
+  penFill: boolean;
+  /** Pen tool: snap newly-placed anchors to the grid / H-V guides when guides
+   *  are enabled (mirrors the brush-stroke grid snap). */
+  penSnap: boolean;
+  /** Pen tool: keyboard-free edit mode for tablets. 'normal' = drag to reshape;
+   *  'insert' = tap a segment to add an anchor; 'delete' = tap an anchor to remove
+   *  it. Desktop Alt/Cmd modifiers still work regardless. */
+  penEditMode: 'normal' | 'insert' | 'delete' | 'convert';
 }>({
   tool: 'brush',
   fillTolerance: 0.15,
@@ -76,6 +86,9 @@ const [state, setState] = createStore<{
   textPanelOpen: true,
   penConstrain: false,
   penMode: 'pen',
+  penFill: false,
+  penSnap: false,
+  penEditMode: 'normal',
 });
 
 export const toolState = state;
@@ -120,6 +133,21 @@ export function togglePenConstrain(on?: boolean): void {
 /** Set the Pen sub-mode (anchor pen vs Catmull-Rom curvature). */
 export function setPenMode(mode: 'pen' | 'curvature'): void {
   setState('penMode', mode);
+}
+
+/** Toggle filling closed Pen paths with the current colour. */
+export function togglePenFill(on?: boolean): void {
+  setState('penFill', (current) => on ?? !current);
+}
+
+/** Toggle snapping Pen anchors to the grid / H-V guides. */
+export function togglePenSnap(on?: boolean): void {
+  setState('penSnap', (current) => on ?? !current);
+}
+
+/** Set the Pen tablet edit mode (normal / insert / delete / convert). */
+export function setPenEditMode(mode: 'normal' | 'insert' | 'delete' | 'convert'): void {
+  setState('penEditMode', mode);
 }
 
 export function setLiquifyMode(mode: LiquifyMode): void {

@@ -23,6 +23,7 @@ import Waves from 'lucide-solid/icons/waves';
 import Triangle from 'lucide-solid/icons/triangle';
 import Spline from 'lucide-solid/icons/spline';
 import PenTool from 'lucide-solid/icons/pen-tool';
+import Magnet from 'lucide-solid/icons/magnet';
 import Check from 'lucide-solid/icons/check';
 import CircleDashed from 'lucide-solid/icons/circle-dashed';
 import Fingerprint from 'lucide-solid/icons/fingerprint-pattern';
@@ -143,10 +144,13 @@ import {
   setSelectTolerance,
   setSmudgeStrength,
   setPenMode,
+  setPenEditMode,
   setTextPanelOpen,
   setTool,
   toggleFillShapeMode,
   togglePenConstrain,
+  togglePenFill,
+  togglePenSnap,
   toggleSelectContiguous,
   toolState,
 } from '../../state/tool-store';
@@ -1320,6 +1324,38 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
           >
             <Triangle size={ICON_SIZE} />
           </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.penFill }}
+            data-tip="Fill — fill the closed path with the current colour (implies closing the shape; the fill sits under the stroke)"
+            aria-label="Fill closed path"
+            onClick={() => togglePenFill()}
+          >
+            <PaintBucket size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.penSnap }}
+            data-tip="Snap — pull new anchors to the grid, the H/V axes, and nearby existing points"
+            aria-label="Snap anchors to grid/guides"
+            onClick={() => togglePenSnap()}
+          >
+            <Magnet size={ICON_SIZE} />
+          </button>
+          <select
+            class="brush-panel__select"
+            value={toolState.penEditMode}
+            title="Tablet edit mode — keyboard-free editing of an existing path (desktop Alt/Cmd still work)"
+            aria-label="Pen edit mode"
+            onChange={(e) =>
+              setPenEditMode(e.currentTarget.value as 'normal' | 'insert' | 'delete' | 'convert')
+            }
+          >
+            <option value="normal">Edit: Move</option>
+            <option value="insert">Edit: Add pt</option>
+            <option value="delete">Edit: Delete pt</option>
+            <option value="convert">Edit: Corner⇄Smooth</option>
+          </select>
         </div>
       </Show>
 

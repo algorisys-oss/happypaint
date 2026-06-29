@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.127.0](0.127.0.md) — Light theme, Pen fill/snap/tablet editing, pen twist
 - [0.126.0](0.126.0.md) — Version corrected forward (from 0.5.0)
 - [0.5.0](0.5.0.md) — Version reset (from 0.125.1)
 - [0.125.1](0.125.1.md) — Fan-corner dabs: investigated & dropped
