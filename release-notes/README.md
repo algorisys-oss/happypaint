@@ -32,6 +32,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ## Index
 <!-- newest first; add a line here in the same commit as each release -->
 
+- [0.119.4](0.119.4.md) — Recover artwork after a graphics reset
 - [0.119.3](0.119.3.md) — Opacity works on wet brushes
 - [0.119.2](0.119.2.md) — Taper for no-pressure styluses
 - [0.119.1](0.119.1.md) — Mask operations are undoable

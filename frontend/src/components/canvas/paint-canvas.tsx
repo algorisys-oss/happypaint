@@ -150,6 +150,12 @@ interface PaintCanvasProps {
   initialLayers?: InitialNode[];
   /** Fired after a canvas resize so the editor can reflow its size props. */
   onDocResized?: (width: number, height: number) => void;
+  /**
+   * Re-read this document's layers from persistence (IndexedDB autosave). Used
+   * to recover the artwork after a WebGL context loss/restore wipes the GPU
+   * textures. Returns null if nothing is stored.
+   */
+  onRequestReloadLayers?: () => Promise<InitialNode[] | null>;
 }
 
 const AUTOSAVE_DELAY_MS = 2000;
@@ -410,6 +416,30 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       onHistoryChange: setHistoryAvailability,
       onLayersChanged: setLayersMeta,
       onContentChanged: bumpContentVersion,
+      onContextRestored: () => {
+        // The GPU context was lost (tab backgrounded, driver reset) then
+        // restored — every layer texture is gone and the engine rebuilt a blank
+        // document. Reload the artwork from the IndexedDB autosave so the user
+        // doesn't silently lose their drawing. Autosave also flushes on
+        // visibilitychange-hidden, which is the usual context-loss trigger, so
+        // recovery is typically complete.
+        if (replayActive || replayState.exporting) return;
+        flashNotice('Graphics were reset — restoring your drawing…', 4000);
+        void (async () => {
+          try {
+            const layers = await props.onRequestReloadLayers?.();
+            if (layers && layers.length > 0) {
+              engine.loadLayers(layers, documentState.activeLayerId);
+              markDirty();
+              flashNotice('Drawing restored from your last save', 3000);
+            } else {
+              flashNotice('Graphics were reset — reopen from the gallery to restore', 6000);
+            }
+          } catch {
+            flashNotice('Could not restore after a graphics reset — reopen from the gallery', 6000);
+          }
+        })();
+      },
       onSelectionChanged: setSelectionActive,
       onDocSizeChanged: (w, h) => {
         // Bubble the new dimensions up so the editor reflows its size props

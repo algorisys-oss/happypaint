@@ -730,6 +730,7 @@ const Editor: Component = () => {
                   documentId={doc().id}
                   initialLayers={doc().layers}
                   onDocResized={(w, h) => setSizeOverride({ w, h })}
+                  onRequestReloadLayers={async () => (await loadDoc(doc().id))?.layers ?? null}
                 />
                 <BrushHud />
                 <Notice />

@@ -103,6 +103,13 @@ export interface PaintEngineOptions {
   onLayersChanged?: (layers: LayerMeta[], activeLayerId: string | null) => void;
   /** Called whenever layer pixel content changes (thumbnails refresh). */
   onContentChanged?: () => void;
+  /**
+   * Called after the WebGL context was lost and restored. Reinitialize() has
+   * already rebuilt the GL objects but with a BLANK document — the GPU wiped
+   * every texture — so the host should reload the document's pixels (e.g. from
+   * the IndexedDB autosave) via `loadLayers`, or the artwork is gone.
+   */
+  onContextRestored?: () => void;
   /** Called whenever a committed selection appears or is cleared. */
   onSelectionChanged?: (hasSelection: boolean) => void;
   /** Called when the document's pixel dimensions change (canvas resize). */
@@ -337,7 +344,10 @@ export class PaintEngine {
     };
     this.handleContextRestored = () => {
       this.contextLost = false;
-      this.reinitialize();
+      this.reinitialize(); // rebuilds GL objects, but the document is blank
+      // The GPU wiped every layer texture; ask the host to reload the pixels
+      // (autosave) before we present, else the user sees an empty canvas.
+      this.options.onContextRestored?.();
       this.options.onNeedsRender?.();
     };
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
