@@ -2048,6 +2048,18 @@ body {
   transform: none;
 }
 
+/* Vertical tool dock: open tooltips to the RIGHT of the icon (a rail flyout,
+   like Procreate/VSCode) instead of centred-below — the dock defaults to the
+   left edge, where a centred tooltip spills past the left screen corner. */
+.toolbar--vertical [data-tip]:hover::after,
+.toolbar--vertical [data-tip]:focus-visible::after {
+  top: 50%;
+  bottom: auto;
+  left: calc(100% + 6px);
+  right: auto;
+  transform: translateY(-50%);
+}
+
 .toolbar__control {
   display: inline-flex;
   align-items: center;
