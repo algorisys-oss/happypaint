@@ -1,6 +1,7 @@
 import type { ParentComponent } from 'solid-js';
 import { ErrorBoundary } from 'solid-js';
 import PwaUpdate from './components/pwa-update/pwa-update';
+import Notice from './components/notice/notice';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
 
 /**
@@ -15,6 +16,9 @@ const App: ParentComponent = (props) => {
       <ErrorBoundary fallback={(err, reset) => <ErrorFallback err={err} reset={reset} />}>
         {props.children}
       </ErrorBoundary>
+      {/* App-wide toast: mounted once here so flashNotice() shows on every route
+          (gallery, editor, …), including global async-error surfacing. */}
+      <Notice />
       <PwaUpdate />
     </div>
   );

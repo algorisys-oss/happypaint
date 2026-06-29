@@ -2385,7 +2385,9 @@ body {
 
 /* Transient status toast (bottom-centre, above the canvas). */
 .notice {
-  position: absolute;
+  /* Fixed to the viewport so it shows on any route (mounted once in the app
+     shell), not just inside the editor. */
+  position: fixed;
   left: 50%;
   bottom: 2.4rem;
   transform: translateX(-50%);
@@ -2397,7 +2399,7 @@ body {
   font-size: 0.8rem;
   white-space: nowrap;
   pointer-events: none;
-  z-index: 30;
+  z-index: 400;
   animation: notice-in 120ms ease-out;
 }
 

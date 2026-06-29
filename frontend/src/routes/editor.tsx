@@ -24,7 +24,6 @@ import ViewMenu from '../components/view-menu/view-menu';
 import ToolMenu from '../components/tool-menu/tool-menu';
 import AppLogo from '../components/app-logo/app-logo';
 import BrushHud from '../components/brush-hud/brush-hud';
-import Notice from '../components/notice/notice';
 import ColorDropHud from '../components/color-drop/color-drop-hud';
 import TextPanel from '../components/text-panel/text-panel';
 import ReferenceWindow from '../components/reference-window/reference-window';
@@ -744,7 +743,6 @@ const Editor: Component = () => {
                   onRequestReloadLayers={async () => (await loadDoc(doc().id))?.layers ?? null}
                 />
                 <BrushHud />
-                <Notice />
                 <ColorDropHud />
                 <ReplayBar />
                 <Show when={toolState.tool === 'text' && toolState.textPanelOpen}>

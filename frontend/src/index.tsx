@@ -5,10 +5,34 @@ import { HashRouter, Route } from '@solidjs/router';
 import { lazy } from 'solid-js';
 import App from './app';
 import { initCloudStorage } from './storage/cloud';
+import { flashNotice } from './state/ui-store';
 import './styles/global.css';
 
 // Register cloud storage providers + restore the last-used session (once).
 initCloudStorage();
+
+// Surface otherwise-invisible async failures (rejected promises, errors thrown
+// from timers/handlers) as a toast — the render <ErrorBoundary> only catches
+// synchronous render errors. Debounced + filtered so benign/noisy events don't
+// spam; the real error still goes to the console for debugging.
+let lastAsyncNotice = 0;
+function surfaceAsyncError(reason: unknown): void {
+  const name = typeof reason === 'object' && reason ? (reason as { name?: string }).name : undefined;
+  const msg = reason instanceof Error ? reason.message : String(reason ?? '');
+  if (name === 'AbortError') return; // navigated-away fetch, cancelled work
+  if (/ResizeObserver loop/i.test(msg)) return; // benign browser warning
+  const now = Date.now();
+  if (now - lastAsyncNotice < 6000) return; // at most one toast per ~6s
+  lastAsyncNotice = now;
+  console.error('[unhandled]', reason);
+  flashNotice('Something went wrong — your latest changes are autosaved', 4000);
+}
+window.addEventListener('unhandledrejection', (e) => surfaceAsyncError(e.reason));
+window.addEventListener('error', (e) => {
+  // Bubble-phase window 'error' carries real JS runtime errors (resource-load
+  // errors only reach window in the capture phase, which we don't listen on).
+  if (e.error) surfaceAsyncError(e.error);
+});
 
 const Gallery = lazy(() => import('./routes/gallery'));
 const Editor = lazy(() => import('./routes/editor'));

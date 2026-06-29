@@ -32,6 +32,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ## Index
 <!-- newest first; add a line here in the same commit as each release -->
 
+- [0.119.8](0.119.8.md) — Background errors no longer vanish silently
 - [0.119.7](0.119.7.md) — Tool-dock tooltips stay on screen
 - [0.119.6](0.119.6.md) — Friendlier empty & error states
 - [0.119.5](0.119.5.md) — No more white-screen crashes
