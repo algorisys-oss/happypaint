@@ -1,6 +1,7 @@
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { createFramebuffer, createTexture } from './renderer/gl-utils';
 import type { TextSpec } from './text/text-renderer';
+import type { PathSpec } from './stroke/bezier-path';
 
 /**
  * Layer — a single paintable bitmap, stored as a GPU texture with a
@@ -59,6 +60,13 @@ export interface Layer {
    */
   texts?: TextSpec[];
   /**
+   * Present & non-empty ⇒ a **vector path (object) layer**: its content is one or
+   * more editable bezier `PathSpec`s, rasterized (stroked/filled) into the texture
+   * for compositing. Like text, painting is disabled until converted to a paint
+   * layer, and pixel-only ops auto-rasterize (drop the specs). Parallels `texts`.
+   */
+  paths?: PathSpec[];
+  /**
    * Present ⇒ a non-destructive **adjustment layer**: it owns no pixels of its
    * own; at composite time it runs `adjustmentKind` (with `adjustmentParams`)
    * over the composite of the layers below it. With `clipped`/`inheritAlpha`
@@ -95,6 +103,11 @@ export interface Layer {
 /** True ⇒ a text/object layer (has at least one text object). */
 export function isTextLayer(node: LayerNode): boolean {
   return node.kind === 'layer' && !!node.texts && node.texts.length > 0;
+}
+
+/** True ⇒ a vector path (object) layer (has at least one path object). */
+export function isPathLayer(node: LayerNode): boolean {
+  return node.kind === 'layer' && !!(node as Layer).paths && (node as Layer).paths!.length > 0;
 }
 
 /** True ⇒ a non-destructive adjustment layer (composites a filter over layers below).

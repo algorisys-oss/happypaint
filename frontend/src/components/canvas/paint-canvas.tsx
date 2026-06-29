@@ -42,8 +42,10 @@ import { getTip } from '../../engine/brush/brush-tips';
 import { currentHex, pushRecent, setHex } from '../../state/color-store';
 import {
   activeLayerClearBlock,
+  addPathObject,
   addTextObject,
   bumpContentVersion,
+  createPathLayer,
   createTextLayer,
   documentState,
   findLayerMeta,
@@ -114,7 +116,7 @@ import { documentToScreen, screenToDocument } from '../../utils/coords';
 import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
 import { constrainHandleVec, flattenSubpath } from '../../engine/stroke/bezier-path';
-import type { PathAnchor } from '../../engine/stroke/bezier-path';
+import type { PathAnchor, PathSpec } from '../../engine/stroke/bezier-path';
 
 /**
  * PaintCanvas — mounts the display <canvas>, owns the render loop, and wires
@@ -295,6 +297,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   const activeIsTextLayer = () => {
     const id = documentState.activeLayerId;
     return !!id && !!findLayerMeta(id)?.texts?.length;
+  };
+  const activeIsPathLayer = () => {
+    const id = documentState.activeLayerId;
+    return !!id && !!findLayerMeta(id)?.paths?.length;
   };
   const activeIsAdjustmentLayer = () => {
     const id = documentState.activeLayerId;
@@ -1231,6 +1237,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       removeTextObject: (id, index) => engine.removeTextObject(id, index),
       textLayerAt: (p) => engine.textLayerAt(p),
       rasterizeTextLayer: (id) => engine.rasterizeTextLayer(id),
+      createPathLayer: (spec) => engine.createPathLayer(spec),
+      addPathObject: (id, spec) => engine.addPathObject(id, spec),
+      updatePathObject: (id, index, spec) => engine.updatePathObject(id, index, spec),
+      removePathObject: (id, index) => engine.removePathObject(id, index),
+      rasterizePathLayer: (id) => engine.rasterizePathLayer(id),
       stampVisible: () => {
         const id = engine.stampVisible();
         markDirty();
@@ -2241,20 +2252,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       penCursor = null;
       penDragIdx = -1;
     };
-    /** Bake the path into the active layer as one brush stroke, then reset. */
+    /** Commit the path as an editable object on a vector path layer (a new layer,
+     *  or appended to the active path layer), then reset. The layer rasterizes it
+     *  with the active brush; the spec stays for re-editing (Phase 4). */
     const penCommit = (closed: boolean) => {
       if (penAnchors.length >= 2) {
-        const poly = flattenSubpath({ anchors: penAnchors, closed }, 2);
         const hex = currentHex();
-        const ctx: ShapeCtx = {
-          kind: 'brush',
-          eb: effectiveBrush(),
-          color: hexToRgb01(hex),
-          erase: false,
-          sym: strokeSymmetry(),
+        const eb = effectiveBrush();
+        const spec: PathSpec = {
+          subpaths: [{ anchors: penAnchors, closed }],
+          stroke: { brushId: brushState.presetId, size: eb.size, color: hexToRgb01(hex), opacity: eb.opacity },
         };
-        restrokePath(poly, ctx);
-        engine.endStroke();
+        const activeId = documentState.activeLayerId;
+        const intoPathLayer = activeId && findLayerMeta(activeId)?.paths?.length ? activeId : null;
+        if (intoPathLayer) addPathObject(intoPathLayer, spec);
+        else createPathLayer(spec);
         pushRecent(hex);
       }
       penReset();
@@ -3092,6 +3104,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // to a paint layer first. Liquify/adjustments instead auto-rasterize.
         if (isPaintTool(tool) && activeIsTextLayer()) {
           flashNotice('Text layer — “Convert to paint layer” to draw on it');
+          return;
+        }
+        if (isPaintTool(tool) && activeIsPathLayer()) {
+          flashNotice('Path layer — “Convert to paint layer” to draw on it');
           return;
         }
         // Adjustment layers hold no pixels — block painting unless the mask is

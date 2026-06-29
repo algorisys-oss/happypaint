@@ -2,6 +2,7 @@ import { BrushEngine } from './brush/brush-engine';
 import type { SymmetryTransform } from './brush/brush-engine';
 import { applyTransform } from './brush/symmetry';
 import type { BrushSettings } from './brush/brush-presets';
+import { getPreset } from './brush/brush-presets';
 import { SmudgeRenderer } from './brush/smudge-renderer';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { AdjustmentRenderer, defaultParams, isIdentity } from './adjustments/adjustment-renderer';
@@ -17,7 +18,7 @@ import type { Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { tileKeyToRect } from './history/tile-grid';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
-import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isTextLayer } from './layer';
+import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
 import { rasterizeTexts, textSpecBounds } from './text/text-renderer';
@@ -52,6 +53,8 @@ import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, s
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
+import type { PathSpec } from './stroke/bezier-path';
+import { flattenSubpath } from './stroke/bezier-path';
 import type { Size, ViewportState } from '../utils/coords';
 
 export type { DocTransform };
@@ -81,6 +84,8 @@ export interface InitialNode {
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
   text?: TextSpec;
+  /** Present & non-empty ⇒ a vector path (object) layer. */
+  paths?: PathSpec[];
   /** Present ⇒ rebuild as a non-destructive adjustment layer. */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -142,6 +147,8 @@ export interface LayerMeta {
   children?: LayerMeta[];
   /** Present & non-empty ⇒ a text (vector/object) layer; the editable objects. */
   texts?: TextSpec[];
+  /** Present & non-empty ⇒ a vector path (object) layer; the editable paths. */
+  paths?: PathSpec[];
   /** Present ⇒ a non-destructive adjustment layer of this kind. */
   adjustmentKind?: AdjustmentKind;
   /** The adjustment layer's current parameters (re-editable). */
@@ -166,6 +173,8 @@ export interface SerializedNode {
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
   text?: TextSpec;
+  /** Present & non-empty ⇒ a vector path (object) layer. */
+  paths?: PathSpec[];
   /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -197,6 +206,8 @@ export interface FileLayerData {
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
   text?: TextSpec;
+  /** Present & non-empty ⇒ a vector path (object) layer. */
+  paths?: PathSpec[];
   /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -372,7 +383,7 @@ export class PaintEngine {
     const layer = this.activeLayer();
     // Painting is disabled on text (vector/object) layers — convert to a paint
     // layer first (the UI surfaces a hint and blocks before reaching here).
-    if (!layer || !layer.visible || layer.locked || isTextLayer(layer)) return;
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer)) return;
     // Adjustment layers hold no pixels, but their MASK is paintable — block a
     // stroke unless the mask is the active target.
     if (isAdjustmentLayer(layer) && !(layer.maskActive && layer.maskTexture)) return;
@@ -1117,7 +1128,7 @@ export class PaintEngine {
   floodFill(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): void {
     if (this.contextLost || this.interactionActive) return;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isAdjustmentLayer(layer)) return;
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
     this.record('floodFill', { point, color, tolerance, grow });
     const pixels = this.readLayerRegion(layer, this.fullRect());
     const res = this.computeFill(
@@ -1155,7 +1166,7 @@ export class PaintEngine {
   beginColorDrop(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): boolean {
     if (this.contextLost || this.interactionActive || this.colorDrop) return false;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isAdjustmentLayer(layer)) return false;
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return false;
     this.colorDrop = { layer, original: this.readLayerRegion(layer, this.fullRect()), last: null };
     this.updateColorDrop(point, color, tolerance, grow);
     return true;
@@ -1224,7 +1235,7 @@ export class PaintEngine {
     if (this.contextLost || this.interactionActive) return;
     if (points.length < 3) return;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isAdjustmentLayer(layer)) return;
+    if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
     this.record('fillShape', { points, color, symmetry });
     const { width: w, height: h } = this.doc;
 
@@ -1581,7 +1592,7 @@ export class PaintEngine {
         // Distort/warp always bake to pixels (no resolution-independent text path).
         this.record(warpMoved ? 'warp' : 'distort', warpMoved ? { points: s.warp } : { corners: s.quad });
         const after = this.readLayerRegion(s.layer, this.fullRect());
-        if (isTextLayer(s.layer)) {
+        if (isTextLayer(s.layer) || isPathLayer(s.layer)) {
           this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
         } else {
           this.history.push(
@@ -1598,8 +1609,9 @@ export class PaintEngine {
           this.commitTextTransform(s);
         } else {
           const after = this.readLayerRegion(s.layer, this.fullRect());
-          if (isTextLayer(s.layer)) {
-            // A non-uniform stretch can't be a font size → rasterize the text.
+          if (isTextLayer(s.layer) || isPathLayer(s.layer)) {
+            // A non-uniform text stretch can't be a font size, and path layers
+            // don't (yet) transform their specs → bake to pixels.
             this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
           } else {
             this.history.push(
@@ -1781,7 +1793,7 @@ export class PaintEngine {
   ): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || isTextLayer(layer) || isAdjustmentLayer(layer)) return;
+    if (!layer || !layer.visible || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
     const smoother = createSmoother(0.3);
     const smudgeSpacing = Math.max(1, size * 0.25);
     const sampler = createStrokeSampler(() => smudgeSpacing); // smudge size is constant
@@ -1901,7 +1913,7 @@ export class PaintEngine {
   beginGradient(opacity: number): void {
     if (this.contextLost || this.interactionActive) return;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible || isTextLayer(layer) || isAdjustmentLayer(layer)) return;
+    if (!layer || !layer.visible || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
     this.clearStrokeBuffer();
     // Reuses the active-stroke overlay for live preview + flatten.
     this.activeStroke = { opacity, erase: false, layerId: layer.id, blendMode: 'normal' };
@@ -2123,6 +2135,11 @@ export class PaintEngine {
       case 'updateTextObject': this.updateTextObject(a.id as string, a.index as number, a.spec as TextSpec); break;
       case 'removeTextObject': this.removeTextObject(a.id as string, a.index as number); break;
       case 'rasterizeTextLayer': this.rasterizeTextLayer(a.id as string); break;
+      case 'createPathLayer': this.createPathLayer(a.spec as PathSpec, a.id as string); break;
+      case 'addPathObject': this.addPathObject(a.id as string, a.spec as PathSpec); break;
+      case 'updatePathObject': this.updatePathObject(a.id as string, a.index as number, a.spec as PathSpec); break;
+      case 'removePathObject': this.removePathObject(a.id as string, a.index as number); break;
+      case 'rasterizePathLayer': this.rasterizePathLayer(a.id as string); break;
       case 'moveTextObject':
         if (this.beginTextMove(a.id as string, a.index as number)) {
           this.updateTextMove(a.dx as number, a.dy as number);
@@ -2184,6 +2201,7 @@ export class PaintEngine {
       maskEnabled: isGroup(n) ? true : n.maskEnabled !== false,
       children: isGroup(n) ? n.children.map(meta) : undefined,
       texts: isGroup(n) ? undefined : n.texts,
+      paths: isGroup(n) ? undefined : n.paths,
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
       adjustmentParams: isGroup(n) ? undefined : n.adjustmentParams,
     });
@@ -2790,24 +2808,29 @@ export class PaintEngine {
     const entry = createLayerRegionEntry(this.gl, layer, rect, before, after, () =>
       this.contentChanged(),
     );
+    // Drop the object specs (text or path) — the layer becomes plain pixels.
     const prevTexts = layer.texts;
-    if (prevTexts) {
+    const prevPaths = layer.paths;
+    if (prevTexts || prevPaths) {
       layer.texts = undefined;
+      layer.paths = undefined;
       this.layersChanged();
     }
     this.history.push({
       bytes: entry.bytes,
       undo: () => {
         entry.undo();
-        if (prevTexts) {
+        if (prevTexts || prevPaths) {
           layer.texts = prevTexts;
+          layer.paths = prevPaths;
           this.layersChanged();
         }
       },
       redo: () => {
         entry.redo();
-        if (prevTexts) {
+        if (prevTexts || prevPaths) {
           layer.texts = undefined;
+          layer.paths = undefined;
           this.layersChanged();
         }
       },
@@ -2912,6 +2935,132 @@ export class PaintEngine {
     if (!layer || !isTextLayer(layer)) return;
     this.record('rasterizeTextLayer', { id });
     layer.texts = undefined;
+    this.layersChanged();
+  }
+
+  // ── Vector path (object) layers — parallels the text-layer methods above ──
+
+  /** Rasterize a layer's `paths[]` into its texture: clear, then stroke (and
+   *  later fill) each path. Stroked through the real brush engine so paths
+   *  inherit the preset's textured nib. */
+  private renderPathLayer(layer: Layer): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    for (const spec of layer.paths ?? []) this.rasterizePathSpec(layer, spec);
+    layer.displayScale = undefined; // content changed → regenerate any crisp display texture
+  }
+
+  /** Stroke one PathSpec into `layer.framebuffer` via the brush engine. */
+  private rasterizePathSpec(layer: Layer, spec: PathSpec): void {
+    const s = spec.stroke;
+    if (!s) return; // fill is a later increment; the Pen produces strokes
+    const brush: BrushSettings = { ...getPreset(s.brushId), size: s.size, opacity: 1 };
+    const color: Rgb = s.color;
+    for (const sub of spec.subpaths) {
+      const poly = flattenSubpath(sub, 2);
+      if (poly.length < 2) continue;
+      this.clearStrokeBuffer();
+      this.brushEngine.begin(
+        brush,
+        color,
+        { framebuffer: this.strokeFramebuffer, width: this.doc.width, height: this.doc.height, mask: null },
+        { x: poly[0].x, y: poly[0].y, pressure: 1 },
+      );
+      this.brushEngine.add(poly.slice(1).map((p) => ({ x: p.x, y: p.y, pressure: 1 })));
+      this.brushEngine.end();
+      this.compositor.drawTextureOnto(
+        layer.framebuffer,
+        this.strokeTexture,
+        this.doc,
+        s.opacity,
+        brush.blendMode ?? 'normal',
+        0,
+        0,
+        false,
+      );
+    }
+  }
+
+  /** Snapshot → mutate the paths → re-rasterize → push one undo entry. */
+  private mutatePathLayer(layer: Layer, mutate: () => void): void {
+    const rect = this.fullRect();
+    const before = this.readLayerRegion(layer, rect);
+    mutate();
+    this.renderPathLayer(layer);
+    const after = this.readLayerRegion(layer, rect);
+    this.history.push(
+      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+    );
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /** New vector-path layer holding one path object; returns its id. */
+  createPathLayer(spec: PathSpec, layerId?: string): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const paths = [structuredClone(spec)];
+    let newId: string | null = null;
+    this.addFilledLayer(
+      'Path',
+      (layer) => {
+        layer.paths = paths;
+        newId = layer.id;
+        this.renderPathLayer(layer);
+      },
+      layerId,
+    );
+    if (newId) this.record('createPathLayer', { spec, id: newId });
+    return newId;
+  }
+
+  /** Append a path object to an existing path layer. */
+  addPathObject(id: string, spec: PathSpec): void {
+    if (this.contextLost || this.activeStroke) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return;
+    this.record('addPathObject', { id, spec });
+    this.mutatePathLayer(layer, () => {
+      layer.paths = [...(layer.paths ?? []), structuredClone(spec)];
+    });
+  }
+
+  /** Replace one path object on a layer and re-rasterize. */
+  updatePathObject(id: string, index: number, spec: PathSpec): void {
+    if (this.contextLost || this.activeStroke) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return;
+    if (index < 0 || index >= layer.paths!.length) return;
+    this.record('updatePathObject', { id, index, spec });
+    this.mutatePathLayer(layer, () => {
+      const next = [...layer.paths!];
+      next[index] = structuredClone(spec);
+      layer.paths = next;
+    });
+  }
+
+  /** Remove one path object (layer becomes a plain paint layer if it was the last). */
+  removePathObject(id: string, index: number): void {
+    if (this.contextLost || this.activeStroke) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return;
+    if (index < 0 || index >= layer.paths!.length) return;
+    this.record('removePathObject', { id, index });
+    this.mutatePathLayer(layer, () => {
+      const next = layer.paths!.filter((_, k) => k !== index);
+      layer.paths = next.length ? next : undefined;
+    });
+  }
+
+  /** Drop a path layer's objects → a plain (non-editable) paint layer. */
+  rasterizePathLayer(id: string): void {
+    if (this.contextLost) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer)) return;
+    this.record('rasterizePathLayer', { id });
+    layer.paths = undefined;
     this.layersChanged();
   }
 
@@ -3774,7 +3923,7 @@ export class PaintEngine {
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
-        alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts,
+        alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
@@ -3805,6 +3954,7 @@ export class PaintEngine {
       alphaLock: layer.alphaLock,
       inheritAlpha: layer.inheritAlpha,
       texts: layer.texts,
+      paths: layer.paths,
       adjustmentKind: layer.adjustmentKind,
       adjustmentParams: layer.adjustmentParams,
       png,
@@ -3899,6 +4049,7 @@ export class PaintEngine {
       layer.inheritAlpha = s.inheritAlpha ?? false;
       const texts = normalizeTexts(s);
       if (texts) layer.texts = texts;
+      if (s.paths && s.paths.length > 0) layer.paths = s.paths;
       if (s.adjustmentKind) {
         layer.adjustmentKind = s.adjustmentKind;
         layer.adjustmentParams = s.adjustmentParams ?? defaultParams(s.adjustmentKind);

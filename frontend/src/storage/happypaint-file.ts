@@ -3,6 +3,7 @@ import type { BlendMode } from '../engine/layer';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
+import type { PathSpec } from '../engine/stroke/bezier-path';
 import { DEFAULT_DPI } from './document-db';
 
 /**
@@ -28,7 +29,8 @@ const MAGIC = 'HPNT';
 // v4: text layers hold multiple objects (node.texts[]); v3 had a single node.text
 // (still read via back-compat); v2 added doc.dpi.
 // v5: per-layer non-destructive masks (full-canvas grayscale PNG chunk).
-const VERSION = 5;
+// v6: vector path (object) layers (node.paths[]); additive — v≤5 files read fine.
+const VERSION = 6;
 const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
 
 export const HAPPYPAINT_EXT = '.happypaint';
@@ -73,6 +75,8 @@ interface ManifestNode {
   texts?: TextSpec[];
   /** @deprecated v3 single-text field; read via back-compat into `texts`. */
   text?: TextSpec;
+  /** Present ⇒ vector path (object) layer (v6+). */
+  paths?: PathSpec[];
   /** Present ⇒ non-destructive adjustment layer (carries no pixel chunk) (v5+). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -115,6 +119,8 @@ export interface DecodedNode {
   maskPng?: Blob;
   /** Present ⇒ text (vector/object) layer. */
   texts?: TextSpec[];
+  /** Present ⇒ vector path (object) layer. */
+  paths?: PathSpec[];
   /** Present ⇒ non-destructive adjustment layer. */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -167,7 +173,7 @@ export async function encodeHappyPaint(
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.png && n.bbox) {
@@ -235,7 +241,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha,
-      bbox: n.bbox, png: png ?? undefined, maskPng: maskPng ?? undefined, texts,
+      bbox: n.bbox, png: png ?? undefined, maskPng: maskPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
   };

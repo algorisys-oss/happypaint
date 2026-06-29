@@ -42,7 +42,7 @@ export async function fileLayersToInitial(
     const node: InitialNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     // Place the bbox-cropped PNG back onto a full-document canvas → a bitmap the

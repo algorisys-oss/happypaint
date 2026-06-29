@@ -112,6 +112,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       inheritAlpha: n.inheritAlpha ?? false,
       // Back-compat: old docs stored a single `text`; lift into `texts`.
       texts: n.texts ?? (n.text ? [n.text] : undefined),
+      paths: n.paths,
       adjustmentKind: n.adjustmentKind,
       adjustmentParams: n.adjustmentParams,
     };

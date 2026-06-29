@@ -3,6 +3,7 @@ import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adj
 import type { LayerMeta } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
+import type { PathSpec } from '../engine/stroke/bezier-path';
 import type { SelMode } from '../engine/selection/selection';
 
 /**
@@ -74,6 +75,16 @@ export interface DocumentHandler {
   textLayerAt(p: { x: number; y: number }): { id: string; index: number; spec: TextSpec } | null;
   /** Drop a text layer's objects, converting it to a plain (non-editable) paint layer. */
   rasterizeTextLayer(id: string): void;
+  /** Create a new vector path (object) layer with one path; returns its id. */
+  createPathLayer(spec: PathSpec): string | null;
+  /** Append a path object to an existing path layer. */
+  addPathObject(id: string, spec: PathSpec): void;
+  /** Replace one path object on a layer and re-rasterize. */
+  updatePathObject(id: string, index: number, spec: PathSpec): void;
+  /** Remove one path object from a layer. */
+  removePathObject(id: string, index: number): void;
+  /** Drop a path layer's objects → a plain (non-editable) paint layer. */
+  rasterizePathLayer(id: string): void;
   /** Merge all visible layers into a new layer on top (originals kept); returns its id. */
   stampVisible(): string | null;
   /** Flatten the whole document to a single layer (discards the rest); returns its id. */
@@ -226,6 +237,7 @@ export function activeLayerClearBlock(): string | null {
   if (meta.kind === 'group') return 'Select a layer to clear, not a group';
   if (meta.locked) return 'Layer is locked';
   if (meta.texts && meta.texts.length > 0) return 'Convert text layer to a paint layer first';
+  if (meta.paths && meta.paths.length > 0) return 'Convert path layer to a paint layer first';
   return null;
 }
 
@@ -258,6 +270,15 @@ export const removeTextObject = (id: string, index: number): void =>
   handler?.removeTextObject(id, index);
 export const textLayerAt = (p: { x: number; y: number }) => handler?.textLayerAt(p) ?? null;
 export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLayer(id);
+export const createPathLayer = (spec: PathSpec): string | null =>
+  handler?.createPathLayer(spec) ?? null;
+export const addPathObject = (id: string, spec: PathSpec): void =>
+  handler?.addPathObject(id, spec);
+export const updatePathObject = (id: string, index: number, spec: PathSpec): void =>
+  handler?.updatePathObject(id, index, spec);
+export const removePathObject = (id: string, index: number): void =>
+  handler?.removePathObject(id, index);
+export const rasterizePathLayer = (id: string): void => handler?.rasterizePathLayer(id);
 export const stampVisible = (): string | null => handler?.stampVisible() ?? null;
 export const flattenImage = (): string | null => handler?.flattenImage() ?? null;
 export const createAdjustmentLayer = (kind: AdjustmentKind): string | null =>

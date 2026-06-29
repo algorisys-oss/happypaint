@@ -25,6 +25,7 @@ import Plus from 'lucide-solid/icons/plus';
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Type from 'lucide-solid/icons/type';
+import Spline from 'lucide-solid/icons/spline';
 import X from 'lucide-solid/icons/x';
 import type { BlendMode } from '../../engine/layer';
 import type { LayerMeta } from '../../state/document-store';
@@ -40,6 +41,7 @@ import {
   layerThumbnail,
   mergeDown,
   moveNodeTo,
+  rasterizePathLayer,
   rasterizeTextLayer,
   selectLayerOpaque,
   setActiveLayer,
@@ -772,6 +774,11 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
                 T
               </span>
             </Show>
+            <Show when={node().paths?.length}>
+              <span class="layer-row__text-badge" title="Vector path layer (editable)">
+                <Spline size={11} />
+              </span>
+            </Show>
             <Show when={node().adjustmentKind}>
               <span class="layer-row__text-badge" title="Adjustment layer (non-destructive)">
                 <Contrast size={11} />
@@ -986,11 +993,19 @@ const LayerMenu: Component = () => {
                       onSelect={() => rasterizeTextLayer(node().id)}
                     />
                   </Show>
+                  <Show when={node().paths?.length}>
+                    <MenuItem
+                      icon={<Spline size={ICON} />}
+                      label="Convert to paint layer"
+                      onSelect={() => rasterizePathLayer(node().id)}
+                    />
+                  </Show>
                   <MenuItem
                     icon={<Merge size={ICON} />}
                     label={node().adjustmentKind ? 'Merge down (bake)' : 'Merge down'}
                     onSelect={() => {
                       if (node().texts?.length) flashNotice('Text layer rasterized on merge');
+                      else if (node().paths?.length) flashNotice('Path layer rasterized on merge');
                       else if (node().adjustmentKind) flashNotice('Adjustment baked into the layer below');
                       mergeDown(node().id);
                     }}

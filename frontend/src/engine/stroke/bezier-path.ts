@@ -37,9 +37,34 @@ export interface Subpath {
   closed: boolean;
 }
 
-/** A path object: one or more subpaths. Stroke/fill style land in phase 3. */
+/** How a path's outline is stroked: a snapshot of the brush at commit time. */
+export interface PathStrokeStyle {
+  /** Brush preset id (the textured nib/grain comes from the preset). */
+  brushId: string;
+  /** Stroke size in document px. */
+  size: number;
+  /** Straight RGB 0..1. */
+  color: [number, number, number];
+  /** Stroke opacity 0..1. */
+  opacity: number;
+}
+
+/** How a closed path is filled (a solid colour). Absent ⇒ no fill. */
+export interface PathFillStyle {
+  /** Straight RGB 0..1. */
+  color: [number, number, number];
+  opacity: number;
+}
+
+/**
+ * A path object: one or more subpaths plus optional stroke/fill style. Plain
+ * JSON (serializes like a TextSpec). The layer rasterizes it into its texture
+ * for compositing while keeping the spec for re-editing (resolution-independent).
+ */
 export interface PathSpec {
   subpaths: Subpath[];
+  stroke?: PathStrokeStyle;
+  fill?: PathFillStyle;
 }
 
 // ── Cubic segment helpers ──
