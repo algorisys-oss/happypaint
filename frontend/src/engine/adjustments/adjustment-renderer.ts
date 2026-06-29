@@ -50,8 +50,13 @@ export interface AdjustmentParams {
   contrast?: number; // -1..1
   hue?: number; // -180..180 (degrees)
   saturation?: number; // -1..1
-  // curves
+  // curves — `curve` is the composite (RGB/value) curve applied to every
+  // channel; the optional per-channel curves apply after it (Photoshop-style:
+  // out_c = curveC(curve(value))). Absent channel curves are identity.
   curve?: CurvePoint[];
+  curveR?: CurvePoint[];
+  curveG?: CurvePoint[];
+  curveB?: CurvePoint[];
   /** Interpolation between curve points: smooth (monotone-cubic, the default —
    *  a real curve like the brush editor) or linear (straight polyline). */
   curveMode?: CurveInterp;
@@ -198,7 +203,8 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return (p.inBlack ?? 0) === 0 && (p.inWhite ?? 1) === 1 && (p.gamma ?? 1) === 1 &&
         (p.outBlack ?? 0) === 0 && (p.outWhite ?? 1) === 1;
     case 'curves':
-      return curveIsLinear(p.curve);
+      return curveIsLinear(p.curve) && curveIsLinear(p.curveR) &&
+        curveIsLinear(p.curveG) && curveIsLinear(p.curveB);
     case 'color-balance':
       return (p.cyanRed ?? 0) === 0 && (p.magentaGreen ?? 0) === 0 && (p.yellowBlue ?? 0) === 0;
     case 'gradient-map':
@@ -292,14 +298,14 @@ void main() {
 }`;
 
 const CURVES_SRC = `${HEAD}
-uniform sampler2D u_lut; // 256x1, .r = mapped value
+uniform sampler2D u_lut; // 256x1 RGBA: per-channel mapped value in .r/.g/.b
 void main() {
   vec4 s = texture(u_src, v_uv);
   float a = s.a;
   vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
   rgb.r = texture(u_lut, vec2(rgb.r, 0.5)).r;
-  rgb.g = texture(u_lut, vec2(rgb.g, 0.5)).r;
-  rgb.b = texture(u_lut, vec2(rgb.b, 0.5)).r;
+  rgb.g = texture(u_lut, vec2(rgb.g, 0.5)).g;
+  rgb.b = texture(u_lut, vec2(rgb.b, 0.5)).b;
   outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());
 }`;
 
@@ -785,7 +791,7 @@ export class AdjustmentRenderer {
         this.runBloom(src, dstFbo, doc, params, mask);
         break;
       case 'curves':
-        this.runCurves(src, dstFbo, doc, params.curve ?? LINEAR_CURVE, params.curveMode ?? 'smooth', mask);
+        this.runCurves(src, dstFbo, doc, params, params.curveMode ?? 'smooth', mask);
         break;
       case 'line-art':
         if (params.lineMode === 'xdog') this.runXDoG(src, dstFbo, doc, params);
@@ -957,12 +963,12 @@ export class AdjustmentRenderer {
     src: WebGLTexture,
     dstFbo: WebGLFramebuffer,
     doc: Size,
-    curve: CurvePoint[],
+    params: AdjustmentParams,
     mode: CurveInterp,
     mask: WebGLTexture | null,
   ): void {
     const gl = this.gl;
-    this.uploadLut(curve, mode);
+    this.uploadLut(params, mode);
     const program = this.programs.curves;
     gl.useProgram(program);
     this.bindTex(program, 'u_src', src, 0);
@@ -1053,18 +1059,30 @@ export class AdjustmentRenderer {
     this.drawTo(dstFbo, doc);
   }
 
-  private uploadLut(curve: CurvePoint[], mode: CurveInterp = 'smooth'): void {
+  private uploadLut(params: AdjustmentParams, mode: CurveInterp = 'smooth'): void {
     const gl = this.gl;
     if (!this.lutTexture) {
       this.lutTexture = createTexture(gl, 256, 1);
     }
-    const bytes = new Uint8Array(256);
+    // RGBA LUT: each channel maps value → curveChannel(curveMaster(value)), so
+    // the composite (RGB) curve applies to all channels and the per-channel
+    // curve refines that channel. An absent channel curve is identity, so the
+    // LUT collapses to the master curve in all three — the legacy behaviour.
+    const master = params.curve ?? LINEAR_CURVE;
+    const chans = [params.curveR, params.curveG, params.curveB];
+    const bytes = new Uint8Array(256 * 4);
     for (let i = 0; i < 256; i++) {
-      bytes[i] = Math.round(Math.min(1, Math.max(0, evalCurve(curve, i / 255, mode))) * 255);
+      const m = evalCurve(master, i / 255, mode);
+      for (let c = 0; c < 3; c++) {
+        const ch = chans[c];
+        const v = ch && ch.length >= 2 ? evalCurve(ch, m, mode) : m;
+        bytes[i * 4 + c] = Math.round(Math.min(1, Math.max(0, v)) * 255);
+      }
+      bytes[i * 4 + 3] = 255;
     }
     gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 1, 0, gl.RED, gl.UNSIGNED_BYTE, bytes);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, null);
   }

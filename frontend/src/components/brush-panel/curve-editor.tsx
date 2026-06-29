@@ -26,6 +26,10 @@ const CurveEditor: Component<{
   onChange: (p: CurvePoint[]) => void;
   mode?: CurveInterp;
   onModeChange?: (m: CurveInterp) => void;
+  /** Optional 256-bin histogram drawn faintly behind the grid (Curves). */
+  histogram?: number[];
+  /** Optional accent colour for the line/points/histogram (per-channel Curves). */
+  accent?: string;
 }> = (props) => {
   let svg!: SVGSVGElement;
   const [drag, setDrag] = createSignal<number | null>(null);
@@ -100,6 +104,21 @@ const CurveEditor: Component<{
     return props.points.map((p) => `${px(p.x)},${py(p.y)}`).join(' ');
   };
 
+  // Faint filled area for the histogram (sqrt-scaled so a few tall bins don't
+  // flatten the rest). Drawn behind the grid; the curve line sits on top.
+  const histPath = () => {
+    const h = props.histogram;
+    if (!h || h.length === 0) return '';
+    let max = 0;
+    for (const v of h) if (v > max) max = v;
+    if (max <= 0) return '';
+    const n = h.length;
+    const pts = [`${px(0)},${py(0)}`];
+    for (let i = 0; i < n; i++) pts.push(`${px(i / (n - 1))},${py(Math.sqrt(h[i] / max))}`);
+    pts.push(`${px(1)},${py(0)}`);
+    return `M${pts.join(' L')} Z`;
+  };
+
   const setMode = (m: CurveInterp, e: MouseEvent) => {
     e.stopPropagation();
     if (m !== (props.mode ?? 'linear')) props.onModeChange?.(m);
@@ -134,10 +153,13 @@ const CurveEditor: Component<{
         onPointerDown={(e) => addPoint(e)}
       >
         <rect x="0" y="0" width={W} height={H} class="curve-editor__bg" />
+        <Show when={props.histogram}>
+          <path d={histPath()} style={{ fill: props.accent ?? 'var(--fg-muted)', opacity: 0.22, stroke: 'none' }} />
+        </Show>
         <line x1={PAD} y1={py(0)} x2={W - PAD} y2={py(0)} class="curve-editor__grid" />
         <line x1={PAD} y1={py(0.5)} x2={W - PAD} y2={py(0.5)} class="curve-editor__grid" />
         <line x1={PAD} y1={py(1)} x2={W - PAD} y2={py(1)} class="curve-editor__grid" />
-        <polyline points={path()} class="curve-editor__line" />
+        <polyline points={path()} class="curve-editor__line" style={props.accent ? { stroke: props.accent } : undefined} />
         <For each={props.points}>
           {(p, i) => (
             <circle
@@ -146,6 +168,7 @@ const CurveEditor: Component<{
               r="5"
               class="curve-editor__pt"
               classList={{ 'is-drag': drag() === i() }}
+              style={props.accent ? { fill: props.accent } : undefined}
               onPointerDown={(e) => startDrag(i(), e)}
               onDblClick={(e) => removePoint(i(), e)}
             />

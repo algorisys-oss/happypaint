@@ -231,8 +231,37 @@
 
 .adj-curve {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
   padding: 0.2rem 0;
+}
+
+.adj-curve__chans {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.adj-curve__chan {
+  font-size: 0.65rem;
+  line-height: 1;
+  min-width: 1.9rem;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.adj-curve__chan:hover {
+  color: var(--fg);
+}
+
+.adj-curve__chan.is-active {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 16%, transparent);
 }
 
 .adj-check {

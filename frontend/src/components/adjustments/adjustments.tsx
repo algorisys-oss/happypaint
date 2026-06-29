@@ -18,6 +18,7 @@ import {
   startAdjustment,
   toggleAdjustmentsMenu,
 } from '../../state/adjustments-store';
+import { compositeToCanvas } from '../../state/document-store';
 import { pushEscape } from '../../utils/escape-stack';
 import './adjustments.css';
 
@@ -142,6 +143,77 @@ const pctSlider = (label: string, get: () => number, set: (n: number) => void, t
   />
 );
 
+type Histo = { luma: number[]; r: number[]; g: number[]; b: number[] };
+
+/** 256-bin histogram of the current composite (a tonal reference behind the
+ *  Curves grid). Sampled once when the panel opens; on big docs we subsample. */
+function computeHistogram(): Histo {
+  const z = (): number[] => new Array(256).fill(0);
+  const out: Histo = { luma: z(), r: z(), g: z(), b: z() };
+  const canvas = compositeToCanvas();
+  const ctx = canvas?.getContext('2d');
+  if (!canvas || !ctx) return out;
+  const { width, height } = canvas;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const total = width * height;
+  const stride = Math.max(1, Math.floor(total / 200000));
+  for (let i = 0; i < total; i += stride) {
+    const o = i * 4;
+    if (data[o + 3] === 0) continue; // skip fully transparent
+    const r = data[o], g = data[o + 1], b = data[o + 2];
+    out.r[r]++;
+    out.g[g]++;
+    out.b[b]++;
+    out.luma[(0.299 * r + 0.587 * g + 0.114 * b) | 0]++;
+  }
+  return out;
+}
+
+const CURVE_CHANNELS = [
+  { key: 'rgb', param: 'curve', label: 'RGB', hist: 'luma', accent: undefined },
+  { key: 'r', param: 'curveR', label: 'R', hist: 'r', accent: '#e5484d' },
+  { key: 'g', param: 'curveG', label: 'G', hist: 'g', accent: '#46a758' },
+  { key: 'b', param: 'curveB', label: 'B', hist: 'b', accent: '#3b82f6' },
+] as const;
+
+const LINEAR: CurvePoint[] = [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+
+/** Curves editor with per-channel (RGB/R/G/B) tabs + a composite histogram. */
+const CurvesPanel: Component = () => {
+  const p = () => adjustmentsState.params;
+  const [chan, setChan] = createSignal<(typeof CURVE_CHANNELS)[number]['key']>('rgb');
+  const [hist] = createSignal(computeHistogram());
+  const active = () => CURVE_CHANNELS.find((c) => c.key === chan())!;
+  const points = () => (p() as Record<string, CurvePoint[] | undefined>)[active().param] ?? LINEAR;
+  return (
+    <div class="adj-curve">
+      <div class="adj-curve__chans" role="group" aria-label="Curve channel">
+        <For each={CURVE_CHANNELS}>
+          {(c) => (
+            <button
+              type="button"
+              class="adj-curve__chan"
+              classList={{ 'is-active': chan() === c.key }}
+              style={c.accent ? { color: c.accent } : undefined}
+              onClick={() => setChan(c.key)}
+            >
+              {c.label}
+            </button>
+          )}
+        </For>
+      </div>
+      <CurveEditor
+        points={points()}
+        mode={p().curveMode ?? 'smooth'}
+        onChange={(pts: CurvePoint[]) => setAdjustmentParam({ [active().param]: pts })}
+        onModeChange={(m) => setAdjustmentParam({ curveMode: m })}
+        histogram={hist()[active().hist]}
+        accent={active().accent}
+      />
+    </div>
+  );
+};
+
 const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
   const p = () => adjustmentsState.params;
   return (
@@ -228,14 +300,7 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
       </Match>
 
       <Match when={props.kind === 'curves'}>
-        <div class="adj-curve">
-          <CurveEditor
-            points={p().curve ?? [{ x: 0, y: 0 }, { x: 1, y: 1 }]}
-            mode={p().curveMode ?? 'smooth'}
-            onChange={(pts: CurvePoint[]) => setAdjustmentParam({ curve: pts })}
-            onModeChange={(m) => setAdjustmentParam({ curveMode: m })}
-          />
-        </div>
+        <CurvesPanel />
       </Match>
 
       <Match when={props.kind === 'color-balance'}>
