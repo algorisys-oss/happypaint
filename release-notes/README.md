@@ -32,6 +32,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ## Index
 <!-- newest first; add a line here in the same commit as each release -->
 
+- [0.125.1](0.125.1.md) — Fan-corner dabs: investigated & dropped
 - [0.125.0](0.125.0.md) — Curvature mode for the Pen (phase 5)
 - [0.124.0](0.124.0.md) — Editable Pen paths (phase 4)
 - [0.123.0](0.123.0.md) — Vector path layers (Pen tool phase 3)
