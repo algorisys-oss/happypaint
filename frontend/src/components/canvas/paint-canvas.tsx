@@ -3026,13 +3026,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const sym = strokeSymmetry();
           const wetColor = hexToRgb01(hex);
           const wet = { mix: eb.wet.mix, load: eb.wet.load, pigment: eb.wet.pigment };
-          engine.beginSmudge({ ...p, pressure: 1 }, eb.size, eb.wet.wetness, wetColor, sym, wet);
+          // The brush Opacity slider scales the wet mark's overall strength (the
+          // smudge `strength` is the dab's master coverage in the shader). At
+          // opacity 1 this is a no-op (strength = wetness); lower = lighter, more
+          // transparent wet strokes. Without this, Opacity had no effect on wet
+          // brushes (the wet path ignored it).
+          const wetStrength = eb.wet.wetness * eb.opacity;
+          engine.beginSmudge({ ...p, pressure: 1 }, eb.size, wetStrength, wetColor, sym, wet);
           armSnap(p);
           pushRecent(hex);
           if (engine.smudgeActive) {
             resetShapeState();
             lastShift = e.shiftKey;
-            shapeCtx = { kind: 'smudge', size: eb.size, opacity: eb.wet.wetness, color: wetColor, wet, sym };
+            shapeCtx = { kind: 'smudge', size: eb.size, opacity: wetStrength, color: wetColor, wet, sym };
             shapePts = [p];
             armShapeHold();
           }
