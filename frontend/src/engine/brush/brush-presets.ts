@@ -175,6 +175,7 @@ export interface BrushPreset extends BrushSettings {
  */
 export const BRUSH_FAVORITES: string[] = [
   'hard-round',
+  'soft-round',
   'pencil',
   'ink',
   'comic-inker',
@@ -1390,6 +1391,206 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tipId: 'bristle',
     dynamics: { rotation: { source: 'angle' } },
     wet: { wetness: 0.85, load: 1, mix: 0.85, pigment: true },
+  },
+
+  // ── Painting workhorses (Phase-1 painterly additions) ──
+  {
+    // Soft Round — the all-purpose digital-painting brush for rendering and
+    // modelling forms: a soft-medium edge where pressure drives BOTH size and
+    // opacity, building up with overlap (buildup, not wash). Distinct from the
+    // hard, flat-tone `hard-round` and the spray-style `soft-airbrush`. No grain
+    // or wet — clean colour you layer to sculpt value.
+    id: 'soft-round',
+    name: 'Soft Round',
+    category: 'Paint',
+    size: 30,
+    spacing: 0.06,
+    hardness: 0.4,
+    flow: 0.6,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.8,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0.2,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    // Oil Pastel — waxy, vivid stick that lays thick, slightly smeary colour over
+    // a paper tooth (light wet pickup blends the wax). Buildup so layered passes
+    // deepen. Distinct from the dry chalk pastels: oilier, denser, glossier.
+    id: 'oil-pastel',
+    name: 'Oil Pastel',
+    category: 'Charcoal & Chalk',
+    size: 26,
+    spacing: 0.05,
+    hardness: 0.55,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.5,
+    smoothing: 0.18,
+    wash: false,
+    tiltStrength: 0.4,
+    pressureCurve: 1.0,
+    tipId: 'chalk',
+    grain: { id: 'paper', scale: 55, strength: 0.28 },
+    wet: { wetness: 0.4, load: 1, mix: 0.5, pigment: true },
+  },
+  {
+    // Acrylic — matte, chunky body colour with a canvas tooth that rakes along
+    // the stroke and lightly mixes underlying paint. The matte counterpart to the
+    // glossy `oil-paint`; the canvas grain is the defining difference.
+    id: 'acrylic',
+    name: 'Acrylic',
+    category: 'Paint',
+    size: 30,
+    spacing: 0.05,
+    hardness: 0.7,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.2,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'square',
+    grain: { id: 'canvas', scale: 34, strength: 0.22 },
+    dynamics: { rotation: { source: 'angle' } },
+    wet: { wetness: 0.5, load: 1, mix: 0.4, pigment: true },
+  },
+  {
+    // Dry Scumbler — a dry expressive bristle for scumbling and broken-colour
+    // texture passes (the other Paint bristles, `oil-paint`/`impasto`, are wet).
+    // Rakes along the stroke, thins as you flick it faster, and skips over a
+    // rough tooth for the characteristic dry-scrub edge.
+    id: 'scumble',
+    name: 'Dry Scumbler',
+    category: 'Paint',
+    size: 28,
+    spacing: 0.05,
+    hardness: 0.5,
+    flow: 0.85,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.4,
+    smoothing: 0.18,
+    wash: false,
+    tiltStrength: 0.2,
+    pressureCurve: 1.0,
+    tipId: 'bristle',
+    grain: { id: 'rough', scale: 48, strength: 0.45 },
+    dynamics: {
+      rotation: { source: 'angle' },
+      scatter: 0.12,
+      size: [
+        { sensor: 'pressure', curve: [{ x: 0, y: 0.4 }, { x: 1, y: 1 }] },
+        { sensor: 'speed', curve: [{ x: 0, y: 1 }, { x: 1, y: 0.6 }] },
+      ],
+    },
+  },
+  {
+    // Hair & Fur — fine multi-strand bristle for painting hair, fur and grass-like
+    // strokes: the bristle tip rakes along the stroke direction, thins with speed,
+    // and a touch of scatter spreads the strands. Use small for fine hair, larger
+    // for fur masses.
+    id: 'hair',
+    name: 'Hair & Fur',
+    category: 'Paint',
+    size: 6,
+    spacing: 0.04,
+    hardness: 0.7,
+    flow: 0.95,
+    opacity: 1,
+    sizePressure: 0.6,
+    flowPressure: 0.2,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.1,
+    tipId: 'bristle',
+    dynamics: {
+      rotation: { source: 'angle' },
+      scatter: 0.1,
+      size: [
+        { sensor: 'pressure', curve: [{ x: 0, y: 0.3 }, { x: 1, y: 1 }] },
+        { sensor: 'speed', curve: [{ x: 0, y: 1 }, { x: 1, y: 0.5 }] },
+      ],
+    },
+  },
+  {
+    // Grunge Texture — a broad dry brush carved by a coarse concrete tooth, for
+    // instant rock / rust / concrete texture overlays. Leans on the otherwise
+    // unused `concrete` grain; unlike `textured-round` (which deposits smooth
+    // paint), this is all broken texture.
+    id: 'grunge',
+    name: 'Grunge Texture',
+    category: 'Texture & FX',
+    size: 40,
+    spacing: 0.06,
+    hardness: 0.7,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0.4,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    grain: { id: 'concrete', scale: 50, strength: 0.6 },
+  },
+  {
+    // Sponge — soft mottled dabbing for foliage masses, stippled texture and soft
+    // grime. Per-dab size/flow/rotation jitter + scatter break up the cloud tip so
+    // no two dabs match; distinct from the hard `stipple` dots and the `clouds`
+    // FX brush. Dab it (or drag) to build organic texture.
+    id: 'sponge',
+    name: 'Sponge',
+    category: 'Texture & FX',
+    size: 36,
+    spacing: 0.12,
+    hardness: 0.4,
+    flow: 0.5,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0.4,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'cloud',
+    grain: { id: 'speckle', scale: 40, strength: 0.4 },
+    dynamics: {
+      scatter: 0.4,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'random', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'random', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+    },
+  },
+  {
+    // Block-in — a big, soft-edged square for laying values and blocking shapes
+    // fast at the start of a painting. Minimal pressure variance (even coverage),
+    // a slightly soft edge, and a light wet pickup so adjacent values melt into
+    // each other. The broad block-in counterpart to the smaller `flat-brush`.
+    id: 'block-in',
+    name: 'Block-in',
+    category: 'Paint',
+    size: 48,
+    spacing: 0.04,
+    hardness: 0.5,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.15,
+    flowPressure: 0.1,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0.2,
+    pressureCurve: 1.0,
+    tipId: 'square',
+    wet: { wetness: 0.4, load: 1, mix: 0.5, pigment: true },
   },
 ];
 

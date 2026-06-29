@@ -32,6 +32,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 ## Index
 <!-- newest first; add a line here in the same commit as each release -->
 
+- [0.118.0](0.118.0.md) — Painting brush pack + truer brush previews
 - [0.117.4](0.117.4.md) — Size-scaling quick toggle + searchable help
 - [0.117.3](0.117.3.md) — Clipboard paste: handle links & give feedback
 - [0.117.2](0.117.2.md) — Paste image from clipboard

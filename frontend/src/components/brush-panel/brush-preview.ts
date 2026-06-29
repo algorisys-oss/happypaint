@@ -22,9 +22,10 @@ void main() {
 const BLIT_FS = `#version 300 es
 precision mediump float;
 uniform sampler2D u_tex;
+uniform float u_alpha;        // dims smear-only brushes that can't show their blend
 in vec2 v_uv;
 out vec4 o;
-void main() { o = texture(u_tex, v_uv); }`;
+void main() { o = texture(u_tex, v_uv) * u_alpha; }`;
 
 export class BrushPreview {
   private readonly gl: WebGL2RenderingContext;
@@ -81,15 +82,45 @@ export class BrushPreview {
     return pts;
   }
 
+  /**
+   * Adapt a brush so a single small swatch reads as a representative *stroke*:
+   *   1. Scale an oversized brush down to fit — a 240px stamp in a 46px swatch
+   *      would otherwise overflow into a featureless interior crop (no falloff,
+   *      no stroke). Size-coupled lengths (taper, grain tile) scale with it so
+   *      the brush keeps its character at the smaller size.
+   *   2. Report a deposit-alpha for smear-dominant wet brushes (Blender, Fan
+   *      Blender): they paint almost no colour of their own (high `wet.mix`),
+   *      but the preview has no underlying canvas to smear, so a full deposit
+   *      masquerades as solid ink. Dimming the composite reads as a soft blend.
+   */
+  private forPreview(brush: BrushSettings): { brush: BrushSettings; depositAlpha: number } {
+    let b = brush;
+    const maxStamp = this.h * 0.85;
+    if (brush.size > maxStamp) {
+      const k = maxStamp / brush.size;
+      b = {
+        ...b,
+        size: brush.size * k,
+        taper: b.taper ? { entry: b.taper.entry * k, exit: b.taper.exit * k } : b.taper,
+        grain: b.grain ? { ...b.grain, scale: b.grain.scale * k } : b.grain,
+      };
+    }
+    const mix = brush.wet?.mix ?? 0;
+    // mix .7→.95 ramps the deposit from full down to ~0.2 (a faint blend).
+    const depositAlpha = mix > 0.7 ? Math.max(0.2, 1 - ((mix - 0.7) / 0.25) * 0.8) : 1;
+    return { brush: b, depositAlpha };
+  }
+
   render(brush: BrushSettings, color: Rgb): void {
     const gl = this.gl;
+    const { brush: pv, depositAlpha } = this.forPreview(brush);
     // Stroke into the (transparent) FBO via the real brush engine.
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.viewport(0, 0, this.w, this.h);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     const pts = this.samplePath();
-    this.engine.begin(brush, color, { framebuffer: this.fbo, width: this.w, height: this.h, mask: null }, pts[0]);
+    this.engine.begin(pv, color, { framebuffer: this.fbo, width: this.w, height: this.h, mask: null }, pts[0]);
     this.engine.add(pts.slice(1));
     this.engine.end();
 
@@ -105,6 +136,7 @@ export class BrushPreview {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.uniform1i(gl.getUniformLocation(this.blit, 'u_tex'), 0);
+    gl.uniform1f(gl.getUniformLocation(this.blit, 'u_alpha'), depositAlpha);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
   }
