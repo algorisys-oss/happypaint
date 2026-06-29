@@ -142,6 +142,7 @@ import {
   setLiquifyStrength,
   setSelectTolerance,
   setSmudgeStrength,
+  setPenMode,
   setTextPanelOpen,
   setTool,
   toggleFillShapeMode,
@@ -1292,6 +1293,24 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
 
       <Show when={toolState.tool === 'pen'}>
         <div class="toolbar__group" role="group" aria-label="Pen options">
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.penMode === 'pen' }}
+            data-tip="Pen — place anchor points (click = corner, click-drag = curve)"
+            aria-label="Pen mode"
+            onClick={() => setPenMode('pen')}
+          >
+            <PenTool size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.penMode === 'curvature' }}
+            data-tip="Curvature — click through points and a smooth curve is fitted through them"
+            aria-label="Curvature mode"
+            onClick={() => setPenMode('curvature')}
+          >
+            <Spline size={ICON_SIZE} />
+          </button>
           <button
             class="button button--icon"
             classList={{ 'is-active': toolState.penConstrain }}

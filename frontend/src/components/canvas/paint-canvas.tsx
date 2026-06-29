@@ -121,6 +121,7 @@ import { documentToScreen, screenToDocument } from '../../utils/coords';
 import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
 import {
+  catmullRomAnchors,
   closestSegment,
   constrainHandleVec,
   deleteAnchor,
@@ -1585,8 +1586,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             penEditDrag = null;
             penEditBase = null;
           }
-          if (penAnchors.length >= 2) penCommit(false);
-          else if (penAnchors.length > 0) penReset();
+          if (penCommittable()) penCommit(false);
+          else if (penBuilding()) penReset();
           markDirty(); // show/hide the pen edit overlay for the new tool
         },
         { defer: true },
@@ -2270,6 +2271,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let penAnchors: PathAnchor[] = [];
     let penCursor: SelPoint | null = null; // rubber-band cursor (doc space)
     let penDragIdx = -1; // anchor whose out-handle is being dragged (pointer held), -1 = none
+    // Phase 5 — Curvature mode: click-through points fitted to a smooth curve.
+    let penCurvePoints: Pt[] = [];
     // Phase 4 — editing a committed path: which handle/anchor is being dragged,
     // and a clone of the path spec captured at drag start (the drag base).
     type PenHit = { pathIdx: number; subIdx: number; anchorIdx: number; target: 'anchor' | 'in' | 'out' };
@@ -2279,8 +2282,26 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const penConstrainOn = (shift: boolean) => shift || touchConstrain || toolState.penConstrain;
     const penReset = () => {
       penAnchors = [];
+      penCurvePoints = [];
       penCursor = null;
       penDragIdx = -1;
+    };
+    /** Is a new path being built right now (either mode)? */
+    const penBuilding = () =>
+      toolState.penMode === 'curvature' ? penCurvePoints.length > 0 : penAnchors.length > 0;
+    /** Enough placed to commit a path? */
+    const penCommittable = () =>
+      toolState.penMode === 'curvature' ? penCurvePoints.length >= 2 : penAnchors.length >= 2;
+    /** The anchors for the in-progress path (Curvature = Catmull-Rom through the
+     *  clicked points; Pen = the placed anchors). `withCursor` adds a live point. */
+    const penBuildAnchors = (withCursor: boolean): PathAnchor[] => {
+      if (toolState.penMode === 'curvature') {
+        const pts = withCursor && penCursor ? [...penCurvePoints, penCursor] : penCurvePoints;
+        return catmullRomAnchors(pts, false);
+      }
+      return withCursor && penCursor && penDragIdx < 0
+        ? [...penAnchors, { x: penCursor.x, y: penCursor.y, kind: 'corner' as const }]
+        : penAnchors;
     };
 
     // ── Path editing helpers (operate on the active path layer's specs from meta) ──
@@ -2342,11 +2363,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      *  or appended to the active path layer), then reset. The layer rasterizes it
      *  with the active brush; the spec stays for re-editing (Phase 4). */
     const penCommit = (closed: boolean) => {
-      if (penAnchors.length >= 2) {
+      const anchors = penBuildAnchors(false);
+      if (anchors.length >= 2) {
         const hex = currentHex();
         const eb = effectiveBrush();
         const spec: PathSpec = {
-          subpaths: [{ anchors: penAnchors, closed }],
+          subpaths: [{ anchors, closed }],
           stroke: { brushId: brushState.presetId, size: eb.size, color: hexToRgb01(hex), opacity: eb.opacity },
         };
         const activeId = documentState.activeLayerId;
@@ -2360,6 +2382,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const penBegin = (e: PointerEvent) => {
       const p = toDocRaw(e.clientX, e.clientY);
+      // ── Curvature mode: each click adds a through-point (no path editing) ──
+      if (toolState.penMode === 'curvature') {
+        penCurvePoints = [...penCurvePoints, { x: p.x, y: p.y }];
+        penCursor = p;
+        markDirty();
+        return;
+      }
       // ── Edit an existing path (only when not mid-build) ──
       if (penAnchors.length === 0) {
         const specs = activePathSpecs();
@@ -2418,6 +2447,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     };
     const penDrag = (e: PointerEvent) => {
+      // Curvature mode is click-only: just track the cursor for the live fit.
+      if (toolState.penMode === 'curvature') {
+        penCursor = toDocRaw(e.clientX, e.clientY);
+        markDirty();
+        return;
+      }
       // Dragging a committed path's anchor/handle (live preview).
       if (penEditDrag && penEditBase) {
         const p = toDocRaw(e.clientX, e.clientY);
@@ -2470,6 +2505,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     };
     const penBackspace = () => {
+      if (toolState.penMode === 'curvature') {
+        if (penCurvePoints.length === 0) return;
+        penCurvePoints = penCurvePoints.slice(0, -1);
+        markDirty();
+        return;
+      }
       if (penAnchors.length === 0) return;
       penAnchors = penAnchors.slice(0, -1);
       penDragIdx = -1;
@@ -2541,16 +2582,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     /** Draw the in-progress Pen path (bezier preview line + rubber-band, control
      *  handles, anchor squares) on the overlay until it's committed. */
     const drawPenDraft = (ctx: CanvasRenderingContext2D) => {
-      if (toolState.tool !== 'pen' || penAnchors.length === 0) return;
+      if (toolState.tool !== 'pen' || !penBuilding()) return;
       const v = viewSize();
       const doc = docSize();
-      // Preview polyline: the placed anchors, plus a rubber-band corner at the
-      // cursor while hovering (not while dragging a handle).
-      const preview =
-        penCursor && penDragIdx < 0
-          ? [...penAnchors, { x: penCursor.x, y: penCursor.y, kind: 'corner' as const }]
-          : penAnchors;
-      const poly = flattenSubpath({ anchors: preview, closed: false }, 2).map((p) =>
+      const curvature = toolState.penMode === 'curvature';
+      // The preview line is the in-progress path (Curvature = the live fit, Pen =
+      // the placed anchors), plus the rubber-band to the cursor.
+      const poly = flattenSubpath({ anchors: penBuildAnchors(true), closed: false }, 2).map((p) =>
         documentToScreen(p, viewportState, v, doc),
       );
       ctx.save();
@@ -2562,7 +2600,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
         ctx.stroke();
       }
-      // Control handles (leader line + circle) for any anchor that has them.
+      if (curvature) {
+        // Curvature: just the clicked through-points as dots.
+        for (const p of penCurvePoints) {
+          const s = documentToScreen(p, viewportState, v, doc);
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(80,160,255,1)';
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+          ctx.stroke();
+        }
+        ctx.restore();
+        return;
+      }
+      // Pen: control handles (leader + circle) for any anchor that has them.
       for (const a of penAnchors) {
         const s = documentToScreen(a, viewportState, v, doc);
         const handle = (hx?: number, hy?: number) => {
@@ -2601,7 +2654,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     /** Editable anchors + handles of the active path layer (Pen tool, not mid-build),
      *  so a committed path can be re-shaped by dragging. */
     const drawPenEdit = (ctx: CanvasRenderingContext2D) => {
-      if (toolState.tool !== 'pen' || penAnchors.length > 0) return;
+      if (toolState.tool !== 'pen' || toolState.penMode === 'curvature' || penBuilding()) return;
       const specs = activePathSpecs();
       if (!specs || !specs.length) return;
       const v = viewSize();
@@ -3953,7 +4006,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Pen: track the cursor for the rubber-band while building; also keep the
       // edit overlay (active path layer) repainting as the pointer moves.
       if (toolState.tool === 'pen') {
-        if (penAnchors.length > 0) penCursor = p;
+        if (penBuilding()) penCursor = p;
         markDirty();
       }
     };
@@ -4047,7 +4100,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           e.preventDefault();
           return;
         }
-        if (toolState.tool === 'pen' && penAnchors.length >= 2) {
+        if (toolState.tool === 'pen' && penCommittable()) {
           penCommit(false); // finish as an open path
           e.preventDefault();
           return;
@@ -4068,7 +4121,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       // Pen: Backspace removes the last placed anchor while building (before the
       // layer-clear binding below claims it).
-      if (e.key === 'Backspace' && toolState.tool === 'pen' && penAnchors.length > 0) {
+      if (e.key === 'Backspace' && toolState.tool === 'pen' && penBuilding()) {
         penBackspace();
         e.preventDefault();
         return;
@@ -4102,7 +4155,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           e.preventDefault();
           return;
         }
-        if (toolState.tool === 'pen' && penAnchors.length > 0) {
+        if (toolState.tool === 'pen' && penBuilding()) {
           penReset(); // discard the in-progress path
           markDirty();
           e.preventDefault();

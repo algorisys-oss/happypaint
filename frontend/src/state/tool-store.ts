@@ -59,6 +59,9 @@ const [state, setState] = createStore<{
   /** Pen tool: persistent "clock method" 45° constrain toggle — the keyboard-free
    *  stand-in for Shift (also reachable by holding a second finger while dragging). */
   penConstrain: boolean;
+  /** Pen sub-mode: 'pen' = place anchors (corner/curve); 'curvature' = click
+   *  through-points and a smooth Catmull-Rom curve is fitted through them. */
+  penMode: 'pen' | 'curvature';
 }>({
   tool: 'brush',
   fillTolerance: 0.15,
@@ -72,6 +75,7 @@ const [state, setState] = createStore<{
   activeText: null,
   textPanelOpen: true,
   penConstrain: false,
+  penMode: 'pen',
 });
 
 export const toolState = state;
@@ -111,6 +115,11 @@ export function toggleFillShapeMode(on?: boolean): void {
 /** Toggle the Pen tool's persistent 45° constrain ("clock method"). */
 export function togglePenConstrain(on?: boolean): void {
   setState('penConstrain', (current) => on ?? !current);
+}
+
+/** Set the Pen sub-mode (anchor pen vs Catmull-Rom curvature). */
+export function setPenMode(mode: 'pen' | 'curvature'): void {
+  setState('penMode', mode);
 }
 
 export function setLiquifyMode(mode: LiquifyMode): void {
