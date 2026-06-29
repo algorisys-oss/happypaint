@@ -611,36 +611,56 @@ export class PaintEngine {
         ? featherMask(this.selectionBase, w, h, this.featherRadius)
         : Uint8Array.from(this.selectionBase, (v) => (v ? 255 : 0));
     this.record('maskFromSelection', { id });
-    if (!node.maskTexture) {
-      const tex = createTexture(gl, w, h);
-      node.maskTexture = tex;
-      node.maskFramebuffer = createFramebuffer(gl, tex);
-    }
-    // Pack coverage into RGBA (r=g=b=coverage, a=1) matching the doc format.
-    gl.bindTexture(gl.TEXTURE_2D, node.maskTexture);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    // Snapshot prior state so the op is undoable: whether a mask already existed,
+    // its pixels (to restore an overwrite), and the active/enabled flags.
+    const hadMask = !!node.maskTexture;
+    const before = hadMask ? this.readLayerRegion(node, this.fullRect(), true) : null;
+    const prevActive = node.maskActive;
+    const prevEnabled = node.maskEnabled;
+    // Pack coverage into RGBA (r=g=b=coverage, a=opaque) matching the doc format.
+    let after: Uint8Array | Float32Array;
     if (isFloatColor(gl)) {
       const data = new Float32Array(w * h * 4);
       for (let i = 0; i < w * h; i++) {
         const c = cov[i] / 255;
         data[i * 4] = c; data[i * 4 + 1] = c; data[i * 4 + 2] = c; data[i * 4 + 3] = 1;
       }
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.FLOAT, data);
+      after = data;
     } else {
       const data = new Uint8Array(w * h * 4);
       for (let i = 0; i < w * h; i++) {
         const c = cov[i];
         data[i * 4] = c; data[i * 4 + 1] = c; data[i * 4 + 2] = c; data[i * 4 + 3] = 255;
       }
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      after = data;
     }
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.materializeMask(node, after);
     node.maskEnabled = true;
     node.maskActive = true;
     this.clearSelection(); // the selection has moved into the mask
     this.layersChanged();
     this.contentChanged();
+    this.history.push({
+      bytes: (before?.byteLength ?? 0) + after.byteLength,
+      undo: () => {
+        if (hadMask && before) {
+          this.materializeMask(node, before);
+        } else {
+          this.destroyNodeMask(node);
+        }
+        node.maskActive = prevActive;
+        node.maskEnabled = prevEnabled;
+        this.layersChanged();
+        this.contentChanged();
+      },
+      redo: () => {
+        this.materializeMask(node, after);
+        node.maskEnabled = true;
+        node.maskActive = true;
+        this.layersChanged();
+        this.contentChanged();
+      },
+    });
     return true;
   }
 
@@ -2260,44 +2280,107 @@ export class PaintEngine {
     this.layersChanged();
   }
 
+  /** (Re)create `node`'s mask texture+fbo and fill it: `pixels` (RGBA in doc
+   *  orientation) when restoring a snapshot, or opaque white (fully visible) when
+   *  null. Used by the mask ops and their undo/redo so a deleted mask comes back
+   *  pixel-identical. */
+  private materializeMask(node: Layer, pixels: Uint8Array | Float32Array | null): void {
+    const gl = this.gl;
+    if (!node.maskTexture) {
+      node.maskTexture = createTexture(gl, this.doc.width, this.doc.height);
+      node.maskFramebuffer = createFramebuffer(gl, node.maskTexture);
+    }
+    if (pixels) {
+      gl.bindTexture(gl.TEXTURE_2D, node.maskTexture);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.doc.width, this.doc.height, gl.RGBA, pixels instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, node.maskFramebuffer!);
+      gl.clearColor(1, 1, 1, 1); // opaque white = fully visible
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+  }
+
+  /** Destroy a node's mask GL resources and clear its mask texture fields. */
+  private destroyNodeMask(node: Layer): void {
+    const gl = this.gl;
+    if (node.maskFramebuffer) gl.deleteFramebuffer(node.maskFramebuffer);
+    if (node.maskTexture) gl.deleteTexture(node.maskTexture);
+    node.maskTexture = undefined;
+    node.maskFramebuffer = undefined;
+  }
+
   /** Add a non-destructive mask (a white = fully-visible RGBA texture) to a
-   *  layer and switch painting to it. No-op if it already has one. */
+   *  layer and switch painting to it. No-op if it already has one. Undoable. */
   addMask(id: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
     if (!loc || isGroup(loc.node) || loc.node.maskTexture) return;
     this.record('addMask', { id });
-    const gl = this.gl;
-    const tex = createTexture(gl, this.doc.width, this.doc.height);
-    const fbo = createFramebuffer(gl, tex);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.clearColor(1, 1, 1, 1); // opaque white = fully visible
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    loc.node.maskTexture = tex;
-    loc.node.maskFramebuffer = fbo;
-    loc.node.maskActive = true;
+    const node = loc.node;
+    const prevActive = node.maskActive;
+    const prevEnabled = node.maskEnabled;
+    this.materializeMask(node, null); // opaque white
+    node.maskActive = true;
     this.layersChanged();
     this.contentChanged();
+    this.history.push({
+      bytes: 64,
+      undo: () => {
+        this.destroyNodeMask(node);
+        node.maskActive = prevActive;
+        node.maskEnabled = prevEnabled;
+        this.layersChanged();
+        this.contentChanged();
+      },
+      redo: () => {
+        this.materializeMask(node, null);
+        node.maskActive = true;
+        this.layersChanged();
+        this.contentChanged();
+      },
+    });
   }
 
-  /** Remove a layer's mask (the layer's pixels are untouched). */
+  /** Remove a layer's mask (the layer's pixels are untouched). Undoable —
+   *  snapshots the mask pixels so undo restores it exactly. */
   deleteMask(id: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
     if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
     this.record('deleteMask', { id });
-    const gl = this.gl;
-    if (loc.node.maskFramebuffer) gl.deleteFramebuffer(loc.node.maskFramebuffer);
-    gl.deleteTexture(loc.node.maskTexture);
-    loc.node.maskTexture = undefined;
-    loc.node.maskFramebuffer = undefined;
-    loc.node.maskActive = false;
+    const node = loc.node;
+    const before = this.readLayerRegion(node, this.fullRect(), true);
+    const prevActive = node.maskActive;
+    const prevEnabled = node.maskEnabled;
+    this.destroyNodeMask(node);
+    node.maskActive = false;
     this.layersChanged();
     this.contentChanged();
+    this.history.push({
+      bytes: before.byteLength,
+      undo: () => {
+        this.materializeMask(node, before);
+        node.maskActive = prevActive;
+        node.maskEnabled = prevEnabled;
+        this.layersChanged();
+        this.contentChanged();
+      },
+      redo: () => {
+        this.destroyNodeMask(node);
+        node.maskActive = false;
+        this.layersChanged();
+        this.contentChanged();
+      },
+    });
   }
 
-  /** Toggle whether painting targets the mask or the layer colour. */
+  /** Toggle whether painting targets the mask or the layer colour. This is a
+   *  paint-target *mode* (like selecting a layer), not a document edit, so it is
+   *  intentionally not undoable. */
   toggleMaskActive(id: string): void {
     const loc = this.findNode(id);
     if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
@@ -2306,14 +2389,23 @@ export class PaintEngine {
     this.layersChanged();
   }
 
-  /** Toggle the mask effect on/off without deleting it (Procreate "Disable mask"). */
+  /** Toggle the mask effect on/off without deleting it (Procreate "Disable
+   *  mask"). Affects the composited output, so it's undoable. */
   toggleMaskEnabled(id: string): void {
     const loc = this.findNode(id);
     if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
     this.record('toggleMaskEnabled', { id });
-    loc.node.maskEnabled = loc.node.maskEnabled === false; // false → true, else → false
+    const node = loc.node;
+    const before = node.maskEnabled;
+    const after = node.maskEnabled === false; // false → true, else → false
+    node.maskEnabled = after;
     this.layersChanged();
     this.contentChanged();
+    this.history.push({
+      bytes: 16,
+      undo: () => { node.maskEnabled = before; this.layersChanged(); this.contentChanged(); },
+      redo: () => { node.maskEnabled = after; this.layersChanged(); this.contentChanged(); },
+    });
   }
 
   /** Invert a layer's mask (swap hidden/revealed). Undoable as one mask edit. */
