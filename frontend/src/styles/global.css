@@ -81,6 +81,68 @@ body {
   background: transparent;
 }
 
+/* ── App error boundary (recovery screen) ── */
+.error-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: var(--bg);
+  color: var(--fg);
+  z-index: 9999;
+}
+
+.error-screen__card {
+  width: min(32rem, 100%);
+  padding: 1.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.error-screen__title {
+  margin: 0 0 0.5rem;
+  font-size: 1.25rem;
+}
+
+.error-screen__body {
+  margin: 0 0 1.25rem;
+  color: var(--fg-muted);
+  line-height: 1.5;
+}
+
+.error-screen__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.error-screen__toggle {
+  margin-top: 1rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.error-screen__details {
+  margin: 0.75rem 0 0;
+  max-height: 14rem;
+  overflow: auto;
+  padding: 0.75rem;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* ── Gallery ── */
 .gallery {
   display: flex;

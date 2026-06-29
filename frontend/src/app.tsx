@@ -1,15 +1,20 @@
 import type { ParentComponent } from 'solid-js';
+import { ErrorBoundary } from 'solid-js';
 import PwaUpdate from './components/pwa-update/pwa-update';
+import { ErrorFallback } from './components/error-boundary/error-fallback';
 
 /**
  * App shell — the layout passed as `root` to <Router>. It wraps whatever route
- * is currently matched (`props.children`). Global chrome (theme, toasts, etc.)
- * goes here later; keep it thin.
+ * is currently matched (`props.children`). The <ErrorBoundary> catches a throw
+ * from any route's render and shows a recoverable screen instead of a blank
+ * white page (PwaUpdate stays outside it so update prompts survive a crash).
  */
 const App: ParentComponent = (props) => {
   return (
     <div class="app-shell">
-      {props.children}
+      <ErrorBoundary fallback={(err, reset) => <ErrorFallback err={err} reset={reset} />}>
+        {props.children}
+      </ErrorBoundary>
       <PwaUpdate />
     </div>
   );
