@@ -554,9 +554,33 @@ const Docs: Component = () => {
           />
           <p>
             <strong>Fonts:</strong> built-in system/web-safe families, plus your
-            own — upload a <code>.ttf/.otf/.woff2</code> file or load a web font by
-            URL (incl. a Google Fonts link). Custom fonts persist in the browser;
-            text stays editable across save/reload.
+            own. The bottom of the Text panel has two ways to add a custom font —
+            both add it to the Font dropdown, select it, and persist it in the
+            browser (each shows in the removable list below, with a trash icon).
+            Text stays editable across save/reload.
+          </p>
+          <p>
+            <strong>Load a Google Font (by URL — no download needed).</strong> On{' '}
+            <a href="https://fonts.google.com" target="_blank" rel="noreferrer">
+              fonts.google.com
+            </a>{' '}
+            pick a font and copy its embed link (e.g.{' '}
+            <code>https://fonts.googleapis.com/css2?family=Pacifico&amp;display=swap</code>).
+            In the panel, type the <strong>exact family name</strong> in{' '}
+            <em>Font name</em> (e.g. <code>Pacifico</code> — it must match the{' '}
+            <code>family=</code> in the URL, or the text falls back to a default),
+            paste the link into <em>Font / Google Fonts URL</em>, and click{' '}
+            <strong>Add</strong>. The font is fetched live from Google, so it needs
+            an internet connection to load.
+          </p>
+          <p>
+            <strong>Upload a font file (from your computer — works offline).</strong>{' '}
+            Use the <em>Upload font file</em> button to pick a local{' '}
+            <code>.ttf/.otf/.woff/.woff2</code> file — for a font you bought or
+            downloaded, or that isn’t on Google Fonts. The file is stored with the
+            app, so it keeps working with no connection. (You can also paste a
+            direct link to a font file in the URL field; there the name is just a
+            friendly label.)
           </p>
         </section>
 

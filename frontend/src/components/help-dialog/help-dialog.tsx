@@ -78,6 +78,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Move tool (V)', 'Scale/rotate stays crisp & editable (corners = uniform)'],
       ['Layer menu', '“Convert to paint layer” bakes text to pixels'],
       ['Liquify / adjust / merge', 'Auto-rasterizes the text layer'],
+      ['Add Google Font', 'Type the family name + paste its fonts.googleapis.com URL → Add'],
+      ['Upload font file', 'Use a local .ttf/.otf/.woff/.woff2 (works offline)'],
     ],
   },
   {
