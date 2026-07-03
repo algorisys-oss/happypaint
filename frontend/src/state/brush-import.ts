@@ -4,6 +4,7 @@ import { tipMaskToBase64 } from '../engine/brush/brush-tips';
 import { coverageToTipMask, imageToTipMask } from '../engine/brush/tip-mask';
 import { parseAbr } from '../storage/brush-import/abr';
 import { parseProcreateFile } from '../storage/brush-import/procreate';
+import { decodeHappyBrush } from '../storage/happybrush';
 import { addImportedBrushes } from './custom-brushes';
 import { addGrainFromData } from './custom-grains';
 
@@ -17,7 +18,7 @@ import { addGrainFromData } from './custom-grains';
  */
 
 export function isBrushFile(name: string): boolean {
-  return /\.(abr|brush|brushset)$/i.test(name);
+  return /\.(abr|brush|brushset|happybrush)$/i.test(name);
 }
 
 export interface BrushImportResult {
@@ -162,14 +163,46 @@ async function importProcreate(bytes: Uint8Array, stem: string, filename: string
   return { brushes: items.length, grains, persisted };
 }
 
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Our own open format: settings restore verbatim, embedded tip/grain
+ *  bitmaps re-link to fresh custom ids. Unresolvable custom references
+ *  (a file exported without its bitmaps) degrade to safe built-ins. */
+async function importHappyBrush(bytes: Uint8Array): Promise<BrushImportResult> {
+  const decoded = await decodeHappyBrush(bytes);
+  const settings: BrushSettings = { ...decoded.settings };
+  let grains = 0;
+  if (decoded.grainBase64 && settings.grain) {
+    const grain = addGrainFromData(`${decoded.name} grain`, base64ToBytes(decoded.grainBase64));
+    settings.grain = { ...settings.grain, id: grain.id };
+    grains = 1;
+  } else if (settings.grain?.id.startsWith('customgrain:')) {
+    delete settings.grain;
+  }
+  if (!decoded.tipBase64 && settings.tipId.startsWith('custom:')) {
+    settings.tipId = 'round';
+  }
+  const { persisted } = await addImportedBrushes([
+    { name: decoded.name, settings, tip: decoded.tipBase64 },
+  ]);
+  return { brushes: 1, grains, persisted };
+}
+
 /**
- * Import every brush/grain in a `.abr`/`.brush`/`.brushset` file into the
- * custom libraries. Throws when the file is wholly unreadable; individual
- * malformed brushes inside a readable file are skipped (and dev-logged).
+ * Import every brush/grain in a `.abr`/`.brush`/`.brushset`/`.happybrush`
+ * file into the custom libraries. Throws when the file is wholly unreadable;
+ * individual malformed brushes inside a readable file are skipped (and
+ * dev-logged).
  */
 export async function importBrushesFromFile(file: File): Promise<BrushImportResult> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const stem = file.name.replace(/\.[a-z0-9]+$/i, '') || 'Imported';
   if (/\.abr$/i.test(file.name)) return importAbr(bytes, stem);
+  if (/\.happybrush$/i.test(file.name)) return importHappyBrush(bytes);
   return importProcreate(bytes, stem, file.name);
 }

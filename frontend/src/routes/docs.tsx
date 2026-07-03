@@ -310,6 +310,15 @@ const Docs: Component = () => {
               — imported brushes start from sensible defaults, at their
               authored size.
             </li>
+            <li>
+              <strong>Share your brushes</strong> — every custom brush has a
+              download button (and the library has an <em>Export</em> button
+              for the current brush) that saves a{' '}
+              <strong>.happybrush</strong> file: an open, documented format
+              (a plain zip with the settings as JSON plus the tip/grain as
+              PNGs — inspectable with any unzip tool). Import them back on
+              any HappyPaint install with full fidelity.
+            </li>
           </ol>
           <p class="docs__note">
             Imported and captured brushes persist in your browser (tip bitmaps

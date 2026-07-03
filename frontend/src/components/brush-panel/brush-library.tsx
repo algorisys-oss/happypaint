@@ -2,6 +2,7 @@ import type { Component } from 'solid-js';
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { pushEscape } from '../../utils/escape-stack';
+import Download from 'lucide-solid/icons/download';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Stamp from 'lucide-solid/icons/stamp';
 import Upload from 'lucide-solid/icons/upload';
@@ -12,6 +13,8 @@ import { applyBrush, brushState, effectiveBrush, setPreset } from '../../state/b
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
+import { encodeHappyBrush } from '../../storage/happybrush';
+import type { BrushSettings } from '../../engine/brush/brush-presets';
 import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
@@ -66,6 +69,20 @@ const libDrag = createFloatDrag(
     },
   },
 );
+/** Download `settings` as a `.happybrush` file (the open format). */
+const exportHappyBrush = async (name: string, settings: BrushSettings): Promise<void> => {
+  try {
+    const blob = await encodeHappyBrush(name, settings);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${name.replace(/[^\w\- ]+/g, '').trim() || 'brush'}.happybrush`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  } catch {
+    flashNotice('Could not export that brush');
+  }
+};
+
 /** Picking a brush dismisses the modal, but a docked/floating library stays
  *  open — it's a persistent picker (Krita-style). Compact always renders the
  *  modal, so it always dismisses there. */
@@ -280,6 +297,17 @@ export const BrushLibraryBody: Component = () => {
                         <span class="brush-lib__item-name">{b.name}</span>
                       </button>
                       <button
+                        class="brush-lib__del brush-lib__export"
+                        aria-label={`Export ${b.name}`}
+                        data-tip="Export as .happybrush (open format)"
+                        onClick={() => {
+                          const { id: _i, name: _n, tip: _t, ...settings } = b;
+                          void exportHappyBrush(b.name, settings);
+                        }}
+                      >
+                        <Download size={14} />
+                      </button>
+                      <button
                         class="brush-lib__del"
                         aria-label={`Delete ${b.name}`}
                         data-tip="Delete brush"
@@ -307,6 +335,13 @@ export const BrushLibraryBody: Component = () => {
                       if (e.key === 'Enter') save();
                     }}
                   />
+                  <button
+                    class="button"
+                    data-tip="Download the current brush as a .happybrush file (open format — share it anywhere)"
+                    onClick={() => void exportHappyBrush(name() || 'My brush', effectiveBrush())}
+                  >
+                    <Download size={15} /> Export
+                  </button>
                   <button class="button" onClick={() => save()}>
                     Save current
                   </button>
@@ -319,7 +354,7 @@ export const BrushLibraryBody: Component = () => {
                   </button>
                   <button
                     class="button"
-                    data-tip="Import brushes from a file — PNG/JPEG image, Photoshop .abr, Procreate .brush/.brushset"
+                    data-tip="Import brushes from a file — PNG/JPEG image, Photoshop .abr, Procreate .brush/.brushset, .happybrush"
                     onClick={() => fileInput?.click()}
                   >
                     <Upload size={15} /> Import
@@ -327,7 +362,7 @@ export const BrushLibraryBody: Component = () => {
                   <input
                     ref={fileInput}
                     type="file"
-                    accept="image/*,.abr,.brush,.brushset"
+                    accept="image/*,.abr,.brush,.brushset,.happybrush"
                     style={{ display: 'none' }}
                     onChange={(e) => void onPickFile(e)}
                   />
