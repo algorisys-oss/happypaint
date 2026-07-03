@@ -17,6 +17,7 @@ import GripVertical from 'lucide-solid/icons/grip-vertical';
 import Lock from 'lucide-solid/icons/lock';
 import LockOpen from 'lucide-solid/icons/lock-open';
 import Merge from 'lucide-solid/icons/merge';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import Pencil from 'lucide-solid/icons/pencil';
@@ -68,7 +69,7 @@ import {
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, panelFloat, setPanelFloat, setPlacement } from '../../state/dock-store';
+import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
@@ -1168,6 +1169,16 @@ const LayerPanel: Component = () => {
       >
         <span>Layers</span>
         <div class="layer-panel__header-actions">
+          <Show when={!isCompact() && placement('layers').kind !== 'float'}>
+            <button
+              class="button button--icon"
+              data-tip="Collapse to title (accordion)"
+              aria-label="Collapse layers section"
+              onClick={() => toggleDockCollapsed('layers')}
+            >
+              <ChevronDown size={ICON} />
+            </button>
+          </Show>
           <Show when={floating()}>
             <button
               class="button button--icon layer-panel__dock-btn"

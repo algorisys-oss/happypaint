@@ -5,6 +5,7 @@ import Brush from 'lucide-solid/icons/brush';
 import Scaling from 'lucide-solid/icons/scaling';
 import TypeIcon from 'lucide-solid/icons/type';
 import GripVertical from 'lucide-solid/icons/grip-vertical';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
 import Maximize2 from 'lucide-solid/icons/maximize-2';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
@@ -178,7 +179,7 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement } from '../../state/dock-store';
+import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   guidesState,
@@ -1060,6 +1061,16 @@ export const BrushPanelBody: Component = () => (
   <>
     <header class="brush-panel__head brush-panel__head--drag" onPointerDown={(e) => brushDrag.down(e)}>
       <span class="brush-panel__title">Brush</span>
+      <Show when={placement('brush').kind === 'dock'}>
+        <button
+          class="brush-panel__icon"
+          data-tip="Collapse to title (accordion)"
+          aria-label="Collapse brush section"
+          onClick={() => toggleDockCollapsed('brush')}
+        >
+          <ChevronDown size={15} />
+        </button>
+      </Show>
       <Show when={placement('brush').kind !== 'home'}>
         <button
           class="brush-panel__icon"

@@ -2646,6 +2646,33 @@ body {
   height: 1px;
   background: var(--border);
 }
+/* Accordion: a collapsed section is just its title strip; its share of the
+   dock's height flows to the expanded sections. */
+.dock__section--collapsed {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+.dock__section-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--fg-muted);
+  background: var(--bg-elevated);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  text-align: left;
+}
+.dock__section-strip:hover {
+  color: var(--fg);
+}
+.dock__section-chevron {
+  font-size: 0.7rem;
+}
 /* Docked panels stretch to the dock and drop their own window chrome. */
 .dock .layer-panel {
   width: 100%;

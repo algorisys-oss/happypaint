@@ -9,9 +9,10 @@ import { BRUSH_CATEGORIES, BRUSH_PRESETS } from '../../engine/brush/brush-preset
 import { tipMaskToBase64 } from '../../engine/brush/brush-tips';
 import { imageToTipMask, TIP_SIZE } from '../../engine/brush/tip-mask';
 import { applyBrush, brushState, effectiveBrush, setPreset } from '../../state/brush-store';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
-import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement } from '../../state/dock-store';
+import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
@@ -181,6 +182,16 @@ export const BrushLibraryBody: Component = () => {
               onPointerDown={(e) => libDrag.down(e)}
             >
               <span>Brushes</span>
+              <Show when={placement('library').kind === 'dock'}>
+                <button
+                  class="brush-lib__close"
+                  data-tip="Collapse to title (accordion)"
+                  aria-label="Collapse brushes section"
+                  onClick={() => toggleDockCollapsed('library')}
+                >
+                  <ChevronDown size={14} />
+                </button>
+              </Show>
               <Show when={placement('library').kind !== 'home'}>
                 <button
                   class="brush-lib__close"

@@ -7,9 +7,11 @@ import type { DockPanelId, DockSide } from '../../state/dock-store';
 import {
   dockWeight,
   dockWidth,
+  isDockCollapsed,
   panelsDockedTo,
   setDockWeights,
   setDockWidth,
+  toggleDockCollapsed,
 } from '../../state/dock-store';
 import { uiState } from '../../state/ui-store';
 
@@ -22,6 +24,8 @@ import { uiState } from '../../state/ui-store';
  * weights). The inner edge carries a col-resize handle for the dock width.
  * Panels tear off by dragging their own title bars; the zone only hosts.
  */
+
+const PANEL_LABEL: Record<DockPanelId, string> = { layers: 'Layers', brush: 'Brush', library: 'Brushes' };
 
 const isOpen = (id: DockPanelId): boolean =>
   id === 'layers'
@@ -99,26 +103,47 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
         <For each={openIds()}>
           {(id, i) => (
             <>
-              <Show when={i() > 0}>
+              <Show when={i() > 0 && !(isDockCollapsed(openIds()[i() - 1]) && isDockCollapsed(id))}>
                 <div
                   class="dock__splitter"
                   aria-label="Resize sections"
                   onPointerDown={onSplitDown(openIds()[i() - 1], id)}
                 />
               </Show>
-              <div class="dock__section" data-panel={id} style={{ flex: `${dockWeight(id)} 1 0%` }}>
-                <Show when={id === 'layers'}>
-                  <LayerPanel />
-                </Show>
-                <Show when={id === 'brush'}>
-                  <div ref={setBrushPanelEl} class="brush-panel brush-panel--docked">
-                    <BrushPanelBody />
-                  </div>
-                </Show>
-                <Show when={id === 'library'}>
-                  <div class="brush-lib brush-lib--docked">
-                    <BrushLibraryBody />
-                  </div>
+              <div
+                class="dock__section"
+                classList={{ 'dock__section--collapsed': isDockCollapsed(id) }}
+                data-panel={id}
+                style={isDockCollapsed(id) ? undefined : { flex: `${dockWeight(id)} 1 0%` }}
+              >
+                <Show
+                  when={!isDockCollapsed(id)}
+                  fallback={
+                    // Accordion strip: collapsed sections hold only their
+                    // title; the freed space flows to the expanded ones.
+                    <button
+                      class="dock__section-strip"
+                      aria-expanded={false}
+                      onClick={() => toggleDockCollapsed(id)}
+                    >
+                      <span class="dock__section-chevron">▸</span>
+                      {PANEL_LABEL[id]}
+                    </button>
+                  }
+                >
+                  <Show when={id === 'layers'}>
+                    <LayerPanel />
+                  </Show>
+                  <Show when={id === 'brush'}>
+                    <div ref={setBrushPanelEl} class="brush-panel brush-panel--docked">
+                      <BrushPanelBody />
+                    </div>
+                  </Show>
+                  <Show when={id === 'library'}>
+                    <div class="brush-lib brush-lib--docked">
+                      <BrushLibraryBody />
+                    </div>
+                  </Show>
                 </Show>
               </div>
             </>

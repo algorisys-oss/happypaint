@@ -194,7 +194,11 @@ const Docs: Component = () => {
               — e.g. Layers on top with the brush library below, both visible
               at once. The drop position picks the slot, the divider between
               them drags to rebalance their heights, and a dock's inner edge
-              drags to resize its width. A docked brush library stays open
+              drags to resize its width. Sections work like an{' '}
+              <strong>accordion</strong>: the chevron in a docked panel's
+              title collapses it to a slim strip (click the strip to expand),
+              and its space flows to the other panels. A docked brush library
+              stays open
               while you paint — pick brushes without reopening it. Layout
               persists across sessions;{' '}
               <em>More → Reset panel layout</em> restores the defaults.

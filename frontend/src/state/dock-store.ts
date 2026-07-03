@@ -40,6 +40,8 @@ interface Layout {
   order: Record<DockSide, DockPanelId[]>;
   /** Relative vertical share of each docked panel (flex weights). */
   weights: Record<DockPanelId, number>;
+  /** Accordion: a collapsed docked section shows only its title strip. */
+  collapsed: Record<DockPanelId, boolean>;
 }
 
 const DEFAULTS: Layout = {
@@ -49,6 +51,7 @@ const DEFAULTS: Layout = {
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
   order: { left: [], right: [] },
   weights: { layers: 1, brush: 1, library: 1 },
+  collapsed: { layers: false, brush: false, library: false },
 };
 
 function load(): Layout {
@@ -88,6 +91,10 @@ function load(): Layout {
       for (const id of ids) {
         if (typeof ws[id] === 'number' && ws[id] > 0) out.weights[id] = Math.min(8, ws[id]);
       }
+    }
+    const col = obj['collapsed'] as Record<DockPanelId, boolean> | undefined;
+    if (col && typeof col === 'object') {
+      for (const id of ids) if (typeof col[id] === 'boolean') out.collapsed[id] = col[id];
     }
     // (v0.130.1 stored an `active` tab per side — sections replaced tabs; ignored.)
     return out;
@@ -188,6 +195,16 @@ export function dockWeight(id: DockPanelId): number {
 export function setDockWeights(a: DockPanelId, b: DockPanelId, wa: number, wb: number): void {
   setLayout('weights', a, Math.max(0.15, Math.min(8, wa)));
   setLayout('weights', b, Math.max(0.15, Math.min(8, wb)));
+  persist();
+}
+
+/** Accordion: is this docked section collapsed to its title strip? */
+export function isDockCollapsed(id: DockPanelId): boolean {
+  return layout.collapsed[id];
+}
+
+export function toggleDockCollapsed(id: DockPanelId): void {
+  setLayout('collapsed', id, !layout.collapsed[id]);
   persist();
 }
 
