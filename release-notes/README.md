@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.129.4](0.129.4.md) — Brush library moves to IndexedDB: big imported packs persist
 - [0.129.3](0.129.3.md) — Wet-into-wet strokes merge without seam lines (slope-force dead-zone)
 - [0.129.2](0.129.2.md) — Organic wash edges: fingering breaks up the hard-outline look
 - [0.129.1](0.129.1.md) — Wet paint has momentum: velocity field, coasting runs, puddle spreading (wet-engine phase 4)

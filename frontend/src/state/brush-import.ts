@@ -115,7 +115,7 @@ async function importAbr(bytes: Uint8Array, stem: string): Promise<BrushImportRe
     }
   }
 
-  const { persisted } = addImportedBrushes(items);
+  const { persisted } = await addImportedBrushes(items);
   return { brushes: items.length, grains, persisted };
 }
 
@@ -158,7 +158,7 @@ async function importProcreate(bytes: Uint8Array, stem: string, filename: string
     items.push({ name: b.name, settings, tip: mask ? tipMaskToBase64(mask) : undefined });
   }
 
-  const { persisted } = addImportedBrushes(items);
+  const { persisted } = await addImportedBrushes(items);
   return { brushes: items.length, grains, persisted };
 }
 

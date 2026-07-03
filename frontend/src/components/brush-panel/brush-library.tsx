@@ -97,7 +97,7 @@ const BrushLibrary: Component = () => {
       try {
         const { brushes, grains, persisted } = await importBrushesFromFile(file);
         const grainNote = grains ? ` + ${grains} grain${grains === 1 ? '' : 's'}` : '';
-        const persistNote = persisted ? '' : ' — library too large to save, this session only';
+        const persistNote = persisted ? '' : ' — could not be saved (storage unavailable), this session only';
         flashNotice(
           brushes
             ? `Imported ${brushes} brush${brushes === 1 ? '' : 'es'}${grainNote}${persistNote}`

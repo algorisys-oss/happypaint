@@ -282,9 +282,11 @@ const Docs: Component = () => {
             </li>
           </ol>
           <p class="docs__note">
-            Very large packs (hundreds of tips) can exceed the browser’s local
-            storage — the import still works, but those brushes last only for
-            the current session (the notice will say so).
+            Imported and captured brushes persist in your browser (tip bitmaps
+            are stored in IndexedDB, so even multi-hundred-brush packs
+            survive reloads). If storage is unavailable — some private
+            browsing modes — the import still works for the current session
+            and the notice will say so.
           </p>
           <p class="docs__note">
             Presets are organised into categories — Sketching, Ink, Marker, Paint,
