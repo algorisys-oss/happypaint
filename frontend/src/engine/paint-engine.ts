@@ -2189,8 +2189,10 @@ export class PaintEngine {
     }
     for (let i = 0; i < n; i++) {
       // Diffusion moves at most 2 px per step (the kernel's outer ring), and
-      // tilt advection adds up to ~2 px/step more — grow the rect to contain it.
-      const g = this.wetRenderer.tiltActive ? 4 : 2;
+      // the velocity field advects up to V_MAX = 2 px/step more — always, not
+      // just under tilt: slope-driven flow and coasting momentum exist with
+      // the canvas level, so the rect must always contain both.
+      const g = 4;
       s.bounds.minX -= g;
       s.bounds.minY -= g;
       s.bounds.maxX += g;

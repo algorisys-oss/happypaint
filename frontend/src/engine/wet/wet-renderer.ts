@@ -12,8 +12,9 @@ import type { Rect } from '../history/history';
  * drops — so paint keeps moving after pointer-up and visibly dries.
  *
  * Data (two ping-ponged RGBA16F textures, allocated lazily, freed when dry):
- *  - sim:   r = water amount, g = paper saturation (reserved), b/a reserved
- *           (Phase 3 height).
+ *  - sim:   r = water amount, g = paper saturation (reserved), b/a = the
+ *           velocity field in px/step (Phase 4 momentum; height lives in its
+ *           own document-level texture, see height-renderer.ts).
  *  - color: premultiplied suspended pigment (what is still moving). The layer
  *           texture holds only *settled* paint.
  *
@@ -60,8 +61,25 @@ const SETTLE_DRY = 0.06;
 const SETTLE_WET = 0.0015;
 /** Extra settle at the wet front (edge darkening). */
 const EDGE_SETTLE = 1.5;
-/** Max downhill flow speed (px/step) at full tilt on very wet paint. */
-const FLOW_MAX = 1.5;
+/**
+ * Phase 4 momentum (shallow-water lite; spec §Phase 4). Velocity lives in
+ * sim.ba (px/step) and obeys: advect along itself (semi-Lagrangian), then
+ * v += (G_TILT·tilt − G_SLOPE·∇w)·wet, then v *= DAMP, clamp to ±V_MAX.
+ * Terminal speed under a constant force a is a·DAMP/(1−DAMP): full tilt →
+ * 0.08·13.3 ≈ 1.1 px/step on a very wet wash (the force is gated by water
+ * depth, so typical washes run slower — near the shipped Phase-2 feel),
+ * reached over ~10 steps (washes ramp up); after the force stops the coast
+ * distance is v/(1−DAMP) ≈ 10–15 px over ~a quarter second — that lag IS the
+ * momentum. The −∇w term is the shallow-water stand-in for Navier–Stokes'
+ * pressure: deep water pushes toward shallow, so puddles spread and fresh
+ * water shoves into drying washes (backruns); it self-limits as diffusion
+ * evens the water out.
+ */
+const G_TILT = 0.08;
+const G_SLOPE = 0.3;
+const DAMP = 0.93;
+/** Velocity clamp (px/step); also the advection bound the wet rect grows by. */
+const V_MAX = 2.0;
 /** Steps of pure settling after the water bound reaches zero, then force-dry. */
 const TAIL_STEPS = 90;
 
@@ -201,17 +219,24 @@ float settleFraction(float w, vec2 uv, vec2 texel) {
 
 void main() {
   vec2 t = u_texel;
-  // Tilt (Phase 2): semi-Lagrangian advection — pull the whole state from
-  // upstream, so wet paint slides downhill. Speed is gated by water depth
-  // (probing both here and upstream, so runs keep feeding their front):
-  // only genuinely wet paint flows; damp washes stay put.
-  vec2 origin = v_uv;
-  if (dot(u_tilt, u_tilt) > 0.0001) {
-    vec2 upMax = v_uv - u_tilt * (${FLOW_MAX.toFixed(1)} * t);
-    float wProbe = max(texture(u_sim, v_uv).r, texture(u_sim, upMax).r);
-    float speed = ${FLOW_MAX.toFixed(1)} * smoothstep(0.25, 1.2, wProbe);
-    origin = v_uv - u_tilt * (speed * t);
+  // Momentum (Phase 4): sim.ba is a velocity field in px/step. Pull the whole
+  // state semi-Lagrangian from upstream along it — velocity included, which
+  // is the (u·∇)u momentum-advection term. A cell just ahead of a running
+  // front holds v≈0 and would never pull the run onward, so adopt the fastest
+  // wet 1-px neighbour heading this way (generalizes the Phase-2 fixed-tilt
+  // upstream probe to arbitrary flow directions).
+  vec2 vTrace = texture(u_sim, v_uv).ba;
+  float bestMag = dot(vTrace, vTrace);
+  vec2 dirs[4] = vec2[4](vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0));
+  for (int i = 0; i < 4; i++) {
+    vec4 sn = texture(u_sim, v_uv + dirs[i] * t);
+    float m = dot(sn.ba, sn.ba);
+    if (m > bestMag && sn.r > 0.05 && dot(sn.ba, -dirs[i]) > 0.2) {
+      bestMag = m;
+      vTrace = sn.ba;
+    }
   }
+  vec2 origin = v_uv - vTrace * t;
   vec4 sim = texture(u_sim, origin);
   vec4 col = texture(u_color, origin);
   float w = sim.r;
@@ -230,6 +255,7 @@ void main() {
   // mixing integrates along the K/S path, so the seam blooms green.
   float wAvg = 0.0;
   float aNew = col.a;
+  vec4 w1px = vec4(0.0); // 1-px ring water (x=left, y=right, z=down, w=up) for ∇w
   // Running straight colour + mass for the sequential KM fold. Colours are
   // stored in the doc convention (linear for float docs); the KM basis is
   // fit in sRGB, so decode → mix → re-encode (smudge-shader convention).
@@ -240,6 +266,7 @@ void main() {
     float wn = texture(u_sim, origin + offs[i]).r;
     vec4 cn = texture(u_color, origin + offs[i]);
     wAvg += wn;
+    if (i < 4) w1px[i] = wn;
     // Pigment blooms only through water: each exchange is gated by the
     // wetness of the pair, so pigment never crawls across dry paper.
     float lam = ${DIFF_P.toFixed(3)} * 0.125 * smoothstep(0.0, 0.04, min(w, wn));
@@ -274,7 +301,18 @@ void main() {
 
   colNew = clamp(colNew, 0.0, 1.0);
   colNew.rgb = min(colNew.rgb, vec3(colNew.a)); // keep premultiplied-valid
-  outSim = vec4(wNew, sim.g, 0.0, 0.0);
+
+  // Velocity update: advected momentum + forces − damping (constants doc'd
+  // at the top). Tilt is gravity; −∇w is the shallow-water pressure term —
+  // deep water pushes toward shallow (puddle spreading, backruns). Forces
+  // only act on wet paint, and dry(ing) paper sheds its momentum.
+  vec2 grad = 0.5 * vec2(w1px.y - w1px.x, w1px.w - w1px.z);
+  vec2 vNew = sim.ba;
+  vNew += (u_tilt * ${G_TILT.toFixed(3)} - grad * ${G_SLOPE.toFixed(3)}) * smoothstep(0.1, 0.8, w);
+  vNew *= ${DAMP.toFixed(3)} * smoothstep(0.005, 0.04, wNew);
+  vNew = clamp(vNew, vec2(-${V_MAX.toFixed(1)}), vec2(${V_MAX.toFixed(1)}));
+
+  outSim = vec4(wNew, sim.g, vNew);
   outColor = colNew;
 }`;
 
@@ -417,10 +455,6 @@ export class WetRenderer {
     const k = m > 1 ? 1 / m : 1;
     this.tiltX = x * k;
     this.tiltY = y * k;
-  }
-
-  get tiltActive(): boolean {
-    return this.tiltX !== 0 || this.tiltY !== 0;
   }
 
   /** The suspended-pigment texture for the live preview (null when dry). */

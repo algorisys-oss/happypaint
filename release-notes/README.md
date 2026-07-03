@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.129.1](0.129.1.md) — Wet paint has momentum: velocity field, coasting runs, puddle spreading (wet-engine phase 4)
 - [0.129.0](0.129.0.md) — Import Photoshop `.abr` & Procreate `.brush`/`.brushset` packs (tips, grains, names)
 - [0.128.9](0.128.9.md) — Mixer colours fixed (grey-stroke bug); richer pigment mixes (red+blue → violet)
 - [0.128.8](0.128.8.md) — Fluid sliders: tune Live brushes (Water / Pigment) in the UI

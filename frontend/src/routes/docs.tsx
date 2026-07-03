@@ -304,6 +304,10 @@ const Docs: Component = () => {
             <strong>tilt pad</strong> tips the canvas: drag the dot and wet
             paint <strong>runs downhill</strong> in that direction (drips and
             gravity washes); double-click the pad to level the canvas again.
+            Wet paint has <strong>momentum</strong>: runs ramp up as gravity
+            takes hold, coast a little further after you level the canvas, and
+            deep puddles spread toward their shallow edges on their own — so
+            fresh water pushed into a drying wash blooms back into it.
             The Water brush lays pure water (no pigment) to push still-wet
             paint around — and every Live brush has <strong>Water</strong> and{' '}
             <strong>Pigment</strong> sliders in the brush panel's Fluid section
