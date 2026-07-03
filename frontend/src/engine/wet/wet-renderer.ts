@@ -59,8 +59,10 @@ const SETTLE_DRY = 0.06;
 /** Settle fraction per step while wet — pigment stays suspended (half-life
  *  ~7 s at full wet) so later strokes can still bloom into it. */
 const SETTLE_WET = 0.0015;
-/** Extra settle at the wet front (edge darkening). */
-const EDGE_SETTLE = 1.5;
+/** Extra settle at the wet front (edge darkening). Toned down in v0.129.2:
+ *  Phase 4's slope force makes advancing fronts far more common, and 1.5
+ *  turned every stalled front into a hard outline. */
+const EDGE_SETTLE = 1.0;
 /**
  * Phase 4 momentum (shallow-water lite; spec §Phase 4). Velocity lives in
  * sim.ba (px/step) and obeys: advect along itself (semi-Lagrangian), then
@@ -76,7 +78,20 @@ const EDGE_SETTLE = 1.5;
  * evens the water out.
  */
 const G_TILT = 0.08;
-const G_SLOPE = 0.3;
+/** Gentler than the v0.129.1 value (0.3): full strength ballooned every
+ *  stroke into a scalloped blob whose uniform front dried as a hard outline
+ *  (user report). The remaining spread is broken up by FINGER noise below. */
+const G_SLOPE = 0.16;
+/**
+ * Fingering (the todo's "drip fingering", v0.129.2): modulate the flow
+ * forces with a static value noise over document position, so fronts advance
+ * unevenly and break into organic fingers instead of a mathematically smooth
+ * arc — the hard-line antidote AND the classic watercolor look. Position-
+ * hash noise is a pure function of the pixel, so replays stay deterministic.
+ * Amplitude is the ± swing around 1; cell is the finger wavelength in px.
+ */
+const FINGER_AMP = 0.65;
+const FINGER_CELL = 9.0;
 const DAMP = 0.93;
 /** Velocity clamp (px/step); also the advection bound the wet rect grows by. */
 const V_MAX = 2.0;
@@ -203,6 +218,19 @@ layout(location = 1) out vec4 outColor;
 ${SRGB_GLSL}
 ${PIGMENT_GLSL}
 
+// Static value noise over document pixels (fingering). Pure function of
+// position — no RNG state, so replays stay deterministic.
+float hash21(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+float valueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
 float settleFraction(float w, vec2 uv, vec2 texel) {
   float wl = texture(u_sim, uv - vec2(texel.x, 0.0)).r;
   float wr = texture(u_sim, uv + vec2(texel.x, 0.0)).r;
@@ -307,8 +335,11 @@ void main() {
   // deep water pushes toward shallow (puddle spreading, backruns). Forces
   // only act on wet paint, and dry(ing) paper sheds its momentum.
   vec2 grad = 0.5 * vec2(w1px.y - w1px.x, w1px.w - w1px.z);
+  // Fingering: paper resists the flow unevenly, so fronts break into organic
+  // fingers instead of drying as one mathematically smooth (hard) outline.
+  float finger = 1.0 + ${FINGER_AMP.toFixed(2)} * (2.0 * valueNoise(v_uv / u_texel / ${FINGER_CELL.toFixed(1)}) - 1.0);
   vec2 vNew = sim.ba;
-  vNew += (u_tilt * ${G_TILT.toFixed(3)} - grad * ${G_SLOPE.toFixed(3)}) * smoothstep(0.1, 0.8, w);
+  vNew += (u_tilt * ${G_TILT.toFixed(3)} - grad * ${G_SLOPE.toFixed(3)}) * (smoothstep(0.1, 0.8, w) * finger);
   vNew *= ${DAMP.toFixed(3)} * smoothstep(0.005, 0.04, wNew);
   vNew = clamp(vNew, vec2(-${V_MAX.toFixed(1)}), vec2(${V_MAX.toFixed(1)}));
 
