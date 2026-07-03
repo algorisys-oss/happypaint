@@ -178,7 +178,7 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
-import { panelFloat, setPanelFloat } from '../../state/dock-store';
+import { panelFloat, placement, setPanelFloat, setPlacement } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   guidesState,
@@ -1028,19 +1028,80 @@ const closeOnOutsidePointer = (
   });
 };
 
+// ── Brush panel chrome (module scope: the panel renders from the toolbar
+// popover OR a dock zone, and both share this state) ──────────────────────
+const [maximized, setMaximized] = createSignal(false);
+export const brushMaximized = maximized;
+let brushPanelEl: HTMLDivElement | undefined;
+export const setBrushPanelEl = (el: HTMLDivElement): void => {
+  brushPanelEl = el;
+};
+/** Edge band an in-flight drag would dock into (left/right), or null. */
+const dropSide = (e: PointerEvent): 'left' | 'right' | null =>
+  e.clientX < 56 ? 'left' : window.innerWidth - e.clientX < 56 ? 'right' : null;
+const brushDrag = createFloatDrag(
+  () => brushPanelEl,
+  (pos) => setPanelFloat('brush', pos),
+  {
+    onDrop: (e) => {
+      const side = dropSide(e);
+      if (side) setPlacement('brush', { kind: 'dock', side });
+    },
+  },
+);
+
+/**
+ * The brush panel's content — header (drag to tear off / dock buttons),
+ * preview, library shortcut, controls. Rendered by the toolbar popover, the
+ * floating window, and dock zones alike (`BrushPanelBody` is what makes the
+ * brush panel dockable).
+ */
+export const BrushPanelBody: Component = () => (
+  <>
+    <header class="brush-panel__head brush-panel__head--drag" onPointerDown={(e) => brushDrag.down(e)}>
+      <span class="brush-panel__title">Brush</span>
+      <Show when={placement('brush').kind !== 'home'}>
+        <button
+          class="brush-panel__icon"
+          data-tip="Dock back to the toolbar"
+          aria-label="Dock brush panel"
+          onClick={() => setPlacement('brush', { kind: 'home' })}
+        >
+          <PanelRight size={15} />
+        </button>
+      </Show>
+      <button
+        class="brush-panel__icon"
+        data-tip="Maximize — try the brush"
+        aria-label="Maximize brush editor"
+        onClick={() => setMaximized(true)}
+      >
+        <Maximize2 size={15} />
+      </button>
+      <Show when={placement('brush').kind === 'dock'}>
+        <button
+          class="brush-panel__icon"
+          data-tip="Close"
+          aria-label="Close brush panel"
+          onClick={() => setBrushPanelOpen(false)}
+        >
+          <X size={15} />
+        </button>
+      </Show>
+    </header>
+    <BrushPreviewView />
+    <button class="brush-panel__library" onClick={() => openBrushLibrary()}>
+      Brushes &amp; presets…
+    </button>
+    <BrushControls />
+  </>
+);
+
 const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (props) => {
   // Brush panel open-state lives in the ui-store (single source of truth) so the
   // View menu and recording replay can drive it too; `maximized` stays local
   // (purely a toolbar-internal display concern).
   const brushPanelOpen = () => uiState.brushPanelOpen;
-  const [maximized, setMaximized] = createSignal(false);
-  // Dockable (Phase 1): drag the head to tear the panel off the toolbar into
-  // a floating window (persisted); the dock button snaps it back.
-  let brushPanelEl: HTMLDivElement | undefined;
-  const brushDrag = createFloatDrag(
-    () => brushPanelEl,
-    (pos) => setPanelFloat('brush', pos),
-  );
   const [guidesPanelOpen, setGuidesPanelOpen] = createSignal(false);
   // Guides panel chrome: floating position (null = docked to the toolbar) +
   // maximized (a larger centred window). Drag the header to float; "snap to
@@ -1072,8 +1133,10 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
   // Outside-click close that doesn't block the canvas (see helper). The brush
   // popover only auto-closes in its compact form — the maximized studio is a
   // modal with its own backdrop.
+  // Like the color picker below: only the toolbar-anchored popover auto-closes
+  // on an outside click — floated or docked, it stays put so you can paint.
   closeOnOutsidePointer(
-    () => brushPanelOpen() && !maximized(),
+    () => brushPanelOpen() && !maximized() && placement('brush').kind === 'home',
     '.toolbar__brush',
     () => setBrushPanelOpen(false),
   );
@@ -1798,49 +1861,18 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
         >
           <SlidersHorizontal size={ICON_SIZE} />
         </button>
-        <Show when={brushPanelOpen() && !maximized()}>
+        <Show when={brushPanelOpen() && !maximized() && placement('brush').kind !== 'dock'}>
           <div
-            ref={brushPanelEl}
+            ref={setBrushPanelEl}
             class="brush-panel"
-            classList={{ 'brush-panel--float': !!panelFloat('brush') }}
+            classList={{ 'brush-panel--float': placement('brush').kind === 'float' }}
             style={
               panelFloat('brush')
                 ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px` }
                 : undefined
             }
           >
-            <header
-              class="brush-panel__head brush-panel__head--drag"
-              onPointerDown={(e) => brushDrag.down(e)}
-              onPointerMove={(e) => brushDrag.move(e)}
-              onPointerUp={(e) => brushDrag.up(e)}
-              onPointerCancel={(e) => brushDrag.up(e)}
-            >
-              <span class="brush-panel__title">Brush</span>
-              <Show when={panelFloat('brush')}>
-                <button
-                  class="brush-panel__icon"
-                  data-tip="Dock back to the toolbar"
-                  aria-label="Dock brush panel"
-                  onClick={() => setPanelFloat('brush', null)}
-                >
-                  <PanelRight size={15} />
-                </button>
-              </Show>
-              <button
-                class="brush-panel__icon"
-                data-tip="Maximize — try the brush"
-                aria-label="Maximize brush editor"
-                onClick={() => setMaximized(true)}
-              >
-                <Maximize2 size={15} />
-              </button>
-            </header>
-            <BrushPreviewView />
-            <button class="brush-panel__library" onClick={() => openBrushLibrary()}>
-              Brushes & presets…
-            </button>
-            <BrushControls />
+            <BrushPanelBody />
           </div>
         </Show>
         <Show when={brushPanelOpen() && maximized()}>

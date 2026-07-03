@@ -185,13 +185,16 @@ const Docs: Component = () => {
               mode, masks, and per-layer actions.
             </li>
             <li>
-              <strong>Dockable panels</strong> — drag the <em>Layers</em> or{' '}
-              <em>Brush</em> panel by its title bar to tear it off into a
-              floating window you can place anywhere (Photoshop/Krita style);
-              the color palette floats the same way. Drop the Layers panel near
-              the right edge — or press its dock button — to snap it back.
-              Positions are remembered across sessions;{' '}
-              <em>More → Reset panel layout</em> docks everything again.
+              <strong>Dockable panels</strong> — drag the <em>Layers</em>,{' '}
+              <em>Brush</em>, or <em>Brushes &amp; presets</em> panel by its
+              title bar to tear it off into a floating window, or drop it at
+              the <strong>left or right edge</strong> to dock it there
+              (Photoshop/Krita style); the color palette floats the same way.
+              Panels docked to the same edge <strong>stack as tabs</strong>,
+              and a dock's inner edge drags to resize it. A docked brush
+              library stays open while you paint — pick brushes without
+              reopening it. Layout persists across sessions;{' '}
+              <em>More → Reset panel layout</em> restores the defaults.
               (Compact/phone layouts keep their slide-in drawers instead.)
             </li>
             <li>

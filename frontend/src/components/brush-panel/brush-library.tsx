@@ -9,7 +9,10 @@ import { BRUSH_CATEGORIES, BRUSH_PRESETS } from '../../engine/brush/brush-preset
 import { tipMaskToBase64 } from '../../engine/brush/brush-tips';
 import { imageToTipMask, TIP_SIZE } from '../../engine/brush/tip-mask';
 import { applyBrush, brushState, effectiveBrush, setPreset } from '../../state/brush-store';
+import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
+import { panelFloat, placement, setPanelFloat, setPlacement } from '../../state/dock-store';
+import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
 import { flashNotice } from '../../state/ui-store';
@@ -43,13 +46,34 @@ function maskPreviewUrl(data: Uint8Array, size: number): string {
   return c.toDataURL();
 }
 
-const BrushLibrary: Component = () => {
+// ── Dockable chrome (module scope: the library renders as a modal, a floating
+// window, or inside a dock zone — all share this) ───────────────────────────
+export const brushLibraryOpen = open;
+let libEl: HTMLDivElement | undefined;
+const setLibEl = (el: HTMLDivElement): void => {
+  libEl = el;
+};
+const libDrag = createFloatDrag(
+  () => libEl,
+  (pos) => setPanelFloat('library', pos),
+  {
+    onDrop: (e) => {
+      const side = e.clientX < 56 ? 'left' : window.innerWidth - e.clientX < 56 ? 'right' : null;
+      if (side) setPlacement('library', { kind: 'dock', side });
+    },
+  },
+);
+/** Picking a brush dismisses the modal, but a docked/floating library stays
+ *  open — it's a persistent picker (Krita-style). */
+const closeAfterPick = (): void => {
+  if (placement('library').kind === 'home') setOpen(false);
+};
+
+/** The library's content — rendered by the modal, the floating window, and
+ *  dock zones alike. Internal state (search, capture flow) is per-host. */
+export const BrushLibraryBody: Component = () => {
   const [name, setName] = createSignal('');
   const [query, setQuery] = createSignal('');
-  // Esc closes the modal (topmost overlay).
-  createEffect(() => {
-    if (open()) onCleanup(pushEscape(() => setOpen(false)));
-  });
 
   const save = () => {
     const b = addCustomBrush(name() || 'My brush', effectiveBrush());
@@ -151,12 +175,22 @@ const BrushLibrary: Component = () => {
     BRUSH_CATEGORIES.some((c) => presetsFor(c).length > 0) || customMatches().length > 0;
 
   return (
-    <Portal>
-      <Show when={open()}>
-        <div class="brush-lib__backdrop" onClick={() => setOpen(false)}>
-          <div class="brush-lib" onClick={(e) => e.stopPropagation()}>
-            <header class="brush-lib__header">
+    <>
+            <header
+              class="brush-lib__header brush-lib__header--drag"
+              onPointerDown={(e) => libDrag.down(e)}
+            >
               <span>Brushes</span>
+              <Show when={placement('library').kind !== 'home'}>
+                <button
+                  class="brush-lib__close"
+                  aria-label="Restore brush library modal"
+                  data-tip="Back to the centred window"
+                  onClick={() => setPlacement('library', { kind: 'home' })}
+                >
+                  <PanelRight size={14} />
+                </button>
+              </Show>
               <button class="brush-lib__close" aria-label="Close" onClick={() => setOpen(false)}>
                 ✕
               </button>
@@ -188,7 +222,7 @@ const BrushLibrary: Component = () => {
                               classList={{ 'is-active': brushState.presetId === p.id }}
                               onClick={() => {
                                 setPreset(p.id);
-                                setOpen(false);
+                                closeAfterPick();
                               }}
                             >
                               <Show when={thumb}>
@@ -221,7 +255,7 @@ const BrushLibrary: Component = () => {
                         class="brush-lib__item brush-lib__item--custom"
                         onClick={() => {
                           applyBrush(b);
-                          setOpen(false);
+                          closeAfterPick();
                         }}
                       >
                         <Show when={thumb}>
@@ -317,8 +351,42 @@ const BrushLibrary: Component = () => {
                 </div>
               )}
             </Show>
+    </>
+  );
+};
+
+/**
+ * Host for the modal (home) and floating placements; a docked library is
+ * rendered by its DockZone instead. Esc closes except when docked (a docked
+ * panel isn't an overlay).
+ */
+const BrushLibrary: Component = () => {
+  createEffect(() => {
+    if (open() && placement('library').kind !== 'dock') {
+      onCleanup(pushEscape(() => setOpen(false)));
+    }
+  });
+  return (
+    <Portal>
+      <Show when={open() && placement('library').kind !== 'dock'}>
+        <Show
+          when={placement('library').kind === 'float'}
+          fallback={
+            <div class="brush-lib__backdrop" onClick={() => setOpen(false)}>
+              <div class="brush-lib" ref={setLibEl} onClick={(e) => e.stopPropagation()}>
+                <BrushLibraryBody />
+              </div>
+            </div>
+          }
+        >
+          <div
+            class="brush-lib brush-lib--float"
+            ref={setLibEl}
+            style={{ left: `${panelFloat('library')!.x}px`, top: `${panelFloat('library')!.y}px` }}
+          >
+            <BrushLibraryBody />
           </div>
-        </div>
+        </Show>
       </Show>
     </Portal>
   );

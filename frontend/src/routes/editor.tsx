@@ -59,7 +59,8 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { flashNotice, isCompact, isTopbarCramped, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
-import { resetPanelLayout } from '../state/dock-store';
+import { dockWidth, panelsDockedTo, placement, resetPanelLayout } from '../state/dock-store';
+import DockZone from '../components/dock/dock-zone';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
 import RecordingsDialog from '../components/recordings/recordings-dialog';
@@ -432,7 +433,22 @@ const Editor: Component = () => {
         }
       >
         {(doc) => (
-          <div class="editor">
+          <div
+            class="editor"
+            style={{
+              // The tool dock's default CSS position offsets by this so it
+              // never covers a panel docked to the left edge.
+              '--left-dock-w': `${
+                !isCompact() &&
+                !uiState.chromeHidden &&
+                panelsDockedTo('left').some((id) =>
+                  id === 'layers' ? uiState.layersPanelOpen : uiState.brushPanelOpen,
+                )
+                  ? dockWidth('left')
+                  : 0
+              }px`,
+            }}
+          >
             <Show when={!uiState.chromeHidden}>
               <header class="editor__topbar" classList={{ 'editor__topbar--compact': isTopbarCramped() }}>
                 <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
@@ -752,6 +768,9 @@ const Editor: Component = () => {
             </Show>
 
             <div class="editor__main">
+              <Show when={!uiState.chromeHidden && !isCompact()}>
+                <DockZone side="left" />
+              </Show>
               <div class="editor__stage">
                 <PaintCanvas
                   docWidth={docW()}
@@ -774,12 +793,24 @@ const Editor: Component = () => {
                   <ReferenceWindow />
                 </Show>
               </div>
-              <Show when={!uiState.chromeHidden && uiState.layersPanelOpen}>
-                {/* On compact viewports the layer panel is a slide-in drawer;
-                    a dimming backdrop lets a tap outside dismiss it. */}
-                <Show when={isCompact()}>
-                  <div class="mobile-backdrop" onClick={() => toggleLayersPanel()} />
-                </Show>
+              <Show when={!uiState.chromeHidden && !isCompact()}>
+                <DockZone side="right" />
+              </Show>
+              {/* Torn-off layers panel (fixed-position window; desktop only). */}
+              <Show
+                when={
+                  !uiState.chromeHidden &&
+                  uiState.layersPanelOpen &&
+                  !isCompact() &&
+                  placement('layers').kind === 'float'
+                }
+              >
+                <LayerPanel />
+              </Show>
+              {/* On compact viewports the layer panel is a slide-in drawer;
+                  a dimming backdrop lets a tap outside dismiss it. */}
+              <Show when={!uiState.chromeHidden && uiState.layersPanelOpen && isCompact()}>
+                <div class="mobile-backdrop" onClick={() => toggleLayersPanel()} />
                 <LayerPanel />
               </Show>
             </div>

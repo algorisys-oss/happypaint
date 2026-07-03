@@ -750,7 +750,10 @@ body {
 .toolbar {
   position: absolute;
   top: 52px;
-  left: 10px;
+  /* Default spot shifts right when a left dock zone is open (the editor root
+     sets --left-dock-w) so the tool dock never covers a docked panel; a
+     user-dragged position applies inline and overrides this. */
+  left: calc(10px + var(--left-dock-w, 0px));
   z-index: 30;
   display: flex;
   flex-wrap: wrap;
@@ -2587,6 +2590,112 @@ body {
   right: auto;
   z-index: 60;
 }
+
+/* ── Dock zones (Phase 2): side docks that host panels, tab-stacked ──────── */
+.dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-elevated);
+}
+.dock--right {
+  border-left: 1px solid var(--border);
+}
+.dock--left {
+  border-right: 1px solid var(--border);
+}
+.dock__resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 5;
+  touch-action: none;
+}
+.dock--right .dock__resize {
+  left: -4px;
+}
+.dock--left .dock__resize {
+  right: -4px;
+}
+.dock__tabs {
+  display: flex;
+  gap: 2px;
+  padding: 4px 6px 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+.dock__tabs button {
+  flex: 1;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+}
+.dock__tabs button.is-active {
+  color: var(--fg);
+  background: var(--bg);
+  border-color: var(--border);
+}
+.dock__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* Docked panels stretch to the dock and drop their own window chrome. */
+.dock .layer-panel {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  border-left: none;
+}
+.brush-panel--docked {
+  position: static;
+  /* The popover's z-index: 50 would still apply to a flex item even when
+     static — it must not beat dropdown menus (z 41) or the resize handle. */
+  z-index: auto;
+  width: 100%;
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* The brush library docks/floats too (it's the third dockable panel). */
+.brush-lib__header--drag {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.brush-lib--float {
+  position: fixed;
+  z-index: 60;
+  max-height: min(72vh, 640px);
+}
+.brush-lib--docked {
+  position: static;
+  z-index: auto;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 /* Compact keeps the slide-in drawer — no tearing off. */
 @media (max-width: 900px) {
   .layer-panel__header--drag {

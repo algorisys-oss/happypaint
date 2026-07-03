@@ -68,7 +68,7 @@ import {
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
-import { panelFloat, setPanelFloat } from '../../state/dock-store';
+import { panelFloat, setPanelFloat, setPlacement } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
@@ -1131,21 +1131,23 @@ const LayerPanel: Component = () => {
   const reversedTop = () => [...documentState.layers].reverse();
   const [adjMenu, setAdjMenu] = createSignal(false);
 
-  // Dockable (Phase 1): drag the header to tear the panel off into a floating
-  // window; drop it near the right edge (or hit the dock button) to re-dock.
-  // Compact viewports keep the slide-in drawer — no floating there.
+  // Dockable: drag the header to tear the panel off into a floating window;
+  // drop it in an edge band to dock to that side (left or right), or hit the
+  // dock button. Compact viewports keep the slide-in drawer — no floating.
   let panelEl: HTMLElement | undefined;
   const floating = () => (isCompact() ? null : panelFloat('layers'));
   const [dockReady, setDockReady] = createSignal(false);
-  const nearHomeEdge = (e: PointerEvent) => window.innerWidth - e.clientX < 56;
+  const dropSide = (e: PointerEvent): 'left' | 'right' | null =>
+    e.clientX < 56 ? 'left' : window.innerWidth - e.clientX < 56 ? 'right' : null;
   const drag = createFloatDrag(
     () => panelEl,
     (pos) => setPanelFloat('layers', pos),
     {
-      onMove: (e) => setDockReady(nearHomeEdge(e)),
+      onMove: (e) => setDockReady(dropSide(e) !== null),
       onDrop: (e) => {
         setDockReady(false);
-        if (nearHomeEdge(e)) setPanelFloat('layers', null);
+        const side = dropSide(e);
+        if (side) setPlacement('layers', { kind: 'dock', side });
       },
     },
   );
@@ -1163,9 +1165,6 @@ const LayerPanel: Component = () => {
         onPointerDown={(e) => {
           if (!isCompact()) drag.down(e);
         }}
-        onPointerMove={(e) => drag.move(e)}
-        onPointerUp={(e) => drag.up(e)}
-        onPointerCancel={(e) => drag.up(e)}
       >
         <span>Layers</span>
         <div class="layer-panel__header-actions">
@@ -1174,7 +1173,7 @@ const LayerPanel: Component = () => {
               class="button button--icon layer-panel__dock-btn"
               data-tip="Dock back to the right edge"
               aria-label="Dock layers panel"
-              onClick={() => setPanelFloat('layers', null)}
+              onClick={() => setPlacement('layers', { kind: 'home' })}
             >
               <PanelRight size={ICON} />
             </button>
