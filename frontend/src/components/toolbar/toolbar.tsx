@@ -1058,9 +1058,14 @@ const brushDrag = createFloatDrag(
  */
 export const BrushPanelBody: Component = () => (
   <>
-    <header class="brush-panel__head brush-panel__head--drag" onPointerDown={(e) => brushDrag.down(e)}>
+    <header
+      class="brush-panel__head brush-panel__head--drag"
+      onPointerDown={(e) => {
+        if (!isCompact()) brushDrag.down(e); // compact keeps the popover
+      }}
+    >
       <span class="brush-panel__title">Brush</span>
-      <Show when={placement('brush').kind === 'dock'}>
+      <Show when={placement('brush').kind === 'dock' && !isCompact()}>
         <button
           class="brush-panel__icon"
           data-tip="Collapse to title (accordion)"
@@ -1070,7 +1075,7 @@ export const BrushPanelBody: Component = () => (
           <ChevronDown size={15} />
         </button>
       </Show>
-      <Show when={placement('brush').kind !== 'home'}>
+      <Show when={placement('brush').kind !== 'home' && !isCompact()}>
         <button
           class="brush-panel__icon"
           data-tip="Dock back to the toolbar"
@@ -1146,7 +1151,7 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
   // Like the color picker below: only the toolbar-anchored popover auto-closes
   // on an outside click — floated or docked, it stays put so you can paint.
   closeOnOutsidePointer(
-    () => brushPanelOpen() && !maximized() && placement('brush').kind === 'home',
+    () => brushPanelOpen() && !maximized() && (placement('brush').kind === 'home' || isCompact()),
     '.toolbar__brush',
     () => setBrushPanelOpen(false),
   );
@@ -1892,13 +1897,22 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
         >
           <SlidersHorizontal size={ICON_SIZE} />
         </button>
-        <Show when={brushPanelOpen() && !maximized() && placement('brush').kind !== 'dock'}>
+        <Show
+          when={
+            brushPanelOpen() &&
+            !maximized() &&
+            // Compact has no dock zones — a docked placement falls back to
+            // the anchored popover so the panel never becomes unreachable
+            // (docked in landscape, then rotated to portrait).
+            (placement('brush').kind !== 'dock' || isCompact())
+          }
+        >
           <div
             ref={setBrushPanelEl}
             class="brush-panel"
-            classList={{ 'brush-panel--float': placement('brush').kind === 'float' }}
+            classList={{ 'brush-panel--float': placement('brush').kind === 'float' && !isCompact() }}
             style={
-              panelFloat('brush')
+              panelFloat('brush') && !isCompact()
                 ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px` }
                 : undefined
             }

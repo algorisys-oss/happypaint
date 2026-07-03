@@ -16,7 +16,7 @@ import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, s
 import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
-import { flashNotice } from '../../state/ui-store';
+import { flashNotice, isCompact } from '../../state/ui-store';
 import { brushThumbnail } from './brush-thumbnail';
 
 /**
@@ -67,9 +67,10 @@ const libDrag = createFloatDrag(
   },
 );
 /** Picking a brush dismisses the modal, but a docked/floating library stays
- *  open — it's a persistent picker (Krita-style). */
+ *  open — it's a persistent picker (Krita-style). Compact always renders the
+ *  modal, so it always dismisses there. */
 const closeAfterPick = (): void => {
-  if (placement('library').kind === 'home') setOpen(false);
+  if (placement('library').kind === 'home' || isCompact()) setOpen(false);
 };
 
 /** The library's content — rendered by the modal, the floating window, and
@@ -181,10 +182,12 @@ export const BrushLibraryBody: Component = () => {
     <>
             <header
               class="brush-lib__header brush-lib__header--drag"
-              onPointerDown={(e) => libDrag.down(e)}
+              onPointerDown={(e) => {
+                if (!isCompact()) libDrag.down(e); // compact keeps the modal
+              }}
             >
               <span>Brushes</span>
-              <Show when={placement('library').kind === 'dock'}>
+              <Show when={placement('library').kind === 'dock' && !isCompact()}>
                 <button
                   class="brush-lib__close"
                   data-tip="Collapse to title (accordion)"
@@ -194,7 +197,7 @@ export const BrushLibraryBody: Component = () => {
                   <ChevronDown size={14} />
                 </button>
               </Show>
-              <Show when={placement('library').kind !== 'home'}>
+              <Show when={placement('library').kind !== 'home' && !isCompact()}>
                 <button
                   class="brush-lib__close"
                   aria-label="Restore brush library modal"
@@ -374,16 +377,19 @@ export const BrushLibraryBody: Component = () => {
  * panel isn't an overlay).
  */
 const BrushLibrary: Component = () => {
+  // Compact has no dock zones — every placement falls back to the centred
+  // modal so the library never becomes unreachable on a rotated tablet.
+  const effectiveKind = () => (isCompact() ? 'home' : placement('library').kind);
   createEffect(() => {
-    if (open() && placement('library').kind !== 'dock') {
+    if (open() && effectiveKind() !== 'dock') {
       onCleanup(pushEscape(() => setOpen(false)));
     }
   });
   return (
     <Portal>
-      <Show when={open() && placement('library').kind !== 'dock'}>
+      <Show when={open() && effectiveKind() !== 'dock'}>
         <Show
-          when={placement('library').kind === 'float'}
+          when={effectiveKind() === 'float'}
           fallback={
             <div class="brush-lib__backdrop" onClick={() => setOpen(false)}>
               <div class="brush-lib" ref={setLibEl} onClick={(e) => e.stopPropagation()}>

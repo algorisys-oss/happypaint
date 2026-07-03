@@ -2770,6 +2770,35 @@ body {
   }
 }
 
+/* Touch (tablet-landscape docking): mouse-sized handles are hopeless under a
+   finger — grow the invisible hit areas, keep the visuals thin. */
+@media (pointer: coarse) {
+  .dock__resize {
+    width: 22px;
+  }
+  .dock--right .dock__resize {
+    left: -11px;
+  }
+  .dock--left .dock__resize {
+    right: -11px;
+  }
+  .dock__splitter {
+    flex: 0 0 18px;
+  }
+  .dock__splitter::after {
+    top: 8px;
+  }
+  .dock__section-strip {
+    padding: 0.7rem 0.6rem;
+  }
+  .brush-panel__icon,
+  .layer-panel__dock-btn,
+  .brush-lib__close {
+    min-width: 34px;
+    min-height: 34px;
+  }
+}
+
 .layer-panel__list {
   flex: 1;
   overflow-y: auto;
