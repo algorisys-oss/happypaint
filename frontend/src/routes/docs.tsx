@@ -268,10 +268,24 @@ const Docs: Component = () => {
             </li>
             <li>
               <strong>Capture a tip</strong> from what you drew (define a custom
-              stamp from the active layer / selection), or <strong>Import image</strong>{' '}
-              (PNG/JPEG) as a brush tip — both register a new custom brush.
+              stamp from the active layer / selection), or <strong>Import</strong>{' '}
+              a file — a PNG/JPEG image becomes a single brush tip, while a
+              Photoshop <strong>.abr</strong> or Procreate{' '}
+              <strong>.brush</strong>/<strong>.brushset</strong> imports the
+              whole pack: every sampled tip lands under{' '}
+              <strong>My brushes</strong> with its original name, and texture
+              patterns / Procreate grains join your custom grain library
+              (a Procreate brush keeps its own grain attached). Parameter
+              mapping (spacing, pressure curves, …) is coming in a later phase
+              — imported brushes start from sensible defaults, at their
+              authored size.
             </li>
           </ol>
+          <p class="docs__note">
+            Very large packs (hundreds of tips) can exceed the browser’s local
+            storage — the import still works, but those brushes last only for
+            the current session (the notice will say so).
+          </p>
           <p class="docs__note">
             Presets are organised into categories — Sketching, Ink, Marker, Paint,
             Watercolor, Airbrush, Charcoal &amp; Chalk, Texture &amp; FX, Effects —

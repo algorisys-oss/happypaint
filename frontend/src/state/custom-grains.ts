@@ -80,6 +80,20 @@ export async function addGrainFromFile(file: File): Promise<CustomGrain | null> 
   return grain;
 }
 
+/** Register + persist a grain from raw SIZE² grayscale bytes (brush-file import). */
+export function addGrainFromData(name: string, data: Uint8Array): CustomGrain {
+  const grain: CustomGrain = {
+    id: newId(),
+    name: name.trim().slice(0, 24) || 'Texture',
+    tex: grainToBase64(data),
+  };
+  registerGrain(grain.id, grain.tex, grain.name);
+  const next = [...grains(), grain];
+  setGrains(next);
+  persist(next);
+  return grain;
+}
+
 export function removeCustomGrain(id: string): void {
   const next = grains().filter((g) => g.id !== id);
   setGrains(next);

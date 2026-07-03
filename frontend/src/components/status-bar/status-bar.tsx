@@ -10,6 +10,7 @@ import FlipVertical from 'lucide-solid/icons/flip-vertical';
 import Crosshair from 'lucide-solid/icons/crosshair';
 import Spline from 'lucide-solid/icons/spline';
 import { brushState } from '../../state/brush-store';
+import { customBrushes } from '../../state/custom-brushes';
 import { currentHex } from '../../state/color-store';
 import { documentState } from '../../state/document-store';
 import type { LayerMeta } from '../../state/document-store';
@@ -152,7 +153,11 @@ const RotationDial: Component = () => {
 const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth; colorSpace: ColorSpace }> = (props) => {
   const [propsOpen, setPropsOpen] = createSignal(false);
   const toolLabel = () => TOOL_LABELS[toolState.tool] ?? toolState.tool;
-  const brushName = () => getPreset(brushState.presetId).name;
+  // Custom (saved/captured/imported) brushes aren't in the preset list —
+  // getPreset would silently fall back to the first preset's name.
+  const brushName = () =>
+    customBrushes().find((b) => b.id === brushState.presetId)?.name ??
+    getPreset(brushState.presetId).name;
   const activeLayer = () => findLayer(documentState.layers, documentState.activeLayerId);
   const isBrushy = () =>
     toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';

@@ -70,6 +70,38 @@ export function addCapturedBrush(name: string, settings: BrushSettings, tipBase6
   return brush;
 }
 
+/**
+ * Batch-add brushes from a file import: one signal update + one persist for
+ * the whole pack (per-brush persist would re-stringify a growing multi-MB
+ * library N times). Inline tips are registered as image tips like
+ * addCapturedBrush. Returns whether the library survived persistence — a big
+ * pack of inline tips can exceed the localStorage quota (the in-memory
+ * library still works for the session; IndexedDB tip storage is a follow-up).
+ */
+export function addImportedBrushes(
+  items: { name: string; settings: BrushSettings; tip?: string }[],
+): { persisted: boolean } {
+  const created = items.map(({ name, settings, tip }): CustomBrush => {
+    const id = newId();
+    const brush: CustomBrush = { ...settings, id, name: name.trim() || 'Brush' };
+    if (tip) {
+      brush.tipId = `custom:${id}`;
+      brush.tip = tip;
+      registerImageTip(brush.tipId, tip);
+    }
+    return brush;
+  });
+  const next = [...brushes(), ...created];
+  setBrushes(next);
+  persist(next);
+  try {
+    const stored = JSON.parse(localStorage.getItem(KEY) ?? '[]') as unknown[];
+    return { persisted: Array.isArray(stored) && stored.length === next.length };
+  } catch {
+    return { persisted: false };
+  }
+}
+
 export function removeCustomBrush(id: string): void {
   const next = brushes().filter((b) => b.id !== id);
   setBrushes(next);

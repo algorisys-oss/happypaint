@@ -66,6 +66,7 @@ import { viewportState } from '../state/viewport-store';
 import { resetGuides } from '../state/guides-store';
 import { toolState } from '../state/tool-store';
 import { brushState, setOpacity, setSize, setStabilizer } from '../state/brush-store';
+import { customBrushes } from '../state/custom-brushes';
 import Spline from 'lucide-solid/icons/spline';
 import PenTool from 'lucide-solid/icons/pen-tool';
 import { openBrushLibrary } from '../components/brush-panel/brush-library';
@@ -81,7 +82,9 @@ import { embedDpi } from '../utils/image-dpi';
  */
 
 const activeBrushName = (): string =>
-  BRUSH_PRESETS.find((p) => p.id === brushState.presetId)?.name ?? 'Custom brush';
+  BRUSH_PRESETS.find((p) => p.id === brushState.presetId)?.name ??
+  customBrushes().find((b) => b.id === brushState.presetId)?.name ??
+  'Custom brush';
 
 interface LoadedDoc {
   id: string;

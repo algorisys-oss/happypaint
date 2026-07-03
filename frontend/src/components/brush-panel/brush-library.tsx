@@ -9,6 +9,7 @@ import { BRUSH_CATEGORIES, BRUSH_PRESETS } from '../../engine/brush/brush-preset
 import { tipMaskToBase64 } from '../../engine/brush/brush-tips';
 import { imageToTipMask, TIP_SIZE } from '../../engine/brush/tip-mask';
 import { applyBrush, brushState, effectiveBrush, setPreset } from '../../state/brush-store';
+import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
 import { flashNotice } from '../../state/ui-store';
@@ -90,6 +91,24 @@ const BrushLibrary: Component = () => {
     const file = e.currentTarget.files?.[0];
     e.currentTarget.value = ''; // allow re-picking the same file
     if (!file) return;
+    // Brush files (.abr / .brush / .brushset) batch-import whole packs into
+    // "My brushes"; plain images go through the single-tip preview flow.
+    if (isBrushFile(file.name)) {
+      try {
+        const { brushes, grains, persisted } = await importBrushesFromFile(file);
+        const grainNote = grains ? ` + ${grains} grain${grains === 1 ? '' : 's'}` : '';
+        const persistNote = persisted ? '' : ' — library too large to save, this session only';
+        flashNotice(
+          brushes
+            ? `Imported ${brushes} brush${brushes === 1 ? '' : 'es'}${grainNote}${persistNote}`
+            : 'No brushes found in that file',
+          persisted ? undefined : 5000,
+        );
+      } catch {
+        flashNotice('Could not read that brush file');
+      }
+      return;
+    }
     try {
       setImported(await createImageBitmap(file));
       applyImport(invert());
@@ -250,15 +269,15 @@ const BrushLibrary: Component = () => {
                   </button>
                   <button
                     class="button"
-                    data-tip="Make a brush stamp from an image file (PNG / JPEG)"
+                    data-tip="Import brushes from a file — PNG/JPEG image, Photoshop .abr, Procreate .brush/.brushset"
                     onClick={() => fileInput?.click()}
                   >
-                    <Upload size={15} /> Import image
+                    <Upload size={15} /> Import
                   </button>
                   <input
                     ref={fileInput}
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.abr,.brush,.brushset"
                     style={{ display: 'none' }}
                     onChange={(e) => void onPickFile(e)}
                   />
