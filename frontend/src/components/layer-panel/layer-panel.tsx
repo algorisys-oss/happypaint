@@ -69,7 +69,7 @@ import {
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
@@ -1123,6 +1123,23 @@ function findMeta(nodes: LayerMeta[], id: string | null): LayerMeta | undefined 
   return undefined;
 }
 
+// Dockable chrome at MODULE scope: tearing the panel off re-mounts it (dock
+// host → floating host), so the drag state and the "current element" ref must
+// outlive any single component instance — each mount re-points panelEl.
+let panelEl: HTMLElement | undefined;
+const layersDrag = createFloatDrag(
+  () => panelEl,
+  (pos) => setPanelFloat('layers', pos),
+  {
+    onMove: (e) => setDockPreview(dropDockSide(e, panelEl)),
+    onDrop: (e) => {
+      setDockPreview(null);
+      const side = dropDockSide(e, panelEl);
+      if (side) setPlacement('layers', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+    },
+  },
+);
+
 const LayerPanel: Component = () => {
   const active = () => findMeta(documentState.layers, documentState.activeLayerId);
   // Opacity the slider held when the current drag began — committed as one undo
@@ -1135,36 +1152,22 @@ const LayerPanel: Component = () => {
   // Dockable: drag the header to tear the panel off into a floating window;
   // drop it in an edge band to dock to that side (left or right), or hit the
   // dock button. Compact viewports keep the slide-in drawer — no floating.
-  let panelEl: HTMLElement | undefined;
   const floating = () => (isCompact() ? null : panelFloat('layers'));
-  const [dockReady, setDockReady] = createSignal(false);
-  const dropSide = (e: PointerEvent): 'left' | 'right' | null =>
-    e.clientX < 56 ? 'left' : window.innerWidth - e.clientX < 56 ? 'right' : null;
-  const drag = createFloatDrag(
-    () => panelEl,
-    (pos) => setPanelFloat('layers', pos),
-    {
-      onMove: (e) => setDockReady(dropSide(e) !== null),
-      onDrop: (e) => {
-        setDockReady(false);
-        const side = dropSide(e);
-        if (side) setPlacement('layers', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
-      },
-    },
-  );
 
   return (
     <aside
-      ref={panelEl}
+      ref={(el) => {
+        panelEl = el; // module-level: survives dock↔float re-mounts mid-drag
+      }}
       class="layer-panel"
-      classList={{ 'layer-panel--float': !!floating(), 'layer-panel--dock-ready': dockReady() }}
+      classList={{ 'layer-panel--float': !!floating() }}
       style={floating() ? { left: `${floating()!.x}px`, top: `${floating()!.y}px` } : undefined}
       aria-label="Layers"
     >
       <header
         class="layer-panel__header layer-panel__header--drag"
         onPointerDown={(e) => {
-          if (!isCompact()) drag.down(e);
+          if (!isCompact()) layersDrag.down(e);
         }}
       >
         <span>Layers</span>

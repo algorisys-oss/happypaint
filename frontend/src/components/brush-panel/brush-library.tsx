@@ -12,7 +12,7 @@ import { applyBrush, brushState, effectiveBrush, setPreset } from '../../state/b
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
-import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
@@ -58,8 +58,10 @@ const libDrag = createFloatDrag(
   () => libEl,
   (pos) => setPanelFloat('library', pos),
   {
+    onMove: (e) => setDockPreview(dropDockSide(e, libEl)),
     onDrop: (e) => {
-      const side = e.clientX < 56 ? 'left' : window.innerWidth - e.clientX < 56 ? 'right' : null;
+      setDockPreview(null);
+      const side = dropDockSide(e, libEl);
       if (side) setPlacement('library', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
     },
   },

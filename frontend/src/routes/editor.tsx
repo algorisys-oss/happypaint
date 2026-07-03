@@ -59,7 +59,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { flashNotice, isCompact, isTopbarCramped, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
-import { dockWidth, panelsDockedTo, placement, resetPanelLayout } from '../state/dock-store';
+import { dockPreview, dockWidth, panelsDockedTo, placement, resetPanelLayout } from '../state/dock-store';
 import DockZone from '../components/dock/dock-zone';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
@@ -795,6 +795,16 @@ const Editor: Component = () => {
               </div>
               <Show when={!uiState.chromeHidden && !isCompact()}>
                 <DockZone side="right" />
+              </Show>
+              {/* Live dock target: shows where a dragged panel would land. */}
+              <Show when={dockPreview()}>
+                <div
+                  class="dock-drop-hint"
+                  classList={{
+                    'dock-drop-hint--left': dockPreview() === 'left',
+                    'dock-drop-hint--right': dockPreview() === 'right',
+                  }}
+                />
               </Show>
               {/* Torn-off layers panel (fixed-position window; desktop only). */}
               <Show

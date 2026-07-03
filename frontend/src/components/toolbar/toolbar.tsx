@@ -179,7 +179,7 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   guidesState,
@@ -1037,15 +1037,14 @@ let brushPanelEl: HTMLDivElement | undefined;
 export const setBrushPanelEl = (el: HTMLDivElement): void => {
   brushPanelEl = el;
 };
-/** Edge band an in-flight drag would dock into (left/right), or null. */
-const dropSide = (e: PointerEvent): 'left' | 'right' | null =>
-  e.clientX < 56 ? 'left' : window.innerWidth - e.clientX < 56 ? 'right' : null;
 const brushDrag = createFloatDrag(
   () => brushPanelEl,
   (pos) => setPanelFloat('brush', pos),
   {
+    onMove: (e) => setDockPreview(dropDockSide(e, brushPanelEl)),
     onDrop: (e) => {
-      const side = dropSide(e);
+      setDockPreview(null);
+      const side = dropDockSide(e, brushPanelEl);
       if (side) setPlacement('brush', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
     },
   },

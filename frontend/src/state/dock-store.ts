@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { setPickerPos } from './color-store';
 
@@ -196,6 +197,34 @@ export function setDockWeights(a: DockPanelId, b: DockPanelId, wa: number, wb: n
   setLayout('weights', a, Math.max(0.15, Math.min(8, wa)));
   setLayout('weights', b, Math.max(0.15, Math.min(8, wb)));
   persist();
+}
+
+/**
+ * Where a drag would dock if released now: the POINTER entering a 56px edge
+ * band, or the PANEL itself hugging the edge (within 28px). The second test
+ * matters because users judge by the panel, not the pointer — grabbing the
+ * title's left side and parking the panel flush right leaves the pointer
+ * hundreds of px from the edge (user report: "unable to dock to the right").
+ */
+export function dropDockSide(e: PointerEvent, el?: HTMLElement | null): DockSide | null {
+  if (e.clientX < 56) return 'left';
+  if (window.innerWidth - e.clientX < 56) return 'right';
+  // A detached element (the panel re-mounted mid-drag) reads a zero rect,
+  // which would false-positive as "hugging the left edge" — require a live one.
+  if (el?.isConnected) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.left <= 28) return 'left';
+    if (r.width > 0 && window.innerWidth - r.right <= 28) return 'right';
+  }
+  return null;
+}
+
+// Live drop-zone highlight while a panel drag is in flight (rendered by the
+// editor as an edge band so the dock target is visible before release).
+const [preview, setPreview] = createSignal<DockSide | null>(null);
+export const dockPreview = preview;
+export function setDockPreview(side: DockSide | null): void {
+  setPreview(side);
 }
 
 /** Accordion: is this docked section collapsed to its title strip? */
