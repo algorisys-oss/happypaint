@@ -190,10 +190,13 @@ const Docs: Component = () => {
               title bar to tear it off into a floating window, or drop it at
               the <strong>left or right edge</strong> to dock it there
               (Photoshop/Krita style); the color palette floats the same way.
-              Panels docked to the same edge <strong>stack as tabs</strong>,
-              and a dock's inner edge drags to resize it. A docked brush
-              library stays open while you paint — pick brushes without
-              reopening it. Layout persists across sessions;{' '}
+              Panels docked to the same edge <strong>stack vertically</strong>{' '}
+              — e.g. Layers on top with the brush library below, both visible
+              at once. The drop position picks the slot, the divider between
+              them drags to rebalance their heights, and a dock's inner edge
+              drags to resize its width. A docked brush library stays open
+              while you paint — pick brushes without reopening it. Layout
+              persists across sessions;{' '}
               <em>More → Reset panel layout</em> restores the defaults.
               (Compact/phone layouts keep their slide-in drawers instead.)
             </li>

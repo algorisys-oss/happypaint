@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.130.2](0.130.2.md) — Same-side panels stack vertically (Layers top, Brushes below — your choice)
 - [0.130.1](0.130.1.md) — Dock zones on both edges, tab-stacking, resizable docks, dockable brush library
 - [0.130.0](0.130.0.md) — Dockable panels: tear off Layers & Brush into floating windows
 - [0.129.4](0.129.4.md) — Brush library moves to IndexedDB: big imported packs persist

@@ -68,7 +68,7 @@ import {
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
-import { panelFloat, setPanelFloat, setPlacement } from '../../state/dock-store';
+import { dockInsertIndex, panelFloat, setPanelFloat, setPlacement } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
@@ -1147,7 +1147,7 @@ const LayerPanel: Component = () => {
       onDrop: (e) => {
         setDockReady(false);
         const side = dropSide(e);
-        if (side) setPlacement('layers', { kind: 'dock', side });
+        if (side) setPlacement('layers', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
       },
     },
   );

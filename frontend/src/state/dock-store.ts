@@ -36,8 +36,10 @@ interface Layout {
   brush: Placement;
   library: Placement;
   width: Record<DockSide, number>;
-  /** Which tab is front-most per side (falls back to the first docked). */
-  active: Record<DockSide, DockPanelId | null>;
+  /** Vertical order of panels within each side dock (top → bottom). */
+  order: Record<DockSide, DockPanelId[]>;
+  /** Relative vertical share of each docked panel (flex weights). */
+  weights: Record<DockPanelId, number>;
 }
 
 const DEFAULTS: Layout = {
@@ -45,7 +47,8 @@ const DEFAULTS: Layout = {
   brush: { kind: 'home' }, // toolbar popover
   library: { kind: 'home' }, // centred modal
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
-  active: { left: null, right: null },
+  order: { left: [], right: [] },
+  weights: { layers: 1, brush: 1, library: 1 },
 };
 
 function load(): Layout {
@@ -72,8 +75,21 @@ function load(): Layout {
         right: Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, w.right)),
       };
     }
-    const a = obj['active'] as Record<DockSide, DockPanelId | null> | undefined;
-    if (a && typeof a === 'object') out.active = { left: a.left ?? null, right: a.right ?? null };
+    const ids = ['layers', 'brush', 'library'] as const;
+    const o = obj['order'] as Record<DockSide, DockPanelId[]> | undefined;
+    if (o && Array.isArray(o.left) && Array.isArray(o.right)) {
+      out.order = {
+        left: o.left.filter((id) => (ids as readonly string[]).includes(id)),
+        right: o.right.filter((id) => (ids as readonly string[]).includes(id)),
+      };
+    }
+    const ws = obj['weights'] as Record<DockPanelId, number> | undefined;
+    if (ws && typeof ws === 'object') {
+      for (const id of ids) {
+        if (typeof ws[id] === 'number' && ws[id] > 0) out.weights[id] = Math.min(8, ws[id]);
+      }
+    }
+    // (v0.130.1 stored an `active` tab per side — sections replaced tabs; ignored.)
     return out;
   } catch {
     return structuredClone(DEFAULTS);
@@ -109,9 +125,15 @@ export function panelFloat(id: DockPanelId): FloatPos | null {
   return p.kind === 'float' ? { x: p.x, y: p.y } : null;
 }
 
-/** Panels docked to a side, in stable tab order (layers first). */
+/** Panels docked to a side, top → bottom (per the persisted section order). */
 export function panelsDockedTo(side: DockSide): DockPanelId[] {
-  return (['layers', 'brush', 'library'] as const).filter((id) => dockSideOf(id) === side);
+  const docked = (['layers', 'brush', 'library'] as const).filter((id) => dockSideOf(id) === side);
+  const order = layout.order[side];
+  return [...docked].sort((a, b) => {
+    const ia = order.indexOf(a);
+    const ib = order.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
 }
 
 /** Solid store setters MERGE objects — write the full shape (undefined
@@ -125,9 +147,47 @@ function writePlacement(id: DockPanelId, p: Placement): void {
   } as Placement);
 }
 
-export function setPlacement(id: DockPanelId, p: Placement): void {
+/**
+ * Place a panel. Docking accepts an optional vertical `index` (section slot,
+ * top = 0) — see `dockInsertIndex` for deriving it from a drop point.
+ */
+export function setPlacement(id: DockPanelId, p: Placement, index?: number): void {
   writePlacement(id, p);
-  if (p.kind === 'dock') setLayout('active', p.side, id); // newly docked comes to front
+  for (const side of ['left', 'right'] as const) {
+    const cleaned = layout.order[side].filter((x) => x !== id);
+    if (p.kind === 'dock' && side === p.side) {
+      cleaned.splice(index ?? cleaned.length, 0, id);
+    }
+    setLayout('order', side, cleaned);
+  }
+  persist();
+}
+
+/**
+ * Section slot a drop at `clientY` lands in for `side` (top = 0), by
+ * comparing against the current sections' midpoints. DOM-measured — cheap,
+ * and the sections are exactly what the user sees.
+ */
+export function dockInsertIndex(side: DockSide, clientY: number): number {
+  const sections = document.querySelectorAll(`.dock--${side} .dock__section`);
+  let i = 0;
+  for (const s of Array.from(sections)) {
+    const r = s.getBoundingClientRect();
+    if (clientY < r.top + r.height / 2) break;
+    i++;
+  }
+  return i;
+}
+
+/** Relative vertical share of a docked panel's section. */
+export function dockWeight(id: DockPanelId): number {
+  return layout.weights[id];
+}
+
+/** Splitter drag: rebalance two adjacent sections (weights stay positive). */
+export function setDockWeights(a: DockPanelId, b: DockPanelId, wa: number, wb: number): void {
+  setLayout('weights', a, Math.max(0.15, Math.min(8, wa)));
+  setLayout('weights', b, Math.max(0.15, Math.min(8, wb)));
   persist();
 }
 
@@ -143,18 +203,6 @@ export function dockWidth(side: DockSide): number {
 
 export function setDockWidth(side: DockSide, w: number): void {
   setLayout('width', side, Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, Math.round(w))));
-  persist();
-}
-
-/** Front-most tab of a side's dock (falls back to the first docked panel). */
-export function activeDockTab(side: DockSide): DockPanelId | null {
-  const docked = panelsDockedTo(side);
-  const a = layout.active[side];
-  return a && docked.includes(a) ? a : (docked[0] ?? null);
-}
-
-export function setActiveDockTab(side: DockSide, id: DockPanelId): void {
-  setLayout('active', side, id);
   persist();
 }
 

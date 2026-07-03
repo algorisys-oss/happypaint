@@ -178,7 +178,7 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
-import { panelFloat, placement, setPanelFloat, setPlacement } from '../../state/dock-store';
+import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   guidesState,
@@ -1045,7 +1045,7 @@ const brushDrag = createFloatDrag(
   {
     onDrop: (e) => {
       const side = dropSide(e);
-      if (side) setPlacement('brush', { kind: 'dock', side });
+      if (side) setPlacement('brush', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
     },
   },
 );

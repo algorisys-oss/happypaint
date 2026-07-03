@@ -5,24 +5,23 @@ import { BrushPanelBody, brushMaximized, setBrushPanelEl } from '../toolbar/tool
 import { BrushLibraryBody, brushLibraryOpen } from '../brush-panel/brush-library';
 import type { DockPanelId, DockSide } from '../../state/dock-store';
 import {
-  activeDockTab,
+  dockWeight,
   dockWidth,
   panelsDockedTo,
-  setActiveDockTab,
+  setDockWeights,
   setDockWidth,
 } from '../../state/dock-store';
 import { uiState } from '../../state/ui-store';
 
 /**
- * DockZone — one side dock (left or right of the canvas stage). Renders the
- * panels docked to its side; when more than one is docked AND open, they
- * tab-stack with a tab strip on top (Krita/Photoshop style). The inner edge
- * carries a col-resize handle (width persisted per side in dock-store).
- * Panels tear off by dragging their own title bars (each panel owns that);
- * the zone only hosts them.
+ * DockZone — one side dock (left or right of the canvas stage). Panels
+ * docked to its side stack as **vertical sections** in a user-chosen order
+ * (Photoshop/Krita style — e.g. Layers on top, the brush library below,
+ * both visible at once): the drop position picks the slot, and the splitter
+ * between sections drags to rebalance their heights (persisted flex
+ * weights). The inner edge carries a col-resize handle for the dock width.
+ * Panels tear off by dragging their own title bars; the zone only hosts.
  */
-
-const PANEL_LABEL: Record<DockPanelId, string> = { layers: 'Layers', brush: 'Brush', library: 'Brushes' };
 
 const isOpen = (id: DockPanelId): boolean =>
   id === 'layers'
@@ -33,15 +32,10 @@ const isOpen = (id: DockPanelId): boolean =>
 
 const DockZone: Component<{ side: DockSide }> = (props) => {
   const openIds = () => panelsDockedTo(props.side).filter(isOpen);
-  const active = (): DockPanelId | null => {
-    const ids = openIds();
-    const a = activeDockTab(props.side);
-    return a && ids.includes(a) ? a : (ids[0] ?? null);
-  };
 
-  // Window-level listeners (not pointer capture): the handle is 8px wide and
-  // the pointer leaves it immediately; window listeners track the whole drag.
-  const onResizeDown = (e: PointerEvent) => {
+  // Window-level listeners (not pointer capture): the handles are a few px
+  // wide and the pointer leaves them immediately.
+  const onWidthDown = (e: PointerEvent) => {
     e.preventDefault();
     const startW = dockWidth(props.side);
     const startX = e.clientX;
@@ -62,6 +56,38 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
     window.addEventListener('pointercancel', up);
   };
 
+  /** Splitter between section i and i+1: convert the pixel delta into the
+   *  pair's shared weight space, keeping their sum constant. */
+  const onSplitDown = (above: DockPanelId, below: DockPanelId) => (e: PointerEvent) => {
+    e.preventDefault();
+    const zone = (e.currentTarget as HTMLElement).closest('.dock');
+    const secs = zone ? Array.from(zone.querySelectorAll('.dock__section')) : [];
+    const aEl = secs.find((s) => s.getAttribute('data-panel') === above);
+    const bEl = secs.find((s) => s.getAttribute('data-panel') === below);
+    if (!aEl || !bEl) return;
+    const aH = aEl.getBoundingClientRect().height;
+    const bH = bEl.getBoundingClientRect().height;
+    const wa0 = dockWeight(above);
+    const wb0 = dockWeight(below);
+    const pxPerWeight = (aH + bH) / (wa0 + wb0);
+    const startY = e.clientY;
+    const id = e.pointerId;
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      const dw = (ev.clientY - startY) / pxPerWeight;
+      setDockWeights(above, below, wa0 + dw, wb0 - dw);
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
   return (
     <Show when={openIds().length > 0}>
       <div
@@ -69,38 +95,35 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
         classList={{ 'dock--left': props.side === 'left', 'dock--right': props.side === 'right' }}
         style={{ width: `${dockWidth(props.side)}px` }}
       >
-        <div class="dock__resize" aria-label="Resize dock" onPointerDown={onResizeDown} />
-        <Show when={openIds().length > 1}>
-          <div class="dock__tabs" role="tablist">
-            <For each={openIds()}>
-              {(id) => (
-                <button
-                  role="tab"
-                  aria-selected={active() === id}
-                  classList={{ 'is-active': active() === id }}
-                  onClick={() => setActiveDockTab(props.side, id)}
-                >
-                  {PANEL_LABEL[id]}
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
-        <div class="dock__body">
-          <Show when={active() === 'layers'}>
-            <LayerPanel />
-          </Show>
-          <Show when={active() === 'brush'}>
-            <div ref={setBrushPanelEl} class="brush-panel brush-panel--docked">
-              <BrushPanelBody />
-            </div>
-          </Show>
-          <Show when={active() === 'library'}>
-            <div class="brush-lib brush-lib--docked">
-              <BrushLibraryBody />
-            </div>
-          </Show>
-        </div>
+        <div class="dock__resize" aria-label="Resize dock" onPointerDown={onWidthDown} />
+        <For each={openIds()}>
+          {(id, i) => (
+            <>
+              <Show when={i() > 0}>
+                <div
+                  class="dock__splitter"
+                  aria-label="Resize sections"
+                  onPointerDown={onSplitDown(openIds()[i() - 1], id)}
+                />
+              </Show>
+              <div class="dock__section" data-panel={id} style={{ flex: `${dockWeight(id)} 1 0%` }}>
+                <Show when={id === 'layers'}>
+                  <LayerPanel />
+                </Show>
+                <Show when={id === 'brush'}>
+                  <div ref={setBrushPanelEl} class="brush-panel brush-panel--docked">
+                    <BrushPanelBody />
+                  </div>
+                </Show>
+                <Show when={id === 'library'}>
+                  <div class="brush-lib brush-lib--docked">
+                    <BrushLibraryBody />
+                  </div>
+                </Show>
+              </div>
+            </>
+          )}
+        </For>
       </div>
     </Show>
   );

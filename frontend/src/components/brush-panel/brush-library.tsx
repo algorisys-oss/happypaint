@@ -11,7 +11,7 @@ import { imageToTipMask, TIP_SIZE } from '../../engine/brush/tip-mask';
 import { applyBrush, brushState, effectiveBrush, setPreset } from '../../state/brush-store';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
-import { panelFloat, placement, setPanelFloat, setPlacement } from '../../state/dock-store';
+import { dockInsertIndex, panelFloat, placement, setPanelFloat, setPlacement } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
@@ -59,7 +59,7 @@ const libDrag = createFloatDrag(
   {
     onDrop: (e) => {
       const side = e.clientX < 56 ? 'left' : window.innerWidth - e.clientX < 56 ? 'right' : null;
-      if (side) setPlacement('library', { kind: 'dock', side });
+      if (side) setPlacement('library', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
     },
   },
 );
