@@ -335,6 +335,11 @@ void main() {
   // deep water pushes toward shallow (puddle spreading, backruns). Forces
   // only act on wet paint, and dry(ing) paper sheds its momentum.
   vec2 grad = 0.5 * vec2(w1px.y - w1px.x, w1px.w - w1px.z);
+  // Dead-zone the slope force: wet-into-wet boundaries (an overlapping
+  // stroke, batch steps inside one stroke) are gentle water steps that must
+  // merge seamlessly, not grow pigment ridges — only a genuine wet front
+  // (steep ∇w where the wash meets dry paper) should push.
+  grad *= smoothstep(0.02, 0.06, length(grad));
   // Fingering: paper resists the flow unevenly, so fronts break into organic
   // fingers instead of drying as one mathematically smooth (hard) outline.
   float finger = 1.0 + ${FINGER_AMP.toFixed(2)} * (2.0 * valueNoise(v_uv / u_texel / ${FINGER_CELL.toFixed(1)}) - 1.0);
