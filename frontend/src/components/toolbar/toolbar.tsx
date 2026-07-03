@@ -179,7 +179,7 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   guidesState,
@@ -1222,6 +1222,14 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
     e.preventDefault();
     const r = toolbarEl!.getBoundingClientRect();
     tbOff = { x: e.clientX - r.left, y: e.clientY - r.top };
+    // Dragging a docked rail tears it back off, pinned where it sits (the
+    // same element keeps rendering, so the pointer capture survives).
+    if (toolsDockSide()) {
+      setToolsDock(null);
+      const parent = toolbarEl?.offsetParent as HTMLElement | null;
+      const pr = parent?.getBoundingClientRect();
+      setToolbarPos({ x: r.left - (pr?.left ?? 0), y: r.top - (pr?.top ?? 0) });
+    }
     tbDragging = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -1237,9 +1245,17 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
       x: Math.max(4, Math.min(maxX, e.clientX - (pr?.left ?? 0) - tbOff.x)),
       y: Math.max(4, Math.min(maxY, e.clientY - (pr?.top ?? 0) - tbOff.y)),
     });
+    if (!isCompact()) setDockPreview(dropDockSide(e, toolbarEl));
   };
   const onHandleUp = (e: PointerEvent) => {
+    if (!tbDragging) return;
     tbDragging = false;
+    setDockPreview(null);
+    // Released at an edge (pointer or the strip itself) → pin as a rail.
+    if (!isCompact()) {
+      const side = dropDockSide(e, toolbarEl);
+      if (side) setToolsDock(side);
+    }
     try {
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
     } catch {
@@ -1294,17 +1310,22 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
     return s;
   };
 
+  const railSide = () => (isCompact() ? null : toolsDockSide());
   return (
     <div
       ref={toolbarEl}
       class="toolbar"
       classList={{
-        'toolbar--vertical': tb().orientation === 'vertical',
-        'toolbar--horizontal': tb().orientation === 'horizontal',
-        'toolbar--floating': !!tb().pos && !isCompact(),
+        // A docked rail is always vertical (it's an edge column).
+        'toolbar--vertical': tb().orientation === 'vertical' || !!railSide(),
+        'toolbar--horizontal': tb().orientation === 'horizontal' && !railSide(),
+        'toolbar--floating': !!tb().pos && !isCompact() && !railSide(),
         'toolbar--compact': isCompact(),
+        'toolbar--rail': !!railSide(),
+        'toolbar--rail-left': railSide() === 'left',
+        'toolbar--rail-right': railSide() === 'right',
       }}
-      style={tbStyle()}
+      style={railSide() ? { width: tb().size ? `${tb().size}px` : undefined } : tbStyle()}
     >
       <div class="toolbar__dock">
         <div

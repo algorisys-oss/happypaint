@@ -54,6 +54,20 @@ export interface StoredNode {
 /** @deprecated old name; docs saved before groups have flat StoredNode[]. */
 export type StoredLayer = StoredNode;
 
+/**
+ * Per-document working state (v0.131.0, "pick up where you left off"):
+ * restored when the document opens so the canvas looks exactly as it was
+ * left. Metadata only — ids and small scalars, never pixels; the brush is a
+ * full settings snapshot so even a since-deleted custom brush restores.
+ */
+export interface StoredWorkspace {
+  viewport?: { scale: number; rotation: number; offsetX: number; offsetY: number };
+  tool?: string;
+  activeLayerId?: string;
+  brush?: { presetId: string; settings: Record<string, unknown> };
+  colorHex?: string;
+}
+
 export interface StoredDocMeta {
   id: string;
   name: string;
@@ -69,6 +83,8 @@ export interface StoredDocMeta {
   colorSpace?: ColorSpace;
   updatedAt: number;
   thumbnail: Blob | null;
+  /** Working state to restore on open (absent on docs saved before v0.131). */
+  workspace?: StoredWorkspace;
 }
 
 /** A reference image saved with the document (companion, not a layer). */
@@ -166,6 +182,24 @@ export async function getDocumentSize(id: string): Promise<number> {
   };
   walk(stored.data.layers);
   return bytes;
+}
+
+/**
+ * Patch just the workspace on a document's meta (viewport pans and tool
+ * switches must not re-encode every layer the way a full autosave does).
+ * No-op if the document doesn't exist yet.
+ */
+export async function updateDocumentWorkspace(id: string, workspace: StoredWorkspace): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const store = tx.objectStore(META);
+  const meta = await requestAsPromise(store.get(id) as IDBRequest<StoredDocMeta | undefined>);
+  if (meta) store.put({ ...meta, workspace });
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB workspace write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB workspace write aborted'));
+  });
 }
 
 export async function deleteDocument(id: string): Promise<void> {

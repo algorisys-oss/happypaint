@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.131.0](0.131.0.md) — Pick up where you left off (per-document workspace); tool strip docks as a rail
 - [0.130.4](0.130.4.md) — Docking follows the panel, not the pointer; live edge-drop highlight
 - [0.130.3](0.130.3.md) — Accordion docks: collapse a docked panel to its title strip
 - [0.130.2](0.130.2.md) — Same-side panels stack vertically (Layers top, Brushes below — your choice)

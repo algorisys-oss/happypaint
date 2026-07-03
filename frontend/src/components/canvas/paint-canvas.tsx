@@ -29,7 +29,8 @@ import {
 } from './transform-overlay';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon } from '../../engine/selection/selection';
-import { putDocument } from '../../storage/document-db';
+import { putDocument, updateDocumentWorkspace } from '../../storage/document-db';
+import type { StoredWorkspace } from '../../storage/document-db';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
 import { serializeToPsd } from '../../storage/psd-file';
@@ -111,6 +112,7 @@ import {
   panBy,
   resetRotation,
   resetViewport,
+  restoreViewport,
   rotateAt,
   rotateStep,
   snapRotationDelta,
@@ -175,6 +177,8 @@ interface PaintCanvasProps {
    * textures. Returns null if nothing is stored.
    */
   onRequestReloadLayers?: () => Promise<InitialNode[] | null>;
+  /** Saved working state to restore on open (viewport, active layer). */
+  workspace?: StoredWorkspace;
 }
 
 const AUTOSAVE_DELAY_MS = 2000;
@@ -1358,6 +1362,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let saving = false;
     let savedOnce = false;
 
+    /** Working state saved with the document ("pick up where you left off"). */
+    const captureWorkspace = (): StoredWorkspace => ({
+      viewport: {
+        scale: viewportState.scale,
+        rotation: viewportState.rotation,
+        offsetX: viewportState.offsetX,
+        offsetY: viewportState.offsetY,
+      },
+      tool: toolState.tool,
+      activeLayerId: documentState.activeLayerId ?? undefined,
+      brush: {
+        presetId: brushState.presetId,
+        settings: effectiveBrush() as unknown as Record<string, unknown>,
+      },
+      colorHex: currentHex(),
+    });
+
     const doSave = async () => {
       if (saving) return;
       if (engine.interactionActive) {
@@ -1390,6 +1411,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             colorSpace: props.colorSpace,
             updatedAt: Date.now(),
             thumbnail,
+            workspace: captureWorkspace(),
           },
           { id: props.documentId, layers, reference: referenceForSave() ?? undefined },
         );
@@ -1433,6 +1455,39 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (document.visibilityState === 'hidden') flushSave();
     };
     document.addEventListener('visibilitychange', onVisibility);
+
+    // Light workspace autosave: viewport pans, tool/brush/color switches and
+    // layer selection don't dirty pixels, so they patch just the document's
+    // meta (debounced) instead of re-encoding every layer like doSave.
+    let wsTimer: number | null = null;
+    let wsFirstRun = true;
+    createEffect(() => {
+      void viewportState.scale;
+      void viewportState.rotation;
+      void viewportState.offsetX;
+      void viewportState.offsetY;
+      void toolState.tool;
+      void brushState.presetId;
+      void brushState.size;
+      void brushState.opacity;
+      void documentState.activeLayerId;
+      void currentHex();
+      if (wsFirstRun) {
+        wsFirstRun = false; // skip the initial mount run
+        return;
+      }
+      if (replayActive || replayState.exporting) return;
+      if (wsTimer !== null) clearTimeout(wsTimer);
+      wsTimer = window.setTimeout(() => {
+        wsTimer = null;
+        void updateDocumentWorkspace(props.documentId, captureWorkspace()).catch(() => {});
+      }, 1500);
+    });
+    onCleanup(() => {
+      if (wsTimer !== null) clearTimeout(wsTimer);
+      // Best-effort final patch so closing the editor keeps the last state.
+      void updateDocumentWorkspace(props.documentId, captureWorkspace()).catch(() => {});
+    });
 
     const viewSize = () => ({
       width: canvas.clientWidth,
@@ -1672,6 +1727,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     resizeObserver.observe(canvas);
     resize();
     fitToView(viewSize(), docSize());
+    // Workspace restore: reopen the document exactly as it was left — the
+    // saved view wins over the default fit, and the active layer comes back
+    // (only if it still exists; imports/deletes can invalidate the id).
+    if (props.workspace?.viewport) restoreViewport(props.workspace.viewport);
+    if (props.workspace?.activeLayerId && findLayerMeta(props.workspace.activeLayerId)) {
+      setActiveLayer(props.workspace.activeLayerId);
+    }
 
     // ── Input: all pointer handling goes through the router ──
     let pressureOf: PressureProvider | null = null;

@@ -43,6 +43,10 @@ interface Layout {
   weights: Record<DockPanelId, number>;
   /** Accordion: a collapsed docked section shows only its title strip. */
   collapsed: Record<DockPanelId, boolean>;
+  /** Open/visible flags so docked/floating panels survive a reload. */
+  open: Record<DockPanelId, boolean>;
+  /** The main tool strip pinned to an edge as a rail (null = floating). */
+  toolsDock: DockSide | null;
 }
 
 const DEFAULTS: Layout = {
@@ -53,6 +57,8 @@ const DEFAULTS: Layout = {
   order: { left: [], right: [] },
   weights: { layers: 1, brush: 1, library: 1 },
   collapsed: { layers: false, brush: false, library: false },
+  open: { layers: true, brush: false, library: false },
+  toolsDock: null,
 };
 
 function load(): Layout {
@@ -97,6 +103,12 @@ function load(): Layout {
     if (col && typeof col === 'object') {
       for (const id of ids) if (typeof col[id] === 'boolean') out.collapsed[id] = col[id];
     }
+    const op = obj['open'] as Record<DockPanelId, boolean> | undefined;
+    if (op && typeof op === 'object') {
+      for (const id of ids) if (typeof op[id] === 'boolean') out.open[id] = op[id];
+    }
+    const td = obj['toolsDock'];
+    if (td === 'left' || td === 'right') out.toolsDock = td;
     // (v0.130.1 stored an `active` tab per side — sections replaced tabs; ignored.)
     return out;
   } catch {
@@ -234,6 +246,28 @@ export function isDockCollapsed(id: DockPanelId): boolean {
 
 export function toggleDockCollapsed(id: DockPanelId): void {
   setLayout('collapsed', id, !layout.collapsed[id]);
+  persist();
+}
+
+/** Persisted open/visible flag (the editor applies these at startup so
+ *  docked/floating panels survive reloads; home placements stay transient). */
+export function panelOpenSaved(id: DockPanelId): boolean {
+  return layout.open[id];
+}
+
+export function savePanelOpen(id: DockPanelId, open: boolean): void {
+  if (layout.open[id] === open) return;
+  setLayout('open', id, open);
+  persist();
+}
+
+/** Edge the main tool strip is pinned to (null = floating, the default). */
+export function toolsDockSide(): DockSide | null {
+  return layout.toolsDock;
+}
+
+export function setToolsDock(side: DockSide | null): void {
+  setLayout('toolsDock', side);
   persist();
 }
 

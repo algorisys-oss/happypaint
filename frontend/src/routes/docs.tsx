@@ -172,7 +172,10 @@ const Docs: Component = () => {
               <strong>Tool dock</strong> — a floating, draggable grid of drawing
               tools. Drag the top handle to move it; double-click it (or the
               toggle) to flip vertical/horizontal; drag the dotted right-edge grip
-              to change how many icon columns it shows. Layout is remembered.
+              to change how many icon columns it shows. Drag it to the{' '}
+              <strong>left or right screen edge to pin it as a rail</strong>{' '}
+              (the canvas reflows around it); drag the handle away to float it
+              again. Layout is remembered.
             </li>
             <li>
               <strong>Status bar</strong> — save state, active tool/brush, color,
@@ -203,6 +206,13 @@ const Docs: Component = () => {
               persists across sessions;{' '}
               <em>More → Reset panel layout</em> restores the defaults.
               (Compact/phone layouts keep their slide-in drawers instead.)
+            </li>
+            <li>
+              <strong>Pick up where you left off</strong> — each document
+              remembers its working state: zoom/pan/rotation, active tool and
+              layer, the brush (with your tweaks) and color. Reopen the
+              document and the canvas looks exactly as you left it. Open
+              docked panels come back too.
             </li>
             <li>
               <strong>Zen mode</strong> — <kbd>Tab</kbd> (or a four-finger tap)

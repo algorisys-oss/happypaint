@@ -2574,6 +2574,34 @@ body {
   box-shadow: 0 12px 32px var(--shadow);
   overflow: hidden; /* rounded corners over the scrolling list */
 }
+/* The main tool strip pinned to an edge as a rail. Same element as the
+   floating dock (no re-mount — drags stay alive); the editor reserves stage
+   space via --rail-left/right so nothing is covered. */
+.toolbar--rail {
+  top: 52px;
+  bottom: 40px;
+  border-radius: 0;
+  overflow-y: auto;
+  z-index: 25;
+}
+.toolbar--rail-left {
+  left: 0;
+  border-top: none;
+  border-bottom: none;
+  border-left: none;
+}
+.toolbar--rail-right {
+  left: auto;
+  right: 0;
+  border-top: none;
+  border-bottom: none;
+  border-right: none;
+}
+.editor__main {
+  padding-left: var(--rail-left, 0px);
+  padding-right: var(--rail-right, 0px);
+}
+
 /* Live dock target while dragging any panel: an edge band showing where the
    drop would dock (either the pointer entering it or the panel hugging it). */
 .dock-drop-hint {

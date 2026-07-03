@@ -58,8 +58,10 @@ const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
-import { flashNotice, isCompact, isTopbarCramped, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
-import { dockPreview, dockWidth, panelsDockedTo, placement, resetPanelLayout } from '../state/dock-store';
+import { setHex } from '../state/color-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { dockPreview, dockWidth, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
+import { brushLibraryOpen } from '../components/brush-panel/brush-library';
 import DockZone from '../components/dock/dock-zone';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
@@ -67,8 +69,10 @@ import RecordingsDialog from '../components/recordings/recordings-dialog';
 import ReplayBar from '../components/recordings/replay-bar';
 import { viewportState } from '../state/viewport-store';
 import { resetGuides } from '../state/guides-store';
-import { toolState } from '../state/tool-store';
-import { brushState, setOpacity, setSize, setStabilizer } from '../state/brush-store';
+import { setTool, toolState } from '../state/tool-store';
+import type { Tool } from '../state/tool-store';
+import { applyBrush, brushState, setOpacity, setSize, setStabilizer } from '../state/brush-store';
+import type { BrushSettings } from '../engine/brush/brush-presets';
 import { customBrushes } from '../state/custom-brushes';
 import Spline from 'lucide-solid/icons/spline';
 import PenTool from 'lucide-solid/icons/pen-tool';
@@ -77,6 +81,7 @@ import { BRUSH_PRESETS } from '../engine/brush/brush-presets';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
+import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
 
 /**
@@ -98,6 +103,8 @@ interface LoadedDoc {
   depth: ColorDepth;
   colorSpace: ColorSpace;
   layers: InitialNode[];
+  /** Saved working state ("pick up where you left off"); absent on old docs. */
+  workspace?: StoredWorkspace;
 }
 
 async function loadDoc(id: string): Promise<LoadedDoc | null> {
@@ -105,6 +112,20 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
   if (!stored) return null;
   // Restore the document's reference image + view state (global store).
   void loadReference(stored.data.reference);
+
+  // Workspace restore, store-side pieces (the canvas applies viewport +
+  // active layer itself once it mounts): tool, brush, color. The brush is a
+  // full settings snapshot, so it restores faithfully even if the custom
+  // brush it came from was deleted since.
+  const ws = stored.meta.workspace;
+  if (ws?.tool) setTool(ws.tool as Tool);
+  if (ws?.brush?.settings) {
+    applyBrush({
+      ...(ws.brush.settings as unknown as BrushSettings),
+      id: ws.brush.presetId || undefined,
+    });
+  }
+  if (ws?.colorHex) setHex(ws.colorHex);
 
   const decodeNode = async (n: (typeof stored.data.layers)[number]): Promise<InitialNode | null> => {
     const common = {
@@ -160,6 +181,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     depth: stored.meta.depth ?? DEFAULT_COLOR_DEPTH,
     colorSpace: stored.meta.colorSpace ?? DEFAULT_COLOR_SPACE,
     layers,
+    workspace: stored.meta.workspace,
   };
 }
 
@@ -169,6 +191,19 @@ const Editor: Component = () => {
   const params = useParams();
   const navigate = useNavigate();
   const [loaded] = createResource(() => params.id, loadDoc);
+
+  // Panel open-state restore (docked/floating panels are workspace furniture
+  // and must survive a reload; the anchored popover and the centred modal
+  // stay transient). Persist changes back so the next launch matches.
+  onMount(() => {
+    if (isCompact()) return; // compact keeps its drawer defaults
+    setLayersPanelOpen(panelOpenSaved('layers'));
+    if (placement('brush').kind !== 'home' && panelOpenSaved('brush')) setBrushPanelOpen(true);
+    if (placement('library').kind !== 'home' && panelOpenSaved('library')) openBrushLibrary();
+  });
+  createEffect(() => savePanelOpen('layers', uiState.layersPanelOpen));
+  createEffect(() => savePanelOpen('brush', uiState.brushPanelOpen));
+  createEffect(() => savePanelOpen('library', brushLibraryOpen()));
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cloudMode, setCloudMode] = createSignal<'save' | 'load'>('save');
   const [cameraOpen, setCameraOpen] = createSignal(false);
@@ -445,6 +480,18 @@ const Editor: Component = () => {
                   id === 'layers' ? uiState.layersPanelOpen : uiState.brushPanelOpen,
                 )
                   ? dockWidth('left')
+                  : 0
+              }px`,
+              // Stage space reserved for the tool strip when it's pinned to
+              // an edge as a rail (rail width tracks the strip's own size).
+              '--rail-left': `${
+                !isCompact() && !uiState.chromeHidden && toolsDockSide() === 'left'
+                  ? (uiState.toolbar.size ?? 90) + 2
+                  : 0
+              }px`,
+              '--rail-right': `${
+                !isCompact() && !uiState.chromeHidden && toolsDockSide() === 'right'
+                  ? (uiState.toolbar.size ?? 90) + 2
                   : 0
               }px`,
             }}
@@ -780,6 +827,7 @@ const Editor: Component = () => {
                   colorSpace={doc().colorSpace}
                   documentId={doc().id}
                   initialLayers={doc().layers}
+                  workspace={doc().workspace}
                   onDocResized={(w, h) => setSizeOverride({ w, h })}
                   onRequestReloadLayers={async () => (await loadDoc(doc().id))?.layers ?? null}
                 />

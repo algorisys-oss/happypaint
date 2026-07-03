@@ -20,6 +20,16 @@ export function resetViewport(): void {
   setState({ ...initial });
 }
 
+/** Restore a saved view verbatim (workspace restore), clamped to sane scale. */
+export function restoreViewport(v: ViewportState): void {
+  setState({
+    scale: clamp(v.scale, MIN_SCALE, MAX_SCALE),
+    rotation: Number.isFinite(v.rotation) ? v.rotation : 0,
+    offsetX: Number.isFinite(v.offsetX) ? v.offsetX : 0,
+    offsetY: Number.isFinite(v.offsetY) ? v.offsetY : 0,
+  });
+}
+
 export function panBy(dx: number, dy: number): void {
   setState({ offsetX: state.offsetX + dx, offsetY: state.offsetY + dy });
 }
