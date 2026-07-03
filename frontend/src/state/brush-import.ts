@@ -1,11 +1,12 @@
 import { imageToGrain } from '../engine/brush/brush-grain';
 import type { BrushSettings } from '../engine/brush/brush-presets';
 import { tipMaskToBase64 } from '../engine/brush/brush-tips';
-import { coverageToTipMask, imageToTipMask } from '../engine/brush/tip-mask';
+import { coverageToTipMask, imageToTipMask, transformCoverage } from '../engine/brush/tip-mask';
 import { parseAbr } from '../storage/brush-import/abr';
+import { mapAbrDescriptor } from '../storage/brush-import/abr-mapping';
 import { parseProcreateFile } from '../storage/brush-import/procreate';
 import { decodeHappyBrush } from '../storage/happybrush';
-import { addImportedBrushes } from './custom-brushes';
+import { addImportedBrushes, patchCustomBrush } from './custom-brushes';
 import { addGrainFromData } from './custom-grains';
 
 /**
@@ -71,14 +72,78 @@ function warn(context: string, messages: string[]): void {
   }
 }
 
+/**
+ * Procreate archive → settings (Phase 2, best-effort: these keys are
+ * community-documented rather than corpus-observed — see the caveats column
+ * of the mapping table in docs/brush-import-spec.md).
+ */
+function mapProcreateParams(params?: Record<string, unknown>): Partial<BrushSettings> {
+  if (!params) return {};
+  const s: Partial<BrushSettings> = {};
+  const n = (k: string): number | null =>
+    typeof params[k] === 'number' && Number.isFinite(params[k]) ? (params[k] as number) : null;
+
+  const paintSize = n('paintSize');
+  // paintSize is a 0..1 fraction of Procreate's max-size slider; 250px reads
+  // close for typical canvases (caveat).
+  if (paintSize !== null) s.size = clampSize(paintSize * 250);
+  const spacing = n('plotSpacing');
+  if (spacing !== null && spacing > 0) s.spacing = Math.min(4, Math.max(0.02, spacing));
+  const spacingJitter = n('plotJitter');
+  if (spacingJitter !== null && spacingJitter > 0) s.spacingJitter = Math.min(1, spacingJitter);
+  const opacity = n('paintOpacity');
+  if (opacity !== null) s.opacity = Math.min(1, Math.max(0.05, opacity));
+  const pSize = n('dynamicsPressureSize');
+  if (pSize !== null) s.sizePressure = Math.min(1, Math.max(0, pSize));
+  const pOpacity = n('dynamicsPressureOpacity');
+  if (pOpacity !== null) s.flowPressure = Math.min(1, Math.max(0, pOpacity));
+
+  const dyn: NonNullable<BrushSettings['dynamics']> = {};
+  const jSize = n('dynamicsJitterSize');
+  if (jSize !== null && jSize > 0) {
+    dyn.size = [{ sensor: 'random', curve: [{ x: 0, y: 0 }, { x: 1, y: 1 }], min: Math.max(0.05, 1 - jSize), max: 1 }];
+  }
+  const jOpacity = n('dynamicsJitterOpacity');
+  if (jOpacity !== null && jOpacity > 0) {
+    dyn.flow = [{ sensor: 'random', curve: [{ x: 0, y: 0 }, { x: 1, y: 1 }], min: Math.max(0.05, 1 - jOpacity), max: 1 }];
+  }
+  const scatter = n('shapeScatter');
+  if (scatter !== null && scatter > 0) dyn.scatter = Math.min(2, scatter);
+  const rotation = n('shapeRotation');
+  if (rotation !== null && rotation > 0.25) dyn.rotation = { source: 'angle' };
+  if (Object.keys(dyn).length) s.dynamics = dyn;
+  return s;
+}
+
 async function importAbr(bytes: Uint8Array, stem: string): Promise<BrushImportResult> {
   const abr = await parseAbr(bytes);
   warn(stem, abr.warnings);
   const items: { name: string; settings: BrushSettings; tip?: string }[] = [];
+  // Phase 2 bookkeeping: item index → its samp UUID (dual-brush link targets)
+  // and → the dual tip UUID it wants as a maskTip; resolved after creation.
+  const itemUuid: (string | undefined)[] = [];
+  const itemDualUuid: (string | undefined)[] = [];
+  const unmappedAll = new Set<string>();
   let grains = 0;
 
   for (const [i, tip] of abr.tips.entries()) {
-    const mask = coverageToTipMask(tip.data, tip.width, tip.height);
+    // Parameter mapping (Phase 2): the preset's descriptor, when linked.
+    const mapped = tip.desc ? mapAbrDescriptor(tip.desc) : null;
+    mapped?.unmapped.forEach((u) => unmappedAll.add(u));
+
+    // Bake the tip block's fixed angle/roundness/flips into the bitmap.
+    let cov: Uint8Array = tip.data;
+    let cw = tip.width;
+    let ch = tip.height;
+    if (mapped?.tipTransform) {
+      const t = transformCoverage(cov, cw, ch, mapped.tipTransform);
+      if (t) {
+        cov = t.data;
+        cw = t.width;
+        ch = t.height;
+      }
+    }
+    const mask = coverageToTipMask(cov, cw, ch);
     if (!mask) {
       warn(stem, [`tip #${i + 1} was empty`]);
       continue;
@@ -87,11 +152,18 @@ async function importAbr(bytes: Uint8Array, stem: string): Promise<BrushImportRe
       name: tip.name || `${stem} ${i + 1}`,
       settings: {
         ...IMPORT_DEFAULTS,
-        // The sampled bitmap's dimensions are its authored diameter.
+        // The sampled bitmap's dimensions are its authored diameter (the
+        // descriptor's Dmtr overrides this when present).
         size: clampSize(Math.max(tip.width, tip.height)),
+        ...(mapped?.settings ?? {}),
       },
       tip: tipMaskToBase64(mask),
     });
+    itemUuid.push(tip.uuid);
+    itemDualUuid.push(mapped?.dualTipUuid);
+  }
+  if (unmappedAll.size) {
+    warn(stem, [`unmapped descriptor features: ${[...unmappedAll].join('; ')}`]);
   }
 
   for (const [i, cb] of abr.computed.entries()) {
@@ -116,7 +188,23 @@ async function importAbr(bytes: Uint8Array, stem: string): Promise<BrushImportRe
     }
   }
 
-  const { persisted } = await addImportedBrushes(items);
+  const { persisted, created } = await addImportedBrushes(items);
+
+  // Dual-brush links: the descriptor names another sampled tip by UUID; if
+  // that tip was imported in this pack, wire it up as our maskTip.
+  const tipIdByUuid = new Map<string, string>();
+  for (let i = 0; i < created.length; i++) {
+    const u = itemUuid[i];
+    if (u && created[i].tipId.startsWith('custom:')) tipIdByUuid.set(u, created[i].tipId);
+  }
+  for (let i = 0; i < created.length; i++) {
+    const dual = itemDualUuid[i];
+    if (!dual) continue;
+    const maskTipId = tipIdByUuid.get(dual);
+    if (maskTipId) patchCustomBrush(created[i].id, { maskTip: { id: maskTipId, strength: 0.7 } });
+    else warn(stem, [`dual-brush tip ${dual} not in this pack (maskTip skipped)`]);
+  }
+
   return { brushes: items.length, grains, persisted };
 }
 
@@ -126,7 +214,7 @@ async function importProcreate(bytes: Uint8Array, stem: string, filename: string
   let grains = 0;
 
   for (const b of parsed) {
-    const settings: BrushSettings = { ...IMPORT_DEFAULTS };
+    const settings: BrushSettings = { ...IMPORT_DEFAULTS, ...mapProcreateParams(b.params) };
 
     if (b.grainPng) {
       try {
@@ -135,8 +223,16 @@ async function importProcreate(bytes: Uint8Array, stem: string, filename: string
         bmp.close();
         if (data) {
           const grain = addGrainFromData(`${b.name} grain`, data);
-          // Tile size/strength are Phase-2 parameters; paper-ish defaults.
-          settings.grain = { id: grain.id, scale: 90, strength: 0.35, move: 0 };
+          // textureScale/Depth from the archive when present (0..1 fractions,
+          // community-documented); paper-ish defaults otherwise.
+          const tScale = typeof b.params?.['textureScale'] === 'number' ? (b.params['textureScale'] as number) : null;
+          const tDepth = typeof b.params?.['textureDepth'] === 'number' ? (b.params['textureDepth'] as number) : null;
+          settings.grain = {
+            id: grain.id,
+            scale: tScale !== null ? Math.round(30 + Math.min(1, Math.max(0, tScale)) * 170) : 90,
+            strength: tDepth !== null ? Math.min(1, Math.max(0.05, tDepth)) : 0.35,
+            move: 0,
+          };
           grains++;
         }
       } catch {

@@ -73,6 +73,61 @@ export function coverageToTipMask(cov: Uint8Array, w: number, h: number): Uint8A
 }
 
 /**
+ * Bake a one-time shape transform into a coverage bitmap (ABR import: the
+ * tip block's fixed Angle / Roundness / flips). Our stamps have no static
+ * angle/aspect fields, so the faithful move is transforming the mask itself
+ * once at import. Returns the transformed coverage + its new dimensions
+ * (bounds grow to fit the rotation; feed the result to coverageToTipMask).
+ */
+export function transformCoverage(
+  cov: Uint8Array,
+  w: number,
+  h: number,
+  t: { angleDeg: number; roundnessPct: number; flipX: boolean; flipY: boolean },
+): { data: Uint8Array; width: number; height: number } | null {
+  const rad = (-t.angleDeg * Math.PI) / 180; // PS angle is counter-clockwise
+  const squash = Math.min(1, Math.max(0.01, t.roundnessPct / 100));
+  // Rotated bounding box of the squashed rect.
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const sw = w;
+  const sh = h * squash;
+  const outW = Math.max(1, Math.ceil(sw * cos + sh * sin));
+  const outH = Math.max(1, Math.ceil(sw * sin + sh * cos));
+
+  const src = document.createElement('canvas');
+  src.width = w;
+  src.height = h;
+  const sctx = src.getContext('2d');
+  if (!sctx) return null;
+  const img = sctx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    img.data[i * 4] = cov[i];
+    img.data[i * 4 + 1] = cov[i];
+    img.data[i * 4 + 2] = cov[i];
+    img.data[i * 4 + 3] = 255;
+  }
+  sctx.putImageData(img, 0, 0);
+
+  const dst = document.createElement('canvas');
+  dst.width = outW;
+  dst.height = outH;
+  const dctx = dst.getContext('2d');
+  if (!dctx) return null;
+  dctx.imageSmoothingEnabled = true;
+  dctx.imageSmoothingQuality = 'high';
+  dctx.translate(outW / 2, outH / 2);
+  dctx.rotate(rad);
+  dctx.scale(t.flipX ? -1 : 1, (t.flipY ? -1 : 1) * squash);
+  dctx.drawImage(src, -w / 2, -h / 2);
+
+  const out = dctx.getImageData(0, 0, outW, outH).data;
+  const data = new Uint8Array(outW * outH);
+  for (let i = 0; i < data.length; i++) data[i] = out[i * 4];
+  return { data, width: outW, height: outH };
+}
+
+/**
  * Build a tip mask from an arbitrary image source (an `<img>`/`ImageBitmap`).
  * Works on straight RGBA from Canvas2D (no premultiply). Large images are capped
  * to 1024 px on the long side before scanning to bound the work.

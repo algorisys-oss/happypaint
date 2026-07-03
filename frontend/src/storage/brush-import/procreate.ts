@@ -16,15 +16,20 @@ export interface ProcreateBrush {
   shapePng?: Uint8Array;
   /** `Grain.png` bytes — grayscale texture. */
   grainPng?: Uint8Array;
+  /** The archive's root object with UIDs resolved one level (Phase 2
+   *  parameter mapping reads scalar fields like `paintSize` from this). */
+  params?: Record<string, unknown>;
 }
 
-/** The brush's display name from `Brush.archive`, or null. */
-function archiveBrushName(archiveBytes: Uint8Array): string | null {
+/** The archive's root dict with scalar UIDs resolved, or null. */
+function archiveParams(archiveBytes: Uint8Array): Record<string, unknown> | null {
   try {
     const plist = parseBplist(archiveBytes);
     const root = archiveRoot(plist);
-    const name = root && derefArchive(plist, root['name']);
-    return typeof name === 'string' && name.trim() ? name.trim() : null;
+    if (!root) return null;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(root)) out[k] = derefArchive(plist, v);
+    return out;
   } catch {
     return null;
   }
@@ -54,14 +59,15 @@ export async function parseProcreateFile(bytes: Uint8Array, filename: string): P
     if (!shape && !archive) continue; // thumbnails / signature / metadata folder
     const grain = files.get('Grain.png');
 
-    let name: string | null = null;
+    let params: Record<string, unknown> | null = null;
     if (archive) {
       try {
-        name = archiveBrushName(await archive());
+        params = archiveParams(await archive());
       } catch {
-        name = null;
+        params = null;
       }
     }
+    const name = typeof params?.['name'] === 'string' ? (params['name'] as string).trim() : '';
     // Folder names in brushsets are UUIDs — only use one that reads like a name.
     const dirLeaf = dir.split('/').pop() ?? '';
     const dirName = /^[0-9a-f-]{32,}$/i.test(dirLeaf) ? '' : dirLeaf.replace(/\.brush$/i, '');
@@ -69,6 +75,7 @@ export async function parseProcreateFile(bytes: Uint8Array, filename: string): P
       name: name || dirName || fallbackName,
       shapePng: shape ? await shape() : undefined,
       grainPng: grain ? await grain() : undefined,
+      params: params ?? undefined,
     });
   }
   return brushes;

@@ -23,6 +23,10 @@ export interface AbrTip {
   height: number;
   /** 8-bit coverage, 255 = fully opaque. */
   data: Uint8Array;
+  /** UUID from the samp record — links to the desc entry's `sampledData`. */
+  uuid?: string;
+  /** The preset's full parsed Action Descriptor (Phase 2 parameter mapping). */
+  desc?: Record<string, unknown>;
 }
 
 export interface AbrComputed {
@@ -212,14 +216,19 @@ function parseSampBlock(r: Reader, end: number, subversion: number, out: AbrFile
     if (len <= 0 || r.p + len > end + 4) break;
     const next = r.p + ((len + 3) & ~3); // brushes padded to 4 bytes
     try {
-      r.p += 37; // brush id string (fixed field)
+      // 37-byte id field: a pascal string holding the brush UUID — the same
+      // string the desc entries carry as `sampledData`, which is how tips
+      // and their parameter descriptors link up.
+      const idStart = r.p;
+      const uuid = r.pascalString();
+      r.p = idStart + 37;
       r.p += subversion === 1 ? 10 : 264;
       const top = r.i32();
       const left = r.i32();
       const bottom = r.i32();
       const right = r.i32();
       const data = readSampledData(r, right - left, bottom - top, out.warnings);
-      if (data) out.tips.push({ width: right - left, height: bottom - top, data });
+      if (data) out.tips.push({ width: right - left, height: bottom - top, data, uuid });
     } catch {
       out.warnings.push(`skipped malformed sampled brush #${out.tips.length + 1}`);
     }
@@ -307,34 +316,6 @@ class DescReader extends Reader {
       obj[key] = this.value(this.fourcc());
     }
     return obj;
-  }
-}
-
-/**
- * Brush names from the parsed `desc` tree: the root holds a `Brsh` list of
- * preset descriptors, each with `Nm` (preset name) and a nested `Brsh` tip
- * descriptor (whose own name/dual-tip names we must NOT count). Sampled
- * presets carry `sampledData`; their order matches the `samp` block.
- */
-function descriptorNames(bytes: Uint8Array, start: number, tipCount: number): string[] | null {
-  const r = new DescReader(bytes, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), start);
-  try {
-    // The block usually opens with a u32 descriptor version (16).
-    if (r.dv.getInt32(r.p) === 16) r.p += 4;
-    const root = r.descriptor();
-    const list = root['Brsh'];
-    if (!Array.isArray(list)) return null;
-    const presets = list.filter((it): it is Record<string, unknown> => typeof it === 'object' && it !== null);
-    const sampled = presets.filter((it) => {
-      const b = it['Brsh'] as Record<string, unknown> | undefined;
-      return typeof b === 'object' && b !== null && 'sampledData' in b;
-    });
-    const source = sampled.length === tipCount ? sampled : presets.length === tipCount ? presets : null;
-    if (!source) return null;
-    const names = source.map((it, i) => (typeof it['Nm'] === 'string' ? (it['Nm'] as string) : `Brush ${i + 1}`));
-    return names;
-  } catch {
-    return null;
   }
 }
 
@@ -497,17 +478,64 @@ async function parseV6(r: Reader, subversion: number): Promise<AbrFile> {
     r.p = end;
   }
   if (descRange && out.tips.length) {
-    const names =
-      descriptorNames(r.bytes, descRange.start, out.tips.length) ??
-      // Only trust the flat scan on an exact count match (see scanDescNames).
-      (() => {
-        const scanned = scanDescNames(r.bytes, descRange.start, descRange.end);
-        return scanned.length === out.tips.length ? scanned : null;
-      })();
-    if (names) for (let i = 0; i < out.tips.length; i++) out.tips[i].name = names[i];
-    else out.warnings.push('brush names not recovered from desc block');
+    const linked = linkDescriptors(r.bytes, descRange.start, out);
+    if (!linked) {
+      // Fall back to the flat name scan (trusted only on exact count match).
+      const scanned = scanDescNames(r.bytes, descRange.start, descRange.end);
+      if (scanned.length === out.tips.length) {
+        for (let i = 0; i < out.tips.length; i++) out.tips[i].name = scanned[i];
+      } else {
+        out.warnings.push('brush names not recovered from desc block');
+      }
+    }
   }
   return out;
+}
+
+/**
+ * Attach each preset's full descriptor (and name) to its tip. Primary link:
+ * the tip's samp-record UUID ↔ the descriptor's nested `Brsh.sampledData`.
+ * Fallback: positional, when the sampled-preset count matches exactly.
+ * Returns false when the desc walk failed entirely.
+ */
+function linkDescriptors(bytes: Uint8Array, start: number, out: AbrFile): boolean {
+  const r = new DescReader(bytes, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), start);
+  try {
+    if (r.dv.getInt32(r.p) === 16) r.p += 4; // descriptor version prefix
+    const root = r.descriptor();
+    const list = root['Brsh'];
+    if (!Array.isArray(list)) return false;
+    const presets = list.filter(
+      (it): it is Record<string, unknown> => typeof it === 'object' && it !== null,
+    );
+    const byUuid = new Map(out.tips.filter((t) => t.uuid).map((t) => [t.uuid!, t]));
+    const sampledPresets: Record<string, unknown>[] = [];
+    let uuidMatches = 0;
+    for (const preset of presets) {
+      const tipDesc = preset['Brsh'] as Record<string, unknown> | undefined;
+      if (!tipDesc || typeof tipDesc !== 'object' || !('sampledData' in tipDesc)) continue;
+      sampledPresets.push(preset);
+      const sd = String(tipDesc['sampledData'] ?? '').trim();
+      const tip = sd ? byUuid.get(sd) : undefined;
+      if (tip) {
+        tip.desc = preset;
+        if (typeof preset['Nm'] === 'string') tip.name = preset['Nm'] as string;
+        uuidMatches++;
+      }
+    }
+    if (uuidMatches < out.tips.length && sampledPresets.length === out.tips.length) {
+      // Positional fallback for tips the UUID pass didn't reach.
+      for (let i = 0; i < out.tips.length; i++) {
+        if (out.tips[i].desc) continue;
+        out.tips[i].desc = sampledPresets[i];
+        const nm = sampledPresets[i]['Nm'];
+        if (typeof nm === 'string') out.tips[i].name = nm;
+      }
+    }
+    return out.tips.some((t) => t.desc) || uuidMatches > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Parse a Photoshop `.abr` file. Throws only on a wholly unreadable file. */

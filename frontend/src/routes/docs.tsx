@@ -305,10 +305,14 @@ const Docs: Component = () => {
               whole pack: every sampled tip lands under{' '}
               <strong>My brushes</strong> with its original name, and texture
               patterns / Procreate grains join your custom grain library
-              (a Procreate brush keeps its own grain attached). Parameter
-              mapping (spacing, pressure curves, …) is coming in a later phase
-              — imported brushes start from sensible defaults, at their
-              authored size.
+              (a Procreate brush keeps its own grain attached). Imported
+              brushes keep their <strong>parameters</strong>, not just their
+              tips: size, spacing, tip angle &amp; roundness, pressure
+              controls with their minimum floors, size/opacity jitter,
+              scatter, rotation dynamics, wet edges, airbrush build-up and
+              even dual-brush textures map onto the equivalent HappyPaint
+              settings (the full source→target table lives in the project's
+              brush-import spec).
             </li>
             <li>
               <strong>Share your brushes</strong> — every custom brush has a

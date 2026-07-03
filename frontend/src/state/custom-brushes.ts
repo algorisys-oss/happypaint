@@ -137,7 +137,7 @@ export function addCapturedBrush(name: string, settings: BrushSettings, tipBase6
  */
 export async function addImportedBrushes(
   items: { name: string; settings: BrushSettings; tip?: string }[],
-): Promise<{ persisted: boolean }> {
+): Promise<{ persisted: boolean; created: CustomBrush[] }> {
   const created = items.map(({ name, settings, tip }): CustomBrush & { pendingTip?: string } => {
     const id = newId();
     const brush: CustomBrush & { pendingTip?: string } = {
@@ -163,7 +163,14 @@ export async function addImportedBrushes(
 
   const next = [...brushes(), ...(created as CustomBrush[])];
   setBrushes(next);
-  return { persisted: persist(next) };
+  return { persisted: persist(next), created: created as CustomBrush[] };
+}
+
+/** Patch a stored brush's settings (post-import fixups like dual-tip links). */
+export function patchCustomBrush(id: string, patch: Partial<BrushSettings>): void {
+  const next = brushes().map((b) => (b.id === id ? { ...b, ...patch } : b));
+  setBrushes(next);
+  persist(next);
 }
 
 export function removeCustomBrush(id: string): void {
