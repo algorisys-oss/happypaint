@@ -2553,6 +2553,47 @@ body {
   gap: 0.2rem;
 }
 
+/* ── Dockable panels (Phase 1) ─────────────────────────────────────────────
+   A torn-off panel floats at fixed screen coords (dragged by its header,
+   persisted in dock-store); dropping it near its home edge re-docks it. */
+.layer-panel__header--drag {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.layer-panel--float {
+  position: fixed;
+  z-index: 60;
+  height: min(72vh, 640px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 32px var(--shadow);
+  overflow: hidden; /* rounded corners over the scrolling list */
+}
+.layer-panel--dock-ready {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.brush-panel__head--drag {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.brush-panel--float {
+  position: fixed;
+  top: auto;
+  right: auto;
+  z-index: 60;
+}
+/* Compact keeps the slide-in drawer — no tearing off. */
+@media (max-width: 900px) {
+  .layer-panel__header--drag {
+    cursor: default;
+  }
+}
+
 .layer-panel__list {
   flex: 1;
   overflow-y: auto;

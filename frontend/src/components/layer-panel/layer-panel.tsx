@@ -18,6 +18,7 @@ import Lock from 'lucide-solid/icons/lock';
 import LockOpen from 'lucide-solid/icons/lock-open';
 import Merge from 'lucide-solid/icons/merge';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
+import PanelRight from 'lucide-solid/icons/panel-right';
 import Pencil from 'lucide-solid/icons/pencil';
 import CopyPlus from 'lucide-solid/icons/copy-plus';
 import Layers from 'lucide-solid/icons/layers';
@@ -29,7 +30,7 @@ import Spline from 'lucide-solid/icons/spline';
 import X from 'lucide-solid/icons/x';
 import type { BlendMode } from '../../engine/layer';
 import type { LayerMeta } from '../../state/document-store';
-import { flashNotice, toggleLayersPanel } from '../../state/ui-store';
+import { flashNotice, isCompact, toggleLayersPanel } from '../../state/ui-store';
 import {
   addLayer,
   clearLayer,
@@ -67,6 +68,8 @@ import {
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
+import { panelFloat, setPanelFloat } from '../../state/dock-store';
+import { createFloatDrag } from '../../utils/float-drag';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
@@ -1128,11 +1131,54 @@ const LayerPanel: Component = () => {
   const reversedTop = () => [...documentState.layers].reverse();
   const [adjMenu, setAdjMenu] = createSignal(false);
 
+  // Dockable (Phase 1): drag the header to tear the panel off into a floating
+  // window; drop it near the right edge (or hit the dock button) to re-dock.
+  // Compact viewports keep the slide-in drawer — no floating there.
+  let panelEl: HTMLElement | undefined;
+  const floating = () => (isCompact() ? null : panelFloat('layers'));
+  const [dockReady, setDockReady] = createSignal(false);
+  const nearHomeEdge = (e: PointerEvent) => window.innerWidth - e.clientX < 56;
+  const drag = createFloatDrag(
+    () => panelEl,
+    (pos) => setPanelFloat('layers', pos),
+    {
+      onMove: (e) => setDockReady(nearHomeEdge(e)),
+      onDrop: (e) => {
+        setDockReady(false);
+        if (nearHomeEdge(e)) setPanelFloat('layers', null);
+      },
+    },
+  );
+
   return (
-    <aside class="layer-panel" aria-label="Layers">
-      <header class="layer-panel__header">
+    <aside
+      ref={panelEl}
+      class="layer-panel"
+      classList={{ 'layer-panel--float': !!floating(), 'layer-panel--dock-ready': dockReady() }}
+      style={floating() ? { left: `${floating()!.x}px`, top: `${floating()!.y}px` } : undefined}
+      aria-label="Layers"
+    >
+      <header
+        class="layer-panel__header layer-panel__header--drag"
+        onPointerDown={(e) => {
+          if (!isCompact()) drag.down(e);
+        }}
+        onPointerMove={(e) => drag.move(e)}
+        onPointerUp={(e) => drag.up(e)}
+        onPointerCancel={(e) => drag.up(e)}
+      >
         <span>Layers</span>
         <div class="layer-panel__header-actions">
+          <Show when={floating()}>
+            <button
+              class="button button--icon layer-panel__dock-btn"
+              data-tip="Dock back to the right edge"
+              aria-label="Dock layers panel"
+              onClick={() => setPanelFloat('layers', null)}
+            >
+              <PanelRight size={ICON} />
+            </button>
+          </Show>
           <div class="layer-panel__adjust-add">
             <button
               class="button button--icon"

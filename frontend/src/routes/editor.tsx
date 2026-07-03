@@ -8,6 +8,7 @@ import MonitorPlay from 'lucide-solid/icons/monitor-play';
 import Square from 'lucide-solid/icons/square';
 import ImageDown from 'lucide-solid/icons/image-down';
 import Image from 'lucide-solid/icons/image';
+import PanelsTopLeft from 'lucide-solid/icons/panels-top-left';
 import Pin from 'lucide-solid/icons/pin';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
@@ -57,7 +58,8 @@ const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
-import { isCompact, isTopbarCramped, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { flashNotice, isCompact, isTopbarCramped, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { resetPanelLayout } from '../state/dock-store';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
 import RecordingsDialog from '../components/recordings/recordings-dialog';
@@ -314,6 +316,14 @@ const Editor: Component = () => {
         </span>
       ),
       onClick: () => toggleReference(),
+    },
+    {
+      label: 'Reset panel layout (dock floating panels)',
+      icon: () => <PanelsTopLeft size={18} />,
+      onClick: () => {
+        resetPanelLayout();
+        flashNotice('Panel layout reset');
+      },
     },
     { label: 'Shortcuts & gestures (?)', icon: () => <CircleHelp size={18} />, onClick: () => toggleHelp() },
     {
@@ -704,6 +714,14 @@ const Editor: Component = () => {
                           onClick: () => toggleReference(),
                         },
                         { divider: true },
+                        {
+                          label: 'Reset panel layout (dock floating panels)',
+                          icon: () => <PanelsTopLeft size={16} />,
+                          onClick: () => {
+                            resetPanelLayout();
+                            flashNotice('Panel layout reset');
+                          },
+                        },
                         {
                           label: 'Shortcuts & gestures (?)',
                           icon: () => <CircleHelp size={16} />,

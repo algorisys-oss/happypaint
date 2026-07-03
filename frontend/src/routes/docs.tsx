@@ -185,6 +185,16 @@ const Docs: Component = () => {
               mode, masks, and per-layer actions.
             </li>
             <li>
+              <strong>Dockable panels</strong> — drag the <em>Layers</em> or{' '}
+              <em>Brush</em> panel by its title bar to tear it off into a
+              floating window you can place anywhere (Photoshop/Krita style);
+              the color palette floats the same way. Drop the Layers panel near
+              the right edge — or press its dock button — to snap it back.
+              Positions are remembered across sessions;{' '}
+              <em>More → Reset panel layout</em> docks everything again.
+              (Compact/phone layouts keep their slide-in drawers instead.)
+            </li>
+            <li>
               <strong>Zen mode</strong> — <kbd>Tab</kbd> (or a four-finger tap)
               hides all chrome for a full-screen canvas; a floating button or the
               same gesture brings it back.

@@ -6,6 +6,7 @@ import Scaling from 'lucide-solid/icons/scaling';
 import TypeIcon from 'lucide-solid/icons/type';
 import GripVertical from 'lucide-solid/icons/grip-vertical';
 import Maximize2 from 'lucide-solid/icons/maximize-2';
+import PanelRight from 'lucide-solid/icons/panel-right';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
 import PinIcon from 'lucide-solid/icons/pin';
 import Grid3x3 from 'lucide-solid/icons/grid-3x3';
@@ -177,6 +178,8 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
+import { panelFloat, setPanelFloat } from '../../state/dock-store';
+import { createFloatDrag } from '../../utils/float-drag';
 import {
   guidesState,
   setGridSize,
@@ -1031,6 +1034,13 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
   // (purely a toolbar-internal display concern).
   const brushPanelOpen = () => uiState.brushPanelOpen;
   const [maximized, setMaximized] = createSignal(false);
+  // Dockable (Phase 1): drag the head to tear the panel off the toolbar into
+  // a floating window (persisted); the dock button snaps it back.
+  let brushPanelEl: HTMLDivElement | undefined;
+  const brushDrag = createFloatDrag(
+    () => brushPanelEl,
+    (pos) => setPanelFloat('brush', pos),
+  );
   const [guidesPanelOpen, setGuidesPanelOpen] = createSignal(false);
   // Guides panel chrome: floating position (null = docked to the toolbar) +
   // maximized (a larger centred window). Drag the header to float; "snap to
@@ -1789,9 +1799,34 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
           <SlidersHorizontal size={ICON_SIZE} />
         </button>
         <Show when={brushPanelOpen() && !maximized()}>
-          <div class="brush-panel">
-            <header class="brush-panel__head">
+          <div
+            ref={brushPanelEl}
+            class="brush-panel"
+            classList={{ 'brush-panel--float': !!panelFloat('brush') }}
+            style={
+              panelFloat('brush')
+                ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px` }
+                : undefined
+            }
+          >
+            <header
+              class="brush-panel__head brush-panel__head--drag"
+              onPointerDown={(e) => brushDrag.down(e)}
+              onPointerMove={(e) => brushDrag.move(e)}
+              onPointerUp={(e) => brushDrag.up(e)}
+              onPointerCancel={(e) => brushDrag.up(e)}
+            >
               <span class="brush-panel__title">Brush</span>
+              <Show when={panelFloat('brush')}>
+                <button
+                  class="brush-panel__icon"
+                  data-tip="Dock back to the toolbar"
+                  aria-label="Dock brush panel"
+                  onClick={() => setPanelFloat('brush', null)}
+                >
+                  <PanelRight size={15} />
+                </button>
+              </Show>
               <button
                 class="brush-panel__icon"
                 data-tip="Maximize — try the brush"
