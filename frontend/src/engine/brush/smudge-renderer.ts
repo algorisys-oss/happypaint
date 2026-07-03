@@ -24,7 +24,6 @@ import { SRGB_GLSL } from '../color/color';
  */
 
 const PICKUP_SIZE = 256;
-const PICKUP_MAX_LOD = 8; // log2(256): the 1×1 mip = box-average of the pickup
 
 const VERTEX_SRC = `#version 300 es
 in vec2 a_corner;             // unit quad corner, (-1,-1)..(1,1)
@@ -63,7 +62,10 @@ void main() {
   cov *= mix(1.0, texture(u_mask, v_maskUv).r, u_useMask);
   vec4 p = texture(u_pickup, v_local * 0.5 + 0.5); // premultiplied picked colour
   vec3 rc = texture(u_reservoir, vec2(0.5)).rgb;   // straight reservoir colour
-  vec3 pc = p.a > 0.001 ? p.rgb / p.a : rc;        // fall back to reservoir on empty canvas
+  // Confidence-blend toward the reservoir at very low alpha: unpremultiplying
+  // near-zero coverage amplifies float noise into garbage hues.
+  float pconf = smoothstep(0.002, 0.05, p.a);
+  vec3 pc = mix(rc, clamp(p.rgb / max(p.a, 0.002), 0.0, 1.0), pconf);
   // Reservoir's contribution = (1−mix) scaled by remaining load; canvas the rest.
   float resW = (1.0 - u_mix) * u_deposit;
   // Scene-linear docs store linear-light; the pigment/RGB mix is defined in
@@ -85,17 +87,22 @@ void main() { gl_Position = vec4(a_corner, 0.0, 1.0); }`;
 
 const RESERVOIR_FRAGMENT_SRC = `#version 300 es
 precision highp float;
-uniform sampler2D u_pickup;     // mipmapped; LOD max = average
+uniform sampler2D u_pickup;
 uniform sampler2D u_prev;       // previous 1×1 reservoir
 uniform float u_rate;           // 0..1 drift toward the picked colour
-uniform float u_lod;
 uniform float u_pigment;        // 1.0 = subtractive contamination, 0.0 = RGB lerp
 uniform float u_linear;         // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
 out vec4 outColor;
 ${SRGB_GLSL}
 ${PIGMENT_GLSL}
 void main() {
-  vec4 pa = textureLod(u_pickup, vec2(0.5), u_lod);
+  // Region average via a 4×4 LINEAR tap grid (each tap already averages a
+  // neighbourhood) — replaces the old top-mip read; see pickup filter note.
+  vec4 pa = vec4(0.0);
+  for (int y = 0; y < 4; y++)
+    for (int x = 0; x < 4; x++)
+      pa += texture(u_pickup, (vec2(x, y) + 0.5) / 4.0);
+  pa *= 0.0625;
   vec3 prev = texture(u_prev, vec2(0.5)).rgb;
   vec3 pAvg = pa.a > 0.001 ? pa.rgb / pa.a : prev; // ignore transparent pickup
   vec3 prevW = u_linear > 0.5 ? lin2srgb(prev) : prev;
@@ -130,7 +137,6 @@ export class SmudgeRenderer {
   private readonly uResPickup: WebGLUniformLocation | null;
   private readonly uResPrev: WebGLUniformLocation | null;
   private readonly uResRate: WebGLUniformLocation | null;
-  private readonly uResLod: WebGLUniformLocation | null;
   private readonly uResPigment: WebGLUniformLocation | null;
 
   constructor(gl: WebGL2RenderingContext) {
@@ -152,14 +158,15 @@ export class SmudgeRenderer {
     this.uResPickup = gl.getUniformLocation(this.reservoirProgram, 'u_pickup');
     this.uResPrev = gl.getUniformLocation(this.reservoirProgram, 'u_prev');
     this.uResRate = gl.getUniformLocation(this.reservoirProgram, 'u_rate');
-    this.uResLod = gl.getUniformLocation(this.reservoirProgram, 'u_lod');
     this.uResPigment = gl.getUniformLocation(this.reservoirProgram, 'u_pigment');
 
+    // Plain LINEAR, no mip chain: a mipmap-filtered float pickup was
+    // mipmap-INCOMPLETE on real drivers (ANGLE/Iris at least), so every
+    // sample returned the (0,0,0,1) sentinel — deposits mixed toward opaque
+    // black and the reservoir contaminated to black, turning every wet-mixer
+    // stroke grey. The contaminate pass now averages with a tap grid instead
+    // of reading the top mip (also drops a per-dab generateMipmap).
     this.pickupTexture = createTexture(gl, PICKUP_SIZE, PICKUP_SIZE);
-    // Mip chain so the contaminate pass can read the pickup's average colour.
-    gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.bindTexture(gl.TEXTURE_2D, null);
     this.pickupFramebuffer = createFramebuffer(gl, this.pickupTexture);
 
     const t0 = createTexture(gl, 1, 1);
@@ -229,9 +236,6 @@ export class SmudgeRenderer {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layerFramebuffer);
     gl.blitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   /** Drift the reservoir toward the current pickup's average colour. */
@@ -247,7 +251,6 @@ export class SmudgeRenderer {
     gl.uniform1f(this.uResRate, Math.min(1, rate));
     gl.uniform1f(this.uResPigment, pigment ? 1 : 0);
     gl.uniform1f(gl.getUniformLocation(this.reservoirProgram, 'u_linear'), isFloatColor(gl) ? 1 : 0);
-    gl.uniform1f(this.uResLod, PICKUP_MAX_LOD);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
     gl.uniform1i(this.uResPickup, 0);

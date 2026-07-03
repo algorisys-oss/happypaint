@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.128.9](0.128.9.md) — Mixer colours fixed (grey-stroke bug); richer pigment mixes (red+blue → violet)
 - [0.128.8](0.128.8.md) — Fluid sliders: tune Live brushes (Water / Pigment) in the UI
 - [0.128.7](0.128.7.md) — Vibrant washes, clean edges, KM mixing under the brush
 - [0.128.6](0.128.6.md) — Continuous washes (no dab shingles)

@@ -164,7 +164,39 @@ export function pigmentMix(a: Rgb, b: Rgb, t: number): Rgb {
     for (let k = 0; k < SPECTRAL_BINS; k++) s += T[c][k] * mixed[k];
     out[c] = s;
   }
-  return [linearToSrgb(out[0]), linearToSrgb(out[1]), linearToSrgb(out[2])];
+  const o: Rgb = [linearToSrgb(out[0]), linearToSrgb(out[1]), linearToSrgb(out[2])];
+  return chromaRestore(a, b, t, o);
+}
+
+/**
+ * Chroma restoration: KM mixing of near-complementary pigments collapses
+ * chroma toward grey with our 9-band basis (red + blue → 6%-saturation
+ * mauve), where real pigments — and Rebelle/Mixbox — keep a coloured, if
+ * muted, mixture. Restore part of the lost saturation toward the endpoints'
+ * interpolated saturation, keeping value (the max channel) fixed. Only ever
+ * boosts (never desaturates), and is a no-op for same-colour mixes, so
+ * pigmentMix(x, x, t) === x still holds. Mirrored bit-for-bit in
+ * `PIGMENT_GLSL` below.
+ */
+const CHROMA_RESTORE = 0.55;
+
+function sat3(c: Rgb): number {
+  const mx = Math.max(c[0], c[1], c[2]);
+  const mn = Math.min(c[0], c[1], c[2]);
+  return mx > 1e-4 ? (mx - mn) / mx : 0;
+}
+
+function chromaRestore(a: Rgb, b: Rgb, t: number, o: Rgb): Rgb {
+  const target = (1 - t) * sat3(a) + t * sat3(b);
+  const so = sat3(o);
+  if (so <= 5e-4 || target <= so) return o;
+  const f = (so + (target - so) * CHROMA_RESTORE) / so;
+  const mx = Math.max(o[0], o[1], o[2]);
+  return [
+    Math.min(1, Math.max(0, mx - (mx - o[0]) * f)),
+    Math.min(1, Math.max(0, mx - (mx - o[1]) * f)),
+    Math.min(1, Math.max(0, mx - (mx - o[2]) * f)),
+  ];
 }
 
 /** Emit a GLSL float[] literal (e.g. `float[7](1.0, ...)`). */
@@ -177,6 +209,8 @@ function glslArr(name: string, flat: number[]): string {
  * GLSL port of `pigmentMix` sharing the exact basis constants. Inject into a
  * fragment shader, then call `pigmentMix(vec3 a, vec3 b, float t)`.
  */
+const CHROMA_RESTORE_GLSL = CHROMA_RESTORE.toFixed(2);
+
 export const PIGMENT_GLSL = `
 ${glslArr('PIG_B', B.flat())}  // 9×3 basis, band-major (band*3 + primary)
 ${glslArr('PIG_T', T.flat())}  // 3×9 inverse, row-major (primary*9 + band)
@@ -186,6 +220,11 @@ vec3 pig_s2l(vec3 c) {
 vec3 pig_l2s(vec3 c) {
   c = clamp(c, 0.0, 1.0);
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+float pig_sat(vec3 c) {
+  float mx = max(c.r, max(c.g, c.b));
+  float mn = min(c.r, min(c.g, c.b));
+  return mx > 0.0001 ? (mx - mn) / mx : 0.0;
 }
 vec3 pigmentMix(vec3 a, vec3 b, float t) {
   vec3 al = pig_s2l(a), bl = pig_s2l(b);
@@ -216,6 +255,19 @@ vec3 pigmentMix(vec3 a, vec3 b, float t) {
   vec3 o = vec3(0.0);
   for (int k = 0; k < ${SPECTRAL_BINS}; k++)
     o += vec3(PIG_T[k], PIG_T[${SPECTRAL_BINS} + k], PIG_T[${2 * SPECTRAL_BINS} + k]) * mixed[k];
-  return pig_l2s(o);
+  o = pig_l2s(o);
+  // Chroma restoration — mirrors the CPU twin (see chromaRestore): restore
+  // part of the saturation KM collapses on near-complementary mixes; no-op
+  // for same-colour mixes, never desaturates.
+  float satA = pig_sat(a);
+  float satB = pig_sat(b);
+  float satO = pig_sat(o);
+  float target = (1.0 - t) * satA + t * satB;
+  if (satO > 0.0005 && target > satO) {
+    float f = (satO + (target - satO) * ${CHROMA_RESTORE_GLSL}) / satO;
+    float mx = max(o.r, max(o.g, o.b));
+    o = clamp(mx - (mx - o) * f, 0.0, 1.0);
+  }
+  return o;
 }
 `;
