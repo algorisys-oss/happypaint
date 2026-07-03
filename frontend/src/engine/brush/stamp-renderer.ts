@@ -306,8 +306,9 @@ export class StampRenderer {
     return tex;
   }
 
-  /** Lazily build (and cache) a tiling R8 texture for a grain pattern. */
-  private resolveGrain(pattern: GrainPattern): WebGLTexture | null {
+  /** Lazily build (and cache) a tiling R8 texture for a grain pattern.
+   *  Public so the settle pass (wet-engine Phase 0) reuses the same cache. */
+  resolveGrain(pattern: GrainPattern): WebGLTexture | null {
     const cached = this.grainTextures.get(pattern.id);
     if (cached) return cached;
     const gl = this.gl;

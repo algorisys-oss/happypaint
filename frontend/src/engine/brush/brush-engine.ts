@@ -452,6 +452,16 @@ export class BrushEngine {
     this.stampRenderer.dispose();
   }
 
+  /**
+   * GPU texture for a grain pattern id (stamp renderer's cache), or null if the
+   * pattern is unknown. Used by the settle pass (wet-engine Phase 0) so
+   * granulation samples the exact same paper as the brush's tooth.
+   */
+  grainTexture(id: string): WebGLTexture | null {
+    const pattern = getGrain(id);
+    return pattern ? this.stampRenderer.resolveGrain(pattern) : null;
+  }
+
   // ── Taper (stroke-end thinning) ──
 
   /** Entry ramp: 0 at the stroke start → 1 once `taperEntry` px have been drawn. */

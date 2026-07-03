@@ -99,6 +99,8 @@ import {
   setTip,
   setWetLoad,
   setWetMix,
+  setFluidWater,
+  setFluidPigment,
   setWetness,
   toggleWash,
 } from '../../state/brush-store';
@@ -830,6 +832,34 @@ const BrushControls: Component = () => {
           </label>
         </Show>
       </section>
+
+      <Show when={brushState.fluidWater > 0}>
+        <section class="brush-section">
+          <h4 class="brush-section__title">Fluid (live watercolor)</h4>
+          <label class="brush-panel__row" data-tip="Water — wetness per dab: bloom distance and drying time (min 5% so the brush stays fluid)">
+            <span class="brush-panel__name">Water</span>
+            <input
+              type="range"
+              min="5"
+              max="200"
+              value={Math.round(brushState.fluidWater * 100)}
+              onInput={(e) => setFluidWater(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.fluidWater * 100)}%</span>
+          </label>
+          <label class="brush-panel__row" data-tip="Pigment — paint load per dab (0 = pure water: pushes wet paint around without adding colour)">
+            <span class="brush-panel__name">Pigment</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(brushState.fluidPigment * 100)}
+              onInput={(e) => setFluidPigment(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.fluidPigment * 100)}%</span>
+          </label>
+        </section>
+      </Show>
 
       <section class="brush-section">
         <h4 class="brush-section__title">Grain</h4>

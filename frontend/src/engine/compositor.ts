@@ -71,6 +71,9 @@ uniform float u_maskMode;     // 0 = off, 1 = keep selected, -1 = keep unselecte
 uniform float u_grayscale;    // 0 = colour, 1 = desaturate (value-check view)
 uniform float u_oetf;         // 1 = encode linear→sRGB (final present of a scene-linear doc)
 uniform float u_gamut;        // 1 = re-encode sRGB→Display-P3 (final present of a P3 doc)
+uniform float u_relief;       // 1 = impasto relief lighting (final present only)
+uniform sampler2D u_height;   // impasto height field (doc-sized, R = height)
+uniform vec2 u_heightTexel;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
@@ -79,6 +82,27 @@ void main() {
   else if (u_maskMode < -0.5) keep = 1.0 - texture(u_selMask, v_uv).r;
   // Premultiplied alpha: scaling the whole color applies opacity.
   vec4 c = texture(u_tex, v_uv) * u_opacity * keep;
+  // Impasto relief (wet-engine Phase 3): normal from the height field, one
+  // fixed directional light — thick paint catches light along its ridges.
+  // Gated to height presence so flat canvas is byte-identical.
+  if (u_relief > 0.5) {
+    float hl = texture(u_height, v_uv - vec2(u_heightTexel.x, 0.0)).r;
+    float hr = texture(u_height, v_uv + vec2(u_heightTexel.x, 0.0)).r;
+    float hu = texture(u_height, v_uv - vec2(0.0, u_heightTexel.y)).r;
+    float hd = texture(u_height, v_uv + vec2(0.0, u_heightTexel.y)).r;
+    float amt = smoothstep(0.02, 0.25, max(max(hl, hr), max(hu, hd)));
+    if (amt > 0.0) {
+      // Strong normal response on purpose: stroke-edge height gradients are
+      // only a few % per px, and a timid scale shades flanks by ~1 lum —
+      // invisible. Impasto should read like Fresco's thick paint.
+      vec3 n = normalize(vec3((hl - hr) * 9.0, (hu - hd) * 9.0, 1.0));
+      vec3 L = normalize(vec3(-0.45, -0.6, 0.66));
+      float diff = clamp(dot(n, L), 0.0, 1.0);
+      float spec = pow(clamp(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 22.0);
+      c.rgb *= mix(1.0, 0.62 + 0.62 * diff, amt);
+      c.rgb += spec * 0.3 * amt * c.a;
+    }
+  }
   // Scene-linear present: encode straight color to sRGB for the display, then
   // re-premultiply. Only set on the final stage→screen blit; intermediate
   // composites stay linear so the "over" math is correct.
@@ -391,6 +415,10 @@ export class Compositor {
   private readonly uMaskMode: WebGLUniformLocation | null;
   private readonly uGrayscale: WebGLUniformLocation | null;
   private readonly uOetf: WebGLUniformLocation | null;
+  private readonly uRelief: WebGLUniformLocation | null;
+  private readonly uHeightTexel: WebGLUniformLocation | null;
+  /** Impasto height field for the final present (null = no relief pass). */
+  relief: { texture: WebGLTexture; width: number; height: number } | null = null;
   private readonly uGamut: WebGLUniformLocation | null;
   /** When true, the final present re-encodes sRGB→Display-P3 (P3 document on a
    *  P3-tagged canvas). Set by the engine; sRGB docs leave it false (no-op). */
@@ -442,12 +470,16 @@ export class Compositor {
     this.uMaskMode = gl.getUniformLocation(this.program, 'u_maskMode');
     this.uGrayscale = gl.getUniformLocation(this.program, 'u_grayscale');
     this.uOetf = gl.getUniformLocation(this.program, 'u_oetf');
+    this.uRelief = gl.getUniformLocation(this.program, 'u_relief');
+    this.uHeightTexel = gl.getUniformLocation(this.program, 'u_heightTexel');
     this.uGamut = gl.getUniformLocation(this.program, 'u_gamut');
     gl.useProgram(this.program);
     gl.uniform1f(this.uMaskMode, 0);
     gl.uniform1f(this.uGrayscale, 0);
     gl.uniform1f(this.uOetf, 0);
     gl.uniform1f(this.uGamut, 0);
+    gl.uniform1f(this.uRelief, 0);
+    gl.uniform1i(gl.getUniformLocation(this.program, 'u_height'), 6); // height lives on unit 6
     gl.uniform1i(this.uSelMask, 1); // mask always lives on unit 1
     this.antsProgram = createProgram(gl, VERTEX_SRC, ANTS_FRAGMENT_SRC, { a_pos: 0 });
     this.uAntsMatrix = gl.getUniformLocation(this.antsProgram, 'u_matrix');
@@ -554,7 +586,16 @@ export class Compositor {
     if (oetf) gl.uniform1f(this.uOetf, 1);
     // P3 document on a P3-tagged canvas: re-encode sRGB→Display-P3 on this blit.
     if (this.displayP3) gl.uniform1f(this.uGamut, 1);
+    // Impasto relief lighting, only on this final present.
+    if (this.relief) {
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, this.relief.texture);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1f(this.uRelief, 1);
+      gl.uniform2f(this.uHeightTexel, 1 / this.relief.width, 1 / this.relief.height);
+    }
     this.drawQuad(this.stageTexture!, matrix, 1);
+    if (this.relief) gl.uniform1f(this.uRelief, 0);
     if (this.displayP3) gl.uniform1f(this.uGamut, 0);
     if (oetf) gl.uniform1f(this.uOetf, 0);
     if (this.grayscale) gl.uniform1f(this.uGrayscale, 0);

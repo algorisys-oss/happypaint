@@ -33,6 +33,16 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.128.8](0.128.8.md) — Fluid sliders: tune Live brushes (Water / Pigment) in the UI
+- [0.128.7](0.128.7.md) — Vibrant washes, clean edges, KM mixing under the brush
+- [0.128.6](0.128.6.md) — Continuous washes (no dab shingles)
+- [0.128.5](0.128.5.md) — Impasto: thick paint catches the light (wet-engine phase 3)
+- [0.128.4](0.128.4.md) — Washes dried too pale; Opacity now works on Live brushes
+- [0.128.3](0.128.3.md) — Tilt pad documented
+- [0.128.2](0.128.2.md) — Canvas tilt: wet paint runs downhill (wet-engine phase 2)
+- [0.128.1](0.128.1.md) — Pigment-true blooms: yellow into blue makes green
+- [0.128.0](0.128.0.md) — Live watercolor: paint that stays wet (wet-engine phase 1)
+- [0.127.3](0.127.3.md) — Watercolor dried edges & granulation (wet-engine phase 0)
 - [0.127.2](0.127.2.md) — Custom-font workflow (Google Font URL + Upload) documented in both help surfaces
 - [0.127.1](0.127.1.md) — Pen mode segmented toggle, keyboard-free path finishing, Shift+P perspective
 - [0.127.0](0.127.0.md) — Light theme, Pen fill/snap/tablet editing, pen twist

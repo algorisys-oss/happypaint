@@ -84,6 +84,10 @@ interface BrushUiState {
   wetness: number;
   wetLoad: number;
   wetMix: number;
+  /** Wet-engine fluid brush (live watercolor): water per dab (0 = not a fluid
+   *  brush) and pigment load (0 = pure water). Seeded from the preset. */
+  fluidWater: number;
+  fluidPigment: number;
   /** Opacity linearization 0..1 (spacing-independent buildup); default 0.9. */
   opaqueLinearize: number;
   /** Stroke-end taper lengths in doc px (0 = off); the inker feel. */
@@ -141,6 +145,7 @@ function colorFrom(b: BrushSettings): {
 
 const first = BRUSH_PRESETS[0];
 const firstWet = wetFrom(first);
+const firstFluid = first.fluid ?? { water: 0, pigment: 0 };
 
 const [state, setState] = createStore<BrushUiState>({
   presetId: first.id,
@@ -176,6 +181,8 @@ const [state, setState] = createStore<BrushUiState>({
   wetness: firstWet.wetness,
   wetLoad: firstWet.load,
   wetMix: firstWet.mix,
+  fluidWater: firstFluid.water,
+  fluidPigment: firstFluid.pigment,
   opaqueLinearize: first.opaqueLinearize ?? 0.9,
   taperEntry: first.taper?.entry ?? 0,
   taperExit: first.taper?.exit ?? 0,
@@ -223,6 +230,8 @@ export function setPreset(presetId: string): void {
     wetness: presetWet.wetness,
     wetLoad: presetWet.load,
     wetMix: presetWet.mix,
+    fluidWater: preset.fluid?.water ?? 0,
+    fluidPigment: preset.fluid?.pigment ?? 0,
     ...colorFrom(preset),
     scatter: preset.dynamics?.scatter ?? 0,
     angleJitter: preset.dynamics?.rotation?.jitter ?? 0,
@@ -282,6 +291,8 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     wetness: bWet.wetness,
     wetLoad: bWet.load,
     wetMix: bWet.mix,
+    fluidWater: b.fluid?.water ?? 0,
+    fluidPigment: b.fluid?.pigment ?? 0,
     opaqueLinearize: b.opaqueLinearize ?? 0.9,
     taperEntry: b.taper?.entry ?? 0,
     taperExit: b.taper?.exit ?? 0,
@@ -421,6 +432,14 @@ export function setWetLoad(v: number): void {
 
 export function setWetMix(v: number): void {
   setState('wetMix', Math.min(1, Math.max(0, v)));
+}
+
+export function setFluidWater(v: number): void {
+  setState('fluidWater', Math.min(2, Math.max(0, v)));
+}
+
+export function setFluidPigment(v: number): void {
+  setState('fluidPigment', Math.min(1, Math.max(0, v)));
 }
 
 export function setOpaqueLinearize(v: number): void {
@@ -587,6 +606,10 @@ export function effectiveBrush(): BrushSettings {
     wet:
       state.wetness > 0
         ? { wetness: state.wetness, load: state.wetLoad, mix: state.wetMix, pigment: base.wet?.pigment }
+        : undefined,
+    fluid:
+      state.fluidWater > 0
+        ? { water: state.fluidWater, pigment: state.fluidPigment }
         : undefined,
     opaqueLinearize: state.opaqueLinearize,
     taper:

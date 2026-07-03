@@ -4,6 +4,9 @@ import { applyTransform } from './brush/symmetry';
 import type { BrushSettings } from './brush/brush-presets';
 import { getPreset } from './brush/brush-presets';
 import { SmudgeRenderer } from './brush/smudge-renderer';
+import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
+import { WetRenderer, WetClock, SIM_DT_MS, type WetDab } from './wet/wet-renderer';
+import { HeightRenderer, type HeightDab } from './wet/height-renderer';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { AdjustmentRenderer, defaultParams, isIdentity } from './adjustments/adjustment-renderer';
 import type { LiquifyMode } from './liquify/liquify-renderer';
@@ -235,6 +238,9 @@ export class PaintEngine {
   private compositor: Compositor;
   private brushEngine: BrushEngine;
   private smudgeRenderer: SmudgeRenderer;
+  private settleRenderer: SettleRenderer;
+  private wetRenderer: WetRenderer;
+  private heightRenderer: HeightRenderer;
   private adjustRenderer: AdjustmentRenderer;
   private liquifyRenderer: LiquifyRenderer;
   private liquifyState: {
@@ -259,6 +265,8 @@ export class PaintEngine {
     blendMode: BlendMode;
     /** The stroke edits the active layer's mask, not its colour. */
     maskTarget?: boolean;
+    /** Watercolor settle pass to run at flatten (wet-engine Phase 0). */
+    settle?: { fx: SettleFx; grainId: string | null; grainScale: number; hardness: number };
   } | null = null;
   /** Airbrush timing: last tick time (ms) + fractional dab accumulator. */
   private airbrushLast: number | null = null;
@@ -342,6 +350,9 @@ export class PaintEngine {
     this.liquifyRenderer = new LiquifyRenderer(gl);
     this.brushEngine = new BrushEngine(gl);
     this.smudgeRenderer = new SmudgeRenderer(gl);
+    this.settleRenderer = new SettleRenderer(gl);
+    this.wetRenderer = new WetRenderer(gl);
+    this.heightRenderer = new HeightRenderer(gl);
     this.doc = createDocument(gl, options.docWidth, options.docHeight);
     this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
     if (options.initialLayers && options.initialLayers.length > 0) {
@@ -359,6 +370,10 @@ export class PaintEngine {
       this.contextLost = true;
       this.activeStroke = null;
       this.brushEngine.end();
+      // Wet paint dies with the GPU context — the suspended pigment is gone.
+      this.wetStroke = null;
+      this.wetSession = null;
+      this.wetClock.reset();
     };
     this.handleContextRestored = () => {
       this.contextLost = false;
@@ -402,12 +417,25 @@ export class PaintEngine {
     const lum = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
     const effColor: Rgb = maskTarget ? (erase ? [1, 1, 1] : [lum, lum, lum]) : color;
     const effErase = maskTarget ? false : erase;
+    // Settle (wet-engine P0) only applies to normal paint strokes — an erased
+    // or mask stroke has no pigment to settle.
+    const settleFx = brush.settle;
+    const settle =
+      !effErase && !maskTarget && settleFx && (settleFx.edgeDarken > 0 || settleFx.granulate > 0)
+        ? {
+            fx: settleFx,
+            grainId: brush.grain?.id ?? null,
+            grainScale: brush.grain?.scale ?? 64,
+            hardness: brush.hardness,
+          }
+        : undefined;
     this.activeStroke = {
       opacity: brush.opacity,
       erase: effErase,
       layerId: layer.id,
       blendMode: effErase || maskTarget ? 'normal' : brush.blendMode ?? 'normal',
       maskTarget,
+      settle,
     };
     this.brushEngine.begin(
       brush,
@@ -465,7 +493,7 @@ export class PaintEngine {
   endStroke(): void {
     if (!this.activeStroke) return;
     this.record('endStroke', {});
-    const { opacity, erase, layerId, blendMode, maskTarget } = this.activeStroke;
+    const { opacity, erase, layerId, blendMode, maskTarget, settle } = this.activeStroke;
     this.activeStroke = null;
     // end() flushes any deferred taper tail (which extends the dirty bounds), so
     // read strokeBounds AFTER it, not before.
@@ -498,10 +526,28 @@ export class PaintEngine {
         tileArea += tr.width * tr.height;
       }
     }
+    // Settle pass (wet-engine P0): edge darkening + granulation, stroke →
+    // scratch, then flatten from the scratch texture. Deterministic, so the
+    // replayed endStroke re-applies it identically.
+    let flattenSource = this.strokeTexture;
+    if (settle) {
+      this.settleRenderer.apply(
+        this.strokeTexture,
+        this.scratchFramebuffer,
+        this.doc.width,
+        this.doc.height,
+        rect,
+        settle.fx,
+        settle.grainId ? this.brushEngine.grainTexture(settle.grainId) : null,
+        settle.grainScale,
+        settle.hardness,
+      );
+      flattenSource = this.scratchTexture;
+    }
     const flatten = () =>
       this.compositor.drawTextureOnto(
         target,
-        this.strokeTexture,
+        flattenSource,
         this.doc,
         opacity,
         erase ? 'erase' : blendMode,
@@ -1469,6 +1515,7 @@ export class PaintEngine {
    */
   beginTransform(): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
+    this.dryWet(); // transforms must not race the settle writes
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked) return;
     const gl = this.gl;
@@ -1778,6 +1825,8 @@ export class PaintEngine {
     contam: number;
     /** Subtractive (Kubelka-Munk) colour mixing instead of RGB lerp. */
     pigment: boolean;
+    /** Impasto depth per dab (0 = flat); builds the relief height field. */
+    impasto: number;
     sampler: ReturnType<typeof createStrokeSampler>;
     smoother: ReturnType<typeof createSmoother>;
     bounds: { minX: number; minY: number; maxX: number; maxY: number };
@@ -1796,6 +1845,7 @@ export class PaintEngine {
     color: Rgb | null = null,
     symmetry?: SymmetryTransform[],
     wet?: { mix: number; load: number; pigment?: boolean },
+    impasto?: number,
   ): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
     const layer = this.activeLayer();
@@ -1824,12 +1874,18 @@ export class PaintEngine {
       // Reservoir muddies faster the wetter the brush and the more it pulls canvas.
       contam: wet ? WET_CONTAM_RATE * strength * mix : 0,
       pigment: wet?.pigment ?? false,
+      // Impasto (wet-engine Phase 3): thick paint builds a height field that
+      // the compositor relief-lights. 0/undefined = flat.
+      impasto:
+        impasto && impasto > 0 && this.heightRenderer.ensure(this.doc.width, this.doc.height)
+          ? impasto
+          : 0,
       sampler,
       smoother,
       bounds: { minX: p.x - r, minY: p.y - r, maxX: p.x + r, maxY: p.y + r },
       transforms: symmetry && symmetry.length > 0 ? symmetry : null,
     };
-    this.record('beginSmudge', { first, size, strength, color, symmetry, wet });
+    this.record('beginSmudge', { first, size, strength, color, symmetry, wet, impasto });
   }
 
   continueSmudge(points: StampPoint[]): void {
@@ -1861,6 +1917,7 @@ export class PaintEngine {
       s.bounds.maxX = Math.max(s.bounds.maxX, toX + r);
       s.bounds.maxY = Math.max(s.bounds.maxY, toY + r);
     };
+    const heightDabs: HeightDab[] = [];
     for (const raw of points) {
       for (const stamp of s.sampler.add(s.smoother.next(raw))) {
         // Remaining load → how much fresh reservoir paint this dab deposits;
@@ -1871,9 +1928,13 @@ export class PaintEngine {
             const a = applyTransform(tf, s.prev.x, s.prev.y);
             const b = applyTransform(tf, stamp.x, stamp.y);
             smear(a.x, a.y, b.x, b.y, deposit);
+            if (s.impasto > 0)
+              heightDabs.push({ x: b.x, y: b.y, radius, amount: s.impasto * 0.14 * deposit });
           }
         } else {
           smear(s.prev.x, s.prev.y, stamp.x, stamp.y, deposit);
+          if (s.impasto > 0)
+            heightDabs.push({ x: stamp.x, y: stamp.y, radius, amount: s.impasto * 0.14 * deposit });
         }
         // Drift the reservoir toward the canvas, and drain the paint actually
         // used (none when mix = 1, so a pure smear never depletes).
@@ -1882,6 +1943,7 @@ export class PaintEngine {
         s.prev = stamp;
       }
     }
+    if (heightDabs.length > 0) this.heightRenderer.stamp(heightDabs);
     this.options.onNeedsRender?.();
   }
 
@@ -1908,6 +1970,268 @@ export class PaintEngine {
     if (this.contextLost) return;
     this.writeLayerRegion(s.layer, this.fullRect(), s.beforeFull);
     this.contentChanged();
+  }
+
+  // ── Wet engine (Phase 1): fluid strokes + the drying simulation ──
+  // Fluid brushes deposit water + suspended pigment into the WetRenderer's sim
+  // textures; `wetTick` advances the simulation in fixed SIM_DT steps so paint
+  // keeps blooming after pointer-up and settles into the layer as it dries.
+  // History contract (slice 1): one entry per *wet session* — from the first
+  // deposit on a dry layer to full dry (natural or forced), so undo removes
+  // the whole wet batch. Refinement to per-deposit undo is a spec follow-up.
+
+  /** In-progress fluid stroke (pointer down → up). */
+  private wetStroke: {
+    size: number;
+    fluid: { water: number; pigment: number };
+    color: Rgb;
+    sampler: ReturnType<typeof createStrokeSampler>;
+    smoother: ReturnType<typeof createSmoother>;
+    transforms: SymmetryTransform[] | null;
+  } | null = null;
+  /** Live wet session on a layer (deposits not yet dried into history). */
+  private wetSession: {
+    layerId: string;
+    beforeFull: Uint8Array | Float32Array;
+    bounds: { minX: number; minY: number; maxX: number; maxY: number };
+    timeAcc: number;
+    lastNow: number | null;
+  } | null = null;
+  private wetClock = new WetClock();
+
+  /** False when the GPU can't render to float textures (wet engine disabled). */
+  get wetSupported(): boolean {
+    return this.wetRenderer.supported;
+  }
+
+  /** Anything still wet (simulating) or a fluid stroke in progress. */
+  get wetActive(): boolean {
+    return this.wetSession !== null;
+  }
+
+  get wetStrokeActive(): boolean {
+    return this.wetStroke !== null;
+  }
+
+  /** Current canvas tilt (wet paint runs downhill while wet). */
+  private wetTilt = { x: 0, y: 0 };
+
+  /**
+   * Set the canvas tilt (Phase 2): wet paint flows in this direction while
+   * the sim runs. Recorded so replay reproduces the drips.
+   */
+  setWetTilt(x: number, y: number): void {
+    if (this.contextLost) return;
+    if (x === this.wetTilt.x && y === this.wetTilt.y) return;
+    this.wetTilt = { x, y };
+    this.wetRenderer.setTilt(x, y);
+    this.record('wetTilt', { x, y });
+    this.options.onNeedsRender?.();
+  }
+
+  get wetTiltValue(): { x: number; y: number } {
+    return this.wetTilt;
+  }
+
+  beginWetStroke(
+    first: StampPoint,
+    size: number,
+    fluid: { water: number; pigment: number },
+    color: Rgb,
+    symmetry?: SymmetryTransform[],
+  ): void {
+    if (this.contextLost || this.interactionActive) return;
+    if (this.activeStroke || this.smudgeState || this.transformState || this.wetStroke) return;
+    if (!this.wetRenderer.supported) return;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || layer.locked || layer.alphaLock) return;
+    if (isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
+    if (layer.maskActive && layer.maskTexture) return; // wet paint can't edit masks
+
+    // A wet session on ANOTHER layer must dry before this layer gets wet.
+    if (this.wetSession && this.wetSession.layerId !== layer.id) this.dryWet();
+    if (!this.wetRenderer.ensure(this.doc.width, this.doc.height)) return;
+    if (!this.wetSession) {
+      this.wetSession = {
+        layerId: layer.id,
+        beforeFull: this.readLayerRegion(layer, this.fullRect()),
+        bounds: { minX: first.x, minY: first.y, maxX: first.x, maxY: first.y },
+        timeAcc: 0,
+        lastNow: null,
+      };
+    }
+    const smoother = createSmoother(0.35);
+    // Tight spacing: pigment deposits source-over, so few strong dabs show
+    // their outlines as "shingles" inside one stroke — many weak dabs build
+    // the same density smoothly (coverage saturates either way).
+    const spacing = Math.max(1.5, size * 0.06);
+    const sampler = createStrokeSampler(() => spacing);
+    const p = smoother.next(first);
+    sampler.add(p);
+    this.wetStroke = {
+      size,
+      fluid,
+      // Scene-linear docs paint in linear light (settle blends straight onto the layer).
+      color: isFloatColor(this.gl) ? rgbToLinear(color) : color,
+      sampler,
+      smoother,
+      transforms: symmetry && symmetry.length > 0 ? symmetry : null,
+    };
+    this.depositWetDabs([p]);
+    this.record('beginWet', { first, size, fluid, color, symmetry });
+  }
+
+  continueWetStroke(points: StampPoint[]): void {
+    const ws = this.wetStroke;
+    if (!ws || this.contextLost) return;
+    if (this.recorder) this.record('continueWet', { points });
+    const stamps: StampPoint[] = [];
+    for (const raw of points) stamps.push(...ws.sampler.add(ws.smoother.next(raw)));
+    this.depositWetDabs(stamps);
+    this.options.onNeedsRender?.();
+  }
+
+  endWetStroke(): void {
+    if (!this.wetStroke) return;
+    this.record('endWet', {});
+    this.wetStroke = null;
+    // No history here — the session commits as one entry when it dries.
+  }
+
+  /** Turn sampled stamps into water+pigment dabs (with symmetry) and deposit. */
+  private depositWetDabs(stamps: StampPoint[]): void {
+    const ws = this.wetStroke;
+    const s = this.wetSession;
+    if (!ws || !s || stamps.length === 0) return;
+    const radius = ws.size / 2;
+    const dabs: WetDab[] = [];
+    let maxWater = 0;
+    for (const stamp of stamps) {
+      const p = Math.max(0, Math.min(1, stamp.pressure ?? 0.5));
+      // Pressure: light touch = watery wash, firm = more pigment.
+      const water = ws.fluid.water * (0.45 + 0.55 * p) * 0.26;
+      // Diffusion spreads this mass over ~3x the stroke area, so deposits
+      // must be concentrated or every wash dries pale — a loaded dark colour
+      // should dry to a rich dark wash, not 25% grey. (Per-dab amounts are
+      // halved-ish against the 2x dab density above.)
+      const pigment = ws.fluid.pigment * (0.3 + 0.7 * p) * 0.55;
+      maxWater = Math.max(maxWater, water);
+      const push = (x: number, y: number) => {
+        dabs.push({ x, y, radius, water, pigment, color: ws.color });
+        s.bounds.minX = Math.min(s.bounds.minX, x - radius - 2);
+        s.bounds.minY = Math.min(s.bounds.minY, y - radius - 2);
+        s.bounds.maxX = Math.max(s.bounds.maxX, x + radius + 2);
+        s.bounds.maxY = Math.max(s.bounds.maxY, y + radius + 2);
+      };
+      if (ws.transforms) {
+        for (const tf of ws.transforms) {
+          const t = applyTransform(tf, stamp.x, stamp.y);
+          push(t.x, t.y);
+        }
+      } else {
+        push(stamp.x, stamp.y);
+      }
+    }
+    this.wetRenderer.deposit(dabs);
+    // Overlapping dabs stack: bound the added water by a few dabs' worth.
+    this.wetClock.depositWater(maxWater * Math.min(stamps.length, 6));
+  }
+
+  /**
+   * Advance the drying simulation. Called once per rAF frame by the canvas
+   * (like `airbrushTick`); converts elapsed time into fixed SIM_DT steps so
+   * the sim never depends on frame rate. Returns true when it stepped (the
+   * canvas re-renders). Records the step count so replay is deterministic.
+   */
+  wetTick(now: number): boolean {
+    const s = this.wetSession;
+    if (this.contextLost || !s || !this.wetRenderer.active) return false;
+    // Pause while another interaction mutates the layer — their history
+    // snapshots must not race the settle writes.
+    if (
+      this.activeStroke ||
+      this.smudgeState ||
+      this.transformState ||
+      this.adjustState ||
+      this.liquifyState ||
+      this.gradientActive
+    ) {
+      s.lastNow = now;
+      return false;
+    }
+    if (s.lastNow === null) {
+      s.lastNow = now;
+      return false;
+    }
+    s.timeAcc += now - s.lastNow;
+    s.lastNow = now;
+    const steps = Math.min(4, Math.floor(s.timeAcc / SIM_DT_MS));
+    // Cap absorbs stalls (background tab): drop the backlog, don't spiral.
+    s.timeAcc = Math.min(s.timeAcc - steps * SIM_DT_MS, SIM_DT_MS);
+    if (steps <= 0) return false;
+    this.record('wetTick', { steps });
+    this.runWetSteps(steps);
+    return true;
+  }
+
+  /** Run n fixed sim steps (shared by the live tick and replay). */
+  private runWetSteps(n: number): void {
+    const s = this.wetSession;
+    if (!s || n <= 0) return;
+    const layer = this.paintLayerById(s.layerId);
+    if (!layer) {
+      // Layer vanished (deleted mid-wet without dry — defensive): drop the wet
+      // state; there is nothing to settle into.
+      this.wetSession = null;
+      this.wetClock.reset();
+      this.wetRenderer.release();
+      return;
+    }
+    for (let i = 0; i < n; i++) {
+      // Diffusion moves at most 2 px per step (the kernel's outer ring), and
+      // tilt advection adds up to ~2 px/step more — grow the rect to contain it.
+      const g = this.wetRenderer.tiltActive ? 4 : 2;
+      s.bounds.minX -= g;
+      s.bounds.minY -= g;
+      s.bounds.maxX += g;
+      s.bounds.maxY += g;
+      const rect = this.clampToDoc(s.bounds);
+      if (rect) this.wetRenderer.step(layer.framebuffer, rect);
+      if (this.wetClock.step() === 'dry' && !this.wetStroke) {
+        this.finishWetSession();
+        return;
+      }
+    }
+  }
+
+  /** Force-settle everything and commit the wet session as one history entry. */
+  dryWet(): void {
+    if (this.contextLost || !this.wetSession) return;
+    if (this.wetStroke) this.endWetStroke();
+    this.record('dryWet', {});
+    this.finishWetSession();
+  }
+
+  private finishWetSession(): void {
+    const s = this.wetSession;
+    if (!s) return;
+    this.wetSession = null;
+    this.wetClock.reset();
+    const layer = this.paintLayerById(s.layerId);
+    if (layer) {
+      const rect = this.clampToDoc(s.bounds);
+      if (rect) {
+        this.wetRenderer.dryNow(layer.framebuffer, rect);
+        const before = extractRegion(s.beforeFull, this.doc.width, rect);
+        const after = this.readLayerRegion(layer, rect);
+        this.history.push(
+          createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+        );
+      }
+    }
+    this.wetRenderer.release();
+    this.contentChanged();
+    this.options.onNeedsRender?.();
   }
 
   // ── Gradient tool ──
@@ -2054,10 +2378,23 @@ export class PaintEngine {
       case 'beginSmudge':
         this.beginSmudge(a.first as StampPoint, a.size as number, a.strength as number,
           (a.color as Rgb | null) ?? null, a.symmetry as SymmetryTransform[] | undefined,
-          a.wet as { mix: number; load: number; pigment?: boolean } | undefined);
+          a.wet as { mix: number; load: number; pigment?: boolean } | undefined,
+          a.impasto as number | undefined);
         break;
       case 'continueSmudge': this.continueSmudge(a.points as StampPoint[]); break;
       case 'endSmudge': this.endSmudge(); break;
+
+      // Wet engine (fluid strokes + the drying simulation)
+      case 'beginWet':
+        this.beginWetStroke(a.first as StampPoint, a.size as number,
+          a.fluid as { water: number; pigment: number }, a.color as Rgb,
+          a.symmetry as SymmetryTransform[] | undefined);
+        break;
+      case 'continueWet': this.continueWetStroke(a.points as StampPoint[]); break;
+      case 'endWet': this.endWetStroke(); break;
+      case 'wetTick': this.runWetSteps(a.steps as number); break;
+      case 'dryWet': this.dryWet(); break;
+      case 'wetTilt': this.setWetTilt(a.x as number, a.y as number); break;
 
       // Gradient (begin → update → commit, from the recorded final params)
       case 'gradient':
@@ -2176,6 +2513,7 @@ export class PaintEngine {
 
   undo(): void {
     if (this.contextLost || this.activeStroke) return;
+    this.dryWet(); // wet paint settles first, so undo targets whole entries
     this.record('undo', {});
     this.history.undo();
     this.options.onNeedsRender?.();
@@ -2183,6 +2521,7 @@ export class PaintEngine {
 
   redo(): void {
     if (this.contextLost || this.activeStroke) return;
+    this.dryWet();
     this.record('redo', {});
     this.history.redo();
     this.options.onNeedsRender?.();
@@ -2216,6 +2555,7 @@ export class PaintEngine {
 
   setActiveLayer(id: string): void {
     if (!this.findNode(id)) return;
+    if (this.wetSession && this.wetSession.layerId !== id) this.dryWet();
     this.record('setActiveLayer', { id });
     this.activeLayerId = id;
     this.emitLayers();
@@ -2277,6 +2617,7 @@ export class PaintEngine {
   /** Clear a layer (or just the selected region, when a selection exists). */
   clearLayer(id: string): void {
     if (this.contextLost || this.interactionActive) return;
+    this.dryWet();
     const layer = this.paintLayerById(id);
     if (!layer || layer.locked) return;
     this.record('clearLayer', { id });
@@ -3405,6 +3746,7 @@ export class PaintEngine {
    */
   resizeCanvas(newWidth: number, newHeight: number, dxTopLeft: number, dyTopLeft: number): void {
     if (this.contextLost || this.interactionActive || this.activeStroke) return;
+    this.dryWet(); // the sim textures are document-sized
     const gl = this.gl;
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     const nw = Math.max(1, Math.min(maxTex, Math.round(newWidth)));
@@ -3474,6 +3816,7 @@ export class PaintEngine {
    */
   scaleImage(newWidth: number, newHeight: number): void {
     if (this.contextLost || this.interactionActive || this.activeStroke) return;
+    this.dryWet(); // the sim textures are document-sized
     const gl = this.gl;
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     const nw = Math.max(1, Math.min(maxTex, Math.round(newWidth)));
@@ -3689,6 +4032,7 @@ export class PaintEngine {
   /** Delete a layer or a whole group (with its children). */
   deleteLayer(id: string): void {
     if (this.contextLost || this.activeStroke) return;
+    this.dryWet();
     const loc = this.findNode(id);
     if (!loc) return;
     this.record('deleteLayer', { id });
@@ -3928,6 +4272,7 @@ export class PaintEngine {
   /** Merge a paint layer into the paint layer below it (same container). */
   mergeDown(id: string): void {
     if (this.contextLost || this.activeStroke) return;
+    this.dryWet();
     const loc = this.findNode(id);
     if (!loc || isGroup(loc.node) || loc.index <= 0) return;
     const upper = loc.node;
@@ -4428,6 +4773,7 @@ export class PaintEngine {
   /** Begin a liquify session on the active layer. `size` is the brush diameter. */
   beginLiquify(point: { x: number; y: number }, mode: LiquifyMode, size: number, strength: number): void {
     if (this.contextLost || this.interactionActive) return;
+    this.dryWet();
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked) return;
     const gl = this.gl;
@@ -4539,6 +4885,7 @@ export class PaintEngine {
    */
   beginAdjustment(kind: AdjustmentKind): AdjustmentParams | null {
     if (this.contextLost || this.interactionActive) return null;
+    this.dryWet();
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked) return null;
     const gl = this.gl;
@@ -4745,6 +5092,11 @@ export class PaintEngine {
     if (this.contextLost) return;
     const ss = this.computeSuperSample(viewport.scale);
     this.ensureTextDisplay(ss);
+    // Impasto relief on the final present, when any height has been painted.
+    this.compositor.relief =
+      this.heightRenderer.active && this.heightRenderer.texture
+        ? { texture: this.heightRenderer.texture, ...this.heightRenderer.size }
+        : null;
     const selTexture = this.activeSelectionTexture();
     this.compositor.render(
       this.doc,
@@ -4828,6 +5180,9 @@ export class PaintEngine {
       this.liquifyRenderer.dispose();
       this.brushEngine.dispose();
       this.smudgeRenderer.dispose();
+      this.settleRenderer.dispose();
+      this.wetRenderer.dispose();
+      this.heightRenderer.dispose();
       this.gl.deleteFramebuffer(this.strokeFramebuffer);
       this.gl.deleteTexture(this.strokeTexture);
       this.gl.deleteFramebuffer(this.scratchFramebuffer);
@@ -4837,7 +5192,25 @@ export class PaintEngine {
   }
 
   private strokeOverlay(): ActiveStrokeState | undefined {
-    if (!this.activeStroke) return undefined;
+    // Wet paint preview: the suspended pigment (still moving in the sim, not
+    // yet settled into the layer) composites like a live stroke over its
+    // layer. A real active stroke wins the single overlay slot; suspended
+    // paint reappears on lift (rare to overlap, and settle keeps running).
+    if (!this.activeStroke) {
+      const suspended = this.wetRenderer.suspendedTexture;
+      if (this.wetSession && suspended) {
+        return {
+          texture: suspended,
+          opacity: 1,
+          erase: false,
+          blendMode: 'normal',
+          layerId: this.wetSession.layerId,
+          scratchTexture: this.scratchTexture,
+          scratchFramebuffer: this.scratchFramebuffer,
+        };
+      }
+      return undefined;
+    }
     return {
       texture: this.strokeTexture,
       opacity: this.activeStroke.opacity,
@@ -4914,6 +5287,9 @@ export class PaintEngine {
     this.liquifyRenderer = new LiquifyRenderer(gl);
     this.brushEngine = new BrushEngine(gl);
     this.smudgeRenderer = new SmudgeRenderer(gl);
+    this.settleRenderer = new SettleRenderer(gl);
+    this.wetRenderer = new WetRenderer(gl);
+    this.heightRenderer = new HeightRenderer(gl);
     this.doc = createDocument(gl, this.options.docWidth, this.options.docHeight);
     this.strokeTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);

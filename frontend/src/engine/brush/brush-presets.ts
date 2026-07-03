@@ -1,5 +1,6 @@
 import type { BrushDynamics } from './dynamics';
 import type { BlendMode } from '../layer';
+import type { SettleFx } from '../wet/settle-renderer';
 
 /**
  * Brush presets — brushes are data, not classes. The brush engine reads these
@@ -135,6 +136,34 @@ export interface BrushSettings {
    * (movement-driven only). Builds up with the brush's flow/buildup.
    */
   airbrush?: { rate: number };
+  /**
+   * Wet-engine fluid brush (Phase 1, docs/wet-engine-spec.md): the stroke
+   * deposits **water + suspended pigment** into the drying simulation instead
+   * of stamping pixels — the paint keeps blooming after pointer-up, mixes
+   * into other wet strokes, and settles into the layer as it dries (with a
+   * dark rim at the wet front).
+   *   water   — wetness per dab: bloom distance and drying time
+   *   pigment — pigment load per dab (0 = a pure water brush)
+   * Needs float render targets (RGBA16F); on unsupported GPUs the brush
+   * falls through to the normal dry stroke path.
+   */
+  fluid?: { water: number; pigment: number };
+  /**
+   * Impasto (wet-engine Phase 3): thick paint. Each wet dab also builds up a
+   * document-level height field that the compositor relief-lights, so strokes
+   * catch light along their ridges. `depth` 0..1. Only wet (smudge-path)
+   * brushes build height today. Requires float render targets.
+   */
+  impasto?: { depth: number };
+  /**
+   * Watercolor settle pass at stroke flatten (wet-engine Phase 0, see
+   * docs/wet-engine-spec.md): `edgeDarken` deepens the wash at the stroke rim
+   * (the dried evaporation ring), `granulate` settles pigment into the brush's
+   * `grain` pattern (no-op without one). Both 0..1, hue-preserving density
+   * boosts. Only affects dry (non-`wet`) strokes — wet strokes deposit through
+   * the smudge path, which never flattens. Ignored for erase/mask strokes.
+   */
+  settle?: SettleFx;
 }
 
 /** Library category for grouping presets (Krita/Procreate-style). */
@@ -570,6 +599,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tipId: 'bristle',
     dynamics: { rotation: { source: 'angle' } },
     wet: { wetness: 0.75, load: 1, mix: 0.5, pigment: true },
+    impasto: { depth: 0.45 },
   },
   {
     // Krita k)_Blender_*: pushes existing colour around with almost no paint of
@@ -1339,6 +1369,8 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tipId: 'round',
     // Faint paper tooth → subtle granulation as pigment settles.
     grain: { id: 'paper', scale: 110, strength: 0.2 },
+    // Dried rim + pigment settling into the paper on flatten (wet-engine P0).
+    settle: { edgeDarken: 0.55, granulate: 0.35 },
   },
   {
     // Wet-on-wet: soft blooming edges that drag and mix the underlying colour
@@ -1363,6 +1395,67 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     wet: { wetness: 0.7, load: 1, mix: 0.5, pigment: true },
   },
   {
+    // LIVE watercolor (wet engine): deposits into the drying simulation — the
+    // wash keeps spreading after you lift, blooms into wet neighbours, and
+    // dries with a darker rim. Balanced water/pigment for general painting.
+    id: 'watercolor-live',
+    name: 'Watercolor Live',
+    category: 'Watercolor',
+    size: 44,
+    spacing: 0.12,
+    hardness: 0.2,
+    flow: 0.6,
+    opacity: 0.8,
+    sizePressure: 0.2,
+    flowPressure: 0.4,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    fluid: { water: 1.0, pigment: 0.75 },
+  },
+  {
+    // LIVE wet-on-wet: very watery — wide blooms, long drying, light pigment.
+    id: 'watercolor-live-wet',
+    name: 'Wet-on-Wet Live',
+    category: 'Watercolor',
+    size: 56,
+    spacing: 0.12,
+    hardness: 0.15,
+    flow: 0.5,
+    opacity: 0.7,
+    sizePressure: 0.2,
+    flowPressure: 0.4,
+    smoothing: 0.35,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    fluid: { water: 1.6, pigment: 0.65 },
+  },
+  {
+    // Pure water: no pigment — re-wets suspended paint so it blooms further,
+    // softens edges that haven't dried yet. (Re-wetting DRIED paint is a
+    // later wet-engine phase.)
+    id: 'water-brush',
+    name: 'Water',
+    category: 'Watercolor',
+    size: 56,
+    spacing: 0.12,
+    hardness: 0.15,
+    flow: 0.5,
+    opacity: 0.5,
+    sizePressure: 0.2,
+    flowPressure: 0.3,
+    smoothing: 0.35,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    fluid: { water: 1.6, pigment: 0 },
+  },
+  {
     // Dry brush: broken pigment skipping over rough paper tooth — chalk tip +
     // coarse grain for the characteristic ragged watercolour edge. Overlaps glaze
     // subtractively (`pigment`), so layered colours mix like real paint.
@@ -1383,6 +1476,8 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     pressureCurve: 1.1,
     tipId: 'chalk',
     grain: { id: 'grain', scale: 40, strength: 0.45 },
+    // Ragged edges darken as they dry; coarse granulation to match the tooth.
+    settle: { edgeDarken: 0.45, granulate: 0.5 },
   },
   {
     // Impasto: thick, opaque oil with canvas tooth that smears the paint under
@@ -1405,6 +1500,8 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     grain: { id: 'canvas', scale: 60, strength: 0.3 },
     dynamics: { rotation: { source: 'angle' } },
     wet: { wetness: 0.6, load: 1, mix: 0.6, pigment: true },
+    // Now impasto in fact, not just name: builds relief the compositor lights.
+    impasto: { depth: 1 },
   },
   {
     // Fan blender: soft bristle fan that pushes and blends wet oil with almost

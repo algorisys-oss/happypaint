@@ -277,7 +277,30 @@ const Docs: Component = () => {
             Watercolor, Airbrush, Charcoal &amp; Chalk, Texture &amp; FX, Effects —
             each tuned for a different natural-media feel. The Effects category
             includes Glow, Fire, Sparkle, Embers, plus Clouds, Fog, Smoke, Nebula,
-            Starfield and Lightning.
+            Starfield and Lightning. Watercolor washes (Watercolor Wash, Dry
+            Brush) <strong>dry with a darker edge</strong> — as each stroke
+            settles, pigment gathers at the rim and granulates into the paper
+            grain, like a real wash drying on paper. The <strong>Live</strong>{' '}
+            watercolors (Watercolor Live, Wet-on-Wet Live, Water) go further:
+            the paint <strong>stays wet after you lift the pen</strong> —
+            washes keep spreading, bloom into other wet strokes, and settle
+            into the layer as they dry over a few seconds. A <strong>💧 Dry</strong>{' '}
+            chip appears at the bottom of the canvas while paint is wet; tap it
+            to settle everything at once. Next to it, the round{' '}
+            <strong>tilt pad</strong> tips the canvas: drag the dot and wet
+            paint <strong>runs downhill</strong> in that direction (drips and
+            gravity washes); double-click the pad to level the canvas again.
+            The Water brush lays pure water (no pigment) to push still-wet
+            paint around — and every Live brush has <strong>Water</strong> and{' '}
+            <strong>Pigment</strong> sliders in the brush panel's Fluid section
+            (wetness per dab vs paint load; pigment 0 turns any Live brush into
+            a water brush). Wet paint dries automatically before undo, layer
+            switches, transforms and exports. In the Paint category,{' '}
+            <strong>Impasto</strong> and <strong>Oil Paint</strong> lay{' '}
+            <strong>thick paint</strong>: strokes build up real height and
+            catch the light along their ridges, like oil straight from the
+            tube (the relief is a live lighting effect — it isn't saved into
+            exported images yet).
           </p>
 
           <h3>Output &amp; coverage</h3>

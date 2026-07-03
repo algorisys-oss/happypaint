@@ -1,0 +1,702 @@
+import { createProgram, isFloatColor } from '../renderer/gl-utils';
+import { PIGMENT_GLSL } from '../color/pigment';
+import { SRGB_GLSL } from '../color/color';
+import type { Rect } from '../history/history';
+
+/**
+ * WetRenderer — wet-engine Phase 1 (docs/wet-engine-spec.md): the persistent
+ * wet-layer simulation. Fluid brushes deposit **water + suspended pigment**
+ * into a pair of document-sized RGBA16F sim textures; a fixed-timestep tick
+ * (driven by the engine) diffuses water, lets suspended pigment bloom through
+ * it, evaporates, and **settles** pigment into the layer texture as the water
+ * drops — so paint keeps moving after pointer-up and visibly dries.
+ *
+ * Data (two ping-ponged RGBA16F textures, allocated lazily, freed when dry):
+ *  - sim:   r = water amount, g = paper saturation (reserved), b/a reserved
+ *           (Phase 3 height).
+ *  - color: premultiplied suspended pigment (what is still moving). The layer
+ *           texture holds only *settled* paint.
+ *
+ * Per SIM_DT step, reading the OLD textures for both passes (consistent):
+ *  1. settle pass → blends `suspended · dc` into the LAYER (premultiplied
+ *     source-over), where dc rises as local water drops and at the wet front
+ *     (|∇w| high) — the classic dried-edge ring, this time from the sim.
+ *  2. update pass (MRT, no blending) → new sim + color: water diffuses with a
+ *     4-neighbour relaxation and evaporates; pigment diffuses only where the
+ *     pair of cells is wet (bloom) and loses the fraction that pass 1 settled.
+ *
+ * Simulation state is deterministic: no RNG, no wall-clock — the engine
+ * records the *number of steps* per frame (like the airbrush records dab
+ * counts), so replay reproduces drying pixel-identically.
+ *
+ * Slice-1 simplifications (tracked in todo.md): pigment transport and the
+ * settle blend are linear (mass transport); Kubelka–Munk applies when wet
+ * paint composites over dry via the `pigment` blend mode, but suspended
+ * mixing here is premultiplied-linear. Selection masks don't clip deposits
+ * yet. The sim is document-sized (not wet-rect allocated).
+ */
+
+/** Fixed simulation timestep (ms) — must never depend on wall-clock. */
+export const SIM_DT_MS = 16;
+/** Water clamp: bounds both the shader state and the CPU dryness bookkeeping. */
+const WATER_MAX = 2.5;
+/** Water lost per step (evaporation). ~1.0 deposit dries in ~5s. */
+const EVAP = 0.003;
+/**
+ * Diffusion rates, per step, toward the 8-tap (1 px + 2 px ring) average.
+ * A 4-neighbour kernel moves information ~1 px/step, so visible blooming
+ * (σ ≈ 15 px over ~2 s ≈ 125 steps) needs rates near the stability limit AND
+ * the wider kernel — timid values spread ~3 px and read as static paint.
+ */
+const DIFF_W = 0.5;
+/** Pigment relaxation where wet, per step (bloom speed). Below the water
+ *  rate on purpose: the halo blooms while the stroke core keeps its density
+ *  (full-rate relaxation flattens the core and every wash dries washed-out). */
+const DIFF_P = 0.55;
+/** Base settle fraction per step once water is gone. */
+const SETTLE_DRY = 0.06;
+/** Settle fraction per step while wet — pigment stays suspended (half-life
+ *  ~7 s at full wet) so later strokes can still bloom into it. */
+const SETTLE_WET = 0.0015;
+/** Extra settle at the wet front (edge darkening). */
+const EDGE_SETTLE = 1.5;
+/** Max downhill flow speed (px/step) at full tilt on very wet paint. */
+const FLOW_MAX = 1.5;
+/** Steps of pure settling after the water bound reaches zero, then force-dry. */
+const TAIL_STEPS = 90;
+
+const QUAD_VERT = `#version 300 es
+in vec2 a_corner;
+out vec2 v_uv;
+void main() {
+  v_uv = a_corner * 0.5 + 0.5;
+  gl_Position = vec4(a_corner, 0.0, 1.0);
+}`;
+
+// ── Deposit: instanced dabs → water (additive) or pigment (source-over) ──
+// Two separate draws because the two attachments need different blending.
+const DEPOSIT_VERT = `#version 300 es
+in vec2 a_corner;              // unit quad
+in vec4 a_dab;                 // cx, cy (doc px), radius, amount
+in vec4 a_color;               // STRAIGHT pigment rgb, unused w
+uniform vec2 u_docSize;
+out vec2 v_local;
+out vec2 v_docUv;
+out float v_amount;
+out vec4 v_color;
+void main() {
+  v_local = a_corner;
+  v_amount = a_dab.w;
+  v_color = a_color;
+  vec2 pos = a_dab.xy + a_corner * a_dab.z;
+  v_docUv = pos / u_docSize;
+  gl_Position = vec4(pos / u_docSize * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const DEPOSIT_WATER_FRAG = `#version 300 es
+precision highp float;
+in vec2 v_local;
+in vec2 v_docUv;
+in float v_amount;
+in vec4 v_color;
+out vec4 outColor;
+void main() {
+  float d = length(v_local);
+  float cov = (1.0 - smoothstep(0.55, 1.0, d)) * v_amount;
+  outColor = vec4(cov, 0.0, 0.0, 0.0); // additive: only water accumulates
+}`;
+
+const DEPOSIT_PIGMENT_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_under;     // suspended colour BEFORE this batch (snapshot)
+uniform float u_linear;
+in vec2 v_local;
+in vec2 v_docUv;
+in float v_amount;
+in vec4 v_color;
+out vec4 outColor;
+${SRGB_GLSL}
+${PIGMENT_GLSL}
+void main() {
+  float d = length(v_local);
+  float cov = (1.0 - smoothstep(0.45, 1.0, d)) * v_amount;
+  // KM at deposit: pre-mix the dab's colour with the wet paint already under
+  // it, weighted by their masses — painting yellow INTO wet blue makes green
+  // right away instead of linearly repainting toward yellow. Dabs then stack
+  // source-over as before (within a stroke they share one colour).
+  vec3 brush = v_color.rgb;
+  vec4 under = texture(u_under, v_docUv);
+  if (under.a > 0.001 && cov > 0.0005) {
+    vec3 uc = under.rgb / under.a;
+    float t = clamp(under.a / (under.a + cov * 2.0), 0.0, 0.9);
+    vec3 bW = u_linear > 0.5 ? lin2srgb(brush) : brush;
+    vec3 uW = u_linear > 0.5 ? lin2srgb(uc) : uc;
+    vec3 m = pigmentMix(bW, uW, t);
+    brush = u_linear > 0.5 ? srgb2lin(m) : m;
+  }
+  outColor = vec4(brush * cov, cov); // premultiplied, source-over blend
+}`;
+
+// ── Settle: old sim + old color → layer (premultiplied source-over) ──
+const SETTLE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_sim;
+uniform sampler2D u_color;
+uniform vec2 u_texel;
+uniform float u_force;         // 1.0 = settle everything now (dry action)
+in vec2 v_uv;
+out vec4 outColor;
+
+float settleFraction(float w, vec2 uv, vec2 texel) {
+  float wl = texture(u_sim, uv - vec2(texel.x, 0.0)).r;
+  float wr = texture(u_sim, uv + vec2(texel.x, 0.0)).r;
+  float wu = texture(u_sim, uv - vec2(0.0, texel.y)).r;
+  float wd = texture(u_sim, uv + vec2(0.0, texel.y)).r;
+  // Wet → barely settles; dry → settles fast. The wet FRONT (steep water
+  // gradient) settles extra: pigment carried outward dries into a dark rim.
+  float wetness = smoothstep(0.0, 0.35, w);
+  float front = clamp((max(max(wl, wr), max(wu, wd)) - min(min(wl, wr), min(wu, wd))) * 3.0, 0.0, 1.0);
+  float dc = mix(${SETTLE_DRY.toFixed(4)}, ${SETTLE_WET.toFixed(4)}, wetness);
+  // Rim forms as the wash DRIES — boosting the front while still wet stamps
+  // a dark ring at every mid-stroke pause (patchy strokes, harsh edges).
+  dc *= 1.0 + ${EDGE_SETTLE.toFixed(2)} * front * (1.0 - wetness);
+  return clamp(dc, 0.0, 1.0);
+}
+
+void main() {
+  vec4 col = texture(u_color, v_uv);
+  if (col.a <= 0.0002) discard;
+  float w = texture(u_sim, v_uv).r;
+  float dc = max(settleFraction(w, v_uv, u_texel), u_force);
+  outColor = clamp(col * dc, 0.0, 1.0);
+}`;
+
+// ── Update: old sim + old color → new sim + new color (MRT, no blending) ──
+const UPDATE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_sim;
+uniform sampler2D u_color;
+uniform vec2 u_texel;
+uniform float u_linear;        // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
+uniform vec2 u_tilt;           // canvas tilt (unit dir × strength 0..1); (0,0) = flat
+in vec2 v_uv;
+layout(location = 0) out vec4 outSim;
+layout(location = 1) out vec4 outColor;
+${SRGB_GLSL}
+${PIGMENT_GLSL}
+
+float settleFraction(float w, vec2 uv, vec2 texel) {
+  float wl = texture(u_sim, uv - vec2(texel.x, 0.0)).r;
+  float wr = texture(u_sim, uv + vec2(texel.x, 0.0)).r;
+  float wu = texture(u_sim, uv - vec2(0.0, texel.y)).r;
+  float wd = texture(u_sim, uv + vec2(0.0, texel.y)).r;
+  float wetness = smoothstep(0.0, 0.35, w);
+  float front = clamp((max(max(wl, wr), max(wu, wd)) - min(min(wl, wr), min(wu, wd))) * 3.0, 0.0, 1.0);
+  float dc = mix(${SETTLE_DRY.toFixed(4)}, ${SETTLE_WET.toFixed(4)}, wetness);
+  // Rim forms as the wash DRIES — boosting the front while still wet stamps
+  // a dark ring at every mid-stroke pause (patchy strokes, harsh edges).
+  dc *= 1.0 + ${EDGE_SETTLE.toFixed(2)} * front * (1.0 - wetness);
+  return clamp(dc, 0.0, 1.0);
+}
+
+void main() {
+  vec2 t = u_texel;
+  // Tilt (Phase 2): semi-Lagrangian advection — pull the whole state from
+  // upstream, so wet paint slides downhill. Speed is gated by water depth
+  // (probing both here and upstream, so runs keep feeding their front):
+  // only genuinely wet paint flows; damp washes stay put.
+  vec2 origin = v_uv;
+  if (dot(u_tilt, u_tilt) > 0.0001) {
+    vec2 upMax = v_uv - u_tilt * (${FLOW_MAX.toFixed(1)} * t);
+    float wProbe = max(texture(u_sim, v_uv).r, texture(u_sim, upMax).r);
+    float speed = ${FLOW_MAX.toFixed(1)} * smoothstep(0.25, 1.2, wProbe);
+    origin = v_uv - u_tilt * (speed * t);
+  }
+  vec4 sim = texture(u_sim, origin);
+  vec4 col = texture(u_color, origin);
+  float w = sim.r;
+
+  // 8-tap neighbourhood: the 1 px ring plus a 2 px ring (diagonal-ish spread
+  // and 2× information speed; a lone 2 px ring would checkerboard-decouple).
+  vec2 offs[8] = vec2[8](
+    vec2(-t.x, 0.0), vec2(t.x, 0.0), vec2(0.0, -t.y), vec2(0.0, t.y),
+    vec2(-2.0 * t.x, 0.0), vec2(2.0 * t.x, 0.0), vec2(0.0, -2.0 * t.y), vec2(0.0, 2.0 * t.y)
+  );
+  // Pigment MASS (alpha) transports linearly — conservation is physical.
+  // Pigment COLOUR mixes through Kubelka–Munk, folding each neighbour's
+  // arriving mass in SEQUENTIALLY — a seam pixel receiving yellow from one
+  // side and blue from the other must KM-mix the pair (green), not mix
+  // toward their pre-averaged colour (grey murk). Repeated small-step KM
+  // mixing integrates along the K/S path, so the seam blooms green.
+  float wAvg = 0.0;
+  float aNew = col.a;
+  // Running straight colour + mass for the sequential KM fold. Colours are
+  // stored in the doc convention (linear for float docs); the KM basis is
+  // fit in sRGB, so decode → mix → re-encode (smudge-shader convention).
+  vec3 c = col.a > 0.0005 ? col.rgb / col.a : vec3(1.0);
+  if (u_linear > 0.5) c = lin2srgb(c);
+  float mass = col.a;
+  for (int i = 0; i < 8; i++) {
+    float wn = texture(u_sim, origin + offs[i]).r;
+    vec4 cn = texture(u_color, origin + offs[i]);
+    wAvg += wn;
+    // Pigment blooms only through water: each exchange is gated by the
+    // wetness of the pair, so pigment never crawls across dry paper.
+    float lam = ${DIFF_P.toFixed(3)} * 0.125 * smoothstep(0.0, 0.04, min(w, wn));
+    aNew += lam * (cn.a - col.a);
+    if (cn.a > 0.0005) {
+      float inc = lam * cn.a;
+      vec3 nc = cn.rgb / cn.a;
+      if (u_linear > 0.5) nc = lin2srgb(nc);
+      c = mass > 0.0005
+        ? pigmentMix(c, nc, clamp(inc / (mass + inc), 0.0, 1.0))
+        : nc;
+      mass += inc;
+    }
+  }
+  wAvg *= 0.125;
+
+  // Water: relax toward the neighbour average, evaporate, clamp.
+  float wNew = w + ${DIFF_W.toFixed(3)} * (wAvg - w) - ${EVAP.toFixed(4)};
+  wNew = clamp(wNew, 0.0, ${WATER_MAX.toFixed(1)});
+
+  vec4 colNew;
+  if (aNew <= 0.0005) {
+    colNew = vec4(0.0);
+  } else {
+    if (u_linear > 0.5) c = srgb2lin(c);
+    colNew = vec4(c * aNew, aNew);
+  }
+
+  // Remove the fraction the settle pass just deposited into the layer.
+  float dc = settleFraction(w, origin, u_texel);
+  colNew *= 1.0 - dc;
+
+  colNew = clamp(colNew, 0.0, 1.0);
+  colNew.rgb = min(colNew.rgb, vec3(colNew.a)); // keep premultiplied-valid
+  outSim = vec4(wNew, sim.g, 0.0, 0.0);
+  outColor = colNew;
+}`;
+
+/** One fluid dab (doc px; color premultiplied by nothing — straight rgb). */
+export interface WetDab {
+  x: number;
+  y: number;
+  radius: number;
+  water: number;
+  pigment: number;
+  color: [number, number, number];
+}
+
+export class WetRenderer {
+  private readonly gl: WebGL2RenderingContext;
+  /** RGBA16F renderable? Without it the wet engine is unavailable. */
+  readonly supported: boolean;
+
+  private depositWaterProgram!: WebGLProgram;
+  private depositPigmentProgram!: WebGLProgram;
+  private settleProgram!: WebGLProgram;
+  private updateProgram!: WebGLProgram;
+  private quadVao!: WebGLVertexArrayObject;
+  private dabVao!: WebGLVertexArrayObject;
+  private dabBuffer!: WebGLBuffer;
+
+  private uWaterDoc: WebGLUniformLocation | null = null;
+  private uPigDoc: WebGLUniformLocation | null = null;
+  private uPigUnder: WebGLUniformLocation | null = null;
+  private uPigLinear: WebGLUniformLocation | null = null;
+  private uSetSim: WebGLUniformLocation | null = null;
+  private uSetColor: WebGLUniformLocation | null = null;
+  private uSetTexel: WebGLUniformLocation | null = null;
+  private uSetForce: WebGLUniformLocation | null = null;
+  private uUpdSim: WebGLUniformLocation | null = null;
+  private uUpdColor: WebGLUniformLocation | null = null;
+  private uUpdTexel: WebGLUniformLocation | null = null;
+  private uUpdLinear: WebGLUniformLocation | null = null;
+  private uUpdTilt: WebGLUniformLocation | null = null;
+  private tiltX = 0;
+  private tiltY = 0;
+  /** Scene-linear (float) document — KM mixing sRGB-wraps to match 8-bit. */
+  private readonly linearDocs: boolean;
+
+  // Ping-pong state; [cur] is canonical between ticks.
+  private simTex: (WebGLTexture | null)[] = [null, null];
+  private colTex: (WebGLTexture | null)[] = [null, null];
+  private simFbo: (WebGLFramebuffer | null)[] = [null, null];
+  private colFbo: (WebGLFramebuffer | null)[] = [null, null];
+  private mrtFbo: (WebGLFramebuffer | null)[] = [null, null];
+  private cur = 0;
+  private width = 0;
+  private height = 0;
+
+  private static readonly DAB_FLOATS = 8; // cx, cy, radius, amount, r, g, b, pad
+  private static readonly DAB_BATCH = 256;
+  private dabData = new Float32Array(WetRenderer.DAB_BATCH * WetRenderer.DAB_FLOATS);
+
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl;
+    this.supported = !!gl.getExtension('EXT_color_buffer_float');
+    this.linearDocs = isFloatColor(gl);
+    if (!this.supported) return;
+
+    this.depositWaterProgram = createProgram(gl, DEPOSIT_VERT, DEPOSIT_WATER_FRAG);
+    this.depositPigmentProgram = createProgram(gl, DEPOSIT_VERT, DEPOSIT_PIGMENT_FRAG);
+    this.settleProgram = createProgram(gl, QUAD_VERT, SETTLE_FRAG);
+    this.updateProgram = createProgram(gl, QUAD_VERT, UPDATE_FRAG);
+    this.uWaterDoc = gl.getUniformLocation(this.depositWaterProgram, 'u_docSize');
+    this.uPigDoc = gl.getUniformLocation(this.depositPigmentProgram, 'u_docSize');
+    this.uPigUnder = gl.getUniformLocation(this.depositPigmentProgram, 'u_under');
+    this.uPigLinear = gl.getUniformLocation(this.depositPigmentProgram, 'u_linear');
+    this.uSetSim = gl.getUniformLocation(this.settleProgram, 'u_sim');
+    this.uSetColor = gl.getUniformLocation(this.settleProgram, 'u_color');
+    this.uSetTexel = gl.getUniformLocation(this.settleProgram, 'u_texel');
+    this.uSetForce = gl.getUniformLocation(this.settleProgram, 'u_force');
+    this.uUpdSim = gl.getUniformLocation(this.updateProgram, 'u_sim');
+    this.uUpdColor = gl.getUniformLocation(this.updateProgram, 'u_color');
+    this.uUpdTexel = gl.getUniformLocation(this.updateProgram, 'u_texel');
+    this.uUpdLinear = gl.getUniformLocation(this.updateProgram, 'u_linear');
+    this.uUpdTilt = gl.getUniformLocation(this.updateProgram, 'u_tilt');
+
+    // Fullscreen quad (settle/update passes).
+    const quadVao = gl.createVertexArray();
+    if (!quadVao) throw new Error('gl.createVertexArray returned null');
+    this.quadVao = quadVao;
+    const quadBuf = gl.createBuffer();
+    gl.bindVertexArray(quadVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    for (const prog of [this.settleProgram, this.updateProgram]) {
+      const loc = gl.getAttribLocation(prog, 'a_corner');
+      if (loc >= 0) {
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      }
+    }
+    gl.bindVertexArray(null);
+
+    // Instanced dab quad (deposit passes; both programs share the layout).
+    const dabVao = gl.createVertexArray();
+    const dabBuffer = gl.createBuffer();
+    if (!dabVao || !dabBuffer) throw new Error('wet deposit buffers failed');
+    this.dabVao = dabVao;
+    this.dabBuffer = dabBuffer;
+    const cornerBuf = gl.createBuffer();
+    gl.bindVertexArray(dabVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    for (const prog of [this.depositWaterProgram, this.depositPigmentProgram]) {
+      const loc = gl.getAttribLocation(prog, 'a_corner');
+      if (loc >= 0) {
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, dabBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, this.dabData.byteLength, gl.DYNAMIC_DRAW);
+    const stride = WetRenderer.DAB_FLOATS * 4;
+    for (const prog of [this.depositWaterProgram, this.depositPigmentProgram]) {
+      const dabLoc = gl.getAttribLocation(prog, 'a_dab');
+      const colLoc = gl.getAttribLocation(prog, 'a_color');
+      if (dabLoc >= 0) {
+        gl.enableVertexAttribArray(dabLoc);
+        gl.vertexAttribPointer(dabLoc, 4, gl.FLOAT, false, stride, 0);
+        gl.vertexAttribDivisor(dabLoc, 1);
+      }
+      if (colLoc >= 0) {
+        gl.enableVertexAttribArray(colLoc);
+        gl.vertexAttribPointer(colLoc, 4, gl.FLOAT, false, stride, 16);
+        gl.vertexAttribDivisor(colLoc, 1);
+      }
+    }
+    gl.bindVertexArray(null);
+  }
+
+  /** Canvas tilt: direction × strength (each -1..1, magnitude clamped ≤1). */
+  setTilt(x: number, y: number): void {
+    const m = Math.hypot(x, y);
+    const k = m > 1 ? 1 / m : 1;
+    this.tiltX = x * k;
+    this.tiltY = y * k;
+  }
+
+  get tiltActive(): boolean {
+    return this.tiltX !== 0 || this.tiltY !== 0;
+  }
+
+  /** The suspended-pigment texture for the live preview (null when dry). */
+  get suspendedTexture(): WebGLTexture | null {
+    return this.colTex[this.cur];
+  }
+
+  get active(): boolean {
+    return this.simTex[0] !== null;
+  }
+
+  /** Lazily (re)allocate the sim at the document size. Returns false if unsupported. */
+  ensure(width: number, height: number): boolean {
+    if (!this.supported) return false;
+    if (this.simTex[0] && this.width === width && this.height === height) return true;
+    this.release();
+    const gl = this.gl;
+    const make = (): WebGLTexture => {
+      const tex = gl.createTexture();
+      if (!tex) throw new Error('wet sim texture failed');
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      // LINEAR (core for 16F in WebGL2): the suspended-color texture doubles
+      // as the live preview, and the tilt advection backtraces at fractional
+      // texel offsets, so both textures need interpolation.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return tex;
+    };
+    const fboFor = (tex: WebGLTexture): WebGLFramebuffer => {
+      const fbo = gl.createFramebuffer();
+      if (!fbo) throw new Error('wet sim framebuffer failed');
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      return fbo;
+    };
+    for (const i of [0, 1]) {
+      this.simTex[i] = make();
+      this.colTex[i] = make();
+      this.simFbo[i] = fboFor(this.simTex[i]!);
+      this.colFbo[i] = fboFor(this.colTex[i]!);
+      const mrt = gl.createFramebuffer();
+      if (!mrt) throw new Error('wet mrt framebuffer failed');
+      gl.bindFramebuffer(gl.FRAMEBUFFER, mrt);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.simTex[i]!, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.colTex[i]!, 0);
+      this.mrtFbo[i] = mrt;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.width = width;
+    this.height = height;
+    this.cur = 0;
+    this.clear();
+    return true;
+  }
+
+  /** Zero both ping-pong pairs (fresh wet session). */
+  private clear(): void {
+    const gl = this.gl;
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    for (const i of [0, 1]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.mrtFbo[i]);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      gl.viewport(0, 0, this.width, this.height);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Add dabs of water + pigment into the current sim state. */
+  deposit(dabs: WetDab[]): void {
+    if (!this.active || dabs.length === 0) return;
+    const gl = this.gl;
+    // Snapshot the batch region of the suspended colour into the OTHER
+    // ping-pong texture: the pigment pass reads it as "what's under the dab"
+    // for the KM pre-mix (a shader can't read its own render target).
+    let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+    for (const d of dabs) {
+      bx0 = Math.min(bx0, d.x - d.radius - 2);
+      by0 = Math.min(by0, d.y - d.radius - 2);
+      bx1 = Math.max(bx1, d.x + d.radius + 2);
+      by1 = Math.max(by1, d.y + d.radius + 2);
+    }
+    const sx0 = Math.max(0, Math.floor(bx0));
+    const sy0 = Math.max(0, Math.floor(by0));
+    const sx1 = Math.min(this.width, Math.ceil(bx1));
+    const sy1 = Math.min(this.height, Math.ceil(by1));
+    if (sx1 > sx0 && sy1 > sy0) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.colFbo[this.cur]);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.colFbo[1 - this.cur]);
+      gl.blitFramebuffer(sx0, sy0, sx1, sy1, sx0, sy0, sx1, sy1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    gl.bindVertexArray(this.dabVao);
+    for (let start = 0; start < dabs.length; start += WetRenderer.DAB_BATCH) {
+      const n = Math.min(WetRenderer.DAB_BATCH, dabs.length - start);
+      // Water sub-batch.
+      for (let i = 0; i < n; i++) {
+        const d = dabs[start + i];
+        const o = i * WetRenderer.DAB_FLOATS;
+        this.dabData[o] = d.x;
+        this.dabData[o + 1] = d.y;
+        this.dabData[o + 2] = d.radius;
+        this.dabData[o + 3] = d.water;
+        // STRAIGHT colour — the shader premultiplies by cov (falloff ×
+        // pigment). Multiplying by pigment here too darkened every wash's
+        // hue toward black by its own concentration (olive yellows, muddy
+        // mixes).
+        this.dabData[o + 4] = d.color[0];
+        this.dabData[o + 5] = d.color[1];
+        this.dabData[o + 6] = d.color[2];
+        this.dabData[o + 7] = 0;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dabBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.dabData.subarray(0, n * WetRenderer.DAB_FLOATS));
+
+      gl.viewport(0, 0, this.width, this.height);
+      // Water: additive into the sim texture's red channel.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.simFbo[this.cur]);
+      gl.useProgram(this.depositWaterProgram);
+      gl.uniform2f(this.uWaterDoc, this.width, this.height);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+      // Pigment: premultiplied source-over into the suspended-color texture,
+      // amount = pigment load (acts as the dab's alpha). The instance buffer
+      // carries water in a_dab.w for the water pass; re-upload with pigment.
+      for (let i = 0; i < n; i++) {
+        const d = dabs[start + i];
+        this.dabData[i * WetRenderer.DAB_FLOATS + 3] = d.pigment;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dabBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.dabData.subarray(0, n * WetRenderer.DAB_FLOATS));
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.colFbo[this.cur]);
+      gl.useProgram(this.depositPigmentProgram);
+      gl.uniform2f(this.uPigDoc, this.width, this.height);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.colTex[1 - this.cur]);
+      gl.uniform1i(this.uPigUnder, 1);
+      gl.uniform1f(this.uPigLinear, this.linearDocs ? 1 : 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    }
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /**
+   * One fixed step: settle old state into the layer, then compute the new
+   * sim state. `rect` bounds the work (grow it by 1 px per step outside).
+   */
+  step(layerFramebuffer: WebGLFramebuffer, rect: Rect, force = false): void {
+    if (!this.active) return;
+    const gl = this.gl;
+    const src = this.cur;
+    const dst = 1 - this.cur;
+
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(rect.x, rect.y, rect.width, rect.height);
+
+    // 1) Settle old suspended pigment into the layer (reads OLD textures).
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.settleProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.simTex[src]);
+    gl.uniform1i(this.uSetSim, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.colTex[src]);
+    gl.uniform1i(this.uSetColor, 1);
+    gl.uniform2f(this.uSetTexel, 1 / this.width, 1 / this.height);
+    gl.uniform1f(this.uSetForce, force ? 1 : 0);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(this.quadVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.BLEND);
+
+    // 2) Update the sim (MRT write into the other pair; same OLD inputs).
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.mrtFbo[dst]);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.updateProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.simTex[src]);
+    gl.uniform1i(this.uUpdSim, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.colTex[src]);
+    gl.uniform1i(this.uUpdColor, 1);
+    gl.uniform2f(this.uUpdTexel, 1 / this.width, 1 / this.height);
+    gl.uniform1f(this.uUpdLinear, this.linearDocs ? 1 : 0);
+    gl.uniform2f(this.uUpdTilt, this.tiltX, this.tiltY);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.bindVertexArray(null);
+
+    gl.disable(gl.SCISSOR_TEST);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.cur = dst;
+  }
+
+  /** Settle ALL remaining suspended pigment into the layer and clear the sim. */
+  dryNow(layerFramebuffer: WebGLFramebuffer, rect: Rect): void {
+    if (!this.active) return;
+    this.step(layerFramebuffer, rect, true);
+    this.clear();
+  }
+
+  /** Free the sim textures (fully dry, document closed, or context lost). */
+  release(): void {
+    const gl = this.gl;
+    for (const i of [0, 1]) {
+      if (this.simFbo[i]) gl.deleteFramebuffer(this.simFbo[i]);
+      if (this.colFbo[i]) gl.deleteFramebuffer(this.colFbo[i]);
+      if (this.mrtFbo[i]) gl.deleteFramebuffer(this.mrtFbo[i]);
+      if (this.simTex[i]) gl.deleteTexture(this.simTex[i]);
+      if (this.colTex[i]) gl.deleteTexture(this.colTex[i]);
+      this.simFbo[i] = this.colFbo[i] = this.mrtFbo[i] = null;
+      this.simTex[i] = this.colTex[i] = null;
+    }
+    this.width = this.height = 0;
+  }
+
+  dispose(): void {
+    this.release();
+    if (!this.supported) return;
+    const gl = this.gl;
+    gl.deleteProgram(this.depositWaterProgram);
+    gl.deleteProgram(this.depositPigmentProgram);
+    gl.deleteProgram(this.settleProgram);
+    gl.deleteProgram(this.updateProgram);
+    gl.deleteVertexArray(this.quadVao);
+    gl.deleteVertexArray(this.dabVao);
+  }
+}
+
+/** CPU-side dryness bookkeeping (deterministic — counts, never readbacks). */
+export class WetClock {
+  /** Upper bound of per-pixel water (mirrors the shader's clamp). */
+  level = 0;
+  /** Post-water settling countdown. */
+  tail = 0;
+
+  depositWater(amount: number): void {
+    this.level = Math.min(WATER_MAX, this.level + amount);
+    this.tail = TAIL_STEPS;
+  }
+
+  /** Advance one step. Returns 'wet' | 'tail' | 'dry' (dry = force-settle now). */
+  step(): 'wet' | 'tail' | 'dry' {
+    if (this.level > 0) {
+      this.level = Math.max(0, this.level - EVAP);
+      return 'wet';
+    }
+    if (this.tail > 0) {
+      this.tail--;
+      return this.tail === 0 ? 'dry' : 'tail';
+    }
+    return 'dry';
+  }
+
+  get wet(): boolean {
+    return this.level > 0 || this.tail > 0;
+  }
+
+  reset(): void {
+    this.level = 0;
+    this.tail = 0;
+  }
+}

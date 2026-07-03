@@ -405,6 +405,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     setCursor({ x, y, tiltX: e.tiltX, tiltY: e.tiltY, moveAngle: hoverAngle });
   };
 
+  // Wet-engine UI: controls shown while the drying simulation runs; actions
+  // are bound inside onMount (where the engine lives).
+  const [wetUi, setWetUi] = createSignal(false);
+  const [tiltUi, setTiltUi] = createSignal({ x: 0, y: 0 });
+  let dryWetAction: () => void = () => {};
+  let wetTiltAction: (x: number, y: number) => void = () => {};
+
   const cancelTextEditor = () => setTextEdit(null);
   const onTextKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -782,6 +789,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let replayRaf = 0;
     let replayCmds: import('../../engine/recording/recorder').RecCommand[] = [];
     let replayCursor = 0;
+    dryWetAction = () => {
+      engine.dryWet();
+      markDirty();
+    };
+    wetTiltAction = (x, y) => {
+      engine.setWetTilt(x, y);
+      markDirty();
+    };
     let replayActive = false;
     let replayPlaying = false;
     let replaySpeed = 4;
@@ -1493,6 +1508,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Airbrush: while a stroke is held, spray dabs on a clock (no-op unless the
       // active brush is an airbrush). Marks dirty so the new dabs composite.
       if (engine.airbrushTick(performance.now())) dirty = true;
+      // Wet engine: advance the drying simulation in fixed steps (paused
+      // during replay — the command log drives the sim there).
+      if (!replayActive && engine.wetTick(performance.now())) dirty = true;
+      if (engine.wetActive !== wetUi()) setWetUi(engine.wetActive);
       // A live selection animates its marching ants — render every frame.
       if (dirty || engine.hasSelection) {
         dirty = false;
@@ -3558,6 +3577,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const eb0 = effectiveBrush();
         const ebSize = docBrushSize(eb0.size, viewportState.scale);
         const eb = ebSize === eb0.size ? eb0 : { ...eb0, size: ebSize };
+        // Fluid brush (wet engine): deposits water + suspended pigment into
+        // the drying simulation — the paint keeps blooming after pointer-up.
+        // No QuickShape arming: natural media doesn't snap to shapes.
+        if (tool === 'brush' && eb.fluid && engine.wetSupported) {
+          const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist);
+          // The brush Opacity slider scales the pigment load (water unchanged),
+          // so lower opacity = a more transparent wash — same contract as the
+          // mixer-wet path (v0.119.3). Without this, Opacity was ignored.
+          const fluid = { water: eb.fluid.water, pigment: eb.fluid.pigment * eb.opacity };
+          engine.beginWetStroke(fp, eb.size, fluid, hexToRgb01(hex), strokeSymmetry());
+          pushRecent(hex);
+          markDirty();
+          return;
+        }
         // Wet brush: route through the smudge pickup path, depositing fresh
         // colour at the wet rate while dragging the underlying colour.
         if (tool === 'brush' && eb.wet && eb.wet.wetness > 0) {
@@ -3571,7 +3604,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           // transparent wet strokes. Without this, Opacity had no effect on wet
           // brushes (the wet path ignored it).
           const wetStrength = eb.wet.wetness * eb.opacity;
-          engine.beginSmudge({ ...p, pressure: 1 }, eb.size, wetStrength, wetColor, sym, wet);
+          engine.beginSmudge(
+            { ...p, pressure: 1 }, eb.size, wetStrength, wetColor, sym, wet,
+            eb.impasto?.depth,
+          );
           armSnap(p);
           pushRecent(hex);
           if (engine.smudgeActive) {
@@ -3706,6 +3742,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (engine.liquifyActive) {
           const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
           engine.continueLiquify((events.length > 0 ? events : [e]).map((ev) => toDocRaw(ev.clientX, ev.clientY)));
+          markDirty();
+          return;
+        }
+        if (engine.wetStrokeActive) {
+          const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+          engine.continueWetStroke(
+            (events.length > 0 ? events : [e]).map((ev) =>
+              toDocPoint(ev.clientX, ev.clientY, ev.timeStamp, ev.pressure, ev.tiltX, ev.tiltY, ev.twist),
+            ),
+          );
           markDirty();
           return;
         }
@@ -3849,6 +3895,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           warpDrag = null;
         } else if (engine.liquifyActive) {
           engine.endLiquify();
+        } else if (engine.wetStrokeActive) {
+          engine.endWetStroke();
         } else if (engine.smudgeActive) {
           resetShapeState();
           engine.endSmudge();
@@ -3926,6 +3974,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           warpDrag = null;
         } else if (engine.liquifyActive) {
           engine.cancelLiquify();
+        } else if (engine.wetStrokeActive) {
+          engine.endWetStroke();
         } else if (engine.smudgeActive) {
           resetShapeState();
           engine.cancelSmudge();
@@ -4448,6 +4498,55 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             />
           );
         }}
+      </Show>
+      <Show when={wetUi()}>
+        <div class="wet-controls">
+          <div
+            class="wet-tilt-pad"
+            title="Canvas tilt — drag to make wet paint run downhill; double-click to level"
+            onPointerDown={(e) => {
+              const el = e.currentTarget as HTMLElement;
+              el.setPointerCapture(e.pointerId);
+              const apply = (ev: PointerEvent) => {
+                const r = el.getBoundingClientRect();
+                let dx = (ev.clientX - (r.left + r.width / 2)) / (r.width / 2);
+                let dy = (ev.clientY - (r.top + r.height / 2)) / (r.height / 2);
+                const m = Math.hypot(dx, dy);
+                if (m > 1) {
+                  dx /= m;
+                  dy /= m;
+                }
+                setTiltUi({ x: dx, y: dy });
+                wetTiltAction(dx, dy);
+              };
+              apply(e);
+              const move = (ev: PointerEvent) => apply(ev);
+              const up = () => {
+                el.removeEventListener('pointermove', move);
+                el.removeEventListener('pointerup', up);
+              };
+              el.addEventListener('pointermove', move);
+              el.addEventListener('pointerup', up);
+            }}
+            onDblClick={() => {
+              setTiltUi({ x: 0, y: 0 });
+              wetTiltAction(0, 0);
+            }}
+          >
+            <span
+              class="wet-tilt-pad__dot"
+              classList={{ 'is-level': tiltUi().x === 0 && tiltUi().y === 0 }}
+              style={{ left: `${50 + tiltUi().x * 36}%`, top: `${50 + tiltUi().y * 36}%` }}
+            />
+          </div>
+          <button
+            class="wet-dry-chip"
+            title="Settle the wet paint now"
+            onClick={() => dryWetAction()}
+          >
+            💧 Dry
+          </button>
+        </div>
       </Show>
       <Show when={textEdit()}>
         {(ed) => {
