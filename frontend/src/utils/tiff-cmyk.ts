@@ -32,18 +32,28 @@ interface Entry {
  * Encode `rgba` (straight alpha, already flattened onto white — a print has no
  * transparency) as a CMYK TIFF blob tagged with `dpi`.
  */
-export function encodeCmykTiff(rgba: Uint8ClampedArray, width: number, height: number, dpi: number): Blob {
-  const pixels = rgbaToCmykBytes(rgba);
+export function encodeCmykTiff(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  dpi: number,
+  /** Profile-driven export (v0.137.0): pre-separated CMYK bytes and/or the
+   *  ICC profile to embed (tag 34675) so prepress reads the exact intent. */
+  opts?: { cmyk?: Uint8Array; icc?: Uint8Array },
+): Blob {
+  const pixels = opts?.cmyk ?? rgbaToCmykBytes(rgba);
+  const icc = opts?.icc;
 
   // Layout: 8-byte header · IFD · 2 RATIONAL values (X/Y resolution) ·
-  // BitsPerSample SHORT[4] · pixel strip.
+  // BitsPerSample SHORT[4] · [ICC profile] · pixel strip.
   const entries: Entry[] = [];
   const IFD_OFFSET = 8;
-  const entryCount = 14;
+  const entryCount = icc ? 15 : 14;
   const ifdSize = 2 + entryCount * 12 + 4; // count + entries + next-IFD pointer
   const resOff = IFD_OFFSET + ifdSize; // two RATIONALs, 8 bytes each
   const bitsOff = resOff + 16; // SHORT[4] BitsPerSample
-  const stripOff = bitsOff + 8;
+  const iccOff = bitsOff + 8;
+  const stripOff = iccOff + (icc ? (icc.length + 1) & ~1 : 0);
   const d = Math.max(1, Math.min(0xffff, Math.round(dpi)));
 
   entries.push(
@@ -62,6 +72,7 @@ export function encodeCmykTiff(rgba: Uint8ClampedArray, width: number, height: n
     { tag: 296, type: SHORT, count: 1, value: 2 }, // ResolutionUnit: inch
     { tag: 332, type: SHORT, count: 1, value: 1 }, // InkSet: CMYK
   );
+  if (icc) entries.push({ tag: 34675, type: 7, count: icc.length, value: iccOff }); // InterColorProfile
 
   const header = new Uint8Array(stripOff);
   const dv = new DataView(header.buffer);
@@ -88,6 +99,7 @@ export function encodeCmykTiff(rgba: Uint8ClampedArray, width: number, height: n
   dv.setUint32(resOff + 8, d, true); // Y resolution
   dv.setUint32(resOff + 12, 1, true);
   for (let i = 0; i < 4; i++) dv.setUint16(bitsOff + i * 2, 8, true);
+  if (icc) header.set(icc, iccOff);
 
   return new Blob([header, pixels], { type: 'image/tiff' });
 }

@@ -2071,6 +2071,9 @@ export class PaintEngine {
    */
   setPaper(paper: PaperSettings | null): void {
     if (!this.wetRenderer.supported) return;
+    // Recorded: papers are changeable mid-document (v0.136.4) and the wet sim
+    // behaves differently per paper, so replay must switch at the same point.
+    this.record('setPaper', { paper });
     const pattern = paper ? getGrain(paper.grainId) : null;
     if (!paper || !pattern) {
       this.wetRenderer.setPaper(null, 1, 0);
@@ -2618,6 +2621,7 @@ export class PaintEngine {
       case 'toggleAlphaLock': this.toggleAlphaLock(a.id as string); break;
       case 'toggleMetallic': this.toggleMetallic(a.id as string); break;
       case 'setMetallic': this.setLayerMetallic(a.id as string, a.v as number); break;
+      case 'setPaper': this.setPaper(a.paper as PaperSettings | null); break;
       case 'toggleInheritAlpha': this.toggleInheritAlpha(a.id as string); break;
       case 'addMask': this.addMask(a.id as string); break;
       case 'deleteMask': this.deleteMask(a.id as string); break;
@@ -5381,6 +5385,13 @@ export class PaintEngine {
    *  Like grayscale: only the on-screen present changes, never the pixels. */
   setSoftProof(on: boolean): void {
     this.compositor.softProof = on;
+  }
+
+  /** Press-profile proof LUT (v0.137.0): while set, the soft-proof is
+   *  colorimetric through the loaded ICC profile instead of the built-in
+   *  model. Display-only — never recorded (doesn't affect the artwork). */
+  setPressProofLut(data: Uint8Array | null, grid: number): void {
+    this.compositor.setProofLut(data, grid);
   }
 
   /** Resize the drawing buffer to CSS size × devicePixelRatio. */

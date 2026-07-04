@@ -150,7 +150,7 @@ const RotationDial: Component = () => {
   );
 };
 
-const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth; colorSpace: ColorSpace; paper?: { grainId: string; strength: number } }> = (props) => {
+const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth; colorSpace: ColorSpace; paper?: { grainId: string; scale?: number; strength: number }; onChangePaper?: (paper: { grainId: string; scale?: number; strength: number } | undefined) => void }> = (props) => {
   const [propsOpen, setPropsOpen] = createSignal(false);
   const toolLabel = () => TOOL_LABELS[toolState.tool] ?? toolState.tool;
   // Custom (saved/captured/imported) brushes aren't in the preset list —
@@ -287,6 +287,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
           depth={props.depth}
           colorSpace={props.colorSpace}
           paper={props.paper}
+          onChangePaper={props.onChangePaper}
           onClose={() => setPropsOpen(false)}
         />
       </Show>

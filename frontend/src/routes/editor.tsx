@@ -82,11 +82,14 @@ import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
 import { loadLastUsed } from '../state/last-used';
+import { setDocumentPaper } from '../state/document-store';
 import { tilesToBitmap } from '../storage/tile-pixels';
 import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
 import { embedIcc } from '../utils/image-icc';
 import { encodeCmykTiff } from '../utils/tiff-cmyk';
+import { clearPressProfile, loadPressProfileFile, pressProfile } from '../state/press-profile-store';
+import { rgbaToCmykBytesProfile } from '../engine/color/press-profile';
 
 /**
  * Editor — the painting workspace for one saved document (`/editor/:id`).
@@ -214,6 +217,18 @@ const Editor: Component = () => {
   const params = useParams();
   const navigate = useNavigate();
   const [loaded] = createResource(() => params.id, loadDoc);
+  // Paper is changeable on an existing document (v0.136.4): the override
+  // shadows the loaded value once the user picks a new paper in Document
+  // properties. `undefined` = untouched; `null` = explicitly Smooth.
+  const [paperOverride, setPaperOverride] = createSignal<
+    { grainId: string; scale?: number; strength: number } | null | undefined
+  >(undefined);
+  const effectivePaper = () =>
+    paperOverride() !== undefined ? (paperOverride() ?? undefined) : loaded()?.paper;
+  const changePaper = (paper: { grainId: string; scale?: number; strength: number } | undefined) => {
+    setPaperOverride(paper ?? null);
+    setDocumentPaper(paper);
+  };
 
   // Panel open-state restore (docked/floating panels are workspace furniture
   // and must survive a reload; the anchored popover and the centred modal
@@ -453,7 +468,13 @@ const Editor: Component = () => {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(composite, 0, 0, w, h);
     const rgba = ctx.getImageData(0, 0, w, h).data;
-    const blob = encodeCmykTiff(rgba, w, h, loaded()?.dpi ?? DEFAULT_DPI);
+    // With a loaded press profile the separation is colorimetric (its B2A
+    // table) and the profile itself is embedded so prepress reads the intent.
+    const pp = pressProfile();
+    const blob = encodeCmykTiff(
+      rgba, w, h, loaded()?.dpi ?? DEFAULT_DPI,
+      pp ? { cmyk: rgbaToCmykBytesProfile(pp, rgba), icc: pp.bytes } : undefined,
+    );
     downloadBlob(blob, `${documentState.documentName || 'drawing'}.tif`);
   };
 
@@ -881,7 +902,7 @@ const Editor: Component = () => {
                   dpi={doc().dpi}
                   depth={doc().depth}
                   colorSpace={doc().colorSpace}
-                  paper={doc().paper}
+                  paper={effectivePaper()}
                   documentId={doc().id}
                   initialLayers={doc().layers}
                   workspace={doc().workspace}
@@ -932,7 +953,7 @@ const Editor: Component = () => {
             </div>
 
             <Show when={!uiState.chromeHidden}>
-              <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} colorSpace={doc().colorSpace} paper={doc().paper} />
+              <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} colorSpace={doc().colorSpace} paper={effectivePaper()} onChangePaper={changePaper} />
             </Show>
 
             {/* Zen mode hides all chrome incl. the toolbar that toggled it — keep
@@ -1034,8 +1055,44 @@ const Editor: Component = () => {
                     </Show>
                     <Show when={exportFormat() === 'tiff'}>
                       <p class="export__note">
-                        Print hand-off: flattened onto white and separated into CMYK inks (GCR,
-                        300% ink limit). Check it with View → Print preview first.
+                        Print hand-off: flattened onto white and separated into CMYK inks.
+                        Check it with View → Print preview first.
+                      </p>
+                      <div class="export__row">
+                        <span class="export__label">Press profile</span>
+                        <span class="export__dim export__profile-name">
+                          {pressProfile()?.name ?? 'Generic coated (built-in)'}
+                        </span>
+                        <button
+                          class="button"
+                          onClick={() => {
+                            const input = document.createElement('input');
+                            input.type = 'file';
+                            input.accept = '.icc,.icm';
+                            input.onchange = async () => {
+                              const f = input.files?.[0];
+                              if (!f) return;
+                              try {
+                                const p = await loadPressProfileFile(f);
+                                flashNotice(`Press profile loaded: ${p.name}`);
+                              } catch (e) {
+                                flashNotice(`Couldn't use that profile: ${(e as Error).message}`, 4000);
+                              }
+                            };
+                            input.click();
+                          }}
+                        >
+                          Load .icc…
+                        </button>
+                        <Show when={pressProfile()}>
+                          <button class="button" onClick={() => clearPressProfile()}>
+                            Remove
+                          </button>
+                        </Show>
+                      </div>
+                      <p class="export__note">
+                        A loaded profile (FOGRA, SWOP, GRACoL…) makes the separation and the
+                        Print preview colorimetric, and is embedded in the TIFF.
                       </p>
                     </Show>
                   </Show>

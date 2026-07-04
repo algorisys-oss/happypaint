@@ -1,5 +1,6 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
+import { PAPER_PRESETS, paperPresetId } from '../../utils/paper-presets';
 import { documentState, resizeCanvas, scaleImage } from '../../state/document-store';
 import type { LayerMeta } from '../../state/document-store';
 import { getDocumentSize } from '../../storage/document-db';
@@ -39,7 +40,9 @@ const DocumentProperties: Component<{
   depth: ColorDepth;
   colorSpace: ColorSpace;
   /** Wet-sim paper (v0.135.1); undefined = smooth. */
-  paper?: { grainId: string; strength: number };
+  paper?: { grainId: string; scale?: number; strength: number };
+  /** Change the document's paper (v0.136.4); absent = read-only. */
+  onChangePaper?: (paper: { grainId: string; scale?: number; strength: number } | undefined) => void;
   onClose(): void;
 }> = (props) => {
   onMount(() => onCleanup(pushEscape(() => props.onClose())));
@@ -127,12 +130,6 @@ const DocumentProperties: Component<{
         : DEPTH_LABEL[props.depth],
     },
     { label: 'Color space', value: props.colorSpace === 'display-p3' ? 'Display-P3' : 'sRGB' },
-    {
-      label: 'Paper',
-      value: props.paper
-        ? `${props.paper.grainId[0].toUpperCase()}${props.paper.grainId.slice(1)} (wet media)`
-        : 'Smooth',
-    },
     { label: 'Layers', value: String(countLayers(documentState.layers)) },
     { label: 'Memory', value: `~${formatBytes(memBytes())}` },
     { label: 'Size on disk', value: diskSize() },
@@ -152,7 +149,31 @@ const DocumentProperties: Component<{
               </div>
             )}
           </For>
+          <div class="docprops__row">
+            <dt class="docprops__label">Paper</dt>
+            <dd class="docprops__value">
+              <Show
+                when={props.onChangePaper}
+                fallback={PAPER_PRESETS.find((x) => x.id === paperPresetId(props.paper))?.label ?? 'Smooth'}
+              >
+                <select
+                  aria-label="Document paper"
+                  value={paperPresetId(props.paper)}
+                  onChange={(e) => {
+                    const preset = PAPER_PRESETS.find((x) => x.id === e.currentTarget.value);
+                    props.onChangePaper?.(preset?.paper);
+                  }}
+                >
+                  <For each={PAPER_PRESETS}>{(pp) => <option value={pp.id}>{pp.label}</option>}</For>
+                </select>
+              </Show>
+            </dd>
+          </div>
         </dl>
+        <p class="dialog__hint">
+          Paper shapes the LIVE wet media (blooms, drying, granulation) — dried
+          paint keeps the paper it was painted on.
+        </p>
 
         <Show when={downgraded()}>
           <p class="dialog__hint">

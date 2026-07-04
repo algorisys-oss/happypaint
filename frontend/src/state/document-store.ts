@@ -44,6 +44,7 @@ export interface DocumentHandler {
   toggleAlphaLock(id: string): void;
   toggleMetallic(id: string): void;
   setLayerMetallic(id: string, strength: number): void;
+  setDocumentPaper(paper: { grainId: string; scale?: number; strength: number } | undefined): void;
   toggleInheritAlpha(id: string): void;
   addMask(id: string): void;
   deleteMask(id: string): void;
@@ -214,6 +215,7 @@ export const toggleClipped = (id: string) => handler?.toggleClipped(id);
 export const toggleAlphaLock = (id: string) => handler?.toggleAlphaLock(id);
 export const toggleMetallic = (id: string) => handler?.toggleMetallic(id);
 export const setLayerMetallic = (id: string, strength: number) => handler?.setLayerMetallic(id, strength);
+export const setDocumentPaper = (paper: { grainId: string; scale?: number; strength: number } | undefined) => handler?.setDocumentPaper(paper);
 export const toggleInheritAlpha = (id: string) => handler?.toggleInheritAlpha(id);
 export const addMask = (id: string) => handler?.addMask(id);
 export const deleteMask = (id: string) => handler?.deleteMask(id);

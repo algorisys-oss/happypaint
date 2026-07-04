@@ -72,6 +72,8 @@ uniform sampler2D u_selMask;
 uniform float u_maskMode;     // 0 = off, 1 = keep selected, -1 = keep unselected
 uniform float u_grayscale;    // 0 = colour, 1 = desaturate (value-check view)
 uniform float u_proof;        // 1 = CMYK soft-proof present (print preview)
+uniform float u_proofMode;    // 0 = built-in press model; 1 = loaded ICC profile LUT
+uniform highp sampler3D u_proofLut; // sRGB → proofed sRGB (33³, profile-baked)
 uniform float u_oetf;         // 1 = encode linear→sRGB (final present of a scene-linear doc)
 uniform float u_gamut;        // 1 = re-encode sRGB→Display-P3 (final present of a P3 doc)
 uniform float u_relief;       // 1 = impasto relief lighting (final present only)
@@ -144,10 +146,18 @@ void main() {
   float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   outColor = vec4(mix(c.rgb, vec3(lum), u_grayscale), c.a);
   // CMYK soft-proof (print preview): a print has no transparency, so composite
-  // over the simulated paper stock, separate into inks and print them with the
-  // modelled press (see engine/color/cmyk.ts). Final present only.
+  // over paper, separate into inks and print them back. With a loaded press
+  // profile (u_proofMode 1) the round trip samples the profile-baked 3D LUT
+  // (colorimetric, incl. the profile's own paper white — so composite over
+  // WHITE and let the LUT shift it); otherwise the built-in model applies.
   if (u_proof > 0.5) {
-    outColor = vec4(proofPresent(outColor.rgb, outColor.a), 1.0);
+    if (u_proofMode > 0.5) {
+      vec3 onWhite = clamp(outColor.rgb + vec3(1.0 - outColor.a), 0.0, 1.0);
+      vec3 uvw = onWhite * (32.0 / 33.0) + vec3(0.5 / 33.0);
+      outColor = vec4(texture(u_proofLut, uvw).rgb, 1.0);
+    } else {
+      outColor = vec4(proofPresent(outColor.rgb, outColor.a), 1.0);
+    }
   }
   // P3-tagged canvas: re-encode the sRGB present into Display-P3 so our sRGB
   // content displays correctly (in-gamut sRGB is unchanged; only set on the
@@ -473,8 +483,40 @@ export class Compositor {
   /** When true, the final blit runs the CMYK soft-proof (print preview) —
    *  separate into inks, print on the modelled coated press. Non-destructive. */
   softProof = false;
+
+  /** Load / clear the press-profile proof LUT (RGB bytes, grid³×3, r fastest).
+   *  While set, the soft-proof samples it instead of the built-in model. */
+  setProofLut(data: Uint8Array | null, grid: number): void {
+    const gl = this.gl;
+    if (this.proofLutTex) {
+      gl.deleteTexture(this.proofLutTex);
+      this.proofLutTex = null;
+    }
+    if (!data) return;
+    // Pad RGB → RGBA (avoids UNPACK_ALIGNMENT pitfalls with 3-byte texels).
+    const n = grid * grid * grid;
+    const rgba = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      rgba[i * 4] = data[i * 3];
+      rgba[i * 4 + 1] = data[i * 3 + 1];
+      rgba[i * 4 + 2] = data[i * 3 + 2];
+      rgba[i * 4 + 3] = 255;
+    }
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_3D, tex);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, grid, grid, grid, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_3D, null);
+    this.proofLutTex = tex;
+  }
   private readonly uProof: WebGLUniformLocation | null;
   private readonly uMetallic: WebGLUniformLocation | null;
+  private readonly uProofMode: WebGLUniformLocation | null;
+  private proofLutTex: WebGLTexture | null = null;
   private readonly uLightRot: WebGLUniformLocation | null;
   private readonly uMetalDoc: WebGLUniformLocation | null;
   /** Canvas rotation at the current render (metallic glints shimmer with it). */
@@ -530,6 +572,7 @@ export class Compositor {
     this.uHeightTexel = gl.getUniformLocation(this.program, 'u_heightTexel');
     this.uGamut = gl.getUniformLocation(this.program, 'u_gamut');
     this.uMetallic = gl.getUniformLocation(this.program, 'u_metallic');
+    this.uProofMode = gl.getUniformLocation(this.program, 'u_proofMode');
     this.uLightRot = gl.getUniformLocation(this.program, 'u_lightRot');
     this.uMetalDoc = gl.getUniformLocation(this.program, 'u_metalDoc');
     gl.useProgram(this.program);
@@ -541,6 +584,8 @@ export class Compositor {
     gl.uniform1f(this.uRelief, 0);
     gl.uniform1f(this.uMetallic, 0);
     gl.uniform2f(this.uLightRot, 1, 0);
+    gl.uniform1f(this.uProofMode, 0);
+    gl.uniform1i(gl.getUniformLocation(this.program, 'u_proofLut'), 7); // 3D LUT on unit 7
     this.blackHeight = createTexture(gl, 1, 1);
     gl.uniform1i(gl.getUniformLocation(this.program, 'u_height'), 6); // height lives on unit 6
     gl.uniform1i(this.uSelMask, 1); // mask always lives on unit 1
@@ -644,7 +689,15 @@ export class Compositor {
     // Desaturate only the final present of the artwork (not the checker/layers).
     if (this.grayscale) gl.uniform1f(this.uGrayscale, 1);
     // CMYK soft-proof: also final-present-only (exports/layers stay RGB).
-    if (this.softProof) gl.uniform1f(this.uProof, 1);
+    if (this.softProof) {
+      gl.uniform1f(this.uProof, 1);
+      gl.uniform1f(this.uProofMode, this.proofLutTex ? 1 : 0);
+      if (this.proofLutTex) {
+        gl.activeTexture(gl.TEXTURE7);
+        gl.bindTexture(gl.TEXTURE_3D, this.proofLutTex);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+    }
     // Scene-linear doc: encode linear→sRGB only on this final blit to the screen.
     // The stage was composited in linear (correct "over"); intermediate draws
     // kept u_oetf = 0. 8-bit docs stay sRGB throughout, so u_oetf never trips.

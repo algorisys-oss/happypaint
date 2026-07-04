@@ -29,8 +29,10 @@ import {
 } from './transform-overlay';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon } from '../../engine/selection/selection';
-import { putDocument, updateDocumentWorkspace } from '../../storage/document-db';
+import { putDocument, updateDocumentPaper, updateDocumentWorkspace } from '../../storage/document-db';
 import { saveLastUsed } from '../../state/last-used';
+import { pressProfile, restorePressProfile } from '../../state/press-profile-store';
+import { PROOF_GRID } from '../../engine/color/press-profile';
 import type { StoredWorkspace } from '../../storage/document-db';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
@@ -1265,6 +1267,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.setLayerMetallic(id, strength);
         markDirty();
       },
+      setDocumentPaper: (paper) => {
+        engine.setPaper(paper ?? null);
+        void updateDocumentPaper(props.documentId, paper).catch(() => {});
+        markDirty();
+      },
       toggleInheritAlpha: (id) => engine.toggleInheritAlpha(id),
       addMask: (id) => engine.addMask(id),
       deleteMask: (id) => engine.deleteMask(id),
@@ -1672,6 +1679,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // CMYK soft-proof (print preview) → same non-destructive present flag.
     createEffect(() => {
       engine.setSoftProof(uiState.softProof);
+      markDirty();
+    });
+
+    // Press profile (v0.137.0): keep the compositor's proof LUT in sync with
+    // the loaded ICC profile (restored lazily from localStorage).
+    restorePressProfile();
+    createEffect(() => {
+      const p = pressProfile();
+      engine.setPressProofLut(p ? p.proofLut : null, PROOF_GRID);
       markDirty();
     });
 

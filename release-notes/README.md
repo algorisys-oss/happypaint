@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.137.0](0.137.0.md) — Press profiles: proof and separate through your printer's .icc
+- [0.136.4](0.136.4.md) — Change the paper on an existing document (Document properties)
 - [0.136.3](0.136.3.md) — Metallic strength slider + Metals colour swatches
 - [0.136.2](0.136.2.md) — Paper presets are now visually distinct (per-paper tile scales)
 - [0.136.1](0.136.1.md) — Metallic paint: per-layer gold/silver glints that shimmer as the canvas rotates

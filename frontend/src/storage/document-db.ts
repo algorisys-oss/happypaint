@@ -210,6 +210,23 @@ export async function updateDocumentWorkspace(id: string, workspace: StoredWorks
   });
 }
 
+/** Patch just the document's paper (changeable on existing docs, v0.136.4). */
+export async function updateDocumentPaper(
+  id: string,
+  paper: { grainId: string; scale?: number; strength: number } | undefined,
+): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const store = tx.objectStore(META);
+  const meta = await requestAsPromise(store.get(id) as IDBRequest<StoredDocMeta | undefined>);
+  if (meta) store.put({ ...meta, paper });
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB paper write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB paper write aborted'));
+  });
+}
+
 export async function deleteDocument(id: string): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([META, DATA], 'readwrite');
