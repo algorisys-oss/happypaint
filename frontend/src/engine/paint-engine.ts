@@ -98,6 +98,8 @@ export interface InitialNode {
   /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
    *  save-cache so the first autosave after open re-encodes nothing. */
   tilePrime?: TilePng[];
+  /** Tiled source of `maskBitmap` (v0.134.5+): primes the mask save-cache. */
+  maskTilePrime?: TilePng[];
   /** Non-destructive mask bitmap (grayscale coverage); rebuilt into the mask FBO. */
   maskBitmap?: ImageBitmap;
   /** Present ⇒ rebuild as a text (vector/object) layer. */
@@ -190,8 +192,10 @@ export interface SerializedNode {
   png?: Blob;
   /** Layer pixels as non-empty 256² tiles (v0.134.4+; [] = blank layer). */
   tiles?: TilePng[];
-  /** Non-destructive mask as a full-canvas PNG (grayscale coverage); absent = none. */
+  /** @deprecated pre-v0.134.5 full-canvas mask PNG; new saves write maskTiles. */
   maskPng?: Blob;
+  /** Mask coverage as 256² tiles (v0.134.5+; ALL tiles present — see layerTiles). */
+  maskTiles?: TilePng[];
   /** Present ⇒ text (vector/object) layer (keeps it re-editable after reload). */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -225,6 +229,8 @@ export interface FileLayerData {
   png?: Blob;
   /** Tiled pixels (serializeLayersTiled, file format v7); bbox/png absent. */
   tiles?: TilePng[];
+  /** Tiled mask coverage (v8+, serializeLayersTiled); maskPng absent then. */
+  maskTiles?: TilePng[];
   /** Non-destructive mask as a full-canvas PNG (grayscale); absent = none. */
   maskPng?: Blob;
   /** Present ⇒ text (vector/object) layer. */
@@ -4458,24 +4464,29 @@ export class PaintEngine {
   lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
 
   /**
-   * Encode a layer's pixels as non-empty 256² tiles, reusing cached PNGs for
-   * tiles whose content hash is unchanged since the last serialize. Returns
-   * [] for a blank layer. One full-canvas GPU readback per layer (same as the
-   * old whole-layer path) — the saving is in the PNG encodes, which dominate.
+   * Encode a layer's pixels (or its mask, `mask = true`) as 256² tiles,
+   * reusing cached PNGs for tiles whose content hash is unchanged since the
+   * last serialize. Paint layers drop fully-transparent tiles ([] = blank);
+   * masks keep EVERY tile — a missing mask tile would compose back as
+   * coverage 0 (= hidden), so sparseness is unsafe there and masks win via
+   * cache reuse + file dedup instead (an untouched mask is one deduped tile).
+   * One full-canvas GPU readback per call (same as the old whole-layer path)
+   * — the saving is in the PNG encodes, which dominate.
    */
-  private async layerTiles(layer: Layer): Promise<TilePng[]> {
+  private async layerTiles(layer: Layer, mask = false): Promise<TilePng[]> {
     const { width: w, height: h } = this.doc;
     const dims = `${w}x${h}`;
     if (this.tileSaveDims !== dims) {
       this.tileSaveCache.clear();
       this.tileSaveDims = dims;
     }
-    let cache = this.tileSaveCache.get(layer.id);
+    const cacheKey = mask ? `${layer.id}:mask` : layer.id;
+    let cache = this.tileSaveCache.get(cacheKey);
     if (!cache) {
       cache = new Map();
-      this.tileSaveCache.set(layer.id, cache);
+      this.tileSaveCache.set(cacheKey, cache);
     }
-    const pixels = this.readLayerRegion(layer, this.fullRect());
+    const pixels = this.readLayerRegion(layer, this.fullRect(), mask);
     const out: TilePng[] = [];
     for (let ty = 0; ty * TILE_SIZE < h; ty++) {
       for (let tx = 0; tx * TILE_SIZE < w; tx++) {
@@ -4487,7 +4498,7 @@ export class PaintEngine {
           height: Math.min(TILE_SIZE, h - ty * TILE_SIZE),
         };
         const px = extractRegion(pixels, w, rect);
-        if (tileIsTransparent(px)) {
+        if (!mask && tileIsTransparent(px)) {
           cache.delete(key);
           this.lastTileSaveStats.blank++;
           continue;
@@ -4499,7 +4510,7 @@ export class PaintEngine {
           this.lastTileSaveStats.reused++;
           continue;
         }
-        const png = await canvasToBlob(pixelsToCanvas(px, rect.width, rect.height), 'image/png');
+        const png = await canvasToBlob(pixelsToCanvas(px, rect.width, rect.height, mask), 'image/png');
         const tile: TilePng = { key, hash, png };
         cache.set(key, tile);
         out.push(tile);
@@ -4513,7 +4524,7 @@ export class PaintEngine {
   private pruneTileSaveCache(): void {
     const live = new Set(flattenPaintLayers(this.doc.layers).map((l) => l.id));
     for (const id of this.tileSaveCache.keys()) {
-      if (!live.has(id)) this.tileSaveCache.delete(id);
+      if (!live.has(id.endsWith(':mask') ? id.slice(0, -5) : id)) this.tileSaveCache.delete(id);
     }
   }
 
@@ -4584,7 +4595,7 @@ export class PaintEngine {
 
   private async serializeLayer(layer: Layer): Promise<SerializedNode> {
     const tiles = layer.adjustmentKind ? undefined : await this.layerTiles(layer);
-    const maskPng = await this.maskToBlob(layer);
+    const maskTiles = layer.maskTexture ? await this.layerTiles(layer, true) : undefined;
     return {
       id: layer.id,
       name: layer.name,
@@ -4600,7 +4611,7 @@ export class PaintEngine {
       adjustmentKind: layer.adjustmentKind,
       adjustmentParams: layer.adjustmentParams,
       tiles,
-      maskPng,
+      maskTiles,
     };
   }
 
@@ -4623,12 +4634,12 @@ export class PaintEngine {
           opacity: node.opacity, blendMode: node.blendMode, children,
         };
       }
-      const maskPng = await this.maskToBlob(node);
+      const maskTiles = node.maskTexture ? await this.layerTiles(node, true) : undefined;
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
-        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
+        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskTiles,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
@@ -4643,7 +4654,7 @@ export class PaintEngine {
   private async maskToBlob(layer: Layer): Promise<Blob | undefined> {
     if (!layer.maskTexture) return undefined;
     const pixels = this.readLayerRegion(layer, this.fullRect(), true);
-    return canvasToBlob(pixelsToCanvas(pixels, this.doc.width, this.doc.height), 'image/png');
+    return canvasToBlob(pixelsToCanvas(pixels, this.doc.width, this.doc.height, true), 'image/png');
   }
 
   /** Flatten all visible layers to a 2D canvas (straight alpha). */
@@ -4730,6 +4741,10 @@ export class PaintEngine {
         // The loaded pixels came from exactly these tiles — prime the save
         // cache so the first autosave after open re-encodes nothing.
         this.tileSaveCache.set(layer.id, new Map(s.tilePrime.map((t) => [t.key, t])));
+        this.tileSaveDims = `${this.doc.width}x${this.doc.height}`;
+      }
+      if (s.maskTilePrime && s.maskTilePrime.length > 0) {
+        this.tileSaveCache.set(`${layer.id}:mask`, new Map(s.maskTilePrime.map((t) => [t.key, t])));
         this.tileSaveDims = `${this.doc.width}x${this.doc.height}`;
       }
       if (s.bitmap) {
@@ -5540,18 +5555,30 @@ function extractRegion<T extends Uint8Array | Float32Array>(
 }
 
 /** Un-premultiply GPU pixels into a 2D canvas (doc orientation). Accepts byte
- *  (0..255) or float (0..1) RGBA; emits 8-bit ImageData either way. */
+ *  (0..255) or float (0..1) RGBA; emits 8-bit ImageData either way.
+ *
+ *  `raw` (masks): dump the buffer verbatim (just ×255 for floats) — no
+ *  un-premultiply, no linear→sRGB. Masks are COVERAGE, not colour, and their
+ *  load path re-uploads the bytes raw; the save transform must be the exact
+ *  inverse or every save/load cycle drifts the mask (pre-v0.134.5 bug: float
+ *  docs sRGB-encoded coverage on save but uploaded it raw, brightening the
+ *  mask on every reopen-edit-save cycle). */
 function pixelsToCanvas(
   pixels: Uint8Array | Float32Array,
   width: number,
   height: number,
+  raw = false,
 ): HTMLCanvasElement {
   const out = new Uint8ClampedArray(pixels.length);
   const float = pixels instanceof Float32Array; // float is 0..1 linear-light
   const scale = float ? 255 : 1;
   for (let i = 0; i < pixels.length; i += 4) {
     const a = pixels[i + 3]; // 0..255 (byte) or 0..1 (float)
-    if (float) {
+    if (raw) {
+      out[i] = pixels[i] * scale;
+      out[i + 1] = pixels[i + 1] * scale;
+      out[i + 2] = pixels[i + 2] * scale;
+    } else if (float) {
       // Scene-linear: un-premultiply, then encode linear→sRGB for the 8-bit image.
       const inv = a > 0 ? 1 / a : 0;
       out[i] = linearToSrgb(pixels[i] * inv) * 255;

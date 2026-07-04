@@ -189,11 +189,12 @@ const Docs: Component = () => {
             </li>
             <li>
               <strong>Dockable panels</strong> — drag the <em>Layers</em>,{' '}
-              <em>Brush</em>, <em>Brushes &amp; presets</em>, or{' '}
-              <em>Reference</em> panel by its title bar to tear it off into a
+              <em>Brush</em>, <em>Brushes &amp; presets</em>, <em>Reference</em>,
+              or <em>Color</em> panel by its title bar to tear it off into a
               floating window, or drop it at the{' '}
               <strong>left or right edge</strong> to dock it there
-              (Photoshop/Krita style); the color palette floats the same way.
+              (Photoshop/Krita style). A docked color palette stays open while
+              you paint — no reopening the popover per pick.
               Panels docked to the same edge <strong>stack vertically</strong>{' '}
               — e.g. Layers on top with the brush library below, both visible
               at once. While you drag, the edge lights up and an{' '}

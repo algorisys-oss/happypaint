@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { For, Show } from 'solid-js';
 import LayerPanel from '../layer-panel/layer-panel';
-import { BrushPanelBody, brushMaximized, setBrushPanelEl } from '../toolbar/toolbar';
+import { BrushPanelBody, brushMaximized, ColorPanelBody, setBrushPanelEl, setColorPanelEl } from '../toolbar/toolbar';
 import { BrushLibraryBody, brushLibraryOpen } from '../brush-panel/brush-library';
 import { ReferenceBody, setRefPanelEl } from '../reference-window/reference-window';
 import type { DockPanelId, DockSide } from '../../state/dock-store';
@@ -16,6 +16,7 @@ import {
   toggleDockCollapsed,
 } from '../../state/dock-store';
 import { uiState } from '../../state/ui-store';
+import { colorState } from '../../state/color-store';
 
 /**
  * DockZone — one side dock (left or right of the canvas stage). Panels
@@ -32,6 +33,7 @@ const PANEL_LABEL: Record<DockPanelId, string> = {
   brush: 'Brush',
   library: 'Brushes',
   reference: 'Reference',
+  color: 'Color',
 };
 
 const isOpen = (id: DockPanelId): boolean =>
@@ -41,7 +43,9 @@ const isOpen = (id: DockPanelId): boolean =>
       ? uiState.brushPanelOpen && !brushMaximized()
       : id === 'reference'
         ? uiState.referenceOpen
-        : brushLibraryOpen();
+        : id === 'color'
+          ? colorState.pickerOpen
+          : brushLibraryOpen();
 
 const DockZone: Component<{ side: DockSide }> = (props) => {
   const openIds = () => panelsDockedTo(props.side).filter(isOpen);
@@ -166,6 +170,11 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
                   <Show when={id === 'reference'}>
                     <div ref={setRefPanelEl} class="ref-window ref-window--docked">
                       <ReferenceBody docked />
+                    </div>
+                  </Show>
+                  <Show when={id === 'color'}>
+                    <div ref={setColorPanelEl} class="toolbar__color-popover toolbar__color-popover--docked">
+                      <ColorPanelBody docked />
                     </div>
                   </Show>
                 </Show>

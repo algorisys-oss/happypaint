@@ -3677,3 +3677,15 @@ body {
   box-shadow: 0 0 6px color-mix(in srgb, var(--accent, #4f8cff) 60%, transparent);
   pointer-events: none;
 }
+
+/* Docked colour palette (dock Phase 3, v0.134.6): the popover chrome flattens
+   into a dock section — static position, fill the slot's width. */
+.toolbar__color-popover--docked {
+  position: static;
+  z-index: auto;
+  width: auto;
+  box-shadow: none;
+  border: none;
+  border-radius: 0;
+  overflow-y: auto;
+}

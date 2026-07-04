@@ -38,8 +38,10 @@ export interface StoredNode {
   png?: Blob;
   /** Layer pixels as non-empty 256² tiles (v0.134.4+; [] = blank layer). */
   tiles?: { key: number; hash?: string; png: Blob }[];
-  /** Non-destructive mask as a full-canvas PNG (grayscale); absent = no mask. */
+  /** @deprecated pre-v0.134.5 full-canvas mask PNG; new saves write maskTiles. */
   maskPng?: Blob;
+  /** Mask coverage as 256² tiles (v0.134.5+; all tiles present). */
+  maskTiles?: { key: number; hash?: string; png: Blob }[];
   /** Present ⇒ a text (vector/object) layer (re-editable after reload). */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */

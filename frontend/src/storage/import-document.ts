@@ -45,8 +45,9 @@ export async function decodedToStored(
         c.toBlob((b) => (b ? res(b) : rej(new Error('toBlob failed'))), 'image/png'),
       );
     }
-    // The mask is stored full-canvas, so it carries straight across to the store.
-    if (n.maskPng) node.maskPng = n.maskPng;
+    // Masks: v8 tiled form passes straight through; older full-canvas PNG too.
+    if (n.maskTiles) node.maskTiles = n.maskTiles;
+    else if (n.maskPng) node.maskPng = n.maskPng;
     out.push(node);
   }
   return out;

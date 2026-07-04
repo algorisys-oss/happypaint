@@ -1029,6 +1029,54 @@ const closeOnOutsidePointer = (
   });
 };
 
+// ── Colour palette chrome (module scope, dockable v0.134.6): the palette
+// renders from the anchored toolbar popover, a floating window (pickerPos in
+// color-store, its pre-dock persistence) OR a dock zone section — all share
+// this drag. Pointer-down on a docked title undocks back to floating. ──────
+let colorPanelEl: HTMLElement | undefined;
+export const setColorPanelEl = (el: HTMLElement): void => {
+  colorPanelEl = el;
+};
+const colorDrag = createFloatDrag(
+  () => colorPanelEl,
+  (pos) => {
+    if (placement('color').kind === 'dock') setPlacement('color', { kind: 'home' });
+    setPickerPos(pos);
+  },
+  {
+    onMove: (e) => setDockPreview(panelDropPreview(e, colorPanelEl)),
+    onDrop: (e) => {
+      setDockPreview(null);
+      const side = dropDockSide(e, colorPanelEl);
+      if (side) {
+        setPickerPos(null); // docked ⇒ not floating
+        setPlacement('color', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+      }
+    },
+  },
+);
+
+/** Title + picker — shared by the anchored/floating popover and a dock section. */
+export const ColorPanelBody: Component<{ docked?: boolean }> = (props) => (
+  <>
+    <div class="toolbar__color-title" onPointerDown={colorDrag.down}>
+      <GripHorizontal size={14} class="toolbar__color-grip" />
+      <span>Color</span>
+      <Show when={!props.docked && colorState.pickerPos}>
+        <button
+          class="button button--icon toolbar__color-redock"
+          data-tip="Dock back to toolbar"
+          aria-label="Dock color palette"
+          onClick={() => setPickerPos(null)}
+        >
+          <X size={14} />
+        </button>
+      </Show>
+    </div>
+    <ColorPicker />
+  </>
+);
+
 // ── Brush panel chrome (module scope: the panel renders from the toolbar
 // popover OR a dock zone, and both share this state) ──────────────────────
 const [maximized, setMaximized] = createSignal(false);
@@ -1155,10 +1203,10 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
     '.toolbar__brush',
     () => setBrushPanelOpen(false),
   );
-  // Only the anchored popover auto-closes on an outside click — once floated it
-  // stays put so you can keep it open and paint.
+  // Only the anchored popover auto-closes on an outside click — once floated
+  // or DOCKED it stays put so you can keep it open and paint.
   closeOnOutsidePointer(
-    () => colorState.pickerOpen && !colorState.pickerPos,
+    () => colorState.pickerOpen && !colorState.pickerPos && placement('color').kind !== 'dock',
     '.toolbar__color',
     () => togglePicker(false),
   );
@@ -1177,40 +1225,12 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
     if (guidesPanelOpen()) onCleanup(pushEscape(() => setGuidesPanelOpen(false)));
   });
   createEffect(() => {
-    if (colorState.pickerOpen) onCleanup(pushEscape(() => togglePicker(false)));
+    if (colorState.pickerOpen && placement('color').kind !== 'dock')
+      onCleanup(pushEscape(() => togglePicker(false)));
   });
 
   // Drag the floating color palette by its title bar (pointer capture → reliable
   // on touch/pen too; mirrors the adjustments panel).
-  let colorPanelEl: HTMLDivElement | undefined;
-  let colorDragOff = { x: 0, y: 0 };
-  let colorDragging = false;
-  const onColorTitleDown = (e: PointerEvent) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    e.preventDefault();
-    const r = colorPanelEl!.getBoundingClientRect();
-    colorDragOff = { x: e.clientX - r.left, y: e.clientY - r.top };
-    setPickerPos({ x: r.left, y: r.top }); // pin current spot, then float & follow
-    colorDragging = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const onColorTitleMove = (e: PointerEvent) => {
-    if (!colorDragging) return;
-    const w = colorPanelEl?.offsetWidth ?? 0;
-    const h = colorPanelEl?.offsetHeight ?? 0;
-    setPickerPos({
-      x: Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - colorDragOff.x)),
-      y: Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - colorDragOff.y)),
-    });
-  };
-  const onColorTitleUp = (e: PointerEvent) => {
-    colorDragging = false;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      /* already released */
-    }
-  };
   // Only the docked, non-maximized popover auto-closes on an outside click —
   // once floated or maximized it stays put.
   closeOnOutsidePointer(
@@ -1853,9 +1873,9 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
           aria-label="Brush color"
           onClick={() => togglePicker()}
         />
-        <Show when={colorState.pickerOpen}>
+        <Show when={colorState.pickerOpen && (placement('color').kind !== 'dock' || isCompact())}>
           <div
-            ref={colorPanelEl}
+            ref={setColorPanelEl}
             class="toolbar__color-popover"
             classList={{ 'toolbar__color-popover--float': !!colorState.pickerPos }}
             style={
@@ -1864,27 +1884,7 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
                 : undefined
             }
           >
-            <div
-              class="toolbar__color-title"
-              onPointerDown={onColorTitleDown}
-              onPointerMove={onColorTitleMove}
-              onPointerUp={onColorTitleUp}
-              onPointerCancel={onColorTitleUp}
-            >
-              <GripHorizontal size={14} class="toolbar__color-grip" />
-              <span>Color</span>
-              <Show when={colorState.pickerPos}>
-                <button
-                  class="button button--icon toolbar__color-redock"
-                  data-tip="Dock back to toolbar"
-                  aria-label="Dock color palette"
-                  onClick={() => setPickerPos(null)}
-                >
-                  <X size={14} />
-                </button>
-              </Show>
-            </div>
-            <ColorPicker />
+            <ColorPanelBody />
           </div>
         </Show>
       </div>

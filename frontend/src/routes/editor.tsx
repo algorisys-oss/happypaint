@@ -58,7 +58,7 @@ const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
-import { setHex } from '../state/color-store';
+import { colorState, setHex, togglePicker } from '../state/color-store';
 import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
 import { dockPreview, dockWidth, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen } from '../components/brush-panel/brush-library';
@@ -161,16 +161,21 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     // Adjustment layers carry no pixels — rebuild from the recipe alone.
     if (n.adjustmentKind) return { ...common };
     try {
-      const maskBitmap = n.maskPng
-        ? await createImageBitmap(n.maskPng).catch(() => undefined)
-        : undefined;
+      const maskBitmap = n.maskTiles
+        ? ((await tilesToBitmap(n.maskTiles, stored.meta.width, stored.meta.height).catch(() => null)) ?? undefined)
+        : n.maskPng
+          ? await createImageBitmap(n.maskPng).catch(() => undefined)
+          : undefined;
+      const maskTilePrime = n.maskTiles?.filter(
+        (t): t is { key: number; hash: string; png: Blob } => !!t.hash,
+      );
       // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
       // prime the engine's save cache so the first autosave re-encodes nothing.
       if (n.tiles) {
         const bitmap =
           (await tilesToBitmap(n.tiles, stored.meta.width, stored.meta.height)) ?? undefined;
         const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob } => !!t.hash);
-        return { ...common, bitmap, maskBitmap, tilePrime };
+        return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime };
       }
       if (!n.png) return null;
       const bitmap = await createImageBitmap(n.png);
@@ -216,11 +221,13 @@ const Editor: Component = () => {
     if (placement('brush').kind !== 'home' && panelOpenSaved('brush')) setBrushPanelOpen(true);
     if (placement('library').kind !== 'home' && panelOpenSaved('library')) openBrushLibrary();
     if (placement('reference').kind !== 'home' && panelOpenSaved('reference')) toggleReference(true);
+    if (placement('color').kind === 'dock' && panelOpenSaved('color')) togglePicker(true);
   });
   createEffect(() => savePanelOpen('layers', uiState.layersPanelOpen));
   createEffect(() => savePanelOpen('brush', uiState.brushPanelOpen));
   createEffect(() => savePanelOpen('library', brushLibraryOpen()));
   createEffect(() => savePanelOpen('reference', uiState.referenceOpen));
+  createEffect(() => savePanelOpen('color', colorState.pickerOpen));
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cloudMode, setCloudMode] = createSignal<'save' | 'load'>('save');
   const [cameraOpen, setCameraOpen] = createSignal(false);
