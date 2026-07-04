@@ -19,6 +19,20 @@ import { hsvToHex, hsvToRgb01 } from '../../engine/color/color';
  * touch) via capture; the chosen mode persists.
  */
 
+/** Metal base colours (v0.136.3) — pair with the layer's Metallic paint
+ *  toggle: the metallic shader tints its reflection with the paint colour,
+ *  so gold paint glints gold, copper glints copper. */
+const METALS: { name: string; hex: string }[] = [
+  { name: 'Gold', hex: '#d4af37' },
+  { name: 'Pale gold', hex: '#e6c860' },
+  { name: 'Silver', hex: '#c7c9cc' },
+  { name: 'Copper', hex: '#b87333' },
+  { name: 'Bronze', hex: '#a97142' },
+  { name: 'Rose gold', hex: '#b76e79' },
+  { name: 'Emerald', hex: '#2e8b57' },
+  { name: 'Gunmetal', hex: '#53565c' },
+];
+
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 type PointerHandlers = {
@@ -312,6 +326,21 @@ const ColorPicker: Component = () => {
         >
           <Plus size={14} />
         </button>
+      </div>
+
+      <div class="color-picker__section">Metals</div>
+      <div class="color-picker__grid">
+        <For each={METALS}>
+          {(m) => (
+            <button
+              class="color-picker__swatch"
+              style={{ background: m.hex }}
+              data-tip={`${m.name} — enable Metallic paint on the layer (layer menu) for the glint`}
+              aria-label={`Use ${m.name}`}
+              onClick={() => setHex(m.hex)}
+            />
+          )}
+        </For>
       </div>
 
       <div class="color-picker__section">Swatches</div>

@@ -3697,3 +3697,13 @@ body {
   border-radius: 0;
   overflow-y: auto;
 }
+
+
+/* Metallic strength readout in the layer panel footer (v0.136.3). */
+.layer-panel__value {
+  min-width: 2.6em;
+  text-align: right;
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}

@@ -191,7 +191,11 @@ const Docs: Component = () => {
               reflection (gold paint glints gold) — and the shimmer{' '}
               <strong>moves as you rotate the canvas</strong>, like tilting a
               gilded page. Pairs beautifully with the thick Impasto/Oil
-              brushes, whose ridges catch the light.
+              brushes, whose ridges catch the light. A{' '}
+              <strong>Metallic</strong> strength slider appears in the panel
+              footer while it's on, and the color picker's{' '}
+              <strong>Metals</strong> row has ready-made gold, silver, copper,
+              bronze, rose gold, emerald and gunmetal base colours.
             </li>
             <li>
               <strong>Dockable panels</strong> — drag the <em>Layers</em>,{' '}

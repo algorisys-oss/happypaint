@@ -53,6 +53,7 @@ import {
   toggleClipped,
   toggleAlphaLock,
   toggleMetallic,
+  setLayerMetallic,
   toggleInheritAlpha,
   toggleLocked,
   ungroupLayer,
@@ -1295,6 +1296,19 @@ const LayerPanel: Component = () => {
           <footer class="layer-panel__detail">
             <Show when={node().adjustmentKind}>
               <AdjustmentEditor node={node} />
+            </Show>
+            <Show when={(node().metallic ?? 0) > 0}>
+              <label class="layer-panel__control" data-tip="Metallic strength — how strongly the paint reads as metal">
+                Metallic
+                <input
+                  type="range"
+                  min="5"
+                  max="100"
+                  value={Math.round((node().metallic ?? 1) * 100)}
+                  onInput={(e) => setLayerMetallic(node().id, Number(e.currentTarget.value) / 100)}
+                />
+                <span class="layer-panel__value">{Math.round((node().metallic ?? 1) * 100)}%</span>
+              </label>
             </Show>
             <label class="layer-panel__control" data-tip="Opacity">
               Opacity

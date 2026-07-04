@@ -1261,6 +1261,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.toggleMetallic(id);
         markDirty();
       },
+      setLayerMetallic: (id, strength) => {
+        engine.setLayerMetallic(id, strength);
+        markDirty();
+      },
       toggleInheritAlpha: (id) => engine.toggleInheritAlpha(id),
       addMask: (id) => engine.addMask(id),
       deleteMask: (id) => engine.deleteMask(id),

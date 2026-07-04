@@ -2617,6 +2617,7 @@ export class PaintEngine {
       case 'toggleClipped': this.toggleClipped(a.id as string); break;
       case 'toggleAlphaLock': this.toggleAlphaLock(a.id as string); break;
       case 'toggleMetallic': this.toggleMetallic(a.id as string); break;
+      case 'setMetallic': this.setLayerMetallic(a.id as string, a.v as number); break;
       case 'toggleInheritAlpha': this.toggleInheritAlpha(a.id as string); break;
       case 'addMask': this.addMask(a.id as string); break;
       case 'deleteMask': this.deleteMask(a.id as string); break;
@@ -2841,6 +2842,18 @@ export class PaintEngine {
     if (!loc || isGroup(loc.node)) return;
     this.record('toggleMetallic', { id });
     loc.node.metallic = loc.node.metallic ? undefined : 1;
+    this.layersChanged();
+    this.options.onNeedsRender?.();
+  }
+
+  /** Metallic strength (v0.136.3): 0 turns it off, else 0.05..1 blends the
+   *  metal shading over the plain paint. Live-set from the layer panel. */
+  setLayerMetallic(id: string, strength: number): void {
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node)) return;
+    const v = Math.max(0, Math.min(1, strength));
+    this.record('setMetallic', { id, v });
+    loc.node.metallic = v > 0 ? v : undefined;
     this.layersChanged();
     this.options.onNeedsRender?.();
   }
