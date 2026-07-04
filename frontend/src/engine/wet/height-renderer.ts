@@ -2,16 +2,19 @@ import { createProgram } from '../renderer/gl-utils';
 
 /**
  * HeightRenderer — wet-engine Phase 3 (docs/wet-engine-spec.md): the impasto
- * height field. Thick brushes stamp paint **height** into a document-level
- * RGBA16F texture (R = height); the compositor's final present shades the
- * artwork with a normal-from-height relief light, so thick strokes catch
+ * height field. Thick brushes stamp paint **height** into a doc-sized
+ * RGBA16F texture (R = height); the compositor shades the owning layer's
+ * pixels with a normal-from-height relief light, so thick strokes catch
  * light along their ridges like real oil paint.
  *
- * Document-level by design (like paper grain): impasto is a property of the
- * physical paint surface, not of any one layer, and it persists after the
- * wet simulation dries. Slice simplifications (tracked in todo.md): height
- * is not serialized (flat after reload), not in undo history, and the eraser
- * doesn't scrape it back yet.
+ * Per-layer since v0.133.6 (was document-level): relief must never light
+ * pixels the stroke's layer doesn't own — the doc-level field leaked the
+ * emboss onto the layers below (and it survived undo/erase/hide/delete of
+ * the paint). Keyed by layer id; merged additively on merge-down, copied on
+ * duplicate, released with the layer. Because the compositor gates shading
+ * by the layer's own alpha, height left behind by undo/erase is invisible.
+ * Remaining slice simplifications (tracked in todo.md): height is not
+ * serialized (flat after reload) and not in undo history.
  */
 
 const HEIGHT_VERT = `#version 300 es
@@ -40,6 +43,24 @@ void main() {
   outColor = vec4(cov, 0.0, 0.0, 0.0); // additive build-up
 }`;
 
+// Fullscreen additive copy — merge-down / duplicate move height across fields.
+const COPY_VERT = `#version 300 es
+in vec2 a_corner;
+out vec2 v_uv;
+void main() {
+  v_uv = a_corner * 0.5 + 0.5;
+  gl_Position = vec4(a_corner, 0.0, 1.0);
+}`;
+
+const COPY_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  outColor = texture(u_src, v_uv);
+}`;
+
 export interface HeightDab {
   x: number;
   y: number;
@@ -47,15 +68,28 @@ export interface HeightDab {
   amount: number;
 }
 
+export interface HeightField {
+  texture: WebGLTexture;
+  width: number;
+  height: number;
+}
+
+interface Field {
+  tex: WebGLTexture;
+  fbo: WebGLFramebuffer;
+}
+
 export class HeightRenderer {
   private readonly gl: WebGL2RenderingContext;
   readonly supported: boolean;
   private program!: WebGLProgram;
   private uDocSize: WebGLUniformLocation | null = null;
+  private copyProgram!: WebGLProgram;
   private vao!: WebGLVertexArrayObject;
+  private copyVao!: WebGLVertexArrayObject;
   private dabBuffer!: WebGLBuffer;
-  private tex: WebGLTexture | null = null;
-  private fbo: WebGLFramebuffer | null = null;
+  /** One height field per layer id (doc-sized; lazily allocated). */
+  private fields = new Map<string, Field>();
   private width = 0;
   private height = 0;
 
@@ -69,11 +103,14 @@ export class HeightRenderer {
     if (!this.supported) return;
     this.program = createProgram(gl, HEIGHT_VERT, HEIGHT_FRAG);
     this.uDocSize = gl.getUniformLocation(this.program, 'u_docSize');
+    this.copyProgram = createProgram(gl, COPY_VERT, COPY_FRAG);
     const vao = gl.createVertexArray();
+    const copyVao = gl.createVertexArray();
     const dabBuffer = gl.createBuffer();
     const cornerBuf = gl.createBuffer();
-    if (!vao || !dabBuffer || !cornerBuf) throw new Error('height buffers failed');
+    if (!vao || !copyVao || !dabBuffer || !cornerBuf) throw new Error('height buffers failed');
     this.vao = vao;
+    this.copyVao = copyVao;
     this.dabBuffer = dabBuffer;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
@@ -87,31 +124,56 @@ export class HeightRenderer {
     gl.enableVertexAttribArray(dabLoc);
     gl.vertexAttribPointer(dabLoc, 4, gl.FLOAT, false, HeightRenderer.DAB_FLOATS * 4, 0);
     gl.vertexAttribDivisor(dabLoc, 1);
+    gl.bindVertexArray(copyVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
+    const copyCorner = gl.getAttribLocation(this.copyProgram, 'a_corner');
+    gl.enableVertexAttribArray(copyCorner);
+    gl.vertexAttribPointer(copyCorner, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
   }
 
+  /** True when any layer carries impasto height. */
   get active(): boolean {
-    return this.tex !== null;
+    return this.fields.size > 0;
   }
 
-  get texture(): WebGLTexture | null {
-    return this.tex;
+  /** The layer's height field, or null if it has none. */
+  get(layerId: string): HeightField | null {
+    const f = this.fields.get(layerId);
+    return f ? { texture: f.tex, width: this.width, height: this.height } : null;
   }
 
-  get size(): { width: number; height: number } {
-    return { width: this.width, height: this.height };
-  }
-
-  /** Lazily (re)allocate at the document size. */
-  ensure(width: number, height: number): boolean {
+  /**
+   * Lazily allocate the layer's height field at the document size. A doc-size
+   * change invalidates every field (height is in doc pixels).
+   */
+  ensure(layerId: string, width: number, height: number): boolean {
     if (!this.supported) return false;
-    if (this.tex && this.width === width && this.height === height) return true;
-    this.release();
+    if (this.width !== width || this.height !== height) {
+      this.releaseAll();
+      this.width = width;
+      this.height = height;
+    }
+    if (this.fields.has(layerId)) return true;
+    const field = this.allocField();
+    if (!field) return false;
+    this.fields.set(layerId, field);
+    return true;
+  }
+
+  /** Drop every field if the document size changed (called per frame). */
+  prune(width: number, height: number): void {
+    if (this.fields.size > 0 && (this.width !== width || this.height !== height)) {
+      this.releaseAll();
+    }
+  }
+
+  private allocField(): Field | null {
     const gl = this.gl;
     const tex = gl.createTexture();
-    if (!tex) return false;
+    if (!tex) return null;
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, this.width, this.height, 0, gl.RGBA, gl.HALF_FLOAT, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -120,27 +182,24 @@ export class HeightRenderer {
     const fbo = gl.createFramebuffer();
     if (!fbo) {
       gl.deleteTexture(tex);
-      return false;
+      return null;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    gl.viewport(0, 0, width, height);
+    gl.viewport(0, 0, this.width, this.height);
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.tex = tex;
-    this.fbo = fbo;
-    this.width = width;
-    this.height = height;
-    return true;
+    return { tex, fbo };
   }
 
-  /** Additively stamp height dabs. */
-  stamp(dabs: HeightDab[]): void {
-    if (!this.tex || dabs.length === 0) return;
+  /** Additively stamp height dabs into the layer's field. */
+  stamp(layerId: string, dabs: HeightDab[]): void {
+    const field = this.fields.get(layerId);
+    if (!field || dabs.length === 0) return;
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, field.fbo);
     gl.viewport(0, 0, this.width, this.height);
     gl.useProgram(this.program);
     gl.uniform2f(this.uDocSize, this.width, this.height);
@@ -166,17 +225,64 @@ export class HeightRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  release(): void {
+  /** Additively draw `from`'s height into `to`'s field (allocating it). */
+  private addInto(from: Field, toId: string): void {
+    if (!this.fields.has(toId)) {
+      const field = this.allocField();
+      if (!field) return;
+      this.fields.set(toId, field);
+    }
     const gl = this.gl;
-    if (this.fbo) gl.deleteFramebuffer(this.fbo);
-    if (this.tex) gl.deleteTexture(this.tex);
-    this.fbo = null;
-    this.tex = null;
+    const to = this.fields.get(toId)!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.copyProgram);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.bindVertexArray(this.copyVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, from.tex);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Merge-down: fold `fromId`'s height into `intoId`'s, then drop `fromId`. */
+  merge(fromId: string, intoId: string): void {
+    const from = this.fields.get(fromId);
+    if (!from) return;
+    this.addInto(from, intoId);
+    this.release(fromId);
+  }
+
+  /** Duplicate-layer: copy `fromId`'s height to `toId`. */
+  copy(fromId: string, toId: string): void {
+    const from = this.fields.get(fromId);
+    if (!from || fromId === toId) return;
+    this.addInto(from, toId);
+  }
+
+  /** Drop one layer's height field (layer deleted / height discarded). */
+  release(layerId: string): void {
+    const f = this.fields.get(layerId);
+    if (!f) return;
+    this.gl.deleteFramebuffer(f.fbo);
+    this.gl.deleteTexture(f.tex);
+    this.fields.delete(layerId);
+  }
+
+  releaseAll(): void {
+    for (const id of [...this.fields.keys()]) this.release(id);
     this.width = this.height = 0;
   }
 
   dispose(): void {
-    this.release();
-    if (this.supported) this.gl.deleteProgram(this.program);
+    this.releaseAll();
+    if (this.supported) {
+      this.gl.deleteProgram(this.program);
+      this.gl.deleteProgram(this.copyProgram);
+    }
   }
 }

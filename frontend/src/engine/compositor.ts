@@ -312,6 +312,9 @@ const DOC_SPACE_MATRIX = new Float32Array([2, 0, 0, 0, 2, 0, -1, -1, 1]);
 
 export interface ActiveStrokeState {
   texture: WebGLTexture;
+  /** Doc-space rect the texture covers (wet-rect sim preview). Omitted =
+   *  the texture is document-sized/aligned (normal stroke textures). */
+  rect?: { x: number; y: number; width: number; height: number };
   /** Brush stroke-level opacity cap. */
   opacity: number;
   erase: boolean;
@@ -417,8 +420,14 @@ export class Compositor {
   private readonly uOetf: WebGLUniformLocation | null;
   private readonly uRelief: WebGLUniformLocation | null;
   private readonly uHeightTexel: WebGLUniformLocation | null;
-  /** Impasto height field for the final present (null = no relief pass). */
-  relief: { texture: WebGLTexture; width: number; height: number } | null = null;
+  /** Per-layer impasto height lookup (null = no relief anywhere). Relief is
+   *  shaded into each owning layer's own premultiplied pixels while
+   *  compositing, so it can never light content on the layers below — and
+   *  undo/erase/hide of the paint hides the relief with it (alpha gates it). */
+  heights: ((layerId: string) => { texture: WebGLTexture; width: number; height: number } | null) | null = null;
+  /** Lazy doc-sized scratch the relief-shaded layer resolves into. */
+  private reliefTexture: WebGLTexture | null = null;
+  private reliefFramebuffer: WebGLFramebuffer | null = null;
   private readonly uGamut: WebGLUniformLocation | null;
   /** When true, the final present re-encodes sRGB→Display-P3 (P3 document on a
    *  P3-tagged canvas). Set by the engine; sRGB docs leave it false (no-op). */
@@ -586,16 +595,7 @@ export class Compositor {
     if (oetf) gl.uniform1f(this.uOetf, 1);
     // P3 document on a P3-tagged canvas: re-encode sRGB→Display-P3 on this blit.
     if (this.displayP3) gl.uniform1f(this.uGamut, 1);
-    // Impasto relief lighting, only on this final present.
-    if (this.relief) {
-      gl.activeTexture(gl.TEXTURE6);
-      gl.bindTexture(gl.TEXTURE_2D, this.relief.texture);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1f(this.uRelief, 1);
-      gl.uniform2f(this.uHeightTexel, 1 / this.relief.width, 1 / this.relief.height);
-    }
     this.drawQuad(this.stageTexture!, matrix, 1);
-    if (this.relief) gl.uniform1f(this.uRelief, 0);
     if (this.displayP3) gl.uniform1f(this.uGamut, 0);
     if (oetf) gl.uniform1f(this.uOetf, 0);
     if (this.grayscale) gl.uniform1f(this.uGrayscale, 0);
@@ -627,6 +627,9 @@ export class Compositor {
   compositeDocument(doc: PaintDocument, framebuffer: WebGLFramebuffer): void {
     const gl = this.gl;
     this.currentSS = 1; // doc-res: never use supersampled display textures here
+    // Relief is display-only lighting — exports/eyedropper stay unshaded.
+    const heights = this.heights;
+    this.heights = null;
     this.ensureScratches(doc);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
@@ -637,6 +640,7 @@ export class Compositor {
     this.compositeNodes(doc.layers, { fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc, true);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.heights = heights;
   }
 
   // ── Tree compositing (groups + clipping masks) ──
@@ -671,6 +675,9 @@ export class Compositor {
     free(this.contentTexture, this.contentFramebuffer);
     free(this.maskScratchTexture, this.maskScratchFramebuffer);
     free(this.maskPreviewTexture, this.maskPreviewFramebuffer);
+    free(this.reliefTexture, this.reliefFramebuffer);
+    this.reliefTexture = null;
+    this.reliefFramebuffer = null; // lazy — reallocated on first relief resolve
     const make = (): [WebGLTexture, WebGLFramebuffer] => {
       const t = createTexture(gl, doc.width, doc.height);
       return [t, createFramebuffer(gl, t)];
@@ -710,6 +717,39 @@ export class Compositor {
     return this.currentSS > 1 && layer.displayTexture && layer.displayScale === this.currentSS
       ? layer.displayTexture
       : layer.texture;
+  }
+
+  /**
+   * The layer's texture with its impasto relief lighting baked in (into the
+   * relief scratch), or the plain texture when the layer has no height field.
+   * Shading premultiplied pixels means relief shows only where the layer has
+   * alpha — it can never spill onto content below. Rebinds the FBO/program,
+   * so callers re-bind their target before drawing (same contract as
+   * `applyMask`).
+   */
+  private shadedLayerTex(layer: Layer, doc: Size): WebGLTexture {
+    const base = this.layerTex(layer);
+    const h = this.heights?.(layer.id);
+    if (!h) return base;
+    const gl = this.gl;
+    if (!this.reliefFramebuffer) {
+      const size = this.scratchSize ?? doc;
+      this.reliefTexture = createTexture(gl, size.width, size.height);
+      this.reliefFramebuffer = createFramebuffer(gl, this.reliefTexture);
+    }
+    gl.useProgram(this.program);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.reliefFramebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, h.texture);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(this.uRelief, 1);
+    gl.uniform2f(this.uHeightTexel, 1 / h.width, 1 / h.height);
+    this.drawQuad(base, DOC_SPACE_MATRIX, 1);
+    gl.uniform1f(this.uRelief, 0);
+    gl.enable(gl.BLEND);
+    return this.reliefTexture!;
   }
 
   /**
@@ -757,7 +797,7 @@ export class Compositor {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.drawQuad(layer.maskTexture!, DOC_SPACE_MATRIX, 1);
-    this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, stroke.opacity);
+    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
     return this.maskPreviewTexture!;
   }
 
@@ -882,7 +922,7 @@ export class Compositor {
       !layer.inheritAlpha
     ) {
       const pmask = this.previewMask(layer, stroke!, doc);
-      const masked = this.applyMaskTex(this.layerTex(layer), pmask, doc);
+      const masked = this.applyMaskTex(this.shadedLayerTex(layer, doc), pmask, doc);
       this.compositeResult(masked, layer.blendMode, layer.opacity, target, doc);
       return;
     }
@@ -922,7 +962,7 @@ export class Compositor {
       } else if (active) {
         tex = this.buildLayerContent(layer, stroke, doc);
       } else {
-        tex = this.layerTex(layer);
+        tex = this.shadedLayerTex(layer, doc);
       }
       this.compositeResult(this.applyMask(tex, layer, doc), layer.blendMode, layer.opacity, target, doc);
       return;
@@ -936,7 +976,7 @@ export class Compositor {
         ? stroke!.erase
           ? this.combineErasePreview(layer, stroke!, doc)
           : this.buildLayerContent(layer, stroke!, doc)
-        : this.layerTex(layer);
+        : this.shadedLayerTex(layer, doc);
       this.compositeResult(this.applyMask(content, layer, doc), layer.blendMode, layer.opacity, target, doc);
       return;
     }
@@ -950,13 +990,14 @@ export class Compositor {
       this.drawQuad(tex, target.matrix, layer.opacity);
       return;
     }
+    const layerContent = this.shadedLayerTex(layer, doc); // may rebind FBO
     this.bindTarget(target, doc);
     gl.useProgram(this.program);
     applyBlendMode(gl, layer.blendMode);
-    this.drawQuad(this.layerTex(layer), target.matrix, layer.opacity);
+    this.drawQuad(layerContent, target.matrix, layer.opacity);
     if (active) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      this.drawQuad(stroke.texture, target.matrix, stroke.opacity * layer.opacity);
+      this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, target.matrix), stroke.opacity * layer.opacity);
     }
   }
 
@@ -1011,6 +1052,7 @@ export class Compositor {
     doc: PaintDocument,
   ): WebGLTexture {
     const gl = this.gl;
+    const layerContent = this.shadedLayerTex(layer, doc); // may rebind FBO
     gl.useProgram(this.program);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.contentFramebuffer);
     gl.viewport(0, 0, doc.width, doc.height);
@@ -1018,10 +1060,10 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(layer.texture, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(layerContent, DOC_SPACE_MATRIX, 1);
     if (this.fixedMode(stroke.blendMode)) {
       applyBlendMode(gl, stroke.blendMode);
-      this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, stroke.opacity);
+      this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
     } else {
       // Advanced brush mode: blend the stroke over the layer-so-far in a shader.
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.contentFramebuffer);
@@ -1059,6 +1101,7 @@ export class Compositor {
     doc: PaintDocument,
   ): WebGLTexture {
     const gl = this.gl;
+    const layerContent = this.shadedLayerTex(layer, doc); // may rebind FBO
     gl.useProgram(this.program);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.contentFramebuffer);
     gl.viewport(0, 0, doc.width, doc.height);
@@ -1066,9 +1109,9 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(layer.texture, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(layerContent, DOC_SPACE_MATRIX, 1);
     gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-    this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, stroke.opacity);
+    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     return this.contentTexture!;
   }
@@ -1084,7 +1127,7 @@ export class Compositor {
     if (active && layer.alphaLock) return this.buildAlphaLockContent(layer, stroke!, doc);
     if (active && stroke!.erase) return this.combineErasePreview(layer, stroke!, doc);
     if (active) return this.buildLayerContent(layer, stroke!, doc);
-    return this.layerTex(layer);
+    return this.shadedLayerTex(layer, doc);
   }
 
   /** Inherit alpha: composite `content` onto the target masked by the target's
@@ -1129,6 +1172,7 @@ export class Compositor {
     stroke: ActiveStrokeState,
     opacity: number,
     clip: boolean,
+    doc: PaintDocument,
   ): void {
     const gl = this.gl;
     if (layer.alphaLock && !stroke.erase) {
@@ -1138,7 +1182,7 @@ export class Compositor {
     } else {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
-    this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, opacity);
+    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), opacity);
   }
 
   /** base + clipped layers → family scratch (alpha stays the base's). */
@@ -1165,13 +1209,13 @@ export class Compositor {
       this.drawQuad(tex, DOC_SPACE_MATRIX, 1);
     } else {
       // Mask the base first (applyMask may rebind the FBO/program), then draw.
-      const baseTex = this.applyMask(this.layerTex(base), base, doc);
+      const baseTex = this.applyMask(this.shadedLayerTex(base, doc), base, doc);
       this.bindTarget(familyTarget, doc);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       this.drawQuad(baseTex, DOC_SPACE_MATRIX, 1);
       // dst here is the freshly-drawn base, so an alpha-locked stroke clips to
       // the base's own alpha.
-      if (baseActive) this.drawStrokeOver(base, stroke, stroke.opacity, false);
+      if (baseActive) this.drawStrokeOver(base, stroke, stroke.opacity, false, doc);
     }
 
     // Clipped layers: src·dstA keeps the base's alpha (true clipping).
@@ -1210,11 +1254,11 @@ export class Compositor {
         this.drawQuad(tex, DOC_SPACE_MATRIX, layer.opacity);
         continue;
       }
-      const ctex = this.applyMask(this.layerTex(layer), layer, doc);
+      const ctex = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
       this.bindTarget(familyTarget, doc);
       clipBlend();
       this.drawQuad(ctex, DOC_SPACE_MATRIX, layer.opacity);
-      if (active) this.drawStrokeOver(layer, stroke, stroke.opacity * layer.opacity, true);
+      if (active) this.drawStrokeOver(layer, stroke, stroke.opacity * layer.opacity, true, doc);
     }
     return this.familyTexture!;
   }
@@ -1241,14 +1285,15 @@ export class Compositor {
     doc: PaintDocument,
   ): WebGLTexture {
     const gl = this.gl;
+    const layerContent = this.shadedLayerTex(layer, doc); // may rebind FBO
     gl.bindFramebuffer(gl.FRAMEBUFFER, stroke.scratchFramebuffer);
     gl.viewport(0, 0, doc.width, doc.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(layer.texture, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(layerContent, DOC_SPACE_MATRIX, 1);
     gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(stroke.texture, DOC_SPACE_MATRIX, stroke.opacity);
+    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
     return stroke.scratchTexture;
   }
 
@@ -1488,6 +1533,29 @@ export class Compositor {
   }
 
   /** Program + VAO must already be bound. */
+  /** Matrix for a stroke overlay: doc-aligned strokes use `base` as-is; a
+   *  sub-rect texture (wet-rect sim preview) composes a translate/scale in
+   *  unit-doc space so the quad covers exactly its rect. Only valid for
+   *  fixed-blend draws — the advanced-blend shader samples the backdrop at
+   *  the quad's own uv, which a sub-rect quad would misalign (the wet
+   *  preview is always 'normal', so it never takes that path). */
+  private strokeMatrix(stroke: ActiveStrokeState, doc: Size, base: Float32Array): Float32Array {
+    const r = stroke.rect;
+    if (!r) return base;
+    const sx = r.width / doc.width;
+    const sy = r.height / doc.height;
+    const tx = r.x / doc.width;
+    const ty = r.y / doc.height;
+    const m = base; // column-major mat3; compose base ∘ (translate·scale)
+    const out = new Float32Array(9);
+    out[0] = m[0] * sx; out[1] = m[1] * sx; out[2] = m[2] * sx;
+    out[3] = m[3] * sy; out[4] = m[4] * sy; out[5] = m[5] * sy;
+    out[6] = m[0] * tx + m[3] * ty + m[6];
+    out[7] = m[1] * tx + m[4] * ty + m[7];
+    out[8] = m[2] * tx + m[5] * ty + m[8];
+    return out;
+  }
+
   private drawQuad(texture: WebGLTexture, matrix: Float32Array, opacity: number): void {
     const gl = this.gl;
     gl.uniformMatrix3fv(this.uMatrix, false, matrix);

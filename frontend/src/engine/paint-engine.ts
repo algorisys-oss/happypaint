@@ -1882,10 +1882,10 @@ export class PaintEngine {
       // Reservoir muddies faster the wetter the brush and the more it pulls canvas.
       contam: wet ? WET_CONTAM_RATE * strength * mix : 0,
       pigment: wet?.pigment ?? false,
-      // Impasto (wet-engine Phase 3): thick paint builds a height field that
-      // the compositor relief-lights. 0/undefined = flat.
+      // Impasto (wet-engine Phase 3): thick paint builds a per-layer height
+      // field that the compositor relief-lights. 0/undefined = flat.
       impasto:
-        impasto && impasto > 0 && this.heightRenderer.ensure(this.doc.width, this.doc.height)
+        impasto && impasto > 0 && this.heightRenderer.ensure(layer.id, this.doc.width, this.doc.height)
           ? impasto
           : 0,
       sampler,
@@ -1951,7 +1951,7 @@ export class PaintEngine {
         s.prev = stamp;
       }
     }
-    if (heightDabs.length > 0) this.heightRenderer.stamp(heightDabs);
+    if (heightDabs.length > 0) this.heightRenderer.stamp(s.layer.id, heightDabs);
     this.options.onNeedsRender?.();
   }
 
@@ -2060,7 +2060,16 @@ export class PaintEngine {
 
     // A wet session on ANOTHER layer must dry before this layer gets wet.
     if (this.wetSession && this.wetSession.layerId !== layer.id) this.dryWet();
-    if (!this.wetRenderer.ensure(this.doc.width, this.doc.height)) return;
+    // Seed the wet-rect allocation around the first dab; deposits and the
+    // per-step spread grow it on demand (see WetRenderer.ensureRect).
+    const seedR = size / 2 + 8;
+    const seed = {
+      x: first.x - seedR,
+      y: first.y - seedR,
+      width: seedR * 2,
+      height: seedR * 2,
+    };
+    if (!this.wetRenderer.ensure(this.doc.width, this.doc.height, seed)) return;
     if (!this.wetSession) {
       this.wetSession = {
         layerId: layer.id,
@@ -4090,7 +4099,10 @@ export class PaintEngine {
       layer: l,
       pixels: this.readLayerRegion(l, this.fullRect()),
     }));
-    for (const l of doomed) destroyLayer(this.gl, l);
+    for (const l of doomed) {
+      destroyLayer(this.gl, l);
+      this.heightRenderer.release(l.id); // impasto relief dies with the layer
+    }
     loc.container.splice(loc.index, 1);
     this.fixActiveLayer();
     const after = this.captureStructure();
@@ -4131,6 +4143,7 @@ export class PaintEngine {
       gl.COLOR_BUFFER_BIT, gl.NEAREST,
     );
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.heightRenderer.copy(source.id, copy.id); // impasto relief duplicates too
     const index = loc.index + 1;
     loc.container.splice(index, 0, copy);
     this.activeLayerId = copy.id;
@@ -4358,6 +4371,10 @@ export class PaintEngine {
     const lowerTexts = lower.texts;
     blend();
     if (lowerTexts) lower.texts = undefined;
+    // Impasto relief follows the pixels: fold the upper layer's height into
+    // the survivor (dropped when the upper was hidden, like its pixels).
+    if (upper.visible && upper.opacity > 0) this.heightRenderer.merge(upper.id, lower.id);
+    else this.heightRenderer.release(upper.id);
     destroyLayer(this.gl, upper);
     loc.container.splice(loc.index, 1);
     this.activeLayerId = lower.id;
@@ -5137,11 +5154,12 @@ export class PaintEngine {
     if (this.contextLost) return;
     const ss = this.computeSuperSample(viewport.scale);
     this.ensureTextDisplay(ss);
-    // Impasto relief on the final present, when any height has been painted.
-    this.compositor.relief =
-      this.heightRenderer.active && this.heightRenderer.texture
-        ? { texture: this.heightRenderer.texture, ...this.heightRenderer.size }
-        : null;
+    // Impasto relief, shaded per owning layer while compositing (display only).
+    // Drop stale fields first if the document was resized since they were built.
+    this.heightRenderer.prune(this.doc.width, this.doc.height);
+    this.compositor.heights = this.heightRenderer.active
+      ? (layerId) => this.heightRenderer.get(layerId)
+      : null;
     const selTexture = this.activeSelectionTexture();
     this.compositor.render(
       this.doc,
@@ -5250,6 +5268,10 @@ export class PaintEngine {
           erase: false,
           blendMode: 'normal',
           layerId: this.wetSession.layerId,
+          // Wet-rect allocation: the suspended texture covers only this
+          // doc-space rect — the compositor positions it with a sub-rect
+          // matrix instead of assuming doc alignment.
+          rect: this.wetRenderer.suspendedRect,
           scratchTexture: this.scratchTexture,
           scratchFramebuffer: this.scratchFramebuffer,
         };

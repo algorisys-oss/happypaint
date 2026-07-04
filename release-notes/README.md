@@ -33,6 +33,9 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.133.6](0.133.6.md) — Impasto relief stays on its own layer (per-layer height fields; no more leak onto the base layer)
+- [0.133.5](0.133.5.md) — Wet sim memory scales with the wash, not the canvas (wet-rect allocation)
+- [0.133.4](0.133.4.md) — Stirring wet paint makes swirls (vorticity confinement)
 - [0.133.3](0.133.3.md) — The brush shoves wet paint (drag + velocity impulse)
 - [0.133.2](0.133.2.md) — Red into blue no longer turns green (KM hue-arc guard)
 - [0.133.1](0.133.1.md) — Watercolor washes merge instead of shingling (wet-into-wet ridge fix)

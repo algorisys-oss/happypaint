@@ -12,7 +12,8 @@ import type { Rect } from '../history/history';
  * drops — so paint keeps moving after pointer-up and visibly dries.
  *
  * Data (two ping-ponged RGBA16F textures, allocated lazily, freed when dry):
- *  - sim:   r = water amount, g = paper saturation (reserved), b/a = the
+ *  - sim:   r = water amount, g = vorticity ω (curl of the velocity field,
+ *           stored for the next step's confinement force), b/a = the
  *           velocity field in px/step (Phase 4 momentum; height lives in its
  *           own document-level texture, see height-renderer.ts).
  *  - color: premultiplied suspended pigment (what is still moving). The layer
@@ -35,7 +36,20 @@ import type { Rect } from '../history/history';
  * settle blend are linear (mass transport); Kubelka–Munk applies when wet
  * paint composites over dry via the `pigment` blend mode, but suspended
  * mixing here is premultiplied-linear. Selection masks don't clip deposits
- * yet. The sim is document-sized (not wet-rect allocated).
+ * yet.
+ *
+ * **Wet-rect allocation (v0.133.5):** the sim textures are sized to the wet
+ * region, not the document — a small wash on a large canvas no longer costs
+ * 4 × doc-sized RGBA16F textures (~61 MB at 1600×1200). The allocation
+ * carries a doc-space origin (`ox`, `oy`); dab positions are translated to
+ * sim-local on upload (the deposit/drag shaders are unchanged), the settle
+ * pass remaps doc uv → sim uv via `u_simRect`, and the update pass anchors
+ * its fingering noise to doc space via `u_simOrigin` so the paper pattern
+ * survives regrowth. When the session's rect outgrows the allocation
+ * (deposits or the per-step spread), a padded, 64-px-quantized replacement
+ * is allocated and the old state is blitted across at the origin delta —
+ * growth is a pure function of the recorded strokes, so replay is
+ * unaffected.
  */
 
 /** Fixed simulation timestep (ms) — must never depend on wall-clock. */
@@ -103,6 +117,19 @@ const G_SLOPE = 0.16;
 const FINGER_AMP = 0.65;
 const FINGER_CELL = 9.0;
 const DAMP = 0.93;
+/**
+ * Vorticity confinement (Phase-4 follow-up, v0.133.4; Fedkiw's classic
+ * trick). Damping + LINEAR backtrace bleed rotational energy out of the
+ * velocity field, so stirring wet paint produced straight smears instead of
+ * swirls. Each step stores the curl ω = ∂vy/∂x − ∂vx/∂y in the sim's spare
+ * g channel (it advects and drags with the paint for free); the next step
+ * reads the neighbours' |ω| for its gradient and pushes velocity along
+ * N̂ × ω — feeding energy back INTO existing eddies (their centres are |ω|
+ * maxima, so the force circulates around them; it's zero wherever the flow
+ * has no rotation, leaving quiescent washes and pure tilt flows untouched).
+ * One-step-lagged ∇|ω| is the standard formulation; deterministic.
+ */
+const VORT_EPS = 0.5;
 /** Velocity clamp (px/step); also the advection bound the wet rect grows by.
  *  Exported: the engine clamps brush-impulse dab velocities to it. */
 export const V_MAX = 2.0;
@@ -292,15 +319,20 @@ uniform sampler2D u_sim;
 uniform sampler2D u_color;
 uniform vec2 u_texel;
 uniform float u_force;         // 1.0 = settle everything now (dry action)
+uniform vec2 u_docSize;        // layer target size (doc px)
+uniform vec4 u_simRect;        // sim allocation: origin.xy, size.zw (doc px)
 in vec2 v_uv;
 out vec4 outColor;
 ${SETTLE_RATE_GLSL}
 
 void main() {
-  vec4 col = texture(u_color, v_uv);
+  // The quad is doc-fullscreen (the target is the LAYER); the sim textures
+  // cover only u_simRect — remap. The scissor keeps us inside the rect.
+  vec2 uv = (v_uv * u_docSize - u_simRect.xy) / u_simRect.zw;
+  vec4 col = texture(u_color, uv);
   if (col.a <= 0.0002) discard;
-  float w = texture(u_sim, v_uv).r;
-  vec2 sf = settleRate(w, v_uv, u_texel);
+  float w = texture(u_sim, uv).r;
+  vec2 sf = settleRate(w, uv, u_texel);
   float dc = max(sf.x, u_force);
   vec4 s = col * dc;
   // Force-dry (💧 Dry / natural session end) settles everything in ONE pass,
@@ -321,6 +353,7 @@ uniform sampler2D u_color;
 uniform vec2 u_texel;
 uniform float u_linear;        // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
 uniform vec2 u_tilt;           // canvas tilt (unit dir × strength 0..1); (0,0) = flat
+uniform vec2 u_simOrigin;      // sim allocation origin (doc px) — anchors noise
 in vec2 v_uv;
 layout(location = 0) out vec4 outSim;
 layout(location = 1) out vec4 outColor;
@@ -380,6 +413,7 @@ void main() {
   float wAvg = 0.0;
   float aNew = col.a;
   vec4 w1px = vec4(0.0); // 1-px ring water (x=left, y=right, z=down, w=up) for ∇w
+  vec4 n1[4];            // full 1-px ring sim samples (curl + ∇|ω| below)
   // Running straight colour + mass for the sequential KM fold. Colours are
   // stored in the doc convention (linear for float docs); the KM basis is
   // fit in sRGB, so decode → mix → re-encode (smudge-shader convention).
@@ -387,10 +421,11 @@ void main() {
   if (u_linear > 0.5) c = lin2srgb(c);
   float mass = col.a;
   for (int i = 0; i < 8; i++) {
-    float wn = texture(u_sim, origin + offs[i]).r;
+    vec4 snb = texture(u_sim, origin + offs[i]);
+    float wn = snb.r;
     vec4 cn = texture(u_color, origin + offs[i]);
     wAvg += wn;
-    if (i < 4) w1px[i] = wn;
+    if (i < 4) { w1px[i] = wn; n1[i] = snb; }
     // Pigment blooms only through water: each exchange is gated by the
     // wetness of the pair, so pigment never crawls across dry paper.
     float lam = ${DIFF_P.toFixed(3)} * 0.125 * smoothstep(0.0, 0.04, min(w, wn));
@@ -438,13 +473,23 @@ void main() {
   grad *= smoothstep(0.02, 0.06, length(grad));
   // Fingering: paper resists the flow unevenly, so fronts break into organic
   // fingers instead of drying as one mathematically smooth (hard) outline.
-  float finger = 1.0 + ${FINGER_AMP.toFixed(2)} * (2.0 * valueNoise(v_uv / u_texel / ${FINGER_CELL.toFixed(1)}) - 1.0);
+  // Noise is anchored in DOC pixels (sim px + origin): the paper pattern
+  // must not shift when the wet-rect allocation grows or between sessions.
+  float finger = 1.0 + ${FINGER_AMP.toFixed(2)} * (2.0 * valueNoise((v_uv / u_texel + u_simOrigin) / ${FINGER_CELL.toFixed(1)}) - 1.0);
+  // Vorticity confinement: curl of the CURRENT field (stored for next step),
+  // force from LAST step's stored ω (sim.g, one-step lag — see VORT_EPS).
+  // Offsets: n1[0]=left, n1[1]=right, n1[2]=up (-y), n1[3]=down (+y).
+  float curl = 0.5 * ((n1[1].a - n1[0].a) - (n1[3].b - n1[2].b));
+  vec2 gradW = 0.5 * vec2(abs(n1[1].g) - abs(n1[0].g), abs(n1[3].g) - abs(n1[2].g));
+  vec2 nHat = gradW / (length(gradW) + 0.00001);
+  vec2 fVort = ${VORT_EPS.toFixed(2)} * vec2(nHat.y, -nHat.x) * sim.g;
   vec2 vNew = sim.ba;
-  vNew += (u_tilt * ${G_TILT.toFixed(3)} - grad * ${G_SLOPE.toFixed(3)}) * (smoothstep(0.1, 0.8, w) * finger);
+  vNew += (u_tilt * ${G_TILT.toFixed(3)} - grad * ${G_SLOPE.toFixed(3)}) * (smoothstep(0.1, 0.8, w) * finger)
+         + fVort * smoothstep(0.1, 0.8, w);
   vNew *= ${DAMP.toFixed(3)} * smoothstep(0.005, 0.04, wNew);
   vNew = clamp(vNew, vec2(-${V_MAX.toFixed(1)}), vec2(${V_MAX.toFixed(1)}));
 
-  outSim = vec4(wNew, sim.g, vNew);
+  outSim = vec4(wNew, curl, vNew);
   outColor = colNew;
 }`;
 
@@ -494,11 +539,14 @@ export class WetRenderer {
   private uSetColor: WebGLUniformLocation | null = null;
   private uSetTexel: WebGLUniformLocation | null = null;
   private uSetForce: WebGLUniformLocation | null = null;
+  private uSetDoc: WebGLUniformLocation | null = null;
+  private uSetRect: WebGLUniformLocation | null = null;
   private uUpdSim: WebGLUniformLocation | null = null;
   private uUpdColor: WebGLUniformLocation | null = null;
   private uUpdTexel: WebGLUniformLocation | null = null;
   private uUpdLinear: WebGLUniformLocation | null = null;
   private uUpdTilt: WebGLUniformLocation | null = null;
+  private uUpdOrigin: WebGLUniformLocation | null = null;
   private tiltX = 0;
   private tiltY = 0;
   /** Scene-linear (float) document — KM mixing sRGB-wraps to match 8-bit. */
@@ -511,8 +559,15 @@ export class WetRenderer {
   private colFbo: (WebGLFramebuffer | null)[] = [null, null];
   private mrtFbo: (WebGLFramebuffer | null)[] = [null, null];
   private cur = 0;
+  /** Sim allocation size (px) — the WET RECT's size, not the document's. */
   private width = 0;
   private height = 0;
+  /** Sim allocation origin in doc px. */
+  private ox = 0;
+  private oy = 0;
+  /** Document size (growth clamp), remembered from ensure(). */
+  private docW = 0;
+  private docH = 0;
 
   private static readonly DAB_FLOATS = 8; // cx, cy, radius, amount, r, g, b, pad
   private static readonly DAB_BATCH = 256;
@@ -542,11 +597,14 @@ export class WetRenderer {
     this.uSetColor = gl.getUniformLocation(this.settleProgram, 'u_color');
     this.uSetTexel = gl.getUniformLocation(this.settleProgram, 'u_texel');
     this.uSetForce = gl.getUniformLocation(this.settleProgram, 'u_force');
+    this.uSetDoc = gl.getUniformLocation(this.settleProgram, 'u_docSize');
+    this.uSetRect = gl.getUniformLocation(this.settleProgram, 'u_simRect');
     this.uUpdSim = gl.getUniformLocation(this.updateProgram, 'u_sim');
     this.uUpdColor = gl.getUniformLocation(this.updateProgram, 'u_color');
     this.uUpdTexel = gl.getUniformLocation(this.updateProgram, 'u_texel');
     this.uUpdLinear = gl.getUniformLocation(this.updateProgram, 'u_linear');
     this.uUpdTilt = gl.getUniformLocation(this.updateProgram, 'u_tilt');
+    this.uUpdOrigin = gl.getUniformLocation(this.updateProgram, 'u_simOrigin');
 
     // Fullscreen quad (settle/update passes).
     const quadVao = gl.createVertexArray();
@@ -645,21 +703,45 @@ export class WetRenderer {
     return this.colTex[this.cur];
   }
 
+  /** Doc-space rect the suspended texture covers (the sim allocation). */
+  get suspendedRect(): Rect {
+    return { x: this.ox, y: this.oy, width: this.width, height: this.height };
+  }
+
   get active(): boolean {
     return this.simTex[0] !== null;
   }
 
-  /** Lazily (re)allocate the sim at the document size. Returns false if unsupported. */
-  ensure(width: number, height: number): boolean {
-    if (!this.supported) return false;
-    if (this.simTex[0] && this.width === width && this.height === height) return true;
-    this.release();
+  /** Allocation padding + quantum: pad absorbs the per-step spread (~4 px)
+   *  for hundreds of steps and the quantum keeps regrowth infrequent. */
+  private static readonly RECT_PAD = 96;
+  private static readonly RECT_QUANTUM = 64;
+
+  /** Pad + quantize a needed doc-space rect, clamped to the document. */
+  private padRect(needed: Rect): Rect {
+    const q = WetRenderer.RECT_QUANTUM;
+    const p = WetRenderer.RECT_PAD;
+    const x0 = Math.max(0, Math.floor((needed.x - p) / q) * q);
+    const y0 = Math.max(0, Math.floor((needed.y - p) / q) * q);
+    const x1 = Math.min(this.docW, Math.ceil((needed.x + needed.width + p) / q) * q);
+    const y1 = Math.min(this.docH, Math.ceil((needed.y + needed.height + p) / q) * q);
+    return { x: x0, y: y0, width: Math.max(q, x1 - x0), height: Math.max(q, y1 - y0) };
+  }
+
+  /** Create the 2× (sim, color, fbos, mrt) set at `w`×`h`, cleared. */
+  private allocTextures(w: number, h: number): {
+    simTex: WebGLTexture[];
+    colTex: WebGLTexture[];
+    simFbo: WebGLFramebuffer[];
+    colFbo: WebGLFramebuffer[];
+    mrtFbo: WebGLFramebuffer[];
+  } {
     const gl = this.gl;
     const make = (): WebGLTexture => {
       const tex = gl.createTexture();
       if (!tex) throw new Error('wet sim texture failed');
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
       // LINEAR (core for 16F in WebGL2): the suspended-color texture doubles
       // as the live preview, and the tilt advection backtraces at fractional
       // texel offsets, so both textures need interpolation.
@@ -677,24 +759,110 @@ export class WetRenderer {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
       return fbo;
     };
+    const out = {
+      simTex: [] as WebGLTexture[],
+      colTex: [] as WebGLTexture[],
+      simFbo: [] as WebGLFramebuffer[],
+      colFbo: [] as WebGLFramebuffer[],
+      mrtFbo: [] as WebGLFramebuffer[],
+    };
     for (const i of [0, 1]) {
-      this.simTex[i] = make();
-      this.colTex[i] = make();
-      this.simFbo[i] = fboFor(this.simTex[i]!);
-      this.colFbo[i] = fboFor(this.colTex[i]!);
+      out.simTex[i] = make();
+      out.colTex[i] = make();
+      out.simFbo[i] = fboFor(out.simTex[i]);
+      out.colFbo[i] = fboFor(out.colTex[i]);
       const mrt = gl.createFramebuffer();
       if (!mrt) throw new Error('wet mrt framebuffer failed');
       gl.bindFramebuffer(gl.FRAMEBUFFER, mrt);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.simTex[i]!, 0);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.colTex[i]!, 0);
-      this.mrtFbo[i] = mrt;
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, out.simTex[i], 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, out.colTex[i], 0);
+      out.mrtFbo[i] = mrt;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.width = width;
-    this.height = height;
+    // Zero both pairs (fresh state; regrowth blits the old region on top).
+    const gl2 = this.gl;
+    gl2.disable(gl2.BLEND);
+    gl2.disable(gl2.SCISSOR_TEST);
+    gl2.clearColor(0, 0, 0, 0);
+    for (const i of [0, 1]) {
+      gl2.bindFramebuffer(gl2.FRAMEBUFFER, out.mrtFbo[i]);
+      gl2.drawBuffers([gl2.COLOR_ATTACHMENT0, gl2.COLOR_ATTACHMENT1]);
+      gl2.viewport(0, 0, w, h);
+      gl2.clear(gl2.COLOR_BUFFER_BIT);
+      gl2.drawBuffers([gl2.COLOR_ATTACHMENT0]);
+    }
+    gl2.bindFramebuffer(gl2.FRAMEBUFFER, null);
+    return out;
+  }
+
+  /**
+   * Lazily allocate the sim sized to `seed` (a doc-space rect, padded and
+   * clamped internally); if a session is already live, grow to include it.
+   * Returns false if unsupported.
+   */
+  ensure(docWidth: number, docHeight: number, seed: Rect): boolean {
+    if (!this.supported) return false;
+    this.docW = docWidth;
+    this.docH = docHeight;
+    if (this.simTex[0]) {
+      this.ensureRect(seed);
+      return true;
+    }
+    const r = this.padRect(seed);
+    const set = this.allocTextures(r.width, r.height);
+    this.simTex = set.simTex;
+    this.colTex = set.colTex;
+    this.simFbo = set.simFbo;
+    this.colFbo = set.colFbo;
+    this.mrtFbo = set.mrtFbo;
+    this.ox = r.x;
+    this.oy = r.y;
+    this.width = r.width;
+    this.height = r.height;
     this.cur = 0;
-    this.clear();
     return true;
+  }
+
+  /** Grow the allocation to cover `needed` (doc-space), preserving state. */
+  private ensureRect(needed: Rect): void {
+    if (!this.simTex[0]) return;
+    const nx0 = Math.max(0, Math.floor(needed.x));
+    const ny0 = Math.max(0, Math.floor(needed.y));
+    const nx1 = Math.min(this.docW, Math.ceil(needed.x + needed.width));
+    const ny1 = Math.min(this.docH, Math.ceil(needed.y + needed.height));
+    if (nx0 >= this.ox && ny0 >= this.oy && nx1 <= this.ox + this.width && ny1 <= this.oy + this.height) {
+      return; // fits
+    }
+    const gl = this.gl;
+    const r = this.padRect({
+      x: Math.min(this.ox, nx0),
+      y: Math.min(this.oy, ny0),
+      width: Math.max(this.ox + this.width, nx1) - Math.min(this.ox, nx0),
+      height: Math.max(this.oy + this.height, ny1) - Math.min(this.oy, ny0),
+    });
+    const set = this.allocTextures(r.width, r.height);
+    // Blit the live state (index cur) into the new set's index 0 at the
+    // origin delta; the other ping-pong index only ever holds scratch.
+    const dx = this.ox - r.x;
+    const dy = this.oy - r.y;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.simFbo[this.cur]);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, set.simFbo[0]);
+    gl.blitFramebuffer(0, 0, this.width, this.height, dx, dy, dx + this.width, dy + this.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.colFbo[this.cur]);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, set.colFbo[0]);
+    gl.blitFramebuffer(0, 0, this.width, this.height, dx, dy, dx + this.width, dy + this.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.releaseTextures();
+    this.simTex = set.simTex;
+    this.colTex = set.colTex;
+    this.simFbo = set.simFbo;
+    this.colFbo = set.colFbo;
+    this.mrtFbo = set.mrtFbo;
+    this.ox = r.x;
+    this.oy = r.y;
+    this.width = r.width;
+    this.height = r.height;
+    this.cur = 0;
   }
 
   /** Zero both ping-pong pairs (fresh wet session). */
@@ -717,9 +885,8 @@ export class WetRenderer {
   deposit(dabs: WetDab[]): void {
     if (!this.active || dabs.length === 0) return;
     const gl = this.gl;
-    // Snapshot the batch region of the suspended colour into the OTHER
-    // ping-pong texture: the pigment pass reads it as "what's under the dab"
-    // for the KM pre-mix (a shader can't read its own render target).
+    // Doc-space batch bbox → grow the allocation if the batch leaves it,
+    // then work in SIM-LOCAL coordinates (dab positions minus the origin).
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
     for (const d of dabs) {
       bx0 = Math.min(bx0, d.x - d.radius - 2);
@@ -727,10 +894,15 @@ export class WetRenderer {
       bx1 = Math.max(bx1, d.x + d.radius + 2);
       by1 = Math.max(by1, d.y + d.radius + 2);
     }
-    const sx0 = Math.max(0, Math.floor(bx0));
-    const sy0 = Math.max(0, Math.floor(by0));
-    const sx1 = Math.min(this.width, Math.ceil(bx1));
-    const sy1 = Math.min(this.height, Math.ceil(by1));
+    this.ensureRect({ x: bx0, y: by0, width: bx1 - bx0, height: by1 - by0 });
+    const ox = this.ox;
+    const oy = this.oy;
+    // Snapshot region (sim-local) for the KM pre-mix / drag "under" reads —
+    // a shader can't read its own render target.
+    const sx0 = Math.max(0, Math.floor(bx0 - ox));
+    const sy0 = Math.max(0, Math.floor(by0 - oy));
+    const sx1 = Math.min(this.width, Math.ceil(bx1 - ox));
+    const sy1 = Math.min(this.height, Math.ceil(by1 - oy));
     const region = sx1 > sx0 && sy1 > sy0;
     const blitRegion = (from: (WebGLFramebuffer | null)[], to: (WebGLFramebuffer | null)[]) => {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from[this.cur]);
@@ -776,8 +948,8 @@ export class WetRenderer {
           for (let i = 0; i < n; i++) {
             const d = dabs[start + i];
             const o = i * WetRenderer.DAB_FLOATS;
-            this.dabData[o] = d.x;
-            this.dabData[o + 1] = d.y;
+            this.dabData[o] = d.x - ox;
+            this.dabData[o + 1] = d.y - oy;
             this.dabData[o + 2] = d.radius;
             this.dabData[o + 3] = d.vx; // a_dab.w = drag.x
             this.dabData[o + 4] = 0;
@@ -820,8 +992,8 @@ export class WetRenderer {
       for (let i = 0; i < n; i++) {
         const d = dabs[start + i];
         const o = i * WetRenderer.DAB_FLOATS;
-        this.dabData[o] = d.x;
-        this.dabData[o + 1] = d.y;
+        this.dabData[o] = d.x - ox;
+        this.dabData[o + 1] = d.y - oy;
         this.dabData[o + 2] = d.radius;
         this.dabData[o + 3] = d.water;
         // STRAIGHT colour — the shader premultiplies by cov (falloff ×
@@ -875,16 +1047,20 @@ export class WetRenderer {
    */
   step(layerFramebuffer: WebGLFramebuffer, rect: Rect, force = false): void {
     if (!this.active) return;
+    // The session rect spreads a few px per step — grow the allocation
+    // before the state can advect/diffuse past the edge.
+    this.ensureRect(rect);
     const gl = this.gl;
     const src = this.cur;
     const dst = 1 - this.cur;
 
+    // 1) Settle old suspended pigment into the layer (reads OLD textures).
+    // Target is the DOC-sized layer: doc viewport, doc-space scissor; the
+    // shader remaps doc uv → sim uv via u_simRect.
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(rect.x, rect.y, rect.width, rect.height);
-
-    // 1) Settle old suspended pigment into the layer (reads OLD textures).
     gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
-    gl.viewport(0, 0, this.width, this.height);
+    gl.viewport(0, 0, this.docW, this.docH);
     gl.useProgram(this.settleProgram);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.simTex[src]);
@@ -894,6 +1070,8 @@ export class WetRenderer {
     gl.uniform1i(this.uSetColor, 1);
     gl.uniform2f(this.uSetTexel, 1 / this.width, 1 / this.height);
     gl.uniform1f(this.uSetForce, force ? 1 : 0);
+    gl.uniform2f(this.uSetDoc, this.docW, this.docH);
+    gl.uniform4f(this.uSetRect, this.ox, this.oy, this.width, this.height);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(this.quadVao);
@@ -901,6 +1079,8 @@ export class WetRenderer {
     gl.disable(gl.BLEND);
 
     // 2) Update the sim (MRT write into the other pair; same OLD inputs).
+    // Target is the SIM-sized pair: sim viewport, sim-local scissor.
+    gl.scissor(rect.x - this.ox, rect.y - this.oy, rect.width, rect.height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.mrtFbo[dst]);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.viewport(0, 0, this.width, this.height);
@@ -914,6 +1094,7 @@ export class WetRenderer {
     gl.uniform2f(this.uUpdTexel, 1 / this.width, 1 / this.height);
     gl.uniform1f(this.uUpdLinear, this.linearDocs ? 1 : 0);
     gl.uniform2f(this.uUpdTilt, this.tiltX, this.tiltY);
+    gl.uniform2f(this.uUpdOrigin, this.ox, this.oy);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     gl.bindVertexArray(null);
@@ -931,8 +1112,8 @@ export class WetRenderer {
     this.clear();
   }
 
-  /** Free the sim textures (fully dry, document closed, or context lost). */
-  release(): void {
+  /** Delete the current GL texture/fbo set (regrowth swaps in a new one). */
+  private releaseTextures(): void {
     const gl = this.gl;
     for (const i of [0, 1]) {
       if (this.simFbo[i]) gl.deleteFramebuffer(this.simFbo[i]);
@@ -943,7 +1124,13 @@ export class WetRenderer {
       this.simFbo[i] = this.colFbo[i] = this.mrtFbo[i] = null;
       this.simTex[i] = this.colTex[i] = null;
     }
+  }
+
+  /** Free the sim textures (fully dry, document closed, or context lost). */
+  release(): void {
+    this.releaseTextures();
     this.width = this.height = 0;
+    this.ox = this.oy = 0;
   }
 
   dispose(): void {

@@ -149,8 +149,8 @@ export interface BrushSettings {
    */
   fluid?: { water: number; pigment: number };
   /**
-   * Impasto (wet-engine Phase 3): thick paint. Each wet dab also builds up a
-   * document-level height field that the compositor relief-lights, so strokes
+   * Impasto (wet-engine Phase 3): thick paint. Each wet dab also builds up
+   * the layer's height field that the compositor relief-lights, so strokes
    * catch light along their ridges. `depth` 0..1. Only wet (smudge-path)
    * brushes build height today. Requires float render targets.
    */
