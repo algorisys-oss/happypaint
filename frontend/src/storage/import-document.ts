@@ -30,7 +30,11 @@ export async function decodedToStored(
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
-    if (n.png && n.bbox) {
+    if (n.tiles) {
+      // v7 tiled layer: the tiles ARE the store form — straight pass-through,
+      // no decode/re-encode (and the open path primes the save cache from them).
+      node.tiles = n.tiles;
+    } else if (n.png && n.bbox) {
       const bmp = await createImageBitmap(n.png);
       const c = document.createElement('canvas');
       c.width = width;

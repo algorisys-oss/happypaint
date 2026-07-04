@@ -30,7 +30,10 @@ const MAGIC = 'HPNT';
 // (still read via back-compat); v2 added doc.dpi.
 // v5: per-layer non-destructive masks (full-canvas grayscale PNG chunk).
 // v6: vector path (object) layers (node.paths[]); additive — v≤5 files read fine.
-const VERSION = 6;
+// v7: tiled layer pixels (node.tiles[] — non-empty 256² tile PNGs, deduped
+// across the file by content hash) replace bbox+chunk on write; v≤6 files
+// (bbox + cropped PNG) still read fine.
+const VERSION = 7;
 const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
 
 export const HAPPYPAINT_EXT = '.happypaint';
@@ -69,6 +72,9 @@ interface ManifestNode {
   bbox?: { x: number; y: number; width: number; height: number };
   /** Layer pixels; absent for groups and empty layers. */
   chunk?: ManifestChunk;
+  /** Tiled layer pixels (v7+): non-empty 256² tiles; identical tiles share a
+   *  chunk (content-hash dedup). Present ⇒ `bbox`/`chunk` absent. */
+  tiles?: Array<{ key: number; hash?: string; chunk: ManifestChunk }>;
   /** Non-destructive mask (full-canvas grayscale PNG); absent = none (v5+). */
   mask?: ManifestChunk;
   /** Present ⇒ text (vector/object) layer (v4+). */
@@ -115,6 +121,8 @@ export interface DecodedNode {
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
   png?: Blob;
+  /** Tiled layer pixels (v7+ files); [] = blank layer. */
+  tiles?: Array<{ key: number; hash?: string; png: Blob }>;
   /** Non-destructive mask (full-canvas grayscale PNG); absent = none. */
   maskPng?: Blob;
   /** Present ⇒ text (vector/object) layer. */
@@ -160,6 +168,16 @@ export async function encodeHappyPaint(
     offset += b.size;
     return ref;
   };
+  // Content-hash dedup for tiled layers: identical tiles (flat fills, repeated
+  // texture) are written once and referenced from every occurrence.
+  const tileChunkByHash = new Map<string, ManifestChunk>();
+  const pushTile = (hash: string, b: Blob): ManifestChunk => {
+    const hit = tileChunkByHash.get(hash);
+    if (hit && hit.len === b.size) return hit;
+    const ref = push(b);
+    tileChunkByHash.set(hash, ref);
+    return ref;
+  };
 
   const thumb = thumbnail ? push(thumbnail) : undefined;
 
@@ -176,7 +194,9 @@ export async function encodeHappyPaint(
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
-    if (n.png && n.bbox) {
+    if (n.tiles) {
+      m.tiles = n.tiles.map((t) => ({ key: t.key, hash: t.hash, chunk: pushTile(t.hash, t.png) }));
+    } else if (n.png && n.bbox) {
       m.bbox = n.bbox;
       m.chunk = push(n.png);
     }
@@ -234,6 +254,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       };
     }
     const png = slice(n.chunk, 'image/png');
+    const tiles = n.tiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
     const maskPng = slice(n.mask, 'image/png');
     // Back-compat: v3 files carry a single `text`; lift it into `texts`.
     const texts = n.texts ?? (n.text ? [n.text] : undefined);
@@ -241,7 +262,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha,
-      bbox: n.bbox, png: png ?? undefined, maskPng: maskPng ?? undefined, texts, paths: n.paths,
+      bbox: n.bbox, png: png ?? undefined, tiles, maskPng: maskPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
   };

@@ -20,7 +20,7 @@ export interface TileRect {
 }
 
 /** Pack a tile's (tileX, tileY) into one int (tileX in the high 16 bits). */
-function packTile(tx: number, ty: number): number {
+export function packTile(tx: number, ty: number): number {
   return ((tx & 0xffff) << 16) | (ty & 0xffff);
 }
 
@@ -110,6 +110,32 @@ export function diffRegionTiles(
     before: sliceSubRect(before, rect, sub),
     after: sliceSubRect(after, rect, sub),
   }));
+}
+
+/** True when a tile's RGBA pixels are fully transparent (alpha all zero) —
+ *  such tiles are simply not stored by the tiled persistence forms. */
+export function tileIsTransparent(px: Uint8Array | Float32Array): boolean {
+  for (let i = 3; i < px.length; i += 4) {
+    if (px[i] !== 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Content hash of a tile's pixels for the save cache / file dedup: two
+ * FNV-1a 32-bit passes with different offset bases over the raw bytes,
+ * formatted as one hex string (~64-bit collision space — a collision would
+ * silently persist a stale tile, so one 32-bit hash is not enough).
+ */
+export function tileHash(px: Uint8Array | Float32Array): string {
+  const bytes = px instanceof Float32Array ? new Uint8Array(px.buffer, px.byteOffset, px.byteLength) : px;
+  let a = 0x811c9dc5;
+  let b = 0xcbf29ce4;
+  for (let i = 0; i < bytes.length; i++) {
+    a = Math.imul(a ^ bytes[i], 0x01000193) >>> 0;
+    b = Math.imul(b ^ bytes[i], 0x01000197) >>> 0;
+  }
+  return `${a.toString(16)}-${b.toString(16)}`;
 }
 
 /** A tile key → its document-space rect, clamped to the doc; null if entirely

@@ -1305,7 +1305,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       exportHappyPaint: async () => {
-        const nodes = await engine.serializeLayersForFile();
+        const nodes = await engine.serializeLayersTiled();
         const composite = engine.compositeToCanvas();
         let thumbnail: Blob | null = null;
         if (composite) {
@@ -1391,6 +1391,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       setSaveStatus('saving');
       try {
         const layers = await engine.serializeLayers();
+        // Diagnostics for the incremental tile save (also read by E2E tests).
+        const ts = engine.lastTileSaveStats;
+        console.debug(`[tile-save] encoded=${ts.encoded} reused=${ts.reused} blank=${ts.blank}`);
         const composite = engine.compositeToCanvas();
         let thumbnail: Blob | null = null;
         if (composite) {

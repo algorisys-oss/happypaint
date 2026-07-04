@@ -19,7 +19,7 @@ import type { Rgb } from './color/color';
 import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
-import { diffRegionTiles, tileKeyToRect } from './history/tile-grid';
+import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect } from './history/tile-grid';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
@@ -75,6 +75,14 @@ export type { DocTransform };
  */
 
 /** A decoded saved node, ready for GPU upload (children ⇒ group). */
+/** One stored 256² tile of a layer: grid key (packTile), content hash (save
+ *  cache + file dedup) and the tile's straight-alpha PNG. */
+export interface TilePng {
+  key: number;
+  hash: string;
+  png: Blob;
+}
+
 export interface InitialNode {
   /** Preserved on load when present (replay needs ids to match the command log). */
   id?: string;
@@ -87,6 +95,9 @@ export interface InitialNode {
   alphaLock?: boolean;
   inheritAlpha?: boolean;
   bitmap?: ImageBitmap;
+  /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
+   *  save-cache so the first autosave after open re-encodes nothing. */
+  tilePrime?: TilePng[];
   /** Non-destructive mask bitmap (grayscale coverage); rebuilt into the mask FBO. */
   maskBitmap?: ImageBitmap;
   /** Present ⇒ rebuild as a text (vector/object) layer. */
@@ -175,7 +186,10 @@ export interface SerializedNode {
   locked?: boolean;
   alphaLock?: boolean;
   inheritAlpha?: boolean;
+  /** @deprecated pre-tiling full-canvas PNG; new saves write `tiles` instead. */
   png?: Blob;
+  /** Layer pixels as non-empty 256² tiles (v0.134.4+; [] = blank layer). */
+  tiles?: TilePng[];
   /** Non-destructive mask as a full-canvas PNG (grayscale coverage); absent = none. */
   maskPng?: Blob;
   /** Present ⇒ text (vector/object) layer (keeps it re-editable after reload). */
@@ -209,6 +223,8 @@ export interface FileLayerData {
   bbox?: { x: number; y: number; width: number; height: number };
   /** Cropped PNG (straight alpha); omitted for groups and empty layers. */
   png?: Blob;
+  /** Tiled pixels (serializeLayersTiled, file format v7); bbox/png absent. */
+  tiles?: TilePng[];
   /** Non-destructive mask as a full-canvas PNG (grayscale); absent = none. */
   maskPng?: Blob;
   /** Present ⇒ text (vector/object) layer. */
@@ -4432,11 +4448,83 @@ export class PaintEngine {
 
   // ── Persistence & export ──
 
+  /** Tile save-cache: per layer, per grid key, the last-encoded tile (content
+   *  hash + PNG). Autosave re-encodes only tiles whose hash changed — the
+   *  incremental-save win of file tiling (decision #8). Keyed off the doc
+   *  size string so a canvas resize invalidates everything. */
+  private tileSaveCache = new Map<string, Map<number, TilePng>>();
+  private tileSaveDims = '';
+  /** Stats of the most recent tiled serialize (verification/diagnostics). */
+  lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
+
   /**
-   * Snapshot the layer tree — pixels as PNG blobs (straight alpha) plus
-   * metadata — for IndexedDB storage.
+   * Encode a layer's pixels as non-empty 256² tiles, reusing cached PNGs for
+   * tiles whose content hash is unchanged since the last serialize. Returns
+   * [] for a blank layer. One full-canvas GPU readback per layer (same as the
+   * old whole-layer path) — the saving is in the PNG encodes, which dominate.
+   */
+  private async layerTiles(layer: Layer): Promise<TilePng[]> {
+    const { width: w, height: h } = this.doc;
+    const dims = `${w}x${h}`;
+    if (this.tileSaveDims !== dims) {
+      this.tileSaveCache.clear();
+      this.tileSaveDims = dims;
+    }
+    let cache = this.tileSaveCache.get(layer.id);
+    if (!cache) {
+      cache = new Map();
+      this.tileSaveCache.set(layer.id, cache);
+    }
+    const pixels = this.readLayerRegion(layer, this.fullRect());
+    const out: TilePng[] = [];
+    for (let ty = 0; ty * TILE_SIZE < h; ty++) {
+      for (let tx = 0; tx * TILE_SIZE < w; tx++) {
+        const key = packTile(tx, ty);
+        const rect = {
+          x: tx * TILE_SIZE,
+          y: ty * TILE_SIZE,
+          width: Math.min(TILE_SIZE, w - tx * TILE_SIZE),
+          height: Math.min(TILE_SIZE, h - ty * TILE_SIZE),
+        };
+        const px = extractRegion(pixels, w, rect);
+        if (tileIsTransparent(px)) {
+          cache.delete(key);
+          this.lastTileSaveStats.blank++;
+          continue;
+        }
+        const hash = tileHash(px);
+        const hit = cache.get(key);
+        if (hit && hit.hash === hash) {
+          out.push(hit);
+          this.lastTileSaveStats.reused++;
+          continue;
+        }
+        const png = await canvasToBlob(pixelsToCanvas(px, rect.width, rect.height), 'image/png');
+        const tile: TilePng = { key, hash, png };
+        cache.set(key, tile);
+        out.push(tile);
+        this.lastTileSaveStats.encoded++;
+      }
+    }
+    return out;
+  }
+
+  /** Drop save-cache entries for layers that no longer exist. */
+  private pruneTileSaveCache(): void {
+    const live = new Set(flattenPaintLayers(this.doc.layers).map((l) => l.id));
+    for (const id of this.tileSaveCache.keys()) {
+      if (!live.has(id)) this.tileSaveCache.delete(id);
+    }
+  }
+
+  /**
+   * Snapshot the layer tree — pixels as non-empty 256² tiles (incremental:
+   * unchanged tiles reuse their cached PNG) plus metadata — for IndexedDB
+   * storage. Masks stay full-canvas PNGs.
    */
   async serializeLayers(): Promise<SerializedNode[]> {
+    this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
+    this.pruneTileSaveCache();
     const out: SerializedNode[] = [];
     for (const node of this.doc.layers) {
       if (isGroup(node)) {
@@ -4495,7 +4583,7 @@ export class PaintEngine {
   }
 
   private async serializeLayer(layer: Layer): Promise<SerializedNode> {
-    const png = await canvasToBlob(this.layerToCanvas(layer), 'image/png');
+    const tiles = layer.adjustmentKind ? undefined : await this.layerTiles(layer);
     const maskPng = await this.maskToBlob(layer);
     return {
       id: layer.id,
@@ -4511,9 +4599,44 @@ export class PaintEngine {
       paths: layer.paths,
       adjustmentKind: layer.adjustmentKind,
       adjustmentParams: layer.adjustmentParams,
-      png,
+      tiles,
       maskPng,
     };
+  }
+
+  /**
+   * Serialize the document for the native file (format v7): each paint layer
+   * as non-empty 256² tiles, sharing the same incremental save-cache as
+   * serializeLayers. The encoder dedups identical tiles across the file by
+   * their content hash. (PSD export and recordings keep the bbox form —
+   * serializeLayersForFile.)
+   */
+  async serializeLayersTiled(): Promise<FileLayerData[]> {
+    this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
+    this.pruneTileSaveCache();
+    const walk = async (node: LayerNode): Promise<FileLayerData> => {
+      if (isGroup(node)) {
+        const children: FileLayerData[] = [];
+        for (const c of node.children) children.push(await walk(c));
+        return {
+          id: node.id, name: node.name, visible: node.visible,
+          opacity: node.opacity, blendMode: node.blendMode, children,
+        };
+      }
+      const maskPng = await this.maskToBlob(node);
+      const base: FileLayerData = {
+        id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
+        blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
+        alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
+        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
+      };
+      // Adjustment layers carry no pixels — persist just the recipe.
+      if (node.adjustmentKind) return base;
+      return { ...base, tiles: await this.layerTiles(node) };
+    };
+    const out: FileLayerData[] = [];
+    for (const node of this.doc.layers) out.push(await walk(node));
+    return out;
   }
 
   /** Full-canvas PNG of a layer's mask (grayscale coverage), or undefined. */
@@ -4539,11 +4662,6 @@ export class PaintEngine {
       gl.readPixels(0, 0, this.doc.width, this.doc.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return pixelsToCanvas(pixels, this.doc.width, this.doc.height);
-  }
-
-  private layerToCanvas(layer: Layer): HTMLCanvasElement {
-    const pixels = this.readLayerRegion(layer, this.fullRect());
     return pixelsToCanvas(pixels, this.doc.width, this.doc.height);
   }
 
@@ -4607,6 +4725,12 @@ export class PaintEngine {
       if (s.adjustmentKind) {
         layer.adjustmentKind = s.adjustmentKind;
         layer.adjustmentParams = s.adjustmentParams ?? defaultParams(s.adjustmentKind);
+      }
+      if (s.tilePrime && s.tilePrime.length > 0) {
+        // The loaded pixels came from exactly these tiles — prime the save
+        // cache so the first autosave after open re-encodes nothing.
+        this.tileSaveCache.set(layer.id, new Map(s.tilePrime.map((t) => [t.key, t])));
+        this.tileSaveDims = `${this.doc.width}x${this.doc.height}`;
       }
       if (s.bitmap) {
         gl.bindTexture(gl.TEXTURE_2D, layer.texture);

@@ -82,6 +82,7 @@ import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
 import { loadLastUsed } from '../state/last-used';
+import { tilesToBitmap } from '../storage/tile-pixels';
 import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
 import { embedIcc } from '../utils/image-icc';
@@ -159,12 +160,20 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     }
     // Adjustment layers carry no pixels — rebuild from the recipe alone.
     if (n.adjustmentKind) return { ...common };
-    if (!n.png) return null;
     try {
-      const bitmap = await createImageBitmap(n.png);
       const maskBitmap = n.maskPng
         ? await createImageBitmap(n.maskPng).catch(() => undefined)
         : undefined;
+      // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
+      // prime the engine's save cache so the first autosave re-encodes nothing.
+      if (n.tiles) {
+        const bitmap =
+          (await tilesToBitmap(n.tiles, stored.meta.width, stored.meta.height)) ?? undefined;
+        const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob } => !!t.hash);
+        return { ...common, bitmap, maskBitmap, tilePrime };
+      }
+      if (!n.png) return null;
+      const bitmap = await createImageBitmap(n.png);
       return { ...common, bitmap, maskBitmap };
     } catch {
       // Corrupt layer blob — skip it rather than refusing to open the doc.

@@ -34,8 +34,10 @@ export interface StoredNode {
   alphaLock?: boolean;
   /** Inherit-alpha flag (paint layers) — clip to the composite below. */
   inheritAlpha?: boolean;
-  /** Layer pixels encoded as PNG (absent for groups). */
+  /** @deprecated pre-v0.134.4 full-canvas layer PNG; new saves write `tiles`. */
   png?: Blob;
+  /** Layer pixels as non-empty 256² tiles (v0.134.4+; [] = blank layer). */
+  tiles?: { key: number; hash?: string; png: Blob }[];
   /** Non-destructive mask as a full-canvas PNG (grayscale); absent = no mask. */
   maskPng?: Blob;
   /** Present ⇒ a text (vector/object) layer (re-editable after reload). */
