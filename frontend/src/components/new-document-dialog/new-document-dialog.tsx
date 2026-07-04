@@ -23,13 +23,16 @@ export interface NewDocumentSpec {
   paper?: { grainId: string; scale?: number; strength: number };
 }
 
-/** Paper presets for the wet sim: grain id + tuned strength. Smooth = none. */
-const PAPERS: { id: string; label: string; grainId?: string; strength?: number; hint: string }[] = [
+/** Paper presets for the wet sim: grain id + tuned strength + tile scale.
+ *  Scale enlarges the grain tile so the pattern reads at painting size —
+ *  at native (1×) scale every pattern collapses into per-pixel speckle and
+ *  the papers all look alike (user report, v0.136.1). Smooth = none. */
+const PAPERS: { id: string; label: string; grainId?: string; strength?: number; scale?: number; hint: string }[] = [
   { id: 'smooth', label: 'Smooth', hint: 'Hot-press: washes spread evenly (the previous behaviour)' },
-  { id: 'rough', label: 'Rough', grainId: 'rough', strength: 0.85, hint: 'Cold-press: ragged blooms, strong granulation' },
-  { id: 'paper', label: 'Fine grain', grainId: 'paper', strength: 0.6, hint: 'Light tooth — subtle texture in washes' },
-  { id: 'canvas', label: 'Canvas', grainId: 'canvas', strength: 0.75, hint: 'Woven texture shows through wet paint' },
-  { id: 'linen', label: 'Linen', grainId: 'linen', strength: 0.7, hint: 'Fine diagonal weave' },
+  { id: 'rough', label: 'Rough', grainId: 'rough', strength: 0.85, scale: 2.2, hint: 'Cold-press: broad ragged blooms, strong granulation' },
+  { id: 'paper', label: 'Fine grain', grainId: 'paper', strength: 0.6, scale: 1.2, hint: 'Light tooth — subtle, tight texture in washes' },
+  { id: 'canvas', label: 'Canvas', grainId: 'canvas', strength: 0.75, scale: 3.2, hint: 'Woven cloth texture shows through wet paint' },
+  { id: 'linen', label: 'Linen', grainId: 'linen', strength: 0.7, scale: 2.6, hint: 'Diagonal weave — finer than canvas' },
 ];
 
 const DEPTHS: { value: ColorDepth; label: string; hint: string }[] = [
@@ -153,7 +156,7 @@ const NewDocumentDialog: Component<{
       dpi: clampDpi(dpi()),
       depth: depth(),
       colorSpace: COLOR_SPACE_UI && p3Supported ? colorSpace() : 'srgb',
-      paper: pp?.grainId ? { grainId: pp.grainId, strength: pp.strength ?? 0.7 } : undefined,
+      paper: pp?.grainId ? { grainId: pp.grainId, strength: pp.strength ?? 0.7, scale: pp.scale } : undefined,
     });
   };
 

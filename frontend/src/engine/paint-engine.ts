@@ -94,6 +94,7 @@ export interface InitialNode {
   clipped?: boolean;
   locked?: boolean;
   alphaLock?: boolean;
+  metallic?: number;
   inheritAlpha?: boolean;
   bitmap?: ImageBitmap;
   /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
@@ -173,6 +174,8 @@ export interface LayerMeta {
   alphaLock: boolean;
   /** Inherit alpha — clip to the composite below (paint layers only). */
   inheritAlpha: boolean;
+  /** Metallic paint strength (0/undefined = off; paint layers only). */
+  metallic?: number;
   /** True ⇒ the layer has a non-destructive mask. */
   hasMask: boolean;
   /** True ⇒ painting/erasing targets the mask, not the layer colour. */
@@ -201,6 +204,7 @@ export interface SerializedNode {
   clipped?: boolean;
   locked?: boolean;
   alphaLock?: boolean;
+  metallic?: number;
   inheritAlpha?: boolean;
   /** @deprecated pre-tiling full-canvas PNG; new saves write `tiles` instead. */
   png?: Blob;
@@ -236,6 +240,7 @@ export interface FileLayerData {
   clipped?: boolean;
   locked?: boolean;
   alphaLock?: boolean;
+  metallic?: number;
   inheritAlpha?: boolean;
   /** Content bounds in doc px; omitted for groups and empty layers. */
   bbox?: { x: number; y: number; width: number; height: number };
@@ -2611,6 +2616,7 @@ export class PaintEngine {
       case 'ungroupLayer': this.ungroupLayer(a.id as string); break;
       case 'toggleClipped': this.toggleClipped(a.id as string); break;
       case 'toggleAlphaLock': this.toggleAlphaLock(a.id as string); break;
+      case 'toggleMetallic': this.toggleMetallic(a.id as string); break;
       case 'toggleInheritAlpha': this.toggleInheritAlpha(a.id as string); break;
       case 'addMask': this.addMask(a.id as string); break;
       case 'deleteMask': this.deleteMask(a.id as string); break;
@@ -2687,6 +2693,7 @@ export class PaintEngine {
       clipped: isGroup(n) ? false : n.clipped,
       locked: isGroup(n) ? false : n.locked,
       alphaLock: isGroup(n) ? false : n.alphaLock,
+      metallic: isGroup(n) ? undefined : n.metallic,
       inheritAlpha: isGroup(n) ? false : n.inheritAlpha,
       hasMask: isGroup(n) ? false : !!n.maskTexture,
       maskActive: isGroup(n) ? false : n.maskActive,
@@ -2825,6 +2832,17 @@ export class PaintEngine {
     this.record('toggleAlphaLock', { id });
     loc.node.alphaLock = !loc.node.alphaLock;
     this.layersChanged();
+  }
+
+  /** Toggle metallic paint (v0.136.1): the compositor shades the layer with
+   *  flake glints + colour-tinted specular (shimmers as the canvas rotates). */
+  toggleMetallic(id: string): void {
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node)) return;
+    this.record('toggleMetallic', { id });
+    loc.node.metallic = loc.node.metallic ? undefined : 1;
+    this.layersChanged();
+    this.options.onNeedsRender?.();
   }
 
   /** Toggle inherit alpha: clip the layer to the composite of everything below
@@ -4221,6 +4239,7 @@ export class PaintEngine {
     copy.blendMode = source.blendMode;
     copy.clipped = source.clipped;
     copy.alphaLock = source.alphaLock;
+    copy.metallic = source.metallic;
     copy.inheritAlpha = source.inheritAlpha;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.framebuffer);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, copy.framebuffer);
@@ -4655,7 +4674,7 @@ export class PaintEngine {
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
-        alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
+        alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
@@ -4684,6 +4703,7 @@ export class PaintEngine {
       clipped: layer.clipped,
       locked: layer.locked,
       alphaLock: layer.alphaLock,
+      metallic: layer.metallic,
       inheritAlpha: layer.inheritAlpha,
       texts: layer.texts,
       paths: layer.paths,
@@ -4717,7 +4737,7 @@ export class PaintEngine {
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
-        alphaLock: node.alphaLock, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
+        alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskTiles,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
@@ -4808,6 +4828,7 @@ export class PaintEngine {
       layer.clipped = s.clipped ?? false;
       layer.locked = s.locked ?? false;
       layer.alphaLock = s.alphaLock ?? false;
+      layer.metallic = s.metallic;
       layer.inheritAlpha = s.inheritAlpha ?? false;
       const texts = normalizeTexts(s);
       if (texts) layer.texts = texts;

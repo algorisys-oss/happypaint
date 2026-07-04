@@ -6,6 +6,7 @@ import BoxSelect from 'lucide-solid/icons/box-select';
 import Check from 'lucide-solid/icons/check';
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste';
 import Contrast from 'lucide-solid/icons/contrast';
+import Sparkles from 'lucide-solid/icons/sparkles';
 import Copy from 'lucide-solid/icons/copy';
 import Eraser from 'lucide-solid/icons/eraser';
 import Eye from 'lucide-solid/icons/eye';
@@ -51,6 +52,7 @@ import {
   commitLayerProps,
   toggleClipped,
   toggleAlphaLock,
+  toggleMetallic,
   toggleInheritAlpha,
   toggleLocked,
   ungroupLayer,
@@ -1035,6 +1037,11 @@ const LayerMenu: Component = () => {
                     icon={<InheritAlphaIcon size={ICON} />}
                     label={node().inheritAlpha ? 'Release inherit alpha' : 'Inherit alpha'}
                     onSelect={() => toggleInheritAlpha(node().id)}
+                  />
+                  <MenuItem
+                    icon={<Sparkles size={ICON} />}
+                    label={node().metallic ? 'Metallic paint off' : 'Metallic paint'}
+                    onSelect={() => toggleMetallic(node().id)}
                   />
                   <Show when={!node().hasMask}>
                     <MenuItem

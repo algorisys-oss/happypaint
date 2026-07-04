@@ -49,6 +49,9 @@ export interface Layer {
   /** Alpha (transparency) lock: paint recolours only existing pixels; the
    * layer's own alpha/silhouette never changes ("preserve alpha"). */
   alphaLock: boolean;
+  /** Metallic paint (v0.136.1): 0/undefined = off, 1 = full — the compositor
+   *  shades the layer with flake glints + colour-tinted specular. */
+  metallic?: number;
   /** Inherit alpha: the layer is masked by the composited alpha of the layers
    * below it in its container (group, else the document) — like a clipping mask
    * but to the whole stack below, not just the one layer under it. */

@@ -144,6 +144,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       clipped: n.clipped ?? false,
       locked: n.locked ?? false,
       alphaLock: n.alphaLock ?? false,
+      metallic: n.metallic,
       inheritAlpha: n.inheritAlpha ?? false,
       // Back-compat: old docs stored a single `text`; lift into `texts`.
       texts: n.texts ?? (n.text ? [n.text] : undefined),

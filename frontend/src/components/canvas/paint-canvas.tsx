@@ -1257,6 +1257,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ungroupLayer: (id) => engine.ungroupLayer(id),
       toggleClipped: (id) => engine.toggleClipped(id),
       toggleAlphaLock: (id) => engine.toggleAlphaLock(id),
+      toggleMetallic: (id) => {
+        engine.toggleMetallic(id);
+        markDirty();
+      },
       toggleInheritAlpha: (id) => engine.toggleInheritAlpha(id),
       addMask: (id) => engine.addMask(id),
       deleteMask: (id) => engine.deleteMask(id),

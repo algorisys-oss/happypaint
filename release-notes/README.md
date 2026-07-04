@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.136.2](0.136.2.md) — Paper presets are now visually distinct (per-paper tile scales)
+- [0.136.1](0.136.1.md) — Metallic paint: per-layer gold/silver glints that shimmer as the canvas rotates
 - [0.136.0](0.136.0.md) — Live oils: Oil Paint Live stays wet and workable until you dry it
 - [0.135.3](0.135.3.md) — Pencil/Graphite/6B tooth fills when you scrub (grain gate floor)
 - [0.135.2](0.135.2.md) — Canvas no longer nudges while drawing (save-status reflow fix)

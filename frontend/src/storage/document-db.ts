@@ -32,6 +32,8 @@ export interface StoredNode {
   locked?: boolean;
   /** Alpha/transparency-lock flag (paint layers). */
   alphaLock?: boolean;
+  /** Metallic paint strength (v0.136.1); absent = off. */
+  metallic?: number;
   /** Inherit-alpha flag (paint layers) — clip to the composite below. */
   inheritAlpha?: boolean;
   /** @deprecated pre-v0.134.4 full-canvas layer PNG; new saves write `tiles`. */

@@ -73,6 +73,8 @@ interface ManifestNode {
   clipped?: boolean;
   locked?: boolean;
   alphaLock?: boolean;
+  /** Metallic paint (v0.136.1); additive JSON — older readers ignore it. */
+  metallic?: number;
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
   /** Layer pixels; absent for groups and empty layers. */
@@ -126,6 +128,7 @@ export interface DecodedNode {
   clipped?: boolean;
   locked?: boolean;
   alphaLock?: boolean;
+  metallic?: number;
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
   png?: Blob;
@@ -201,7 +204,7 @@ export async function encodeHappyPaint(
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.tiles) {
@@ -276,7 +279,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     return {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };

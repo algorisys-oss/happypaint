@@ -77,8 +77,14 @@ uniform float u_gamut;        // 1 = re-encode sRGB→Display-P3 (final present 
 uniform float u_relief;       // 1 = impasto relief lighting (final present only)
 uniform sampler2D u_height;   // impasto height field (doc-sized, R = height)
 uniform vec2 u_heightTexel;
+uniform float u_metallic;     // per-layer metallic paint strength (0 = off)
+uniform vec2 u_lightRot;      // cos/sin of the canvas rotation (glints shimmer)
+uniform vec2 u_metalDoc;      // doc size in px (flake noise is doc-anchored)
 in vec2 v_uv;
 out vec4 outColor;
+float mhash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
 void main() {
   float keep = 1.0;
   if (u_maskMode > 0.5) keep = texture(u_selMask, v_uv).r;
@@ -94,16 +100,36 @@ void main() {
     float hu = texture(u_height, v_uv - vec2(0.0, u_heightTexel.y)).r;
     float hd = texture(u_height, v_uv + vec2(0.0, u_heightTexel.y)).r;
     float amt = smoothstep(0.02, 0.25, max(max(hl, hr), max(hu, hd)));
+    vec3 n = normalize(vec3((hl - hr) * 9.0, (hu - hd) * 9.0, 1.0));
     if (amt > 0.0) {
       // Strong normal response on purpose: stroke-edge height gradients are
       // only a few % per px, and a timid scale shades flanks by ~1 lum —
       // invisible. Impasto should read like Fresco's thick paint.
-      vec3 n = normalize(vec3((hl - hr) * 9.0, (hu - hd) * 9.0, 1.0));
       vec3 L = normalize(vec3(-0.45, -0.6, 0.66));
       float diff = clamp(dot(n, L), 0.0, 1.0);
       float spec = pow(clamp(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 22.0);
       c.rgb *= mix(1.0, 0.62 + 0.62 * diff, amt);
       c.rgb += spec * 0.3 * amt * c.a;
+    }
+    // Metallic paint (v0.136.1, per layer): flake micro-normals + the paint's
+    // own colour tinting the reflection (gold reflects gold). Flakes are a
+    // static doc-anchored hash (deterministic replays); the light azimuth
+    // follows the canvas ROTATION, so turning the canvas shimmers the metal
+    // like tilting a gilded page. Rides the impasto normal when heights
+    // exist; flat metallic strokes still glint from the flakes alone.
+    if (u_metallic > 0.003 && c.a > 0.003) {
+      vec3 straight = c.rgb / max(c.a, 1e-4);
+      vec2 fp = floor(v_uv * u_metalDoc);
+      vec2 fj = vec2(mhash(fp), mhash(fp + 17.7)) - 0.5;
+      vec3 nm = normalize(vec3(n.xy * 2.0 + fj * 1.6, 1.0));
+      vec3 Lm = normalize(vec3(
+        -0.45 * u_lightRot.x + 0.6 * u_lightRot.y,
+        -0.6 * u_lightRot.x + 0.45 * u_lightRot.y,
+        0.66));
+      float diffM = clamp(dot(nm, Lm), 0.0, 1.0);
+      float specM = pow(clamp(dot(reflect(-Lm, nm), vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 22.0);
+      vec3 metal = straight * (0.30 + 0.55 * diffM) + straight * specM * 1.5 + vec3(specM * 0.22);
+      c.rgb = mix(c.rgb, min(metal, vec3(1.0)) * c.a, u_metallic);
     }
   }
   // Scene-linear present: encode straight color to sRGB for the display, then
@@ -448,6 +474,13 @@ export class Compositor {
    *  separate into inks, print on the modelled coated press. Non-destructive. */
   softProof = false;
   private readonly uProof: WebGLUniformLocation | null;
+  private readonly uMetallic: WebGLUniformLocation | null;
+  private readonly uLightRot: WebGLUniformLocation | null;
+  private readonly uMetalDoc: WebGLUniformLocation | null;
+  /** Canvas rotation at the current render (metallic glints shimmer with it). */
+  private viewRotation = 0;
+  /** 1×1 zero height — lets flat metallic layers run the relief pass. */
+  private blackHeight: WebGLTexture | null = null;
   /** Set by the engine so adjustment layers can run a filter pass at composite
    *  time over the stack below them. Null ⇒ adjustment layers no-op. */
   adjust: AdjustmentRenderer | null = null;
@@ -496,6 +529,9 @@ export class Compositor {
     this.uRelief = gl.getUniformLocation(this.program, 'u_relief');
     this.uHeightTexel = gl.getUniformLocation(this.program, 'u_heightTexel');
     this.uGamut = gl.getUniformLocation(this.program, 'u_gamut');
+    this.uMetallic = gl.getUniformLocation(this.program, 'u_metallic');
+    this.uLightRot = gl.getUniformLocation(this.program, 'u_lightRot');
+    this.uMetalDoc = gl.getUniformLocation(this.program, 'u_metalDoc');
     gl.useProgram(this.program);
     gl.uniform1f(this.uMaskMode, 0);
     gl.uniform1f(this.uGrayscale, 0);
@@ -503,6 +539,9 @@ export class Compositor {
     gl.uniform1f(this.uOetf, 0);
     gl.uniform1f(this.uGamut, 0);
     gl.uniform1f(this.uRelief, 0);
+    gl.uniform1f(this.uMetallic, 0);
+    gl.uniform2f(this.uLightRot, 1, 0);
+    this.blackHeight = createTexture(gl, 1, 1);
     gl.uniform1i(gl.getUniformLocation(this.program, 'u_height'), 6); // height lives on unit 6
     gl.uniform1i(this.uSelMask, 1); // mask always lives on unit 1
     this.antsProgram = createProgram(gl, VERTEX_SRC, ANTS_FRAGMENT_SRC, { a_pos: 0 });
@@ -565,6 +604,7 @@ export class Compositor {
   ): void {
     const gl = this.gl;
     this.currentSS = superSample;
+    this.viewRotation = viewport.rotation;
     // Supersample: composite into a stage `ss`× the document so text layers
     // (which carry an `ss`× display texture) stay crisp when zoomed in. Paint
     // layers just upscale into it (same as before). Geometry is in doc/unit-quad
@@ -748,7 +788,9 @@ export class Compositor {
   private shadedLayerTex(layer: Layer, doc: Size): WebGLTexture {
     const base = this.layerTex(layer);
     const h = this.heights?.(layer.id);
-    if (!h) return base;
+    const metallic = layer.metallic ?? 0;
+    // No impasto heights and not metallic → nothing to shade.
+    if (!h && metallic <= 0) return base;
     const gl = this.gl;
     if (!this.reliefFramebuffer) {
       const size = this.scratchSize ?? doc;
@@ -760,12 +802,18 @@ export class Compositor {
     gl.viewport(0, 0, doc.width, doc.height);
     gl.disable(gl.BLEND);
     gl.activeTexture(gl.TEXTURE6);
-    gl.bindTexture(gl.TEXTURE_2D, h.texture);
+    // Flat metallic layers still glint: a 1×1 zero height keeps the relief
+    // pass valid (n = (0,0,1)) while the flake normals do the sparkling.
+    gl.bindTexture(gl.TEXTURE_2D, h?.texture ?? this.blackHeight);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1f(this.uRelief, 1);
-    gl.uniform2f(this.uHeightTexel, 1 / h.width, 1 / h.height);
+    gl.uniform2f(this.uHeightTexel, h ? 1 / h.width : 1, h ? 1 / h.height : 1);
+    gl.uniform1f(this.uMetallic, metallic);
+    gl.uniform2f(this.uLightRot, Math.cos(this.viewRotation), Math.sin(this.viewRotation));
+    gl.uniform2f(this.uMetalDoc, doc.width, doc.height);
     this.drawQuad(base, DOC_SPACE_MATRIX, 1);
     gl.uniform1f(this.uRelief, 0);
+    gl.uniform1f(this.uMetallic, 0);
     gl.enable(gl.BLEND);
     return this.reliefTexture!;
   }

@@ -185,7 +185,13 @@ const Docs: Component = () => {
             </li>
             <li>
               <strong>Layers panel</strong> — the layer stack with opacity, blend
-              mode, masks, and per-layer actions.
+              mode, masks, and per-layer actions. The layer menu's{' '}
+              <strong>Metallic paint</strong> toggle turns a layer's paint into
+              metal: flake glints and the paint's own colour tinting the
+              reflection (gold paint glints gold) — and the shimmer{' '}
+              <strong>moves as you rotate the canvas</strong>, like tilting a
+              gilded page. Pairs beautifully with the thick Impasto/Oil
+              brushes, whose ridges catch the light.
             </li>
             <li>
               <strong>Dockable panels</strong> — drag the <em>Layers</em>,{' '}
