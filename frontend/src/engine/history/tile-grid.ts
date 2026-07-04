@@ -8,6 +8,8 @@
  * snapshot — and the undo memory — shrinks dramatically.
  */
 
+import type { Rect, TileSnapshot } from './history';
+
 export const TILE_SIZE = 256;
 
 export interface TileRect {
@@ -38,6 +40,76 @@ export function addTilesForBox(set: Set<number>, x0: number, y0: number, x1: num
       set.add(packTile(tx, ty));
     }
   }
+}
+
+/** Copy the sub-rect `sub` (doc coords) out of a rect-relative RGBA buffer. */
+function sliceSubRect(
+  src: Uint8Array | Float32Array,
+  rect: Rect,
+  sub: TileRect,
+): Uint8Array | Float32Array {
+  const out =
+    src instanceof Float32Array
+      ? new Float32Array(sub.width * sub.height * 4)
+      : new Uint8Array(sub.width * sub.height * 4);
+  for (let y = 0; y < sub.height; y++) {
+    const s = ((sub.y - rect.y + y) * rect.width + (sub.x - rect.x)) * 4;
+    out.set(src.subarray(s, s + sub.width * 4), y * sub.width * 4);
+  }
+  return out;
+}
+
+/**
+ * Tile-diff a region snapshot (tile-history phases 2–3): split `rect` (with
+ * rect-relative `before`/`after` RGBA rows) along the document's 256² tile
+ * grid and keep only the tiles whose pixels actually changed.
+ *
+ * Returns the per-tile snapshots to retain — possibly `[]` when the op was a
+ * no-op — or `null` when changed tiles cover ≥75% of the region, where the
+ * single-region entry is the better deal (same memory, one texSubImage2D, no
+ * copies). Compare-then-copy: the (cheap) equality pass runs first so the
+ * dense case allocates nothing.
+ */
+export function diffRegionTiles(
+  rect: Rect,
+  before: Uint8Array | Float32Array,
+  after: Uint8Array | Float32Array,
+): TileSnapshot[] | null {
+  const changed: TileRect[] = [];
+  let changedArea = 0;
+  const tx0 = Math.floor(rect.x / TILE_SIZE);
+  const tx1 = Math.floor((rect.x + rect.width - 1) / TILE_SIZE);
+  const ty0 = Math.floor(rect.y / TILE_SIZE);
+  const ty1 = Math.floor((rect.y + rect.height - 1) / TILE_SIZE);
+  for (let ty = ty0; ty <= ty1; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      const x = Math.max(rect.x, tx * TILE_SIZE);
+      const y = Math.max(rect.y, ty * TILE_SIZE);
+      const x2 = Math.min(rect.x + rect.width, (tx + 1) * TILE_SIZE);
+      const y2 = Math.min(rect.y + rect.height, (ty + 1) * TILE_SIZE);
+      const sub: TileRect = { x, y, width: x2 - x, height: y2 - y };
+      let differs = false;
+      for (let yy = 0; yy < sub.height && !differs; yy++) {
+        const s = ((sub.y - rect.y + yy) * rect.width + (sub.x - rect.x)) * 4;
+        for (let i = s, e = s + sub.width * 4; i < e; i++) {
+          if (before[i] !== after[i]) {
+            differs = true;
+            break;
+          }
+        }
+      }
+      if (differs) {
+        changed.push(sub);
+        changedArea += sub.width * sub.height;
+      }
+    }
+  }
+  if (changedArea >= rect.width * rect.height * 0.75) return null;
+  return changed.map((sub) => ({
+    rect: sub,
+    before: sliceSubRect(before, rect, sub),
+    after: sliceSubRect(after, rect, sub),
+  }));
 }
 
 /** A tile key → its document-space rect, clamped to the doc; null if entirely

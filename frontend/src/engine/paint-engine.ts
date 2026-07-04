@@ -17,9 +17,9 @@ import type { PaintDocument } from './document';
 import { createDocument, destroyDocument, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
 import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
-import type { Rect, TileSnapshot } from './history/history';
+import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
-import { tileKeyToRect } from './history/tile-grid';
+import { diffRegionTiles, tileKeyToRect } from './history/tile-grid';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
@@ -1204,7 +1204,7 @@ export class PaintEngine {
     if (!res) return;
     this.writeLayerRegion(layer, res.rect, res.after);
     this.history.push(
-      createLayerRegionEntry(this.gl, layer, res.rect, res.before, res.after, () => this.contentChanged()),
+      this.buildRegionEntry(layer, res.rect, res.before, res.after),
     );
     this.contentChanged();
   }
@@ -1263,9 +1263,7 @@ export class PaintEngine {
     this.colorDrop = null;
     if (!s || !s.last) return;
     this.history.push(
-      createLayerRegionEntry(this.gl, s.layer, s.last.rect, s.last.before, s.last.after, () =>
-        this.contentChanged(),
-      ),
+      this.buildRegionEntry(s.layer, s.last.rect, s.last.before, s.last.after),
     );
     this.contentChanged();
   }
@@ -1363,7 +1361,7 @@ export class PaintEngine {
     }
     this.writeLayerRegion(layer, rect, pixels);
     this.history.push(
-      createLayerRegionEntry(this.gl, layer, rect, before, pixels, () => this.contentChanged()),
+      this.buildRegionEntry(layer, rect, before, pixels),
     );
     this.contentChanged();
   }
@@ -1657,9 +1655,7 @@ export class PaintEngine {
           this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
         } else {
           this.history.push(
-            createLayerRegionEntry(this.gl, s.layer, this.fullRect(), s.before, after, () =>
-              this.contentChanged(),
-            ),
+            this.buildRegionEntry(s.layer, this.fullRect(), s.before, after),
           );
         }
       } else if (affineMoved) {
@@ -1676,9 +1672,7 @@ export class PaintEngine {
             this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
           } else {
             this.history.push(
-              createLayerRegionEntry(this.gl, s.layer, this.fullRect(), s.before, after, () =>
-                this.contentChanged(),
-              ),
+              this.buildRegionEntry(s.layer, this.fullRect(), s.before, after),
             );
           }
         }
@@ -1701,9 +1695,7 @@ export class PaintEngine {
     layer.name = this.textLayerName(newTexts);
     this.renderTextLayer(layer);
     const after = this.readLayerRegion(layer, this.fullRect());
-    const entry = createLayerRegionEntry(this.gl, layer, this.fullRect(), s.before, after, () =>
-      this.contentChanged(),
-    );
+    const entry = this.buildRegionEntry(layer, this.fullRect(), s.before, after);
     this.history.push({
       bytes: entry.bytes,
       undo: () => {
@@ -1966,7 +1958,7 @@ export class PaintEngine {
     const before = extractRegion(s.beforeFull, this.doc.width, rect);
     const after = this.readLayerRegion(s.layer, rect);
     this.history.push(
-      createLayerRegionEntry(this.gl, s.layer, rect, before, after, () => this.contentChanged()),
+      this.buildRegionEntry(s.layer, rect, before, after),
     );
     this.contentChanged();
   }
@@ -2279,7 +2271,7 @@ export class PaintEngine {
         const before = extractRegion(s.beforeFull, this.doc.width, rect);
         const after = this.readLayerRegion(layer, rect);
         this.history.push(
-          createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+          this.buildRegionEntry(layer, rect, before, after),
         );
       }
     }
@@ -2330,7 +2322,7 @@ export class PaintEngine {
     );
     const after = this.readLayerRegion(layer, rect);
     this.history.push(
-      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+      this.buildRegionEntry(layer, rect, before, after),
     );
     this.contentChanged();
   }
@@ -2710,7 +2702,7 @@ export class PaintEngine {
 
     const after = this.readLayerRegion(layer, rect);
     this.history.push(
-      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+      this.buildRegionEntry(layer, rect, before, after),
     );
     this.contentChanged();
   }
@@ -2894,7 +2886,7 @@ export class PaintEngine {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, after instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, after);
     gl.bindTexture(gl.TEXTURE_2D, null);
     this.history.push(
-      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged(), true),
+      this.buildRegionEntry(layer, rect, before, after, true),
     );
     this.layersChanged();
     this.contentChanged();
@@ -3188,7 +3180,7 @@ export class PaintEngine {
     layer.name = this.textLayerName(layer.texts ?? []);
     const after = this.readLayerRegion(layer, rect);
     this.history.push(
-      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+      this.buildRegionEntry(layer, rect, before, after),
     );
     this.layersChanged(); // name may have changed
     this.contentChanged();
@@ -3206,9 +3198,7 @@ export class PaintEngine {
     before: Uint8Array | Float32Array,
     after: Uint8Array | Float32Array,
   ): void {
-    const entry = createLayerRegionEntry(this.gl, layer, rect, before, after, () =>
-      this.contentChanged(),
-    );
+    const entry = this.buildRegionEntry(layer, rect, before, after);
     // Drop the object specs (text or path) — the layer becomes plain pixels.
     const prevTexts = layer.texts;
     const prevPaths = layer.paths;
@@ -3466,7 +3456,7 @@ export class PaintEngine {
     this.renderPathLayer(layer);
     const after = this.readLayerRegion(layer, rect);
     this.history.push(
-      createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged()),
+      this.buildRegionEntry(layer, rect, before, after),
     );
     this.layersChanged();
     this.contentChanged();
@@ -3588,9 +3578,7 @@ export class PaintEngine {
     if (index >= 0 && index < afterPaths.length) {
       this.record('updatePathObject', { id, index, spec: afterPaths[index] });
     }
-    const region = createLayerRegionEntry(this.gl, layer, rect, s.before, after, () =>
-      this.contentChanged(),
-    );
+    const region = this.buildRegionEntry(layer, rect, s.before, after);
     this.history.push({
       bytes: region.bytes,
       undo: () => {
@@ -3710,9 +3698,7 @@ export class PaintEngine {
     }
     const after = this.readLayerRegion(layer, drag.rect);
     this.history.push(
-      createLayerRegionEntry(this.gl, layer, drag.rect, drag.before, after, () =>
-        this.contentChanged(),
-      ),
+      this.buildRegionEntry(layer, drag.rect, drag.before, after),
     );
     this.layersChanged();
     this.contentChanged();
@@ -5305,6 +5291,26 @@ export class PaintEngine {
     const y2 = Math.min(this.doc.height, Math.ceil(b.maxY + pad));
     if (x2 <= x || y2 <= y) return null;
     return { x, y, width: x2 - x, height: y2 - y };
+  }
+
+  /**
+   * Build the history entry for a region snapshot, tile-diffed (tile-history
+   * phases 2–3): the region is split along the 256² grid and only *changed*
+   * tiles are retained, so a small edit inside a huge dirty rect (a fill's
+   * bbox, a transform's full-doc rect) costs its tiles, not the rect. Falls
+   * back to the plain region entry when changed tiles cover ≥75% of the rect.
+   * Drop-in shape for the composite entries (text/path/rasterize wrappers).
+   */
+  private buildRegionEntry(
+    layer: Layer,
+    rect: Rect,
+    before: Uint8Array | Float32Array,
+    after: Uint8Array | Float32Array,
+    mask = false,
+  ): HistoryEntry {
+    const tiles = diffRegionTiles(rect, before, after);
+    if (tiles) return createTileSnapshotEntry(this.gl, layer, tiles, () => this.contentChanged(), mask);
+    return createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged(), mask);
   }
 
   /** Read a layer region. Returns Float32Array (0..1) on float color buffers,

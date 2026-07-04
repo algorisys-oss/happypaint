@@ -189,15 +189,18 @@ const Docs: Component = () => {
             </li>
             <li>
               <strong>Dockable panels</strong> — drag the <em>Layers</em>,{' '}
-              <em>Brush</em>, or <em>Brushes &amp; presets</em> panel by its
-              title bar to tear it off into a floating window, or drop it at
-              the <strong>left or right edge</strong> to dock it there
+              <em>Brush</em>, <em>Brushes &amp; presets</em>, or{' '}
+              <em>Reference</em> panel by its title bar to tear it off into a
+              floating window, or drop it at the{' '}
+              <strong>left or right edge</strong> to dock it there
               (Photoshop/Krita style); the color palette floats the same way.
               Panels docked to the same edge <strong>stack vertically</strong>{' '}
               — e.g. Layers on top with the brush library below, both visible
-              at once. The drop position picks the slot, the divider between
-              them drags to rebalance their heights, and a dock's inner edge
-              drags to resize its width. Sections work like an{' '}
+              at once. While you drag, the edge lights up and an{' '}
+              <strong>insertion line</strong> shows the exact slot the panel
+              will land in. The divider between sections drags to rebalance
+              their heights, and a dock's inner edge drags to resize its
+              width. Sections work like an{' '}
               <strong>accordion</strong>: the chevron in a docked panel's
               title collapses it to a slim strip (click the strip to expand),
               and its space flows to the other panels. A docked brush library
@@ -212,7 +215,9 @@ const Docs: Component = () => {
               remembers its working state: zoom/pan/rotation, active tool and
               layer, the brush (with your tweaks) and color. Reopen the
               document and the canvas looks exactly as you left it. Open
-              docked panels come back too.
+              docked panels come back too. <strong>New documents</strong> start
+              with your last-used tool, brush and color (instead of factory
+              defaults) — new canvas, same brush in hand.
             </li>
             <li>
               <strong>Zen mode</strong> — <kbd>Tab</kbd> (or a four-finger tap)

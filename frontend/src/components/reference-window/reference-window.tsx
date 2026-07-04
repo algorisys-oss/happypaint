@@ -17,6 +17,8 @@ import {
 } from '../../state/reference-store';
 import { pushRecent, setHex } from '../../state/color-store';
 import { toggleReference } from '../../state/ui-store';
+import { createFloatDrag } from '../../utils/float-drag';
+import { dockInsertIndex, dropDockSide, panelDropPreview, placement, setDockPreview, setPlacement } from '../../state/dock-store';
 import './reference-window.css';
 
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
@@ -26,43 +28,45 @@ const rgbToHex = (r: number, g: number, b: number) => `#${hex2(r)}${hex2(g)}${he
  * ReferenceWindow — a floating companion that shows an imported reference image
  * with pan/zoom and lets you eyedrop colours from it. Single pointer: Pick mode
  * samples (live), Move mode pans; two fingers always pinch-pan-zoom; wheel zooms.
+ *
+ * Dockable (dock Phase 3): drag the title into a left/right edge band to dock
+ * it as a section (DockZone renders `ReferenceBody`); drag the docked title
+ * back out to float it. Placement 'home' = this classic floating window at
+ * `referenceState.pos` (the panel predates dock-store, so its float position
+ * stays in reference-store).
  */
-const ReferenceWindow: Component = () => {
-  let panelEl: HTMLDivElement | undefined;
+
+// Dockable chrome at MODULE scope (yappy float-drag pattern): tearing the
+// docked section off re-mounts the panel, so the drag state + element ref
+// must outlive any single component instance.
+let refPanelEl: HTMLElement | undefined;
+export const setRefPanelEl = (el: HTMLElement): void => {
+  refPanelEl = el;
+};
+const refDrag = createFloatDrag(
+  () => refPanelEl,
+  (pos) => {
+    // Pointer-down on a DOCKED title pins + undocks back to the floating home.
+    if (placement('reference').kind === 'dock') setPlacement('reference', { kind: 'home' });
+    setReferencePos(pos);
+  },
+  {
+    onMove: (e) => setDockPreview(panelDropPreview(e, refPanelEl)),
+    onDrop: (e) => {
+      setDockPreview(null);
+      const side = dropDockSide(e, refPanelEl);
+      if (side) setPlacement('reference', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+    },
+  },
+);
+
+/** Title bar + canvas body — shared by the floating window and a dock section. */
+export const ReferenceBody: Component<{ docked?: boolean }> = (props) => {
   let canvasEl: HTMLCanvasElement | undefined;
   const [mode, setMode] = createSignal<'pick' | 'move'>('pick');
   const [loupe, setLoupe] = createSignal<{ x: number; y: number; hex: string } | null>(null);
 
-  // ── Window move (title bar) ──
-  let winOff = { x: 0, y: 0 };
-  let movingWin = false;
-  const onTitleDown = (e: PointerEvent) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    e.preventDefault();
-    const r = panelEl!.getBoundingClientRect();
-    winOff = { x: e.clientX - r.left, y: e.clientY - r.top };
-    movingWin = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const onTitleMove = (e: PointerEvent) => {
-    if (!movingWin) return;
-    const w = panelEl?.offsetWidth ?? 0;
-    const h = panelEl?.offsetHeight ?? 0;
-    setReferencePos({
-      x: Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - winOff.x)),
-      y: Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - winOff.y)),
-    });
-  };
-  const onTitleUp = (e: PointerEvent) => {
-    movingWin = false;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      /* already released */
-    }
-  };
-
-  // ── Resize (corner handle) ──
+  // ── Resize (corner handle, floating only) ──
   let resizing = false;
   let resizeStart = { x: 0, y: 0, w: 0, h: 0 };
   const onResizeDown = (e: PointerEvent) => {
@@ -242,27 +246,8 @@ const ReferenceWindow: Component = () => {
   };
 
   return (
-    <div
-      ref={panelEl}
-      class="ref-window"
-      style={{
-        left: `${referenceState.pos.x}px`,
-        top: `${referenceState.pos.y}px`,
-        width: `${referenceState.size.w}px`,
-        height: `${referenceState.size.h}px`,
-      }}
-      role="dialog"
-      aria-label="Reference"
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={onDrop}
-    >
-      <div
-        class="ref-window__title"
-        onPointerDown={onTitleDown}
-        onPointerMove={onTitleMove}
-        onPointerUp={onTitleUp}
-        onPointerCancel={onTitleUp}
-      >
+    <>
+      <div class="ref-window__title" onPointerDown={refDrag.down}>
         <GripHorizontal size={14} class="ref-window__grip" />
         <span>Reference</span>
         <div class="ref-window__title-actions">
@@ -301,7 +286,7 @@ const ReferenceWindow: Component = () => {
         </div>
       </div>
 
-      <div class="ref-window__body">
+      <div class="ref-window__body" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         <Show
           when={referenceState.image}
           fallback={
@@ -325,14 +310,16 @@ const ReferenceWindow: Component = () => {
         </Show>
       </div>
 
-      <div
-        class="ref-window__resize"
-        onPointerDown={onResizeDown}
-        onPointerMove={onResizeMove}
-        onPointerUp={onResizeUp}
-        onPointerCancel={onResizeUp}
-        aria-hidden="true"
-      />
+      <Show when={!props.docked}>
+        <div
+          class="ref-window__resize"
+          onPointerDown={onResizeDown}
+          onPointerMove={onResizeMove}
+          onPointerUp={onResizeUp}
+          onPointerCancel={onResizeUp}
+          aria-hidden="true"
+        />
+      </Show>
 
       <Show when={loupe()}>
         {(l) => (
@@ -342,6 +329,26 @@ const ReferenceWindow: Component = () => {
           </div>
         )}
       </Show>
+    </>
+  );
+};
+
+/** The classic floating window (placement 'home'); docked form lives in DockZone. */
+const ReferenceWindow: Component = () => {
+  return (
+    <div
+      ref={setRefPanelEl}
+      class="ref-window"
+      style={{
+        left: `${referenceState.pos.x}px`,
+        top: `${referenceState.pos.y}px`,
+        width: `${referenceState.size.w}px`,
+        height: `${referenceState.size.h}px`,
+      }}
+      role="dialog"
+      aria-label="Reference"
+    >
+      <ReferenceBody />
     </div>
   );
 };

@@ -3,8 +3,10 @@ import { For, Show } from 'solid-js';
 import LayerPanel from '../layer-panel/layer-panel';
 import { BrushPanelBody, brushMaximized, setBrushPanelEl } from '../toolbar/toolbar';
 import { BrushLibraryBody, brushLibraryOpen } from '../brush-panel/brush-library';
+import { ReferenceBody, setRefPanelEl } from '../reference-window/reference-window';
 import type { DockPanelId, DockSide } from '../../state/dock-store';
 import {
+  dockPreview,
   dockWeight,
   dockWidth,
   isDockCollapsed,
@@ -25,17 +27,31 @@ import { uiState } from '../../state/ui-store';
  * Panels tear off by dragging their own title bars; the zone only hosts.
  */
 
-const PANEL_LABEL: Record<DockPanelId, string> = { layers: 'Layers', brush: 'Brush', library: 'Brushes' };
+const PANEL_LABEL: Record<DockPanelId, string> = {
+  layers: 'Layers',
+  brush: 'Brush',
+  library: 'Brushes',
+  reference: 'Reference',
+};
 
 const isOpen = (id: DockPanelId): boolean =>
   id === 'layers'
     ? uiState.layersPanelOpen
     : id === 'brush'
       ? uiState.brushPanelOpen && !brushMaximized()
-      : brushLibraryOpen();
+      : id === 'reference'
+        ? uiState.referenceOpen
+        : brushLibraryOpen();
 
 const DockZone: Component<{ side: DockSide }> = (props) => {
   const openIds = () => panelsDockedTo(props.side).filter(isOpen);
+
+  /** Insertion-slot preview: the section index a dragged panel would land in
+   *  (null unless a drag is hovering this zone's side; −1 = rail drag). */
+  const insertHint = (): number | null => {
+    const p = dockPreview();
+    return p && p.side === props.side && p.index >= 0 ? Math.min(p.index, openIds().length) : null;
+  };
 
   // Window-level listeners (not pointer capture): the handles are a few px
   // wide and the pointer leaves them immediately.
@@ -103,6 +119,9 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
         <For each={openIds()}>
           {(id, i) => (
             <>
+              <Show when={insertHint() === i()}>
+                <div class="dock__insert-hint" aria-hidden="true" />
+              </Show>
               <Show when={i() > 0 && !(isDockCollapsed(openIds()[i() - 1]) && isDockCollapsed(id))}>
                 <div
                   class="dock__splitter"
@@ -144,11 +163,19 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
                       <BrushLibraryBody />
                     </div>
                   </Show>
+                  <Show when={id === 'reference'}>
+                    <div ref={setRefPanelEl} class="ref-window ref-window--docked">
+                      <ReferenceBody docked />
+                    </div>
+                  </Show>
                 </Show>
               </div>
             </>
           )}
         </For>
+        <Show when={insertHint() === openIds().length}>
+          <div class="dock__insert-hint" aria-hidden="true" />
+        </Show>
       </div>
     </Show>
   );

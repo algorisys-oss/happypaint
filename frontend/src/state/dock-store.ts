@@ -14,7 +14,7 @@ import { setPickerPos } from './color-store';
  * pre-existing persistence in color-store).
  */
 
-export type DockPanelId = 'layers' | 'brush' | 'library';
+export type DockPanelId = 'layers' | 'brush' | 'library' | 'reference';
 export type DockSide = 'left' | 'right';
 
 export type Placement =
@@ -36,6 +36,7 @@ interface Layout {
   layers: Placement;
   brush: Placement;
   library: Placement;
+  reference: Placement;
   width: Record<DockSide, number>;
   /** Vertical order of panels within each side dock (top → bottom). */
   order: Record<DockSide, DockPanelId[]>;
@@ -53,11 +54,12 @@ const DEFAULTS: Layout = {
   layers: { kind: 'home' }, // layers' home IS the right dock
   brush: { kind: 'home' }, // toolbar popover
   library: { kind: 'home' }, // centred modal
+  reference: { kind: 'home' }, // its classic floating window (reference-store pos)
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
   order: { left: [], right: [] },
-  weights: { layers: 1, brush: 1, library: 1 },
-  collapsed: { layers: false, brush: false, library: false },
-  open: { layers: true, brush: false, library: false },
+  weights: { layers: 1, brush: 1, library: 1, reference: 1 },
+  collapsed: { layers: false, brush: false, library: false, reference: false },
+  open: { layers: true, brush: false, library: false, reference: false },
   toolsDock: null,
 };
 
@@ -68,7 +70,7 @@ function load(): Layout {
     const obj = JSON.parse(raw) as Record<string, unknown>;
     if (typeof obj !== 'object' || obj === null) return structuredClone(DEFAULTS);
     const out = structuredClone(DEFAULTS);
-    for (const id of ['layers', 'brush', 'library'] as const) {
+    for (const id of ['layers', 'brush', 'library', 'reference'] as const) {
       const v = obj[id];
       if (v && typeof v === 'object' && 'kind' in (v as object)) {
         out[id] = v as Placement; // v2 format
@@ -85,7 +87,7 @@ function load(): Layout {
         right: Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, w.right)),
       };
     }
-    const ids = ['layers', 'brush', 'library'] as const;
+    const ids = ['layers', 'brush', 'library', 'reference'] as const;
     const o = obj['order'] as Record<DockSide, DockPanelId[]> | undefined;
     if (o && Array.isArray(o.left) && Array.isArray(o.right)) {
       out.order = {
@@ -147,7 +149,7 @@ export function panelFloat(id: DockPanelId): FloatPos | null {
 
 /** Panels docked to a side, top → bottom (per the persisted section order). */
 export function panelsDockedTo(side: DockSide): DockPanelId[] {
-  const docked = (['layers', 'brush', 'library'] as const).filter((id) => dockSideOf(id) === side);
+  const docked = (['layers', 'brush', 'library', 'reference'] as const).filter((id) => dockSideOf(id) === side);
   const order = layout.order[side];
   return [...docked].sort((a, b) => {
     const ia = order.indexOf(a);
@@ -231,12 +233,24 @@ export function dropDockSide(e: PointerEvent, el?: HTMLElement | null): DockSide
   return null;
 }
 
-// Live drop-zone highlight while a panel drag is in flight (rendered by the
-// editor as an edge band so the dock target is visible before release).
-const [preview, setPreview] = createSignal<DockSide | null>(null);
+// Live drop-zone highlight while a panel drag is in flight: the editor
+// renders the edge band, and the DockZone renders an insertion line at
+// `index` — the exact section slot the panel will land in (index −1 = the
+// whole edge, used by the tool rail where slots don't apply).
+export interface DockPreview {
+  side: DockSide;
+  index: number;
+}
+const [preview, setPreview] = createSignal<DockPreview | null>(null);
 export const dockPreview = preview;
-export function setDockPreview(side: DockSide | null): void {
-  setPreview(side);
+export function setDockPreview(p: DockPreview | null): void {
+  setPreview(p);
+}
+
+/** Preview for a panel drag at `e`: dock side + the slot it would land in. */
+export function panelDropPreview(e: PointerEvent, el?: HTMLElement | null): DockPreview | null {
+  const side = dropDockSide(e, el);
+  return side ? { side, index: dockInsertIndex(side, e.clientY) } : null;
 }
 
 /** Accordion: is this docked section collapsed to its title strip? */

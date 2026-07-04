@@ -3666,3 +3666,14 @@ body {
 .wet-dry-chip:hover {
   filter: brightness(1.15);
 }
+
+/* Insertion-slot preview while a panel drag hovers a dock zone: a slim accent
+   line at the exact section slot the panel will land in (dock Phase 3). */
+.dock__insert-hint {
+  flex: 0 0 3px;
+  margin: 1px 6px;
+  border-radius: 2px;
+  background: var(--accent, #4f8cff);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent, #4f8cff) 60%, transparent);
+  pointer-events: none;
+}

@@ -81,6 +81,7 @@ import { BRUSH_PRESETS } from '../engine/brush/brush-presets';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
+import { loadLastUsed } from '../state/last-used';
 import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
 import { embedIcc } from '../utils/image-icc';
@@ -118,8 +119,11 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
   // Workspace restore, store-side pieces (the canvas applies viewport +
   // active layer itself once it mounts): tool, brush, color. The brush is a
   // full settings snapshot, so it restores faithfully even if the custom
-  // brush it came from was deleted since.
-  const ws = stored.meta.workspace;
+  // brush it came from was deleted since. A document without its own saved
+  // workspace (fresh from New, or pre-v0.131) starts from the app-level
+  // last-used tool/brush/colour instead of hardcoded defaults — "new canvas,
+  // same brush in hand" across reloads.
+  const ws = stored.meta.workspace ?? loadLastUsed() ?? undefined;
   if (ws?.tool) setTool(ws.tool as Tool);
   if (ws?.brush?.settings) {
     applyBrush({
@@ -202,10 +206,12 @@ const Editor: Component = () => {
     setLayersPanelOpen(panelOpenSaved('layers'));
     if (placement('brush').kind !== 'home' && panelOpenSaved('brush')) setBrushPanelOpen(true);
     if (placement('library').kind !== 'home' && panelOpenSaved('library')) openBrushLibrary();
+    if (placement('reference').kind !== 'home' && panelOpenSaved('reference')) toggleReference(true);
   });
   createEffect(() => savePanelOpen('layers', uiState.layersPanelOpen));
   createEffect(() => savePanelOpen('brush', uiState.brushPanelOpen));
   createEffect(() => savePanelOpen('library', brushLibraryOpen()));
+  createEffect(() => savePanelOpen('reference', uiState.referenceOpen));
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cloudMode, setCloudMode] = createSignal<'save' | 'load'>('save');
   const [cameraOpen, setCameraOpen] = createSignal(false);
@@ -868,7 +874,8 @@ const Editor: Component = () => {
                 <Show when={toolState.tool === 'text' && toolState.textPanelOpen}>
                   <TextPanel />
                 </Show>
-                <Show when={uiState.referenceOpen}>
+                {/* Floating reference window; when docked, DockZone hosts it. */}
+                <Show when={uiState.referenceOpen && placement('reference').kind !== 'dock'}>
                   <ReferenceWindow />
                 </Show>
               </div>
@@ -880,8 +887,8 @@ const Editor: Component = () => {
                 <div
                   class="dock-drop-hint"
                   classList={{
-                    'dock-drop-hint--left': dockPreview() === 'left',
-                    'dock-drop-hint--right': dockPreview() === 'right',
+                    'dock-drop-hint--left': dockPreview()?.side === 'left',
+                    'dock-drop-hint--right': dockPreview()?.side === 'right',
                   }}
                 />
               </Show>

@@ -15,7 +15,7 @@ import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
 import { encodeHappyBrush } from '../../storage/happybrush';
 import type { BrushSettings } from '../../engine/brush/brush-presets';
-import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { dockInsertIndex, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
@@ -61,7 +61,7 @@ const libDrag = createFloatDrag(
   () => libEl,
   (pos) => setPanelFloat('library', pos),
   {
-    onMove: (e) => setDockPreview(dropDockSide(e, libEl)),
+    onMove: (e) => setDockPreview(panelDropPreview(e, libEl)),
     onDrop: (e) => {
       setDockPreview(null);
       const side = dropDockSide(e, libEl);

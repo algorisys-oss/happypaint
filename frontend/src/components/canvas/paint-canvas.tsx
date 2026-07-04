@@ -30,6 +30,7 @@ import {
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon } from '../../engine/selection/selection';
 import { putDocument, updateDocumentWorkspace } from '../../storage/document-db';
+import { saveLastUsed } from '../../state/last-used';
 import type { StoredWorkspace } from '../../storage/document-db';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
@@ -1480,13 +1481,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (wsTimer !== null) clearTimeout(wsTimer);
       wsTimer = window.setTimeout(() => {
         wsTimer = null;
-        void updateDocumentWorkspace(props.documentId, captureWorkspace()).catch(() => {});
+        const ws = captureWorkspace();
+        saveLastUsed(ws); // app-level defaults for the NEXT new document
+        void updateDocumentWorkspace(props.documentId, ws).catch(() => {});
       }, 1500);
     });
     onCleanup(() => {
       if (wsTimer !== null) clearTimeout(wsTimer);
       // Best-effort final patch so closing the editor keeps the last state.
-      void updateDocumentWorkspace(props.documentId, captureWorkspace()).catch(() => {});
+      const ws = captureWorkspace();
+      saveLastUsed(ws);
+      void updateDocumentWorkspace(props.documentId, ws).catch(() => {});
     });
 
     const viewSize = () => ({

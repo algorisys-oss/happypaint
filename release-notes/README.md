@@ -33,6 +33,9 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.134.3](0.134.3.md) — Reference window docks like a panel; insertion-line drop preview
+- [0.134.2](0.134.2.md) — New documents start with your last-used tool, brush and color
+- [0.134.1](0.134.1.md) — Undo memory: every edit retains only its changed tiles (tile history phases 2–3)
 - [0.134.0](0.134.0.md) — Print & CMYK: soft-proof view, ICC-tagged exports, CMYK TIFF
 - [0.133.7](0.133.7.md) — Android no longer crashes on load (Adreno shader compile fix)
 - [0.133.6](0.133.6.md) — Impasto relief stays on its own layer (per-layer height fields; no more leak onto the base layer)

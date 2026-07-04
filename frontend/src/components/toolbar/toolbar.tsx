@@ -179,7 +179,7 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
+import { dockInsertIndex, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   guidesState,
@@ -1041,7 +1041,7 @@ const brushDrag = createFloatDrag(
   () => brushPanelEl,
   (pos) => setPanelFloat('brush', pos),
   {
-    onMove: (e) => setDockPreview(dropDockSide(e, brushPanelEl)),
+    onMove: (e) => setDockPreview(panelDropPreview(e, brushPanelEl)),
     onDrop: (e) => {
       setDockPreview(null);
       const side = dropDockSide(e, brushPanelEl);
@@ -1250,7 +1250,10 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
       x: Math.max(4, Math.min(maxX, e.clientX - (pr?.left ?? 0) - tbOff.x)),
       y: Math.max(4, Math.min(maxY, e.clientY - (pr?.top ?? 0) - tbOff.y)),
     });
-    if (!isCompact()) setDockPreview(dropDockSide(e, toolbarEl));
+    if (!isCompact()) {
+      const side = dropDockSide(e, toolbarEl);
+      setDockPreview(side ? { side, index: -1 } : null); // rail docks the whole edge
+    }
   };
   const onHandleUp = (e: PointerEvent) => {
     if (!tbDragging) return;

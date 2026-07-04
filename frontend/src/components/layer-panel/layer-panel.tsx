@@ -69,7 +69,7 @@ import {
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, dropDockSide, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { dockInsertIndex, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
@@ -1131,7 +1131,7 @@ const layersDrag = createFloatDrag(
   () => panelEl,
   (pos) => setPanelFloat('layers', pos),
   {
-    onMove: (e) => setDockPreview(dropDockSide(e, panelEl)),
+    onMove: (e) => setDockPreview(panelDropPreview(e, panelEl)),
     onDrop: (e) => {
       setDockPreview(null);
       const side = dropDockSide(e, panelEl);

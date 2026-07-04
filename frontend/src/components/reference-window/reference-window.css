@@ -129,3 +129,22 @@
   border-radius: 3px;
   border: 1px solid var(--border);
 }
+
+/* Docked as a dock section (dock Phase 3): the window chrome flattens into a
+   section — static position, fill the slot, no shadow/radius/min size. */
+.ref-window--docked {
+  position: static;
+  z-index: auto;
+  width: auto;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.ref-window--docked .ref-window__body {
+  min-height: 0;
+}
