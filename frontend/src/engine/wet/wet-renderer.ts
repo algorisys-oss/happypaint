@@ -154,6 +154,19 @@ export const V_MAX = 2.0;
 const IMPULSE_K = 0.5;
 /** Steps of pure settling after the water bound reaches zero, then force-dry. */
 const TAIL_STEPS = 90;
+/**
+ * Textured paper (v0.135.1, Rebelle-gap study item): the document's paper
+ * grain modulates the sim at full paper strength (u_paperStrength scales all
+ * three). ABSORB: extra evaporation in the tooth (up to +1.6× where grain=1
+ * — washes dry unevenly, the paper shows through). RESIST: water diffuses
+ * slower across heavy tooth (up to −50% — blooms advance raggedly).
+ * GRAN_SWING: settle-rate swing around the mean (valleys collect pigment,
+ * ridges shed it — speckled granulation). Grain is a static doc-anchored
+ * tile, so replays stay deterministic.
+ */
+const PAPER_ABSORB = 1.6;
+const PAPER_RESIST = 0.5;
+const GRAN_SWING = 1.2;
 
 const QUAD_VERT = `#version 300 es
 in vec2 a_corner;
@@ -271,10 +284,73 @@ void main() {
   outColor = texture(u_under, suv);
 }`;
 
+// ── Re-wet (v0.135.0): a Water dab LIFTS dried paint off the layer back into
+// suspension — Rebelle's signature "water re-activates dried paint". Two
+// draws per batch, exact mass transfer:
+//   lift  → colFbo   += layer(docUv) · L·cov   (additive; premultiplied mass)
+//   erase → layer    ×= (1 − L·cov)            (dest-out)
+// The settle pass later re-deposits the suspended mass — with blooms, flows
+// and edge darkening — so re-wetted paint genuinely *moves*.
+const LIFT_VERT = `#version 300 es
+in vec2 a_corner;
+in vec4 a_dab;                 // cx, cy (SIM-local px), radius, lift L
+in vec4 a_color;               // unused
+uniform vec2 u_docSize;        // sim allocation size (matches other passes)
+uniform vec2 u_simOrigin;      // sim origin in real doc px
+uniform vec2 u_realDoc;        // real document size (px)
+out vec2 v_local;
+out vec2 v_layerUv;
+out float v_amount;
+void main() {
+  v_local = a_corner;
+  v_amount = a_dab.w;
+  vec2 pos = a_dab.xy + a_corner * a_dab.z;
+  v_layerUv = (pos + u_simOrigin) / u_realDoc;
+  gl_Position = vec4(pos / u_docSize * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const LIFT_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_layer;     // settled paint (premultiplied)
+in vec2 v_local;
+in vec2 v_layerUv;
+in float v_amount;
+out vec4 outColor;
+void main() {
+  float d = length(v_local);
+  float cov = (1.0 - smoothstep(0.45, 1.0, d)) * v_amount;
+  outColor = texture(u_layer, v_layerUv) * cov; // additive: mass enters suspension
+}`;
+
+const ERASE_FRAG = `#version 300 es
+precision highp float;
+in vec2 v_local;
+in vec2 v_docUv;
+in float v_amount;
+in vec4 v_color;
+out vec4 outColor;
+void main() {
+  float d = length(v_local);
+  float cov = (1.0 - smoothstep(0.45, 1.0, d)) * v_amount;
+  outColor = vec4(0.0, 0.0, 0.0, cov); // dest-out: layer *= (1 − L·cov)
+}`;
+
 // ── Shared settle rate (settle + update passes MUST agree, or the mass the
 // update pass removes from suspension wouldn't match what the settle pass
-// deposited into the layer). Returns vec2(dc, front). ──
+// deposited into the layer). Returns vec2(dc, front).
+// Textured paper (v0.135.1): granulation lives HERE for the same reason —
+// pigment lodging in the paper tooth changes the settle rate, and both
+// passes must see the identical rate. Paper is sampled doc-anchored
+// (sim px + origin), like the fingering noise. ──
 const SETTLE_RATE_GLSL = `
+uniform vec2 u_simOrigin;      // sim allocation origin (doc px)
+uniform float u_oil;           // 1.0 = LIVE OILS session (viscous, non-drying)
+uniform sampler2D u_paper;     // document paper grain tile (R8, REPEAT)
+uniform float u_paperStrength; // 0 = smooth paper (sim unchanged)
+uniform float u_paperTexel;    // 1 / (grain tile px × scale): doc px → grain uv
+float paperAt(vec2 uv, vec2 texel) {
+  return texture(u_paper, (uv / texel + u_simOrigin) * u_paperTexel).r;
+}
 vec2 settleRate(float w, vec2 uv, vec2 texel) {
   float wl = texture(u_sim, uv - vec2(texel.x, 0.0)).r;
   float wr = texture(u_sim, uv + vec2(texel.x, 0.0)).r;
@@ -306,9 +382,19 @@ vec2 settleRate(float w, vec2 uv, vec2 texel) {
   }
   float wetLocal = smoothstep(0.0, 0.35, wNear);
   float dc = mix(${SETTLE_DRY.toFixed(4)}, ${SETTLE_WET.toFixed(4)}, wetLocal);
+  // LIVE OILS: nothing bakes while the session is wet — the paint stays fully
+  // workable until force-dried (u_force bypasses dc entirely, so 💧 Dry still
+  // settles everything).
+  dc *= mix(1.0, 0.0, u_oil);
   // Rim forms as the wash DRIES — boosting the front while still wet stamps
   // a dark ring at every mid-stroke pause (patchy strokes, harsh edges).
   dc *= 1.0 + ${EDGE_SETTLE.toFixed(2)} * front * (1.0 - wetLocal);
+  // Granulation: heavy pigment lodges in the paper tooth — a signed swing
+  // around the average, so valleys collect extra pigment and ridges shed it
+  // (the speckled wash look). Same rate in both passes by construction.
+  if (u_paperStrength > 0.0) {
+    dc *= 1.0 + u_paperStrength * ${GRAN_SWING.toFixed(2)} * (paperAt(uv, texel) * 2.0 - 1.0);
+  }
   return vec2(clamp(dc, 0.0, 1.0), front);
 }`;
 
@@ -340,6 +426,12 @@ void main() {
   // as a density boost at the current wet front. The merged wash dries with
   // one rim at its outer silhouette, matching a natural dry.
   s *= 1.0 + u_force * ${FORCE_RIM.toFixed(2)} * sf.y;
+  // Same trick for paper granulation: dc = 1 on force-dry bypasses the
+  // settle-rate swing, so recreate the tooth's differential as a one-shot
+  // density modulation (valleys collect, ridges shed). Suspension is
+  // discarded after a force-dry, so per-pixel conservation isn't at stake —
+  // exactly FORCE_RIM's contract.
+  s *= 1.0 + u_force * u_paperStrength * ${GRAN_SWING.toFixed(2)} * (paperAt(uv, u_texel) * 2.0 - 1.0);
   s = clamp(s, 0.0, 1.0);
   s.rgb = min(s.rgb, vec3(s.a)); // keep premultiplied-valid after the boost
   outColor = s;
@@ -353,7 +445,6 @@ uniform sampler2D u_color;
 uniform vec2 u_texel;
 uniform float u_linear;        // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
 uniform vec2 u_tilt;           // canvas tilt (unit dir × strength 0..1); (0,0) = flat
-uniform vec2 u_simOrigin;      // sim allocation origin (doc px) — anchors noise
 in vec2 v_uv;
 layout(location = 0) out vec4 outSim;
 layout(location = 1) out vec4 outColor;
@@ -433,7 +524,10 @@ void main() {
     if (i < 4) { w1px[i] = wn; n1[i] = snb; }
     // Pigment blooms only through water: each exchange is gated by the
     // wetness of the pair, so pigment never crawls across dry paper.
-    float lam = ${DIFF_P.toFixed(3)} * 0.125 * smoothstep(0.0, 0.04, min(w, wn));
+    // Oils don't wick AT ALL: pigment moves by being PUSHED (drag/velocity),
+    // never by diffusion — even a few % per step visibly blurs a stroke over
+    // seconds of idle sim. Advection still transports it when the field moves.
+    float lam = ${DIFF_P.toFixed(3)} * 0.125 * smoothstep(0.0, 0.04, min(w, wn)) * (1.0 - u_oil);
     aNew += lam * (cn.a - col.a);
     if (cn.a > 0.0005) {
       float inc = lam * cn.a;
@@ -448,7 +542,19 @@ void main() {
   wAvg *= 0.125;
 
   // Water: relax toward the neighbour average, evaporate, clamp.
-  float wNew = w + ${DIFF_W.toFixed(3)} * (wAvg - w) - ${EVAP.toFixed(4)};
+  // Textured paper: the tooth drinks water (absorption — uneven drying) and
+  // resists the flow (diffusion drag). Sampled at THIS pixel (paper is a
+  // property of the paper, not the advected parcel). Pigment needs no
+  // separate resistance: its exchange is gated by the water it rides on.
+  float paper = u_paperStrength > 0.0 ? paperAt(v_uv, u_texel) : 0.5;
+  float soak = 1.0 + u_paperStrength * ${PAPER_ABSORB.toFixed(2)} * paper;
+  float resist = 1.0 - u_paperStrength * ${PAPER_RESIST.toFixed(2)} * paper;
+  // LIVE OILS (u_oil): the medium doesn't evaporate — it stays workable until
+  // the artist dries it — and it doesn't self-spread (water diffusion ~0, so
+  // no blooms; puddles keep their shape). Paper absorption is moot with
+  // evaporation off; granulation still applies at settle time.
+  float wNew = w + ${DIFF_W.toFixed(3)} * resist * mix(1.0, 0.06, u_oil) * (wAvg - w)
+             - ${EVAP.toFixed(4)} * soak * (1.0 - u_oil);
   wNew = clamp(wNew, 0.0, ${WATER_MAX.toFixed(1)});
 
   vec4 colNew;
@@ -489,9 +595,18 @@ void main() {
   vec2 nHat = gradW / (length(gradW) + 0.00001);
   vec2 fVort = ${VORT_EPS.toFixed(2)} * vec2(nHat.y, -nHat.x) * sim.g;
   vec2 vNew = sim.ba;
-  vNew += (u_tilt * ${G_TILT.toFixed(3)} - grad * ${G_SLOPE.toFixed(3)}) * (smoothstep(0.1, 0.8, w) * finger)
+  // Oils are thick: gravity/tilt barely moves them, the slope force is OFF
+  // (an oil stroke's steep water edge must not self-spread — with any slope
+  // force the fingering noise sculpts scalloped lumps into idle strokes),
+  // fingering is neutralized for the same reason, and momentum bleeds off
+  // fast (heavier damping). Paint moves when the brush/air pushes it and
+  // stops where it's left; vorticity stays (stirred oils may swirl — it
+  // feeds only on existing eddies, so idle paint is untouched).
+  float thick = mix(1.0, 0.15, u_oil);
+  float fingerEff = mix(finger, 1.0, u_oil);
+  vNew += (u_tilt * ${G_TILT.toFixed(3)} * thick - grad * ${G_SLOPE.toFixed(3)} * (1.0 - u_oil)) * (smoothstep(0.1, 0.8, w) * fingerEff)
          + fVort * smoothstep(0.1, 0.8, w);
-  vNew *= ${DAMP.toFixed(3)} * smoothstep(0.005, 0.04, wNew);
+  vNew *= mix(${DAMP.toFixed(3)}, 0.84, u_oil) * smoothstep(0.005, 0.04, wNew);
   vNew = clamp(vNew, vec2(-${V_MAX.toFixed(1)}), vec2(${V_MAX.toFixed(1)}));
 
   outSim = vec4(wNew, curl, vNew);
@@ -510,6 +625,9 @@ export interface WetDab {
    *  impulse it derives from this to V_MAX). */
   vx: number;
   vy: number;
+  /** Re-wet lift fraction (0 = plain dab): this share of the settled layer
+   *  paint under the dab moves back into suspension (see LIFT/ERASE). */
+  rewet?: number;
 }
 
 export class WetRenderer {
@@ -521,6 +639,8 @@ export class WetRenderer {
   private depositPigmentProgram!: WebGLProgram;
   private dragSimProgram!: WebGLProgram;
   private dragColProgram!: WebGLProgram;
+  private liftProgram!: WebGLProgram;
+  private eraseProgram!: WebGLProgram;
   private settleProgram!: WebGLProgram;
   private updateProgram!: WebGLProgram;
   private quadVao!: WebGLVertexArrayObject;
@@ -530,6 +650,8 @@ export class WetRenderer {
    *  collision silently corrupting another pass's layout. */
   private dragSimVao!: WebGLVertexArrayObject;
   private dragColVao!: WebGLVertexArrayObject;
+  private liftVao!: WebGLVertexArrayObject;
+  private eraseVao!: WebGLVertexArrayObject;
   private dabBuffer!: WebGLBuffer;
 
   private uWaterDoc: WebGLUniformLocation | null = null;
@@ -540,7 +662,28 @@ export class WetRenderer {
   private uDragSimUnder: WebGLUniformLocation | null = null;
   private uDragColDoc: WebGLUniformLocation | null = null;
   private uDragColUnder: WebGLUniformLocation | null = null;
+  private uLiftDoc: WebGLUniformLocation | null = null;
+  private uLiftOrigin: WebGLUniformLocation | null = null;
+  private uLiftRealDoc: WebGLUniformLocation | null = null;
+  private uLiftLayer: WebGLUniformLocation | null = null;
+  private uEraseDoc: WebGLUniformLocation | null = null;
   private uSetSim: WebGLUniformLocation | null = null;
+  private uSetOrigin: WebGLUniformLocation | null = null;
+  private uSetPaper: WebGLUniformLocation | null = null;
+  private uSetPaperStrength: WebGLUniformLocation | null = null;
+  private uSetPaperTexel: WebGLUniformLocation | null = null;
+  private uUpdPaper: WebGLUniformLocation | null = null;
+  private uUpdPaperStrength: WebGLUniformLocation | null = null;
+  private uUpdPaperTexel: WebGLUniformLocation | null = null;
+  /** LIVE OILS session mode (viscous, non-drying update pass). */
+  private oilMode = false;
+  private uUpdOil: WebGLUniformLocation | null = null;
+  private uSetOil: WebGLUniformLocation | null = null;
+  /** Document paper (null = smooth: strength 0 + 1×1 fallback bound). */
+  private paperTex: WebGLTexture | null = null;
+  private paperStrength = 0;
+  private paperTexel = 1;
+  private fallbackPaper: WebGLTexture | null = null;
   private uSetColor: WebGLUniformLocation | null = null;
   private uSetTexel: WebGLUniformLocation | null = null;
   private uSetForce: WebGLUniformLocation | null = null;
@@ -588,6 +731,8 @@ export class WetRenderer {
     this.depositPigmentProgram = createProgram(gl, DEPOSIT_VERT, DEPOSIT_PIGMENT_FRAG);
     this.dragSimProgram = createProgram(gl, DEPOSIT_VERT, DRAG_SIM_FRAG);
     this.dragColProgram = createProgram(gl, DEPOSIT_VERT, DRAG_COL_FRAG);
+    this.liftProgram = createProgram(gl, LIFT_VERT, LIFT_FRAG);
+    this.eraseProgram = createProgram(gl, DEPOSIT_VERT, ERASE_FRAG);
     this.settleProgram = createProgram(gl, QUAD_VERT, SETTLE_FRAG);
     this.updateProgram = createProgram(gl, QUAD_VERT, UPDATE_FRAG);
     this.uWaterDoc = gl.getUniformLocation(this.depositWaterProgram, 'u_docSize');
@@ -598,6 +743,11 @@ export class WetRenderer {
     this.uDragSimUnder = gl.getUniformLocation(this.dragSimProgram, 'u_under');
     this.uDragColDoc = gl.getUniformLocation(this.dragColProgram, 'u_docSize');
     this.uDragColUnder = gl.getUniformLocation(this.dragColProgram, 'u_under');
+    this.uLiftDoc = gl.getUniformLocation(this.liftProgram, 'u_docSize');
+    this.uLiftOrigin = gl.getUniformLocation(this.liftProgram, 'u_simOrigin');
+    this.uLiftRealDoc = gl.getUniformLocation(this.liftProgram, 'u_realDoc');
+    this.uLiftLayer = gl.getUniformLocation(this.liftProgram, 'u_layer');
+    this.uEraseDoc = gl.getUniformLocation(this.eraseProgram, 'u_docSize');
     this.uSetSim = gl.getUniformLocation(this.settleProgram, 'u_sim');
     this.uSetColor = gl.getUniformLocation(this.settleProgram, 'u_color');
     this.uSetTexel = gl.getUniformLocation(this.settleProgram, 'u_texel');
@@ -610,6 +760,22 @@ export class WetRenderer {
     this.uUpdLinear = gl.getUniformLocation(this.updateProgram, 'u_linear');
     this.uUpdTilt = gl.getUniformLocation(this.updateProgram, 'u_tilt');
     this.uUpdOrigin = gl.getUniformLocation(this.updateProgram, 'u_simOrigin');
+    this.uUpdOil = gl.getUniformLocation(this.updateProgram, 'u_oil');
+    this.uSetOrigin = gl.getUniformLocation(this.settleProgram, 'u_simOrigin');
+    this.uSetOil = gl.getUniformLocation(this.settleProgram, 'u_oil');
+    this.uSetPaper = gl.getUniformLocation(this.settleProgram, 'u_paper');
+    this.uSetPaperStrength = gl.getUniformLocation(this.settleProgram, 'u_paperStrength');
+    this.uSetPaperTexel = gl.getUniformLocation(this.settleProgram, 'u_paperTexel');
+    this.uUpdPaper = gl.getUniformLocation(this.updateProgram, 'u_paper');
+    this.uUpdPaperStrength = gl.getUniformLocation(this.updateProgram, 'u_paperStrength');
+    this.uUpdPaperTexel = gl.getUniformLocation(this.updateProgram, 'u_paperTexel');
+    // 1×1 mid-grey fallback so the paper sampler is always valid (smooth docs).
+    this.fallbackPaper = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.fallbackPaper);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, 1, 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, new Uint8Array([128]));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, null);
 
     // Fullscreen quad (settle/update passes).
     const quadVao = gl.createVertexArray();
@@ -693,6 +859,23 @@ export class WetRenderer {
     };
     this.dragSimVao = makeDabVao(this.dragSimProgram);
     this.dragColVao = makeDabVao(this.dragColProgram);
+    this.liftVao = makeDabVao(this.liftProgram);
+    this.eraseVao = makeDabVao(this.eraseProgram);
+  }
+
+  /** LIVE OILS session mode: viscous, non-drying update physics. */
+  setOilMode(on: boolean): void {
+    this.oilMode = on;
+  }
+
+  /**
+   * Set the document's paper for the sim: grain texture (R8 tile, REPEAT),
+   * texel = 1/(tile px × scale), strength 0..1 (0 = smooth, uniforms no-op).
+   */
+  setPaper(tex: WebGLTexture | null, texel: number, strength: number): void {
+    this.paperTex = tex;
+    this.paperTexel = texel;
+    this.paperStrength = tex ? Math.max(0, Math.min(1, strength)) : 0;
   }
 
   /** Canvas tilt: direction × strength (each -1..1, magnitude clamped ≤1). */
@@ -887,7 +1070,11 @@ export class WetRenderer {
   }
 
   /** Add dabs of water + pigment into the current sim state. */
-  deposit(dabs: WetDab[]): void {
+  deposit(
+    dabs: WetDab[],
+    /** Active layer, required when any dab lifts (rewet > 0). */
+    layer?: { texture: WebGLTexture; framebuffer: WebGLFramebuffer },
+  ): void {
     if (!this.active || dabs.length === 0) return;
     const gl = this.gl;
     // Doc-space batch bbox → grow the allocation if the batch leaves it,
@@ -986,6 +1173,60 @@ export class WetRenderer {
       );
     }
 
+    // Re-wet lift: move settled layer paint under lifting dabs back into
+    // suspension (colFbo += layer·L·cov, then layer ×= 1−L·cov). Reads the
+    // layer texture while writing the SIM colour target and vice versa — no
+    // snapshot needed, the source is never the render target.
+    const lifting = layer && dabs.some((d) => (d.rewet ?? 0) > 0.0005);
+    if (lifting) {
+      const fill = (kind: 'lift' | 'erase') => {
+        for (let start = 0; start < dabs.length; start += WetRenderer.DAB_BATCH) {
+          const n = Math.min(WetRenderer.DAB_BATCH, dabs.length - start);
+          for (let i = 0; i < n; i++) {
+            const d = dabs[start + i];
+            const o = i * WetRenderer.DAB_FLOATS;
+            // lift draws in SIM-local px, erase in real DOC px.
+            this.dabData[o] = kind === 'lift' ? d.x - ox : d.x;
+            this.dabData[o + 1] = kind === 'lift' ? d.y - oy : d.y;
+            this.dabData[o + 2] = d.radius;
+            this.dabData[o + 3] = d.rewet ?? 0;
+            this.dabData[o + 4] = 0;
+            this.dabData[o + 5] = 0;
+            this.dabData[o + 6] = 0;
+            this.dabData[o + 7] = 0;
+          }
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.dabBuffer);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.dabData.subarray(0, n * WetRenderer.DAB_FLOATS));
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+        }
+      };
+      gl.enable(gl.BLEND);
+      // 1. layer → suspension (additive premultiplied mass), sim-space draw.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.colFbo[this.cur]);
+      gl.viewport(0, 0, this.width, this.height);
+      gl.useProgram(this.liftProgram);
+      gl.uniform2f(this.uLiftDoc, this.width, this.height);
+      gl.uniform2f(this.uLiftOrigin, ox, oy);
+      gl.uniform2f(this.uLiftRealDoc, this.docW, this.docH);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, layer!.texture);
+      gl.uniform1i(this.uLiftLayer, 1);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.bindVertexArray(this.liftVao);
+      fill('lift');
+      // 2. layer ×= (1 − L·cov) (dest-out), doc-space draw on the layer FBO.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, layer!.framebuffer);
+      gl.viewport(0, 0, this.docW, this.docH);
+      gl.useProgram(this.eraseProgram);
+      gl.uniform2f(this.uEraseDoc, this.docW, this.docH);
+      gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(this.eraseVao);
+      fill('erase');
+      gl.bindVertexArray(null);
+      gl.disable(gl.BLEND);
+    }
+
     // Snapshot the batch region of the suspended colour (post-drag) into the
     // OTHER ping-pong texture: the pigment pass reads it as "what's under the
     // dab" for the KM pre-mix (a shader can't read its own render target).
@@ -1077,6 +1318,13 @@ export class WetRenderer {
     gl.uniform1f(this.uSetForce, force ? 1 : 0);
     gl.uniform2f(this.uSetDoc, this.docW, this.docH);
     gl.uniform4f(this.uSetRect, this.ox, this.oy, this.width, this.height);
+    gl.uniform2f(this.uSetOrigin, this.ox, this.oy);
+    gl.uniform1f(this.uSetOil, this.oilMode ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.paperTex ?? this.fallbackPaper);
+    gl.uniform1i(this.uSetPaper, 2);
+    gl.uniform1f(this.uSetPaperStrength, this.paperStrength);
+    gl.uniform1f(this.uSetPaperTexel, this.paperTexel);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.bindVertexArray(this.quadVao);
@@ -1100,6 +1348,12 @@ export class WetRenderer {
     gl.uniform1f(this.uUpdLinear, this.linearDocs ? 1 : 0);
     gl.uniform2f(this.uUpdTilt, this.tiltX, this.tiltY);
     gl.uniform2f(this.uUpdOrigin, this.ox, this.oy);
+    gl.uniform1f(this.uUpdOil, this.oilMode ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.paperTex ?? this.fallbackPaper);
+    gl.uniform1i(this.uUpdPaper, 2);
+    gl.uniform1f(this.uUpdPaperStrength, this.paperStrength);
+    gl.uniform1f(this.uUpdPaperTexel, this.paperTexel);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     gl.bindVertexArray(null);
@@ -1152,6 +1406,8 @@ export class WetRenderer {
     gl.deleteVertexArray(this.dabVao);
     gl.deleteVertexArray(this.dragSimVao);
     gl.deleteVertexArray(this.dragColVao);
+    gl.deleteVertexArray(this.liftVao);
+    gl.deleteVertexArray(this.eraseVao);
   }
 }
 

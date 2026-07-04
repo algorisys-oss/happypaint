@@ -38,6 +38,8 @@ const DocumentProperties: Component<{
   dpi: number;
   depth: ColorDepth;
   colorSpace: ColorSpace;
+  /** Wet-sim paper (v0.135.1); undefined = smooth. */
+  paper?: { grainId: string; strength: number };
   onClose(): void;
 }> = (props) => {
   onMount(() => onCleanup(pushEscape(() => props.onClose())));
@@ -125,6 +127,12 @@ const DocumentProperties: Component<{
         : DEPTH_LABEL[props.depth],
     },
     { label: 'Color space', value: props.colorSpace === 'display-p3' ? 'Display-P3' : 'sRGB' },
+    {
+      label: 'Paper',
+      value: props.paper
+        ? `${props.paper.grainId[0].toUpperCase()}${props.paper.grainId.slice(1)} (wet media)`
+        : 'Smooth',
+    },
     { label: 'Layers', value: String(countLayers(documentState.layers)) },
     { label: 'Memory', value: `~${formatBytes(memBytes())}` },
     { label: 'Size on disk', value: diskSize() },

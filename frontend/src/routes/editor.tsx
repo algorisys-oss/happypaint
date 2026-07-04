@@ -106,6 +106,7 @@ interface LoadedDoc {
   dpi: number;
   depth: ColorDepth;
   colorSpace: ColorSpace;
+  paper?: { grainId: string; scale?: number; strength: number };
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -200,6 +201,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     // Pre-selector docs default to 16-bit float (the prior global behavior).
     depth: stored.meta.depth ?? DEFAULT_COLOR_DEPTH,
     colorSpace: stored.meta.colorSpace ?? DEFAULT_COLOR_SPACE,
+    paper: stored.meta.paper,
     layers,
     workspace: stored.meta.workspace,
   };
@@ -878,6 +880,7 @@ const Editor: Component = () => {
                   dpi={doc().dpi}
                   depth={doc().depth}
                   colorSpace={doc().colorSpace}
+                  paper={doc().paper}
                   documentId={doc().id}
                   initialLayers={doc().layers}
                   workspace={doc().workspace}
@@ -928,7 +931,7 @@ const Editor: Component = () => {
             </div>
 
             <Show when={!uiState.chromeHidden}>
-              <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} colorSpace={doc().colorSpace} />
+              <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} colorSpace={doc().colorSpace} paper={doc().paper} />
             </Show>
 
             {/* Zen mode hides all chrome incl. the toolbar that toggled it — keep

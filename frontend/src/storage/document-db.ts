@@ -85,6 +85,8 @@ export interface StoredDocMeta {
   depth?: ColorDepth;
   /** Document display colour space. Absent ⇒ sRGB (docs before the selector). */
   colorSpace?: ColorSpace;
+  /** Document paper for the wet sim (v0.135.1); absent = smooth. */
+  paper?: { grainId: string; scale?: number; strength: number };
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */

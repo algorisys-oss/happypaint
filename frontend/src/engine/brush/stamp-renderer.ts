@@ -112,12 +112,18 @@ void main() {
   }
   if (u_grainMode > 0.5) {
     // Tooth/cutoff: grain is a canvas-fixed height map; coverage is blocked
-    // where the height is below a strength-driven threshold. Blocked pixels
-    // stay blocked across overlapping dabs, so the grain doesn't fill in.
+    // where the height is below a strength-driven threshold. Within ONE
+    // stroke blocked pixels stay blocked (that IS the pencil texture), but
+    // the block must not be absolute: a hard 0 left the same valley pixels
+    // white forever — no amount of scrubbing could fill them (user report:
+    // graphite/pencil/6B gaps persist across repeated strokes). The small
+    // RELATIVE floor keeps the first pass's tooth (a faint ~12%-of-dab
+    // speck) while each further stroke accumulates source-over on the
+    // layer, filling the tooth like real graphite being worked in.
     // Subtract the per-dab offset so the tooth can follow the stroke (rolling
     // grain) — zero offset = canvas-fixed paper tooth.
     float g = texture(u_grain, (v_docPos - v_grainOff) / u_grainScale).r;
-    a *= smoothstep(u_grainStrength - 0.25, u_grainStrength + 0.05, g);
+    a *= max(smoothstep(u_grainStrength - 0.25, u_grainStrength + 0.05, g), 0.12);
   }
   // Scene-linear docs store linear-light; the brush colour arrives sRGB-encoded
   // (dynamics/HSV jitter ran in perceptual space), so linearize it here.

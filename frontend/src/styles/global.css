@@ -2375,6 +2375,14 @@ body {
   margin-left: auto;
   color: var(--fg-muted);
   font-size: 0.78rem;
+  /* Reserve the widest label's box ("Save failed") so the Unsaved ⇄ Saving ⇄
+     Saved swaps never change this span's width — a variable width here
+     reflowed the whole topbar on every stroke (user report: the screen
+     visibly nudged while drawing). */
+  min-width: 5.4em;
+  text-align: right;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .editor__save-status[data-status='error'] {

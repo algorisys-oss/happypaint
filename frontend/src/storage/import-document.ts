@@ -69,6 +69,10 @@ export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'
       height: decoded.height,
       dpi: decoded.meta.dpi,
       depth: decoded.meta.depth,
+      // colorSpace was silently dropped on import before v0.135.1 (P3 docs
+      // re-imported as sRGB); carry it and the paper across.
+      colorSpace: decoded.meta.colorSpace,
+      paper: decoded.meta.paper,
       updatedAt: Date.now(),
       thumbnail: decoded.thumbnail,
     },

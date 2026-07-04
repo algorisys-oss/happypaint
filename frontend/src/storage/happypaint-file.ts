@@ -52,6 +52,9 @@ export interface HappyPaintMeta {
   depth?: ColorDepth;
   /** Document display colour space. Absent ⇒ sRGB (files before the selector). */
   colorSpace?: ColorSpace;
+  /** Document paper for the wet sim (v0.135.1); absent = smooth. Additive
+   *  JSON field — older readers ignore it (no format version bump). */
+  paper?: { grainId: string; scale?: number; strength: number };
   createdAt?: number;
   updatedAt: number;
 }
@@ -105,6 +108,7 @@ interface Manifest {
     colorSpace: string;
     /** Krita-style depth choice; `bitDepth`/`colorSpace` are derived from it. */
     depth?: ColorDepth;
+    paper?: { grainId: string; scale?: number; strength: number };
     createdAt: number;
     updatedAt: number;
   };
@@ -219,7 +223,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper,
       createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
     },
     thumbnail: thumb,
@@ -282,7 +286,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper,
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
       createdAt: d.createdAt, updatedAt: d.updatedAt,
     },

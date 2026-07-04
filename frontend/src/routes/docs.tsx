@@ -360,12 +360,28 @@ const Docs: Component = () => {
             takes hold, coast a little further after you level the canvas, and
             deep puddles spread toward their shallow edges on their own — so
             fresh water pushed into a drying wash blooms back into it.
-            The Water brush lays pure water (no pigment) to push still-wet
-            paint around — and every Live brush has <strong>Water</strong> and{' '}
-            <strong>Pigment</strong> sliders in the brush panel's Fluid section
-            (wetness per dab vs paint load; pigment 0 turns any Live brush into
-            a water brush). Wet paint dries automatically before undo, layer
+            The <strong>Water</strong> brush lays pure water (no pigment): it
+            pushes still-wet paint around, and it{' '}
+            <strong>re-wets dried paint</strong> — scrub a dried wash and the
+            pigment lifts back into the water to bloom, run and edge-darken
+            again (firm pressure dissolves faster, like scrubbing with a wet
+            brush). The <strong>Blow</strong> brush is a directed air stream —
+            it carries no paint or water and simply shoves whatever is
+            currently wet along your stroke, like blowing through a straw on
+            wet ink (it does nothing on a dry canvas). Every Live brush also
+            has <strong>Water</strong> and <strong>Pigment</strong> sliders in
+            the brush panel's Fluid section (wetness per dab vs paint load;
+            pigment 0 turns any Live brush into a water brush). The document's{' '}
+            <strong>paper</strong> (chosen in the New-drawing dialog) shapes
+            all of it: rough tooth drinks water so washes dry unevenly, slows
+            the spreading front into ragged fingers, and granulates — pigment
+            lodges in the paper's valleys as it settles. Wet paint dries automatically before undo, layer
             switches, transforms and exports. In the Paint category,{' '}
+            <strong>Oil Paint Live</strong> is paint that <strong>stays wet on
+            the canvas</strong>: unlike watercolor it doesn't spread or dry on
+            its own — come back a minute later with a knife, the Fan Blender
+            or Blow and it still moves; dry it deliberately with 💧 Dry (undo,
+            layer switches and exports dry it automatically).{' '}
             <strong>Impasto</strong> and <strong>Oil Paint</strong> lay{' '}
             <strong>thick paint</strong>: strokes build up real height and
             catch the light along their ridges, like oil straight from the
@@ -754,7 +770,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'New', v: 'Name, size (64–4096 px; presets incl. A4/Letter, in px/in/mm/cm), DPI, and bit depth.' },
+              { k: 'New', v: 'Name, size (64–4096 px; presets incl. A4/Letter, in px/in/mm/cm), DPI, bit depth, and paper (Smooth/Rough/Fine grain/Canvas/Linen — the texture wet media interacts with).' },
               { k: 'Bit depth', v: '8-bit (standard), 16-bit float (smoother gradients — recommended), or 32-bit float (HDR/pro). Float docs composite in scene-linear light for correct edges and glow.' },
               { k: 'Colour space', v: 'Documents are sRGB. (Wide-gamut Display-P3 support is built into the display pipeline but the selector is hidden until the wide-gamut painting/import side lands — it’d look identical to sRGB until then.)' },
               { k: 'Document properties', v: 'Click the size/DPI in the status bar to view depth/colour space, and to Resize the canvas (crop/extend with a 3×3 anchor) or Scale the image (resample all layers).' },

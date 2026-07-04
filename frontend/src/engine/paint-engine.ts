@@ -20,6 +20,7 @@ import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect } from './history/tile-grid';
+import { getGrain } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
@@ -114,6 +115,17 @@ export interface InitialNode {
   children?: InitialNode[];
 }
 
+/** Document paper (textured-paper wet sim, v0.135.1): a grain pattern the
+ *  LIVE watercolor interacts with — absorption, diffusion drag, granulation.
+ *  Doc metadata, persisted; smooth (undefined) leaves the sim untouched. */
+export interface PaperSettings {
+  grainId: string;
+  /** Tile scale (1 = the grain's native tile size). */
+  scale?: number;
+  /** Effect strength 0..1. */
+  strength: number;
+}
+
 export interface PaintEngineOptions {
   docWidth: number;
   docHeight: number;
@@ -123,6 +135,8 @@ export interface PaintEngineOptions {
   colorSpace?: ColorSpace;
   /** Restore a saved document; omitted/empty = fresh default layers. */
   initialLayers?: InitialNode[];
+  /** Document paper for the wet sim (undefined = smooth). */
+  paper?: PaperSettings;
   /** Called when the engine needs the UI to schedule a redraw. */
   onNeedsRender?: () => void;
   /** Called whenever undo/redo availability changes. */
@@ -388,6 +402,7 @@ export class PaintEngine {
     if (options.initialLayers && options.initialLayers.length > 0) {
       this.restoreLayers(options.initialLayers);
     }
+    if (options.paper) this.setPaper(options.paper);
     this.strokeTexture = createTexture(gl, options.docWidth, options.docHeight);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
     this.scratchTexture = createTexture(gl, options.docWidth, options.docHeight);
@@ -2005,7 +2020,9 @@ export class PaintEngine {
   /** In-progress fluid stroke (pointer down → up). */
   private wetStroke: {
     size: number;
-    fluid: { water: number; pigment: number };
+    fluid: { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean };
+    /** Impasto height per dab (live oils build relief). */
+    impasto: number;
     color: Rgb;
     sampler: ReturnType<typeof createStrokeSampler>;
     smoother: ReturnType<typeof createSmoother>;
@@ -2016,6 +2033,8 @@ export class PaintEngine {
   /** Live wet session on a layer (deposits not yet dried into history). */
   private wetSession: {
     layerId: string;
+    /** LIVE OILS session (viscous, non-drying; never auto-finishes). */
+    oil?: boolean;
     beforeFull: Uint8Array | Float32Array;
     bounds: { minX: number; minY: number; maxX: number; maxY: number };
     timeAcc: number;
@@ -2041,6 +2060,23 @@ export class PaintEngine {
   private wetTilt = { x: 0, y: 0 };
 
   /**
+   * Apply the document's paper to the wet sim. The grain tile is resolved
+   * through the brush engine's texture cache (R8, REPEAT); texel converts
+   * doc px → grain uv. Deterministic: static tile, doc-anchored sampling.
+   */
+  setPaper(paper: PaperSettings | null): void {
+    if (!this.wetRenderer.supported) return;
+    const pattern = paper ? getGrain(paper.grainId) : null;
+    if (!paper || !pattern) {
+      this.wetRenderer.setPaper(null, 1, 0);
+      return;
+    }
+    const tex = this.brushEngine.grainTexture(paper.grainId);
+    const size = pattern.generate().size;
+    this.wetRenderer.setPaper(tex, 1 / (size * (paper.scale ?? 1)), paper.strength);
+  }
+
+  /**
    * Set the canvas tilt (Phase 2): wet paint flows in this direction while
    * the sim runs. Recorded so replay reproduces the drips.
    */
@@ -2060,9 +2096,10 @@ export class PaintEngine {
   beginWetStroke(
     first: StampPoint,
     size: number,
-    fluid: { water: number; pigment: number },
+    fluid: { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean },
     color: Rgb,
     symmetry?: SymmetryTransform[],
+    impasto = 0,
   ): void {
     if (this.contextLost || this.interactionActive) return;
     if (this.activeStroke || this.smudgeState || this.transformState || this.wetStroke) return;
@@ -2072,8 +2109,24 @@ export class PaintEngine {
     if (isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
     if (layer.maskActive && layer.maskTexture) return; // wet paint can't edit masks
 
-    // A wet session on ANOTHER layer must dry before this layer gets wet.
-    if (this.wetSession && this.wetSession.layerId !== layer.id) this.dryWet();
+    // Blow carries no water/pigment — it only pushes paint that's ALREADY wet.
+    // Without a live session on this layer there's nothing to blow: bail before
+    // allocating a sim / snapshotting the layer for a guaranteed no-op session.
+    // A pure-blow stroke ADOPTS the session's medium (air doesn't care whether
+    // it's pushing watercolor or oils) — it must never trigger the
+    // medium-switch dry below, which would bake the paint it came to push.
+    const pureBlow = (fluid.blow ?? 0) > 0 && fluid.water <= 0 && fluid.pigment <= 0 && !(fluid.rewet && fluid.rewet > 0);
+    if (pureBlow && (!this.wetSession || this.wetSession.layerId !== layer.id)) return;
+
+    // A wet session on ANOTHER layer must dry before this layer gets wet —
+    // and water/oil can't share one session (different physics): switching
+    // medium dries the previous session too.
+    if (
+      this.wetSession &&
+      (this.wetSession.layerId !== layer.id || (!pureBlow && this.wetSession.oil !== !!fluid.oil))
+    ) {
+      this.dryWet();
+    }
     // Seed the wet-rect allocation around the first dab; deposits and the
     // per-step spread grow it on demand (see WetRenderer.ensureRect).
     const seedR = size / 2 + 8;
@@ -2085,14 +2138,18 @@ export class PaintEngine {
     };
     if (!this.wetRenderer.ensure(this.doc.width, this.doc.height, seed)) return;
     if (!this.wetSession) {
+      this.wetRenderer.setOilMode(!!fluid.oil);
       this.wetSession = {
         layerId: layer.id,
+        oil: !!fluid.oil,
         beforeFull: this.readLayerRegion(layer, this.fullRect()),
         bounds: { minX: first.x, minY: first.y, maxX: first.x, maxY: first.y },
         timeAcc: 0,
         lastNow: null,
       };
     }
+    // Live oils build real thickness — the relief field must exist up front.
+    if (impasto > 0) this.heightRenderer.ensure(layer.id, this.doc.width, this.doc.height);
     const smoother = createSmoother(0.35);
     // Tight spacing: pigment deposits source-over, so few strong dabs show
     // their outlines as "shingles" inside one stroke — many weak dabs build
@@ -2104,6 +2161,7 @@ export class PaintEngine {
     this.wetStroke = {
       size,
       fluid,
+      impasto,
       // Scene-linear docs paint in linear light (settle blends straight onto the layer).
       color: isFloatColor(this.gl) ? rgbToLinear(color) : color,
       sampler,
@@ -2112,7 +2170,7 @@ export class PaintEngine {
       last: null,
     };
     this.depositWetDabs([p]);
-    this.record('beginWet', { first, size, fluid, color, symmetry });
+    this.record('beginWet', { first, size, fluid, color, symmetry, impasto });
   }
 
   continueWetStroke(points: StampPoint[]): void {
@@ -2139,6 +2197,7 @@ export class PaintEngine {
     if (!ws || !s || stamps.length === 0) return;
     const radius = ws.size / 2;
     const dabs: WetDab[] = [];
+    const heightDabs: HeightDab[] = [];
     let maxWater = 0;
     // Drag distance for this batch: path length × fraction, clamped (see
     // WET_DRAG_FRAC). Direction is per-dab from the stamp segments.
@@ -2152,7 +2211,13 @@ export class PaintEngine {
         by = stamp.y;
       }
     }
-    const speed = Math.min(WET_DRAG_MAX, batchLen * WET_DRAG_FRAC);
+    // Blow (v0.135.0): a directed air stream — amplify the drag distance and
+    // let it coast farther than a brush shove (still bounded per batch).
+    const blow = ws.fluid.blow ?? 0;
+    const speed = Math.min(
+      WET_DRAG_MAX * (1 + 2 * blow),
+      batchLen * WET_DRAG_FRAC * (1 + 4 * blow),
+    );
     let px = ws.last?.x ?? stamps[0].x;
     let py = ws.last?.y ?? stamps[0].y;
     let dirX = 0;
@@ -2161,6 +2226,10 @@ export class PaintEngine {
       const p = Math.max(0, Math.min(1, stamp.pressure ?? 0.5));
       // Pressure: light touch = watery wash, firm = more pigment.
       const water = ws.fluid.water * (0.45 + 0.55 * p) * 0.26;
+      // Re-wet: the lift fraction per dab. Dabs are dense (spacing = 6% of
+      // size), so a single pass lifts a strong share of the settled paint —
+      // firm pressure dissolves faster, exactly like scrubbing with water.
+      const rewet = (ws.fluid.rewet ?? 0) * (0.35 + 0.65 * p) * 0.08;
       // Diffusion spreads this mass over ~3x the stroke area, so deposits
       // must be concentrated or every wash dries pale — a loaded dark colour
       // should dry to a rich dark wash, not 25% grey. (Per-dab amounts are
@@ -2179,7 +2248,8 @@ export class PaintEngine {
       const vx = dirX * speed;
       const vy = dirY * speed;
       const push = (x: number, y: number, pvx: number, pvy: number) => {
-        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy });
+        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy, rewet });
+        if (ws.impasto > 0) heightDabs.push({ x, y, radius, amount: ws.impasto * 0.12 * (0.4 + 0.6 * p) });
         s.bounds.minX = Math.min(s.bounds.minX, x - radius - 2);
         s.bounds.minY = Math.min(s.bounds.minY, y - radius - 2);
         s.bounds.maxX = Math.max(s.bounds.maxX, x + radius + 2);
@@ -2198,7 +2268,13 @@ export class PaintEngine {
       }
     }
     ws.last = { x: px, y: py };
-    this.wetRenderer.deposit(dabs);
+    // Re-wet needs the settled layer to lift from (and erase into).
+    const layer = (ws.fluid.rewet ?? 0) > 0 ? this.paintLayerById(s.layerId) : null;
+    this.wetRenderer.deposit(
+      dabs,
+      layer ? { texture: layer.texture, framebuffer: layer.framebuffer } : undefined,
+    );
+    if (heightDabs.length > 0) this.heightRenderer.stamp(s.layerId, heightDabs);
     // Overlapping dabs stack: bound the added water by a few dabs' worth.
     this.wetClock.depositWater(maxWater * Math.min(stamps.length, 6));
   }
@@ -2265,7 +2341,10 @@ export class PaintEngine {
       s.bounds.maxY += g;
       const rect = this.clampToDoc(s.bounds);
       if (rect) this.wetRenderer.step(layer.framebuffer, rect);
-      if (this.wetClock.step() === 'dry' && !this.wetStroke) {
+      // LIVE OILS never auto-dry — the paint stays workable until the artist
+      // dries it (💧 Dry) or an interaction forces a dry (undo, layer switch,
+      // transform, export — the existing dryWet() call sites).
+      if (this.wetClock.step() === 'dry' && !this.wetStroke && !s.oil) {
         this.finishWetSession();
         return;
       }
@@ -2455,8 +2534,8 @@ export class PaintEngine {
       // Wet engine (fluid strokes + the drying simulation)
       case 'beginWet':
         this.beginWetStroke(a.first as StampPoint, a.size as number,
-          a.fluid as { water: number; pigment: number }, a.color as Rgb,
-          a.symmetry as SymmetryTransform[] | undefined);
+          a.fluid as { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean }, a.color as Rgb,
+          a.symmetry as SymmetryTransform[] | undefined, (a.impasto as number | undefined) ?? 0);
         break;
       case 'continueWet': this.continueWetStroke(a.points as StampPoint[]); break;
       case 'endWet': this.endWetStroke(); break;

@@ -167,6 +167,8 @@ interface PaintCanvasProps {
   depth: ColorDepth;
   /** Document display colour space (sRGB / Display-P3). */
   colorSpace: ColorSpace;
+  /** Document paper for the wet sim (v0.135.1); undefined = smooth. */
+  paper?: { grainId: string; scale?: number; strength: number };
   /** Persistence identity; strokes autosave to this IndexedDB document. */
   documentId: string;
   initialLayers?: InitialNode[];
@@ -446,6 +448,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       docHeight: props.docHeight,
       colorDepth: props.depth,
       colorSpace: props.colorSpace,
+      paper: props.paper,
       initialLayers: props.initialLayers,
       onNeedsRender: markDirty,
       onHistoryChange: setHistoryAvailability,
@@ -1325,6 +1328,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             dpi: props.dpi,
             depth: props.depth,
             colorSpace: props.colorSpace,
+            paper: props.paper,
             updatedAt: Date.now(),
           },
           nodes,
@@ -1413,6 +1417,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             dpi: props.dpi,
             depth: props.depth,
             colorSpace: props.colorSpace,
+            paper: props.paper,
             updatedAt: Date.now(),
             thumbnail,
             workspace: captureWorkspace(),
@@ -3661,8 +3666,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           // The brush Opacity slider scales the pigment load (water unchanged),
           // so lower opacity = a more transparent wash — same contract as the
           // mixer-wet path (v0.119.3). Without this, Opacity was ignored.
-          const fluid = { water: eb.fluid.water, pigment: eb.fluid.pigment * eb.opacity };
-          engine.beginWetStroke(fp, eb.size, fluid, hexToRgb01(hex), strokeSymmetry());
+          const fluid = {
+            water: eb.fluid.water,
+            pigment: eb.fluid.pigment * eb.opacity,
+            // Re-wet scrubbing strength rides Opacity too (gentler lift at low
+            // opacity); blow passes through unscaled.
+            rewet: eb.fluid.rewet !== undefined ? eb.fluid.rewet * eb.opacity : undefined,
+            blow: eb.fluid.blow,
+            oil: eb.fluid.oil,
+          };
+          engine.beginWetStroke(fp, eb.size, fluid, hexToRgb01(hex), strokeSymmetry(), eb.impasto?.depth ?? 0);
           pushRecent(hex);
           markDirty();
           return;

@@ -88,6 +88,12 @@ interface BrushUiState {
    *  brush) and pigment load (0 = pure water). Seeded from the preset. */
   fluidWater: number;
   fluidPigment: number;
+  /** Re-wet lift strength (Water brush: dissolves dried layer paint). */
+  fluidRewet: number;
+  /** Blow strength (directed air stream — pushes wet paint, deposits nothing). */
+  fluidBlow: number;
+  /** LIVE OILS: the wet session is viscous and non-drying. */
+  fluidOil: boolean;
   /** Opacity linearization 0..1 (spacing-independent buildup); default 0.9. */
   opaqueLinearize: number;
   /** Stroke-end taper lengths in doc px (0 = off); the inker feel. */
@@ -183,6 +189,9 @@ const [state, setState] = createStore<BrushUiState>({
   wetMix: firstWet.mix,
   fluidWater: firstFluid.water,
   fluidPigment: firstFluid.pigment,
+  fluidRewet: firstFluid.rewet ?? 0,
+  fluidBlow: firstFluid.blow ?? 0,
+  fluidOil: firstFluid.oil ?? false,
   opaqueLinearize: first.opaqueLinearize ?? 0.9,
   taperEntry: first.taper?.entry ?? 0,
   taperExit: first.taper?.exit ?? 0,
@@ -232,6 +241,9 @@ export function setPreset(presetId: string): void {
     wetMix: presetWet.mix,
     fluidWater: preset.fluid?.water ?? 0,
     fluidPigment: preset.fluid?.pigment ?? 0,
+    fluidRewet: preset.fluid?.rewet ?? 0,
+    fluidBlow: preset.fluid?.blow ?? 0,
+    fluidOil: preset.fluid?.oil ?? false,
     ...colorFrom(preset),
     scatter: preset.dynamics?.scatter ?? 0,
     angleJitter: preset.dynamics?.rotation?.jitter ?? 0,
@@ -293,6 +305,9 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     wetMix: bWet.mix,
     fluidWater: b.fluid?.water ?? 0,
     fluidPigment: b.fluid?.pigment ?? 0,
+    fluidRewet: b.fluid?.rewet ?? 0,
+    fluidBlow: b.fluid?.blow ?? 0,
+    fluidOil: b.fluid?.oil ?? false,
     opaqueLinearize: b.opaqueLinearize ?? 0.9,
     taperEntry: b.taper?.entry ?? 0,
     taperExit: b.taper?.exit ?? 0,
@@ -608,8 +623,17 @@ export function effectiveBrush(): BrushSettings {
         ? { wetness: state.wetness, load: state.wetLoad, mix: state.wetMix, pigment: base.wet?.pigment }
         : undefined,
     fluid:
-      state.fluidWater > 0
-        ? { water: state.fluidWater, pigment: state.fluidPigment }
+      // A brush is "fluid" when it carries water OR is a pure air stream
+      // (Blow: water 0, blow > 0) — the water-only gate silently turned Blow
+      // into a normal paint stroke.
+      state.fluidWater > 0 || state.fluidBlow > 0
+        ? {
+            water: state.fluidWater,
+            pigment: state.fluidPigment,
+            rewet: state.fluidRewet > 0 ? state.fluidRewet : undefined,
+            blow: state.fluidBlow > 0 ? state.fluidBlow : undefined,
+            oil: state.fluidOil || undefined,
+          }
         : undefined,
     opaqueLinearize: state.opaqueLinearize,
     taper:

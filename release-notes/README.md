@@ -33,6 +33,11 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.136.0](0.136.0.md) — Live oils: Oil Paint Live stays wet and workable until you dry it
+- [0.135.3](0.135.3.md) — Pencil/Graphite/6B tooth fills when you scrub (grain gate floor)
+- [0.135.2](0.135.2.md) — Canvas no longer nudges while drawing (save-status reflow fix)
+- [0.135.1](0.135.1.md) — Textured paper: washes absorb, drag and granulate with the document's paper
+- [0.135.0](0.135.0.md) — Water brush re-wets dried paint; new Blow brush pushes wet paint
 - [0.134.6](0.134.6.md) — Dock the color palette (5th dockable panel)
 - [0.134.5](0.134.5.md) — Masks save incrementally too (file v8); fixed float-doc masks brightening every reopen
 - [0.134.4](0.134.4.md) — Incremental autosave: documents store 256² tiles, saves re-encode only what changed (.happypaint v7)

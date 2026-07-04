@@ -56,6 +56,7 @@ const Gallery: Component = () => {
         dpi: spec.dpi,
         depth: spec.depth,
         colorSpace: spec.colorSpace,
+        paper: spec.paper,
         updatedAt: Date.now(),
         thumbnail: null,
       },

@@ -147,7 +147,19 @@ export interface BrushSettings {
    * Needs float render targets (RGBA16F); on unsupported GPUs the brush
    * falls through to the normal dry stroke path.
    */
-  fluid?: { water: number; pigment: number };
+  fluid?: {
+    water: number;
+    pigment: number;
+    /** Re-wet: fraction of settled layer paint each dab lifts back into the
+     *  live sim (Rebelle's Water brush on DRIED paint). */
+    rewet?: number;
+    /** Blow: directed air stream — amplified drag + velocity impulse into the
+     *  wet sim, no deposit. Only affects paint that is currently wet. */
+    blow?: number;
+    /** LIVE OILS: viscous, non-drying wet session — paint stays workable
+     *  (push it with brushes/Blow) until dried with 💧 Dry. */
+    oil?: boolean;
+  };
   /**
    * Impasto (wet-engine Phase 3): thick paint. Each wet dab also builds up
    * the layer's height field that the compositor relief-lights, so strokes
@@ -579,6 +591,29 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tipId: 'round',
     grain: { id: 'paper', scale: 90, strength: 0.25 },
     wet: { wetness: 0.75, load: 1, mix: 0.65, pigment: true },
+  },
+  {
+    // LIVE oils (v0.136.0): paint that STAYS wet on the canvas — come back a
+    // minute later with a knife, Fan Blender stroke or Blow and it still
+    // moves. Viscous and non-drying (no blooms, no runs); builds impasto
+    // relief; dries only via 💧 Dry or interactions that force a dry.
+    id: 'oil-paint-live',
+    name: 'Oil Paint Live',
+    category: 'Paint',
+    size: 30,
+    spacing: 0.06,
+    hardness: 0.45,
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.3,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    fluid: { water: 0.9, pigment: 0.85, oil: true },
+    impasto: { depth: 0.8 },
   },
   {
     // Krita i)_Wet_Paint / colorsmudge: bristly oil that smears & deposits paint.
@@ -1436,8 +1471,8 @@ export const BRUSH_PRESETS: BrushPreset[] = [
   },
   {
     // Pure water: no pigment — re-wets suspended paint so it blooms further,
-    // softens edges that haven't dried yet. (Re-wetting DRIED paint is a
-    // later wet-engine phase.)
+    // AND (v0.135.0) lifts DRIED paint on the layer back into the sim, so old
+    // washes bloom, run and edge-darken again — Rebelle's signature Water brush.
     id: 'water-brush',
     name: 'Water',
     category: 'Watercolor',
@@ -1453,7 +1488,28 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'round',
-    fluid: { water: 1.6, pigment: 0 },
+    fluid: { water: 1.6, pigment: 0, rewet: 0.9 },
+  },
+  {
+    // Blow (v0.135.0): a directed air stream — shoves wet paint along the
+    // stroke like blowing through a straw on wet ink. No water, no pigment;
+    // does nothing unless something is currently wet.
+    id: 'blow',
+    name: 'Blow',
+    category: 'Watercolor',
+    size: 90,
+    spacing: 0.1,
+    hardness: 0.1,
+    flow: 0.5,
+    opacity: 1,
+    sizePressure: 0,
+    flowPressure: 0,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    fluid: { water: 0, pigment: 0, blow: 1 },
   },
   {
     // Dry brush: broken pigment skipping over rough paper tooth — chalk tip +
