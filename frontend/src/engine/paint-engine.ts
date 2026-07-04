@@ -227,6 +227,14 @@ export interface FileLayerData {
 const WET_LOAD_CAPACITY = 120; // dabs-worth of paint at full load
 const WET_LOAD_FADE = 24; // dabs over which deposit ramps down as paint runs out
 const WET_CONTAM_RATE = 0.18; // per-dab reservoir→canvas colour drift (× wetness × mix)
+/** Brush-motion drag: paint under the brush is displaced along the stroke by
+ *  batch-path-length × FRAC px per batch (clamped to MAX), and the sim's
+ *  velocity field gets a matching impulse (clamped to V_MAX in the shader).
+ *  Batches arrive at pointer-frame cadence, so a slow stroke barely churns
+ *  the paint and a fast one visibly shoves it. Geometry-only —
+ *  replay-deterministic. */
+const WET_DRAG_FRAC = 0.6;
+const WET_DRAG_MAX = 10; // px per batch
 
 export class PaintEngine {
   readonly canvas: HTMLCanvasElement;
@@ -1988,6 +1996,8 @@ export class PaintEngine {
     sampler: ReturnType<typeof createStrokeSampler>;
     smoother: ReturnType<typeof createSmoother>;
     transforms: SymmetryTransform[] | null;
+    /** Previous stamp position — per-dab impulse direction (Phase 4). */
+    last: { x: number; y: number } | null;
   } | null = null;
   /** Live wet session on a layer (deposits not yet dried into history). */
   private wetSession: {
@@ -2076,6 +2086,7 @@ export class PaintEngine {
       sampler,
       smoother,
       transforms: symmetry && symmetry.length > 0 ? symmetry : null,
+      last: null,
     };
     this.depositWetDabs([p]);
     this.record('beginWet', { first, size, fluid, color, symmetry });
@@ -2106,6 +2117,23 @@ export class PaintEngine {
     const radius = ws.size / 2;
     const dabs: WetDab[] = [];
     let maxWater = 0;
+    // Drag distance for this batch: path length × fraction, clamped (see
+    // WET_DRAG_FRAC). Direction is per-dab from the stamp segments.
+    let batchLen = 0;
+    {
+      let bx = ws.last?.x ?? stamps[0].x;
+      let by = ws.last?.y ?? stamps[0].y;
+      for (const stamp of stamps) {
+        batchLen += Math.hypot(stamp.x - bx, stamp.y - by);
+        bx = stamp.x;
+        by = stamp.y;
+      }
+    }
+    const speed = Math.min(WET_DRAG_MAX, batchLen * WET_DRAG_FRAC);
+    let px = ws.last?.x ?? stamps[0].x;
+    let py = ws.last?.y ?? stamps[0].y;
+    let dirX = 0;
+    let dirY = 0;
     for (const stamp of stamps) {
       const p = Math.max(0, Math.min(1, stamp.pressure ?? 0.5));
       // Pressure: light touch = watery wash, firm = more pigment.
@@ -2116,8 +2144,19 @@ export class PaintEngine {
       // halved-ish against the 2x dab density above.)
       const pigment = ws.fluid.pigment * (0.3 + 0.7 * p) * 0.55;
       maxWater = Math.max(maxWater, water);
-      const push = (x: number, y: number) => {
-        dabs.push({ x, y, radius, water, pigment, color: ws.color });
+      const dx = stamp.x - px;
+      const dy = stamp.y - py;
+      const dl = Math.hypot(dx, dy);
+      if (dl > 1e-3) {
+        dirX = dx / dl;
+        dirY = dy / dl;
+      } // zero-length segment: keep the previous direction
+      px = stamp.x;
+      py = stamp.y;
+      const vx = dirX * speed;
+      const vy = dirY * speed;
+      const push = (x: number, y: number, pvx: number, pvy: number) => {
+        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy });
         s.bounds.minX = Math.min(s.bounds.minX, x - radius - 2);
         s.bounds.minY = Math.min(s.bounds.minY, y - radius - 2);
         s.bounds.maxX = Math.max(s.bounds.maxX, x + radius + 2);
@@ -2125,13 +2164,17 @@ export class PaintEngine {
       };
       if (ws.transforms) {
         for (const tf of ws.transforms) {
+          // Transform the velocity as a direction (delta of two transformed
+          // points), so mirrored strokes shove their paint the mirrored way.
           const t = applyTransform(tf, stamp.x, stamp.y);
-          push(t.x, t.y);
+          const t2 = applyTransform(tf, stamp.x + vx, stamp.y + vy);
+          push(t.x, t.y, t2.x - t.x, t2.y - t.y);
         }
       } else {
-        push(stamp.x, stamp.y);
+        push(stamp.x, stamp.y, vx, vy);
       }
     }
+    ws.last = { x: px, y: py };
     this.wetRenderer.deposit(dabs);
     // Overlapping dabs stack: bound the added water by a few dabs' worth.
     this.wetClock.depositWater(maxWater * Math.min(stamps.length, 6));

@@ -103,8 +103,28 @@ const G_SLOPE = 0.16;
 const FINGER_AMP = 0.65;
 const FINGER_CELL = 9.0;
 const DAMP = 0.93;
-/** Velocity clamp (px/step); also the advection bound the wet rect grows by. */
-const V_MAX = 2.0;
+/** Velocity clamp (px/step); also the advection bound the wet rect grows by.
+ *  Exported: the engine clamps brush-impulse dab velocities to it. */
+export const V_MAX = 2.0;
+/**
+ * Brush-motion shove (Phase-4 follow-up, v0.133.3) — two coupled terms, both
+ * derived from the same per-dab brush-motion vector (recorded stamp geometry
+ * only, so replay stays deterministic):
+ *
+ *  - **Drag**: suspended state under the dab is *displaced* along the brush
+ *    motion immediately (semi-Lagrangian pull from upstream, offset scaled by
+ *    dab coverage so rims shear naturally and the dab edge has no seam). This
+ *    is what makes the shove VISIBLE: the velocity route alone tops out at
+ *    V_MAX·(a few damped steps) ≈ a diffuse ~10 px — measured, not enough to
+ *    read as "the brush pushed the paint".
+ *  - **Velocity impulse**: the field relaxes toward the brush velocity
+ *    (clamped to V_MAX), so the pushed paint keeps coasting after the brush
+ *    passes and feeds the Phase-4 momentum dynamics.
+ *
+ * Bounded by construction: drag ≤ the CPU-side per-batch clamp, velocity ≤
+ * V_MAX — no runaway, no extra wet-rect growth.
+ */
+const IMPULSE_K = 0.5;
 /** Steps of pure settling after the water bound reaches zero, then force-dry. */
 const TAIL_STEPS = 90;
 
@@ -178,6 +198,50 @@ void main() {
     brush = u_linear > 0.5 ? srgb2lin(m) : m;
   }
   outColor = vec4(brush * cov, cov); // premultiplied, source-over blend
+}`;
+
+// ── Drag/impulse: dabs shove the wet state along the brush's motion. ──
+// Two programs sharing the deposit vertex shader, both reading snapshots (a
+// shader can't read its own render target) and rewriting full texels with no
+// blending — overlapping dabs in one batch share a stroke and near-identical
+// motion, so last-writer-wins applies the shift once per pixel per batch.
+// The dab's drag vector (px, per batch) rides the spare instance floats:
+// a_dab.w = dx, a_color.w = dy.
+const DRAG_SIM_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_under;     // sim snapshot BEFORE this batch
+uniform vec2 u_docSize;
+in vec2 v_local;
+in vec2 v_docUv;
+in float v_amount;             // drag.x (px)
+in vec4 v_color;               // w = drag.y (px)
+out vec4 outColor;
+void main() {
+  float d = length(v_local);
+  float cov = 1.0 - smoothstep(0.55, 1.0, d);
+  vec2 drag = vec2(v_amount, v_color.w);
+  // Pull water from upstream (coverage-scaled: rims shear, edges stay seamless).
+  vec2 suv = v_docUv - drag * cov / u_docSize;
+  vec4 shifted = texture(u_under, suv);
+  vec4 under = texture(u_under, v_docUv);
+  vec2 vel = clamp(drag, vec2(-${V_MAX.toFixed(1)}), vec2(${V_MAX.toFixed(1)}));
+  outColor = vec4(shifted.rg, mix(under.ba, vel, ${IMPULSE_K.toFixed(2)} * cov));
+}`;
+
+const DRAG_COL_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_under;     // suspended-colour snapshot BEFORE this batch
+uniform vec2 u_docSize;
+in vec2 v_local;
+in vec2 v_docUv;
+in float v_amount;             // drag.x (px)
+in vec4 v_color;               // w = drag.y (px)
+out vec4 outColor;
+void main() {
+  float d = length(v_local);
+  float cov = 1.0 - smoothstep(0.55, 1.0, d);
+  vec2 suv = v_docUv - vec2(v_amount, v_color.w) * cov / u_docSize;
+  outColor = texture(u_under, suv);
 }`;
 
 // ── Shared settle rate (settle + update passes MUST agree, or the mass the
@@ -392,6 +456,10 @@ export interface WetDab {
   water: number;
   pigment: number;
   color: [number, number, number];
+  /** Brush drag at this dab (px, per batch; the shader clamps the velocity
+   *  impulse it derives from this to V_MAX). */
+  vx: number;
+  vy: number;
 }
 
 export class WetRenderer {
@@ -401,16 +469,27 @@ export class WetRenderer {
 
   private depositWaterProgram!: WebGLProgram;
   private depositPigmentProgram!: WebGLProgram;
+  private dragSimProgram!: WebGLProgram;
+  private dragColProgram!: WebGLProgram;
   private settleProgram!: WebGLProgram;
   private updateProgram!: WebGLProgram;
   private quadVao!: WebGLVertexArrayObject;
   private dabVao!: WebGLVertexArrayObject;
+  /** Own VAOs for the drag passes — attribute locations are per-program, and
+   *  piling more programs' attribs onto the shared dabVao risks an index
+   *  collision silently corrupting another pass's layout. */
+  private dragSimVao!: WebGLVertexArrayObject;
+  private dragColVao!: WebGLVertexArrayObject;
   private dabBuffer!: WebGLBuffer;
 
   private uWaterDoc: WebGLUniformLocation | null = null;
   private uPigDoc: WebGLUniformLocation | null = null;
   private uPigUnder: WebGLUniformLocation | null = null;
   private uPigLinear: WebGLUniformLocation | null = null;
+  private uDragSimDoc: WebGLUniformLocation | null = null;
+  private uDragSimUnder: WebGLUniformLocation | null = null;
+  private uDragColDoc: WebGLUniformLocation | null = null;
+  private uDragColUnder: WebGLUniformLocation | null = null;
   private uSetSim: WebGLUniformLocation | null = null;
   private uSetColor: WebGLUniformLocation | null = null;
   private uSetTexel: WebGLUniformLocation | null = null;
@@ -447,12 +526,18 @@ export class WetRenderer {
 
     this.depositWaterProgram = createProgram(gl, DEPOSIT_VERT, DEPOSIT_WATER_FRAG);
     this.depositPigmentProgram = createProgram(gl, DEPOSIT_VERT, DEPOSIT_PIGMENT_FRAG);
+    this.dragSimProgram = createProgram(gl, DEPOSIT_VERT, DRAG_SIM_FRAG);
+    this.dragColProgram = createProgram(gl, DEPOSIT_VERT, DRAG_COL_FRAG);
     this.settleProgram = createProgram(gl, QUAD_VERT, SETTLE_FRAG);
     this.updateProgram = createProgram(gl, QUAD_VERT, UPDATE_FRAG);
     this.uWaterDoc = gl.getUniformLocation(this.depositWaterProgram, 'u_docSize');
     this.uPigDoc = gl.getUniformLocation(this.depositPigmentProgram, 'u_docSize');
     this.uPigUnder = gl.getUniformLocation(this.depositPigmentProgram, 'u_under');
     this.uPigLinear = gl.getUniformLocation(this.depositPigmentProgram, 'u_linear');
+    this.uDragSimDoc = gl.getUniformLocation(this.dragSimProgram, 'u_docSize');
+    this.uDragSimUnder = gl.getUniformLocation(this.dragSimProgram, 'u_under');
+    this.uDragColDoc = gl.getUniformLocation(this.dragColProgram, 'u_docSize');
+    this.uDragColUnder = gl.getUniformLocation(this.dragColProgram, 'u_under');
     this.uSetSim = gl.getUniformLocation(this.settleProgram, 'u_sim');
     this.uSetColor = gl.getUniformLocation(this.settleProgram, 'u_color');
     this.uSetTexel = gl.getUniformLocation(this.settleProgram, 'u_texel');
@@ -515,6 +600,36 @@ export class WetRenderer {
       }
     }
     gl.bindVertexArray(null);
+
+    // Drag VAOs: same corner + instance buffers, each program's locations.
+    const makeDabVao = (prog: WebGLProgram): WebGLVertexArrayObject => {
+      const vao = gl.createVertexArray();
+      if (!vao) throw new Error('wet drag vao failed');
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
+      const loc = gl.getAttribLocation(prog, 'a_corner');
+      if (loc >= 0) {
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, dabBuffer);
+      const dabLoc = gl.getAttribLocation(prog, 'a_dab');
+      const colLoc = gl.getAttribLocation(prog, 'a_color');
+      if (dabLoc >= 0) {
+        gl.enableVertexAttribArray(dabLoc);
+        gl.vertexAttribPointer(dabLoc, 4, gl.FLOAT, false, stride, 0);
+        gl.vertexAttribDivisor(dabLoc, 1);
+      }
+      if (colLoc >= 0) {
+        gl.enableVertexAttribArray(colLoc);
+        gl.vertexAttribPointer(colLoc, 4, gl.FLOAT, false, stride, 16);
+        gl.vertexAttribDivisor(colLoc, 1);
+      }
+      gl.bindVertexArray(null);
+      return vao;
+    };
+    this.dragSimVao = makeDabVao(this.dragSimProgram);
+    this.dragColVao = makeDabVao(this.dragColProgram);
   }
 
   /** Canvas tilt: direction × strength (each -1..1, magnitude clamped ≤1). */
@@ -616,12 +731,88 @@ export class WetRenderer {
     const sy0 = Math.max(0, Math.floor(by0));
     const sx1 = Math.min(this.width, Math.ceil(bx1));
     const sy1 = Math.min(this.height, Math.ceil(by1));
-    if (sx1 > sx0 && sy1 > sy0) {
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.colFbo[this.cur]);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.colFbo[1 - this.cur]);
+    const region = sx1 > sx0 && sy1 > sy0;
+    const blitRegion = (from: (WebGLFramebuffer | null)[], to: (WebGLFramebuffer | null)[]) => {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from[this.cur]);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to[1 - this.cur]);
       gl.blitFramebuffer(sx0, sy0, sx1, sy1, sx0, sy0, sx1, sy1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    };
+
+    // Brush-motion drag/impulse (BEFORE this batch's deposits: shove the
+    // existing wet state, then lay the new paint on top). Skipped when the
+    // whole batch is motionless (taps) — a resting brush shouldn't erase the
+    // flow or churn the paint under it.
+    let moving = false;
+    for (const d of dabs) {
+      if (Math.abs(d.vx) + Math.abs(d.vy) > 0.01) {
+        moving = true;
+        break;
+      }
     }
+    if (moving && region) {
+      blitRegion(this.simFbo, this.simFbo);
+      blitRegion(this.colFbo, this.colFbo);
+      gl.disable(gl.BLEND);
+      gl.viewport(0, 0, this.width, this.height);
+      const drawDrag = (
+        program: WebGLProgram,
+        vao: WebGLVertexArrayObject,
+        target: WebGLFramebuffer | null,
+        underTex: WebGLTexture | null,
+        uDoc: WebGLUniformLocation | null,
+        uUnder: WebGLUniformLocation | null,
+      ) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+        gl.useProgram(program);
+        gl.uniform2f(uDoc, this.width, this.height);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, underTex);
+        gl.uniform1i(uUnder, 1);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindVertexArray(vao);
+        for (let start = 0; start < dabs.length; start += WetRenderer.DAB_BATCH) {
+          const n = Math.min(WetRenderer.DAB_BATCH, dabs.length - start);
+          for (let i = 0; i < n; i++) {
+            const d = dabs[start + i];
+            const o = i * WetRenderer.DAB_FLOATS;
+            this.dabData[o] = d.x;
+            this.dabData[o + 1] = d.y;
+            this.dabData[o + 2] = d.radius;
+            this.dabData[o + 3] = d.vx; // a_dab.w = drag.x
+            this.dabData[o + 4] = 0;
+            this.dabData[o + 5] = 0;
+            this.dabData[o + 6] = 0;
+            this.dabData[o + 7] = d.vy; // a_color.w = drag.y
+          }
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.dabBuffer);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.dabData.subarray(0, n * WetRenderer.DAB_FLOATS));
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+        }
+        gl.bindVertexArray(null);
+      };
+      drawDrag(
+        this.dragSimProgram,
+        this.dragSimVao,
+        this.simFbo[this.cur],
+        this.simTex[1 - this.cur],
+        this.uDragSimDoc,
+        this.uDragSimUnder,
+      );
+      drawDrag(
+        this.dragColProgram,
+        this.dragColVao,
+        this.colFbo[this.cur],
+        this.colTex[1 - this.cur],
+        this.uDragColDoc,
+        this.uDragColUnder,
+      );
+    }
+
+    // Snapshot the batch region of the suspended colour (post-drag) into the
+    // OTHER ping-pong texture: the pigment pass reads it as "what's under the
+    // dab" for the KM pre-mix (a shader can't read its own render target).
+    if (region) blitRegion(this.colFbo, this.colFbo);
     gl.bindVertexArray(this.dabVao);
     for (let start = 0; start < dabs.length; start += WetRenderer.DAB_BATCH) {
       const n = Math.min(WetRenderer.DAB_BATCH, dabs.length - start);
@@ -761,10 +952,14 @@ export class WetRenderer {
     const gl = this.gl;
     gl.deleteProgram(this.depositWaterProgram);
     gl.deleteProgram(this.depositPigmentProgram);
+    gl.deleteProgram(this.dragSimProgram);
+    gl.deleteProgram(this.dragColProgram);
     gl.deleteProgram(this.settleProgram);
     gl.deleteProgram(this.updateProgram);
     gl.deleteVertexArray(this.quadVao);
     gl.deleteVertexArray(this.dabVao);
+    gl.deleteVertexArray(this.dragSimVao);
+    gl.deleteVertexArray(this.dragColVao);
   }
 }
 
