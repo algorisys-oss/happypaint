@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.133.2](0.133.2.md) — Red into blue no longer turns green (KM hue-arc guard)
+- [0.133.1](0.133.1.md) — Watercolor washes merge instead of shingling (wet-into-wet ridge fix)
 - [0.133.0](0.133.0.md) — Imported brushes keep their parameters (brush-import phase 2)
 - [0.132.0](0.132.0.md) — Share brushes: open `.happybrush` export/import (brush-import phase 3a)
 - [0.131.1](0.131.1.md) — Tablet/phone friendliness: compact fallbacks for docked panels, touch-sized handles

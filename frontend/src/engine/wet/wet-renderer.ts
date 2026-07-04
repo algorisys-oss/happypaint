@@ -20,8 +20,9 @@ import type { Rect } from '../history/history';
  *
  * Per SIM_DT step, reading the OLD textures for both passes (consistent):
  *  1. settle pass → blends `suspended · dc` into the LAYER (premultiplied
- *     source-over), where dc rises as local water drops and at the wet front
- *     (|∇w| high) — the classic dried-edge ring, this time from the sim.
+ *     source-over), where dc rises as the neighbourhood's water drops (a
+ *     dilated gate — see settleRate) and at the wet front (|∇w| high) — the
+ *     classic dried-edge ring, this time from the sim.
  *  2. update pass (MRT, no blending) → new sim + color: water diffuses with a
  *     4-neighbour relaxation and evaporates; pigment diffuses only where the
  *     pair of cells is wet (bloom) and loses the fraction that pass 1 settled.
@@ -63,6 +64,15 @@ const SETTLE_WET = 0.0015;
  *  Phase 4's slope force makes advancing fronts far more common, and 1.5
  *  turned every stalled front into a hard outline. */
 const EDGE_SETTLE = 1.0;
+/** Dilated-wetness radius (px) for the settle gate: a pixel counts as wet if
+ *  anything within this range is wet, so a stroke's barely-wet edge band next
+ *  to a still-wet wash keeps its pigment suspended instead of baking a rim. */
+const RIM_GATE_R = 8.0;
+/** Force-dry rim: density boost at the wet front when the Dry action settles
+ *  everything in one pass (the progressive front-vs-body differential that
+ *  normally builds the rim never gets to run). Mirrors the Phase-0 settle
+ *  shader's edge boost. */
+const FORCE_RIM = 0.6;
 /**
  * Phase 4 momentum (shallow-water lite; spec §Phase 4). Velocity lives in
  * sim.ba (px/step) and obeys: advect along itself (semi-Lagrangian), then
@@ -170,6 +180,47 @@ void main() {
   outColor = vec4(brush * cov, cov); // premultiplied, source-over blend
 }`;
 
+// ── Shared settle rate (settle + update passes MUST agree, or the mass the
+// update pass removes from suspension wouldn't match what the settle pass
+// deposited into the layer). Returns vec2(dc, front). ──
+const SETTLE_RATE_GLSL = `
+vec2 settleRate(float w, vec2 uv, vec2 texel) {
+  float wl = texture(u_sim, uv - vec2(texel.x, 0.0)).r;
+  float wr = texture(u_sim, uv + vec2(texel.x, 0.0)).r;
+  float wu = texture(u_sim, uv - vec2(0.0, texel.y)).r;
+  float wd = texture(u_sim, uv + vec2(0.0, texel.y)).r;
+  // Wet → barely settles; dry → settles fast. The wet FRONT (steep water
+  // gradient) settles extra: pigment carried outward dries into a dark rim.
+  float front = clamp((max(max(wl, wr), max(wu, wd)) - min(min(wl, wr), min(wu, wd))) * 3.0, 0.0, 1.0);
+  // Wet-into-wet ridge fix (v0.133.1): gate the rate by the WETTEST water
+  // within RIM_GATE_R px, not this pixel's own. A stroke's edge band is
+  // locally barely-wet, so per-own-pixel gating settled it at near-dry speed
+  // — baking each stroke's rim into the layer seconds before the next
+  // overlapping stroke re-wet the area (permanent interior ridges: settled
+  // paint never re-suspends). Next to a wet body the band now stays
+  // suspended and merges; the rim only forms where the whole neighbourhood
+  // dries — the wash's true front, at drying time.
+  float wNear = max(w, max(max(wl, wr), max(wu, wd)));
+  for (int i = 0; i < 2; i++) {
+    vec2 px = texel * (i == 0 ? ${(RIM_GATE_R / 2).toFixed(1)} : ${RIM_GATE_R.toFixed(1)});
+    wNear = max(wNear, texture(u_sim, uv + vec2( px.x, 0.0)).r);
+    wNear = max(wNear, texture(u_sim, uv + vec2(-px.x, 0.0)).r);
+    wNear = max(wNear, texture(u_sim, uv + vec2(0.0,  px.y)).r);
+    wNear = max(wNear, texture(u_sim, uv + vec2(0.0, -px.y)).r);
+    vec2 d = px * 0.7071;
+    wNear = max(wNear, texture(u_sim, uv + d).r);
+    wNear = max(wNear, texture(u_sim, uv - d).r);
+    wNear = max(wNear, texture(u_sim, uv + vec2( d.x, -d.y)).r);
+    wNear = max(wNear, texture(u_sim, uv + vec2(-d.x,  d.y)).r);
+  }
+  float wetLocal = smoothstep(0.0, 0.35, wNear);
+  float dc = mix(${SETTLE_DRY.toFixed(4)}, ${SETTLE_WET.toFixed(4)}, wetLocal);
+  // Rim forms as the wash DRIES — boosting the front while still wet stamps
+  // a dark ring at every mid-stroke pause (patchy strokes, harsh edges).
+  dc *= 1.0 + ${EDGE_SETTLE.toFixed(2)} * front * (1.0 - wetLocal);
+  return vec2(clamp(dc, 0.0, 1.0), front);
+}`;
+
 // ── Settle: old sim + old color → layer (premultiplied source-over) ──
 const SETTLE_FRAG = `#version 300 es
 precision highp float;
@@ -179,29 +230,23 @@ uniform vec2 u_texel;
 uniform float u_force;         // 1.0 = settle everything now (dry action)
 in vec2 v_uv;
 out vec4 outColor;
-
-float settleFraction(float w, vec2 uv, vec2 texel) {
-  float wl = texture(u_sim, uv - vec2(texel.x, 0.0)).r;
-  float wr = texture(u_sim, uv + vec2(texel.x, 0.0)).r;
-  float wu = texture(u_sim, uv - vec2(0.0, texel.y)).r;
-  float wd = texture(u_sim, uv + vec2(0.0, texel.y)).r;
-  // Wet → barely settles; dry → settles fast. The wet FRONT (steep water
-  // gradient) settles extra: pigment carried outward dries into a dark rim.
-  float wetness = smoothstep(0.0, 0.35, w);
-  float front = clamp((max(max(wl, wr), max(wu, wd)) - min(min(wl, wr), min(wu, wd))) * 3.0, 0.0, 1.0);
-  float dc = mix(${SETTLE_DRY.toFixed(4)}, ${SETTLE_WET.toFixed(4)}, wetness);
-  // Rim forms as the wash DRIES — boosting the front while still wet stamps
-  // a dark ring at every mid-stroke pause (patchy strokes, harsh edges).
-  dc *= 1.0 + ${EDGE_SETTLE.toFixed(2)} * front * (1.0 - wetness);
-  return clamp(dc, 0.0, 1.0);
-}
+${SETTLE_RATE_GLSL}
 
 void main() {
   vec4 col = texture(u_color, v_uv);
   if (col.a <= 0.0002) discard;
   float w = texture(u_sim, v_uv).r;
-  float dc = max(settleFraction(w, v_uv, u_texel), u_force);
-  outColor = clamp(col * dc, 0.0, 1.0);
+  vec2 sf = settleRate(w, v_uv, u_texel);
+  float dc = max(sf.x, u_force);
+  vec4 s = col * dc;
+  // Force-dry (💧 Dry / natural session end) settles everything in ONE pass,
+  // so the progressive settle differential never builds a rim — recreate it
+  // as a density boost at the current wet front. The merged wash dries with
+  // one rim at its outer silhouette, matching a natural dry.
+  s *= 1.0 + u_force * ${FORCE_RIM.toFixed(2)} * sf.y;
+  s = clamp(s, 0.0, 1.0);
+  s.rgb = min(s.rgb, vec3(s.a)); // keep premultiplied-valid after the boost
+  outColor = s;
 }`;
 
 // ── Update: old sim + old color → new sim + new color (MRT, no blending) ──
@@ -230,20 +275,7 @@ float valueNoise(vec2 p) {
   return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
              mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-
-float settleFraction(float w, vec2 uv, vec2 texel) {
-  float wl = texture(u_sim, uv - vec2(texel.x, 0.0)).r;
-  float wr = texture(u_sim, uv + vec2(texel.x, 0.0)).r;
-  float wu = texture(u_sim, uv - vec2(0.0, texel.y)).r;
-  float wd = texture(u_sim, uv + vec2(0.0, texel.y)).r;
-  float wetness = smoothstep(0.0, 0.35, w);
-  float front = clamp((max(max(wl, wr), max(wu, wd)) - min(min(wl, wr), min(wu, wd))) * 3.0, 0.0, 1.0);
-  float dc = mix(${SETTLE_DRY.toFixed(4)}, ${SETTLE_WET.toFixed(4)}, wetness);
-  // Rim forms as the wash DRIES — boosting the front while still wet stamps
-  // a dark ring at every mid-stroke pause (patchy strokes, harsh edges).
-  dc *= 1.0 + ${EDGE_SETTLE.toFixed(2)} * front * (1.0 - wetness);
-  return clamp(dc, 0.0, 1.0);
-}
+${SETTLE_RATE_GLSL}
 
 void main() {
   vec2 t = u_texel;
@@ -324,7 +356,7 @@ void main() {
   }
 
   // Remove the fraction the settle pass just deposited into the layer.
-  float dc = settleFraction(w, origin, u_texel);
+  float dc = settleRate(w, origin, u_texel).x;
   colNew *= 1.0 - dc;
 
   colNew = clamp(colNew, 0.0, 1.0);

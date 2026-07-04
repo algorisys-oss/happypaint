@@ -9,7 +9,7 @@
  * For yellow+blue that surviving band is the green region.
  *
  * Model (asset-free, GLSL-portable):
- *   1. linear sRGB → a 7-band reflectance spectrum via a fixed, smooth,
+ *   1. linear sRGB → a 9-band reflectance spectrum via a fixed, smooth,
  *      *overlapping* basis B (one curve per primary). Because the curves
  *      overlap, mixed paints keep their shared band.
  *   2. mix spectra with single-constant Kubelka-Munk: per band convert
@@ -36,7 +36,7 @@ export const SPECTRAL_BINS = 9;
 const CENTERS = [8.2, 3.4, 2.0]; // R, G, B centre band
 const SIGMA = [1.0, 0.9, 1.7]; // per-primary width
 
-/** B[band][primary] — 7×3 reflectance basis, rows normalized so white (1,1,1)
+/** B[band][primary] — 9×3 reflectance basis, rows normalized so white (1,1,1)
  *  maps to flat reflectance 1.0. That keeps every in-gamut colour's spectrum in
  *  [0,1] (the KM transform's valid range), so unmixed colours round-trip. */
 function buildBasis(): number[][] {
@@ -169,14 +169,27 @@ export function pigmentMix(a: Rgb, b: Rgb, t: number): Rgb {
 }
 
 /**
- * Chroma restoration: KM mixing of near-complementary pigments collapses
- * chroma toward grey with our 9-band basis (red + blue → 6%-saturation
- * mauve), where real pigments — and Rebelle/Mixbox — keep a coloured, if
- * muted, mixture. Restore part of the lost saturation toward the endpoints'
- * interpolated saturation, keeping value (the max channel) fixed. Only ever
- * boosts (never desaturates), and is a no-op for same-colour mixes, so
- * pigmentMix(x, x, t) === x still holds. Mirrored bit-for-bit in
- * `PIGMENT_GLSL` below.
+ * Chroma + hue restoration: KM mixing of near-complementary pigments
+ * collapses chroma toward grey with our 9-band basis (red + blue →
+ * 6%-saturation mauve), where real pigments — and Rebelle/Mixbox — keep a
+ * coloured, if muted, mixture. Restore part of the lost saturation toward
+ * the endpoints' interpolated saturation, keeping value (the max channel)
+ * fixed.
+ *
+ * The HUE side (v0.133.2, user report — olive ring where red bled into
+ * blue): in K/S space a band DIES fast (linear absorption add) but REVIVES
+ * slowly (exponential dilution), so mixes between two pigments can pass
+ * through a hue neither could ever make — red into blue detoured through
+ * emerald green, because blue's band died while red's was still reviving
+ * and only the shared green band was left. Physically a subtractive mix's
+ * hue must stay on the SHORTER ARC between the endpoint hues, so when KM's
+ * output hue falls off that arc we project it back to the endpoints'
+ * (weight × saturation)-weighted mean hue. Legit off-axis results survive:
+ * yellow + blue sit exactly 180° apart (no shorter side), which we treat as
+ * on-arc and keep KM's green. Fires only when the endpoints are more
+ * saturated than the mix (the murk regime, same trigger as the chroma
+ * boost); a no-op for same-colour mixes, so pigmentMix(x, x, t) === x still
+ * holds. Mirrored bit-for-bit in `PIGMENT_GLSL` below.
  */
 const CHROMA_RESTORE = 0.55;
 
@@ -186,20 +199,60 @@ function sat3(c: Rgb): number {
   return mx > 1e-4 ? (mx - mn) / mx : 0;
 }
 
+/** Hue as a unit vector on the RGB hexagon plane ([0,0] when achromatic). */
+function hueVec(c: Rgb): [number, number] {
+  const x = c[0] - 0.5 * (c[1] + c[2]);
+  const y = 0.8660254 * (c[1] - c[2]);
+  const m = Math.hypot(x, y);
+  return m > 1e-5 ? [x / m, y / m] : [0, 0];
+}
+
+/** hue angle (rad, from a unit vector) + sat + value → RGB. */
+function hsvVecToRgb(hx: number, hy: number, s: number, v: number): Rgb {
+  let h = (Math.atan2(hy, hx) * 3) / Math.PI; // sextant units, [-3, 3]
+  if (h < 0) h += 6;
+  const f = (n: number) => {
+    const k = (n + h) % 6;
+    return v - v * s * Math.max(0, Math.min(Math.min(k, 4 - k), 1));
+  };
+  return [f(5), f(3), f(1)];
+}
+
 function chromaRestore(a: Rgb, b: Rgb, t: number, o: Rgb): Rgb {
   const target = (1 - t) * sat3(a) + t * sat3(b);
   const so = sat3(o);
-  if (so <= 5e-4 || target <= so) return o;
-  const f = (so + (target - so) * CHROMA_RESTORE) / so;
-  const mx = Math.max(o[0], o[1], o[2]);
-  return [
-    Math.min(1, Math.max(0, mx - (mx - o[0]) * f)),
-    Math.min(1, Math.max(0, mx - (mx - o[1]) * f)),
-    Math.min(1, Math.max(0, mx - (mx - o[2]) * f)),
-  ];
+  if (target <= so) return o; // KM confident (incl. same-colour) → trust it
+  const ua = hueVec(a);
+  const ub = hueVec(b);
+  const uo = hueVec(o);
+  // Weighted mean endpoint hue (weight = mix weight × endpoint saturation).
+  const mx0 = (1 - t) * sat3(a) * ua[0] + t * sat3(b) * ub[0];
+  const my0 = (1 - t) * sat3(a) * ua[1] + t * sat3(b) * ub[1];
+  const mm = Math.hypot(mx0, my0);
+  // Is o's hue inside the shorter arc a→b? (cross-product sign test; a 180°
+  // tie or achromatic endpoint counts as on-arc → keep KM's hue.)
+  const cab = ua[0] * ub[1] - ua[1] * ub[0];
+  const onArc =
+    Math.abs(cab) < 1e-4
+      ? true
+      : (ua[0] * uo[1] - ua[1] * uo[0]) * cab >= 0 && (uo[0] * ub[1] - uo[1] * ub[0]) * cab >= 0;
+  const satNew = Math.min(1, so + (target - so) * CHROMA_RESTORE);
+  const vo = Math.max(o[0], Math.max(o[1], o[2]));
+  if (so > 5e-4 && onArc) {
+    // Hue fine — chroma-only boost (the original restoration).
+    const f = satNew / so;
+    return [
+      Math.min(1, Math.max(0, vo - (vo - o[0]) * f)),
+      Math.min(1, Math.max(0, vo - (vo - o[1]) * f)),
+      Math.min(1, Math.max(0, vo - (vo - o[2]) * f)),
+    ];
+  }
+  if (mm < 1e-4) return o; // no defined endpoint hue (grey × grey / exact tie)
+  // Off-arc (or achromatic murk): rebuild from the endpoints' arc hue.
+  return hsvVecToRgb(mx0 / mm, my0 / mm, satNew, vo);
 }
 
-/** Emit a GLSL float[] literal (e.g. `float[7](1.0, ...)`). */
+/** Emit a GLSL float[] literal (e.g. `float[9](1.0, ...)`). */
 function glslArr(name: string, flat: number[]): string {
   const body = flat.map((v) => v.toPrecision(8)).join(', ');
   return `const float ${name}[${flat.length}] = float[${flat.length}](${body});`;
@@ -225,6 +278,17 @@ float pig_sat(vec3 c) {
   float mx = max(c.r, max(c.g, c.b));
   float mn = min(c.r, min(c.g, c.b));
   return mx > 0.0001 ? (mx - mn) / mx : 0.0;
+}
+vec2 pig_hueVec(vec3 c) {
+  vec2 v = vec2(c.r - 0.5 * (c.g + c.b), 0.8660254 * (c.g - c.b));
+  float m = length(v);
+  return m > 0.00001 ? v / m : vec2(0.0);
+}
+vec3 pig_hsvVecToRgb(vec2 u, float s, float v) {
+  float h = atan(u.y, u.x) * 3.0 / 3.14159265; // sextants, [-3, 3]
+  if (h < 0.0) h += 6.0;
+  vec3 k = mod(vec3(5.0, 3.0, 1.0) + h, 6.0);
+  return v - v * s * clamp(min(k, 4.0 - k), 0.0, 1.0);
 }
 vec3 pigmentMix(vec3 a, vec3 b, float t) {
   vec3 al = pig_s2l(a), bl = pig_s2l(b);
@@ -256,17 +320,32 @@ vec3 pigmentMix(vec3 a, vec3 b, float t) {
   for (int k = 0; k < ${SPECTRAL_BINS}; k++)
     o += vec3(PIG_T[k], PIG_T[${SPECTRAL_BINS} + k], PIG_T[${2 * SPECTRAL_BINS} + k]) * mixed[k];
   o = pig_l2s(o);
-  // Chroma restoration — mirrors the CPU twin (see chromaRestore): restore
-  // part of the saturation KM collapses on near-complementary mixes; no-op
-  // for same-colour mixes, never desaturates.
+  // Chroma + hue restoration — mirrors the CPU twin (see chromaRestore):
+  // restore part of the saturation KM collapses on near-complementary
+  // mixes, and project off-arc hues (K/S band-death/revival asymmetry can
+  // detour red×blue through green) back onto the endpoints' shorter hue
+  // arc. A 180° tie (yellow×blue) keeps KM's hue; no-op for same-colour.
   float satA = pig_sat(a);
   float satB = pig_sat(b);
   float satO = pig_sat(o);
   float target = (1.0 - t) * satA + t * satB;
-  if (satO > 0.0005 && target > satO) {
-    float f = (satO + (target - satO) * ${CHROMA_RESTORE_GLSL}) / satO;
-    float mx = max(o.r, max(o.g, o.b));
-    o = clamp(mx - (mx - o) * f, 0.0, 1.0);
+  if (target > satO) {
+    vec2 ua = pig_hueVec(a);
+    vec2 ub = pig_hueVec(b);
+    vec2 uo = pig_hueVec(o);
+    vec2 m = (1.0 - t) * satA * ua + t * satB * ub;
+    float mm = length(m);
+    float cab = ua.x * ub.y - ua.y * ub.x;
+    bool onArc = abs(cab) < 0.0001 ||
+      ((ua.x * uo.y - ua.y * uo.x) * cab >= 0.0 && (uo.x * ub.y - uo.y * ub.x) * cab >= 0.0);
+    float satNew = min(1.0, satO + (target - satO) * ${CHROMA_RESTORE_GLSL});
+    float vo = max(o.r, max(o.g, o.b));
+    if (satO > 0.0005 && onArc) {
+      float f = satNew / satO;
+      o = clamp(vo - (vo - o) * f, 0.0, 1.0);
+    } else if (mm >= 0.0001) {
+      o = pig_hsvVecToRgb(m / mm, satNew, vo);
+    }
   }
   return o;
 }
