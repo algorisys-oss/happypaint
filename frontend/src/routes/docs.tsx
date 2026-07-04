@@ -233,7 +233,8 @@ const Docs: Component = () => {
               { k: 'Fit / 100%', v: 'Quick pinch-in, or 0 (fit) and 1 (100%).' },
               { k: 'Reset rotation', v: '5, or click the rotation dial.' },
               { k: 'Grayscale view', v: 'Ctrl+Y (or the status-bar contrast toggle) shows the artwork in grayscale to check values — non-destructive: your layers and exports stay in colour.' },
-              { k: 'View menu', v: 'The eye button in the header collects non-destructive toggles — Grayscale, Fill mode, and Symmetry mirrors — for one-tap access on tablets (kept separate from Adjustments, which bakes pixels).' },
+              { k: 'Print preview', v: 'View → Print preview (CMYK proof) simulates your artwork printed on a generic coated press: separated into C/M/Y/K inks with realistic (impure) ink colours, warm paper white and dot gain. Saturated screen blues/greens dull the way they will in print. Non-destructive — toggle it off and the screen is back to normal.' },
+              { k: 'View menu', v: 'The eye button in the header collects non-destructive toggles — Grayscale, Print preview, Fill mode, and Symmetry mirrors — for one-tap access on tablets (kept separate from Adjustments, which bakes pixels).' },
               { k: 'Transparency', v: 'Transparent areas show a checkerboard so you can see the canvas bounds.' },
             ]}
           />
@@ -754,7 +755,8 @@ const Docs: Component = () => {
               { k: 'Autosave', v: 'Every change saves to the browser (IndexedDB), debounced and flushed when you hide the tab. Offline-capable (PWA) — installable, works without a connection.' },
               { k: '.happypaint', v: 'The portable document file: all layers, masks, groups, editable text, depth/DPI in one file. Save from the header, reopen from the gallery — the only format that preserves everything.' },
               { k: 'PSD', v: 'Export to Photoshop .psd (layers, groups, opacity, blend modes, clipping, masks) and open .psd files from the gallery (round-trips with Krita/Photoshop).' },
-              { k: 'Export image', v: 'Flatten to PNG (keeps transparency) or JPEG (smaller), at 25–200% scale, with the document DPI embedded.' },
+              { k: 'Export image', v: 'Flatten to PNG (keeps transparency) or JPEG (smaller), at 25–200% scale, with the document DPI and an ICC colour profile embedded — other apps and print drivers know the exact size and colour space instead of assuming.' },
+              { k: 'Print (CMYK TIFF)', v: 'Export → TIFF (CMYK) writes the file print shops ask for: flattened onto white and separated into C/M/Y/K inks (grey-component replacement, 300% total-ink limit) at the document DPI. Preview the shift first with View → Print preview. The separation targets a generic coated press; for colour-critical work your printer can still convert the PNG themselves.' },
               { k: 'Google Drive', v: 'Optionally connect Google Drive to save/open .happypaint files in the cloud (client-side, drive.file scope — only files you create).' },
             ]}
           />

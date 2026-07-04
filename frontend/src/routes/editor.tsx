@@ -83,6 +83,8 @@ import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
 import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
+import { embedIcc } from '../utils/image-icc';
+import { encodeCmykTiff } from '../utils/tiff-cmyk';
 
 /**
  * Editor — the painting workspace for one saved document (`/editor/:id`).
@@ -223,7 +225,7 @@ const Editor: Component = () => {
 
   // Export dialog (PNG/JPEG + scale + quality).
   const [exportOpen, setExportOpen] = createSignal(false);
-  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'psd'>('png');
+  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'tiff' | 'psd'>('png');
   const [exportScale, setExportScale] = createSignal(100);
   const [exportQuality, setExportQuality] = createSignal(92);
 
@@ -329,7 +331,7 @@ const Editor: Component = () => {
           } as TopbarAction,
         ]
       : []),
-    { label: 'Export… (PNG · JPEG · PSD)', icon: () => <ImageDown size={18} />, onClick: () => setExportOpen(true) },
+    { label: 'Export… (PNG · JPEG · TIFF · PSD)', icon: () => <ImageDown size={18} />, onClick: () => setExportOpen(true) },
     ...(isCameraAvailable()
       ? [
           {
@@ -392,13 +394,42 @@ const Editor: Component = () => {
       out.toBlob(resolve, type === 'png' ? 'image/png' : 'image/jpeg', quality / 100),
     );
     if (!raw) return;
-    const blob = await embedDpi(raw, loaded()?.dpi ?? DEFAULT_DPI);
+    // Print metadata: DPI (physical size) + an ICC profile naming the colour
+    // space, so Photoshop / print drivers stop assuming instead of knowing.
+    const withDpi = await embedDpi(raw, loaded()?.dpi ?? DEFAULT_DPI);
+    const blob = await embedIcc(withDpi, loaded()?.colorSpace ?? 'srgb');
+    downloadBlob(blob, `${documentState.documentName || 'drawing'}.${type === 'png' ? 'png' : 'jpg'}`);
+  };
+
+  const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${documentState.documentName || 'drawing'}.${type === 'png' ? 'png' : 'jpg'}`;
+    a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  // CMYK TIFF for print hand-off: flatten onto white (print has no alpha),
+  // separate through engine/color/cmyk (GCR + 300% ink limit), wrap in TIFF.
+  const exportCmykTiff = (scalePct = 100) => {
+    const composite = compositeToCanvas();
+    if (!composite) return;
+    const scale = scalePct / 100;
+    const w = Math.max(1, Math.round(composite.width * scale));
+    const h = Math.max(1, Math.round(composite.height * scale));
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(composite, 0, 0, w, h);
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    const blob = encodeCmykTiff(rgba, w, h, loaded()?.dpi ?? DEFAULT_DPI);
+    downloadBlob(blob, `${documentState.documentName || 'drawing'}.tif`);
   };
 
   // Save the native .happypaint document — File System Access where available
@@ -703,7 +734,7 @@ const Editor: Component = () => {
                             ]
                           : []),
                         {
-                          label: 'Export… (PNG · JPEG · PSD)',
+                          label: 'Export… (PNG · JPEG · TIFF · PSD)',
                           icon: () => <ImageDown size={16} />,
                           onClick: () => setExportOpen(true),
                         },
@@ -921,6 +952,12 @@ const Editor: Component = () => {
                         JPEG
                       </button>
                       <button
+                        classList={{ 'is-active': exportFormat() === 'tiff' }}
+                        onClick={() => setExportFormat('tiff')}
+                      >
+                        TIFF (CMYK)
+                      </button>
+                      <button
                         classList={{ 'is-active': exportFormat() === 'psd' }}
                         onClick={() => setExportFormat('psd')}
                       >
@@ -968,6 +1005,12 @@ const Editor: Component = () => {
                       </label>
                       <p class="export__note">JPEG is flattened onto white (no transparency).</p>
                     </Show>
+                    <Show when={exportFormat() === 'tiff'}>
+                      <p class="export__note">
+                        Print hand-off: flattened onto white and separated into CMYK inks (GCR,
+                        300% ink limit). Check it with View → Print preview first.
+                      </p>
+                    </Show>
                   </Show>
                   <div class="dialog__actions">
                     <button class="button" onClick={() => setExportOpen(false)}>
@@ -978,6 +1021,7 @@ const Editor: Component = () => {
                       onClick={() => {
                         const fmt = exportFormat();
                         if (fmt === 'psd') void savePsd();
+                        else if (fmt === 'tiff') exportCmykTiff(exportScale());
                         else void exportImage(fmt, exportScale(), exportQuality());
                         setExportOpen(false);
                       }}

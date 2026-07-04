@@ -111,6 +111,9 @@ interface UiState {
   /** Non-destructive grayscale "value-check" view (Ctrl+Y). Affects only the
    *  on-screen present — the artwork's pixels stay in colour. */
   grayscale: boolean;
+  /** Non-destructive CMYK soft-proof "print preview" view. Simulates the
+   *  export separation printed on a generic coated press (engine/color/cmyk). */
+  softProof: boolean;
   helpOpen: boolean;
   settingsOpen: boolean;
   /** Floating reference-image window (import + pan/zoom + colour-pick). */
@@ -131,6 +134,7 @@ const [state, setState] = createStore<UiState>({
   brushPanelOpen: false,
   chromeHidden: false,
   grayscale: false,
+  softProof: false,
   helpOpen: false,
   settingsOpen: false,
   referenceOpen: false,
@@ -194,6 +198,11 @@ export function toggleChrome(): void {
 export function toggleGrayscale(on?: boolean): void {
   setState('grayscale', (current) => on ?? !current);
   flashNotice(state.grayscale ? 'Grayscale view on' : 'Grayscale view off');
+}
+
+export function toggleSoftProof(on?: boolean): void {
+  setState('softProof', (current) => on ?? !current);
+  flashNotice(state.softProof ? 'Print preview (CMYK proof) on' : 'Print preview off');
 }
 
 export function toggleHelp(open?: boolean): void {

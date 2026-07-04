@@ -1648,6 +1648,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
 
+    // CMYK soft-proof (print preview) → same non-destructive present flag.
+    createEffect(() => {
+      engine.setSoftProof(uiState.softProof);
+      markDirty();
+    });
+
     // Switching tools commits any open QuickShape edit, and bakes (or drops) an
     // in-progress Pen path so it isn't left dangling on the overlay.
     createEffect(

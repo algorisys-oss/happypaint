@@ -44,6 +44,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Shift + Y', 'Move symmetry axis — drag the canvas to reposition'],
       ['Shift + P', 'Edit perspective points — drag the VP handles on the canvas'],
       ['Ctrl + Y', 'Grayscale value-check view (non-destructive; status-bar toggle too)'],
+      ['View menu', 'Print preview (CMYK proof) — simulate print inks & paper, non-destructive'],
       ['Tab', 'Zen mode — hide/show all UI (four-finger tap too; ⊟ button to exit)'],
       ['Alt + L', 'Layers panel show/hide (View menu lists all panels)'],
       ['Alt + B', 'Brush settings panel show/hide'],

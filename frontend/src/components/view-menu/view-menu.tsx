@@ -9,6 +9,7 @@ import {
   toggleLayersPanel,
   toggleReference,
   toggleSettings,
+  toggleSoftProof,
   toggleToolbarOrientation,
   uiState,
 } from '../../state/ui-store';
@@ -57,11 +58,16 @@ const ViewMenu: Component = () => {
 
   /** Any view mode active → light up the button so the state is visible. */
   const anyActive = () =>
-    uiState.grayscale || toolState.fillShapeMode || symOn() || (guideOn() && !guidesState.visible);
+    uiState.grayscale ||
+    uiState.softProof ||
+    toolState.fillShapeMode ||
+    symOn() ||
+    (guideOn() && !guidesState.visible);
 
   const items = (): MenuItem[] => [
     { header: 'View' },
     { label: 'Grayscale (value-check)', active: uiState.grayscale, shortcut: 'Ctrl + Y', onClick: () => toggleGrayscale() },
+    { label: 'Print preview (CMYK proof)', active: uiState.softProof, onClick: () => toggleSoftProof() },
     {
       label: 'Fill mode (silhouette)',
       active: toolState.fillShapeMode,

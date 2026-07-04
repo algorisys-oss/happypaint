@@ -4,6 +4,7 @@ import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { isAdjustmentLayer, isGroup } from './layer';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { PIGMENT_GLSL } from './color/pigment';
+import { CMYK_PROOF_GLSL } from './color/cmyk';
 import { P3_GLSL, rgbToLinear, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
 
@@ -64,11 +65,13 @@ const FRAGMENT_SRC = `#version 300 es
 precision highp float;
 ${SRGB_GLSL}
 ${P3_GLSL}
+${CMYK_PROOF_GLSL}
 uniform sampler2D u_tex;
 uniform float u_opacity;
 uniform sampler2D u_selMask;
 uniform float u_maskMode;     // 0 = off, 1 = keep selected, -1 = keep unselected
 uniform float u_grayscale;    // 0 = colour, 1 = desaturate (value-check view)
+uniform float u_proof;        // 1 = CMYK soft-proof present (print preview)
 uniform float u_oetf;         // 1 = encode linear→sRGB (final present of a scene-linear doc)
 uniform float u_gamut;        // 1 = re-encode sRGB→Display-P3 (final present of a P3 doc)
 uniform float u_relief;       // 1 = impasto relief lighting (final present only)
@@ -114,6 +117,12 @@ void main() {
   // weights are linear over the premultiplied rgb, so alpha is untouched.
   float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   outColor = vec4(mix(c.rgb, vec3(lum), u_grayscale), c.a);
+  // CMYK soft-proof (print preview): a print has no transparency, so composite
+  // over the simulated paper stock, separate into inks and print them with the
+  // modelled press (see engine/color/cmyk.ts). Final present only.
+  if (u_proof > 0.5) {
+    outColor = vec4(proofPresent(outColor.rgb, outColor.a), 1.0);
+  }
   // P3-tagged canvas: re-encode the sRGB present into Display-P3 so our sRGB
   // content displays correctly (in-gamut sRGB is unchanged; only set on the
   // final present of a P3 document). Straight → convert → re-premultiply.
@@ -435,6 +444,10 @@ export class Compositor {
   /** When true, the final stage→screen blit is desaturated (value-check view).
    *  Non-destructive: only the present is affected, never the layer pixels. */
   grayscale = false;
+  /** When true, the final blit runs the CMYK soft-proof (print preview) —
+   *  separate into inks, print on the modelled coated press. Non-destructive. */
+  softProof = false;
+  private readonly uProof: WebGLUniformLocation | null;
   /** Set by the engine so adjustment layers can run a filter pass at composite
    *  time over the stack below them. Null ⇒ adjustment layers no-op. */
   adjust: AdjustmentRenderer | null = null;
@@ -478,6 +491,7 @@ export class Compositor {
     this.uSelMask = gl.getUniformLocation(this.program, 'u_selMask');
     this.uMaskMode = gl.getUniformLocation(this.program, 'u_maskMode');
     this.uGrayscale = gl.getUniformLocation(this.program, 'u_grayscale');
+    this.uProof = gl.getUniformLocation(this.program, 'u_proof');
     this.uOetf = gl.getUniformLocation(this.program, 'u_oetf');
     this.uRelief = gl.getUniformLocation(this.program, 'u_relief');
     this.uHeightTexel = gl.getUniformLocation(this.program, 'u_heightTexel');
@@ -485,6 +499,7 @@ export class Compositor {
     gl.useProgram(this.program);
     gl.uniform1f(this.uMaskMode, 0);
     gl.uniform1f(this.uGrayscale, 0);
+    gl.uniform1f(this.uProof, 0);
     gl.uniform1f(this.uOetf, 0);
     gl.uniform1f(this.uGamut, 0);
     gl.uniform1f(this.uRelief, 0);
@@ -588,6 +603,8 @@ export class Compositor {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     // Desaturate only the final present of the artwork (not the checker/layers).
     if (this.grayscale) gl.uniform1f(this.uGrayscale, 1);
+    // CMYK soft-proof: also final-present-only (exports/layers stay RGB).
+    if (this.softProof) gl.uniform1f(this.uProof, 1);
     // Scene-linear doc: encode linear→sRGB only on this final blit to the screen.
     // The stage was composited in linear (correct "over"); intermediate draws
     // kept u_oetf = 0. 8-bit docs stay sRGB throughout, so u_oetf never trips.
@@ -598,6 +615,7 @@ export class Compositor {
     this.drawQuad(this.stageTexture!, matrix, 1);
     if (this.displayP3) gl.uniform1f(this.uGamut, 0);
     if (oetf) gl.uniform1f(this.uOetf, 0);
+    if (this.softProof) gl.uniform1f(this.uProof, 0);
     if (this.grayscale) gl.uniform1f(this.uGrayscale, 0);
 
     // Selection marching ants on top.

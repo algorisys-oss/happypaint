@@ -5139,6 +5139,12 @@ export class PaintEngine {
     this.compositor.grayscale = on;
   }
 
+  /** Toggle the non-destructive CMYK soft-proof (print preview) present.
+   *  Like grayscale: only the on-screen present changes, never the pixels. */
+  setSoftProof(on: boolean): void {
+    this.compositor.softProof = on;
+  }
+
   /** Resize the drawing buffer to CSS size × devicePixelRatio. */
   resize(cssWidth: number, cssHeight: number, dpr: number): void {
     const w = Math.max(1, Math.round(cssWidth * dpr));
