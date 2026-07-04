@@ -384,7 +384,11 @@ void main() {
   // upstream probe to arbitrary flow directions).
   vec2 vTrace = texture(u_sim, v_uv).ba;
   float bestMag = dot(vTrace, vTrace);
-  vec2 dirs[4] = vec2[4](vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0));
+  // Element-wise init, not vec2[4](...): Adreno's GLSL compiler rejects local
+  // array constructors with "S0032: no default precision" (desktop accepts).
+  vec2 dirs[4];
+  dirs[0] = vec2(-1.0, 0.0); dirs[1] = vec2(1.0, 0.0);
+  dirs[2] = vec2(0.0, -1.0); dirs[3] = vec2(0.0, 1.0);
   for (int i = 0; i < 4; i++) {
     vec4 sn = texture(u_sim, v_uv + dirs[i] * t);
     float m = dot(sn.ba, sn.ba);
@@ -400,10 +404,11 @@ void main() {
 
   // 8-tap neighbourhood: the 1 px ring plus a 2 px ring (diagonal-ish spread
   // and 2× information speed; a lone 2 px ring would checkerboard-decouple).
-  vec2 offs[8] = vec2[8](
-    vec2(-t.x, 0.0), vec2(t.x, 0.0), vec2(0.0, -t.y), vec2(0.0, t.y),
-    vec2(-2.0 * t.x, 0.0), vec2(2.0 * t.x, 0.0), vec2(0.0, -2.0 * t.y), vec2(0.0, 2.0 * t.y)
-  );
+  vec2 offs[8]; // element-wise: array constructors fail on Adreno (see dirs)
+  offs[0] = vec2(-t.x, 0.0);       offs[1] = vec2(t.x, 0.0);
+  offs[2] = vec2(0.0, -t.y);       offs[3] = vec2(0.0, t.y);
+  offs[4] = vec2(-2.0 * t.x, 0.0); offs[5] = vec2(2.0 * t.x, 0.0);
+  offs[6] = vec2(0.0, -2.0 * t.y); offs[7] = vec2(0.0, 2.0 * t.y);
   // Pigment MASS (alpha) transports linearly — conservation is physical.
   // Pigment COLOUR mixes through Kubelka–Munk, folding each neighbour's
   // arriving mass in SEQUENTIALLY — a seam pixel receiving yellow from one

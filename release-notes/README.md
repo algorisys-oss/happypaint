@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.133.7](0.133.7.md) — Android no longer crashes on load (Adreno shader compile fix)
 - [0.133.6](0.133.6.md) — Impasto relief stays on its own layer (per-layer height fields; no more leak onto the base layer)
 - [0.133.5](0.133.5.md) — Wet sim memory scales with the wash, not the canvas (wet-rect allocation)
 - [0.133.4](0.133.4.md) — Stirring wet paint makes swirls (vorticity confinement)
