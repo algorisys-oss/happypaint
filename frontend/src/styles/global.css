@@ -2052,6 +2052,94 @@ body {
   display: inline-flex;
 }
 
+/* ── Palette management bar (dropdown + rename/new/duplicate/delete) ── */
+.color-picker__palette-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.color-picker__palette-select,
+.color-picker__palette-name {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.2rem 0.3rem;
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.color-picker__palette-bar .button--icon {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+}
+
+/* Swatches are drag-reorderable — stop touch from scrolling instead. */
+.color-picker__swatch--draggable {
+  touch-action: none;
+}
+
+.color-picker__swatch--draggable.is-dragging {
+  opacity: 0.45;
+  outline: 2px solid var(--accent, #4a9eff);
+  outline-offset: 1px;
+}
+
+.color-picker__palette-empty {
+  color: var(--fg-muted);
+  font-size: 0.72rem;
+  padding: 2px 0;
+}
+
+.color-picker__palette-menu-wrap {
+  position: relative;
+}
+
+.color-picker__palette-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 170px;
+  background: var(--bg-raised, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+}
+
+.color-picker__palette-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: left;
+  padding: 5px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.color-picker__palette-menu button:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.15));
+}
+
+.color-picker__menu-hint {
+  color: var(--fg-muted);
+  font-size: 0.66rem;
+}
+
 /* ── Tooltips (instant, styled; data-tip attribute) ── */
 [data-tip] {
   position: relative;
@@ -3505,6 +3593,9 @@ body {
     width: 100% !important;
     max-width: 100% !important;
     max-height: 75vh;
+    /* Sheets taller than 75vh (short phones) must scroll, not clip — the
+       colour picker with palettes + metals + recents already exceeds it. */
+    overflow-y: auto;
     border-radius: 14px 14px 0 0;
     box-shadow: 0 -8px 28px var(--shadow);
     padding-bottom: max(0.6rem, env(safe-area-inset-bottom));

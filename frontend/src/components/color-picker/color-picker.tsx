@@ -1,22 +1,39 @@
-import { type Component, For, Show, Switch, Match, createEffect } from 'solid-js';
+import { type Component, For, Show, Switch, Match, createEffect, createSignal, onCleanup } from 'solid-js';
 import Plus from 'lucide-solid/icons/plus';
 import X from 'lucide-solid/icons/x';
+import Pencil from 'lucide-solid/icons/pencil';
+import Copy from 'lucide-solid/icons/copy';
+import Trash2 from 'lucide-solid/icons/trash-2';
+import EllipsisVertical from 'lucide-solid/icons/ellipsis-vertical';
+import Upload from 'lucide-solid/icons/upload';
+import Download from 'lucide-solid/icons/download';
+import ImagePlus from 'lucide-solid/icons/image-plus';
 import {
+  activePalette,
   addSwatch,
   colorState,
+  createPalette,
   currentHex,
-  removeSwatch,
+  deletePalette,
+  duplicatePalette,
+  moveSwatch,
+  removeSwatchAt,
+  renamePalette,
+  setActivePalette,
   setHex,
   setHsv,
   setPickerMode,
 } from '../../state/color-store';
 import type { PickerMode } from '../../state/color-store';
 import { hsvToHex, hsvToRgb01 } from '../../engine/color/color';
+import { exportSwatches, parsePaletteFile } from '../../storage/palette-io';
+import { extractPaletteColors } from '../../engine/color/median-cut';
+import { flashNotice } from '../../state/ui-store';
 
 /**
  * ColorPicker — switchable HSV pickers (Square SV+hue, hue Wheel, Sliders) plus
- * a hex field, swatches and recents. Pure pointer-event dragging (mouse, pen,
- * touch) via capture; the chosen mode persists.
+ * a hex field, named swatch palettes and recents. Pure pointer-event dragging
+ * (mouse, pen, touch) via capture; the chosen mode persists.
  */
 
 /** Metal base colours (v0.136.3) — pair with the layer's Metallic paint
@@ -119,6 +136,255 @@ function drawTriangle(ctx: CanvasRenderingContext2D, size: number, h: number): v
   }
   ctx.putImageData(img, 0, 0);
 }
+
+/**
+ * PaletteSection — the active palette's swatches with Procreate-style palette
+ * management: a palette dropdown, inline rename, new/duplicate/delete, and
+ * drag-to-reorder swatches (click still selects; a >6px drag reorders live).
+ */
+const PaletteSection: Component = () => {
+  const [renaming, setRenaming] = createSignal(false);
+  const [dragIdx, setDragIdx] = createSignal(-1);
+  const [menuOpen, setMenuOpen] = createSignal(false);
+
+  // Close the ⋮ menu on any outside pointer press.
+  const closeOnOutside = (e: PointerEvent) => {
+    if (!(e.target as HTMLElement).closest('.color-picker__palette-menu-wrap')) setMenuOpen(false);
+  };
+  createEffect(() => {
+    if (menuOpen()) document.addEventListener('pointerdown', closeOnOutside);
+    else document.removeEventListener('pointerdown', closeOnOutside);
+  });
+  onCleanup(() => document.removeEventListener('pointerdown', closeOnOutside));
+
+  const importPalettes = () => {
+    setMenuOpen(false);
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.swatches,.aco,.ase,.gpl';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const palettes = await parsePaletteFile(file.name, new Uint8Array(await file.arrayBuffer()));
+        for (const p of palettes) createPalette(p.name, p.colors); // creates + activates + persists
+        flashNotice(
+          palettes.length === 1
+            ? `Imported palette "${palettes[0].name}" (${palettes[0].colors.length} colours)`
+            : `Imported ${palettes.length} palettes`,
+        );
+      } catch (err) {
+        flashNotice(err instanceof Error ? err.message : 'Could not read that palette file');
+      }
+    };
+    input.click();
+  };
+
+  const exportActive = () => {
+    setMenuOpen(false);
+    try {
+      const pal = activePalette();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(exportSwatches(pal.name, pal.colors));
+      a.download = `${pal.name.replace(/[^\w\- ]+/g, '').trim() || 'palette'}.swatches`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch {
+      flashNotice('Could not export the palette');
+    }
+  };
+
+  // Procreate's "New palette from Photo": median-cut over a small thumbnail.
+  const newFromImage = () => {
+    setMenuOpen(false);
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const bmp = await createImageBitmap(file);
+        const scale = Math.min(1, 96 / Math.max(bmp.width, bmp.height));
+        const w = Math.max(1, Math.round(bmp.width * scale));
+        const h = Math.max(1, Math.round(bmp.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) throw new Error('no 2d context');
+        ctx.drawImage(bmp, 0, 0, w, h);
+        bmp.close();
+        const colors = extractPaletteColors(ctx.getImageData(0, 0, w, h).data, 30);
+        if (colors.length === 0) throw new Error('no opaque pixels');
+        createPalette(file.name.replace(/\.[a-z0-9]+$/i, ''), colors);
+        flashNotice(`Palette from image — ${colors.length} colours`);
+      } catch {
+        flashNotice('Could not build a palette from that image');
+      }
+    };
+    input.click();
+  };
+  let grid: HTMLDivElement | undefined;
+  // Mutable drag bookkeeping (per interaction, not reactive).
+  let from = -1;
+  let startX = 0;
+  let startY = 0;
+  let dragging = false;
+
+  const commitRename = (name: string) => {
+    renamePalette(activePalette().id, name);
+    setRenaming(false);
+  };
+
+  // NB: index is read inside the handlers at event time — Solid event handlers
+  // are attached once and would otherwise capture a stale index after reorders.
+  const onSwatchDown = (i: number, e: PointerEvent & { currentTarget: HTMLElement }) => {
+    e.preventDefault();
+    from = i;
+    startX = e.clientX;
+    startY = e.clientY;
+    dragging = false;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onSwatchMove = (e: PointerEvent) => {
+    if (from < 0) return;
+    if (!dragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 6) {
+      dragging = true;
+      setDragIdx(from);
+    }
+    if (!dragging || !grid) return;
+    // Reorder live: whichever swatch the pointer is over becomes the target.
+    for (const el of grid.querySelectorAll<HTMLElement>('[data-idx]')) {
+      const r = el.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+        const to = Number(el.dataset.idx);
+        if (to !== from) {
+          moveSwatch(from, to);
+          from = to;
+          setDragIdx(to);
+        }
+        break;
+      }
+    }
+  };
+  const endDrag = () => {
+    from = -1;
+    dragging = false;
+    setDragIdx(-1);
+  };
+  const onSwatchUp = (hex: string) => {
+    if (from >= 0 && !dragging) setHex(hex); // plain click/tap = select
+    endDrag();
+  };
+
+  return (
+    <>
+      <div class="color-picker__palette-bar">
+        <Show
+          when={!renaming()}
+          fallback={
+            <input
+              class="color-picker__palette-name"
+              value={activePalette().name}
+              aria-label="Palette name"
+              spellcheck={false}
+              ref={(el) => setTimeout(() => { el.focus(); el.select(); })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') commitRename(e.currentTarget.value);
+                else if (e.key === 'Escape') setRenaming(false);
+              }}
+              onBlur={(e) => commitRename(e.currentTarget.value)}
+            />
+          }
+        >
+          <select
+            class="color-picker__palette-select"
+            value={colorState.activePaletteId}
+            aria-label="Palette"
+            onChange={(e) => setActivePalette(e.currentTarget.value)}
+          >
+            <For each={colorState.palettes}>{(p) => <option value={p.id}>{p.name}</option>}</For>
+          </select>
+        </Show>
+        <button class="button button--icon" data-tip="Rename palette" aria-label="Rename palette" onClick={() => setRenaming(true)}>
+          <Pencil size={12} />
+        </button>
+        <button class="button button--icon" data-tip="New palette" aria-label="New palette" onClick={() => createPalette()}>
+          <Plus size={12} />
+        </button>
+        <button
+          class="button button--icon"
+          data-tip="Duplicate palette"
+          aria-label="Duplicate palette"
+          onClick={() => duplicatePalette(activePalette().id)}
+        >
+          <Copy size={12} />
+        </button>
+        <button
+          class="button button--icon"
+          data-tip="Delete palette"
+          aria-label="Delete palette"
+          onClick={() => {
+            const pal = activePalette();
+            if (confirm(`Delete palette "${pal.name}"? This can't be undone.`)) deletePalette(pal.id);
+          }}
+        >
+          <Trash2 size={12} />
+        </button>
+        <span class="color-picker__palette-menu-wrap">
+          <button
+            class="button button--icon"
+            data-tip="Import / export"
+            aria-label="Palette menu"
+            aria-expanded={menuOpen()}
+            onClick={() => setMenuOpen(!menuOpen())}
+          >
+            <EllipsisVertical size={12} />
+          </button>
+          <Show when={menuOpen()}>
+            <div class="color-picker__palette-menu" role="menu">
+              <button role="menuitem" onClick={importPalettes}>
+                <Upload size={12} /> Import palette… <span class="color-picker__menu-hint">.swatches .aco .ase .gpl</span>
+              </button>
+              <button role="menuitem" onClick={exportActive}>
+                <Download size={12} /> Export .swatches
+              </button>
+              <button role="menuitem" onClick={newFromImage}>
+                <ImagePlus size={12} /> New from image…
+              </button>
+            </div>
+          </Show>
+        </span>
+      </div>
+      <div class="color-picker__grid" ref={grid}>
+        <For each={activePalette().colors}>
+          {(hex, i) => (
+            <span class="color-picker__swatch-wrap" data-idx={i()}>
+              <button
+                class="color-picker__swatch color-picker__swatch--draggable"
+                classList={{ 'is-dragging': dragIdx() === i() }}
+                style={{ background: hex }}
+                data-tip={hex}
+                aria-label={`Use ${hex}`}
+                onPointerDown={(e) => onSwatchDown(i(), e)}
+                onPointerMove={onSwatchMove}
+                onPointerUp={() => onSwatchUp(hex)}
+                onPointerCancel={endDrag}
+              />
+              <button class="color-picker__swatch-remove" aria-label={`Remove ${hex}`} onClick={() => removeSwatchAt(i())}>
+                <X size={9} />
+              </button>
+            </span>
+          )}
+        </For>
+        <Show when={activePalette().colors.length === 0}>
+          <span class="color-picker__palette-empty">Empty — save colours with +</span>
+        </Show>
+      </div>
+    </>
+  );
+};
 
 const ColorPicker: Component = () => {
   const hueColor = () => `hsl(${colorState.h}, 100%, 50%)`;
@@ -343,29 +609,7 @@ const ColorPicker: Component = () => {
         </For>
       </div>
 
-      <div class="color-picker__section">Swatches</div>
-      <div class="color-picker__grid">
-        <For each={colorState.swatches}>
-          {(hex) => (
-            <span class="color-picker__swatch-wrap">
-              <button
-                class="color-picker__swatch"
-                style={{ background: hex }}
-                data-tip={hex}
-                aria-label={`Use ${hex}`}
-                onClick={() => setHex(hex)}
-              />
-              <button
-                class="color-picker__swatch-remove"
-                aria-label={`Remove ${hex}`}
-                onClick={() => removeSwatch(hex)}
-              >
-                <X size={9} />
-              </button>
-            </span>
-          )}
-        </For>
-      </div>
+      <PaletteSection />
 
       <Show when={colorState.recent.length > 0}>
         <div class="color-picker__section">Recent</div>

@@ -115,6 +115,19 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Colour & palettes',
+    rows: [
+      ['Header swatch', 'Open the colour picker · drag its title bar to float/dock it'],
+      ['+ (next to hex)', 'Save the current colour into the active palette'],
+      ['Palette dropdown', 'Switch palettes · ✎ rename · + new · duplicate · 🗑 delete'],
+      ['Drag a swatch', 'Reorder within the palette (a plain tap picks the colour)'],
+      ['⋮ → Import palette…', 'Open Procreate .swatches, Photoshop .aco, Adobe .ase, GIMP .gpl'],
+      ['⋮ → Export .swatches', 'Share the active palette with Procreate (30 colours)'],
+      ['⋮ → New from image…', 'Build a palette from a photo’s dominant colours'],
+      ['Alt + drag / touch & hold', 'Eyedrop a colour from the canvas'],
+    ],
+  },
+  {
     title: 'Touch gestures (Procreate-style)',
     rows: [
       ['One finger', 'Paint with the active tool'],

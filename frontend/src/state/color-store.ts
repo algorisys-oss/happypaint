@@ -4,11 +4,14 @@ import { hexToHsv, hsvToHex } from '../engine/color/color';
 
 /**
  * Color store — the current brush color as HSV (source of truth, so the
- * picker doesn't lose hue on black/white/gray), plus recent colors and saved
- * swatches (persisted to localStorage).
+ * picker doesn't lose hue on black/white/gray), plus recent colors and named
+ * swatch palettes (persisted to localStorage). Palettes are Procreate-style:
+ * any number of named palettes, one active at a time; swatches live in the
+ * active palette.
  */
 
-const SWATCHES_KEY = 'happypaint-swatches';
+const SWATCHES_KEY = 'happypaint-swatches'; // legacy (pre-0.138.0) flat list
+const PALETTES_KEY = 'happypaint-palettes';
 const RECENT_KEY = 'happypaint-recent-colors';
 const PICKER_MODE_KEY = 'happypaint-picker-mode';
 const PICKER_POS_KEY = 'happypaint-picker-pos';
@@ -47,6 +50,18 @@ const DEFAULT_SWATCHES = [
   '#2ecc71', '#1abc9c', '#3498db', '#9b59b6', '#8d6e63', '#f8c8dc',
 ];
 
+export interface Palette {
+  id: string;
+  name: string;
+  colors: string[];
+}
+
+function newPaletteId(): string {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `p-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function loadList(key: string, fallback: string[]): string[] {
   try {
     const raw = localStorage.getItem(key);
@@ -59,6 +74,36 @@ function loadList(key: string, fallback: string[]): string[] {
   return fallback;
 }
 
+/**
+ * Load palettes, migrating the pre-0.138.0 flat swatch list (kept in place so
+ * a downgrade still finds it) into a single "My palette" on first run.
+ */
+function loadPalettes(): { palettes: Palette[]; activeId: string } {
+  try {
+    const raw = localStorage.getItem(PALETTES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { palettes?: Palette[]; activeId?: string };
+      const palettes = (parsed.palettes ?? []).filter(
+        (p): p is Palette =>
+          !!p && typeof p.id === 'string' && typeof p.name === 'string' &&
+          Array.isArray(p.colors) && p.colors.every((c) => typeof c === 'string'),
+      );
+      if (palettes.length > 0) {
+        const activeId = palettes.some((p) => p.id === parsed.activeId) ? parsed.activeId! : palettes[0].id;
+        return { palettes, activeId };
+      }
+    }
+  } catch {
+    /* corrupted storage — fall back */
+  }
+  const migrated: Palette = {
+    id: newPaletteId(),
+    name: 'My palette',
+    colors: loadList(SWATCHES_KEY, DEFAULT_SWATCHES),
+  };
+  return { palettes: [migrated], activeId: migrated.id };
+}
+
 function saveList(key: string, list: string[]): void {
   try {
     localStorage.setItem(key, JSON.stringify(list));
@@ -68,13 +113,15 @@ function saveList(key: string, list: string[]): void {
 }
 
 const initial = hexToHsv('#1b1b1b');
+const initialPalettes = loadPalettes();
 
 const [state, setState] = createStore<{
   h: number;
   s: number;
   v: number;
   recent: string[];
-  swatches: string[];
+  palettes: Palette[];
+  activePaletteId: string;
   pickerOpen: boolean;
   pickerMode: PickerMode;
   // null = anchored under the toolbar swatch; set = floating panel at x/y
@@ -83,7 +130,8 @@ const [state, setState] = createStore<{
 }>({
   ...initial,
   recent: loadList(RECENT_KEY, []),
-  swatches: loadList(SWATCHES_KEY, DEFAULT_SWATCHES),
+  palettes: initialPalettes.palettes,
+  activePaletteId: initialPalettes.activeId,
   pickerOpen: false,
   pickerMode: loadPickerMode(),
   pickerPos: loadPickerPos(),
@@ -140,15 +188,96 @@ export function pushRecent(hex: string): void {
   saveList(RECENT_KEY, next);
 }
 
-export function addSwatch(hex: string): void {
-  if (state.swatches.includes(hex)) return;
-  const next = [...state.swatches, hex];
-  setState('swatches', next);
-  saveList(SWATCHES_KEY, next);
+// ── Palettes ────────────────────────────────────────────────────────────────
+
+function savePalettes(): void {
+  try {
+    localStorage.setItem(
+      PALETTES_KEY,
+      JSON.stringify({ palettes: state.palettes, activeId: state.activePaletteId }),
+    );
+  } catch {
+    /* storage full/unavailable — non-fatal */
+  }
 }
 
-export function removeSwatch(hex: string): void {
-  const next = state.swatches.filter((c) => c !== hex);
-  setState('swatches', next);
-  saveList(SWATCHES_KEY, next);
+export function activePalette(): Palette {
+  return state.palettes.find((p) => p.id === state.activePaletteId) ?? state.palettes[0];
+}
+
+export function setActivePalette(id: string): void {
+  if (!state.palettes.some((p) => p.id === id)) return;
+  setState('activePaletteId', id);
+  savePalettes();
+}
+
+/** Next free "Palette N" name. */
+function autoName(): string {
+  const taken = new Set(state.palettes.map((p) => p.name));
+  for (let n = state.palettes.length + 1; ; n++) {
+    const name = `Palette ${n}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+/** Create a palette (empty unless colors given), make it active, return it. */
+export function createPalette(name?: string, colors: string[] = []): Palette {
+  const palette: Palette = { id: newPaletteId(), name: name?.trim() || autoName(), colors };
+  setState('palettes', (list) => [...list, palette]);
+  setState('activePaletteId', palette.id);
+  savePalettes();
+  return palette;
+}
+
+export function renamePalette(id: string, name: string): void {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  setState('palettes', (p) => p.id === id, 'name', trimmed);
+  savePalettes();
+}
+
+export function duplicatePalette(id: string): void {
+  const src = state.palettes.find((p) => p.id === id);
+  if (!src) return;
+  const copy: Palette = { id: newPaletteId(), name: `${src.name} copy`, colors: [...src.colors] };
+  const at = state.palettes.findIndex((p) => p.id === id) + 1;
+  setState('palettes', (list) => [...list.slice(0, at), copy, ...list.slice(at)]);
+  setState('activePaletteId', copy.id);
+  savePalettes();
+}
+
+/** Delete a palette; the app always keeps at least one (a fresh default). */
+export function deletePalette(id: string): void {
+  let next = state.palettes.filter((p) => p.id !== id);
+  if (next.length === 0) next = [{ id: newPaletteId(), name: 'My palette', colors: [...DEFAULT_SWATCHES] }];
+  setState('palettes', next);
+  if (state.activePaletteId === id) setState('activePaletteId', next[0].id);
+  savePalettes();
+}
+
+/** Save a color into the active palette (no duplicates within a palette). */
+export function addSwatch(hex: string): void {
+  const pal = activePalette();
+  if (pal.colors.includes(hex)) return;
+  setState('palettes', (p) => p.id === pal.id, 'colors', (c) => [...c, hex]);
+  savePalettes();
+}
+
+export function removeSwatchAt(index: number): void {
+  const pal = activePalette();
+  setState('palettes', (p) => p.id === pal.id, 'colors', (c) => c.filter((_, i) => i !== index));
+  savePalettes();
+}
+
+/** Reorder within the active palette: move the swatch at `from` to `to`. */
+export function moveSwatch(from: number, to: number): void {
+  const pal = activePalette();
+  if (from === to || from < 0 || to < 0 || from >= pal.colors.length || to >= pal.colors.length) return;
+  setState('palettes', (p) => p.id === pal.id, 'colors', (c) => {
+    const next = [...c];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    return next;
+  });
+  savePalettes();
 }
