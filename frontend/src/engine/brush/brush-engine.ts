@@ -38,6 +38,13 @@ const SPEED_REF = 5;
  */
 const DIR_MIN_DIST = 0.25; // doc px
 const DIR_FOLLOW = 0.5;
+// Fan corners (Krita's paintFan): when an orientation-following anisotropic
+// tip turns sharply between dabs, insert dabs sweeping the intermediate
+// angles so the corner doesn't gap or under-cover. 30° per fan dab (Krita's
+// default), bounded per corner (U-turn ≈ 6 dabs) and per emit batch.
+const FAN_STEP = Math.PI / 6;
+const FAN_MAX_PER_CORNER = 8;
+const FAN_MAX_PER_EMIT = 128;
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -95,6 +102,9 @@ export class BrushEngine {
   private prevTime: number | null = null;
   /** Smoothed unit stroke-direction vector; null until the stroke first moves. */
   private dirVec: { x: number; y: number } | null = null;
+  /** Drawing angle of the last dab drawn with an 'angle' rotation source —
+   *  the reference the fan-corner sweep starts from (null until the first). */
+  private prevFanAngle: number | null = null;
   /** Last input point fed to add(); where the airbrush sprays while held. */
   private lastInput: StampPoint | null = null;
   /** Low-pass-filtered stroke speed (doc px/ms) for the speed sensor. */
@@ -161,6 +171,7 @@ export class BrushEngine {
     this.prevPos = null;
     this.prevTime = null;
     this.dirVec = null;
+    this.prevFanAngle = null;
     this.speedSmooth = 0;
     this.taperEntry = Math.max(0, brush.taper?.entry ?? 0);
     this.taperExit = Math.max(0, brush.taper?.exit ?? 0);
@@ -228,13 +239,17 @@ export class BrushEngine {
     const b = this.brush;
     const dyn = b.dynamics;
     const transforms = this.transforms;
-    const data = new Float32Array(stamps.length * transforms.length * FLOATS_PER_INSTANCE);
+    // Headroom for fan-corner dabs (Krita's paintFan): sharp turns with an
+    // orientation-following anisotropic tip insert extra swept dabs. Bounded
+    // per emit so the worst case stays small.
+    let fanBudget = FAN_MAX_PER_EMIT;
+    const dabStrideAlloc = transforms.length * FLOATS_PER_INSTANCE;
+    const data = new Float32Array((stamps.length + fanBudget) * dabStrideAlloc);
     let w = 0; // running write offset into `data`
     // Per-dab spans into `data` (offset + length) with the dab's distance along
     // the stroke — used to route dabs through the taper (entry scale / deferred
     // exit tail). `data` stores BASE (untapered) radius; taper scales at draw.
     const dabMetas: { cumDist: number; off: number; len: number }[] = [];
-    const dabStride = transforms.length * FLOATS_PER_INSTANCE;
     for (let i = 0; i < stamps.length; i++) {
       const s = stamps[i];
 
@@ -357,8 +372,6 @@ export class BrushEngine {
 
       // Bound by the major-axis radius (tilt elongates the ellipse), +1 for AA.
       const r = radius / Math.sqrt(aspect) + 1;
-      const cosR = Math.cos(rotation);
-      const sinR = Math.sin(rotation);
 
       // Rolling grain: offset the tooth by how far this dab has travelled from
       // the stroke origin (× move). 0 = canvas-fixed; 1 = the texture locks to
@@ -371,47 +384,72 @@ export class BrushEngine {
         gy = (s.y - this.grainOrigin.y) * this.grainMove;
       }
 
-      // Replicate the dab through every symmetry transform (identity included).
+      // Write one dab at `rot` through every symmetry transform (identity
+      // included) — shared by the real dab and any fan-corner dabs.
+      const writeDab = (rot: number) => {
+        const cosD = Math.cos(rot);
+        const sinD = Math.sin(rot);
+        for (let t = 0; t < transforms.length; t++) {
+          const tf = transforms[t];
+          let tx = px;
+          let ty = py;
+          let trot = rot;
+          if (tf !== IDENTITY) {
+            const dx = px - tf.cx;
+            const dy = py - tf.cy;
+            tx = tf.cx + tf.m00 * dx + tf.m01 * dy;
+            ty = tf.cy + tf.m10 * dx + tf.m11 * dy;
+            // Rotate the dab orientation by the same linear map (handles mirror).
+            trot = Math.atan2(tf.m10 * cosD + tf.m11 * sinD, tf.m00 * cosD + tf.m01 * sinD);
+          }
+          data[w] = tx;
+          data[w + 1] = ty;
+          data[w + 2] = radius;
+          data[w + 3] = alpha;
+          data[w + 4] = trot;
+          data[w + 5] = aspect;
+          data[w + 6] = cr;
+          data[w + 7] = cg;
+          data[w + 8] = cb;
+          data[w + 9] = hardnessVal;
+          data[w + 10] = gx;
+          data[w + 11] = gy;
+          w += FLOATS_PER_INSTANCE;
+          if (!this.bounds) {
+            this.bounds = { minX: tx - r, minY: ty - r, maxX: tx + r, maxY: ty + r };
+          } else {
+            this.bounds.minX = Math.min(this.bounds.minX, tx - r);
+            this.bounds.minY = Math.min(this.bounds.minY, ty - r);
+            this.bounds.maxX = Math.max(this.bounds.maxX, tx + r);
+            this.bounds.maxY = Math.max(this.bounds.maxY, ty + r);
+          }
+          // Record the tiles this dab covers (base radius is a superset of the
+          // tapered draw radius, so never misses a painted pixel).
+          addTilesForBox(this.tiles, tx - r, ty - r, tx + r, ty + r);
+        }
+      };
+
+      // Fan corners: only for angle-following tips that are visually
+      // anisotropic (an image/captured tip, or an ellipse via tilt/squash) —
+      // a plain round dab gains nothing from swept copies and would only
+      // darken in buildup mode. The sweep replaces the dab's dir component,
+      // keeping jitter/spin, and shares this dab's meta span so the taper
+      // treats the corner cluster as one unit.
+      const fanGate = dyn?.rotation?.source === 'angle' && (b.tipId !== 'round' || aspect < 0.999);
       const dabOff = w;
-      for (let t = 0; t < transforms.length; t++) {
-        const tf = transforms[t];
-        let tx = px;
-        let ty = py;
-        let trot = rotation;
-        if (tf !== IDENTITY) {
-          const dx = px - tf.cx;
-          const dy = py - tf.cy;
-          tx = tf.cx + tf.m00 * dx + tf.m01 * dy;
-          ty = tf.cy + tf.m10 * dx + tf.m11 * dy;
-          // Rotate the dab orientation by the same linear map (handles mirror).
-          trot = Math.atan2(tf.m10 * cosR + tf.m11 * sinR, tf.m00 * cosR + tf.m01 * sinR);
+      if (fanGate && this.prevFanAngle != null && fanBudget > 0) {
+        let dd = dirAngle - this.prevFanAngle;
+        while (dd > Math.PI) dd -= 2 * Math.PI;
+        while (dd < -Math.PI) dd += 2 * Math.PI;
+        const n = Math.min(FAN_MAX_PER_CORNER, fanBudget, Math.floor(Math.abs(dd) / FAN_STEP));
+        for (let k = 1; k <= n; k++) {
+          writeDab(rotation - dirAngle + this.prevFanAngle + (dd * k) / (n + 1));
         }
-        data[w] = tx;
-        data[w + 1] = ty;
-        data[w + 2] = radius;
-        data[w + 3] = alpha;
-        data[w + 4] = trot;
-        data[w + 5] = aspect;
-        data[w + 6] = cr;
-        data[w + 7] = cg;
-        data[w + 8] = cb;
-        data[w + 9] = hardnessVal;
-        data[w + 10] = gx;
-        data[w + 11] = gy;
-        w += FLOATS_PER_INSTANCE;
-        if (!this.bounds) {
-          this.bounds = { minX: tx - r, minY: ty - r, maxX: tx + r, maxY: ty + r };
-        } else {
-          this.bounds.minX = Math.min(this.bounds.minX, tx - r);
-          this.bounds.minY = Math.min(this.bounds.minY, ty - r);
-          this.bounds.maxX = Math.max(this.bounds.maxX, tx + r);
-          this.bounds.maxY = Math.max(this.bounds.maxY, ty + r);
-        }
-        // Record the tiles this dab covers (base radius is a superset of the
-        // tapered draw radius, so never misses a painted pixel).
-        addTilesForBox(this.tiles, tx - r, ty - r, tx + r, ty + r);
+        fanBudget -= n;
       }
-      dabMetas.push({ cumDist: this.cumDist, off: dabOff, len: dabStride });
+      this.prevFanAngle = fanGate ? dirAngle : null;
+      writeDab(rotation);
+      dabMetas.push({ cumDist: this.cumDist, off: dabOff, len: w - dabOff });
     }
 
     if (this.taperExit > 0) {
@@ -426,7 +464,7 @@ export class BrushEngine {
       // Entry taper only — no deferral; scale each dab's radius in place.
       for (const m of dabMetas) this.scaleDabRadius(data, m.off, m.len, this.entryFactor(m.cumDist));
     }
-    this.drawInstances(data, stamps.length * transforms.length);
+    this.drawInstances(data, w / FLOATS_PER_INSTANCE);
   }
 
   end(): void {
