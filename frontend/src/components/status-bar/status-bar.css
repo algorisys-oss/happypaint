@@ -241,15 +241,95 @@
   color: #fff;
 }
 
-/* Compact: drop the non-essential sections on narrow screens. */
+/* The "…" overflow trigger only exists on narrow screens; on wide screens the
+   detail sections are inline, so it stays hidden. */
+.statusbar__show-sm {
+  display: none;
+}
+
+.statusbar__more-wrap {
+  position: relative;
+}
+
+/* Popover that surfaces the readouts the compact bar drops. Opens upward from
+   the bottom-right, above the status bar. */
+.statusbar__overflow {
+  position: absolute;
+  right: 4px;
+  bottom: calc(100% + 6px);
+  z-index: 70;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+  box-shadow: 0 8px 28px var(--shadow, rgba(0, 0, 0, 0.4));
+}
+
+.statusbar__overflow-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 69;
+}
+
+.statusbar__overflow-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.statusbar__overflow-btn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+
+.statusbar__overflow-btn:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.18));
+}
+
+/* Compact: drop the non-essential sections on narrow screens and reveal the
+   "…" overflow trigger that brings them back. */
 @media (max-width: 760px) {
   .statusbar__hide-sm {
     display: none;
+  }
+
+  .statusbar__show-sm {
+    display: flex;
   }
 
   .statusbar__btn {
     width: 30px;
     height: 24px;
     touch-action: manipulation;
+  }
+}
+
+/* Touch: a 26px bar with 20px controls is fiddly with a finger — give the bar
+   and its controls more height so they're comfortable to tap on a tablet. */
+@media (pointer: coarse) {
+  .statusbar {
+    height: 40px;
+  }
+
+  .statusbar__btn {
+    width: 34px;
+    height: 32px;
+  }
+
+  .statusbar__section {
+    padding: 0 10px;
   }
 }

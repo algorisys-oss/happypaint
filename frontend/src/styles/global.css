@@ -2626,7 +2626,7 @@ body {
 
 /* ── Layer panel ── */
 .layer-panel {
-  width: 232px;
+  width: 260px;
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
@@ -3747,10 +3747,11 @@ body {
   input[type='range'] {
     height: 1.6rem;
   }
-  /* Touch hit targets enlarge the per-row layer toggles, so 232px crowds them
-     out — give the panel a little more room so every icon stays visible. */
+  /* Touch hit targets enlarge the per-row layer toggles, so the default width
+     crowds them out — give the panel more room (both portrait & landscape) so
+     every icon and the swipe action tray stay comfortable. */
   .layer-panel {
-    width: 280px;
+    width: 320px;
   }
 }
 

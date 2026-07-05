@@ -529,7 +529,13 @@ const SWIPE_THRESHOLD = 48;
 const [selectedIds, setSelectedIds] = createSignal<Set<string>>(new Set());
 const [revealedId, setRevealedId] = createSignal<string | null>(null);
 const [swipe, setSwipe] = createSignal<{ id: string; dx: number } | null>(null);
-let swipeStart: { id: string; x: number; y: number; axis: 'h' | 'v' | null } | null = null;
+let swipeStart: {
+  id: string;
+  x: number;
+  y: number;
+  axis: 'h' | 'v' | null;
+  revealed0: boolean; // was this row's action tray already open when the swipe began?
+} | null = null;
 let justSwiped = false;
 
 function toggleSelected(id: string): void {
@@ -558,22 +564,31 @@ function onSwipeMove(e: PointerEvent): void {
   }
   if (swipeStart.axis === 'h') {
     e.preventDefault();
-    setSwipe({ id: swipeStart.id, dx: Math.max(-ACTIONS_W - 24, Math.min(ACTIONS_W + 24, dx)) });
+    if (swipeStart.revealed0) {
+      // Tray already open: the row follows the finger from its open position and
+      // can only travel back toward closed, so a left→right swipe feels 1:1
+      // instead of snapping shut and re-chasing the finger.
+      const off = Math.max(-ACTIONS_W, Math.min(0, -ACTIONS_W + dx));
+      setSwipe({ id: swipeStart.id, dx: off });
+    } else {
+      setSwipe({ id: swipeStart.id, dx: Math.max(-ACTIONS_W - 24, Math.min(ACTIONS_W + 24, dx)) });
+    }
   }
 }
 
 function onSwipeUp(): void {
   if (swipeStart?.axis === 'h') {
-    const dx = swipe()?.dx ?? 0;
+    const off = swipe()?.dx ?? 0;
     const id = swipeStart.id;
     justSwiped = true; // suppress the click that follows a horizontal swipe
-    if (dx <= -SWIPE_THRESHOLD) {
+    if (swipeStart.revealed0) {
+      // Closing gesture: released far enough back toward closed → close; a firm
+      // right swipe just closes here, it never toggles selection.
+      if (off >= -ACTIONS_W + SWIPE_THRESHOLD) setRevealedId((r) => (r === id ? null : r));
+    } else if (off <= -SWIPE_THRESHOLD) {
       setRevealedId(id);
-    } else if (dx >= SWIPE_THRESHOLD) {
+    } else if (off >= SWIPE_THRESHOLD) {
       toggleSelected(id);
-      setRevealedId((r) => (r === id ? null : r));
-    } else if (revealedId() === id && dx > 8) {
-      setRevealedId(null);
     }
   }
   endSwipeTracking();
@@ -590,7 +605,7 @@ function endSwipeTracking(): void {
 function startSwipe(id: string, e: PointerEvent): void {
   if (e.button !== 0 && e.pointerType === 'mouse') return;
   if ((e.target as HTMLElement).closest('button, input, select')) return;
-  swipeStart = { id, x: e.clientX, y: e.clientY, axis: null };
+  swipeStart = { id, x: e.clientX, y: e.clientY, axis: null, revealed0: revealedId() === id };
   window.addEventListener('pointermove', onSwipeMove, { passive: false });
   window.addEventListener('pointerup', onSwipeUp);
   window.addEventListener('pointercancel', onSwipeUp);

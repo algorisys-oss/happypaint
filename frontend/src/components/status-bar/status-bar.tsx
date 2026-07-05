@@ -9,6 +9,7 @@ import FlipHorizontal from 'lucide-solid/icons/flip-horizontal';
 import FlipVertical from 'lucide-solid/icons/flip-vertical';
 import Crosshair from 'lucide-solid/icons/crosshair';
 import Spline from 'lucide-solid/icons/spline';
+import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
 import { brushState } from '../../state/brush-store';
 import { customBrushes } from '../../state/custom-brushes';
 import { currentHex } from '../../state/color-store';
@@ -152,6 +153,10 @@ const RotationDial: Component = () => {
 
 const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth; colorSpace: ColorSpace; paper?: { grainId: string; scale?: number; strength: number }; onChangePaper?: (paper: { grainId: string; scale?: number; strength: number } | undefined) => void; onChangeDpi?: (dpi: number) => void }> = (props) => {
   const [propsOpen, setPropsOpen] = createSignal(false);
+  // On portrait / narrow screens the detail sections (`statusbar__hide-sm`) are
+  // dropped from the bar to keep it from overflowing; this "…" popover brings
+  // them back on demand so nothing is lost on a tablet.
+  const [moreOpen, setMoreOpen] = createSignal(false);
   const toolLabel = () => TOOL_LABELS[toolState.tool] ?? toolState.tool;
   // Custom (saved/captured/imported) brushes aren't in the preset list —
   // getPreset would silently fall back to the first preset's name.
@@ -430,6 +435,70 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         >
           <Contrast size={14} />
         </button>
+      </div>
+
+      {/* Overflow "…" — only rendered on narrow/portrait screens (CSS-gated).
+          Opens a popover with the detail readouts that the compact bar drops. */}
+      <div class="statusbar__section statusbar__more-wrap statusbar__show-sm">
+        <button
+          class="statusbar__btn"
+          classList={{ 'is-active': moreOpen() }}
+          onClick={() => setMoreOpen((v) => !v)}
+          data-tip="More details"
+          aria-label="More status details"
+          aria-expanded={moreOpen()}
+        >
+          <MoreHorizontal size={16} />
+        </button>
+        <Show when={moreOpen()}>
+          {/* Click-away backdrop closes the popover. */}
+          <div class="statusbar__overflow-backdrop" onClick={() => setMoreOpen(false)} />
+          <div class="statusbar__overflow" role="menu">
+            <Show when={isBrushy()}>
+              <div class="statusbar__overflow-row">
+                <span class="statusbar__muted">Brush</span>
+                <span>{brushName()}</span>
+                <span class="statusbar__num">{Math.round(brushState.size)} px</span>
+              </div>
+            </Show>
+            <Show when={activeLayer()}>
+              {(layer) => (
+                <div class="statusbar__overflow-row">
+                  <span class="statusbar__muted">Layer</span>
+                  <span>{layer().name}</span>
+                </div>
+              )}
+            </Show>
+            <div class="statusbar__overflow-row">
+              <span class="statusbar__muted">Cursor</span>
+              <span class="statusbar__num">X {pointerReadout.over ? pointerReadout.x : '–'}</span>
+              <span class="statusbar__num">Y {pointerReadout.over ? pointerReadout.y : '–'}</span>
+            </div>
+            <button
+              class="statusbar__overflow-row statusbar__overflow-btn"
+              onClick={() => {
+                setMoreOpen(false);
+                setPropsOpen(true);
+              }}
+            >
+              <span class="statusbar__muted">Document</span>
+              <span class="statusbar__num">
+                {props.docWidth} × {props.docHeight}
+              </span>
+              <span class="statusbar__muted">{props.dpi} DPI</span>
+              <span class="statusbar__muted">{DEPTH_BADGE[props.depth]}</span>
+            </button>
+            <div class="statusbar__overflow-row">
+              <span class="statusbar__muted">Layers</span>
+              <span>{countLayers(documentState.layers)}</span>
+            </div>
+            <div class="statusbar__overflow-row statusbar__rotate">
+              <span class="statusbar__muted">Rotation</span>
+              <RotationDial />
+              <span class="statusbar__num">{fmtDeg(rotationDeg())}°</span>
+            </div>
+          </div>
+        </Show>
       </div>
 
       {/* App version — tap to force a service-worker update check (the iOS

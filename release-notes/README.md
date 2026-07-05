@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.142.2](0.142.2.md) — Tablet-portrait UX polish: wider layer panel, status-bar "…" overflow, smoother swipe-to-close
 - [0.142.1](0.142.1.md) — Text options panel no longer auto-opens on document open
 - [0.142.0](0.142.0.md) — Procedural FX: generate clouds/fog/smoke/nebula/starfield + lightning onto a new layer
 - [0.141.0](0.141.0.md) — Animation Assist: frame-by-frame animation (onion skin, holds, GIF/MP4/WebM/PNG/HTML export)
