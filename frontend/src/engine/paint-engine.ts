@@ -7,6 +7,7 @@ import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
 import { WetRenderer, WetClock, SIM_DT_MS, type WetDab } from './wet/wet-renderer';
 import { HeightRenderer, type HeightDab } from './wet/height-renderer';
+import { encodeHeightPng } from './wet/height-codec';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { AdjustmentRenderer, defaultParams, isIdentity } from './adjustments/adjustment-renderer';
 import type { LiquifyMode } from './liquify/liquify-renderer';
@@ -107,6 +108,9 @@ export interface InitialNode {
   maskTilePrime?: TilePng[];
   /** Non-destructive mask bitmap (grayscale coverage); rebuilt into the mask FBO. */
   maskBitmap?: ImageBitmap;
+  /** Impasto relief height field, decoded to its R channel (length w·h); rebuilt
+   *  into the HeightRenderer so thick-paint lighting survives reload. */
+  heightField?: Float32Array;
   /** Present ⇒ rebuild as a text (vector/object) layer. */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -225,6 +229,9 @@ export interface SerializedNode {
   maskPng?: Blob;
   /** Mask coverage as 256² tiles (v0.134.5+; ALL tiles present — see layerTiles). */
   maskTiles?: TilePng[];
+  /** Impasto relief height field (v0.143.0+): the R channel packed 16-bit into a
+   *  full-canvas PNG. Absent ⇒ the layer carries no thick-paint relief. */
+  heightPng?: Blob;
   /** Present ⇒ text (vector/object) layer (keeps it re-editable after reload). */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -265,6 +272,9 @@ export interface FileLayerData {
   maskTiles?: TilePng[];
   /** Non-destructive mask as a full-canvas PNG (grayscale); absent = none. */
   maskPng?: Blob;
+  /** Impasto relief height field (file v9+): R channel packed 16-bit into a
+   *  full-canvas PNG; absent = no relief. */
+  heightPng?: Blob;
   /** Present ⇒ text (vector/object) layer. */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -4599,6 +4609,10 @@ export class PaintEngine {
    *  size string so a canvas resize invalidates everything. */
   private tileSaveCache = new Map<string, Map<number, TilePng>>();
   private tileSaveDims = '';
+  /** Encoded impasto height PNG per layer, keyed by the HeightRenderer version
+   *  it was made from — skips a full-canvas readback + PNG when relief is
+   *  unchanged between saves. */
+  private heightSaveCache = new Map<string, { version: number; png: Blob | null }>();
   /** Stats of the most recent tiled serialize (verification/diagnostics). */
   lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
 
@@ -4659,12 +4673,33 @@ export class PaintEngine {
     return out;
   }
 
+  /**
+   * Encode a layer's impasto relief height field as a full-canvas PNG (its R
+   * channel packed 16-bit), or undefined when the layer carries no relief.
+   * Cached by the HeightRenderer's per-layer version so an unchanged field is
+   * never re-read/re-encoded on the next autosave.
+   */
+  private async layerHeightPng(layer: Layer): Promise<Blob | undefined> {
+    const version = this.heightRenderer.version(layer.id);
+    if (version === 0) {
+      this.heightSaveCache.delete(layer.id);
+      return undefined;
+    }
+    const hit = this.heightSaveCache.get(layer.id);
+    if (hit && hit.version === version) return hit.png ?? undefined;
+    const field = this.heightRenderer.readField(layer.id);
+    const png = field ? await encodeHeightPng(field, this.doc.width, this.doc.height) : null;
+    this.heightSaveCache.set(layer.id, { version, png });
+    return png ?? undefined;
+  }
+
   /** Drop save-cache entries for layers that no longer exist. */
   private pruneTileSaveCache(): void {
     const live = new Set(flattenPaintLayers(this.doc.layers).map((l) => l.id));
     for (const id of this.tileSaveCache.keys()) {
       if (!live.has(id.endsWith(':mask') ? id.slice(0, -5) : id)) this.tileSaveCache.delete(id);
     }
+    for (const id of this.heightSaveCache.keys()) if (!live.has(id)) this.heightSaveCache.delete(id);
   }
 
   /**
@@ -4737,6 +4772,7 @@ export class PaintEngine {
   private async serializeLayer(layer: Layer): Promise<SerializedNode> {
     const tiles = layer.adjustmentKind ? undefined : await this.layerTiles(layer);
     const maskTiles = layer.maskTexture ? await this.layerTiles(layer, true) : undefined;
+    const heightPng = layer.adjustmentKind ? undefined : await this.layerHeightPng(layer);
     return {
       id: layer.id,
       name: layer.name,
@@ -4756,6 +4792,7 @@ export class PaintEngine {
       adjustmentParams: layer.adjustmentParams,
       tiles,
       maskTiles,
+      heightPng,
     };
   }
 
@@ -4787,7 +4824,7 @@ export class PaintEngine {
       };
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
-      return { ...base, tiles: await this.layerTiles(node) };
+      return { ...base, tiles: await this.layerTiles(node), heightPng: await this.layerHeightPng(node) };
     };
     const out: FileLayerData[] = [];
     for (const node of this.doc.layers) out.push(await walk(node));
@@ -4913,6 +4950,10 @@ export class PaintEngine {
         gl.bindTexture(gl.TEXTURE_2D, null);
         layer.maskTexture = tex;
         layer.maskFramebuffer = fbo;
+      }
+      if (s.heightField && s.heightField.length >= this.doc.width * this.doc.height) {
+        // Restore the impasto relief so thick-paint lighting survives reload.
+        this.heightRenderer.uploadField(layer.id, this.doc.width, this.doc.height, s.heightField);
       }
       return layer;
     };

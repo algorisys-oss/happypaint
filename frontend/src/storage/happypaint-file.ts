@@ -35,7 +35,9 @@ const MAGIC = 'HPNT';
 // (bbox + cropped PNG) still read fine.
 // v8: tiled masks (node.maskTiles[] — ALL tiles present; a missing mask tile
 // would read back as "hidden") replace the full-canvas mask chunk on write.
-const VERSION = 8;
+// v9: impasto relief height field (node.height — a full-canvas PNG with the R
+// channel packed 16-bit); additive — v≤8 files read fine (no relief stored).
+const VERSION = 9;
 const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
 
 export const HAPPYPAINT_EXT = '.happypaint';
@@ -91,6 +93,8 @@ interface ManifestNode {
   mask?: ManifestChunk;
   /** Tiled mask coverage (v8+); `mask` absent then. Deduped like `tiles`. */
   maskTiles?: Array<{ key: number; hash?: string; chunk: ManifestChunk }>;
+  /** Impasto relief height field (v9+): full-canvas PNG, R packed 16-bit. */
+  height?: ManifestChunk;
   /** Present ⇒ text (vector/object) layer (v4+). */
   texts?: TextSpec[];
   /** @deprecated v3 single-text field; read via back-compat into `texts`. */
@@ -146,6 +150,8 @@ export interface DecodedNode {
   maskTiles?: Array<{ key: number; hash?: string; png: Blob }>;
   /** Non-destructive mask (full-canvas grayscale PNG); absent = none. */
   maskPng?: Blob;
+  /** Impasto relief height field (v9+ files): full-canvas PNG, R packed 16-bit. */
+  heightPng?: Blob;
   /** Present ⇒ text (vector/object) layer. */
   texts?: TextSpec[];
   /** Present ⇒ vector path (object) layer. */
@@ -226,6 +232,7 @@ export async function encodeHappyPaint(
     } else if (n.maskPng) {
       m.mask = push(n.maskPng);
     }
+    if (n.heightPng) m.height = push(n.heightPng);
     return m;
   };
 
@@ -282,6 +289,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     const tiles = n.tiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
     const maskTiles = n.maskTiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
     const maskPng = slice(n.mask, 'image/png');
+    const heightPng = slice(n.height, 'image/png');
     // Back-compat: v3 files carry a single `text`; lift it into `texts`.
     const texts = n.texts ?? (n.text ? [n.text] : undefined);
     return {
@@ -289,7 +297,8 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
       holdFrames: n.holdFrames, animRole: n.animRole,
-      bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined, texts, paths: n.paths,
+      bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
+      heightPng: heightPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
   };

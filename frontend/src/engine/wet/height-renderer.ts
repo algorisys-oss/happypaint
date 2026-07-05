@@ -13,8 +13,12 @@ import { createProgram } from '../renderer/gl-utils';
  * the paint). Keyed by layer id; merged additively on merge-down, copied on
  * duplicate, released with the layer. Because the compositor gates shading
  * by the layer's own alpha, height left behind by undo/erase is invisible.
- * Remaining slice simplifications (tracked in todo.md): height is not
- * serialized (flat after reload) and not in undo history.
+ *
+ * Persisted since v0.143.0: `readField`/`uploadField` round-trip the field
+ * through a packed height PNG (see `height-codec.ts`) so impasto relief
+ * survives reload, in both the IndexedDB session and the `.happypaint` file.
+ * Remaining slice simplification (tracked in todo.md): height is not in undo
+ * history.
  */
 
 const HEIGHT_VERT = `#version 300 es
@@ -90,6 +94,10 @@ export class HeightRenderer {
   private dabBuffer!: WebGLBuffer;
   /** One height field per layer id (doc-sized; lazily allocated). */
   private fields = new Map<string, Field>();
+  /** Bumped whenever a field's contents change (stamp/merge/copy). Lets the
+   *  save layer cache an encoded height PNG and skip re-encoding when nothing
+   *  moved since the last save. */
+  private versions = new Map<string, number>();
   private width = 0;
   private height = 0;
 
@@ -141,6 +149,52 @@ export class HeightRenderer {
   get(layerId: string): HeightField | null {
     const f = this.fields.get(layerId);
     return f ? { texture: f.tex, width: this.width, height: this.height } : null;
+  }
+
+  /** Change counter for a layer's field (0 = no field). Save-cache key. */
+  version(layerId: string): number {
+    return this.versions.get(layerId) ?? 0;
+  }
+
+  private bump(layerId: string): void {
+    this.versions.set(layerId, (this.versions.get(layerId) ?? 0) + 1);
+  }
+
+  /**
+   * Read a layer's height field back as its R channel (length width·height), or
+   * null if it has no field / reads aren't supported. Used to persist relief.
+   */
+  readField(layerId: string): Float32Array | null {
+    const f = this.fields.get(layerId);
+    if (!f || !this.width || !this.height) return null;
+    const gl = this.gl;
+    const rgba = new Float32Array(this.width * this.height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
+    gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.FLOAT, rgba);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (gl.getError() !== gl.NO_ERROR) return null; // float readback unsupported
+    const out = new Float32Array(this.width * this.height);
+    for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4];
+    return out;
+  }
+
+  /**
+   * Restore a layer's height field from a persisted R channel (length w·h).
+   * Allocates the field at the document size; a size mismatch is ignored (the
+   * relief just stays flat rather than smearing a stale field).
+   */
+  uploadField(layerId: string, width: number, height: number, r: Float32Array): void {
+    if (!this.supported || r.length < width * height) return;
+    if (!this.ensure(layerId, width, height)) return;
+    const f = this.fields.get(layerId);
+    if (!f) return;
+    const gl = this.gl;
+    const rgba = new Float32Array(width * height * 4);
+    for (let i = 0; i < r.length; i++) rgba[i * 4] = r[i];
+    gl.bindTexture(gl.TEXTURE_2D, f.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.FLOAT, rgba);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.bump(layerId);
   }
 
   /**
@@ -223,6 +277,7 @@ export class HeightRenderer {
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bump(layerId);
   }
 
   /** Additively draw `from`'s height into `to`'s field (allocating it). */
@@ -247,6 +302,7 @@ export class HeightRenderer {
     gl.disable(gl.BLEND);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bump(toId);
   }
 
   /** Merge-down: fold `fromId`'s height into `intoId`'s, then drop `fromId`. */
@@ -271,6 +327,7 @@ export class HeightRenderer {
     this.gl.deleteFramebuffer(f.fbo);
     this.gl.deleteTexture(f.tex);
     this.fields.delete(layerId);
+    this.versions.delete(layerId);
   }
 
   releaseAll(): void {

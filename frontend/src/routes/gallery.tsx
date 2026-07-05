@@ -8,11 +8,12 @@ import Cloud from 'lucide-solid/icons/cloud';
 import Camera from 'lucide-solid/icons/camera';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Copy from 'lucide-solid/icons/copy';
+import Pencil from 'lucide-solid/icons/pencil';
 import AppLogo from '../components/app-logo/app-logo';
 import NewDocumentDialog from '../components/new-document-dialog/new-document-dialog';
 import type { NewDocumentSpec } from '../components/new-document-dialog/new-document-dialog';
 import type { StoredDocMeta } from '../storage/document-db';
-import { deleteDocument, getDocument, listDocuments, putDocument } from '../storage/document-db';
+import { deleteDocument, getDocument, listDocuments, putDocument, renameDocument } from '../storage/document-db';
 import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
 import { importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
@@ -77,6 +78,13 @@ const Gallery: Component = () => {
 
   const remove = async (id: string) => {
     await deleteDocument(id);
+    refetch();
+  };
+
+  const rename = async (id: string, current: string) => {
+    const next = prompt('Rename drawing', current)?.trim();
+    if (!next || next === current) return;
+    await renameDocument(id, next);
     refetch();
   };
 
@@ -223,6 +231,17 @@ const Gallery: Component = () => {
                 </span>
               </div>
               <div class="doc-card__actions">
+                <button
+                  class="doc-card__action"
+                  data-tip="Rename drawing"
+                  aria-label={`Rename ${doc.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void rename(doc.id, doc.name);
+                  }}
+                >
+                  <Pencil size={15} />
+                </button>
                 <button
                   class="doc-card__action"
                   data-tip="Duplicate drawing"

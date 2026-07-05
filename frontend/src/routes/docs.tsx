@@ -155,6 +155,12 @@ const Docs: Component = () => {
             the gallery anytime.
           </p>
           <p>
+            <strong>Managing drawings:</strong> each gallery card has quick
+            actions — <em>Rename</em> (pencil), <em>Duplicate</em> (copy), and{' '}
+            <em>Delete</em> (trash) — so you can tidy up your library without
+            opening a document.
+          </p>
+          <p>
             Coordinate spaces are explicit: <em>screen</em> pixels (what you
             touch) convert to <em>document</em> pixels (the canvas) through the
             viewport transform — so painting stays accurate at any zoom/rotation.

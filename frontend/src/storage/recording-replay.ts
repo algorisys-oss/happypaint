@@ -1,4 +1,5 @@
 import type { FileLayerData, InitialNode } from '../engine/paint-engine';
+import { decodeHeightField } from '../engine/wet/height-codec';
 import type { RecCommand } from '../engine/recording/recorder';
 
 /**
@@ -59,6 +60,10 @@ export async function fileLayersToInitial(
     // The mask is stored full-canvas (no bbox crop), so it maps straight across.
     if (n.maskPng) {
       node.maskBitmap = await createImageBitmap(n.maskPng).catch(() => undefined);
+    }
+    // Impasto relief (v0.143.0+): decode the packed height field if present.
+    if (n.heightPng) {
+      node.heightField = (await decodeHeightField(n.heightPng, width, height)) ?? undefined;
     }
     return node;
   };

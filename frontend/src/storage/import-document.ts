@@ -50,6 +50,8 @@ export async function decodedToStored(
     // Masks: v8 tiled form passes straight through; older full-canvas PNG too.
     if (n.maskTiles) node.maskTiles = n.maskTiles;
     else if (n.maskPng) node.maskPng = n.maskPng;
+    // Impasto relief (v9+): the height PNG is the store form — pass it through.
+    if (n.heightPng) node.heightPng = n.heightPng;
     out.push(node);
   }
   return out;

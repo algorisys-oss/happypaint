@@ -88,6 +88,7 @@ import { DEFAULT_DPI, getDocument } from '../storage/document-db';
 import { loadLastUsed } from '../state/last-used';
 import { setDocumentDpi, setDocumentPaper } from '../state/document-store';
 import { tilesToBitmap } from '../storage/tile-pixels';
+import { decodeHeightField } from '../engine/wet/height-codec';
 import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
 import { embedIcc } from '../utils/image-icc';
@@ -184,17 +185,22 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       const maskTilePrime = n.maskTiles?.filter(
         (t): t is { key: number; hash: string; png: Blob } => !!t.hash,
       );
+      // Impasto relief (v0.143.0+): decode the packed height PNG so thick-paint
+      // lighting is rebuilt into the HeightRenderer on load.
+      const heightField = n.heightPng
+        ? ((await decodeHeightField(n.heightPng, stored.meta.width, stored.meta.height)) ?? undefined)
+        : undefined;
       // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
       // prime the engine's save cache so the first autosave re-encodes nothing.
       if (n.tiles) {
         const bitmap =
           (await tilesToBitmap(n.tiles, stored.meta.width, stored.meta.height)) ?? undefined;
         const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob } => !!t.hash);
-        return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime };
+        return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime, heightField };
       }
       if (!n.png) return null;
       const bitmap = await createImageBitmap(n.png);
-      return { ...common, bitmap, maskBitmap };
+      return { ...common, bitmap, maskBitmap, heightField };
     } catch {
       // Corrupt layer blob — skip it rather than refusing to open the doc.
       return null;

@@ -46,6 +46,9 @@ export interface StoredNode {
   maskPng?: Blob;
   /** Mask coverage as 256² tiles (v0.134.5+; all tiles present). */
   maskTiles?: { key: number; hash?: string; png: Blob }[];
+  /** Impasto relief height field (v0.143.0+): R channel packed 16-bit into a
+   *  full-canvas PNG; absent = no thick-paint relief. */
+  heightPng?: Blob;
   /** Present ⇒ a text (vector/object) layer (re-editable after reload). */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -225,6 +228,21 @@ export async function updateDocumentWorkspace(id: string, workspace: StoredWorks
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB workspace write failed'));
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB workspace write aborted'));
+  });
+}
+
+/** Rename a document (meta only; pixels untouched). Also bumps updatedAt so the
+ *  gallery re-sorts as if freshly touched. */
+export async function renameDocument(id: string, name: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const store = tx.objectStore(META);
+  const meta = await requestAsPromise(store.get(id) as IDBRequest<StoredDocMeta | undefined>);
+  if (meta) store.put({ ...meta, name, updatedAt: Date.now() });
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB rename write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB rename write aborted'));
   });
 }
 
