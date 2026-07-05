@@ -1693,6 +1693,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
 
+    // Stage (pasteboard) colour follows the UI theme — Photoshop/Krita
+    // convention: neutral light gray in light theme, near-black in dark.
+    // (Was a hardcoded engine constant; light theme never reached it.)
+    createEffect(() => {
+      engine.setStageColor(uiState.theme === 'light' ? [0.72, 0.72, 0.72] : [0.1, 0.1, 0.1]);
+      markDirty();
+    });
+
     // CMYK soft-proof (print preview) → same non-destructive present flag.
     createEffect(() => {
       engine.setSoftProof(uiState.softProof);

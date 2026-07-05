@@ -294,8 +294,10 @@ void main() {
   if (u_linear > 0.5) outColor = premSrgb2Lin(outColor);
 }`;
 
-/** Stage (area around the document) clear color. */
-const STAGE_COLOR: [number, number, number] = [0.1, 0.1, 0.1];
+/** Stage (area around the document) clear color — the dark-theme default.
+ *  The UI overrides it per theme via `Compositor.stageColor` (light theme
+ *  uses a neutral light gray, Photoshop-pasteboard style). */
+const STAGE_COLOR_DARK: [number, number, number] = [0.1, 0.1, 0.1];
 
 // Transparency checkerboard drawn behind the document. Squares are screen-fixed
 // (sized from gl_FragCoord in device px) so they don't zoom with the canvas —
@@ -477,6 +479,8 @@ export class Compositor {
   /** When true, the final present re-encodes sRGB→Display-P3 (P3 document on a
    *  P3-tagged canvas). Set by the engine; sRGB docs leave it false (no-op). */
   displayP3 = false;
+  /** Stage (pasteboard) clear colour; themed by the UI (dark default). */
+  stageColor: [number, number, number] = STAGE_COLOR_DARK;
   /** When true, the final stage→screen blit is desaturated (value-check view).
    *  Non-destructive: only the present is affected, never the layer pixels. */
   grayscale = false;
@@ -677,7 +681,7 @@ export class Compositor {
     gl.useProgram(this.program);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-    gl.clearColor(STAGE_COLOR[0], STAGE_COLOR[1], STAGE_COLOR[2], 1);
+    gl.clearColor(this.stageColor[0], this.stageColor[1], this.stageColor[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     const matrix = unitQuadToClipMatrix(viewport, viewSize, doc);
     // Transparency checkerboard inside the document quad, then the artwork over

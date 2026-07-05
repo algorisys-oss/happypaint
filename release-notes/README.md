@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.138.5](0.138.5.md) — Canvas surround (pasteboard) follows the theme — light gray in light theme
 - [0.138.4](0.138.4.md) — Autosave DataCloneError fixed (brush curve overrides poisoned the workspace snapshot)
 - [0.138.3](0.138.3.md) — Picker mode tabs wrap into a roomy grid (were cramped after Harmony)
 - [0.138.2](0.138.2.md) — Colour Harmony picker mode + Studio Pen brush; save-failure diagnostics & retry

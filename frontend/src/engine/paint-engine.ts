@@ -5387,6 +5387,12 @@ export class PaintEngine {
     this.compositor.softProof = on;
   }
 
+  /** Set the stage (pasteboard) colour around the document — themed by the UI
+   *  (dark theme keeps the classic near-black, light theme a neutral gray). */
+  setStageColor(rgb: [number, number, number]): void {
+    this.compositor.stageColor = rgb;
+  }
+
   /** Press-profile proof LUT (v0.137.0): while set, the soft-proof is
    *  colorimetric through the loaded ICC profile instead of the built-in
    *  model. Display-only — never recorded (doesn't affect the artwork). */
