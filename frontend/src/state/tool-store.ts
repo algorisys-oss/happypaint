@@ -83,7 +83,10 @@ const [state, setState] = createStore<{
   selectTolerance: 0.15,
   selectContiguous: true,
   activeText: null,
-  textPanelOpen: true,
+  // Opened by an explicit Text-tool gesture (toolbar/hotkey), NOT by
+  // programmatic tool restore — otherwise reopening a document whose last tool
+  // was Text would pop the options panel every time.
+  textPanelOpen: false,
   penConstrain: false,
   penMode: 'pen',
   penFill: false,
@@ -97,9 +100,13 @@ export function setTool(tool: Tool): void {
   setState('tool', tool);
   // The per-object text transform box only lives under the Text tool.
   if (tool !== 'text') setState('activeText', null);
-  // (Re-)entering the Text tool always re-opens its options panel, so a closed
-  // panel can be brought back simply by selecting the tool again.
-  if (tool === 'text') setState('textPanelOpen', true);
+  // setTool NEVER opens the Text options panel — not even when entering Text.
+  // The interactive entry points (toolbar button, `tool-text` hotkey) call
+  // setTextPanelOpen(true) right after. Resetting to closed here means every
+  // programmatic path — doc open / workspace restore / replay, and SPA
+  // gallery→editor navigation that keeps this store in memory — lands with the
+  // panel closed instead of inheriting a stale open state.
+  setState('textPanelOpen', false);
   recordUiAction('tool.set', tool);
 }
 

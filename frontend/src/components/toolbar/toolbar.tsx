@@ -1442,7 +1442,10 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
             // already active toggles it — the discoverable way to bring a closed
             // panel back without leaving the tool.
             if (toolState.tool === 'text') setTextPanelOpen(!toolState.textPanelOpen);
-            else setTool('text');
+            else {
+              setTool('text');
+              setTextPanelOpen(true);
+            }
           }}
         >
           <TypeIcon size={ICON_SIZE} />

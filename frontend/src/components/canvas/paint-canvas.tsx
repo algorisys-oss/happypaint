@@ -101,7 +101,7 @@ import {
   setAdjustmentParam,
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
-import { isSelectTool, setActiveText, setFillTolerance, setTool, toggleFillShapeMode, toolState } from '../../state/tool-store';
+import { isSelectTool, setActiveText, setFillTolerance, setTextPanelOpen, setTool, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, uiState } from '../../state/ui-store';
@@ -4675,6 +4675,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-text':
           setTool('text');
+          setTextPanelOpen(true);
           break;
         case 'tool-pen':
           setTool('pen');
