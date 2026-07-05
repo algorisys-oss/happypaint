@@ -336,6 +336,7 @@ export class BrushEngine {
         // Barrel twist: map the 0..1 sensor (0..360°) onto a full turn.
         else if (dyn.rotation.source === 'twist') rotation = state.twist * Math.PI * 2;
         else if (dyn.rotation.source === 'none') rotation = 0;
+        if (dyn.rotation.offset) rotation += dyn.rotation.offset;
         if (dyn.rotation.jitter) rotation += (state.random * 2 - 1) * dyn.rotation.jitter * Math.PI;
       }
       // Spin dynamics: a sensor adds rotation (combined 0..1 × a full turn).
@@ -360,8 +361,21 @@ export class BrushEngine {
       let cb = this.color[2];
       if (dyn?.color) {
         const j = dyn.color;
+        const drive = j.hueShiftSource === 'pressure' ? state.pressure : state.fade;
+        // Two-colour load: blend base → toColor along the stroke (the literal
+        // "yellow base, red tip" paint load) before any jitter / hue sweep.
+        if (j.toColor) {
+          cr += (j.toColor[0] - cr) * drive;
+          cg += (j.toColor[1] - cg) * drive;
+          cb += (j.toColor[2] - cb) * drive;
+        }
         const hsv = rgb01ToHsv(cr, cg, cb);
-        const h = (((hsv.h + (this.rng() * 2 - 1) * (j.hue ?? 0) * 360) % 360) + 360) % 360;
+        // Random hue jitter + an optional deterministic directional sweep
+        // (hueShift × the stroke driver) — the latter gives a single stroke a
+        // yellow→red-style gradient (e.g. a marigold petal fan).
+        let hue = hsv.h + (this.rng() * 2 - 1) * (j.hue ?? 0) * 360;
+        if (j.hueShift) hue += j.hueShift * 360 * drive;
+        const h = ((hue % 360) + 360) % 360;
         const sv = clamp01(hsv.s + (this.rng() * 2 - 1) * (j.sat ?? 0));
         // Random value jitter, then a deterministic pressure→darken (harder press
         // = deeper colour). `state.pressure` is the curved/clamped per-dab pressure.

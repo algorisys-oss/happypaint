@@ -66,6 +66,11 @@ export interface RotationDynamic {
   source: 'tilt' | 'angle' | 'twist' | 'none';
   /** Random rotation added each stamp, 0..1 → ±jitter·π. */
   jitter?: number;
+  /** Fixed rotation (radians) added to the resolved source angle — aligns an
+   *  anisotropic tip whose marks sit off-axis (e.g. a bristle rake whose hairs
+   *  run 90° from the tip's local X, so `offset = π/2` makes them streak *along*
+   *  the stroke instead of across it). */
+  offset?: number;
 }
 
 /** Per-dab colour dynamics: random HSV jitter (each 0..1: hue as a fraction of
@@ -77,6 +82,19 @@ export interface ColorDynamic {
   /** Pressure → darken (0..1): at full pressure the dab's value is scaled by
    *  `1 - pressureDarken`, so a harder press lays down a deeper colour. */
   pressureDarken?: number;
+  /** Directional hue sweep along the stroke: adds `hueShift` (−1..1, a signed
+   *  fraction of the colour wheel) × the driver to the dab's hue, so a single
+   *  stroke gradates hue — e.g. a marigold petal running yellow→orange→red.
+   *  Deterministic (not random), applied on top of any `hue` jitter. */
+  hueShift?: number;
+  /** Two-colour load: the dab colour blends from the brush's current colour
+   *  (base) toward `toColor` (RGB 0..1) along the driver — a literal "yellow at
+   *  the base, red at the tip" paint load. Applied before hue/sat/val jitter and
+   *  {@link hueShift}. */
+  toColor?: [number, number, number];
+  /** What drives {@link hueShift} and {@link toColor}: stroke `fade` (0 at start
+   *  → 1, the default) or pen `pressure`. */
+  hueShiftSource?: 'fade' | 'pressure';
 }
 
 export interface BrushDynamics {

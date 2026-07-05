@@ -3,6 +3,7 @@ import type { BrushSettings } from '../engine/brush/brush-presets';
 import { BRUSH_PRESETS, getPreset } from '../engine/brush/brush-presets';
 import type { CurveInterp, CurvePoint, SensorBinding } from '../engine/brush/dynamics';
 import type { BlendMode } from '../engine/layer';
+import { hexToRgb01, rgbBytesToHex } from '../engine/color/color';
 import { settingsState } from './settings-store';
 
 const DEFAULT_SIZE_CURVE: CurvePoint[] = [
@@ -72,6 +73,15 @@ interface BrushUiState {
   satJitter: number;
   valJitter: number;
   pressureDarken: number;
+  /** Directional hue sweep along the stroke, signed −1..1 (fraction of the
+   *  wheel). 0 = off. Drives a single stroke's colour gradient (e.g. Marigold's
+   *  yellow→red petals). */
+  hueShift: number;
+  /** What drives {@link hueShift}: stroke `fade` (default) or pen `pressure`. */
+  hueShiftSource: 'fade' | 'pressure';
+  /** Optional "tip" colour (hex) for a two-colour load: the stroke blends from
+   *  the current colour (base) toward this along the stroke. null = off. */
+  tipColor: string | null;
   /** Random per-dab position scatter, fraction of brush size (0 = off). */
   scatter: number;
   /** Random per-dab rotation jitter 0..1 (→ ±jitter·π). */
@@ -139,6 +149,9 @@ function colorFrom(b: BrushSettings): {
   satJitter: number;
   valJitter: number;
   pressureDarken: number;
+  hueShift: number;
+  hueShiftSource: 'fade' | 'pressure';
+  tipColor: string | null;
 } {
   const c = b.dynamics?.color;
   return {
@@ -146,6 +159,11 @@ function colorFrom(b: BrushSettings): {
     satJitter: c?.sat ?? 0,
     valJitter: c?.val ?? 0,
     pressureDarken: c?.pressureDarken ?? 0,
+    hueShift: c?.hueShift ?? 0,
+    hueShiftSource: c?.hueShiftSource ?? 'fade',
+    tipColor: c?.toColor
+      ? rgbBytesToHex(c.toColor[0] * 255, c.toColor[1] * 255, c.toColor[2] * 255)
+      : null,
   };
 }
 
@@ -420,6 +438,12 @@ export function setValJitter(v: number): void {
 export function setPressureDarken(v: number): void {
   setState('pressureDarken', clampUnit(v));
 }
+export function setHueShift(v: number): void {
+  setState('hueShift', Math.min(1, Math.max(-1, v)));
+}
+export function setTipColor(hex: string | null): void {
+  setState('tipColor', hex);
+}
 
 export function setScatter(v: number): void {
   setState('scatter', Math.min(2, Math.max(0, v)));
@@ -550,19 +574,33 @@ export function effectiveBrush(): BrushSettings {
   const baseRot = base.dynamics?.rotation;
   const rotation =
     baseRot || state.angleJitter > 0
-      ? { source: baseRot?.source ?? ('none' as const), jitter: state.angleJitter }
+      ? {
+          source: baseRot?.source ?? ('none' as const),
+          jitter: state.angleJitter,
+          // Preserve the tip's fixed rake offset (e.g. Marigold's π/2), else the
+          // store's rebuild drops it and bristles streak across the stroke.
+          ...(baseRot?.offset ? { offset: baseRot.offset } : {}),
+        }
       : undefined;
 
   // Colour dynamics are authoritative from the sliders (seeded from the brush's
   // own `dynamics.color` on adopt), so zeroing them genuinely disables colour
   // dynamics rather than falling back to the base.
   const color =
-    state.hueJitter > 0 || state.satJitter > 0 || state.valJitter > 0 || state.pressureDarken > 0
+    state.hueJitter > 0 ||
+    state.satJitter > 0 ||
+    state.valJitter > 0 ||
+    state.pressureDarken > 0 ||
+    state.hueShift !== 0 ||
+    state.tipColor
       ? {
           hue: state.hueJitter,
           sat: state.satJitter,
           val: state.valJitter,
           pressureDarken: state.pressureDarken,
+          hueShift: state.hueShift,
+          hueShiftSource: state.hueShiftSource,
+          toColor: state.tipColor ? hexToRgb01(state.tipColor) : undefined,
         }
       : undefined;
 

@@ -461,6 +461,8 @@ const Docs: Component = () => {
               { k: 'Space·J', v: 'Varies the gap between stamps so the cadence isn’t perfectly even.' },
               { k: 'Hue·J / Sat·J / Val·J', v: 'Independently jitter each dab’s hue, saturation, and value for lively, painterly colour. Seeded from the brush, so they show (and let you tune) the preset’s own colour dynamics.' },
               { k: 'Press→Dark', v: 'Pressure darkens the dab colour — a harder press lays down a deeper, richer colour (deterministic, not random). Great for pencils/pastels.' },
+              { k: 'Hue→Shift', v: 'Sweeps the colour along a single stroke (± half the wheel, deterministic) — one stroke gradates hue, e.g. the Marigold brush’s yellow→orange→red petals. Negative shifts one way round the wheel, positive the other.' },
+              { k: 'Tip col', v: 'Two-colour load: blends from your current colour (base) toward this colour along the stroke — a literal “yellow base → red tips” paint load. Toggle Off for single colour.' },
             ]}
           />
 

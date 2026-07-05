@@ -1864,6 +1864,43 @@ export const BRUSH_PRESETS: BrushPreset[] = [
       color: { hue: 0.05, sat: 0.2, val: 0.25 },
     },
   },
+  {
+    // Marigold — a "paint a flower in one stroke" bristle fan (inspired by the
+    // one-stroke Procreate marigold: a fan brush loaded yellow at the base, red
+    // at the tips). The bristle tip rakes along the path so each arc splays into
+    // a spray of fine petal streaks (fan-corners fill the curve); the new
+    // directional `hueShift` sweeps the colour yellow→orange→red over the stroke
+    // (driven by `fade`). Pick a warm yellow, then draw short outward arcs around
+    // a centre — each arc is one petal fan. A green arc makes the stem/leaf.
+    id: 'marigold',
+    name: 'Marigold',
+    category: 'Nature',
+    size: 64,
+    spacing: 0.03,
+    hardness: 0.55,
+    flow: 0.95,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0.2,
+    smoothing: 0.35,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'bristle',
+    dynamics: {
+      // Rake ALONG the stroke: the bristle tip's hairs sit 90° off local-X, so
+      // offset = π/2 makes each hair streak in the drag direction (a vertical
+      // drag → vertical petal streaks), not across it.
+      rotation: { source: 'angle', offset: Math.PI / 2 },
+      scatter: 0.05,
+      size: [
+        { sensor: 'pressure', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] },
+        { sensor: 'speed', curve: [{ x: 0, y: 1 }, { x: 1, y: 0.6 }] },
+      ],
+      // Warm base + a yellow→red sweep along the stroke (the marigold gradient).
+      color: { hue: 0.03, sat: 0.1, val: 0.12, hueShift: -0.14, hueShiftSource: 'fade' },
+    },
+  },
 ];
 
 export function getPreset(id: string): BrushPreset {

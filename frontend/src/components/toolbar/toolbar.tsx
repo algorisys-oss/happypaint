@@ -59,6 +59,8 @@ import {
   setSatJitter,
   setValJitter,
   setPressureDarken,
+  setHueShift,
+  setTipColor,
   setFlow,
   setFlowPressure,
   setGrain,
@@ -795,6 +797,33 @@ const BrushControls: Component = () => {
             onInput={(e) => setPressureDarken(Number(e.currentTarget.value) / 100)}
           />
           <span class="toolbar__value">{Math.round(brushState.pressureDarken * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Hue sweep — deterministic hue shift along the stroke (± half the wheel); drives a single-stroke colour gradient like Marigold's yellow→red petals">
+          <span class="brush-panel__name">Hue→Shift</span>
+          <input
+            type="range"
+            min="-100"
+            max="100"
+            value={Math.round(brushState.hueShift * 100)}
+            onInput={(e) => setHueShift(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.hueShift * 100)}%</span>
+        </label>
+        <label class="brush-panel__row" data-tip="Tip colour — two-colour load: the stroke blends from your current colour (base) to this colour along the stroke (e.g. yellow base → red petal tips). Off = single colour.">
+          <span class="brush-panel__name">Tip col</span>
+          <input
+            type="color"
+            value={brushState.tipColor ?? '#ff2a00'}
+            onInput={(e) => setTipColor(e.currentTarget.value)}
+          />
+          <button
+            type="button"
+            class="toolbar__value"
+            title={brushState.tipColor ? 'Clear tip colour (single colour)' : 'Off'}
+            onClick={() => setTipColor(brushState.tipColor ? null : '#ff2a00')}
+          >
+            {brushState.tipColor ? 'On' : 'Off'}
+          </button>
         </label>
       </section>
 
