@@ -240,55 +240,94 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     }
     document.execCommand(cmd, false, val);
   };
-  /** Scale the selection's font size by `factor` (nesting composes via em). */
+  /**
+   * Scale the selection's font size by `factor`. Manual wrapping, NOT
+   * execCommand('fontSize'): Chrome's command SETS a size (absorbing any
+   * existing sized span), so repeated steps didn't compose — holding A+
+   * netted a single step. Here each intersecting text node is trimmed to
+   * the selection (splitText) and wrapped at its own computed px × factor,
+   * so steps multiply smoothly and mixed sizes scale proportionally.
+   */
   const stepSelectionSize = (factor: number) => {
     const el = textEditEl;
     if (!el) return;
     el.focus();
-    try {
-      document.execCommand('styleWithCSS', false, 'false');
-    } catch {
-      /* ignore */
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (range.collapsed) return;
+    const nodes: Text[] = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (range.intersectsNode(n)) nodes.push(n as Text);
     }
-    document.execCommand('fontSize', false, '7'); // marker size…
-    try {
-      document.execCommand('styleWithCSS', false, 'true');
-    } catch {
-      /* ignore */
+    const wrapped: HTMLElement[] = [];
+    for (let node of nodes) {
+      // Trim boundary nodes to the selected portion (split parts keep the
+      // same parent, so the computed size read below stays correct).
+      if (node === range.endContainer && range.endOffset < node.length) node.splitText(range.endOffset);
+      if (node === range.startContainer && range.startOffset > 0) node = node.splitText(range.startOffset);
+      if (!node.textContent || !node.parentElement) continue;
+      const px = parseFloat(getComputedStyle(node.parentElement).fontSize);
+      if (!Number.isFinite(px)) continue;
+      const span = document.createElement('span');
+      span.style.fontSize = `${Math.max(2, Math.round(px * factor * 100) / 100)}px`;
+      node.parentNode?.insertBefore(span, node);
+      span.appendChild(node);
+      wrapped.push(span);
     }
-    const created: HTMLElement[] = [];
-    el.querySelectorAll('font[size="7"]').forEach((f) => {
-      const span = document.createElement('span'); // …swapped for relative em
-      span.style.fontSize = `${factor}em`;
-      while (f.firstChild) span.appendChild(f.firstChild);
-      f.replaceWith(span);
-      created.push(span);
-    });
-    // Replacing nodes collapses the live selection — restore it over the new
-    // spans so a follow-up command (bold, colour…) still has a target.
-    if (created.length > 0) {
-      const range = document.createRange();
-      range.setStartBefore(created[0]);
-      range.setEndAfter(created[created.length - 1]);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
+    // Re-select the wrapped spans so the next step (or command) has a target.
+    if (wrapped.length > 0) {
+      const r = document.createRange();
+      r.setStartBefore(wrapped[0]);
+      r.setEndAfter(wrapped[wrapped.length - 1]);
+      sel.removeAllRanges();
+      sel.addRange(r);
     }
   };
-  // Native <select> steals focus (and the selection with it) — save/restore.
+  // Smooth size stepping: gentle 10% steps, and holding the button repeats.
+  let sizeRepeatTimer: ReturnType<typeof setInterval> | null = null;
+  const stopSizeRepeat = () => {
+    if (sizeRepeatTimer !== null) {
+      clearInterval(sizeRepeatTimer);
+      sizeRepeatTimer = null;
+    }
+  };
+  const startSizeRepeat = (factor: number) => {
+    stopSizeRepeat();
+    stepSelectionSize(factor);
+    sizeRepeatTimer = setInterval(() => {
+      // Safety: a missed pointerup (finger slid off, editor closed mid-hold)
+      // must not leave a runaway interval mutating whatever opens next.
+      if (!textEdit() || !textEditEl) {
+        stopSizeRepeat();
+        return;
+      }
+      stepSelectionSize(factor);
+    }, 140);
+  };
+  // Native <select>/<input> steal focus (and the selection with it) — save/restore.
   let savedSelection: Range | null = null;
   const saveSelection = () => {
     const sel = window.getSelection();
     savedSelection = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
   };
-  const applyFontToSelection = (family: string) => {
+  const restoreSelection = () => {
     textEditEl?.focus();
     if (savedSelection) {
       const sel = window.getSelection();
       sel?.removeAllRanges();
       sel?.addRange(savedSelection);
     }
+  };
+  const applyFontToSelection = (family: string) => {
+    restoreSelection();
     applyFormat('fontName', family);
+  };
+  const applyColorToSelection = (hex: string) => {
+    restoreSelection();
+    applyFormat('foreColor', hex);
+    saveSelection(); // keep live-updating while the picker drags
   };
   const docSize = () => ({ width: props.docWidth, height: props.docHeight });
   const viewSz = () => ({ width: pointerReadout.viewWidth, height: pointerReadout.viewHeight });
@@ -354,6 +393,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
   /** Commit the editor's text into a new/updated text object. */
   const commitTextEditor = async () => {
+    stopSizeRepeat();
     const ed = textEdit();
     if (!ed) return;
     const parsed = textEditEl ? htmlToRuns(textEditEl, editBaseStyle()) : { runs: undefined, text: '' };
@@ -500,7 +540,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   let dryWetAction: () => void = () => {};
   let wetTiltAction: (x: number, y: number) => void = () => {};
 
-  const cancelTextEditor = () => setTextEdit(null);
+  const cancelTextEditor = () => {
+    stopSizeRepeat();
+    setTextEdit(null);
+  };
   const onTextKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -4871,18 +4914,27 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); applyFormat('strikeThrough'); }}>
                 <s>S</s>
               </button>
-              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Shrink selection text" title="Smaller"
-                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); stepSelectionSize(0.8); }}>
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Shrink selection text" title="Smaller (hold to repeat)"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); startSizeRepeat(1 / 1.1); }}
+                onPointerUp={stopSizeRepeat} onPointerLeave={stopSizeRepeat} onPointerCancel={stopSizeRepeat}>
                 A−
               </button>
-              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Grow selection text" title="Larger"
-                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); stepSelectionSize(1.25); }}>
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Grow selection text" title="Larger (hold to repeat)"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); startSizeRepeat(1.1); }}
+                onPointerUp={stopSizeRepeat} onPointerLeave={stopSizeRepeat} onPointerCancel={stopSizeRepeat}>
                 A+
               </button>
-              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Colour selection with the current colour" title="Apply current colour to selection"
-                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); applyFormat('foreColor', currentHex()); }}>
-                <span class="text-editor-actions__swatch" style={{ background: currentHex() }} />
-              </button>
+              {/* A real colour picker for the selection (the old swatch applied
+                  the CURRENT colour — usually the text's own colour, a no-op). */}
+              <input
+                type="color"
+                class="text-editor-actions__color"
+                value={currentHex()}
+                aria-label="Colour for selection"
+                title="Colour for selection"
+                onPointerDown={() => saveSelection()}
+                onInput={(e) => applyColorToSelection(e.currentTarget.value)}
+              />
               <select
                 class="text-editor-actions__font"
                 aria-label="Font for selection"

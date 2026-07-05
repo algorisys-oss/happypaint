@@ -3409,12 +3409,14 @@ body {
   height: 40px;
   font-size: 0.95rem;
 }
-.text-editor-actions__swatch {
-  display: inline-block;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
+.text-editor-actions__color {
+  width: 36px;
+  height: 40px;
+  padding: 4px;
+  border: none;
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  cursor: pointer;
 }
 .text-editor-actions__font {
   height: 40px;
