@@ -812,6 +812,7 @@ const BrushControls: Component = () => {
         <label class="brush-panel__row" data-tip="Tip colour — two-colour load: the stroke blends from your current colour (base) to this colour along the stroke (e.g. yellow base → red petal tips). Off = single colour.">
           <span class="brush-panel__name">Tip col</span>
           <input
+            class="brush-panel__color"
             type="color"
             value={brushState.tipColor ?? '#ff2a00'}
             onInput={(e) => setTipColor(e.currentTarget.value)}

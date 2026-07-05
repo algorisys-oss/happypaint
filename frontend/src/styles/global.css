@@ -1271,6 +1271,7 @@ body {
   width: 288px;
   max-height: min(80vh, 640px);
   overflow-y: auto;
+  overflow-x: hidden; /* a too-wide row must never pan the panel sideways */
   /* Reserve the scrollbar's space so the hover-overlay scrollbar never appears
      on top of the sliders' right edge (and the panel doesn't reflow when it
      fades in). Thin + subtle so it doesn't draw the eye. */
@@ -1407,6 +1408,7 @@ body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden; /* single vertical column — never pan sideways */
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
@@ -1568,6 +1570,7 @@ body {
 
 .brush-panel__color {
   flex: 1;
+  min-width: 0; /* let it shrink to fit the row (no intrinsic-width overflow) */
   height: 24px;
   padding: 0;
   border: 1px solid var(--border);
