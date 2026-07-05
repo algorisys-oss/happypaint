@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.144.6](0.144.6.md) — Fix background layer sometimes not loading on iPad (resilient decode)
 - [0.144.5](0.144.5.md) — Tap the version on the home page to check for updates
 - [0.144.4](0.144.4.md) — Fix intermittent broken gallery thumbnails on iPad (lazy decode)
 - [0.144.3](0.144.3.md) — Brush-size drag preview matches the cursor ring / painted size

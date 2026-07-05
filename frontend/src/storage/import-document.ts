@@ -8,6 +8,7 @@ import type { StoredNode } from './document-db';
 import { putDocument } from './document-db';
 import { decodeHappyPaint } from './happypaint-file';
 import type { DecodedNode } from './happypaint-file';
+import { blobToBitmap } from './decode-image';
 
 /** Rebuild full-canvas StoredNodes from a decoded file's bbox-cropped layers. */
 export async function decodedToStored(
@@ -37,7 +38,7 @@ export async function decodedToStored(
       // no decode/re-encode (and the open path primes the save cache from them).
       node.tiles = n.tiles;
     } else if (n.png && n.bbox) {
-      const bmp = await createImageBitmap(n.png);
+      const bmp = await blobToBitmap(n.png);
       const c = document.createElement('canvas');
       c.width = width;
       c.height = height;

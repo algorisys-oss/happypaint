@@ -88,6 +88,7 @@ import { DEFAULT_DPI, getDocument } from '../storage/document-db';
 import { loadLastUsed } from '../state/last-used';
 import { setDocumentDpi, setDocumentPaper } from '../state/document-store';
 import { tilesToBitmap } from '../storage/tile-pixels';
+import { blobToBitmap } from '../storage/decode-image';
 import { decodeHeightField } from '../engine/wet/height-codec';
 import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
@@ -180,7 +181,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       const maskBitmap = n.maskTiles
         ? ((await tilesToBitmap(n.maskTiles, stored.meta.width, stored.meta.height).catch(() => null)) ?? undefined)
         : n.maskPng
-          ? await createImageBitmap(n.maskPng).catch(() => undefined)
+          ? await blobToBitmap(n.maskPng).catch(() => undefined)
           : undefined;
       const maskTilePrime = n.maskTiles?.filter(
         (t): t is { key: number; hash: string; png: Blob } => !!t.hash,
@@ -199,7 +200,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
         return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime, heightField };
       }
       if (!n.png) return null;
-      const bitmap = await createImageBitmap(n.png);
+      const bitmap = await blobToBitmap(n.png);
       return { ...common, bitmap, maskBitmap, heightField };
     } catch {
       // Corrupt layer blob — skip it rather than refusing to open the doc.
