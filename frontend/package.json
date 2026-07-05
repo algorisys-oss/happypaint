@@ -1,6 +1,6 @@
 {
   "name": "happypaint-frontend",
-  "version": "0.138.2",
+  "version": "0.138.3",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
