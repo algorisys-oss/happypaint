@@ -33,7 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
-- [0.140.2](0.140.2.md) — Fan corners: direction-following brushes sweep through sharp turns
+- [0.140.3](0.140.3.md) — Dialogs cap to the viewport and scroll internally (short laptops)
+- [0.140.3](0.140.3.md) placeholder — Fan corners: direction-following brushes sweep through sharp turns
 - [0.140.1](0.140.1.md) — Rich-text toolbar: smooth hold-to-repeat sizing + real colour picker
 - [0.140.0](0.140.0.md) — Rich text: per-character bold/italic/size/colour/font (beyond Procreate)
 - [0.139.0](0.139.0.md) — Copy/paste gesture pill (exact Procreate gesture parity) + new-doc background + editable DPI

@@ -327,6 +327,12 @@ body {
 
 .dialog {
   width: min(420px, 92vw);
+  /* Never outgrow the viewport: on short laptop screens the New-drawing
+     dialog clipped at BOTH ends (flex-centred overflow) with the Create
+     button unreachable (user report, v0.140.3). Scroll inside instead. */
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 10px;
