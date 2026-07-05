@@ -596,7 +596,7 @@ export function effectiveBrush(): BrushSettings {
     color,
   };
 
-  return {
+  const snapshot: BrushSettings = {
     ...base,
     spacingJitter: state.spacingJitter,
     size: state.size,
@@ -652,4 +652,12 @@ export function effectiveBrush(): BrushSettings {
         : { id: state.maskTipId, strength: state.maskStrength },
     airbrush: state.airbrushRate > 0 ? { rate: state.airbrushRate } : undefined,
   };
+  // Deep-plain clone before returning: `base` (customBase for saved/imported
+  // brushes) and the curve overrides (sizeCurve/flowCurve/…) are solid-store
+  // PROXIES, and a proxy anywhere in the snapshot makes IndexedDB's structured
+  // clone throw DataCloneError when the workspace autosaves it (field report,
+  // v0.138.4: "[object Array] could not be cloned"). The JSON round-trip
+  // guarantees plain data (and drops undefined-valued keys, matching the
+  // optional-field semantics consumers already assume).
+  return JSON.parse(JSON.stringify(snapshot)) as BrushSettings;
 }
