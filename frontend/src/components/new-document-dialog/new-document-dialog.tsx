@@ -23,6 +23,9 @@ export interface NewDocumentSpec {
   colorSpace: ColorSpace;
   /** Wet-sim paper (v0.135.1); undefined = smooth. */
   paper?: { grainId: string; scale?: number; strength: number };
+  /** Background layer fill: a hex colour, or 'transparent' for none.
+   *  Undefined = white (the classic default). */
+  background?: string;
 }
 
 
@@ -116,6 +119,8 @@ const NewDocumentDialog: Component<{
   const [depth, setDepth] = createSignal<ColorDepth>(DEFAULT_COLOR_DEPTH);
   const [paper, setPaper] = createSignal('smooth');
   const [colorSpace, setColorSpace] = createSignal<ColorSpace>(DEFAULT_COLOR_SPACE);
+  const [bgColor, setBgColor] = createSignal('#ffffff');
+  const [bgTransparent, setBgTransparent] = createSignal(false);
   onMount(() => onCleanup(pushEscape(() => props.onClose())));
 
   const widthPx = () => clampSize(toPx(width(), unit(), clampDpi(dpi())));
@@ -148,6 +153,7 @@ const NewDocumentDialog: Component<{
       depth: depth(),
       colorSpace: COLOR_SPACE_UI && p3Supported ? colorSpace() : 'srgb',
       paper: pp?.paper,
+      background: bgTransparent() ? 'transparent' : bgColor(),
     });
   };
 
@@ -252,6 +258,27 @@ const NewDocumentDialog: Component<{
           </select>
         </label>
         <p class="dialog__hint">{PAPER_PRESETS.find((x) => x.id === paper())?.hint ?? ''}</p>
+
+        <label class="dialog__field">
+          Background
+          <span class="dialog__bg-row">
+            <input
+              type="color"
+              value={bgColor()}
+              disabled={bgTransparent()}
+              aria-label="Background colour"
+              onInput={(e) => setBgColor(e.currentTarget.value)}
+            />
+            <label class="dialog__bg-check">
+              <input
+                type="checkbox"
+                checked={bgTransparent()}
+                onChange={(e) => setBgTransparent(e.currentTarget.checked)}
+              />
+              Transparent
+            </label>
+          </span>
+        </label>
 
         <Show when={COLOR_SPACE_UI && p3Supported}>
           <label class="dialog__field">

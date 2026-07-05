@@ -43,6 +43,8 @@ const DocumentProperties: Component<{
   paper?: { grainId: string; scale?: number; strength: number };
   /** Change the document's paper (v0.136.4); absent = read-only. */
   onChangePaper?: (paper: { grainId: string; scale?: number; strength: number } | undefined) => void;
+  /** Change the document's DPI (print metadata only); absent = read-only. */
+  onChangeDpi?: (dpi: number) => void;
   onClose(): void;
 }> = (props) => {
   onMount(() => onCleanup(pushEscape(() => props.onClose())));
@@ -121,7 +123,6 @@ const DocumentProperties: Component<{
     { label: 'Name', value: documentState.documentName || 'Untitled' },
     { label: 'Dimensions', value: `${props.width} × ${props.height} px` },
     { label: 'Print size', value: `${inch(props.width)} × ${inch(props.height)} in` },
-    { label: 'Resolution', value: `${props.dpi} DPI` },
     { label: 'Megapixels', value: `${megapixels()} MP` },
     {
       label: 'Color depth',
@@ -149,6 +150,28 @@ const DocumentProperties: Component<{
               </div>
             )}
           </For>
+          <div class="docprops__row">
+            <dt class="docprops__label">Resolution</dt>
+            <dd class="docprops__value">
+              <Show when={props.onChangeDpi} fallback={`${props.dpi} DPI`}>
+                <span class="docprops__dpi">
+                  <input
+                    type="number"
+                    min="1"
+                    max="1200"
+                    value={props.dpi}
+                    aria-label="Document DPI"
+                    onChange={(e) => {
+                      const v = Number(e.currentTarget.value);
+                      if (Number.isFinite(v) && v >= 1) props.onChangeDpi?.(v);
+                      else e.currentTarget.value = String(props.dpi);
+                    }}
+                  />
+                  DPI
+                </span>
+              </Show>
+            </dd>
+          </div>
           <div class="docprops__row">
             <dt class="docprops__label">Paper</dt>
             <dd class="docprops__value">

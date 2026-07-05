@@ -57,6 +57,7 @@ const Gallery: Component = () => {
         depth: spec.depth,
         colorSpace: spec.colorSpace,
         paper: spec.paper,
+        background: spec.background,
         updatedAt: Date.now(),
         thumbnail: null,
       },

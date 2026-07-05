@@ -120,6 +120,8 @@ interface UiState {
   referenceOpen: boolean;
   /** Palette management panel (cards, import/export, from-image). */
   palettesOpen: boolean;
+  /** Procreate-style copy/cut/paste pill menu (three-finger swipe down). */
+  copyPasteOpen: boolean;
   toolbar: ToolbarLayout;
   /** Transient status message shown briefly as a toast (null = hidden). */
   notice: string | null;
@@ -141,6 +143,7 @@ const [state, setState] = createStore<UiState>({
   settingsOpen: false,
   referenceOpen: false,
   palettesOpen: false,
+  copyPasteOpen: false,
   toolbar: loadToolbar(),
   notice: null,
 });
@@ -222,6 +225,10 @@ export function toggleReference(open?: boolean): void {
 
 export function togglePalettes(open?: boolean): void {
   setState('palettesOpen', (current) => open ?? !current);
+}
+
+export function toggleCopyPaste(open?: boolean): void {
+  setState('copyPasteOpen', (current) => open ?? !current);
 }
 
 function persistToolbar(): void {

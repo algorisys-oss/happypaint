@@ -136,6 +136,10 @@ export interface PaintEngineOptions {
   colorSpace?: ColorSpace;
   /** Restore a saved document; omitted/empty = fresh default layers. */
   initialLayers?: InitialNode[];
+  /** Background layer fill for a fresh document: RGBA 0..1, or null for no
+   *  Background layer (transparent). Undefined = white. Ignored when
+   *  initialLayers restores an existing document. */
+  background?: [number, number, number, number] | null;
   /** Document paper for the wet sim (undefined = smooth). */
   paper?: PaperSettings;
   /** Called when the engine needs the UI to schedule a redraw. */
@@ -402,7 +406,7 @@ export class PaintEngine {
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
     this.heightRenderer = new HeightRenderer(gl);
-    this.doc = createDocument(gl, options.docWidth, options.docHeight);
+    this.doc = createDocument(gl, options.docWidth, options.docHeight, options.background);
     this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
     if (options.initialLayers && options.initialLayers.length > 0) {
       this.restoreLayers(options.initialLayers);
@@ -5638,7 +5642,7 @@ export class PaintEngine {
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
     this.heightRenderer = new HeightRenderer(gl);
-    this.doc = createDocument(gl, this.options.docWidth, this.options.docHeight);
+    this.doc = createDocument(gl, this.options.docWidth, this.options.docHeight, this.options.background);
     this.strokeTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
     this.scratchTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);

@@ -29,6 +29,7 @@ import ColorDropHud from '../components/color-drop/color-drop-hud';
 import TextPanel from '../components/text-panel/text-panel';
 import ReferenceWindow from '../components/reference-window/reference-window';
 import PalettePanel from '../components/palette-panel/palette-panel';
+import CopyPasteMenu from '../components/copy-paste-menu/copy-paste-menu';
 import { loadReference } from '../state/reference-store';
 import PaintCanvas from '../components/canvas/paint-canvas';
 import HelpDialog from '../components/help-dialog/help-dialog';
@@ -83,7 +84,7 @@ import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
 import { loadLastUsed } from '../state/last-used';
-import { setDocumentPaper } from '../state/document-store';
+import { setDocumentDpi, setDocumentPaper } from '../state/document-store';
 import { tilesToBitmap } from '../storage/tile-pixels';
 import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
@@ -111,6 +112,8 @@ interface LoadedDoc {
   depth: ColorDepth;
   colorSpace: ColorSpace;
   paper?: { grainId: string; scale?: number; strength: number };
+  /** New-doc background (hex or 'transparent'); used only on first open. */
+  background?: string;
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -207,6 +210,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     depth: stored.meta.depth ?? DEFAULT_COLOR_DEPTH,
     colorSpace: stored.meta.colorSpace ?? DEFAULT_COLOR_SPACE,
     paper: stored.meta.paper,
+    background: stored.meta.background,
     layers,
     workspace: stored.meta.workspace,
   };
@@ -229,6 +233,17 @@ const Editor: Component = () => {
   const changePaper = (paper: { grainId: string; scale?: number; strength: number } | undefined) => {
     setPaperOverride(paper ?? null);
     setDocumentPaper(paper);
+  };
+
+  // DPI is print-resolution metadata (pixels never change) — editable from
+  // Document properties. Same override pattern as paper so the running
+  // editor, autosave and exports all see the new value immediately.
+  const [dpiOverride, setDpiOverride] = createSignal<number | null>(null);
+  const effectiveDpi = () => dpiOverride() ?? loaded()?.dpi ?? DEFAULT_DPI;
+  const changeDpi = (dpi: number) => {
+    const clamped = Math.min(1200, Math.max(1, Math.round(dpi)));
+    setDpiOverride(clamped);
+    setDocumentDpi(clamped);
   };
 
   // Panel open-state restore (docked/floating panels are workspace furniture
@@ -439,7 +454,7 @@ const Editor: Component = () => {
     if (!raw) return;
     // Print metadata: DPI (physical size) + an ICC profile naming the colour
     // space, so Photoshop / print drivers stop assuming instead of knowing.
-    const withDpi = await embedDpi(raw, loaded()?.dpi ?? DEFAULT_DPI);
+    const withDpi = await embedDpi(raw, effectiveDpi());
     const blob = await embedIcc(withDpi, loaded()?.colorSpace ?? 'srgb');
     downloadBlob(blob, `${documentState.documentName || 'drawing'}.${type === 'png' ? 'png' : 'jpg'}`);
   };
@@ -475,7 +490,7 @@ const Editor: Component = () => {
     // table) and the profile itself is embedded so prepress reads the intent.
     const pp = pressProfile();
     const blob = encodeCmykTiff(
-      rgba, w, h, loaded()?.dpi ?? DEFAULT_DPI,
+      rgba, w, h, effectiveDpi(),
       pp ? { cmyk: rgbaToCmykBytesProfile(pp, rgba), icc: pp.bytes } : undefined,
     );
     downloadBlob(blob, `${documentState.documentName || 'drawing'}.tif`);
@@ -902,10 +917,11 @@ const Editor: Component = () => {
                 <PaintCanvas
                   docWidth={docW()}
                   docHeight={docH()}
-                  dpi={doc().dpi}
+                  dpi={effectiveDpi()}
                   depth={doc().depth}
                   colorSpace={doc().colorSpace}
                   paper={effectivePaper()}
+                  background={doc().background}
                   documentId={doc().id}
                   initialLayers={doc().layers}
                   workspace={doc().workspace}
@@ -925,6 +941,10 @@ const Editor: Component = () => {
                 {/* Floating palettes panel; when docked, DockZone hosts it. */}
                 <Show when={uiState.palettesOpen && placement('palettes').kind !== 'dock'}>
                   <PalettePanel />
+                </Show>
+                {/* Procreate-style copy/cut/paste pill (three-finger swipe ↓). */}
+                <Show when={uiState.copyPasteOpen}>
+                  <CopyPasteMenu />
                 </Show>
               </div>
               <Show when={!uiState.chromeHidden && !isCompact()}>
@@ -960,7 +980,7 @@ const Editor: Component = () => {
             </div>
 
             <Show when={!uiState.chromeHidden}>
-              <StatusBar docWidth={docW()} docHeight={docH()} dpi={doc().dpi} depth={doc().depth} colorSpace={doc().colorSpace} paper={effectivePaper()} onChangePaper={changePaper} />
+              <StatusBar docWidth={docW()} docHeight={docH()} dpi={effectiveDpi()} depth={doc().depth} colorSpace={doc().colorSpace} paper={effectivePaper()} onChangePaper={changePaper} onChangeDpi={changeDpi} />
             </Show>
 
             {/* Zen mode hides all chrome incl. the toolbar that toggled it — keep

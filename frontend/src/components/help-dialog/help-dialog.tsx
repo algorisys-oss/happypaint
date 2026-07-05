@@ -137,7 +137,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Quick pinch-in', 'Fit to screen'],
       ['Two-finger tap', 'Undo (hold to repeat)'],
       ['Three-finger tap', 'Redo'],
-      ['Three-finger swipe down', 'Copy / cut / paste menu'],
+      ['Three-finger swipe down', 'Cut · Copy · Duplicate · Paste pill (Paste adds a new layer)'],
       ['Touch & hold', 'Eyedropper'],
       ['Three-finger scrub ↔', 'Clear active layer'],
       ['Four-finger tap', 'Toggle UI (fullscreen canvas)'],

@@ -3789,3 +3789,41 @@ body {
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* ── New-document background row + doc-properties DPI editor ── */
+.dialog__bg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dialog__bg-row input[type='color'] {
+  width: 44px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.dialog__bg-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82rem;
+  color: var(--fg);
+}
+.docprops__dpi {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.docprops__dpi input {
+  width: 64px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.15rem 0.3rem;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}

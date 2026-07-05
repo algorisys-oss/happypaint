@@ -89,6 +89,9 @@ export interface StoredDocMeta {
   colorSpace?: ColorSpace;
   /** Document paper for the wet sim (v0.135.1); absent = smooth. */
   paper?: { grainId: string; scale?: number; strength: number };
+  /** New-document background: hex colour or 'transparent'; undefined = white.
+   *  Only consulted while `data.layers` is empty (first open creates them). */
+  background?: string;
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */
@@ -224,6 +227,20 @@ export async function updateDocumentPaper(
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB paper write failed'));
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB paper write aborted'));
+  });
+}
+
+/** Update just a document's DPI (print-resolution metadata; pixels untouched). */
+export async function updateDocumentDpi(id: string, dpi: number): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const store = tx.objectStore(META);
+  const meta = await requestAsPromise(store.get(id) as IDBRequest<StoredDocMeta | undefined>);
+  if (meta) store.put({ ...meta, dpi });
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB dpi write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB dpi write aborted'));
   });
 }
 

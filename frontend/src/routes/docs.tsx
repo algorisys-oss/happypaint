@@ -146,8 +146,9 @@ const Docs: Component = () => {
           </p>
           <p>
             <strong>First drawing in 4 steps:</strong> (1) open the{' '}
-            <em>gallery</em> and click <em>New drawing</em>; (2) pick a size and
-            press <em>Create</em>; (3) choose a brush and color in the header and
+            <em>gallery</em> and click <em>New drawing</em>; (2) pick a size
+            (plus paper, colour depth and a background colour — or a transparent
+            canvas) and press <em>Create</em>; (3) choose a brush and color in the header and
             paint with mouse, pen, or finger; (4) it autosaves — find it again in
             the gallery anytime.
           </p>
@@ -862,6 +863,7 @@ const Docs: Component = () => {
                   { k: 'Quick pinch-in', v: 'Fit to screen.' },
                   { k: 'Two-finger tap', v: 'Undo (hold = repeat).' },
                   { k: 'Three-finger tap', v: 'Redo.' },
+                  { k: 'Three-finger swipe down', v: 'Copy/paste pill: Cut · Copy · Duplicate · Paste (honours the selection; Paste drops in as a new layer).' },
                   { k: 'Touch & hold', v: 'Eyedropper (loupe).' },
                   { k: 'Three-finger scrub', v: 'Clear layer.' },
                   { k: 'Four-finger tap', v: 'Toggle UI (zen mode).' },

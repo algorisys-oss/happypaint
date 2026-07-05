@@ -35,3 +35,4 @@ export const pasteImageFromSystem = (): void => handler?.pasteImageFromSystem();
 export const copySelection = (): void => handler?.copy();
 export const cutSelection = (): void => handler?.cut();
 export const pasteClipboard = (): void => handler?.paste();
+export const hasClipboard = (): boolean => handler?.hasClipboard() ?? false;

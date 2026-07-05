@@ -19,18 +19,21 @@ export function createDocument(
   gl: WebGL2RenderingContext,
   width: number,
   height: number,
+  /** Background fill (RGBA 0..1); null = no Background layer (transparent
+   *  canvas); undefined = the classic white. */
+  background?: [number, number, number, number] | null,
 ): PaintDocument {
   if (width <= 0 || height <= 0) {
     throw new Error(`Invalid document size ${width}x${height}`);
   }
-  return {
-    width,
-    height,
-    layers: [
-      createLayer(gl, width, height, 'Background', [1, 1, 1, 1]),
-      createLayer(gl, width, height, 'Layer 1'),
-    ],
-  };
+  const layers =
+    background === null
+      ? [createLayer(gl, width, height, 'Layer 1')]
+      : [
+          createLayer(gl, width, height, 'Background', background ?? [1, 1, 1, 1]),
+          createLayer(gl, width, height, 'Layer 1'),
+        ];
+  return { width, height, layers };
 }
 
 export function destroyDocument(gl: WebGL2RenderingContext, doc: PaintDocument): void {

@@ -29,7 +29,7 @@ import {
 } from './transform-overlay';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon } from '../../engine/selection/selection';
-import { putDocument, updateDocumentPaper, updateDocumentWorkspace } from '../../storage/document-db';
+import { putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
 import { saveLastUsed } from '../../state/last-used';
 import { pressProfile, restorePressProfile } from '../../state/press-profile-store';
 import { PROOF_GRID } from '../../engine/color/press-profile';
@@ -101,7 +101,7 @@ import {
 import { isSelectTool, setActiveText, setFillTolerance, setTool, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { textObjectQuad } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
-import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, uiState } from '../../state/ui-store';
+import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
@@ -171,6 +171,9 @@ interface PaintCanvasProps {
   colorSpace: ColorSpace;
   /** Document paper for the wet sim (v0.135.1); undefined = smooth. */
   paper?: { grainId: string; scale?: number; strength: number };
+  /** New-doc background: hex or 'transparent'; only used when initialLayers
+   *  is empty (the engine then creates the default layer set). */
+  background?: string;
   /** Persistence identity; strokes autosave to this IndexedDB document. */
   documentId: string;
   initialLayers?: InitialNode[];
@@ -452,6 +455,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       colorSpace: props.colorSpace,
       paper: props.paper,
       initialLayers: props.initialLayers,
+      background:
+        props.background === 'transparent'
+          ? null
+          : props.background
+            ? ([...hexToRgb01(props.background), 1] as [number, number, number, number])
+            : undefined,
       onNeedsRender: markDirty,
       onHistoryChange: setHistoryAvailability,
       onLayersChanged: setLayersMeta,
@@ -1271,6 +1280,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.setPaper(paper ?? null);
         void updateDocumentPaper(props.documentId, paper).catch(() => {});
         markDirty();
+      },
+      setDocumentDpi: (dpi) => {
+        // Metadata only (print size) — nothing engine-side changes; the
+        // editor's effectiveDpi() feeds autosave/exports/status bar.
+        void updateDocumentDpi(props.documentId, dpi).catch(() => {});
       },
       toggleInheritAlpha: (id) => engine.toggleInheritAlpha(id),
       addMask: (id) => engine.addMask(id),
@@ -4181,7 +4195,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       threeFingerTap: () => redo(),
       fourFingerTap: () => toggleChrome(),
       threeFingerSwipeDown() {
-        // Copy/cut/paste menu — Phase 6 (needs selection & clipboard).
+        // Procreate's copy/cut/paste pill (the editor renders it).
+        toggleCopyPaste();
       },
       threeFingerScrub() {
         // Procreate: three-finger scrub clears the active layer.
