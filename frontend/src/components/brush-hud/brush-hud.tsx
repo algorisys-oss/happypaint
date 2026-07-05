@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js';
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
 import { brushState } from '../../state/brush-store';
+import { docBrushSize } from '../../state/settings-store';
 import { viewportState } from '../../state/viewport-store';
 
 /**
@@ -29,7 +30,10 @@ const BrushHud: Component = () => {
   });
   onCleanup(() => clearTimeout(timer));
 
-  const diameter = () => Math.min(320, Math.max(4, brushState.size * viewportState.scale));
+  // Match the on-canvas hover ring exactly: fold in the scaling mode (Screen mode
+  // keeps a constant on-screen size, so it must NOT be multiplied by zoom again).
+  const diameter = () =>
+    Math.min(320, Math.max(4, docBrushSize(brushState.size, viewportState.scale) * viewportState.scale));
 
   return (
     <Show when={visible()}>
