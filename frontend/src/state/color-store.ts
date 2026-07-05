@@ -33,16 +33,31 @@ function loadPickerPos(): PickerPos | null {
   return null;
 }
 
-export type PickerMode = 'square' | 'wheel' | 'triangle' | 'sliders';
+export type PickerMode = 'square' | 'wheel' | 'triangle' | 'sliders' | 'harmony';
 
 function loadPickerMode(): PickerMode {
   try {
     const m = localStorage.getItem(PICKER_MODE_KEY);
-    if (m === 'square' || m === 'wheel' || m === 'triangle' || m === 'sliders') return m;
+    if (m === 'square' || m === 'wheel' || m === 'triangle' || m === 'sliders' || m === 'harmony') return m;
   } catch {
     /* storage unavailable */
   }
   return 'square';
+}
+
+/** Colour-harmony relationship shown in the picker's Harmony mode. */
+export type HarmonyType = 'complementary' | 'split' | 'analogous' | 'triadic' | 'tetradic';
+
+const HARMONY_KEY = 'happypaint-harmony-type';
+
+function loadHarmonyType(): HarmonyType {
+  try {
+    const m = localStorage.getItem(HARMONY_KEY);
+    if (m === 'complementary' || m === 'split' || m === 'analogous' || m === 'triadic' || m === 'tetradic') return m;
+  } catch {
+    /* storage unavailable */
+  }
+  return 'complementary';
 }
 
 const DEFAULT_SWATCHES = [
@@ -124,6 +139,7 @@ const [state, setState] = createStore<{
   activePaletteId: string;
   pickerOpen: boolean;
   pickerMode: PickerMode;
+  harmonyType: HarmonyType;
   // null = anchored under the toolbar swatch; set = floating panel at x/y
   // (fixed-position screen coords), so it stays open while you paint.
   pickerPos: PickerPos | null;
@@ -134,6 +150,7 @@ const [state, setState] = createStore<{
   activePaletteId: initialPalettes.activeId,
   pickerOpen: false,
   pickerMode: loadPickerMode(),
+  harmonyType: loadHarmonyType(),
   pickerPos: loadPickerPos(),
 });
 
@@ -176,6 +193,15 @@ export function setPickerMode(mode: PickerMode): void {
   setState('pickerMode', mode);
   try {
     localStorage.setItem(PICKER_MODE_KEY, mode);
+  } catch {
+    /* non-fatal */
+  }
+}
+
+export function setHarmonyType(t: HarmonyType): void {
+  setState('harmonyType', t);
+  try {
+    localStorage.setItem(HARMONY_KEY, t);
   } catch {
     /* non-fatal */
   }

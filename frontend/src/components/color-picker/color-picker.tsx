@@ -6,11 +6,12 @@ import {
   colorState,
   currentHex,
   setActivePalette,
+  setHarmonyType,
   setHex,
   setHsv,
   setPickerMode,
 } from '../../state/color-store';
-import type { PickerMode } from '../../state/color-store';
+import type { HarmonyType, PickerMode } from '../../state/color-store';
 import { hsvToHex, hsvToRgb01 } from '../../engine/color/color';
 import { PaletteSwatchGrid } from '../palette-panel/palette-panel';
 import { togglePalettes } from '../../state/ui-store';
@@ -78,6 +79,24 @@ const MODES: Array<{ id: PickerMode; label: string }> = [
   { id: 'wheel', label: 'Wheel' },
   { id: 'triangle', label: 'Triangle' },
   { id: 'sliders', label: 'Sliders' },
+  { id: 'harmony', label: 'Harmony' },
+];
+
+/** Hue offsets (degrees from the current hue) per harmony relationship. */
+const HARMONIES: Record<HarmonyType, number[]> = {
+  complementary: [180],
+  split: [150, 210],
+  analogous: [-30, 30],
+  triadic: [120, 240],
+  tetradic: [90, 180, 270],
+};
+
+const HARMONY_LABELS: Array<{ id: HarmonyType; label: string }> = [
+  { id: 'complementary', label: 'Complementary' },
+  { id: 'split', label: 'Split-complementary' },
+  { id: 'analogous', label: 'Analogous' },
+  { id: 'triadic', label: 'Triadic' },
+  { id: 'tetradic', label: 'Tetradic' },
 ];
 
 // ── HSV triangle geometry (corners in fractional 0..1 box coords) ──
@@ -170,11 +189,15 @@ const ColorPicker: Component = () => {
     setHsv({ h: (((deg + 90) % 360) + 360) % 360 });
   });
 
-  // Hue cursor position on the ring (red at top, clockwise).
-  const ringCursor = () => {
-    const a = ((colorState.h - 90) * Math.PI) / 180;
+  // Position of a hue on the ring (red at top, clockwise), in % of the box.
+  const ringPos = (hue: number) => {
+    const a = ((hue - 90) * Math.PI) / 180;
     return { x: 50 + 42 * Math.cos(a), y: 50 + 42 * Math.sin(a) };
   };
+  const ringCursor = () => ringPos(colorState.h);
+
+  /** Companion hues for the selected harmony, at the current S/V. */
+  const harmonyHues = () => HARMONIES[colorState.harmonyType].map((d) => (((colorState.h + d) % 360) + 360) % 360);
 
   const triDrag = makeDrag((el, e) => {
     const r = el.getBoundingClientRect();
@@ -338,6 +361,82 @@ const ColorPicker: Component = () => {
               track={`linear-gradient(to right, #000, ${hsvToHex(colorState.h, colorState.s, 1)})`}
               onInput={(v) => setHsv({ v: v / 100 })}
             />
+          </div>
+        </Match>
+
+        <Match when={colorState.pickerMode === 'harmony'}>
+          <div class="color-picker__wheel">
+            <div
+              class="color-picker__ring"
+              style={{ background: RING_GRADIENT }}
+              onPointerDown={ringDrag.onPointerDown}
+              onPointerMove={ringDrag.onPointerMove}
+              onPointerUp={ringDrag.onPointerUp}
+              onPointerCancel={ringDrag.onPointerCancel}
+            >
+              <div class="color-picker__ring-cursor" style={{ left: `${ringCursor().x}%`, top: `${ringCursor().y}%` }} />
+              {/* Companion dots are indicators; selection happens in the row below
+                  (interactive children would fight the ring's pointer capture). */}
+              <For each={harmonyHues()}>
+                {(h) => (
+                  <div
+                    class="color-picker__ring-mate"
+                    style={{
+                      left: `${ringPos(h).x}%`,
+                      top: `${ringPos(h).y}%`,
+                      background: hsvToHex(h, colorState.s, colorState.v),
+                    }}
+                    aria-hidden="true"
+                  />
+                )}
+              </For>
+            </div>
+            <div class="color-picker__wheel-sv">
+              <SvSquare />
+            </div>
+          </div>
+          <div class="color-picker__harmony-bar">
+            <select
+              class="color-picker__palette-select"
+              value={colorState.harmonyType}
+              aria-label="Harmony"
+              onChange={(e) => setHarmonyType(e.currentTarget.value as HarmonyType)}
+            >
+              <For each={HARMONY_LABELS}>{(h) => <option value={h.id}>{h.label}</option>}</For>
+            </select>
+            <button
+              class="button button--icon"
+              data-tip="Save all harmony colours to the palette"
+              aria-label="Save harmony colours to palette"
+              onClick={() => {
+                addSwatch(currentHex());
+                for (const h of harmonyHues()) addSwatch(hsvToHex(h, colorState.s, colorState.v));
+              }}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+          <div class="color-picker__grid" data-harmony-swatches>
+            <button
+              class="color-picker__swatch color-picker__swatch--current"
+              style={{ background: currentHex() }}
+              data-tip={`${currentHex()} (current)`}
+              aria-label="Current colour"
+            />
+            <For each={harmonyHues()}>
+              {(h) => {
+                const hex = () => hsvToHex(h, colorState.s, colorState.v);
+                return (
+                  <button
+                    class="color-picker__swatch"
+                    style={{ background: hex() }}
+                    data-tip={hex()}
+                    aria-label={`Use ${hex()}`}
+                    onClick={() => setHsv({ h })}
+                  />
+                );
+              }}
+            </For>
           </div>
         </Match>
       </Switch>

@@ -1380,6 +1380,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // ── Autosave: debounce content/name changes; flush when tab hides ──
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
     let saving = false;
+    let saveFailures = 0;
     let savedOnce = false;
 
     /** Working state saved with the document ("pick up where you left off"). */
@@ -1440,8 +1441,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           { id: props.documentId, layers, reference: referenceForSave() ?? undefined },
         );
         setSaveStatus('saved');
-      } catch {
+        saveFailures = 0;
+      } catch (err) {
+        // Never swallow the cause — "Save failed" was undiagnosable in the
+        // field. Log it, call out the one user-fixable case (storage quota),
+        // and retry a bounded number of times so a transient failure doesn't
+        // leave the document unsaved until the next edit.
+        console.error('[save] autosave failed:', err);
+        const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        if (/quota/i.test(msg)) {
+          flashNotice('Save failed — browser storage is full. Delete old documents or free disk space.');
+        }
         setSaveStatus('error');
+        if (++saveFailures <= 3 && saveTimer === null) {
+          saveTimer = setTimeout(() => {
+            saveTimer = null;
+            void doSave();
+          }, 8000);
+        }
       } finally {
         saving = false;
       }

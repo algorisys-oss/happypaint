@@ -307,6 +307,32 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tipId: 'round',
   },
   {
+    // Procreate's default lineart brush, by feel: crisp hard round, moderate
+    // pressure→size with a 0.5 floor (lines never go wispy at light touch),
+    // short symmetric end tapers, and — its signature — heavy stabilization:
+    // high EMA smoothing plus the pulled-string stabilizer (StreamLine).
+    id: 'studio-pen',
+    name: 'Studio Pen',
+    category: 'Ink',
+    size: 10,
+    spacing: 0.05,
+    hardness: 0.98,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0,
+    smoothing: 0.65,
+    stabilizer: { enabled: true, strength: 0.5 },
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'round',
+    taper: { entry: 10, exit: 12 },
+    dynamics: {
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
+    },
+  },
+  {
     id: 'chalk',
     name: 'Chalk',
     category: 'Charcoal & Chalk',

@@ -508,6 +508,7 @@ const Docs: Component = () => {
               { k: 'Wheel', v: 'Hue around the ring, saturation/value inside — handy for complementary/analogous hues.' },
               { k: 'Triangle', v: 'Hue ring + inscribed value/saturation triangle (classic painter’s picker).' },
               { k: 'H / S / V sliders', v: 'Type or drag exact Hue, Saturation, Value (and a hex value) for precise, repeatable colors.' },
+              { k: 'Harmony', v: 'The hue ring with companion dots for the chosen relationship — complementary, split-complementary, analogous, triadic or tetradic. Tap a companion swatch to paint with it; + saves the whole scheme into the active palette.' },
               { k: 'Recent', v: 'Colors you’ve just used, kept so you can jump back without re-mixing.' },
               { k: 'Eyedropper', v: 'Sample a colour on the canvas: Alt+drag (mouse/pen) or touch-and-hold (finger), with a split-circle loupe showing old/new.' },
             ]}

@@ -2096,6 +2096,36 @@ body {
   padding: 2px 0;
 }
 
+/* ── Harmony mode: companion hue dots on the ring + relationship bar ── */
+.color-picker__ring-mate {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.color-picker__harmony-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.color-picker__harmony-bar .button--icon {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+}
+
+.color-picker__swatch--current {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  cursor: default;
+}
+
 
 
 /* ── Tooltips (instant, styled; data-tip attribute) ── */

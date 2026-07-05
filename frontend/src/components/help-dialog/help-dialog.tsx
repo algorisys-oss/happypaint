@@ -118,6 +118,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     title: 'Colour & palettes',
     rows: [
       ['Header swatch', 'Open the colour picker · drag its title bar to float/dock it'],
+      ['Harmony tab', 'Complementary / split / analogous / triadic / tetradic companions · + saves the whole scheme'],
       ['+ (next to hex)', 'Save the current colour into the active palette'],
       ['Palette dropdown', 'Switch palettes right in the picker'],
       ['Drag a swatch', 'Reorder within the palette (a plain tap picks the colour)'],
