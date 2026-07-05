@@ -401,7 +401,7 @@ export interface DocTransform {
  * Unit quad (a_pos ∈ [0,1]²) → clip, applying a DocTransform about the document
  * centre (no y-flip; doc orientation). Linear part M = R(rot)·diag(scaleX,scaleY).
  */
-function docTransformMatrix(target: Size, t: DocTransform): Float32Array {
+export function docTransformMatrix(target: Size, t: DocTransform): Float32Array {
   const { width: w, height: h } = target;
   const sx = t.scale;
   const sy = t.scaleY ?? t.scale;
@@ -425,7 +425,7 @@ function docTransformMatrix(target: Size, t: DocTransform): Float32Array {
  * arbitrary destination points (Heckbert's square→quad). Returned column-major
  * for `p = M · vec3(u,v,1)`. Falls back to the affine form for a parallelogram.
  */
-function quadHomography(c: { x: number; y: number }[]): Float32Array {
+export function quadHomography(c: { x: number; y: number }[]): Float32Array {
   const [p0, p1, p2, p3] = c;
   const { x: x0, y: y0 } = p0, { x: x1, y: y1 } = p1, { x: x2, y: y2 } = p2, { x: x3, y: y3 } = p3;
   const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;

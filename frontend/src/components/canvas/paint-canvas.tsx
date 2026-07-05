@@ -572,6 +572,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const markDirty = () => {
       dirty = true;
     };
+    // Selecting the Move tool arms a transform session immediately (the box shows
+    // right away, Procreate-style), which flags the engine `interactionActive` and
+    // makes layer ops like Clear silently no-op. Layer-menu actions call this
+    // first to discard any pending, un-dragged move so the op can proceed. Set by
+    // the pointer effect once its transform helpers exist.
+    let finalizeMoveSession: (() => void) | null = null;
 
     const engine = new PaintEngine(canvas, {
       docWidth: props.docWidth,
@@ -764,7 +770,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const r = engine.copyRegion();
       if (!r) return;
       clipboardRegion = r;
-      if (documentState.activeLayerId) engine.clearLayer(documentState.activeLayerId);
+      if (documentState.activeLayerId) {
+        finalizeMoveSession?.(); // else an armed Move session blocks the clear
+        engine.clearLayer(documentState.activeLayerId);
+      }
       markDirty();
     };
     const doPaste = () => {
@@ -1389,7 +1398,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       moveLayer: (id, delta) => engine.moveLayer(id, delta),
       moveNodeTo: (id, parentId, index) => engine.moveNodeTo(id, parentId, index),
       mergeDown: (id) => engine.mergeDown(id),
-      clearLayer: (id) => engine.clearLayer(id),
+      clearLayer: (id) => {
+        finalizeMoveSession?.(); // else an armed Move session blocks the clear
+        engine.clearLayer(id);
+      },
       groupLayer: (id) => engine.groupLayer(id),
       groupLayers: (ids) => engine.groupLayers(ids),
       ungroupLayer: (id) => engine.ungroupLayer(id),
@@ -2289,6 +2301,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       dragBase = null;
       setTransformPending(false);
       markDirty();
+    };
+    // A layer op (Clear, etc.) invoked while Move is armed: discard the pending
+    // move (restoring the pixels + any lifted selection) so the op isn't blocked
+    // by `interactionActive`. A subsequent drag re-arms the box via ensureXform.
+    finalizeMoveSession = () => {
+      if (xform) cancelXform();
+      else if (engine.moveActive) engine.cancelTransform();
     };
 
     // Entering move shows the box immediately; leaving commits the pending
@@ -4402,7 +4421,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       threeFingerScrub() {
         // Procreate: three-finger scrub clears the active layer.
         const id = documentState.activeLayerId;
-        if (id) engine.clearLayer(id);
+        if (id) {
+          finalizeMoveSession?.(); // else an armed Move session blocks the clear
+          engine.clearLayer(id);
+        }
         markDirty();
       },
       holdBegin: pickAt,
@@ -4626,6 +4648,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           flashNotice(block); // locked / group / text layer — say why, don't no-op silently
           return;
         }
+        finalizeMoveSession?.(); // else an armed Move session blocks the clear
         engine.clearLayer(documentState.activeLayerId!);
         markDirty();
         return;

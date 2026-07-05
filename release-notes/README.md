@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.143.1](0.143.1.md) — Impasto relief tracks move/transform/clear (and undo)
 - [0.143.0](0.143.0.md) — Impasto relief survives reload + rename drawings from the gallery
 - [0.142.5](0.142.5.md) — Two-finger canvas rotate works again (was only zooming) + wider tablet layer drawer
 - [0.142.4](0.142.4.md) — Layer dock actually widens + status-bar "…" overflow triggers on iPad portrait

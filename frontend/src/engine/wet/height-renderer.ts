@@ -49,7 +49,7 @@ void main() {
 
 // Fullscreen additive copy — merge-down / duplicate move height across fields.
 const COPY_VERT = `#version 300 es
-in vec2 a_corner;
+layout(location = 0) in vec2 a_corner;
 out vec2 v_uv;
 void main() {
   v_uv = a_corner * 0.5 + 0.5;
@@ -63,6 +63,57 @@ in vec2 v_uv;
 out vec4 outColor;
 void main() {
   outColor = texture(u_src, v_uv);
+}`;
+
+// Move/scale/rotate/distort the field: the unit quad is mapped through the same
+// homography the compositor uses for the pixels (affine matrix, or a 4-corner
+// projective quad for distort/warp cells). Raw R passthrough — NO colour
+// processing (a dedicated program so no stray relief/proof/grayscale uniform can
+// corrupt the height, which reusing the compositor's colour program did).
+const XFORM_VERT = `#version 300 es
+in vec2 a_pos;               // unit quad (0,0)..(1,1)
+uniform mat3 u_matrix;       // unit square -> clip space
+uniform vec4 u_uvRect;       // source region in the field: (x, y, w, h)
+out vec2 v_uv;
+void main() {
+  v_uv = u_uvRect.xy + a_pos * u_uvRect.zw;
+  vec3 p = u_matrix * vec3(a_pos, 1.0);
+  gl_Position = vec4(p.xy, 0.0, p.z);
+}`;
+
+const XFORM_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  outColor = texture(u_src, v_uv); // raw height passthrough
+}`;
+
+// Clear relief under a selection: output the mask's coverage so a
+// blendFunc(ZERO, ONE_MINUS_SRC_COLOR) multiplies the field by (1 − mask).
+const MASKCLEAR_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_mask;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  float m = texture(u_mask, v_uv).r;
+  outColor = vec4(m);
+}`;
+
+// Split the field by a selection for a masked transform: field × mask (the part
+// that travels) or field × (1 − mask) (the stationary remainder).
+const MASKMUL_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform sampler2D u_mask;
+uniform float u_invert;   // 0 → × mask, 1 → × (1 − mask)
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  float m = texture(u_mask, v_uv).r;
+  outColor = texture(u_src, v_uv) * (u_invert > 0.5 ? (1.0 - m) : m);
 }`;
 
 export interface HeightDab {
@@ -89,11 +140,32 @@ export class HeightRenderer {
   private program!: WebGLProgram;
   private uDocSize: WebGLUniformLocation | null = null;
   private copyProgram!: WebGLProgram;
+  private xformProgram!: WebGLProgram;
+  private uXformMatrix: WebGLUniformLocation | null = null;
+  private uXformUvRect: WebGLUniformLocation | null = null;
+  private maskClearProgram!: WebGLProgram;
+  private maskMulProgram!: WebGLProgram;
+  private uMaskMulInvert: WebGLUniformLocation | null = null;
   private vao!: WebGLVertexArrayObject;
   private copyVao!: WebGLVertexArrayObject;
+  private xformVao!: WebGLVertexArrayObject;
   private dabBuffer!: WebGLBuffer;
   /** One height field per layer id (doc-sized; lazily allocated). */
   private fields = new Map<string, Field>();
+  /** Transform-preview scratch: the pre-transform snapshot of the field being
+   *  moved, kept stable so each preview frame can re-draw the live field from
+   *  it. Non-null only between beginFieldTransform and endFieldTransform. */
+  private xform: {
+    id: string;
+    /** Full pre-transform field — restores the layer on cancel. */
+    snapshot: Field;
+    /** The part that travels with the transform (= snapshot × selection mask, or
+     *  === snapshot for a whole-layer move). */
+    moving: Field;
+    /** The stationary remainder under a selection (= snapshot × (1 − mask)); null
+     *  for a whole-layer move. */
+    rest: Field | null;
+  } | null = null;
   /** Bumped whenever a field's contents change (stamp/merge/copy). Lets the
    *  save layer cache an encoded height PNG and skip re-encoding when nothing
    *  moved since the last save. */
@@ -112,13 +184,27 @@ export class HeightRenderer {
     this.program = createProgram(gl, HEIGHT_VERT, HEIGHT_FRAG);
     this.uDocSize = gl.getUniformLocation(this.program, 'u_docSize');
     this.copyProgram = createProgram(gl, COPY_VERT, COPY_FRAG);
+    this.xformProgram = createProgram(gl, XFORM_VERT, XFORM_FRAG);
+    this.uXformMatrix = gl.getUniformLocation(this.xformProgram, 'u_matrix');
+    this.uXformUvRect = gl.getUniformLocation(this.xformProgram, 'u_uvRect');
+    this.maskClearProgram = createProgram(gl, COPY_VERT, MASKCLEAR_FRAG);
+    this.maskMulProgram = createProgram(gl, COPY_VERT, MASKMUL_FRAG);
+    this.uMaskMulInvert = gl.getUniformLocation(this.maskMulProgram, 'u_invert');
+    gl.useProgram(this.maskMulProgram);
+    gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_src'), 0);
+    gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_mask'), 1);
+    gl.useProgram(null);
     const vao = gl.createVertexArray();
     const copyVao = gl.createVertexArray();
+    const xformVao = gl.createVertexArray();
     const dabBuffer = gl.createBuffer();
     const cornerBuf = gl.createBuffer();
-    if (!vao || !copyVao || !dabBuffer || !cornerBuf) throw new Error('height buffers failed');
+    const unitQuadBuf = gl.createBuffer();
+    if (!vao || !copyVao || !xformVao || !dabBuffer || !cornerBuf || !unitQuadBuf)
+      throw new Error('height buffers failed');
     this.vao = vao;
     this.copyVao = copyVao;
+    this.xformVao = xformVao;
     this.dabBuffer = dabBuffer;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
@@ -137,6 +223,13 @@ export class HeightRenderer {
     const copyCorner = gl.getAttribLocation(this.copyProgram, 'a_corner');
     gl.enableVertexAttribArray(copyCorner);
     gl.vertexAttribPointer(copyCorner, 2, gl.FLOAT, false, 0, 0);
+    // Transform quad: unit square (0,0)..(1,1) so u_matrix maps it to the dest.
+    gl.bindVertexArray(xformVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, unitQuadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    const xformPos = gl.getAttribLocation(this.xformProgram, 'a_pos');
+    gl.enableVertexAttribArray(xformPos);
+    gl.vertexAttribPointer(xformPos, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
   }
 
@@ -320,6 +413,184 @@ export class HeightRenderer {
     this.addInto(from, toId);
   }
 
+  // ── Move/Transform preview ──
+  //
+  // The impasto height field must follow the layer's pixels through a
+  // move/scale/rotate/distort, or the relief lighting drifts off the paint
+  // (scaled paint lands where the field is flat, so it reads as un-embossed).
+  // Lifecycle mirrors the pixel transform in paint-engine: snapshot at begin
+  // ({@link beginFieldTransform}), clear+re-draw the live field each preview
+  // frame from the caller's transform cells ({@link redrawFieldTransform}), keep
+  // on commit / restore on cancel ({@link endFieldTransform}). A dedicated raw-R
+  // shader is used — NOT the colour compositor, whose relief/proof/grayscale
+  // uniforms corrupted the height when it was (briefly) reused.
+
+  /** Straight (non-blended) copy of `fromTex` over the whole `toFbo`. */
+  private straightCopy(fromTex: WebGLTexture, toFbo: WebGLFramebuffer): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, toFbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.copyProgram);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(this.copyVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, fromTex);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Write `src × mask` (invert 0) or `src × (1 − mask)` (invert 1) into `dst`. */
+  private splitMul(srcTex: WebGLTexture, mask: WebGLTexture, invert: number, dstFbo: WebGLFramebuffer): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.maskMulProgram);
+    gl.uniform1f(this.uMaskMulInvert, invert);
+    gl.bindVertexArray(this.copyVao);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, mask);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, srcTex);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /**
+   * Begin a transform preview on a layer's height field. Snapshots the current
+   * field so each preview frame can re-draw the live field from it. When a
+   * selection `mask` is given, the field is split into the moving part
+   * (field × mask) and the stationary remainder (field × (1 − mask)), matching
+   * the pixel split — so transforming a selection only moves its relief. Returns
+   * true when a field was captured (false = layer has none / a transform active).
+   */
+  beginFieldTransform(layerId: string, mask?: WebGLTexture | null): boolean {
+    const live = this.fields.get(layerId);
+    if (!live || this.xform) return false;
+    const snapshot = this.allocField();
+    if (!snapshot) return false;
+    this.straightCopy(live.tex, snapshot.fbo);
+    let moving = snapshot;
+    let rest: Field | null = null;
+    if (mask) {
+      const mv = this.allocField();
+      const rs = this.allocField();
+      if (mv && rs) {
+        this.splitMul(snapshot.tex, mask, 0, mv.fbo); // field × mask (travels)
+        this.splitMul(snapshot.tex, mask, 1, rs.fbo); // field × (1 − mask) (stays)
+        moving = mv;
+        rest = rs;
+      } else {
+        // Alloc failed → fall back to a whole-field move (rest stays null).
+        if (mv) this.freeField(mv);
+        if (rs) this.freeField(rs);
+      }
+    }
+    this.xform = { id: layerId, snapshot, moving, rest };
+    return true;
+  }
+
+  /**
+   * Re-draw the live field from the snapshot through the given transform `cells`
+   * (each: a unit-square→clip homography + the source region uvRect). One cell
+   * for an affine/distort move; a grid of cells for a mesh warp. The stationary
+   * remainder (if a selection split) is laid down first, then the moving part is
+   * drawn additively through the cells. Clears first, so uncovered pixels go flat
+   * exactly like the transformed pixels' transparency.
+   */
+  redrawFieldTransform(cells: { matrix: Float32Array; uvRect: readonly [number, number, number, number] }[]): void {
+    const x = this.xform;
+    if (!x) return;
+    const live = this.fields.get(x.id);
+    if (!live) return;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, live.fbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE); // additive: rest + moving reconstruct the field
+    // Stationary remainder (selection's unselected relief) at identity.
+    if (x.rest) {
+      gl.useProgram(this.copyProgram);
+      gl.bindVertexArray(this.copyVao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, x.rest.tex);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    // Moving part through the transform cells.
+    gl.useProgram(this.xformProgram);
+    gl.bindVertexArray(this.xformVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, x.moving.tex);
+    for (const cell of cells) {
+      gl.uniformMatrix3fv(this.uXformMatrix, false, cell.matrix);
+      gl.uniform4f(this.uXformUvRect, cell.uvRect[0], cell.uvRect[1], cell.uvRect[2], cell.uvRect[3]);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bump(x.id);
+  }
+
+  /**
+   * Finish a transform preview. On commit the live field keeps whatever the
+   * preview last drew (the moved height); on cancel it's restored from the
+   * snapshot. Frees the scratch fields either way.
+   */
+  endFieldTransform(commit: boolean): void {
+    const x = this.xform;
+    if (!x) return;
+    this.xform = null;
+    const live = this.fields.get(x.id);
+    if (!commit && live) this.straightCopy(x.snapshot.tex, live.fbo);
+    this.freeField(x.snapshot);
+    if (x.moving !== x.snapshot) this.freeField(x.moving);
+    if (x.rest) this.freeField(x.rest);
+    if (commit) this.bump(x.id);
+  }
+
+  private freeField(f: Field): void {
+    this.gl.deleteFramebuffer(f.fbo);
+    this.gl.deleteTexture(f.tex);
+  }
+
+  /**
+   * Clear the layer's relief under a selection: multiply the field by
+   * (1 − mask.r), so deleting/clearing selected pixels also removes their
+   * impasto height. `mask` is a doc-sized R-coverage selection texture. For a
+   * whole-layer clear call {@link release} instead (drops the field outright).
+   */
+  maskClear(layerId: string, mask: WebGLTexture): void {
+    const f = this.fields.get(layerId);
+    if (!f) return;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.maskClearProgram);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_COLOR); // dst *= (1 − mask)
+    gl.bindVertexArray(this.copyVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, mask);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bump(layerId);
+  }
+
   /** Drop one layer's height field (layer deleted / height discarded). */
   release(layerId: string): void {
     const f = this.fields.get(layerId);
@@ -340,6 +611,9 @@ export class HeightRenderer {
     if (this.supported) {
       this.gl.deleteProgram(this.program);
       this.gl.deleteProgram(this.copyProgram);
+      this.gl.deleteProgram(this.xformProgram);
+      this.gl.deleteProgram(this.maskClearProgram);
+      this.gl.deleteProgram(this.maskMulProgram);
     }
   }
 }

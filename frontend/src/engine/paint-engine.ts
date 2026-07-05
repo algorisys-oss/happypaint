@@ -13,7 +13,7 @@ import { AdjustmentRenderer, defaultParams, isIdentity } from './adjustments/adj
 import type { LiquifyMode } from './liquify/liquify-renderer';
 import { LiquifyRenderer } from './liquify/liquify-renderer';
 import type { ActiveStrokeState, DocTransform } from './compositor';
-import { Compositor } from './compositor';
+import { Compositor, docTransformMatrix, quadHomography } from './compositor';
 import type { PaintDocument } from './document';
 import { createDocument, destroyDocument, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
@@ -1453,6 +1453,13 @@ export class PaintEngine {
     /** Mesh-warp control lattice: 4×4 points (row-major), doc px. Null = not in
      *  warp mode. Mutually exclusive with `quad`. */
     warp: { x: number; y: number }[] | null;
+    /** True when the layer's impasto height field is being moved in lock-step
+     *  with the pixels (so relief stays glued to the paint). False when the layer
+     *  carries no impasto. */
+    heightContent: boolean;
+    /** The layer's impasto height (R channel) before the transform, so the commit
+     *  can make the field move undoable. Null = no field / readback unsupported. */
+    heightBefore: Float32Array | null;
   } | null = null;
 
   get moveActive(): boolean {
@@ -1611,7 +1618,6 @@ export class PaintEngine {
       restFramebuffer = createFramebuffer(gl, restTexture);
       this.compositor.drawTextureMasked(restFramebuffer, layer.texture, this.doc, mask, false);
       savedSelection = this.selectionBase;
-      this.clearSelection(); // the lifted pixels carry the selection with them
     } else {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.framebuffer);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, contentFramebuffer);
@@ -1622,6 +1628,16 @@ export class PaintEngine {
       );
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
+
+    // Lift the impasto height field in step with the pixels — split by the same
+    // selection mask (while it's still live, before clearSelection) so a
+    // marquee/lasso transform moves only the selected relief. `heightBefore` lets
+    // the commit make the field move undoable.
+    const hasHeight = !!this.heightRenderer.get(layer.id);
+    const heightBefore = hasHeight ? this.heightRenderer.readField(layer.id) : null;
+    const heightContent = hasHeight && this.heightRenderer.beginFieldTransform(layer.id, mask);
+
+    if (mask) this.clearSelection(); // the lifted pixels carry the selection with them
 
     this.transformState = {
       layer,
@@ -1635,6 +1651,8 @@ export class PaintEngine {
       t: { dx: 0, dy: 0, scale: 1, rotation: 0 },
       quad: null,
       warp: null,
+      heightContent,
+      heightBefore,
     };
   }
 
@@ -1701,6 +1719,41 @@ export class PaintEngine {
   }
 
   /** Commit the transform (history entry covers the whole layer). */
+  /**
+   * Wrap a pixel history entry so undo/redo also restore the layer's impasto
+   * height field (which lives outside the pixel history in `HeightRenderer`).
+   * `heightBefore` is the R channel captured before the op; the after-state is
+   * read from the live field now. A null snapshot means "no field then/now" →
+   * release on that side. Used by ops that move or clear relief (transform,
+   * clearLayer) so undo doesn't strand the pixels and the relief out of sync.
+   */
+  private withHeightHistory(
+    base: HistoryEntry,
+    layerId: string,
+    heightBefore: Float32Array | null,
+  ): HistoryEntry {
+    const w = this.doc.width;
+    const h = this.doc.height;
+    const heightAfter = this.heightRenderer.readField(layerId);
+    const restore = (r: Float32Array | null): void => {
+      if (r) this.heightRenderer.uploadField(layerId, w, h, r);
+      else this.heightRenderer.release(layerId);
+    };
+    return {
+      bytes: base.bytes + ((heightBefore?.length ?? 0) + (heightAfter?.length ?? 0)) * 4,
+      undo: () => {
+        base.undo();
+        restore(heightBefore);
+        this.contentChanged();
+      },
+      redo: () => {
+        base.redo();
+        restore(heightAfter);
+        this.contentChanged();
+      },
+    };
+  }
+
   endTransform(): void {
     const s = this.transformState;
     if (!s) return;
@@ -1719,8 +1772,9 @@ export class PaintEngine {
         if (isTextLayer(s.layer) || isPathLayer(s.layer)) {
           this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
         } else {
+          const base = this.buildRegionEntry(s.layer, this.fullRect(), s.before, after);
           this.history.push(
-            this.buildRegionEntry(s.layer, this.fullRect(), s.before, after),
+            s.heightContent ? this.withHeightHistory(base, s.layer.id, s.heightBefore) : base,
           );
         }
       } else if (affineMoved) {
@@ -1736,14 +1790,18 @@ export class PaintEngine {
             // don't (yet) transform their specs → bake to pixels.
             this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
           } else {
+            const base = this.buildRegionEntry(s.layer, this.fullRect(), s.before, after);
             this.history.push(
-              this.buildRegionEntry(s.layer, this.fullRect(), s.before, after),
+              s.heightContent ? this.withHeightHistory(base, s.layer.id, s.heightBefore) : base,
             );
           }
         }
       }
       this.disposeTransformTargets(s);
     }
+    // Keep the moved height field (its own version bump lets autosave re-encode);
+    // the wrapped history entry above carries the field for undo/redo.
+    this.heightRenderer.endFieldTransform(true);
     this.contentChanged();
   }
 
@@ -1818,6 +1876,8 @@ export class PaintEngine {
       }
       this.disposeTransformTargets(s);
     }
+    // Restore the height field to its pre-transform snapshot.
+    this.heightRenderer.endFieldTransform(false);
     this.options.onNeedsRender?.();
   }
 
@@ -1870,6 +1930,46 @@ export class PaintEngine {
     } else {
       this.compositor.drawTextureTransformed(s.layer.framebuffer, s.contentTexture, this.doc, s.t);
     }
+
+    // Move the impasto height field in step, so relief stays glued to the paint.
+    // Its own dedicated shader (not the colour compositor) transforms the R
+    // channel raw — mirroring the pixel geometry above.
+    if (s.heightContent) this.heightRenderer.redrawFieldTransform(this.heightTransformCells());
+  }
+
+  /** The current transform expressed as HeightRenderer cells (unit-square→clip
+   *  homography + source uvRect) — one for affine/distort, a grid for warp. */
+  private heightTransformCells(): { matrix: Float32Array; uvRect: readonly [number, number, number, number] }[] {
+    const s = this.transformState;
+    if (!s) return [];
+    const { width: w, height: h } = this.doc;
+    const b = s.bounds;
+    const toClip = (p: { x: number; y: number }) => ({ x: (2 * p.x) / w - 1, y: (2 * p.y) / h - 1 });
+    if (s.warp) {
+      const cells: { matrix: Float32Array; uvRect: readonly [number, number, number, number] }[] = [];
+      const G = WARP_GRID;
+      const pts = s.warp;
+      for (let gy = 0; gy < G; gy++) {
+        for (let gx = 0; gx < G; gx++) {
+          const u0 = gx / G, u1 = (gx + 1) / G, v0 = gy / G, v1 = (gy + 1) / G;
+          const uvRect: [number, number, number, number] = [
+            b.x / w + (u0 * b.width) / w, b.y / h + (v0 * b.height) / h,
+            ((u1 - u0) * b.width) / w, ((v1 - v0) * b.height) / h,
+          ];
+          const clip = [
+            toClip(this.sampleWarp(pts, u0, v0)), toClip(this.sampleWarp(pts, u1, v0)),
+            toClip(this.sampleWarp(pts, u1, v1)), toClip(this.sampleWarp(pts, u0, v1)),
+          ];
+          cells.push({ matrix: quadHomography(clip), uvRect });
+        }
+      }
+      return cells;
+    }
+    if (s.quad) {
+      const uvRect: [number, number, number, number] = [b.x / w, b.y / h, b.width / w, b.height / h];
+      return [{ matrix: quadHomography(s.quad.map(toClip)), uvRect }];
+    }
+    return [{ matrix: docTransformMatrix(this.doc, s.t), uvRect: [0, 0, 1, 1] }];
   }
 
   // ── Smudge tool ──
@@ -2809,6 +2909,10 @@ export class PaintEngine {
     const gl = this.gl;
     const rect = this.fullRect();
     const before = this.readLayerRegion(layer, rect);
+    // Snapshot the impasto relief before clearing it, so undo restores both the
+    // pixels and the height field (the field isn't in the pixel history).
+    const hadHeight = !!this.heightRenderer.get(id);
+    const heightBefore = hadHeight ? this.heightRenderer.readField(id) : null;
 
     // A full-document selection (e.g. Ctrl+A) clears the whole layer — take the
     // simple gl.clear path rather than the masked blit, so "select all + delete"
@@ -2831,18 +2935,22 @@ export class PaintEngine {
         gl.COLOR_BUFFER_BIT, gl.NEAREST,
       );
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // Clear the impasto relief under the selection too (else stale height
+      // lights fresh paint drawn there later).
+      this.heightRenderer.maskClear(id, mask);
     } else {
       gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
       gl.viewport(0, 0, this.doc.width, this.doc.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // Whole-layer clear → drop its impasto height field entirely.
+      this.heightRenderer.release(id);
     }
 
     const after = this.readLayerRegion(layer, rect);
-    this.history.push(
-      this.buildRegionEntry(layer, rect, before, after),
-    );
+    const base = this.buildRegionEntry(layer, rect, before, after);
+    this.history.push(hadHeight ? this.withHeightHistory(base, id, heightBefore) : base);
     this.contentChanged();
   }
 
