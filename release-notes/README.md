@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.144.1](0.144.1.md) — Marigold opens into a fan along the stroke (fade-driven width)
 - [0.144.0](0.144.0.md) — Marigold brush: paint a flower in one stroke (bristle fan + hue-sweep + two-colour load)
 - [0.143.1](0.143.1.md) — Impasto relief tracks move/transform/clear (and undo)
 - [0.143.0](0.143.0.md) — Impasto relief survives reload + rename drawings from the gallery

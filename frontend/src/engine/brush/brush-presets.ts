@@ -1875,7 +1875,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     id: 'marigold',
     name: 'Marigold',
     category: 'Nature',
-    size: 64,
+    size: 80,
     spacing: 0.03,
     hardness: 0.55,
     flow: 0.95,
@@ -1894,8 +1894,11 @@ export const BRUSH_PRESETS: BrushPreset[] = [
       rotation: { source: 'angle', offset: Math.PI / 2 },
       scatter: 0.05,
       size: [
-        { sensor: 'pressure', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] },
-        { sensor: 'speed', curve: [{ x: 0, y: 1 }, { x: 1, y: 0.6 }] },
+        // Fan out: the stroke opens from a narrow base to a wide spray along its
+        // length (fade 0→1), like a hand-fan / real fan brush. Pressure still
+        // scales the whole thing. (Fan-corners add extra splay on curved arcs.)
+        { sensor: 'fade', curve: [{ x: 0, y: 0.3 }, { x: 1, y: 1 }] },
+        { sensor: 'pressure', curve: [{ x: 0, y: 0.6 }, { x: 1, y: 1 }] },
       ],
       // Warm base + a yellow→red sweep along the stroke (the marigold gradient).
       color: { hue: 0.03, sat: 0.1, val: 0.12, hueShift: -0.14, hueShiftSource: 'fade' },
