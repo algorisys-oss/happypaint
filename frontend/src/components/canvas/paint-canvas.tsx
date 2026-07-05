@@ -122,6 +122,7 @@ import {
   rotateAt,
   rotateStep,
   snapRotationDelta,
+  snapAbsoluteRotation,
   viewportState,
   zoomAt,
 } from '../../state/viewport-store';
@@ -4352,6 +4353,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty(); // repaint the overlay so the loupe follows the finger
     };
 
+    // True (unsnapped) canvas rotation accumulated over a single pinch gesture;
+    // null between gestures. Lets the cardinal detent latch without trapping the
+    // rotation. Reset on every gesture-exit path (transformEnd / quickPinchIn).
+    let gestureRawRotation: number | null = null;
+
     const gestureSink: GestureSink = {
       transform(g) {
         if (toolState.tool === 'move') {
@@ -4370,12 +4376,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const centroid = clientToLocal(g.centroidX, g.centroidY);
         panBy(g.dx, g.dy);
         zoomAt(centroid, g.scale, viewSize());
-        // Snap to the nearest cardinal so the canvas latches to exact
-        // horizontal/vertical alignment as you pinch-rotate.
-        rotateAt(centroid, snapRotationDelta(g.rotate), viewSize());
+        // Accumulate the TRUE rotation across the gesture, then snap only the
+        // display target. Snapping each tiny per-event delta against the already-
+        // snapped absolute rotation used to trap it inside the ±5° detent, so a
+        // pinch-rotate starting at 0° never rotated (it just zoomed).
+        if (gestureRawRotation === null) gestureRawRotation = viewportState.rotation;
+        gestureRawRotation += g.rotate;
+        const snapped = snapAbsoluteRotation(gestureRawRotation);
+        rotateAt(centroid, snapped - viewportState.rotation, viewSize());
       },
-      transformEnd() {},
+      transformEnd() {
+        gestureRawRotation = null;
+      },
       quickPinchIn: () => {
+        gestureRawRotation = null;
         if (toolState.tool !== 'move') fitToView(viewSize(), docSize());
       },
       twoFingerTap: () => undo(),

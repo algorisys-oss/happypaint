@@ -3718,6 +3718,10 @@ body {
     right: 0;
     bottom: 0;
     z-index: 30;
+    /* Explicit, coarse-independent tablet drawer width: `(pointer: coarse)` is
+       unreliable on iPadOS desktop-mode Safari, so don't lean on it here. Wide
+       enough for every row option, capped to the viewport on small phones. */
+    width: min(360px, 86vw);
     box-shadow: -8px 0 24px var(--shadow);
     padding-top: env(safe-area-inset-top);
     padding-right: env(safe-area-inset-right);

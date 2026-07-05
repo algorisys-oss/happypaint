@@ -67,6 +67,18 @@ export function snapRotationDelta(deltaRadians: number): number {
   return deltaRadians;
 }
 
+/**
+ * Snap an *absolute* rotation to the nearest cardinal when within the detent.
+ * Unlike {@link snapRotationDelta}, the caller tracks the true (unsnapped)
+ * accumulated angle, so the detent latches near a cardinal without permanently
+ * pinning an incremental pinch-rotate at 0° (each tiny per-event delta measured
+ * against the already-snapped state can never climb out of the well otherwise).
+ */
+export function snapAbsoluteRotation(radians: number): number {
+  const nearest = Math.round(radians / QUARTER) * QUARTER;
+  return Math.abs(radians - nearest) <= SNAP_RAD ? nearest : radians;
+}
+
 /** Rotate by `deltaRadians` around the document point under `screenPoint`. */
 export function rotateAt(screenPoint: Point, deltaRadians: number, view: Size): void {
   const qx = screenPoint.x - view.width / 2 - state.offsetX;
