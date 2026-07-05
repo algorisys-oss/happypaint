@@ -151,6 +151,19 @@
   gap: 7px;
 }
 
+/* Compass degree label — double-click to reset rotation to 0°. */
+.statusbar__rotate-val {
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.statusbar__rotate-val:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.18));
+}
+
 .statusbar__dial {
   cursor: grab;
   touch-action: none;

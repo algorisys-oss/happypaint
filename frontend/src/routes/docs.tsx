@@ -250,7 +250,7 @@ const Docs: Component = () => {
               { k: 'Pan', v: 'Two-finger drag or scroll wheel.' },
               { k: 'Rotate', v: 'Two-finger twist, Shift+wheel, Ctrl+[ / Ctrl+] (15° steps), or the status-bar dial. Snaps near 0/90/180/270°.' },
               { k: 'Fit / 100%', v: 'Quick pinch-in, or 0 (fit) and 1 (100%).' },
-              { k: 'Reset rotation', v: '5, or click the rotation dial.' },
+              { k: 'Reset rotation', v: '5, click the rotation dial, or double-click its degree label.' },
               { k: 'Grayscale view', v: 'Ctrl+Y (or the status-bar contrast toggle) shows the artwork in grayscale to check values — non-destructive: your layers and exports stay in colour.' },
               { k: 'Print preview', v: 'View → Print preview (CMYK proof) simulates your artwork printed on a generic coated press: separated into C/M/Y/K inks with realistic (impure) ink colours, warm paper white and dot gain. Saturated screen blues/greens dull the way they will in print. Non-destructive — toggle it off and the screen is back to normal.' },
               { k: 'View menu', v: 'The eye button in the header collects non-destructive toggles — Grayscale, Print preview, Fill mode, and Symmetry mirrors — for one-tap access on tablets (kept separate from Adjustments, which bakes pixels).' },

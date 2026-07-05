@@ -180,6 +180,15 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
     zoomAt({ x: w / 2, y: h / 2 }, factor, { width: w, height: h });
   };
 
+  // Double-click the compass degree label to snap rotation back to 0° (the dial
+  // itself resets on a single click; the label needs the double so a stray tap
+  // on the readout doesn't nuke a carefully-set angle).
+  const resetRotationToCenter = () => {
+    const w = pointerReadout.viewWidth;
+    const h = pointerReadout.viewHeight;
+    if (w && h) resetRotation({ width: w, height: h });
+  };
+
   return (
     <footer class="statusbar">
       {/* Save state */}
@@ -303,10 +312,17 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         <span>{countLayers(documentState.layers)} layers</span>
       </div>
 
-      {/* Rotation dial — drag to rotate, click to reset (Ctrl+[ / Ctrl+] · 5) */}
+      {/* Rotation dial — drag to rotate, click dial (or double-click the label)
+          to reset (Ctrl+[ / Ctrl+] · 5) */}
       <div class="statusbar__section statusbar__hide-sm statusbar__rotate">
         <RotationDial />
-        <span class="statusbar__num">{fmtDeg(rotationDeg())}°</span>
+        <span
+          class="statusbar__num statusbar__rotate-val"
+          onDblClick={resetRotationToCenter}
+          data-tip="Double-click to reset rotation to 0°"
+        >
+          {fmtDeg(rotationDeg())}°
+        </span>
       </div>
 
       {/* Zoom */}
@@ -495,7 +511,13 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
             <div class="statusbar__overflow-row statusbar__rotate">
               <span class="statusbar__muted">Rotation</span>
               <RotationDial />
-              <span class="statusbar__num">{fmtDeg(rotationDeg())}°</span>
+              <span
+                class="statusbar__num statusbar__rotate-val"
+                onDblClick={resetRotationToCenter}
+                data-tip="Double-click to reset rotation to 0°"
+              >
+                {fmtDeg(rotationDeg())}°
+              </span>
             </div>
           </div>
         </Show>
