@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { createEffect, createSignal, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import { hexToRgb01 } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
@@ -69,7 +69,9 @@ import {
   setTransformPending,
   updateTextObject,
 } from '../../state/document-store';
-import { ensureFontReady, setTextStyle, textState } from '../../state/text-store';
+import { allFonts, ensureFontReady, setTextStyle, textState } from '../../state/text-store';
+import { htmlToRuns, plainToHtml, runsToHtml } from '../../utils/rich-text-html';
+import type { RunBaseStyle } from '../../utils/rich-text-html';
 import {
   redo,
   registerHistoryHandler,
@@ -99,7 +101,7 @@ import {
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
 import { isSelectTool, setActiveText, setFillTolerance, setTool, toggleFillShapeMode, toolState } from '../../state/tool-store';
-import { textObjectQuad } from '../../engine/text/text-renderer';
+import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
@@ -221,7 +223,73 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     baseSpec: TextSpec;
   }
   const [textEdit, setTextEdit] = createSignal<TextEdit | null>(null);
-  let textAreaEl: HTMLTextAreaElement | undefined;
+  let textEditEl: HTMLDivElement | undefined;
+  /** Base style the editor's runs diff against (the object-level fields). */
+  const editBaseStyle = (): RunBaseStyle => {
+    const st = textState.style;
+    return { bold: st.bold, italic: st.italic, color: currentHex(), fontSizePx: st.fontSizePx, fontFamily: st.fontFamily };
+  };
+  // ── Selection formatting (rich text P2): execCommand on the contenteditable.
+  // Toolbar buttons preventDefault their pointerdown so the selection stays.
+  const applyFormat = (cmd: string, val?: string) => {
+    textEditEl?.focus();
+    try {
+      document.execCommand('styleWithCSS', false, 'true');
+    } catch {
+      /* older engines */
+    }
+    document.execCommand(cmd, false, val);
+  };
+  /** Scale the selection's font size by `factor` (nesting composes via em). */
+  const stepSelectionSize = (factor: number) => {
+    const el = textEditEl;
+    if (!el) return;
+    el.focus();
+    try {
+      document.execCommand('styleWithCSS', false, 'false');
+    } catch {
+      /* ignore */
+    }
+    document.execCommand('fontSize', false, '7'); // marker size…
+    try {
+      document.execCommand('styleWithCSS', false, 'true');
+    } catch {
+      /* ignore */
+    }
+    const created: HTMLElement[] = [];
+    el.querySelectorAll('font[size="7"]').forEach((f) => {
+      const span = document.createElement('span'); // …swapped for relative em
+      span.style.fontSize = `${factor}em`;
+      while (f.firstChild) span.appendChild(f.firstChild);
+      f.replaceWith(span);
+      created.push(span);
+    });
+    // Replacing nodes collapses the live selection — restore it over the new
+    // spans so a follow-up command (bold, colour…) still has a target.
+    if (created.length > 0) {
+      const range = document.createRange();
+      range.setStartBefore(created[0]);
+      range.setEndAfter(created[created.length - 1]);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    }
+  };
+  // Native <select> steals focus (and the selection with it) — save/restore.
+  let savedSelection: Range | null = null;
+  const saveSelection = () => {
+    const sel = window.getSelection();
+    savedSelection = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
+  };
+  const applyFontToSelection = (family: string) => {
+    textEditEl?.focus();
+    if (savedSelection) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(savedSelection);
+    }
+    applyFormat('fontName', family);
+  };
   const docSize = () => ({ width: props.docWidth, height: props.docHeight });
   const viewSz = () => ({ width: pointerReadout.viewWidth, height: pointerReadout.viewHeight });
 
@@ -250,8 +318,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       setTextEdit({ x: at.x, y: at.y, layerId: intoLayer, objIndex: null, baseSpec: spec });
     }
     queueMicrotask(() => {
-      textAreaEl?.focus();
-      textAreaEl?.select();
+      const el = textEditEl;
+      if (!el) return;
+      el.focus();
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
     });
   };
 
@@ -282,7 +356,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   const commitTextEditor = async () => {
     const ed = textEdit();
     if (!ed) return;
-    const value = textAreaEl?.value ?? '';
+    const parsed = textEditEl ? htmlToRuns(textEditEl, editBaseStyle()) : { runs: undefined, text: '' };
+    const value = parsed.text;
     setTextEdit(null);
     const editingExisting = ed.layerId !== null && ed.objIndex !== null;
     if (!value.trim()) {
@@ -295,6 +370,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const spec: TextSpec = {
       ...st,
       text: value,
+      runs: parsed.runs,
       color: currentHex(),
       x: ed.x,
       y: ed.y,
@@ -434,6 +510,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       e.preventDefault();
       e.stopPropagation();
       void commitTextEditor();
+    } else if (e.key === 'Enter') {
+      // Keep lines as <br> (not <div> blocks) so the DOM→runs walk stays flat.
+      e.preventDefault();
+      document.execCommand('insertLineBreak');
     }
   };
 
@@ -2287,6 +2367,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           x: d.opp.x + k * (base.x - d.opp.x),
           y: d.opp.y + k * (base.y - d.opp.y),
           fontSizePx: base.fontSizePx * k,
+          runs: scaleRunSizes(base.runs, k),
           letterSpacing: base.letterSpacing * k,
           boxWidth: base.boxWidth !== undefined ? base.boxWidth * k : undefined,
         });
@@ -4708,11 +4789,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const st = () => textState.style;
           return (
             <>
-            <textarea
-              ref={textAreaEl}
-              class="text-editor"
+            <div
+              ref={(el) => {
+                textEditEl = el;
+                // Seed content once (imperative — reactivity must not clobber edits).
+                el.innerHTML = ed().baseSpec.runs?.length
+                  ? runsToHtml(ed().baseSpec.runs!, {
+                      bold: ed().baseSpec.bold,
+                      italic: ed().baseSpec.italic,
+                      color: ed().baseSpec.color,
+                      fontSizePx: ed().baseSpec.fontSizePx,
+                      fontFamily: ed().baseSpec.fontFamily,
+                    })
+                  : plainToHtml(ed().baseSpec.text);
+              }}
+              class="text-editor text-editor--rich"
+              contenteditable
               spellcheck={false}
-              autocomplete="off"
               style={{
                 left: `${scr().x}px`,
                 top: `${scr().y}px`,
@@ -4747,9 +4840,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 if (rt && (rt.closest('.text-panel') || rt.closest('.text-editor-actions'))) return;
                 void commitTextEditor();
               }}
-            >
-              {ed().baseSpec.text}
-            </textarea>
+            />
             {/* Floating Done / Cancel bar — the only reliable way to commit on
                 touch (no Cmd+Enter, no easy tap-away with the soft keyboard up).
                 pointerdown + preventDefault keeps the textarea focused, so the
@@ -4762,6 +4853,50 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 top: `${Math.max(8, scr().y - 52)}px`,
               }}
             >
+              {/* Selection formatting (rich text): pointerdown+preventDefault
+                  keeps the editor's selection while the command applies. */}
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Bold selection" title="Bold"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); applyFormat('bold'); }}>
+                <b>B</b>
+              </button>
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Italic selection" title="Italic"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); applyFormat('italic'); }}>
+                <i>I</i>
+              </button>
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Underline selection" title="Underline"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); applyFormat('underline'); }}>
+                <u>U</u>
+              </button>
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Strikethrough selection" title="Strikethrough"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); applyFormat('strikeThrough'); }}>
+                <s>S</s>
+              </button>
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Shrink selection text" title="Smaller"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); stepSelectionSize(0.8); }}>
+                A−
+              </button>
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Grow selection text" title="Larger"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); stepSelectionSize(1.25); }}>
+                A+
+              </button>
+              <button type="button" class="text-editor-actions__btn text-editor-actions__fmt" aria-label="Colour selection with the current colour" title="Apply current colour to selection"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); applyFormat('foreColor', currentHex()); }}>
+                <span class="text-editor-actions__swatch" style={{ background: currentHex() }} />
+              </button>
+              <select
+                class="text-editor-actions__font"
+                aria-label="Font for selection"
+                title="Font for selection"
+                onPointerDown={() => saveSelection()}
+                onChange={(e) => {
+                  const fam = e.currentTarget.value;
+                  e.currentTarget.selectedIndex = 0; // stays a command, not a state
+                  if (fam) applyFontToSelection(fam);
+                }}
+              >
+                <option value="">Aa…</option>
+                <For each={allFonts()}>{(f) => <option value={f.family}>{f.label}</option>}</For>
+              </select>
               <button
                 type="button"
                 class="text-editor-actions__btn text-editor-actions__cancel"

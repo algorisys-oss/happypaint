@@ -11,9 +11,35 @@ import type { Rect } from '../history/history';
 
 export type TextAlign = 'left' | 'center' | 'right';
 
-export interface TextSpec {
-  /** The text content (may contain newlines). */
+/**
+ * A run of consecutive characters sharing one style (rich text, v0.140.0 —
+ * see docs/rich-text-spec.md). Every field falls back to the object-level
+ * TextSpec value; `strikethrough` exists only per-run.
+ */
+export interface TextStyleRun {
+  /** Run text (may contain newlines). */
   text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  /** Hex fill colour; falls back to spec.color. */
+  color?: string;
+  fontSizePx?: number;
+  fontFamily?: string;
+}
+
+export interface TextSpec {
+  /** The text content (may contain newlines). Always the plain mirror of
+   *  `runs` when runs are present (the canonical fallback for old readers,
+   *  hit tests and the plain editor). */
+  text: string;
+  /**
+   * Per-character styling as style runs (rich text). When present, layout
+   * and drawing use the runs; when absent, rendering is identical to the
+   * classic whole-object styling. `text` must equal the joined run texts.
+   */
+  runs?: TextStyleRun[];
   /** CSS font-family value — a built-in stack or a loaded custom family name. */
   fontFamily: string;
   /** Font size in document px. */
@@ -64,6 +90,219 @@ export function fontShorthand(spec: Pick<TextSpec, 'bold' | 'italic' | 'fontSize
   const style = spec.italic ? 'italic ' : '';
   const weight = spec.bold ? '700 ' : '400 ';
   return `${style}${weight}${spec.fontSizePx}px ${spec.fontFamily}`;
+}
+
+/** Joined plain text of a run list (the `spec.text` mirror). */
+export function runsPlainText(runs: TextStyleRun[]): string {
+  return runs.map((r) => r.text).join('');
+}
+
+/** Scale every run's font-size override by `k` (object transforms scale
+ *  spec.fontSizePx; per-run sizes must keep their ratios). */
+export function scaleRunSizes(runs: TextStyleRun[] | undefined, k: number): TextStyleRun[] | undefined {
+  return runs?.map((r) => (r.fontSizePx != null ? { ...r, fontSizePx: r.fontSizePx * k } : r));
+}
+
+const runSize = (spec: TextSpec, run: TextStyleRun): number => run.fontSizePx ?? spec.fontSizePx;
+
+function runFontShorthand(spec: TextSpec, run: TextStyleRun): string {
+  const style = (run.italic ?? spec.italic) ? 'italic ' : '';
+  const weight = (run.bold ?? spec.bold) ? '700 ' : '400 ';
+  return `${style}${weight}${runSize(spec, run)}px ${run.fontFamily ?? spec.fontFamily}`;
+}
+
+/** Font/tracking for one run; runs draw left-aligned from computed x. */
+function applyRunFont(ctx: CanvasRenderingContext2D, spec: TextSpec, run: TextStyleRun): void {
+  ctx.font = runFontShorthand(spec, run);
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  try {
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing =
+      `${spec.letterSpacing}px`;
+  } catch {
+    /* not supported — proceed without tracking */
+  }
+}
+
+interface RichFrag {
+  text: string;
+  run: TextStyleRun;
+  width: number;
+  ws: boolean;
+}
+
+interface RichLine {
+  frags: RichFrag[];
+  width: number;
+  height: number;
+  /** Shared alphabetic baseline, offset from the line's top. */
+  baseline: number;
+}
+
+interface RichLayout {
+  lines: RichLine[];
+  blockW: number;
+  blockH: number;
+  /** Largest run size drawn — sizes the bg pad like fontSizePx does. */
+  maxSize: number;
+}
+
+/**
+ * Run-aware layout: greedy word-wrap where a word spanning several runs
+ * ("bo|ld" split across styles) wraps as ONE unit; per-line height from the
+ * line's largest run; all runs on a shared alphabetic baseline placed so a
+ * single-style line reproduces the legacy `textBaseline:'top'` position
+ * exactly (top = ascent above baseline). See docs/rich-text-spec.md.
+ */
+function layoutRuns(ctx: CanvasRenderingContext2D, spec: TextSpec): RichLayout {
+  const measure = (text: string, run: TextStyleRun): number => {
+    applyRunFont(ctx, spec, run);
+    return ctx.measureText(text).width;
+  };
+
+  // Tokens: whole words (possibly multi-run), whitespace, newlines.
+  interface Token {
+    frags: RichFrag[];
+    width: number;
+    ws?: boolean;
+    nl?: boolean;
+  }
+  const tokens: Token[] = [];
+  for (const run of spec.runs ?? []) {
+    for (const part of run.text.split(/(\n)/)) {
+      if (!part) continue;
+      if (part === '\n') {
+        tokens.push({ frags: [], width: 0, nl: true });
+        continue;
+      }
+      for (const piece of part.split(/(\s+)/)) {
+        if (!piece) continue;
+        const ws = /^\s+$/.test(piece);
+        const frag: RichFrag = { text: piece, run, width: measure(piece, run), ws };
+        const last = tokens[tokens.length - 1];
+        if (!ws && last && !last.ws && !last.nl) {
+          last.frags.push(frag); // word continues across a run boundary
+          last.width += frag.width;
+        } else {
+          tokens.push({ frags: [frag], width: frag.width, ws });
+        }
+      }
+    }
+  }
+
+  // Greedy wrap (trailing whitespace trimmed off each line, like the plain path).
+  const maxW = spec.boxWidth && spec.boxWidth > 0 ? spec.boxWidth : Infinity;
+  const raw: { frags: RichFrag[]; width: number }[] = [];
+  let cur: { frags: RichFrag[]; width: number } = { frags: [], width: 0 };
+  const pushLine = () => {
+    while (cur.frags.length > 0 && cur.frags[cur.frags.length - 1].ws) {
+      cur.width -= cur.frags.pop()!.width;
+    }
+    raw.push(cur);
+    cur = { frags: [], width: 0 };
+  };
+  for (const t of tokens) {
+    if (t.nl) {
+      pushLine();
+      continue;
+    }
+    if (cur.width + t.width > maxW && cur.frags.some((f) => !f.ws)) {
+      pushLine();
+      if (t.ws) continue; // the wrapping space doesn't start the next line
+    }
+    cur.frags.push(...t.frags);
+    cur.width += t.width;
+  }
+  pushLine();
+
+  let maxSizeAll = 0;
+  const lines: RichLine[] = raw.map((l) => {
+    const maxSize = l.frags.length
+      ? Math.max(...l.frags.map((f) => runSize(spec, f.run)))
+      : spec.fontSizePx;
+    maxSizeAll = Math.max(maxSizeAll, maxSize);
+    const height = maxSize * spec.lineHeight;
+    const halfLeading = (height - maxSize) / 2;
+    // Baseline offset below the line top for the line's largest font,
+    // measured as the distance between the 'top' and 'alphabetic' baseline
+    // anchors: fontBoundingBoxAscent is reported relative to the CURRENT
+    // textBaseline, so the difference of the two readings is exactly where
+    // the legacy path (textBaseline:'top') put the alphabetic baseline —
+    // single-style runs land pixel-identical to the classic renderer.
+    let ascent = 0.8 * maxSize;
+    const big = l.frags.find((f) => runSize(spec, f.run) === maxSize);
+    if (big) {
+      applyRunFont(ctx, spec, big.run); // leaves textBaseline='alphabetic'
+      const ma = ctx.measureText('Mg');
+      ctx.textBaseline = 'top';
+      const mt = ctx.measureText('Mg');
+      ctx.textBaseline = 'alphabetic';
+      if (ma.fontBoundingBoxAscent && typeof mt.fontBoundingBoxAscent === 'number') {
+        ascent = ma.fontBoundingBoxAscent - mt.fontBoundingBoxAscent;
+      }
+    }
+    return { frags: l.frags, width: l.width, height, baseline: halfLeading + ascent };
+  });
+
+  const blockW = spec.boxWidth ?? Math.max(0, ...lines.map((l) => l.width));
+  const blockH = lines.reduce((s, l) => s + l.height, 0);
+  return { lines, blockW, blockH, maxSize: maxSizeAll || spec.fontSizePx };
+}
+
+/** Draw a runs-bearing spec (translate/rotate/bg like the plain path). */
+function drawSpecRuns(ctx: CanvasRenderingContext2D, spec: TextSpec): Aabb | null {
+  const L = layoutRuns(ctx, spec);
+  ctx.save();
+  ctx.translate(spec.x, spec.y);
+  if (spec.rotation) ctx.rotate(spec.rotation);
+  const pad = spec.bgColor ? L.maxSize * 0.18 : 0;
+  if (spec.bgColor) {
+    ctx.fillStyle = spec.bgColor;
+    ctx.fillRect(-pad, -pad, L.blockW + pad * 2, L.blockH + pad * 2);
+  }
+  const ow = spec.outlineWidth ?? 0;
+  let top = 0;
+  for (const line of L.lines) {
+    const left =
+      spec.align === 'center' ? (L.blockW - line.width) / 2 : spec.align === 'right' ? L.blockW - line.width : 0;
+    const by = top + line.baseline;
+    if (ow > 0) {
+      ctx.strokeStyle = spec.outlineColor ?? '#000000';
+      ctx.lineWidth = ow * 2;
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      let x = left;
+      for (const f of line.frags) {
+        applyRunFont(ctx, spec, f.run);
+        ctx.strokeText(f.text, x, by);
+        x += f.width;
+      }
+    }
+    let x = left;
+    for (const f of line.frags) {
+      applyRunFont(ctx, spec, f.run);
+      ctx.fillStyle = f.run.color ?? spec.color;
+      ctx.fillText(f.text, x, by);
+      const size = runSize(spec, f.run);
+      const thick = Math.max(1, size * 0.06);
+      if (f.run.underline) ctx.fillRect(x, by + size * 0.1, f.width, thick);
+      if (f.run.strikethrough) ctx.fillRect(x, by - size * 0.28, f.width, thick);
+      x += f.width;
+    }
+    top += line.height;
+  }
+  ctx.restore();
+  return specAabb(spec, L.blockW, L.blockH, Math.max(pad, ow));
+}
+
+/** Block metrics from whichever layout path applies (runs vs plain). */
+function blockMetrics(ctx: CanvasRenderingContext2D, spec: TextSpec): { blockW: number; blockH: number } {
+  if (spec.runs && spec.runs.length > 0) {
+    const L = layoutRuns(ctx, spec);
+    return { blockW: L.blockW, blockH: L.blockH };
+  }
+  const L = layoutSpec(ctx, spec);
+  return { blockW: L.blockW, blockH: L.blockH };
 }
 
 /** Greedy word-wrap to `maxWidth`; honours explicit newlines. */
@@ -160,7 +399,10 @@ function specAabb(spec: TextSpec, blockW: number, blockH: number, pad = 0): Aabb
 
 /** Extra extent (doc px) the spec draws beyond the text block: bg pad / outline. */
 function specPad(spec: TextSpec): number {
-  const bg = spec.bgColor ? spec.fontSizePx * 0.18 : 0;
+  const padSize = spec.runs?.length
+    ? Math.max(...spec.runs.map((r) => r.fontSizePx ?? spec.fontSizePx))
+    : spec.fontSizePx;
+  const bg = spec.bgColor ? padSize * 0.18 : 0;
   return Math.max(bg, spec.outlineWidth ?? 0);
 }
 
@@ -172,6 +414,7 @@ function lineLeft(align: TextAlign, anchorDx: number, lineW: number): number {
 /** Draw one spec onto an existing ctx; returns its float AABB, or null if empty. */
 function drawSpec(ctx: CanvasRenderingContext2D, spec: TextSpec): Aabb | null {
   if (spec.text.length === 0) return null;
+  if (spec.runs && spec.runs.length > 0) return drawSpecRuns(ctx, spec);
   const L = layoutSpec(ctx, spec);
   ctx.save();
   ctx.translate(spec.x, spec.y);
@@ -236,7 +479,7 @@ export function textSpecBounds(spec: TextSpec): Rect | null {
   if (spec.text.length === 0) return null;
   const ctx = measuringCtx();
   if (!ctx) return null;
-  const L = layoutSpec(ctx, spec);
+  const L = blockMetrics(ctx, spec);
   const a = specAabb(spec, L.blockW, L.blockH, specPad(spec));
   return {
     x: Math.floor(a.minX),
@@ -265,7 +508,7 @@ export function textObjectQuad(
   if (spec.text.length === 0) return null;
   const ctx = measuringCtx();
   if (!ctx) return null;
-  const L = layoutSpec(ctx, spec);
+  const L = blockMetrics(ctx, spec);
   const cos = Math.cos(spec.rotation);
   const sin = Math.sin(spec.rotation);
   const at = (lx: number, ly: number): QuadPoint => ({

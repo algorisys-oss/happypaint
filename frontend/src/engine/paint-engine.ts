@@ -25,7 +25,7 @@ import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
-import { rasterizeTexts, textSpecBounds } from './text/text-renderer';
+import { rasterizeTexts, textSpecBounds, runsPlainText, scaleRunSizes } from './text/text-renderer';
 import { Recorder } from './recording/recorder';
 import type { RecCommand, Recording } from './recording/recorder';
 
@@ -1779,6 +1779,7 @@ export class PaintEngine {
       x: w / 2 + (cos * k * rx - sin * sy * ry) + t.dx,
       y: h / 2 + (sin * k * rx + cos * sy * ry) + t.dy,
       fontSizePx: spec.fontSizePx * k,
+      runs: scaleRunSizes(spec.runs, k),
       letterSpacing: spec.letterSpacing * k,
       boxWidth: spec.boxWidth !== undefined ? spec.boxWidth * k : undefined,
       rotation: spec.rotation + t.rotation,
@@ -3433,6 +3434,13 @@ export class PaintEngine {
     const layer = this.paintLayerById(id);
     if (!layer || !isTextLayer(layer) || layer.locked) return;
     if (index < 0 || index >= layer.texts!.length) return;
+    // Rich-text invariant: spec.text is the plain mirror of the runs. A caller
+    // that changed the text but carried stale runs along (e.g. the plain
+    // editor spreading the old spec) would render the OLD styled content —
+    // drop the runs and fall back to whole-object styling instead.
+    if (spec.runs && runsPlainText(spec.runs) !== spec.text) {
+      spec = { ...spec, runs: undefined };
+    }
     this.record('updateTextObject', { id, index, spec });
     this.mutateTextLayer(layer, () => {
       const next = [...layer.texts!];
@@ -4035,6 +4043,7 @@ export class PaintEngine {
             x: t.x * sx,
             y: t.y * sy,
             fontSizePx: t.fontSizePx * sy,
+            runs: scaleRunSizes(t.runs, sy),
             letterSpacing: t.letterSpacing * sx,
             outlineWidth: t.outlineWidth != null ? t.outlineWidth * sy : t.outlineWidth,
             boxWidth: t.boxWidth != null ? t.boxWidth * sx : t.boxWidth,

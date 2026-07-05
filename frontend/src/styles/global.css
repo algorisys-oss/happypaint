@@ -3392,6 +3392,41 @@ body {
   caret-color: var(--accent);
 }
 
+/* Rich-text contenteditable variant (v0.140.0): a div, not a textarea — it
+   auto-sizes to content; pre-wrap keeps explicit breaks + wraps to boxWidth. */
+.text-editor--rich {
+  min-height: 1em;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.text-editor--rich:focus {
+  outline: 1px dashed var(--accent);
+}
+
+/* Selection-formatting controls in the Done/Cancel bar. */
+.text-editor-actions__fmt {
+  width: 32px;
+  height: 40px;
+  font-size: 0.95rem;
+}
+.text-editor-actions__swatch {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.text-editor-actions__font {
+  height: 40px;
+  max-width: 84px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
 /* Floating Done / Cancel bar for the text editor — essential on touch, where
    there's no Cmd+Enter and tapping away (with the soft keyboard up) is fiddly. */
 .text-editor-actions {
@@ -3416,15 +3451,18 @@ body {
   font-size: 1.1rem;
   line-height: 1;
   cursor: pointer;
-  color: #fff;
-  background: rgba(255, 255, 255, 0.12);
+  /* Themed (was hardcoded white-on-translucent-white — invisible in the
+     light theme, user report v0.140.0). */
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
   touch-action: manipulation;
 }
 .text-editor-actions__btn:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: color-mix(in srgb, var(--fg) 20%, transparent);
 }
 .text-editor-actions__done {
   background: var(--accent);
+  color: var(--on-accent);
 }
 .text-editor-actions__done:hover {
   filter: brightness(1.1);

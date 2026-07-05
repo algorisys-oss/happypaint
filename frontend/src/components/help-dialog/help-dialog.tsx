@@ -76,6 +76,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Drag text', 'Move that text object'],
       ['Clear the text', 'Deletes that object'],
       ['⌘/Ctrl + Enter', 'Commit · Esc cancels'],
+      ['Select characters', 'Style just the selection: B · I · U · S · A− · A+ · colour · font (bar above the text)'],
       ['Move tool (V)', 'Scale/rotate stays crisp & editable (corners = uniform)'],
       ['Layer menu', '“Convert to paint layer” bakes text to pixels'],
       ['Liquify / adjust / merge', 'Auto-rasterizes the text layer'],
