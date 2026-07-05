@@ -21,6 +21,8 @@ import { psdToStored, PSD_EXT } from '../storage/psd-file';
 import { resetTextStyle } from '../state/text-store';
 import { createDocumentFromImage } from '../storage/image-document';
 import { isCameraAvailable } from '../utils/camera';
+import { checkForAppUpdate } from '../components/pwa-update/pwa-update';
+import { flashNotice } from '../state/ui-store';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
@@ -311,8 +313,25 @@ const Gallery: Component = () => {
       </Show>
 
       <footer class="gallery__footer">
-        © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd · HappyPaint v{__APP_VERSION__} · Made
-        with ❤️ in India
+        © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd · HappyPaint{' '}
+        {/* Tap the version to force a service-worker update check (mirrors the
+            editor status bar) — the iOS "hard refresh" the browser doesn't offer. */}
+        <button
+          type="button"
+          class="gallery__version"
+          data-tip="Tap to check for updates"
+          aria-label="Check for app updates"
+          onClick={async () => {
+            flashNotice('Checking for updates…');
+            const result = await checkForAppUpdate();
+            if (result === 'updating') flashNotice('Update found — reloading…');
+            else if (result === 'current') flashNotice('You’re on the latest version');
+            else flashNotice('Updates unavailable here');
+          }}
+        >
+          v{__APP_VERSION__}
+        </button>{' '}
+        · Made with ❤️ in India
         <br />
         {/* target="_blank" makes @solidjs/router's global anchor interceptor bail
             (it skips anchors with a target), so these reach the real static files

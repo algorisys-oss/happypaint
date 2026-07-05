@@ -204,6 +204,21 @@ body {
   color: var(--accent);
 }
 
+/* Version reads as inline text but is a tap target (check for updates). */
+.gallery__version {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--fg-muted);
+  text-decoration: underline dotted;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.gallery__version:hover {
+  color: var(--accent);
+}
+
 .gallery__grid {
   display: flex;
   flex-wrap: wrap;
