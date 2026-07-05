@@ -8,6 +8,7 @@ import CurveEditor from '../brush-panel/curve-editor';
 import GradientStops, { gradientStopsOf } from './gradient-stops';
 import {
   ADJUSTMENT_FILTER_START,
+  ADJUSTMENT_GEN_START,
   ADJUSTMENT_KINDS,
   ADJUSTMENT_LABELS,
   adjustmentsState,
@@ -23,6 +24,15 @@ import { pushEscape } from '../../utils/escape-stack';
 import './adjustments.css';
 
 /** Labelled slider + numeric stepper; an optional gradient track tints the bar. */
+const rgbToHex = (c: [number, number, number]) =>
+  '#' + c.map((v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0')).join('');
+const hexToRgb = (h: string): [number, number, number] => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(h.trim());
+  if (!m) return [1, 1, 1];
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+};
+
 const Slider: Component<{
   label: string;
   min: number;
@@ -543,6 +553,51 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
           White lines (for dark backgrounds)
         </label>
       </Match>
+
+      <Match when={props.kind === 'clouds' || props.kind === 'fog' || props.kind === 'smoke' || props.kind === 'nebula' || props.kind === 'starfield'}>
+        <Slider label="Scale" min={20} max={600} value={Math.round(p().genScale ?? 220)}
+          onInput={(v) => setAdjustmentParam({ genScale: v })} />
+        <Slider label="Detail" min={1} max={8} value={Math.round(p().genDetail ?? 5)}
+          onInput={(v) => setAdjustmentParam({ genDetail: v })} />
+        {pctSlider('Density', () => p().genDensity ?? 0.5, (v) => setAdjustmentParam({ genDensity: v }))}
+        {pctSlider('Softness', () => p().genSoftness ?? 0.5, (v) => setAdjustmentParam({ genSoftness: v }))}
+        {pctSlider('Swirl', () => p().genWarp ?? 0.25, (v) => setAdjustmentParam({ genWarp: v }))}
+        <div class="adj-row">
+          <span class="adj-row__label">Colours</span>
+          <input type="color" aria-label="Cloud colour low"
+            value={rgbToHex(p().genColorA ?? [1, 1, 1])}
+            onInput={(e) => setAdjustmentParam({ genColorA: hexToRgb(e.currentTarget.value) })} />
+          <input type="color" aria-label="Cloud colour high"
+            value={rgbToHex(p().genColorB ?? [1, 1, 1])}
+            onInput={(e) => setAdjustmentParam({ genColorB: hexToRgb(e.currentTarget.value) })} />
+        </div>
+        <button class="button adj-reroll" aria-label="Re-roll clouds"
+          onClick={() => setAdjustmentParam({ genSeed: Math.floor(Math.random() * 100000) + 1 })}>
+          🎲 Re-roll
+        </button>
+        <p class="adj-hint">Generates onto a new layer — fills the selection, or the whole canvas. Re-roll for a new pattern.</p>
+      </Match>
+
+      <Match when={props.kind === 'lightning'}>
+        {pctSlider('Start X', () => p().lgtStartX ?? 0.5, (v) => setAdjustmentParam({ lgtStartX: v }))}
+        {pctSlider('End X', () => p().lgtEndX ?? 0.5, (v) => setAdjustmentParam({ lgtEndX: v }))}
+        {pctSlider('Jaggedness', () => p().lgtJag ?? 0.5, (v) => setAdjustmentParam({ lgtJag: v }))}
+        {pctSlider('Branches', () => p().lgtBranch ?? 0.5, (v) => setAdjustmentParam({ lgtBranch: v }))}
+        {pctSlider('Glow', () => p().lgtGlow ?? 0.5, (v) => setAdjustmentParam({ lgtGlow: v }))}
+        <Slider label="Width" min={1} max={12} value={Math.round(p().lgtWidth ?? 3)}
+          onInput={(v) => setAdjustmentParam({ lgtWidth: v })} />
+        <div class="adj-row">
+          <span class="adj-row__label">Colour</span>
+          <input type="color" aria-label="Bolt colour"
+            value={rgbToHex(p().genColorB ?? [0.7, 0.85, 1])}
+            onInput={(e) => setAdjustmentParam({ genColorB: hexToRgb(e.currentTarget.value) })} />
+        </div>
+        <button class="button adj-reroll" aria-label="Re-roll lightning"
+          onClick={() => setAdjustmentParam({ genSeed: Math.floor(Math.random() * 100000) + 1 })}>
+          🎲 Re-roll
+        </button>
+        <p class="adj-hint">A branching bolt from top to bottom, onto a new layer. Re-roll for a new shape.</p>
+      </Match>
     </Switch>
   );
 };
@@ -622,7 +677,7 @@ const Adjustments: Component = () => {
             <For each={ADJUSTMENT_KINDS}>
               {(kind, i) => (
                 <>
-                  <Show when={i() === ADJUSTMENT_FILTER_START}>
+                  <Show when={i() === ADJUSTMENT_FILTER_START || i() === ADJUSTMENT_GEN_START}>
                     <div class="adjustments__divider" />
                   </Show>
                   <button class="adjustments__item" role="menuitem" onClick={() => startAdjustment(kind)}>

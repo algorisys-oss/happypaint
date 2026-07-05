@@ -36,7 +36,13 @@ export type AdjustmentKind =
   | 'chromatic-aberration'
   | 'halftone'
   | 'glitch'
-  | 'line-art';
+  | 'line-art'
+  | 'clouds'
+  | 'fog'
+  | 'smoke'
+  | 'nebula'
+  | 'starfield'
+  | 'lightning';
 
 /** A gradient-map colour stop: `pos` 0..1 along the tonal axis, straight RGB 0..1. */
 export interface GradientStop {
@@ -90,6 +96,23 @@ export interface AdjustmentParams {
   mono?: boolean; // noise · line-art (white lines instead of black) · halftone (black ink)
   // line-art also reuses: threshold (edge cutoff 0..1), radius (line thickness, texels)
   lineMode?: 'sobel' | 'xdog'; // line-art method (edges vs inky Difference-of-Gaussians)
+  // ── Procedural generators (docs/procedural-fx-spec.md) ── generate content
+  // onto a new layer; no source read. `clouds` = fractal value noise (fBm).
+  genScale?: number;   // base feature size, doc px (bigger = larger blobs)
+  genDetail?: number;  // fBm octaves 1..8
+  genDensity?: number; // coverage remap 0..1 (wispy → solid)
+  genSoftness?: number;// edge falloff 0..1
+  genWarp?: number;    // domain-warp strength 0..1 (swirl)
+  genColorA?: [number, number, number]; // ramp low (straight rgb 0..1)
+  genColorB?: [number, number, number]; // ramp high
+  genSeed?: number;    // reproducible seed
+  // lightning (branching bolt, drawn on a 2D canvas):
+  lgtStartX?: number;  // 0..1 doc fraction (bolt starts at top)
+  lgtEndX?: number;    // 0..1 doc fraction (bolt ends at bottom)
+  lgtJag?: number;     // 0..1 jaggedness
+  lgtBranch?: number;  // 0..1 branchiness
+  lgtGlow?: number;    // 0..1 glow radius
+  lgtWidth?: number;   // core width, doc px
 }
 
 /** Resolve a gradient-map's stops, lifting the legacy shadow/highlight pair. */
@@ -178,6 +201,36 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       // Default to XDoG (inkier, single clean contours); Sobel re-seeds its own
       // defaults when picked in the panel.
       return { threshold: 0.5, amount: 0.5, radius: 3, mono: false, lineMode: 'xdog' };
+    case 'clouds':
+      return {
+        genScale: 220, genDetail: 5, genDensity: 0.5, genSoftness: 0.5, genWarp: 0.25,
+        genColorA: [0.55, 0.6, 0.72], genColorB: [1, 1, 1], genSeed: 1,
+      };
+    case 'fog':
+      return {
+        genScale: 380, genDetail: 3, genDensity: 0.6, genSoftness: 0.85, genWarp: 0.1,
+        genColorA: [0.7, 0.72, 0.75], genColorB: [0.92, 0.93, 0.95], genSeed: 1,
+      };
+    case 'smoke':
+      return {
+        genScale: 200, genDetail: 6, genDensity: 0.42, genSoftness: 0.45, genWarp: 0.7,
+        genColorA: [0.12, 0.12, 0.14], genColorB: [0.5, 0.5, 0.54], genSeed: 1,
+      };
+    case 'nebula':
+      return {
+        genScale: 260, genDetail: 7, genDensity: 0.55, genSoftness: 0.6, genWarp: 0.6,
+        genColorA: [0.7, 0.1, 0.55], genColorB: [0.15, 0.75, 0.85], genSeed: 1,
+      };
+    case 'starfield':
+      return {
+        genScale: 14, genDetail: 1, genDensity: 0.5, genSoftness: 0.4, genWarp: 0,
+        genColorA: [0, 0, 0], genColorB: [1, 1, 1], genSeed: 1,
+      };
+    case 'lightning':
+      return {
+        lgtStartX: 0.5, lgtEndX: 0.5, lgtJag: 0.5, lgtBranch: 0.5, lgtGlow: 0.5, lgtWidth: 3,
+        genColorB: [0.7, 0.85, 1], genSeed: 1,
+      };
   }
 }
 
@@ -198,7 +251,13 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
     case 'invert':
     case 'threshold':
     case 'posterize':
-      return false; // always remaps
+    case 'clouds':
+    case 'fog':
+    case 'smoke':
+    case 'nebula':
+    case 'starfield':
+    case 'lightning':
+      return false; // always remaps / always generates
     case 'levels':
       return (p.inBlack ?? 0) === 0 && (p.inWhite ?? 1) === 1 && (p.gamma ?? 1) === 1 &&
         (p.outBlack ?? 0) === 0 && (p.outWhite ?? 1) === 1;
@@ -255,6 +314,85 @@ out vec4 outColor;
 float keepAt() { return u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0; }
 vec3 toWork(vec3 c) { return u_linear > 0.5 ? lin2srgb(c) : c; }
 vec3 fromWork(vec3 c) { return u_linear > 0.5 ? srgb2lin(c) : c; }`;
+
+// ── Procedural clouds: fractal value noise (fBm), no source read ──
+// Hash/value noise with domain warp; the noise value indexes a 2-stop colour
+// ramp and drives coverage (alpha). Seeded (u_seed) for reproducible re-roll.
+const CLOUDS_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_mask;
+uniform float u_maskMode;
+uniform vec2 u_res;      // doc size (px)
+uniform float u_scale;   // base feature size (px)
+uniform float u_octaves; // fBm octaves
+uniform float u_density; // coverage remap centre
+uniform float u_softness;// edge falloff
+uniform float u_warp;    // domain-warp strength
+uniform vec3 u_colA;
+uniform vec3 u_colB;
+uniform float u_seed;
+uniform float u_mode; // 0 = cloud field, 1 = starfield
+in vec2 v_uv;
+out vec4 outColor;
+
+float hash(vec2 p) {
+  p += u_seed * 37.0;
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f); // smoothstep
+  float a = hash(i), b = hash(i + vec2(1.0, 0.0));
+  float c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+float fbm(vec2 p) {
+  float sum = 0.0, amp = 0.5, tot = 0.0;
+  int oct = int(clamp(u_octaves, 1.0, 8.0));
+  for (int i = 0; i < 8; i++) {
+    if (i >= oct) break;
+    sum += amp * vnoise(p);
+    tot += amp;
+    p *= 2.0; amp *= 0.5;
+  }
+  return sum / max(tot, 1e-4);
+}
+
+void main() {
+  float mask = (u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0);
+  if (u_mode > 0.5) {
+    // ── Starfield: sparse bright points from thresholded per-cell hashes ──
+    vec2 g = v_uv * u_res / max(u_scale, 1.0);
+    vec2 cell = floor(g), f = fract(g);
+    float present = hash(cell);
+    float cov = 0.0;
+    if (present > 1.0 - u_density * 0.6) {
+      vec2 jit = vec2(hash(cell + 3.1), hash(cell + 7.7));      // star position in the cell
+      float bright = 0.35 + 0.65 * hash(cell + 5.5);            // per-star brightness
+      float d = length(f - jit);
+      float rad = mix(0.06, 0.42, u_softness);                  // glow size
+      cov = smoothstep(rad, 0.0, d) * bright;
+    }
+    cov *= mask;
+    outColor = vec4(u_colB * cov, cov);
+    return;
+  }
+  vec2 p = v_uv * u_res / max(u_scale, 1.0);
+  // Domain warp: offset the sample by a second, lower-freq noise field → swirl.
+  if (u_warp > 0.001) {
+    vec2 w = vec2(fbm(p + 11.3), fbm(p + 47.7)) - 0.5;
+    p += w * u_warp * 4.0;
+  }
+  float n = fbm(p);
+  // Remap noise → coverage around the density centre with a soft edge.
+  float edge = mix(0.02, 0.5, u_softness);
+  float cov = smoothstep(1.0 - u_density - edge, 1.0 - u_density + edge, n);
+  cov *= mask;
+  vec3 col = mix(u_colA, u_colB, n);
+  outColor = vec4(col * cov, cov); // premultiplied
+}`;
 
 const BRIGHTNESS_CONTRAST_SRC = `${HEAD}
 uniform float u_brightness;
@@ -748,6 +886,7 @@ export class AdjustmentRenderer {
       'line-art': createProgram(gl, VERTEX_SRC, LINE_ART_SRC),
       lum: createProgram(gl, VERTEX_SRC, LUM_SRC),
       xdog: createProgram(gl, VERTEX_SRC, XDOG_SRC),
+      clouds: createProgram(gl, VERTEX_SRC, CLOUDS_SRC),
     };
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('gl.createVertexArray returned null');
@@ -796,6 +935,15 @@ export class AdjustmentRenderer {
       case 'line-art':
         if (params.lineMode === 'xdog') this.runXDoG(src, dstFbo, doc, params);
         else this.runLineArt(src, dstFbo, doc, params);
+        break;
+      case 'clouds':
+      case 'fog':
+      case 'smoke':
+      case 'nebula':
+        this.runClouds(dstFbo, doc, params, mask, 0);
+        break;
+      case 'starfield':
+        this.runClouds(dstFbo, doc, params, mask, 1);
         break;
       default:
         this.runColor(kind, params, src, dstFbo, doc, mask);
@@ -873,6 +1021,44 @@ export class AdjustmentRenderer {
     }
     // Scene-linear docs: run the colour op in perceptual sRGB so it matches 8-bit.
     gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+  }
+
+  /** 1×1 white, lazily created — a bound fallback for samplers we don't use
+   *  (the clouds generator has no source texture). */
+  private white1?: WebGLTexture;
+  private whiteTex(): WebGLTexture {
+    if (!this.white1) {
+      const gl = this.gl;
+      const t = createTexture(gl, 1, 1);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.white1 = t;
+    }
+    return this.white1;
+  }
+
+  /** Procedural clouds (fBm) — synthesize into `dstFbo`, selection-masked. No
+   *  source read. Premultiplied output; the caller composites onto the layer. */
+  private runClouds(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null, mode: 0 | 1): void {
+    const gl = this.gl;
+    const program = this.programs.clouds;
+    gl.useProgram(program);
+    this.bindMask(program, mask, this.whiteTex());
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniform1f(u('u_mode'), mode);
+    gl.uniform2f(u('u_res'), doc.width, doc.height);
+    gl.uniform1f(u('u_scale'), Math.max(1, params.genScale ?? 220));
+    gl.uniform1f(u('u_octaves'), params.genDetail ?? 5);
+    gl.uniform1f(u('u_density'), params.genDensity ?? 0.5);
+    gl.uniform1f(u('u_softness'), params.genSoftness ?? 0.5);
+    gl.uniform1f(u('u_warp'), params.genWarp ?? 0.25);
+    const a = params.genColorA ?? [1, 1, 1];
+    const b = params.genColorB ?? [1, 1, 1];
+    gl.uniform3f(u('u_colA'), a[0], a[1], a[2]);
+    gl.uniform3f(u('u_colB'), b[0], b[1], b[2]);
+    gl.uniform1f(u('u_seed'), params.genSeed ?? 1);
     this.drawTo(dstFbo, doc);
   }
 

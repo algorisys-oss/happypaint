@@ -49,6 +49,7 @@ const TOC = [
   ['adjustment-layers', 'Adjustment layers'],
   ['selections', 'Selections & transform'],
   ['adjustments', 'Adjustments & filters'],
+  ['generate', 'Procedural FX (Generate)'],
   ['text', 'Text'],
   ['shapes', 'Shapes & QuickShape'],
   ['guides', 'Guides & symmetry'],
@@ -772,6 +773,27 @@ const Docs: Component = () => {
               { k: 'Camera', v: 'Capture a photo from your device camera straight onto a layer (editor) or as a new document (gallery) — live preview, front/rear toggle. Needs camera permission on a secure (https) page.' },
               { k: 'Copy / cut / paste', v: 'Ctrl/⌘+C / X / V on the selection (or the whole layer) via an internal clipboard; paste a system image with Ctrl/⌘+V.' },
               { k: 'Reference window', v: 'A floating companion panel: import a reference image, pan/zoom it, and eyedrop colours from it into your palette. Draggable/resizable; remembered per document.' },
+            ]}
+          />
+        </section>
+
+        <section id="generate">
+          <h2>Procedural FX (Generate)</h2>
+          <p>
+            The <strong>Adjustments</strong> menu (wand) ends with a
+            <strong>Generate</strong> group that synthesizes content onto a new
+            layer: <strong>Clouds</strong>, <strong>Fog</strong>,
+            <strong>Smoke</strong>, <strong>Nebula</strong> and
+            <strong>Starfield</strong> and <strong>Lightning</strong>, each with a live-preview panel.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'New layer', v: 'Every generator makes its own layer above the active one, so it never alters what is below.' },
+              { k: 'Region', v: 'With a selection active, the effect fills only the selection; otherwise the whole canvas.' },
+              { k: 'Controls', v: 'Scale (feature size), Detail (octaves), Density, Softness, Swirl (domain warp), and two colours the noise blends between.' },
+              { k: 'Re-roll', v: 'The 🎲 button picks a new random seed for a fresh pattern; the seed is saved, so the look is reproducible.' },
+              { k: 'Presets', v: 'Clouds/Fog/Smoke/Nebula share one fractal-noise field (different scale/detail/warp/colours); Starfield scatters sparse bright points.' },
+              { k: 'Lightning', v: 'A branching bolt (top→bottom, Start/End X positions), with Jaggedness, Branches, Glow, Width and colour — a glowing electric arc onto a new layer.' },
             ]}
           />
         </section>

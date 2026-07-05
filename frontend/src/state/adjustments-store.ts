@@ -38,6 +38,12 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   halftone: 'Halftone',
   glitch: 'Glitch',
   'line-art': 'Line Art (→ new layer)',
+  clouds: 'Clouds (→ new layer)',
+  fog: 'Fog (→ new layer)',
+  smoke: 'Smoke (→ new layer)',
+  nebula: 'Nebula (→ new layer)',
+  starfield: 'Starfield (→ new layer)',
+  lightning: 'Lightning (→ new layer)',
 };
 
 /** Display order in the menu (colour adjustments, then filters). */
@@ -63,10 +69,19 @@ export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
   'halftone',
   'glitch',
   'line-art',
+  'clouds',
+  'fog',
+  'smoke',
+  'nebula',
+  'starfield',
+  'lightning',
 ];
 
 /** Index where the "filter" group starts (for a menu divider). */
 export const ADJUSTMENT_FILTER_START = 12;
+
+/** Index where the procedural "generator" group starts (a second divider). */
+export const ADJUSTMENT_GEN_START = 21;
 
 let handler: AdjustmentHandler | null = null;
 

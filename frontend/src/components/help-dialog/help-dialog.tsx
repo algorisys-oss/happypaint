@@ -141,6 +141,15 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Procedural FX (Generate)',
+    rows: [
+      ['Adjustments (wand) → Generate', 'Clouds · Fog · Smoke · Nebula · Starfield · Lightning'],
+      ['Each', 'Generates onto a new layer; fills the selection or whole canvas'],
+      ['Controls', 'Scale · Detail · Density · Softness · Swirl + two colours'],
+      ['🎲 Re-roll', 'New random pattern (seed saved — reproducible)'],
+    ],
+  },
+  {
     title: 'Touch gestures (Procreate-style)',
     rows: [
       ['One finger', 'Paint with the active tool'],

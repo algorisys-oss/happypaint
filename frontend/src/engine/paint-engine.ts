@@ -26,6 +26,7 @@ import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isP
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
 import { rasterizeTexts, textSpecBounds, runsPlainText, scaleRunSizes } from './text/text-renderer';
+import { renderLightning } from './adjustments/lightning';
 import { Recorder } from './recording/recorder';
 import type { RecCommand, Recording } from './recording/recorder';
 
@@ -5238,9 +5239,11 @@ export class PaintEngine {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const params = defaultParams(kind);
 
-    // Line art (and future new-layer filters) preview onto a fresh layer above
-    // the source, leaving the original photo intact below.
-    if (kind === 'line-art') {
+    // Line art + procedural generators preview onto a fresh layer above the
+    // source, leaving everything below intact (generators are non-destructive
+    // by construction). Generators synthesize (no source read).
+    const NEW_LAYER_KINDS = new Set<AdjustmentKind>(['line-art', 'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lightning']);
+    if (NEW_LAYER_KINDS.has(kind)) {
       const loc = this.findNode(this.activeLayerId);
       const parentId = loc?.parent?.id ?? null;
       const index = loc ? loc.index + 1 : this.doc.layers.length;
@@ -5250,7 +5253,10 @@ export class PaintEngine {
         gl.deleteTexture(originalTexture);
         return null;
       }
-      const newLayer = createLayer(gl, this.doc.width, this.doc.height, 'Line art');
+      const GEN_NAMES: Partial<Record<AdjustmentKind, string>> = {
+        clouds: 'Clouds', fog: 'Fog', smoke: 'Smoke', nebula: 'Nebula', starfield: 'Starfield', lightning: 'Lightning',
+      };
+      const newLayer = createLayer(gl, this.doc.width, this.doc.height, GEN_NAMES[kind] ?? 'Line art');
       container.splice(index, 0, newLayer);
       const sourceLayerId = layer.id;
       this.activeLayerId = newLayer.id;
@@ -5277,6 +5283,13 @@ export class PaintEngine {
     if (isIdentity(s.kind, params)) {
       // Restore the untouched original.
       this.blitTo(s.originalFbo, layer.framebuffer);
+    } else if (s.kind === 'lightning') {
+      // Geometry generator: draw the bolt on a 2D canvas (glow via shadowBlur)
+      // and upload into the layer — no source shader. Selection masking is a
+      // follow-up (bolts are thin; P3 fills the layer).
+      // texImage2D replaces the whole texture (transparent bg + bolt) — no clear.
+      const bolt = renderLightning(this.doc.width, this.doc.height, params);
+      this.uploadCanvasToLayer(layer, bolt);
     } else {
       this.adjustRenderer.apply(
         s.kind, params, s.originalTexture, layer.framebuffer, this.doc, this.activeSelectionTexture(),
