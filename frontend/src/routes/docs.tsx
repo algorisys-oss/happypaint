@@ -689,8 +689,8 @@ const Docs: Component = () => {
             <em>Font name</em> (e.g. <code>Pacifico</code> — it must match the{' '}
             <code>family=</code> in the URL, or the text falls back to a default),
             paste the link into <em>Font / Google Fonts URL</em>, and click{' '}
-            <strong>Add</strong>. The font is fetched live from Google, so it needs
-            an internet connection to load.
+            <strong>Add</strong>. Adding the font needs an internet connection,
+            but once loaded it is cached by the app and keeps rendering offline.
           </p>
           <p>
             <strong>Upload a font file (from your computer — works offline).</strong>{' '}
@@ -699,7 +699,7 @@ const Docs: Component = () => {
             downloaded, or that isn’t on Google Fonts. The file is stored with the
             app, so it keeps working with no connection. (You can also paste a
             direct link to a font file in the URL field; there the name is just a
-            friendly label.)
+            friendly label — the file is downloaded and stored the same way.)
           </p>
         </section>
 

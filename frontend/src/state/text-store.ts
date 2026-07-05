@@ -1,13 +1,17 @@
 import { createStore } from 'solid-js/store';
 import type { TextAlign, TextSpec } from '../engine/text/text-renderer';
 import { DEFAULT_TEXT } from '../engine/text/text-renderer';
+import { deleteFontSrc, loadFontSrc, putFontSrc } from '../storage/font-db';
 
 /**
  * Text store — the active text styling (used for new text and as the editor's
  * defaults) plus the user's custom fonts. Built-in fonts are system/web-safe
  * stacks (zero bundle weight); custom fonts are loaded from uploaded files or a
- * URL via the CSS Font Loading API and persisted to localStorage so they survive
- * reloads.
+ * URL via the CSS Font Loading API and persisted so they survive reloads:
+ * metadata in localStorage (synchronous at startup), font bytes in IndexedDB
+ * (`storage/font-db.ts` — localStorage's ~5 MB quota silently dropped large
+ * fonts pre-0.137.1), falling back to inline bytes when IndexedDB is
+ * unavailable.
  */
 
 export interface FontOption {
@@ -17,10 +21,20 @@ export interface FontOption {
   family: string;
 }
 
+/** Sentinel `src` in localStorage marking "font bytes live in the font DB". */
+const SRC_IN_DB = 'idb';
+
 /** A persisted custom font: how to re-register it on startup. */
 interface CustomFont extends FontOption {
   /** 'file'/'url' → a FontFace from `src`; 'css' → inject a stylesheet `src`. */
   kind: 'file' | 'url' | 'css';
+  /**
+   * 'file'/'url' fonts are downloaded at add time and stored as a data: URL —
+   * normally in IndexedDB (`src` is the SRC_IN_DB sentinel), inline here only
+   * when IndexedDB is unavailable. A remote URL remains only when CORS blocked
+   * the add-time fetch. 'css' stays a remote stylesheet URL — the service
+   * worker's runtime cache (vite.config.ts) keeps those working offline.
+   */
   src: string;
 }
 
@@ -149,7 +163,9 @@ async function registerFont(f: CustomFont): Promise<void> {
     }
     return;
   }
-  const face = new FontFace(f.family, `url("${f.src}")`);
+  const src = f.src === SRC_IN_DB ? await loadFontSrc(f.family) : f.src;
+  if (!src) return; // bytes gone (site data cleared) — rasterize falls back
+  const face = new FontFace(f.family, `url("${src}")`);
   document.fonts.add(face);
   await face.load().catch(() => {
     /* leave it added; rasterize falls back to the next stack entry */
@@ -168,28 +184,56 @@ export async function addFontFromFile(file: File): Promise<FontOption | null> {
   const label = file.name.replace(/\.[a-z0-9]+$/i, '');
   const font: CustomFont = { kind: 'file', label, family: familyId(label), src: dataUrl };
   await registerFont(font);
-  persistFont(font);
+  await persistFont(font);
   return { label: font.label, family: font.family };
 }
 
+/** Download a URL and return its bytes as a data: URL, or null (CORS/offline). */
+async function fetchAsDataUrl(url: string): Promise<string | null> {
+  try {
+    const res = await fetch(url, { mode: 'cors' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result as string);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Add a custom font from a URL. A direct font file (.ttf/.otf/.woff2) loads via
- * FontFace under `label`. A stylesheet URL (e.g. Google Fonts) is injected as a
- * <link> and the family is the provided `label` exactly (the CSS @font-face name).
+ * Add a custom font from a URL. A direct font file (.ttf/.otf/.woff2) is
+ * downloaded and persisted as embedded bytes (so it keeps working offline),
+ * falling back to loading from the remote URL if the host blocks CORS. A
+ * stylesheet URL (e.g. Google Fonts) is injected as a <link> and the family is
+ * the provided `label` exactly (the CSS @font-face name).
  */
 export async function addFontFromUrl(label: string, url: string): Promise<FontOption | null> {
   if (!label.trim() || !url.trim()) return null;
   const isCss = /\.css(\?|$)/i.test(url) || /fonts\.googleapis\.com/i.test(url);
   const font: CustomFont = isCss
     ? { kind: 'css', label, family: `"${label}"`, src: url }
-    : { kind: 'url', label, family: familyId(label), src: url };
+    : { kind: 'url', label, family: familyId(label), src: (await fetchAsDataUrl(url)) ?? url };
   await registerFont(font);
-  persistFont(font);
+  await persistFont(font);
   return { label: font.label, family: font.family };
 }
 
-function persistFont(font: CustomFont): void {
-  const next = [...state.customFonts.filter((f) => f.family !== font.family), font];
+/**
+ * Persist a font: bytes (a data: URL) go to IndexedDB with only the sentinel
+ * in localStorage; if IndexedDB fails, the bytes stay inline in localStorage
+ * (best-effort — saveJson swallows a quota overflow, matching old behavior).
+ */
+async function persistFont(font: CustomFont): Promise<void> {
+  let stored = font;
+  if (font.src.startsWith('data:') && (await putFontSrc(font.family, font.src))) {
+    stored = { ...font, src: SRC_IN_DB };
+  }
+  const next = [...state.customFonts.filter((f) => f.family !== font.family), stored];
   setState('customFonts', next);
   saveJson(FONTS_KEY, next);
 }
@@ -198,6 +242,7 @@ export function removeCustomFont(family: string): void {
   const next = state.customFonts.filter((f) => f.family !== family);
   setState('customFonts', next);
   saveJson(FONTS_KEY, next);
+  void deleteFontSrc(family);
 }
 
 /** Ensure a family's glyphs are loaded before rasterizing (best-effort). */
@@ -210,5 +255,23 @@ export async function ensureFontReady(spec: TextSpec): Promise<void> {
   }
 }
 
-// Re-register persisted custom fonts on startup.
-void Promise.all(state.customFonts.map(registerFont));
+// Re-register persisted custom fonts on startup, migrating pre-v0.137.1
+// shapes as they're met: a still-remote 'url' font is downloaded and stored
+// (it used to re-fetch every session — offline it silently fell back); inline
+// data: bytes move from localStorage into the font DB via persistFont.
+void Promise.all(
+  state.customFonts.map(async (f) => {
+    if (f.kind === 'url' && f.src !== SRC_IN_DB && !f.src.startsWith('data:')) {
+      const data = await fetchAsDataUrl(f.src);
+      if (data) {
+        const upgraded = { ...f, src: data };
+        await registerFont(upgraded);
+        await persistFont(upgraded);
+        return;
+      }
+    } else if (f.src.startsWith('data:')) {
+      await persistFont(f); // inline bytes → font DB (localStorage shrinks)
+    }
+    await registerFont(f);
+  }),
+);

@@ -22,7 +22,30 @@ export default defineConfig({
       injectRegister: null,
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // woff alongside woff2: @fontsource emits both, and a fallback that
+        // isn't precached is a fallback that 404s offline on older browsers.
+        globPatterns: ['**/*.{js,css,html,svg,png,woff,woff2}'],
+        // Google Fonts added via the Text panel (a fonts.googleapis.com
+        // stylesheet URL) are network-loaded; cache them at runtime so a font
+        // used once keeps rendering offline. Stylesheet: stale-while-revalidate
+        // (Google rotates the CSS to serve newer formats). Font binaries:
+        // cache-first (immutable, hashed URLs) with a long expiry.
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+            handler: 'StaleWhileRevalidate',
+            options: { cacheName: 'google-fonts-stylesheets' },
+          },
+          {
+            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'google-fonts-webfonts',
+              cacheableResponse: { statuses: [0, 200] },
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            },
+          },
+        ],
         // The WebGL bundle is sizeable — don't skip precaching it.
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         cleanupOutdatedCaches: true,

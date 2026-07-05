@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.137.1](0.137.1.md) — Custom fonts now work fully offline (URL fonts embedded + Google Fonts runtime-cached)
 - [0.137.0](0.137.0.md) — Press profiles: proof and separate through your printer's .icc
 - [0.136.4](0.136.4.md) — Change the paper on an existing document (Document properties)
 - [0.136.3](0.136.3.md) — Metallic strength slider + Metals colour swatches
