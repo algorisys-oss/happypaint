@@ -36,13 +36,23 @@ const Gallery: Component = () => {
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cameraOpen, setCameraOpen] = createSignal(false);
 
-  // Object URLs for thumbnails, revoked on route teardown.
-  const urls: string[] = [];
-  onCleanup(() => urls.forEach((u) => URL.revokeObjectURL(u)));
+  // One STABLE object URL per doc, created lazily and cached (never re-created on
+  // re-render), revoked on route teardown. Re-creating URLs each render — plus
+  // decoding every card's blob at once — is what made iPadOS intermittently drop
+  // thumbnails to a broken "?" (its decoded-image memory cap evicts some). The
+  // cache + `loading="lazy"` on the <img> keep only on-screen thumbnails decoded.
+  const urlCache = new Map<string, string>();
+  onCleanup(() => urlCache.forEach((u) => URL.revokeObjectURL(u)));
+  // Thumbnails whose <img> still failed to decode — fall back to the "empty" card
+  // rather than the browser's broken-image "?" glyph.
+  const [brokenThumb, setBrokenThumb] = createSignal<Set<string>>(new Set());
   const thumbUrl = (doc: StoredDocMeta) => {
-    if (!doc.thumbnail) return null;
-    const url = URL.createObjectURL(doc.thumbnail);
-    urls.push(url);
+    if (!doc.thumbnail || brokenThumb().has(doc.id)) return null;
+    let url = urlCache.get(doc.id);
+    if (!url) {
+      url = URL.createObjectURL(doc.thumbnail);
+      urlCache.set(doc.id, url);
+    }
     return url;
   };
 
@@ -219,7 +229,15 @@ const Gallery: Component = () => {
             <div class="doc-card" onClick={() => navigate(`/editor/${doc.id}`)}>
               <div class="doc-card__thumb">
                 <Show when={thumbUrl(doc)} fallback={<span class="doc-card__empty">empty</span>}>
-                  {(url) => <img src={url()} alt={doc.name} />}
+                  {(url) => (
+                    <img
+                      src={url()}
+                      alt={doc.name}
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => setBrokenThumb((s) => new Set(s).add(doc.id))}
+                    />
+                  )}
                 </Show>
               </div>
               <div class="doc-card__info">
