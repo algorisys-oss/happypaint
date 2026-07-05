@@ -313,8 +313,10 @@
 }
 
 /* Compact: drop the non-essential sections on narrow screens and reveal the
-   "…" overflow trigger that brings them back. */
-@media (max-width: 760px) {
+   "…" overflow trigger that brings them back. 900px matches the app-wide
+   tablet-portrait breakpoint (the layer drawer, topbar kebab) so an iPad in
+   portrait — which is wider than 760px — actually gets the compact bar. */
+@media (max-width: 900px) {
   .statusbar__hide-sm {
     display: none;
   }

@@ -30,7 +30,11 @@ export interface FloatPos {
 const KEY = 'happypaint:panel-layout';
 export const DOCK_MIN_W = 190;
 export const DOCK_MAX_W = 400;
-const DOCK_DEFAULT_W = 232;
+const DOCK_DEFAULT_W = 280;
+// The pre-v0.142.4 default. A persisted width still sitting exactly here means
+// the user never resized the dock, so we upgrade it to the new, roomier default
+// (the docked layer panel was too narrow to show every row option on a tablet).
+const LEGACY_DOCK_DEFAULT_W = 232;
 
 interface Layout {
   layers: Placement;
@@ -86,10 +90,13 @@ function load(): Layout {
     }
     const w = obj['width'] as Record<DockSide, number> | undefined;
     if (w && typeof w.left === 'number' && typeof w.right === 'number') {
-      out.width = {
-        left: Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, w.left)),
-        right: Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, w.right)),
-      };
+      // A width still at the legacy default = never customised → adopt the new
+      // default; anything else the user chose is kept (just clamped).
+      const upgrade = (n: number) =>
+        n === LEGACY_DOCK_DEFAULT_W
+          ? DOCK_DEFAULT_W
+          : Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, n));
+      out.width = { left: upgrade(w.left), right: upgrade(w.right) };
     }
     const ids = ['layers', 'brush', 'library', 'reference', 'color', 'palettes'] as const;
     const o = obj['order'] as Record<DockSide, DockPanelId[]> | undefined;

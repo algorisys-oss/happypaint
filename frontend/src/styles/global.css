@@ -2626,7 +2626,7 @@ body {
 
 /* ── Layer panel ── */
 .layer-panel {
-  width: 260px;
+  width: 280px;
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
