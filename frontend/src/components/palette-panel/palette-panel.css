@@ -1,0 +1,168 @@
+.palette-panel {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: 258px;
+  max-height: min(72vh, 560px);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px var(--shadow);
+  overflow: hidden;
+}
+
+.palette-panel__title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--fg-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+.palette-panel__title:active {
+  cursor: grabbing;
+}
+.palette-panel__grip {
+  flex-shrink: 0;
+}
+.palette-panel__title-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.palette-panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.5rem;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.palette-panel__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.palette-panel__card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.35rem 0.4rem;
+  cursor: pointer;
+  background: var(--bg);
+}
+.palette-panel__card.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.palette-panel__card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.palette-panel__card-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.palette-panel__card-name-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.1rem 0.25rem;
+  font: inherit;
+  font-size: 0.8rem;
+}
+.palette-panel__card-count {
+  color: var(--fg-muted);
+  font-size: 0.68rem;
+  flex-shrink: 0;
+}
+.palette-panel__card-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+.palette-panel__card-actions .button--icon {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+}
+
+.palette-panel__card-preview {
+  display: flex;
+  gap: 2px;
+  margin-top: 0.3rem;
+}
+.palette-panel__card-preview span {
+  flex: 1;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.palette-panel__active {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+.palette-panel__active-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+}
+.palette-panel__active-head .button--icon {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0;
+}
+
+.color-picker__grid--large .color-picker__swatch {
+  width: 26px;
+  height: 26px;
+}
+
+.palette-panel__hint {
+  color: var(--fg-muted);
+  font-size: 0.68rem;
+}
+
+/* Docked section: fill the section, no fixed positioning/width. */
+.palette-panel--docked {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.palette-panel--docked .palette-panel__body {
+  flex: 1;
+}

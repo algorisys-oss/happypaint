@@ -14,7 +14,7 @@ import { setPickerPos } from './color-store';
  * pre-existing persistence in color-store).
  */
 
-export type DockPanelId = 'layers' | 'brush' | 'library' | 'reference' | 'color';
+export type DockPanelId = 'layers' | 'brush' | 'library' | 'reference' | 'color' | 'palettes';
 export type DockSide = 'left' | 'right';
 
 export type Placement =
@@ -38,6 +38,7 @@ interface Layout {
   library: Placement;
   reference: Placement;
   color: Placement;
+  palettes: Placement;
   width: Record<DockSide, number>;
   /** Vertical order of panels within each side dock (top → bottom). */
   order: Record<DockSide, DockPanelId[]>;
@@ -57,11 +58,12 @@ const DEFAULTS: Layout = {
   library: { kind: 'home' }, // centred modal
   reference: { kind: 'home' }, // its classic floating window (reference-store pos)
   color: { kind: 'home' }, // anchored toolbar popover / floating via pickerPos
+  palettes: { kind: 'home' }, // its floating window (palette-panel pos)
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
   order: { left: [], right: [] },
-  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1 },
-  collapsed: { layers: false, brush: false, library: false, reference: false, color: false },
-  open: { layers: true, brush: false, library: false, reference: false, color: false },
+  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1 },
+  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false },
+  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false },
   toolsDock: null,
 };
 
@@ -72,7 +74,7 @@ function load(): Layout {
     const obj = JSON.parse(raw) as Record<string, unknown>;
     if (typeof obj !== 'object' || obj === null) return structuredClone(DEFAULTS);
     const out = structuredClone(DEFAULTS);
-    for (const id of ['layers', 'brush', 'library', 'reference', 'color'] as const) {
+    for (const id of ['layers', 'brush', 'library', 'reference', 'color', 'palettes'] as const) {
       const v = obj[id];
       if (v && typeof v === 'object' && 'kind' in (v as object)) {
         out[id] = v as Placement; // v2 format
@@ -89,7 +91,7 @@ function load(): Layout {
         right: Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, w.right)),
       };
     }
-    const ids = ['layers', 'brush', 'library', 'reference', 'color'] as const;
+    const ids = ['layers', 'brush', 'library', 'reference', 'color', 'palettes'] as const;
     const o = obj['order'] as Record<DockSide, DockPanelId[]> | undefined;
     if (o && Array.isArray(o.left) && Array.isArray(o.right)) {
       out.order = {
@@ -151,7 +153,7 @@ export function panelFloat(id: DockPanelId): FloatPos | null {
 
 /** Panels docked to a side, top → bottom (per the persisted section order). */
 export function panelsDockedTo(side: DockSide): DockPanelId[] {
-  const docked = (['layers', 'brush', 'library', 'reference', 'color'] as const).filter((id) => dockSideOf(id) === side);
+  const docked = (['layers', 'brush', 'library', 'reference', 'color', 'palettes'] as const).filter((id) => dockSideOf(id) === side);
   const order = layout.order[side];
   return [...docked].sort((a, b) => {
     const ia = order.indexOf(a);

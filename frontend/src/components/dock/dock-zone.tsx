@@ -4,6 +4,7 @@ import LayerPanel from '../layer-panel/layer-panel';
 import { BrushPanelBody, brushMaximized, ColorPanelBody, setBrushPanelEl, setColorPanelEl } from '../toolbar/toolbar';
 import { BrushLibraryBody, brushLibraryOpen } from '../brush-panel/brush-library';
 import { ReferenceBody, setRefPanelEl } from '../reference-window/reference-window';
+import { PalettePanelBody, setPalettePanelEl } from '../palette-panel/palette-panel';
 import type { DockPanelId, DockSide } from '../../state/dock-store';
 import {
   dockPreview,
@@ -34,6 +35,7 @@ const PANEL_LABEL: Record<DockPanelId, string> = {
   library: 'Brushes',
   reference: 'Reference',
   color: 'Color',
+  palettes: 'Palettes',
 };
 
 const isOpen = (id: DockPanelId): boolean =>
@@ -45,7 +47,9 @@ const isOpen = (id: DockPanelId): boolean =>
         ? uiState.referenceOpen
         : id === 'color'
           ? colorState.pickerOpen
-          : brushLibraryOpen();
+          : id === 'palettes'
+            ? uiState.palettesOpen
+            : brushLibraryOpen();
 
 const DockZone: Component<{ side: DockSide }> = (props) => {
   const openIds = () => panelsDockedTo(props.side).filter(isOpen);
@@ -175,6 +179,11 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
                   <Show when={id === 'color'}>
                     <div ref={setColorPanelEl} class="toolbar__color-popover toolbar__color-popover--docked">
                       <ColorPanelBody docked />
+                    </div>
+                  </Show>
+                  <Show when={id === 'palettes'}>
+                    <div ref={setPalettePanelEl} class="palette-panel--docked">
+                      <PalettePanelBody docked />
                     </div>
                   </Show>
                 </Show>

@@ -28,6 +28,7 @@ import BrushHud from '../components/brush-hud/brush-hud';
 import ColorDropHud from '../components/color-drop/color-drop-hud';
 import TextPanel from '../components/text-panel/text-panel';
 import ReferenceWindow from '../components/reference-window/reference-window';
+import PalettePanel from '../components/palette-panel/palette-panel';
 import { loadReference } from '../state/reference-store';
 import PaintCanvas from '../components/canvas/paint-canvas';
 import HelpDialog from '../components/help-dialog/help-dialog';
@@ -59,7 +60,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
-import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
 import { dockPreview, dockWidth, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen } from '../components/brush-panel/brush-library';
 import DockZone from '../components/dock/dock-zone';
@@ -240,12 +241,14 @@ const Editor: Component = () => {
     if (placement('library').kind !== 'home' && panelOpenSaved('library')) openBrushLibrary();
     if (placement('reference').kind !== 'home' && panelOpenSaved('reference')) toggleReference(true);
     if (placement('color').kind === 'dock' && panelOpenSaved('color')) togglePicker(true);
+    if (placement('palettes').kind !== 'home' && panelOpenSaved('palettes')) togglePalettes(true);
   });
   createEffect(() => savePanelOpen('layers', uiState.layersPanelOpen));
   createEffect(() => savePanelOpen('brush', uiState.brushPanelOpen));
   createEffect(() => savePanelOpen('library', brushLibraryOpen()));
   createEffect(() => savePanelOpen('reference', uiState.referenceOpen));
   createEffect(() => savePanelOpen('color', colorState.pickerOpen));
+  createEffect(() => savePanelOpen('palettes', uiState.palettesOpen));
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cloudMode, setCloudMode] = createSignal<'save' | 'load'>('save');
   const [cameraOpen, setCameraOpen] = createSignal(false);
@@ -918,6 +921,10 @@ const Editor: Component = () => {
                 {/* Floating reference window; when docked, DockZone hosts it. */}
                 <Show when={uiState.referenceOpen && placement('reference').kind !== 'dock'}>
                   <ReferenceWindow />
+                </Show>
+                {/* Floating palettes panel; when docked, DockZone hosts it. */}
+                <Show when={uiState.palettesOpen && placement('palettes').kind !== 'dock'}>
+                  <PalettePanel />
                 </Show>
               </div>
               <Show when={!uiState.chromeHidden && !isCompact()}>

@@ -2052,15 +2052,15 @@ body {
   display: inline-flex;
 }
 
-/* ── Palette management bar (dropdown + rename/new/duplicate/delete) ── */
+/* ── Palette bar in the picker (dropdown + Manage; management lives in the
+      Palettes panel) ── */
 .color-picker__palette-bar {
   display: flex;
   align-items: center;
   gap: 3px;
 }
 
-.color-picker__palette-select,
-.color-picker__palette-name {
+.color-picker__palette-select {
   flex: 1;
   min-width: 0;
   background: var(--bg);
@@ -2096,49 +2096,7 @@ body {
   padding: 2px 0;
 }
 
-.color-picker__palette-menu-wrap {
-  position: relative;
-}
 
-.color-picker__palette-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 30;
-  min-width: 170px;
-  background: var(--bg-raised, var(--bg));
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 4px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-  display: flex;
-  flex-direction: column;
-}
-
-.color-picker__palette-menu button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: none;
-  border: none;
-  color: var(--fg);
-  font: inherit;
-  font-size: 0.78rem;
-  text-align: left;
-  padding: 5px 7px;
-  border-radius: 5px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.color-picker__palette-menu button:hover {
-  background: var(--bg-hover, rgba(128, 128, 128, 0.15));
-}
-
-.color-picker__menu-hint {
-  color: var(--fg-muted);
-  font-size: 0.66rem;
-}
 
 /* ── Tooltips (instant, styled; data-tip attribute) ── */
 [data-tip] {
@@ -3584,7 +3542,8 @@ body {
   .toolbar__color-popover,
   .toolbar__guides-panel,
   .text-panel,
-  .adj-panel {
+  .adj-panel,
+  .palette-panel {
     position: fixed !important;
     left: 0 !important;
     right: 0 !important;

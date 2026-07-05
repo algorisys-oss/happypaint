@@ -118,6 +118,8 @@ interface UiState {
   settingsOpen: boolean;
   /** Floating reference-image window (import + pan/zoom + colour-pick). */
   referenceOpen: boolean;
+  /** Palette management panel (cards, import/export, from-image). */
+  palettesOpen: boolean;
   toolbar: ToolbarLayout;
   /** Transient status message shown briefly as a toast (null = hidden). */
   notice: string | null;
@@ -138,6 +140,7 @@ const [state, setState] = createStore<UiState>({
   helpOpen: false,
   settingsOpen: false,
   referenceOpen: false,
+  palettesOpen: false,
   toolbar: loadToolbar(),
   notice: null,
 });
@@ -215,6 +218,10 @@ export function toggleSettings(open?: boolean): void {
 
 export function toggleReference(open?: boolean): void {
   setState('referenceOpen', (current) => open ?? !current);
+}
+
+export function togglePalettes(open?: boolean): void {
+  setState('palettesOpen', (current) => open ?? !current);
 }
 
 function persistToolbar(): void {

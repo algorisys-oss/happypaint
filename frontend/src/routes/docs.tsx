@@ -515,18 +515,20 @@ const Docs: Component = () => {
           <h3>Palettes</h3>
           <p>
             Swatches live in <strong>named palettes</strong> (Procreate-style):
-            keep one palette per project or per artwork and switch between them
-            with the dropdown above the swatch grid. The <strong>+</strong> next
-            to the hex field saves the current colour into the active palette;
-            everything persists in the browser across sessions.
+            keep one palette per project or per artwork. The picker stays
+            lightweight — a dropdown to switch palettes and the swatch grid —
+            while the <strong>Palettes panel</strong> (the ⚙ Manage button, or
+            dock it beside Layers) holds everything else. The <strong>+</strong>{' '}
+            next to the hex field saves the current colour into the active
+            palette; everything persists in the browser across sessions.
           </p>
           <PropTable
             rows={[
-              { k: 'Manage', v: 'The bar above the swatches: rename (pencil), new (+), duplicate, delete. Any number of palettes.' },
-              { k: 'Reorder', v: 'Drag a swatch to rearrange it within the palette; a plain tap still picks the colour, hover shows a ✕ to remove.' },
-              { k: 'Import', v: '⋮ menu → Import palette… — opens Procreate .swatches, Photoshop .aco, Adobe .ase and GIMP .gpl files; each palette in the file arrives as its own named palette.' },
-              { k: 'Export', v: '⋮ menu → Export .swatches — writes the active palette as a Procreate-compatible .swatches file (first 30 colours).' },
-              { k: 'From image', v: '⋮ menu → New from image… — extracts up to 30 representative colours from a photo (median-cut over a thumbnail) into a new palette named after the file.' },
+              { k: 'In the picker', v: 'Switch palettes with the dropdown; tap a swatch to paint with it, drag to reorder, hover for ✕ to remove.' },
+              { k: 'Palettes panel', v: 'One card per palette (tap to activate, preview strip, colour count) with rename, duplicate, export and delete; a roomy grid for the active palette below. Drag its title bar to float or dock it.' },
+              { k: 'Import', v: 'Panel header → Import — opens Procreate .swatches, Photoshop .aco, Adobe .ase and GIMP .gpl files; each palette in the file arrives as its own named palette.' },
+              { k: 'Export', v: 'On each card → writes that palette as a Procreate-compatible .swatches file (first 30 colours).' },
+              { k: 'From image', v: 'Panel header → New from image — extracts up to 30 representative colours from a photo (median-cut) into a new palette named after the file.' },
             ]}
           />
         </section>
