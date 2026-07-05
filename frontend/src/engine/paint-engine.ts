@@ -96,6 +96,8 @@ export interface InitialNode {
   alphaLock?: boolean;
   metallic?: number;
   inheritAlpha?: boolean;
+  holdFrames?: number;
+  animRole?: 'background' | 'foreground';
   bitmap?: ImageBitmap;
   /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
    *  save-cache so the first autosave after open re-encodes nothing. */
@@ -187,6 +189,8 @@ export interface LayerMeta {
   /** False ⇒ the mask is disabled (kept but not applied). */
   maskEnabled: boolean;
   /** Present for groups (bottom-to-top, like the engine). */
+  holdFrames?: number;
+  animRole?: 'background' | 'foreground';
   children?: LayerMeta[];
   /** Present & non-empty ⇒ a text (vector/object) layer; the editable objects. */
   texts?: TextSpec[];
@@ -210,6 +214,8 @@ export interface SerializedNode {
   alphaLock?: boolean;
   metallic?: number;
   inheritAlpha?: boolean;
+  holdFrames?: number;
+  animRole?: 'background' | 'foreground';
   /** @deprecated pre-tiling full-canvas PNG; new saves write `tiles` instead. */
   png?: Blob;
   /** Layer pixels as non-empty 256² tiles (v0.134.4+; [] = blank layer). */
@@ -250,6 +256,8 @@ export interface FileLayerData {
   bbox?: { x: number; y: number; width: number; height: number };
   /** Cropped PNG (straight alpha); omitted for groups and empty layers. */
   png?: Blob;
+  holdFrames?: number;
+  animRole?: 'background' | 'foreground';
   /** Tiled pixels (serializeLayersTiled, file format v7); bbox/png absent. */
   tiles?: TilePng[];
   /** Tiled mask coverage (v8+, serializeLayersTiled); maskPng absent then. */
@@ -2708,6 +2716,8 @@ export class PaintEngine {
       hasMask: isGroup(n) ? false : !!n.maskTexture,
       maskActive: isGroup(n) ? false : n.maskActive,
       maskEnabled: isGroup(n) ? true : n.maskEnabled !== false,
+      holdFrames: n.holdFrames,
+      animRole: n.animRole,
       children: isGroup(n) ? n.children.map(meta) : undefined,
       texts: isGroup(n) ? undefined : n.texts,
       paths: isGroup(n) ? undefined : n.paths,
@@ -4675,6 +4685,8 @@ export class PaintEngine {
           visible: node.visible,
           opacity: node.opacity,
           blendMode: node.blendMode,
+          holdFrames: node.holdFrames,
+          animRole: node.animRole,
           children,
         });
       } else {
@@ -4735,6 +4747,8 @@ export class PaintEngine {
       alphaLock: layer.alphaLock,
       metallic: layer.metallic,
       inheritAlpha: layer.inheritAlpha,
+      holdFrames: layer.holdFrames,
+      animRole: layer.animRole,
       texts: layer.texts,
       paths: layer.paths,
       adjustmentKind: layer.adjustmentKind,
@@ -4860,6 +4874,8 @@ export class PaintEngine {
       layer.alphaLock = s.alphaLock ?? false;
       layer.metallic = s.metallic;
       layer.inheritAlpha = s.inheritAlpha ?? false;
+      layer.holdFrames = s.holdFrames;
+      layer.animRole = s.animRole;
       const texts = normalizeTexts(s);
       if (texts) layer.texts = texts;
       if (s.paths && s.paths.length > 0) layer.paths = s.paths;
@@ -4905,6 +4921,8 @@ export class PaintEngine {
       group.visible = s.visible;
       group.opacity = s.opacity;
       group.blendMode = s.blendMode;
+      group.holdFrames = s.holdFrames;
+      group.animRole = s.animRole;
       group.children = s.children.map(buildLayer);
       return group;
     });
@@ -5404,6 +5422,61 @@ export class PaintEngine {
    *  (dark theme keeps the classic near-black, light theme a neutral gray). */
   setStageColor(rgb: [number, number, number]): void {
     this.compositor.stageColor = rgb;
+  }
+
+  /**
+   * Animation Assist (docs/animation-spec.md): present-only frame preview.
+   * soloIds composite normally (the current frame); alwaysIds are the
+   * background/foreground roles; ghosts are onion skins (opacity + tint).
+   * Null restores normal compositing. Never touches layer state/history.
+   */
+  setAnimationPreview(
+    p: {
+      soloIds: string[];
+      alwaysIds: string[];
+      ghosts?: { id: string; opacity: number; tint?: [number, number, number] | null }[];
+    } | null,
+  ): void {
+    this.compositor.animPreview = p
+      ? {
+          solo: new Set(p.soloIds),
+          always: new Set(p.alwaysIds),
+          ghosts: new Map((p.ghosts ?? []).map((g) => [g.id, { opacity: g.opacity, tint: g.tint ?? null }])),
+        }
+      : null;
+    this.options.onNeedsRender?.();
+  }
+
+  /** Set a node's animation metadata (hold slots / background–foreground
+   *  role); a role is exclusive — setting it clears the same role elsewhere. */
+  setNodeAnimMeta(id: string, meta: { holdFrames?: number | null; animRole?: 'background' | 'foreground' | null }): void {
+    const node = this.findNode(id)?.node;
+    if (!node) return;
+    if (meta.holdFrames !== undefined) {
+      node.holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(60, Math.round(meta.holdFrames)));
+    }
+    if (meta.animRole !== undefined) {
+      if (meta.animRole) {
+        for (const other of this.doc.layers) if (other.id !== id && other.animRole === meta.animRole) other.animRole = undefined;
+      }
+      node.animRole = meta.animRole ?? undefined;
+    }
+    this.layersChanged();
+  }
+
+  /**
+   * Render ONE animation frame (solo node + role layers, NO onion ghosts) to
+   * a fresh document-sized canvas — for export. Sets the present-only preview,
+   * composites, then restores the caller's preview. Straight (unpremultiplied)
+   * RGBA over transparency; the exporter composites onto its own background.
+   */
+  renderAnimationFrame(soloId: string, roleIds: string[]): HTMLCanvasElement | null {
+    if (this.contextLost) return null;
+    const prev = this.compositor.animPreview;
+    this.compositor.animPreview = { solo: new Set([soloId]), always: new Set(roleIds), ghosts: new Map() };
+    const canvas = this.compositeToCanvas();
+    this.compositor.animPreview = prev;
+    return canvas;
   }
 
   /** Press-profile proof LUT (v0.137.0): while set, the soft-proof is

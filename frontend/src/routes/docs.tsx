@@ -54,6 +54,7 @@ const TOC = [
   ['guides', 'Guides & symmetry'],
   ['images', 'Images, camera & reference'],
   ['recording', 'Recording & time-lapse'],
+  ['animation', 'Animation (flipbook)'],
   ['documents', 'Documents, save & export'],
   ['settings', 'Settings & customization'],
   ['shortcuts', 'Shortcuts & gestures'],
@@ -787,6 +788,26 @@ const Docs: Component = () => {
               { k: 'Replay', v: 'Open Replays to play back, scrub the timeline, change speed, and restart.' },
               { k: 'Branch', v: 'Seek to any point and Branch to save that state as a new document — explore a different direction without losing the original.' },
               { k: 'Export', v: 'Save the time-lapse as MP4 (or WebM) or an animated GIF. A portable .happypaint-rec file stores the whole recording.' },
+            ]}
+          />
+        </section>
+
+        <section id="animation">
+          <h2>Animation (flipbook)</h2>
+          <p>
+            Turn a document into a frame-by-frame animation. Open it from the
+            header <strong>⋯ menu → Animation</strong>. Each top-level layer
+            becomes a <strong>frame</strong> (a layer <em>group</em> is a frame
+            with sub-layers), bottom of the stack first. A timeline strip
+            appears at the bottom; painting always lands on the current frame.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Frames', v: 'Tap a thumbnail to select a frame; drag to reorder. + adds an empty frame. The transport plays/pauses and steps frame-by-frame.' },
+              { k: 'Onion skins', v: 'The ⧉ button ghosts neighbouring frames — previous in red, next in green — so you can draw against them. Set how many before/after, opacity, and toggle the tint.' },
+              { k: 'Hold & roles', v: 'A frame’s ⋮ menu: duplicate, hold it for extra time (×N), delete, or mark it Background/Foreground so it shows under/over every frame (a static scene).' },
+              { k: 'Playback', v: 'FPS and loop mode (Loop / Ping-pong / Once). Playback and onion skins are preview-only — your layers are never changed.' },
+              { k: 'Export', v: 'The ⬇ button exports as an animated GIF, MP4/WebM video, a PNG sequence (.zip), or a Standalone HTML player — a single self-contained file that plays offline in any browser (no HappyPaint needed). Pick a background: transparent (kept for GIF/PNG; video falls back to white since video has no alpha), white, or a custom colour. All offline.' },
             ]}
           />
         </section>

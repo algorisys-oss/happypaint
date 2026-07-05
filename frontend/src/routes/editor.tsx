@@ -30,6 +30,8 @@ import TextPanel from '../components/text-panel/text-panel';
 import ReferenceWindow from '../components/reference-window/reference-window';
 import PalettePanel from '../components/palette-panel/palette-panel';
 import CopyPasteMenu from '../components/copy-paste-menu/copy-paste-menu';
+import AnimationBar from '../components/animation-bar/animation-bar';
+import { animationState, seedAnimation, setAnimationEnabled } from '../state/animation-store';
 import { loadReference } from '../state/reference-store';
 import PaintCanvas from '../components/canvas/paint-canvas';
 import HelpDialog from '../components/help-dialog/help-dialog';
@@ -114,6 +116,8 @@ interface LoadedDoc {
   paper?: { grainId: string; scale?: number; strength: number };
   /** New-doc background (hex or 'transparent'); used only on first open. */
   background?: string;
+  /** Animation Assist settings (absent = never used). */
+  animation?: import('../storage/document-db').StoredAnimation;
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -153,6 +157,8 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       alphaLock: n.alphaLock ?? false,
       metallic: n.metallic,
       inheritAlpha: n.inheritAlpha ?? false,
+      holdFrames: n.holdFrames,
+      animRole: n.animRole,
       // Back-compat: old docs stored a single `text`; lift into `texts`.
       texts: n.texts ?? (n.text ? [n.text] : undefined),
       paths: n.paths,
@@ -211,6 +217,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     colorSpace: stored.meta.colorSpace ?? DEFAULT_COLOR_SPACE,
     paper: stored.meta.paper,
     background: stored.meta.background,
+    animation: stored.meta.animation,
     layers,
     workspace: stored.meta.workspace,
   };
@@ -222,6 +229,11 @@ const Editor: Component = () => {
   const params = useParams();
   const navigate = useNavigate();
   const [loaded] = createResource(() => params.id, loadDoc);
+  // Seed Animation Assist state from the document meta (reset for fresh docs).
+  createEffect(() => {
+    const doc = loaded();
+    if (doc) seedAnimation(doc.animation);
+  });
   // Paper is changeable on an existing document (v0.136.4): the override
   // shadows the loaded value once the user picks a new paper in Document
   // properties. `undefined` = untouched; `null` = explicitly Smooth.
@@ -871,6 +883,14 @@ const Editor: Component = () => {
                           active: uiState.referenceOpen,
                           onClick: () => toggleReference(),
                         },
+                        {
+                          label: animationState.enabled
+                            ? 'Exit animation mode'
+                            : 'Animation (flipbook frames)',
+                          icon: () => <Film size={16} />,
+                          active: animationState.enabled,
+                          onClick: () => setAnimationEnabled(),
+                        },
                         { divider: true },
                         {
                           label: 'Reset panel layout (dock floating panels)',
@@ -945,6 +965,10 @@ const Editor: Component = () => {
                 {/* Procreate-style copy/cut/paste pill (three-finger swipe ↓). */}
                 <Show when={uiState.copyPasteOpen}>
                   <CopyPasteMenu />
+                </Show>
+                {/* Animation Assist transport (P1; the P2 timeline grows here). */}
+                <Show when={animationState.enabled}>
+                  <AnimationBar docWidth={docW()} docHeight={docH()} />
                 </Show>
               </div>
               <Show when={!uiState.chromeHidden && !isCompact()}>

@@ -35,6 +35,10 @@ export type BlendMode =
   | 'pigment';
 
 export interface Layer {
+  /** Animation Assist: extra timeline slots this frame holds (default 1). */
+  holdFrames?: number;
+  /** Animation Assist: drawn under/over EVERY frame instead of being one. */
+  animRole?: 'background' | 'foreground';
   kind: 'layer';
   id: string;
   name: string;
@@ -122,6 +126,10 @@ export function isAdjustmentLayer(node: LayerNode): boolean {
 
 /** A group of paint layers (single-level, Procreate-style: no nested groups). */
 export interface LayerGroup {
+  /** Animation Assist: extra timeline slots this frame holds (default 1). */
+  holdFrames?: number;
+  /** Animation Assist: drawn under/over EVERY frame instead of being one. */
+  animRole?: 'background' | 'foreground';
   kind: 'group';
   id: string;
   name: string;

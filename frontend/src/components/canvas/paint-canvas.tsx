@@ -71,6 +71,7 @@ import {
 } from '../../state/document-store';
 import { allFonts, ensureFontReady, setTextStyle, textState } from '../../state/text-store';
 import { htmlToRuns, plainToHtml, runsToHtml } from '../../utils/rich-text-html';
+import { animationMetaForSave, animationState, currentFrame, frames, registerFrameRenderer, roleIds, tick } from '../../state/animation-store';
 import type { RunBaseStyle } from '../../utils/rich-text-html';
 import {
   redo,
@@ -771,6 +772,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       }
     };
+    registerFrameRenderer((soloId, roles) => engine.renderAnimationFrame(soloId, roles));
     registerClipboardHandler({
       insertImageFile: pickImageFile,
       insertImageBlob: insertImageFromBlob,
@@ -817,6 +819,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     canvas.addEventListener('drop', onDrop);
     onCleanup(() => {
       registerClipboardHandler(null);
+      registerFrameRenderer(null);
       window.removeEventListener('paste', onPaste);
       canvas.removeEventListener('dragover', onDragOver);
       canvas.removeEventListener('drop', onDrop);
@@ -1409,6 +1412,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // editor's effectiveDpi() feeds autosave/exports/status bar.
         void updateDocumentDpi(props.documentId, dpi).catch(() => {});
       },
+      setNodeAnimMeta: (id, meta) => {
+        engine.setNodeAnimMeta(id, meta);
+        markDirty();
+      },
       toggleInheritAlpha: (id) => engine.toggleInheritAlpha(id),
       addMask: (id) => engine.addMask(id),
       deleteMask: (id) => engine.deleteMask(id),
@@ -1481,6 +1488,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             depth: props.depth,
             colorSpace: props.colorSpace,
             paper: props.paper,
+            animation: animationMetaForSave(),
             updatedAt: Date.now(),
           },
           nodes,
@@ -1573,6 +1581,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             paper: props.paper,
             updatedAt: Date.now(),
             thumbnail,
+            animation: animationMetaForSave(),
             workspace: captureWorkspace(),
           },
           { id: props.documentId, layers, reference: referenceForSave() ?? undefined },
@@ -1836,6 +1845,60 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     createEffect(() => {
       engine.setStageColor(uiState.theme === 'light' ? [0.72, 0.72, 0.72] : [0.1, 0.1, 0.1]);
       markDirty();
+    });
+
+    // Animation Assist: push the present-only frame preview to the engine —
+    // the current frame solo + always-on role layers (onion ghosts join in
+    // P3). Reacts to mode, slot, and layer-structure changes.
+    createEffect(() => {
+      if (!animationState.enabled) {
+        engine.setAnimationPreview(null);
+        markDirty();
+        return;
+      }
+      const frame = currentFrame();
+      // Onion skins: neighbours of the current frame, hidden while playing.
+      // Opacity falls off with distance; previous = red, next = green
+      // (Procreate's colours) when tinting is on.
+      const ghosts: { id: string; opacity: number; tint?: [number, number, number] | null }[] = [];
+      if (frame && !animationState.playing) {
+        const fs = frames();
+        const idx = fs.findIndex((f) => f.id === frame.id);
+        const st = animationState.settings;
+        for (let d = 1; d <= st.onionBefore; d++) {
+          const f = fs[idx - d];
+          if (f) ghosts.push({ id: f.id, opacity: st.onionOpacity / d, tint: st.onionTint ? [1, 0.15, 0.15] : null });
+        }
+        for (let d = 1; d <= st.onionAfter; d++) {
+          const f = fs[idx + d];
+          if (f) ghosts.push({ id: f.id, opacity: st.onionOpacity / d, tint: st.onionTint ? [0.1, 0.85, 0.25] : null });
+        }
+      }
+      engine.setAnimationPreview({
+        soloIds: frame ? [frame.id] : [],
+        alwaysIds: roleIds(),
+        ghosts,
+      });
+      markDirty();
+    });
+
+    // Animation settings live in the store, not layer content — persist them
+    // by scheduling a save when they change (deferred: loading a doc seeds
+    // the store and must not mark a fresh document dirty).
+    createEffect(
+      on(
+        () => [animationState.enabled, animationState.everEnabled, JSON.stringify(animationState.settings)],
+        () => scheduleSave(),
+        { defer: true },
+      ),
+    );
+
+    // Playback clock: advance one timeline slot per 1000/fps ms while
+    // playing (holds occupy several slots, so a constant tick is correct).
+    createEffect(() => {
+      if (!animationState.enabled || !animationState.playing) return;
+      const iv = setInterval(() => tick(), 1000 / animationState.settings.fps);
+      onCleanup(() => clearInterval(iv));
     });
 
     // CMYK soft-proof (print preview) → same non-destructive present flag.

@@ -116,6 +116,17 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Animation (flipbook)',
+    rows: [
+      ['⋯ menu → Animation', 'Turn the document into frames (each top-level layer = one frame)'],
+      ['Timeline strip', 'Tap a thumbnail to select · drag to reorder · + adds a frame'],
+      ['Frame ⋮ menu', 'Duplicate · hold ×N · delete · use as Background/Foreground'],
+      ['Onion skins (⧉)', 'Ghost neighbouring frames — previous red, next green'],
+      ['Transport', 'Play/pause · step · FPS · Loop / Ping-pong / Once'],
+      ['Export (⬇)', 'GIF · MP4 · WebM · PNG (.zip) · HTML player — with a transparent/white/custom background'],
+    ],
+  },
+  {
     title: 'Colour & palettes',
     rows: [
       ['Header swatch', 'Open the colour picker · drag its title bar to float/dock it'],

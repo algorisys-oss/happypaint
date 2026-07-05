@@ -34,6 +34,8 @@ export interface StoredNode {
   alphaLock?: boolean;
   /** Metallic paint strength (v0.136.1); absent = off. */
   metallic?: number;
+  holdFrames?: number;
+  animRole?: 'background' | 'foreground';
   /** Inherit-alpha flag (paint layers) — clip to the composite below. */
   inheritAlpha?: boolean;
   /** @deprecated pre-v0.134.4 full-canvas layer PNG; new saves write `tiles`. */
@@ -74,6 +76,17 @@ export interface StoredWorkspace {
   colorHex?: string;
 }
 
+/** Animation Assist per-document settings (additive; old builds ignore). */
+export interface StoredAnimation {
+  enabled: boolean;
+  fps: number;
+  loop: 'loop' | 'pingpong' | 'once';
+  onionBefore: number;
+  onionAfter: number;
+  onionOpacity: number;
+  onionTint: boolean;
+}
+
 export interface StoredDocMeta {
   id: string;
   name: string;
@@ -92,6 +105,8 @@ export interface StoredDocMeta {
   /** New-document background: hex colour or 'transparent'; undefined = white.
    *  Only consulted while `data.layers` is empty (first open creates them). */
   background?: string;
+  /** Animation Assist settings (docs/animation-spec.md); absent = never used. */
+  animation?: StoredAnimation;
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */

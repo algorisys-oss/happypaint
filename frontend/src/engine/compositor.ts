@@ -71,6 +71,7 @@ uniform float u_opacity;
 uniform sampler2D u_selMask;
 uniform float u_maskMode;     // 0 = off, 1 = keep selected, -1 = keep unselected
 uniform float u_grayscale;    // 0 = colour, 1 = desaturate (value-check view)
+uniform vec4 u_ghost;         // onion-skin tint (rgb) + mix strength (a); 0 = off
 uniform float u_proof;        // 1 = CMYK soft-proof present (print preview)
 uniform float u_proofMode;    // 0 = built-in press model; 1 = loaded ICC profile LUT
 uniform highp sampler3D u_proofLut; // sRGB → proofed sRGB (33³, profile-baked)
@@ -144,6 +145,7 @@ void main() {
   // Value-check preview: collapse to perceptual luminance (Rec.709). The
   // weights are linear over the premultiplied rgb, so alpha is untouched.
   float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  c.rgb = mix(c.rgb, u_ghost.rgb * c.a, u_ghost.a); // onion-skin tint (premult)
   outColor = vec4(mix(c.rgb, vec3(lum), u_grayscale), c.a);
   // CMYK soft-proof (print preview): a print has no transparency, so composite
   // over paper, separate into inks and print them back. With a loaded press
@@ -464,6 +466,7 @@ export class Compositor {
   private readonly uSelMask: WebGLUniformLocation | null;
   private readonly uMaskMode: WebGLUniformLocation | null;
   private readonly uGrayscale: WebGLUniformLocation | null;
+  private readonly uGhost: WebGLUniformLocation | null;
   private readonly uOetf: WebGLUniformLocation | null;
   private readonly uRelief: WebGLUniformLocation | null;
   private readonly uHeightTexel: WebGLUniformLocation | null;
@@ -481,6 +484,23 @@ export class Compositor {
   displayP3 = false;
   /** Stage (pasteboard) clear colour; themed by the UI (dark default). */
   stageColor: [number, number, number] = STAGE_COLOR_DARK;
+  /**
+   * Present-only Animation Assist override (docs/animation-spec.md): applied
+   * at the TOP level only — a node renders when it is the solo (current)
+   * frame, an always-on background/foreground role, or an onion ghost.
+   * Never mutates layer state; null = normal compositing.
+   */
+  animPreview: {
+    solo: Set<string>;
+    always: Set<string>;
+    ghosts: Map<string, { opacity: number; tint: [number, number, number] | null }>;
+  } | null = null;
+  /** Current animation pass (set by compositeDoc): which top-level nodes may
+   *  draw, and the ghost styles for the onion pass. */
+  private animPass: {
+    allow: Set<string>;
+    ghosts: Map<string, { opacity: number; tint: [number, number, number] | null }> | null;
+  } | null = null;
   /** When true, the final stage→screen blit is desaturated (value-check view).
    *  Non-destructive: only the present is affected, never the layer pixels. */
   grayscale = false;
@@ -570,6 +590,7 @@ export class Compositor {
     this.uSelMask = gl.getUniformLocation(this.program, 'u_selMask');
     this.uMaskMode = gl.getUniformLocation(this.program, 'u_maskMode');
     this.uGrayscale = gl.getUniformLocation(this.program, 'u_grayscale');
+    this.uGhost = gl.getUniformLocation(this.program, 'u_ghost');
     this.uProof = gl.getUniformLocation(this.program, 'u_proof');
     this.uOetf = gl.getUniformLocation(this.program, 'u_oetf');
     this.uRelief = gl.getUniformLocation(this.program, 'u_relief');
@@ -582,6 +603,7 @@ export class Compositor {
     gl.useProgram(this.program);
     gl.uniform1f(this.uMaskMode, 0);
     gl.uniform1f(this.uGrayscale, 0);
+    gl.uniform4f(this.uGhost, 0, 0, 0, 0);
     gl.uniform1f(this.uProof, 0);
     gl.uniform1f(this.uOetf, 0);
     gl.uniform1f(this.uGamut, 0);
@@ -675,7 +697,7 @@ export class Compositor {
     this.bindTarget(stageTarget, renderDoc);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.compositeNodes(doc.layers, stageTarget, renderDoc, true, stroke);
+    this.compositeDoc(stageTarget, renderDoc, stroke);
 
     // Draw the stage onto the screen over the stage-colour background.
     gl.useProgram(this.program);
@@ -752,7 +774,7 @@ export class Compositor {
     this.bindTarget({ fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.compositeNodes(doc.layers, { fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc, true);
+    this.compositeDoc({ fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.heights = heights;
@@ -924,6 +946,47 @@ export class Compositor {
     return this.maskPreviewTexture!;
   }
 
+  /**
+   * Composite the document's top-level nodes. Without an animation preview
+   * this is one normal walk; with one it becomes four ordered passes —
+   * background roles → onion ghosts → the solo frame → foreground roles —
+   * each running the same walk restricted to its own node set, so clip
+   * families and masks behave exactly as usual within a frame.
+   */
+  private compositeDoc(
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): void {
+    const ap = this.animPreview;
+    if (!ap) {
+      this.compositeNodes(doc.layers, target, doc, true, stroke);
+      return;
+    }
+    const bg = new Set<string>();
+    const fg = new Set<string>();
+    for (const n of doc.layers) {
+      if (!ap.always.has(n.id)) continue;
+      if (n.animRole === 'foreground') fg.add(n.id);
+      else bg.add(n.id);
+    }
+    const passes: { allow: Set<string>; ghosts: typeof ap.ghosts | null }[] = [
+      { allow: bg, ghosts: null },
+      // One pass PER ghost: keeps the draw order explicit (as listed by the
+      // preview — farthest first) and sidesteps a multi-draw-per-pass GL
+      // interaction where only the first ghost landed.
+      ...[...ap.ghosts.keys()].map((id) => ({ allow: new Set([id]), ghosts: ap.ghosts })),
+      { allow: ap.solo, ghosts: null },
+      { allow: fg, ghosts: null },
+    ];
+    for (const pass of passes) {
+      if (pass.allow.size === 0) continue;
+      this.animPass = pass;
+      this.compositeNodes(doc.layers, target, doc, true, stroke);
+    }
+    this.animPass = null;
+  }
+
   private compositeNodes(
     nodes: LayerNode[],
     target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
@@ -934,6 +997,59 @@ export class Compositor {
     let i = 0;
     while (i < nodes.length) {
       const node = nodes[i];
+      // Animation Assist: each pass draws only its own top-level nodes
+      // (allowGroups is true only for the top-level walk).
+      const ap = allowGroups ? this.animPass : null;
+      if (ap && !ap.allow.has(node.id)) {
+        i++;
+        if (!isGroup(node) && !node.clipped) {
+          // Skip the hidden frame's clip family along with it.
+          while (i < nodes.length && !isGroup(nodes[i]) && (nodes[i] as Layer).clipped) i++;
+        }
+        continue;
+      }
+      // Onion ghost: render the frame to a texture (group/family machinery as
+      // usual), then present it tinted + faded via the normal program. Blend
+      // modes are ignored for ghosts (they are a reference overlay).
+      const ghost = ap?.ghosts?.get(node.id);
+      if (ghost) {
+        let tex: WebGLTexture;
+        let ghOpacity = node.opacity * ghost.opacity;
+        if (isGroup(node)) {
+          i++;
+          if (!node.visible || node.opacity <= 0 || node.children.length === 0) continue;
+          tex = this.buildGroup(node, doc);
+        } else {
+          const family: Layer[] = [node];
+          let j = i + 1;
+          if (!node.clipped) {
+            while (j < nodes.length) {
+              const next = nodes[j];
+              if (isGroup(next) || !next.clipped) break;
+              family.push(next);
+              j++;
+            }
+          }
+          i = j;
+          if (!node.visible || node.opacity <= 0) continue;
+          const clippedVis = family.slice(1).filter((l) => l.visible && l.opacity > 0);
+          // Simple unmasked layer: present its texture directly (no shared
+          // family scratch — see the ghost-scratch note below).
+          tex =
+            clippedVis.length === 0 && !(node.maskTexture && node.maskEnabled !== false)
+              ? node.texture
+              : this.buildFamily(node, clippedVis, doc);
+        }
+        const gl = this.gl;
+        this.bindTarget(target, doc);
+        gl.useProgram(this.program);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        if (ghost.tint) gl.uniform4f(this.uGhost, ghost.tint[0], ghost.tint[1], ghost.tint[2], 0.65);
+        this.drawQuad(tex, target.matrix, Math.min(1, ghOpacity));
+        gl.uniform4f(this.uGhost, 0, 0, 0, 0);
+        continue;
+      }
       if (isGroup(node)) {
         i++;
         if (!allowGroups || !node.visible || node.opacity <= 0 || node.children.length === 0) {

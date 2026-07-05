@@ -20,7 +20,8 @@ export async function decodedToStored(
     if (n.children) {
       out.push({
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, children: await decodedToStored(n.children, width, height),
+        blendMode: n.blendMode, holdFrames: n.holdFrames, animRole: n.animRole,
+        children: await decodedToStored(n.children, width, height),
       });
       continue;
     }
@@ -28,6 +29,7 @@ export async function decodedToStored(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
+      holdFrames: n.holdFrames, animRole: n.animRole,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.tiles) {
@@ -73,6 +75,7 @@ export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'
       // re-imported as sRGB); carry it and the paper across.
       colorSpace: decoded.meta.colorSpace,
       paper: decoded.meta.paper,
+      animation: decoded.meta.animation,
       updatedAt: Date.now(),
       thumbnail: decoded.thumbnail,
     },

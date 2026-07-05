@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.141.0](0.141.0.md) — Animation Assist: frame-by-frame animation (onion skin, holds, GIF/MP4/WebM/PNG/HTML export)
 - [0.140.3](0.140.3.md) — Dialogs cap to the viewport and scroll internally (short laptops)
 - [0.140.2](0.140.2.md) — Fan corners: direction-following brushes sweep through sharp turns
 - [0.140.1](0.140.1.md) — Rich-text toolbar: smooth hold-to-repeat sizing + real colour picker

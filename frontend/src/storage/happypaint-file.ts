@@ -4,7 +4,7 @@ import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
-import { DEFAULT_DPI } from './document-db';
+import { DEFAULT_DPI, type StoredAnimation } from './document-db';
 
 /**
  * happypaint-file — the native `.happypaint` document format.
@@ -55,6 +55,9 @@ export interface HappyPaintMeta {
   /** Document paper for the wet sim (v0.135.1); absent = smooth. Additive
    *  JSON field — older readers ignore it (no format version bump). */
   paper?: { grainId: string; scale?: number; strength: number };
+  /** Animation Assist settings (docs/animation-spec.md); absent = never used.
+   *  Additive JSON — older readers ignore it (no format version bump). */
+  animation?: StoredAnimation;
   createdAt?: number;
   updatedAt: number;
 }
@@ -75,6 +78,8 @@ interface ManifestNode {
   alphaLock?: boolean;
   /** Metallic paint (v0.136.1); additive JSON — older readers ignore it. */
   metallic?: number;
+  holdFrames?: number;
+  animRole?: 'background' | 'foreground';
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
   /** Layer pixels; absent for groups and empty layers. */
@@ -111,6 +116,7 @@ interface Manifest {
     /** Krita-style depth choice; `bitDepth`/`colorSpace` are derived from it. */
     depth?: ColorDepth;
     paper?: { grainId: string; scale?: number; strength: number };
+    animation?: StoredAnimation;
     createdAt: number;
     updatedAt: number;
   };
@@ -129,6 +135,8 @@ export interface DecodedNode {
   locked?: boolean;
   alphaLock?: boolean;
   metallic?: number;
+  holdFrames?: number;
+  animRole?: 'background' | 'foreground';
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
   png?: Blob;
@@ -204,7 +212,7 @@ export async function encodeHappyPaint(
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, holdFrames: n.holdFrames, animRole: n.animRole, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.tiles) {
@@ -226,7 +234,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, animation: meta.animation,
       createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
     },
     thumbnail: thumb,
@@ -267,7 +275,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, children: n.children.map(toDecoded),
+        blendMode: n.blendMode, holdFrames: n.holdFrames, animRole: n.animRole, children: n.children.map(toDecoded),
       };
     }
     const png = slice(n.chunk, 'image/png');
@@ -280,6 +288,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
+      holdFrames: n.holdFrames, animRole: n.animRole,
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
@@ -289,7 +298,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, animation: d.animation,
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
       createdAt: d.createdAt, updatedAt: d.updatedAt,
     },

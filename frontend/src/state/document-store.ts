@@ -46,6 +46,7 @@ export interface DocumentHandler {
   setLayerMetallic(id: string, strength: number): void;
   setDocumentPaper(paper: { grainId: string; scale?: number; strength: number } | undefined): void;
   setDocumentDpi(dpi: number): void;
+  setNodeAnimMeta(id: string, meta: { holdFrames?: number | null; animRole?: 'background' | 'foreground' | null }): void;
   toggleInheritAlpha(id: string): void;
   addMask(id: string): void;
   deleteMask(id: string): void;
@@ -218,6 +219,8 @@ export const toggleMetallic = (id: string) => handler?.toggleMetallic(id);
 export const setLayerMetallic = (id: string, strength: number) => handler?.setLayerMetallic(id, strength);
 export const setDocumentPaper = (paper: { grainId: string; scale?: number; strength: number } | undefined) => handler?.setDocumentPaper(paper);
 export const setDocumentDpi = (dpi: number) => handler?.setDocumentDpi(dpi);
+export const setNodeAnimMeta = (id: string, meta: { holdFrames?: number | null; animRole?: 'background' | 'foreground' | null }) =>
+  handler?.setNodeAnimMeta(id, meta);
 export const toggleInheritAlpha = (id: string) => handler?.toggleInheritAlpha(id);
 export const addMask = (id: string) => handler?.addMask(id);
 export const deleteMask = (id: string) => handler?.deleteMask(id);
