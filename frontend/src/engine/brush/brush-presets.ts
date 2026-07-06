@@ -216,7 +216,8 @@ export type BrushCategory =
   | 'Nature'
   | 'Effects'
   | 'Nature Outline'
-  | 'Fairy';
+  | 'Fairy'
+  | 'Portrait';
 
 /** Display order for category groups in the brush library. */
 export const BRUSH_CATEGORIES: BrushCategory[] = [
@@ -232,6 +233,7 @@ export const BRUSH_CATEGORIES: BrushCategory[] = [
   'Effects',
   'Nature Outline',
   'Fairy',
+  'Portrait',
 ];
 
 export interface BrushPreset extends BrushSettings {
