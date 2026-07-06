@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.147.3](0.147.3.md) — Skin Blend deposits at the cursor (scatter/jitter removed)
 - [0.147.2](0.147.2.md) — Portrait brush category, built in (6 curated skin/lash/hair/brow brushes)
 - [0.147.1](0.147.1.md) — Nature Outline / Fairy brushes: meaningful names + solid (non-faint) strokes
 - [0.147.0](0.147.0.md) — Nature Outline + Fairy brush categories, built in (49 recreated brushes)
