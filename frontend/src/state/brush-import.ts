@@ -89,8 +89,6 @@ function mapProcreateParams(params?: Record<string, unknown>): Partial<BrushSett
   if (paintSize !== null) s.size = clampSize(paintSize * 250);
   const spacing = n('plotSpacing');
   if (spacing !== null && spacing > 0) s.spacing = Math.min(4, Math.max(0.02, spacing));
-  const spacingJitter = n('plotJitter');
-  if (spacingJitter !== null && spacingJitter > 0) s.spacingJitter = Math.min(1, spacingJitter);
   const opacity = n('paintOpacity');
   if (opacity !== null) s.opacity = Math.min(1, Math.max(0.05, opacity));
   const pSize = n('dynamicsPressureSize');
@@ -107,10 +105,25 @@ function mapProcreateParams(params?: Record<string, unknown>): Partial<BrushSett
   if (jOpacity !== null && jOpacity > 0) {
     dyn.flow = [{ sensor: 'random', curve: [{ x: 0, y: 0 }, { x: 1, y: 1 }], min: Math.max(0.05, 1 - jOpacity), max: 1 }];
   }
-  const scatter = n('shapeScatter');
-  if (scatter !== null && scatter > 0) dyn.scatter = Math.min(2, scatter);
+  // Stamp scatter/rotation — the mechanics that turn a clump shape (grass,
+  // foliage, stipple) into a scattered mark. Procreate splits these two ways
+  // and they map to *different* engine fields, so keep them distinct:
+  //   • StrokePath "Jitter" (plotJitter) = POSITIONAL offset of each stamp off
+  //     the path → dyn.scatter (fraction of size). Values can exceed 1.
+  //   • Shape "Scatter" (shapeScatter)   = ROTATIONAL jitter per stamp
+  //     → dyn.rotation.jitter (0..1 → ±jitter·π).
+  //   • Shape "Rotation" (shapeRotation) = align the stamp to the stroke
+  //     direction → dyn.rotation.source 'angle' (sign just flips the heading).
+  const posJitter = n('plotJitter');
+  if (posJitter !== null && posJitter > 0) dyn.scatter = Math.min(2, posJitter);
+
+  const rot: NonNullable<typeof dyn.rotation> = { source: 'none' };
+  const rotScatter = n('shapeScatter');
+  if (rotScatter !== null && rotScatter > 0) rot.jitter = Math.min(1, rotScatter);
   const rotation = n('shapeRotation');
-  if (rotation !== null && rotation > 0.25) dyn.rotation = { source: 'angle' };
+  if (rotation !== null && Math.abs(rotation) > 0.25) rot.source = 'angle';
+  if (rot.source === 'angle' || rot.jitter) dyn.rotation = rot;
+
   if (Object.keys(dyn).length) s.dynamics = dyn;
   return s;
 }
@@ -244,8 +257,9 @@ async function importProcreate(bytes: Uint8Array, stem: string, filename: string
     if (b.shapePng) {
       try {
         const bmp = await createImageBitmap(new Blob([b.shapePng]));
-        // Shape.png is white-on-black/transparent, so light = paint.
-        mask = imageToTipMask(bmp, bmp.width, bmp.height, true);
+        // Shape.png ships in both polarities (white-on-black *and* grey-on-white
+        // botanical/grain shapes), so let the decoder pick per image.
+        mask = imageToTipMask(bmp, bmp.width, bmp.height, 'auto');
         bmp.close();
       } catch {
         warn(stem, [`could not decode Shape.png for "${b.name}"`]);

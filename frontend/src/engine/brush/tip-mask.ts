@@ -136,7 +136,7 @@ export function imageToTipMask(
   src: CanvasImageSource,
   w: number,
   h: number,
-  invert: boolean,
+  invert: boolean | 'auto',
 ): Uint8Array | null {
   const cap = 1024;
   const scale = Math.min(1, cap / Math.max(w, h));
@@ -149,6 +149,36 @@ export function imageToTipMask(
   if (!ctx) return null;
   ctx.drawImage(src, 0, 0, sw, sh);
   const px = ctx.getImageData(0, 0, sw, sh).data;
+
+  // Polarity 'auto': shape art arrives in both conventions — white-on-black/
+  // transparent (light = paint) *and* dark-on-white (a grey drawing on a white
+  // field, e.g. many Procreate botanical/grain shapes). A fixed flag inverts
+  // one of them, painting the background and holing the mark. Decide per image:
+  //   • meaningful transparency → the shape rides the alpha channel; its opaque
+  //     pixels are usually light (white-on-transparent) → light = paint.
+  //   • otherwise (near-opaque) → the *majority* is the background, so paint the
+  //     *minority* tone: a light mean = dark ink on white → dark = paint.
+  let inv: boolean;
+  if (invert === 'auto') {
+    let lumSum = 0;
+    let opaque = 0;
+    let transparent = 0;
+    for (let i = 0; i < sw * sh; i++) {
+      const a = px[i * 4 + 3];
+      if (a < 16) {
+        transparent++;
+        continue;
+      }
+      opaque++;
+      lumSum += 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+    }
+    const transparentFrac = transparent / (sw * sh);
+    const meanLum = opaque ? lumSum / (opaque * 255) : 0;
+    inv = transparentFrac > 0.15 ? true : meanLum > 0.5 ? false : true;
+  } else {
+    inv = invert;
+  }
+
   const cov = new Uint8Array(sw * sh);
   for (let i = 0; i < sw * sh; i++) {
     const a = px[i * 4 + 3] / 255;
@@ -158,7 +188,7 @@ export function imageToTipMask(
       const g = px[i * 4 + 1] / 255;
       const b = px[i * 4 + 2] / 255;
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      cv = Math.round((invert ? a * lum : a * (1 - lum)) * 255);
+      cv = Math.round((inv ? a * lum : a * (1 - lum)) * 255);
     }
     cov[i] = cv;
   }
