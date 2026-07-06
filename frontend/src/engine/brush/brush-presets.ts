@@ -558,7 +558,10 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.5,
     pressureCurve: 1.1,
     tipId: 'chalk',
-    grain: { id: 'grain', scale: 50, strength: 0.5 },
+    // Light tooth, not a stipple: a low grain cutoff keeps a hint of paper grain
+    // while the stroke fills solid — Krita's charcoal reads solid, not speckled.
+    // A high strength here re-introduces the persistent white gaps (field report).
+    grain: { id: 'grain', scale: 50, strength: 0.28 },
   },
   {
     // Softer, broader chalk/pastel — gentle pressure, fine paper grain.
@@ -871,7 +874,8 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.6,
     pressureCurve: 1.1,
     tipId: 'chalk',
-    grain: { id: 'grain', scale: 42, strength: 0.45 },
+    // Dense, dark stick — fills the most solid of the charcoals (light tooth only).
+    grain: { id: 'grain', scale: 42, strength: 0.24 },
   },
   {
     // Krita f)_Charcoal_Rock_Soft: a soft, grainy charcoal whose tip is a
@@ -897,9 +901,11 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.3,
     pressureCurve: 1.0,
     tipId: 'chalk',
-    grain: { id: 'grain', scale: 60, strength: 0.4 },
+    // Coarse, rocky tooth but still fills solid (low cutoff) — the scale gives the
+    // rock character, not deep gaps. Also drop the per-dab scatter that was
+    // punching extra holes; the randomised tip already breaks up the mark.
+    grain: { id: 'grain', scale: 60, strength: 0.3 },
     dynamics: {
-      scatter: 0.1,
       rotation: { source: 'none', jitter: 1 },
       size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.78 }, { x: 1, y: 1 }] }],
       flow: [{ sensor: 'pressure', curve: [{ x: 0, y: 0 }, { x: 0.1, y: 0.04 }, { x: 0.76, y: 1 }, { x: 1, y: 1 }] }],
