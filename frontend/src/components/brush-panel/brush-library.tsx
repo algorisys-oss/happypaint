@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { pushEscape } from '../../utils/escape-stack';
 import Download from 'lucide-solid/icons/download';
@@ -95,6 +95,13 @@ const closeAfterPick = (): void => {
 export const BrushLibraryBody: Component = () => {
   const [name, setName] = createSignal('');
   const [query, setQuery] = createSignal('');
+
+  // Land on the search box when the library opens so you can just start typing
+  // to filter. Skip on compact/tablet so we don't pop the on-screen keyboard.
+  let searchEl: HTMLInputElement | undefined;
+  onMount(() => {
+    if (!isCompact()) searchEl?.focus();
+  });
 
   const save = () => {
     const b = addCustomBrush(name() || 'My brush', effectiveBrush());
@@ -231,6 +238,7 @@ export const BrushLibraryBody: Component = () => {
 
             <div class="brush-lib__search">
               <input
+                ref={searchEl}
                 class="brush-lib__search-input"
                 type="search"
                 placeholder="Search brushes…"

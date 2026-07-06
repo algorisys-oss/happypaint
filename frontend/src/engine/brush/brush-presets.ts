@@ -857,6 +857,38 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     grain: { id: 'grain', scale: 42, strength: 0.45 },
   },
   {
+    // Krita f)_Charcoal_Rock_Soft: a soft, grainy charcoal whose tip is a
+    // *randomised* chalk-chisel image hose (chalk_chisel_random_small.gih) — the
+    // rocky tooth is the tip itself, not a canvas texture (Krita has Texture
+    // off). Size barely tracks pressure (0.78→1); opacity is the main pressure
+    // channel with a soft ease-in (full by ~0.76 pressure), so light passes stay
+    // faint and build up. We map the hose to our chalk image tip + per-dab angle
+    // jitter (the hose's random rotation) and a light coarse grain to stand in
+    // for the chalk-chisel roughness.
+    id: 'charcoal-rock-soft',
+    name: 'Charcoal Rock Soft',
+    category: 'Charcoal & Chalk',
+    size: 38,
+    spacing: 0.1,
+    hardness: 0.5,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.22,
+    flowPressure: 0.9,
+    smoothing: 0.15,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'chalk',
+    grain: { id: 'grain', scale: 60, strength: 0.4 },
+    dynamics: {
+      scatter: 0.1,
+      rotation: { source: 'none', jitter: 1 },
+      size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.78 }, { x: 1, y: 1 }] }],
+      flow: [{ sensor: 'pressure', curve: [{ x: 0, y: 0 }, { x: 0.1, y: 0.04 }, { x: 0.76, y: 1 }, { x: 1, y: 1 }] }],
+    },
+  },
+  {
     // Soft glow — wide, fully-soft airbrush that builds up. Set the layer blend
     // mode to Add for a true light bloom.
     id: 'glow',

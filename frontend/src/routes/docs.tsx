@@ -502,6 +502,15 @@ const Docs: Component = () => {
             angle, distance, fade, random) through editable curves onto
             size/flow/rotation/scatter — the foundation behind every slider above.
           </p>
+
+          <h3>Choosing a brush for the job</h3>
+          <PropTable
+            rows={[
+              { k: 'Silhouettes / solid blocking-in', v: 'Ink — fully opaque (Opacity 100, Flow 100, hard edge) with Size·P at 100%, so the width is driven entirely by pressure while the fill stays solid black. Sumi-e Brush is the expressive alternative (bigger, tilt + taper), though its light touches read lighter as well as thinner. For instant shapes, turn on Fill mode (press F) and draw a closed loop to fill its silhouette with flat colour.' },
+              { k: 'Knife-edge blending', v: 'Palette Knife — a hard square tip that rakes along the stroke direction and smears existing paint with almost no deposit of its own (the “blender knife”).' },
+              { k: 'Soft smear / edge softening', v: 'Blender (soft round, pure smear) pushes colour around; Fan Blender (bristle fan) feathers and softens edges. Both pick up the canvas rather than laying new paint.' },
+            ]}
+          />
         </section>
 
         <section id="color">
