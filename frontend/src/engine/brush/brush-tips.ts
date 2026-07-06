@@ -17,11 +17,26 @@ export interface TipMask {
   size: number;
   /** size×size single-channel coverage, 0..255. */
   data: Uint8Array;
+  /**
+   * Optional size×size×3 straight (non-premultiplied) RGB, 0..255 — a *colour*
+   * tip (Krita's "RGBA" brushes). When present the dab carries the tip's own
+   * paint colours: a brush either paints them literally (`useTipColor`) or uses
+   * their value + hue-break to enrich the picked colour. Absent = a plain alpha
+   * mask (`data` only).
+   */
+  rgb?: Uint8Array;
 }
 
 export type BrushTip =
   | { id: string; name: string; kind: 'auto'; shape: AutoShape }
-  | { id: string; name: string; kind: 'image'; generate: () => TipMask };
+  | { id: string; name: string; kind: 'image'; generate: () => TipMask; color?: boolean };
+
+/** True if `tipId` is a colour (RGBA) tip — one whose dab carries its own paint
+ *  colours (drives the "Use tip colour" baked/tint toggle in the brush editor). */
+export function isColorTip(tipId: string): boolean {
+  const t = BRUSH_TIPS.find((b) => b.id === tipId);
+  return !!(t && t.kind === 'image' && t.color);
+}
 
 /** Shader enum for an auto tip's shape. */
 export function autoShapeCode(shape: AutoShape): number {
@@ -261,6 +276,98 @@ function grassTip(): TipMask {
   return { size: s, data };
 }
 
+// ── Colour (RGBA) tips — a "loaded brush" daub carrying its own paint colours,
+// Krita's RGBA thick-paint brushes. Alpha is the daub shape (flat-brush bristle
+// ridges); rgb blends a few picked-up oil colours modulated by the ridge value,
+// so the tip looks like paint straight off a palette knife. A brush paints these
+// literally (baked) or extracts value + hue-break to enrich the chosen colour.
+function paintDaub(seed: string, streakN: number, ridge: number, zoneCols: number[][]): TipMask {
+  const s = TIP_SIZE;
+  const rng = mulberry32(hashSeed(seed)); // deterministic so replays/thumbs match
+  const data = new Uint8Array(s * s);
+  const rgb = new Uint8Array(s * s * 3);
+  // Horizontal bristle streaks (a flat brush dragged sideways): each carries a
+  // value so ridges read lighter/darker like impasto catching light.
+  const streaks = Array.from({ length: streakN }, () => ({
+    y: (rng() * 2 - 1) * 0.92,
+    hw: 0.01 + rng() * 0.03,
+    v: 0.55 + rng() * 0.45,
+  }));
+  // A few broad colour zones — the several paints a loaded brush picked up.
+  const zones = Array.from({ length: 5 }, () => ({
+    x: (rng() * 2 - 1) * 0.6,
+    y: (rng() * 2 - 1) * 0.6,
+    col: zoneCols[Math.floor(rng() * zoneCols.length)],
+  }));
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const nx = ((x + 0.5) / s) * 2 - 1;
+      const ny = ((y + 0.5) / s) * 2 - 1;
+      const d = Math.hypot(nx, ny);
+      const idx = y * s + x;
+      if (d >= 1) continue;
+      const env = 1 - smoothstep(0.72, 1, d); // soft daub rim
+      // Coverage + ridge value from the nearest/strongest streak.
+      let cov = 0;
+      let v = 0.7;
+      for (const st of streaks) {
+        const dy = Math.abs(ny - st.y);
+        if (dy < st.hw) {
+          const w = 1 - dy / st.hw;
+          if (w > cov) {
+            cov = w;
+            v = st.v;
+          }
+        }
+      }
+      // Fill the gaps between streaks with a dimmer body so the daub stays a
+      // cohesive mass (not stripes), then bristle ridges ride on top.
+      cov = Math.min(1, 0.55 + 0.45 * cov) * env;
+      data[idx] = Math.round(cov * 255);
+      // Colour: inverse-distance blend of the zone paints.
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let wsum = 0;
+      for (const z of zones) {
+        const zd = Math.hypot(nx - z.x, ny - z.y) + 0.15;
+        const w = 1 / (zd * zd);
+        r += z.col[0] * w;
+        g += z.col[1] * w;
+        b += z.col[2] * w;
+        wsum += w;
+      }
+      // Ridge value lightens/darkens the picked-up colour (impasto shading).
+      const shade = 1 - ridge + ridge * (0.6 + 0.8 * v);
+      rgb[idx * 3] = Math.round(Math.min(1, (r / wsum) * shade) * 255);
+      rgb[idx * 3 + 1] = Math.round(Math.min(1, (g / wsum) * shade) * 255);
+      rgb[idx * 3 + 2] = Math.round(Math.min(1, (b / wsum) * shade) * 255);
+    }
+  }
+  return { size: s, data, rgb };
+}
+
+// Warm oil palette (ochre / raw umber / olive / cream / sienna) — a versatile
+// "loaded brush" that reads as paint in baked mode and gives a rich value +
+// warm/cool break when tinting to the picked colour.
+const oilDaubTip = (): TipMask =>
+  paintDaub('oil-daub', 30, 0.7, [
+    [0.74, 0.56, 0.30],
+    [0.42, 0.30, 0.22],
+    [0.56, 0.55, 0.36],
+    [0.88, 0.82, 0.70],
+    [0.66, 0.38, 0.26],
+  ]);
+// Chunkier, higher-contrast ridges for a palette-knife impasto slab.
+const impastoDaubTip = (): TipMask =>
+  paintDaub('impasto-daub', 16, 0.95, [
+    [0.80, 0.62, 0.34],
+    [0.36, 0.26, 0.20],
+    [0.90, 0.86, 0.74],
+    [0.58, 0.40, 0.30],
+    [0.50, 0.52, 0.40],
+  ]);
+
 export const BRUSH_TIPS: BrushTip[] = [
   { id: 'round', name: 'Round', kind: 'auto', shape: 'circle' },
   { id: 'soft', name: 'Soft', kind: 'auto', shape: 'gauss' },
@@ -272,6 +379,8 @@ export const BRUSH_TIPS: BrushTip[] = [
   { id: 'star', name: 'Star', kind: 'image', generate: starTip },
   { id: 'leaf', name: 'Leaf', kind: 'image', generate: leafTip },
   { id: 'grass', name: 'Grass', kind: 'image', generate: grassTip },
+  { id: 'oil-daub', name: 'Oil Daub', kind: 'image', generate: oilDaubTip, color: true },
+  { id: 'impasto-daub', name: 'Impasto Daub', kind: 'image', generate: impastoDaubTip, color: true },
 ];
 
 /**

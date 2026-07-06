@@ -58,6 +58,9 @@ interface BrushUiState {
   pressureCurve: number;
   /** Brush tip id; adopts the preset default on switch, user-overridable. */
   tipId: string;
+  /** For a colour (RGBA) tip: paint the tip's baked colours (true) or tint them
+   *  to the picked colour (false). Ignored for plain alpha tips. */
+  useTipColor: boolean;
   /** Grain pattern id ('none' = off), tile size (doc px), and strength 0..1. */
   grainId: string;
   grainScale: number;
@@ -126,6 +129,10 @@ interface BrushUiState {
   squash: number;
   /** Speed→spin amount (0 = none, 1 = up to a full turn added when fast). */
   spin: number;
+  /** Velocity sensitivity 0..1: fast strokes thin the line (speedSize) and
+   *  lighten the paint (speedFlow). Works with a mouse (no pressure needed). */
+  speedSize: number;
+  speedFlow: number;
   /**
    * Full base settings when a custom/library brush is active (carries the
    * fields not exposed as overrides: spacing, hardness, flow, *Pressure,
@@ -187,6 +194,7 @@ const [state, setState] = createStore<BrushUiState>({
   tiltStrength: first.tiltStrength,
   pressureCurve: first.pressureCurve,
   tipId: first.tipId,
+  useTipColor: first.useTipColor ?? false,
   grainId: first.grain?.id ?? 'none',
   grainScale: first.grain?.scale ?? 160,
   grainStrength: first.grain?.strength ?? 0.5,
@@ -201,6 +209,8 @@ const [state, setState] = createStore<BrushUiState>({
   hardnessCurve: null,
   squash: 0,
   spin: 0,
+  speedSize: first.speedSize ?? 0,
+  speedFlow: first.speedFlow ?? 0,
   spacingJitter: first.spacingJitter ?? 0,
   wetness: firstWet.wetness,
   wetLoad: firstWet.load,
@@ -248,6 +258,7 @@ export function setPreset(presetId: string): void {
     tiltStrength: preset.tiltStrength,
     pressureCurve: preset.pressureCurve,
     tipId: preset.tipId,
+    useTipColor: preset.useTipColor ?? false,
     grainId: preset.grain?.id ?? 'none',
     grainScale: preset.grain?.scale ?? 160,
     grainStrength: preset.grain?.strength ?? 0.5,
@@ -270,6 +281,8 @@ export function setPreset(presetId: string): void {
     hardnessCurve: null,
     squash: 0,
     spin: 0,
+    speedSize: preset.speedSize ?? 0,
+    speedFlow: preset.speedFlow ?? 0,
     spacingJitter: preset.spacingJitter ?? 0,
     opaqueLinearize: preset.opaqueLinearize ?? 0.9,
     taperEntry: preset.taper?.entry ?? 0,
@@ -303,6 +316,7 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     tiltStrength: b.tiltStrength,
     pressureCurve: b.pressureCurve,
     tipId: b.tipId,
+    useTipColor: b.useTipColor ?? false,
     grainId: b.grain?.id ?? 'none',
     grainScale: b.grain?.scale ?? 160,
     grainStrength: b.grain?.strength ?? 0.5,
@@ -317,6 +331,8 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     hardnessCurve: null,
     squash: 0,
     spin: 0,
+    speedSize: b.speedSize ?? 0,
+    speedFlow: b.speedFlow ?? 0,
     spacingJitter: b.spacingJitter ?? 0,
     wetness: bWet.wetness,
     wetLoad: bWet.load,
@@ -399,6 +415,10 @@ export function setPressureCurve(exponent: number): void {
 
 export function setTip(tipId: string): void {
   setState('tipId', tipId);
+}
+
+export function setUseTipColor(on: boolean): void {
+  setState('useTipColor', on);
 }
 
 export function setGrain(grainId: string): void {
@@ -552,6 +572,12 @@ export function setSquash(v: number): void {
 export function setSpin(v: number): void {
   setState('spin', Math.min(1, Math.max(0, v)));
 }
+export function setSpeedSize(v: number): void {
+  setState('speedSize', Math.min(1, Math.max(0, v)));
+}
+export function setSpeedFlow(v: number): void {
+  setState('speedFlow', Math.min(1, Math.max(0, v)));
+}
 
 /** Snapshot of preset + overrides for the engine (plain data, not reactive). */
 export function effectiveBrush(): BrushSettings {
@@ -644,6 +670,8 @@ export function effectiveBrush(): BrushSettings {
     flow: state.flow,
     sizePressure: state.sizePressure,
     flowPressure: state.flowPressure,
+    speedSize: state.speedSize > 0 ? state.speedSize : undefined,
+    speedFlow: state.speedFlow > 0 ? state.speedFlow : undefined,
     // Global Photoshop-style pressure overrides — force pressure to drive
     // size/opacity for any brush, regardless of its own dynamics.
     forceSizePressure: settingsState.forceSizePressure,
@@ -656,6 +684,7 @@ export function effectiveBrush(): BrushSettings {
     tiltStrength: state.tiltStrength,
     pressureCurve: state.pressureCurve,
     tipId: state.tipId,
+    useTipColor: state.useTipColor,
     wet:
       state.wetness > 0
         ? { wetness: state.wetness, load: state.wetLoad, mix: state.wetMix, pigment: base.wet?.pigment }

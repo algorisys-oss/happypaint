@@ -29,6 +29,15 @@ export interface BrushSettings {
   /** How strongly pressure drives flow. */
   flowPressure: number;
   /**
+   * Velocity sensitivity (0..1): how strongly stroke *speed* thins the line
+   * (`speedSize`) and lightens the paint (`speedFlow`). At full speed the dab
+   * radius/alpha is scaled by `1 − strength`; 0/absent = no speed effect. Unlike
+   * pressure this works with a mouse, so it's the way to get a velocity taper on
+   * hardware without a pressure sensor. Multiplies on top of pressure dynamics.
+   */
+  speedSize?: number;
+  speedFlow?: number;
+  /**
    * Global override (Photoshop's "Always use pressure for Size/Opacity"): when
    * set, pen pressure fully drives the parameter regardless of the brush's own
    * dynamics — across both the legacy scalar path and any sensor bindings.
@@ -68,6 +77,14 @@ export interface BrushSettings {
   pressureCurve: number;
   /** Brush tip (dab shape) id; see brush-tips.ts. */
   tipId: string;
+  /**
+   * For a *colour* tip (one whose `TipMask` carries `rgb` — Krita's "RGBA"
+   * thick-paint brushes): paint the tip's own baked paint colours literally,
+   * ignoring the picked colour (Krita-faithful). When false/absent the tip
+   * instead *tints* — its value + hue-break enrich the colour you picked, so you
+   * paint thick oil in any hue. No effect on plain alpha tips.
+   */
+  useTipColor?: boolean;
   /**
    * Optional sensor→curve dynamics. When a parameter is bound here it uses the
    * dynamics system; otherwise the legacy scalar path (sizePressure etc.) runs.
@@ -1706,6 +1723,52 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     grain: { id: 'canvas', scale: 34, strength: 0.22 },
     dynamics: { rotation: { source: 'angle' } },
     wet: { wetness: 0.5, load: 1, mix: 0.4, pigment: true },
+  },
+  {
+    // Thick Paint — a colour (RGBA) tip: each dab is a loaded flat-brush daub of
+    // oil paint (bristle ridges + picked-up value/hue variation). `useTipColor`
+    // is off, so it *tints* to your colour — thick oil in any hue, with impasto
+    // value ridges and a warm/cool break for broken-colour richness. Rakes along
+    // the stroke like a real brush. Krita's RGBA thick-paint feel.
+    id: 'thick-paint',
+    name: 'Thick Paint',
+    category: 'Paint',
+    size: 40,
+    spacing: 0.07,
+    hardness: 0.7,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.4,
+    flowPressure: 0.25,
+    smoothing: 0.18,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'oil-daub',
+    dynamics: { rotation: { source: 'angle' } },
+  },
+  {
+    // RGBA Oil — the same colour tip in *baked* mode (`useTipColor`): it paints
+    // the tip's own multi-hue oil colours regardless of the picked colour, the
+    // literal Krita "RGBA" behaviour (recolour afterwards with an HSV adjust).
+    // Chunkier impasto daub with stronger ridges.
+    id: 'rgba-oil',
+    name: 'RGBA Oil',
+    category: 'Paint',
+    size: 46,
+    spacing: 0.08,
+    hardness: 0.7,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.35,
+    flowPressure: 0.2,
+    smoothing: 0.18,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'impasto-daub',
+    useTipColor: true,
+    dynamics: { rotation: { source: 'angle' } },
   },
   {
     // Dry Scumbler — a dry expressive bristle for scumbling and broken-colour

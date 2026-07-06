@@ -79,6 +79,9 @@ import {
   setSizeCurveMode,
   setSquash,
   setSpin,
+  setSpeedSize,
+  setSpeedFlow,
+  setUseTipColor,
   setAirbrushRate,
   resetBrush,
   setHardness,
@@ -108,7 +111,7 @@ import {
   setWetness,
   toggleWash,
 } from '../../state/brush-store';
-import { BRUSH_TIPS } from '../../engine/brush/brush-tips';
+import { BRUSH_TIPS, isColorTip } from '../../engine/brush/brush-tips';
 import { BRUSH_GRAINS } from '../../engine/brush/brush-grain';
 import { addGrainFromFile, customGrains, removeCustomGrain } from '../../state/custom-grains';
 import BrushLibrary, { openBrushLibrary } from '../brush-panel/brush-library';
@@ -438,6 +441,19 @@ const BrushControls: Component = () => {
             )}
           </For>
         </div>
+        <Show when={isColorTip(brushState.tipId)}>
+          <button
+            class="brush-panel__toggle"
+            classList={{ 'is-active': brushState.useTipColor }}
+            aria-pressed={brushState.useTipColor}
+            title="Use tip colour: paint the tip's own baked paint colours (Krita RGBA). Off = tint those daubs to your picked colour so you paint thick oil in any hue."
+            onClick={() => setUseTipColor(!brushState.useTipColor)}
+          >
+            <Droplet size={16} />
+            <span class="brush-panel__toggle-label">Tip colour</span>
+            <span class="brush-panel__toggle-state">{brushState.useTipColor ? 'On' : 'Off'}</span>
+          </button>
+        </Show>
         <button
           class="brush-panel__toggle"
           classList={{ 'is-active': brushState.wash }}
@@ -625,6 +641,34 @@ const BrushControls: Component = () => {
             onInput={(e) => setSpin(Number(e.currentTarget.value) / 100)}
           />
           <span class="toolbar__value">{Math.round(brushState.spin * 100)}%</span>
+        </label>
+        <label
+          class="brush-panel__row"
+          data-tip="Speed → size — faster strokes draw thinner (a velocity taper that works with a mouse, no pressure needed)"
+        >
+          <span class="brush-panel__name">Speed→Size</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.speedSize * 100)}
+            onInput={(e) => setSpeedSize(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.speedSize * 100)}%</span>
+        </label>
+        <label
+          class="brush-panel__row"
+          data-tip="Speed → opacity — faster strokes paint lighter (velocity sensitivity for a mouse)"
+        >
+          <span class="brush-panel__name">Speed→Opacity</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.speedFlow * 100)}
+            onInput={(e) => setSpeedFlow(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.speedFlow * 100)}%</span>
         </label>
       </section>
 

@@ -303,16 +303,24 @@ export class BrushEngine {
       // Size/flow: a global force-pressure override wins (pen pressure fully
       // drives the parameter, path-independent), else dynamics bindings when
       // present, else the legacy scalar path.
-      const radius = b.forceSizePressure
-        ? Math.max(0.5, (b.size * Math.max(0.15, cp)) / 2)
+      // Velocity sensitivity: faster strokes thin the line (speedSize) and/or
+      // lighten the paint (speedFlow) — Krita's speed sensor as a simple scalar.
+      // Applied as a path-agnostic multiplier so it composes with BOTH the scalar
+      // and the dynamics size/flow paths, and (unlike pressure) works for a mouse.
+      const speedSizeF = 1 - (b.speedSize ?? 0) * state.speed;
+      const speedFlowF = 1 - (b.speedFlow ?? 0) * state.speed;
+      const baseRadius = b.forceSizePressure
+        ? (b.size * Math.max(0.15, cp)) / 2
         : dyn?.size?.length
-          ? Math.max(0.5, (b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine))) / 2)
+          ? (b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine))) / 2
           : this.radiusFor(cp);
-      const alphaTarget = b.forceFlowPressure
-        ? Math.min(1, Math.max(0, b.flow * cp))
+      const radius = Math.max(0.5, baseRadius * speedSizeF);
+      const baseAlpha = b.forceFlowPressure
+        ? b.flow * cp
         : dyn?.flow?.length
-          ? Math.min(1, Math.max(0, b.flow * evalBindings(dyn.flow, state, dyn.flowCombine)))
+          ? b.flow * evalBindings(dyn.flow, state, dyn.flowCombine)
           : this.flowFor(cp);
+      const alphaTarget = Math.min(1, Math.max(0, baseAlpha * speedFlowF));
       // Opacity linearization: with buildup compositing, a denser stroke darkens
       // more. Rescaling each dab's alpha by 1/dabsPerPixel makes a single pass
       // reach the target coverage regardless of spacing (MyPaint's
@@ -592,6 +600,7 @@ export class BrushEngine {
       this.grain,
       this.maskTip,
       this.maskStrength,
+      this.brush.useTipColor ?? false,
     );
   }
 

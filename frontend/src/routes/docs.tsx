@@ -449,6 +449,8 @@ const Docs: Component = () => {
               { k: 'Size·P', v: 'How much pressure controls size: 0 = constant width, 100 = press-to-taper.' },
               { k: 'Flow·P', v: 'How much pressure controls flow/opacity.' },
               { k: 'Tilt', v: 'How far tilting a pen broadens/elongates the stamp, so you can shade with the side of the “pencil”. Drives chisel/calligraphy nibs (e.g. Chisel Marker, Chisel Inker) — pen only.' },
+              { k: 'Speed→Size', v: 'Velocity sensitivity: faster strokes draw thinner (0 = constant, 100 = strong taper). Unlike pressure this works with a mouse, so it’s how you get a speed taper on hardware with no pen pressure. Multiplies on top of any pressure response.' },
+              { k: 'Speed→Opacity', v: 'Faster strokes paint lighter — the opacity counterpart to Speed→Size, again mouse-friendly.' },
             ]}
           />
 
@@ -509,6 +511,7 @@ const Docs: Component = () => {
               { k: 'Silhouettes / solid blocking-in', v: 'Ink — fully opaque (Opacity 100, Flow 100, hard edge) with Size·P at 100%, so the width is driven entirely by pressure while the fill stays solid black. Sumi-e Brush is the expressive alternative (bigger, tilt + taper), though its light touches read lighter as well as thinner. For instant shapes, turn on Fill mode (press F) and draw a closed loop to fill its silhouette with flat colour.' },
               { k: 'Knife-edge blending', v: 'Palette Knife — a hard square tip that rakes along the stroke direction and smears existing paint with almost no deposit of its own (the “blender knife”).' },
               { k: 'Soft smear / edge softening', v: 'Blender (soft round, pure smear) pushes colour around; Fan Blender (bristle fan) feathers and softens edges. Both pick up the canvas rather than laying new paint.' },
+              { k: 'Thick oil / impasto daubs', v: 'Thick Paint and RGBA Oil use colour (RGBA) tips — each dab is a loaded flat-brush daub with paint value + hue-break, Krita’s RGBA thick-paint feel. Thick Paint tints the daub to your colour; RGBA Oil paints the tip’s own baked oil colours. The Tip colour toggle (shown for these brushes) switches between the two: On = the tip’s baked colours, Off = your picked colour.' },
             ]}
           />
         </section>
