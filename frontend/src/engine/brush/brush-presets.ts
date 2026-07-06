@@ -1,6 +1,7 @@
 import type { BrushDynamics } from './dynamics';
 import type { BlendMode } from '../layer';
 import type { SettleFx } from '../wet/settle-renderer';
+import { PROCREATE_PRESETS } from './procreate-presets';
 
 /**
  * Brush presets — brushes are data, not classes. The brush engine reads these
@@ -213,7 +214,9 @@ export type BrushCategory =
   | 'Charcoal & Chalk'
   | 'Texture & FX'
   | 'Nature'
-  | 'Effects';
+  | 'Effects'
+  | 'Nature Outline'
+  | 'Fairy';
 
 /** Display order for category groups in the brush library. */
 export const BRUSH_CATEGORIES: BrushCategory[] = [
@@ -227,6 +230,8 @@ export const BRUSH_CATEGORIES: BrushCategory[] = [
   'Texture & FX',
   'Nature',
   'Effects',
+  'Nature Outline',
+  'Fairy',
 ];
 
 export interface BrushPreset extends BrushSettings {
@@ -2013,6 +2018,11 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     },
   },
 ];
+
+// Native built-ins recreated from the bundled Procreate reference packs
+// (Nature Outline, Fairy) — appended so they group into their own library
+// categories. Baked by scripts/bake-procreate-brushes.mjs.
+BRUSH_PRESETS.push(...PROCREATE_PRESETS);
 
 export function getPreset(id: string): BrushPreset {
   return BRUSH_PRESETS.find((p) => p.id === id) ?? BRUSH_PRESETS[0];
