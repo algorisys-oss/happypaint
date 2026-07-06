@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.146.0](0.146.0.md) — Recolour thick-paint (RGBA) tips + search box in the brush settings
 - [0.145.1](0.145.1.md) — Charcoal brushes fill solid (fewer white gaps/speckle)
 - [0.145.0](0.145.0.md) — Thick oil (RGBA) brushes + velocity sensitivity (Speed→Size / Opacity)
 - [0.144.7](0.144.7.md) — Charcoal Rock Soft brush (from Krita) + brush library search autofocus

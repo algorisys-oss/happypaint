@@ -82,6 +82,9 @@ import {
   setSpeedSize,
   setSpeedFlow,
   setUseTipColor,
+  setTipHue,
+  setTipSat,
+  setTipVal,
   setAirbrushRate,
   resetBrush,
   setHardness,
@@ -360,6 +363,35 @@ const BrushControls: Component = () => {
     input.click();
   };
 
+  // Search: the brush editor has a lot of controls, so filter the sections by a
+  // query. Each section is matched against its labels + tooltips (so "tilt",
+  // "grain", "speed", "velocity"… all narrow the panel). Section-level keeps it
+  // robust across the panel's mixed control types.
+  const [query, setQuery] = createSignal('');
+  const [noResults, setNoResults] = createSignal(false);
+  let rootEl: HTMLDivElement | undefined;
+  createEffect(() => {
+    const q = query().trim().toLowerCase();
+    const root = rootEl;
+    if (!root) return;
+    let any = false;
+    root.querySelectorAll('.brush-section').forEach((sec) => {
+      const el = sec as HTMLElement;
+      if (!q) {
+        el.hidden = false;
+        any = true;
+        return;
+      }
+      const tips = Array.from(sec.querySelectorAll('[data-tip]'))
+        .map((e) => e.getAttribute('data-tip') || '')
+        .join(' ');
+      const hay = ((sec.textContent || '') + ' ' + tips).toLowerCase();
+      el.hidden = !hay.includes(q);
+      any = any || !el.hidden;
+    });
+    setNoResults(!!q && !any);
+  });
+
   return (
     <>
       <button
@@ -370,6 +402,15 @@ const BrushControls: Component = () => {
         <RotateCcw size={13} /> Reset brush
       </button>
 
+      <input
+        class="brush-panel__search"
+        type="search"
+        placeholder="Search settings…"
+        value={query()}
+        onInput={(e) => setQuery(e.currentTarget.value)}
+        style={{ width: '100%', 'box-sizing': 'border-box', margin: '4px 0 8px', padding: '6px 8px' }}
+      />
+      <div ref={rootEl} style={{ display: 'contents' }}>
       <section class="brush-section">
         <h4 class="brush-section__title">General</h4>
         <label class="brush-panel__row" data-tip={`Brush size ( [ smaller · ] larger ) — up to ${settingsState.maxBrushSize}px (Settings)`}>
@@ -453,6 +494,39 @@ const BrushControls: Component = () => {
             <span class="brush-panel__toggle-label">Tip colour</span>
             <span class="brush-panel__toggle-state">{brushState.useTipColor ? 'On' : 'Off'}</span>
           </button>
+          <label class="brush-panel__row" data-tip="Recolour the tip's paint — rotate its hue (change its colour family)">
+            <span class="brush-panel__name">Tip hue</span>
+            <input
+              type="range"
+              min="-180"
+              max="180"
+              value={Math.round(brushState.tipHue * 360)}
+              onInput={(e) => setTipHue(Number(e.currentTarget.value) / 360)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.tipHue * 360)}°</span>
+          </label>
+          <label class="brush-panel__row" data-tip="Recolour the tip's paint — saturation (0 = greyscale, 100 = unchanged, 200 = vivid)">
+            <span class="brush-panel__name">Tip sat</span>
+            <input
+              type="range"
+              min="0"
+              max="200"
+              value={Math.round(brushState.tipSat * 100)}
+              onInput={(e) => setTipSat(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.tipSat * 100)}%</span>
+          </label>
+          <label class="brush-panel__row" data-tip="Recolour the tip's paint — brightness (100 = unchanged)">
+            <span class="brush-panel__name">Tip bright</span>
+            <input
+              type="range"
+              min="0"
+              max="200"
+              value={Math.round(brushState.tipVal * 100)}
+              onInput={(e) => setTipVal(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.tipVal * 100)}%</span>
+          </label>
         </Show>
         <button
           class="brush-panel__toggle"
@@ -1076,6 +1150,12 @@ const BrushControls: Component = () => {
           </label>
         </Show>
       </section>
+      </div>
+      <Show when={noResults()}>
+        <div class="brush-panel__name" style={{ opacity: 0.7, padding: '8px 0' }}>
+          No settings match “{query()}”.
+        </div>
+      </Show>
     </>
   );
 };

@@ -86,6 +86,13 @@ export interface BrushSettings {
    */
   useTipColor?: boolean;
   /**
+   * Recolour a colour (RGBA) tip: rotate its baked paint colours' `hue`
+   * (−0.5..0.5 of the wheel) and scale `sat`/`val` (1 = unchanged). Lets you
+   * take the same oil-daub tip into a different colour family. Absent = no
+   * recolour. Ignored for plain alpha tips.
+   */
+  tipRecolor?: { hue: number; sat: number; val: number };
+  /**
    * Optional sensor→curve dynamics. When a parameter is bound here it uses the
    * dynamics system; otherwise the legacy scalar path (sizePressure etc.) runs.
    */

@@ -61,6 +61,11 @@ interface BrushUiState {
   /** For a colour (RGBA) tip: paint the tip's baked colours (true) or tint them
    *  to the picked colour (false). Ignored for plain alpha tips. */
   useTipColor: boolean;
+  /** Colour-tip recolour: hue rotation (−0.5..0.5 of the wheel) + saturation and
+   *  value multipliers (1 = unchanged). Changes the tip's baked paint colours. */
+  tipHue: number;
+  tipSat: number;
+  tipVal: number;
   /** Grain pattern id ('none' = off), tile size (doc px), and strength 0..1. */
   grainId: string;
   grainScale: number;
@@ -195,6 +200,9 @@ const [state, setState] = createStore<BrushUiState>({
   pressureCurve: first.pressureCurve,
   tipId: first.tipId,
   useTipColor: first.useTipColor ?? false,
+  tipHue: first.tipRecolor?.hue ?? 0,
+  tipSat: first.tipRecolor?.sat ?? 1,
+  tipVal: first.tipRecolor?.val ?? 1,
   grainId: first.grain?.id ?? 'none',
   grainScale: first.grain?.scale ?? 160,
   grainStrength: first.grain?.strength ?? 0.5,
@@ -259,6 +267,9 @@ export function setPreset(presetId: string): void {
     pressureCurve: preset.pressureCurve,
     tipId: preset.tipId,
     useTipColor: preset.useTipColor ?? false,
+    tipHue: preset.tipRecolor?.hue ?? 0,
+    tipSat: preset.tipRecolor?.sat ?? 1,
+    tipVal: preset.tipRecolor?.val ?? 1,
     grainId: preset.grain?.id ?? 'none',
     grainScale: preset.grain?.scale ?? 160,
     grainStrength: preset.grain?.strength ?? 0.5,
@@ -317,6 +328,9 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     pressureCurve: b.pressureCurve,
     tipId: b.tipId,
     useTipColor: b.useTipColor ?? false,
+    tipHue: b.tipRecolor?.hue ?? 0,
+    tipSat: b.tipRecolor?.sat ?? 1,
+    tipVal: b.tipRecolor?.val ?? 1,
     grainId: b.grain?.id ?? 'none',
     grainScale: b.grain?.scale ?? 160,
     grainStrength: b.grain?.strength ?? 0.5,
@@ -419,6 +433,16 @@ export function setTip(tipId: string): void {
 
 export function setUseTipColor(on: boolean): void {
   setState('useTipColor', on);
+}
+
+export function setTipHue(v: number): void {
+  setState('tipHue', Math.min(0.5, Math.max(-0.5, v)));
+}
+export function setTipSat(v: number): void {
+  setState('tipSat', Math.min(2, Math.max(0, v)));
+}
+export function setTipVal(v: number): void {
+  setState('tipVal', Math.min(2, Math.max(0, v)));
 }
 
 export function setGrain(grainId: string): void {
@@ -685,6 +709,10 @@ export function effectiveBrush(): BrushSettings {
     pressureCurve: state.pressureCurve,
     tipId: state.tipId,
     useTipColor: state.useTipColor,
+    tipRecolor:
+      state.tipHue !== 0 || state.tipSat !== 1 || state.tipVal !== 1
+        ? { hue: state.tipHue, sat: state.tipSat, val: state.tipVal }
+        : undefined,
     wet:
       state.wetness > 0
         ? { wetness: state.wetness, load: state.wetLoad, mix: state.wetMix, pigment: base.wet?.pigment }

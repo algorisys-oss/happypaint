@@ -72,6 +72,9 @@ uniform float u_tipMode;      // 0 = procedural auto tip, 1 = image tip
 uniform float u_tipRGBA;      // 1.0 = colour tip: sample vec4 (rgb=paint, a=coverage)
 uniform float u_tipBaked;     // 1.0 = paint the tip's baked colours; 0 = tint to picked colour
 uniform float u_tipVariation; // tint mode: how strongly tip value + hue-break enriches the colour
+uniform float u_tipHue;       // recolour a colour tip: hue rotation (fraction of the wheel)
+uniform float u_tipSat;       // recolour: saturation multiplier (1 = unchanged)
+uniform float u_tipVal;       // recolour: value/brightness multiplier (1 = unchanged)
 uniform float u_shape;        // auto tip: 0 circle, 1 gauss, 2 square
 uniform sampler2D u_grain;    // tileable grain pattern
 uniform float u_grainMode;    // 1.0 = modulate coverage by the grain
@@ -89,6 +92,18 @@ in float v_hardness;
 in float v_aa;
 in vec2 v_grainOff;
 out vec4 outColor;
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
 void main() {
   // Edge transition starts at 'inner': the harder of the artistic softness
   // (v_hardness) and the radius-aware feather floor (keeps about 1px AA on small dabs).
@@ -99,6 +114,15 @@ void main() {
     vec4 tx = texture(u_tip, v_local * 0.5 + 0.5);
     if (u_tipRGBA > 0.5) { m = tx.a; tipRgb = tx.rgb; } // colour tip
     else { m = tx.r; }                                  // alpha mask
+    // Recolour a colour tip (change its baked paint colours): rotate hue and
+    // scale saturation/value. Skipped at defaults so the round-trip can't drift.
+    if (u_tipRGBA > 0.5 && (u_tipHue != 0.0 || u_tipSat != 1.0 || u_tipVal != 1.0)) {
+      vec3 hsv = rgb2hsv(tipRgb);
+      hsv.x = fract(hsv.x + u_tipHue);
+      hsv.y = clamp(hsv.y * u_tipSat, 0.0, 1.0);
+      hsv.z = clamp(hsv.z * u_tipVal, 0.0, 1.0);
+      tipRgb = hsv2rgb(hsv);
+    }
   } else if (u_shape < 0.5) {
     m = 1.0 - smoothstep(inner, 1.0, length(v_local));            // circle
   } else if (u_shape < 1.5) {
@@ -166,6 +190,9 @@ export class StampRenderer {
   private readonly uTipRGBA: WebGLUniformLocation | null;
   private readonly uTipBaked: WebGLUniformLocation | null;
   private readonly uTipVariation: WebGLUniformLocation | null;
+  private readonly uTipHue: WebGLUniformLocation | null;
+  private readonly uTipSat: WebGLUniformLocation | null;
+  private readonly uTipVal: WebGLUniformLocation | null;
   private readonly uShape: WebGLUniformLocation | null;
   private readonly uGrain: WebGLUniformLocation | null;
   private readonly uGrainMode: WebGLUniformLocation | null;
@@ -193,6 +220,9 @@ export class StampRenderer {
     this.uTipRGBA = gl.getUniformLocation(this.program, 'u_tipRGBA');
     this.uTipBaked = gl.getUniformLocation(this.program, 'u_tipBaked');
     this.uTipVariation = gl.getUniformLocation(this.program, 'u_tipVariation');
+    this.uTipHue = gl.getUniformLocation(this.program, 'u_tipHue');
+    this.uTipSat = gl.getUniformLocation(this.program, 'u_tipSat');
+    this.uTipVal = gl.getUniformLocation(this.program, 'u_tipVal');
     this.uShape = gl.getUniformLocation(this.program, 'u_shape');
     this.uGrain = gl.getUniformLocation(this.program, 'u_grain');
     this.uGrainMode = gl.getUniformLocation(this.program, 'u_grainMode');
@@ -261,6 +291,7 @@ export class StampRenderer {
     maskTip: BrushTip | null = null,
     maskStrength = 0,
     useTipColor = false,
+    tipRecolor: { hue: number; sat: number; val: number } | null = null,
   ): void {
     if (count <= 0) return;
     const gl = this.gl;
@@ -290,6 +321,9 @@ export class StampRenderer {
     gl.uniform1f(this.uTipRGBA, tipIsColor ? 1 : 0);
     gl.uniform1f(this.uTipBaked, tipIsColor && useTipColor ? 1 : 0);
     gl.uniform1f(this.uTipVariation, 0.85);
+    gl.uniform1f(this.uTipHue, tipRecolor?.hue ?? 0);
+    gl.uniform1f(this.uTipSat, tipRecolor?.sat ?? 1);
+    gl.uniform1f(this.uTipVal, tipRecolor?.val ?? 1);
     gl.uniform1f(this.uShape, tip.kind === 'auto' ? autoShapeCode(tip.shape) : 0);
     gl.uniform1i(this.uTip, 2);
     gl.uniform1f(this.uGrainMode, grainTexture ? 1 : 0);

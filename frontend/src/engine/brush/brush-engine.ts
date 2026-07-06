@@ -601,6 +601,7 @@ export class BrushEngine {
       this.maskTip,
       this.maskStrength,
       this.brush.useTipColor ?? false,
+      this.brush.tipRecolor ?? null,
     );
   }
 
