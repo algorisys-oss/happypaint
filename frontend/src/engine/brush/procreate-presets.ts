@@ -1,6 +1,6 @@
 /**
  * Native built-in brushes recreated from the bundled Procreate reference packs
- * (Nature Outline, Fairy). The tip/grain masks + mapped settings are baked by
+ * (Nature Outline, Portrait). The tip/grain masks + mapped settings are baked by
  * `scripts/bake-procreate-brushes.mjs` (which runs the real import pipeline), so
  * these are byte-identical to importing the pack — just shipped as first-class
  * presets in their own library categories instead of "My Brushes".

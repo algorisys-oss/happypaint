@@ -216,7 +216,6 @@ export type BrushCategory =
   | 'Nature'
   | 'Effects'
   | 'Nature Outline'
-  | 'Fairy'
   | 'Portrait';
 
 /** Display order for category groups in the brush library. */
@@ -232,7 +231,6 @@ export const BRUSH_CATEGORIES: BrushCategory[] = [
   'Nature',
   'Effects',
   'Nature Outline',
-  'Fairy',
   'Portrait',
 ];
 
@@ -2022,8 +2020,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
 ];
 
 // Native built-ins recreated from the bundled Procreate reference packs
-// (Nature Outline, Fairy) — appended so they group into their own library
-// categories. Baked by scripts/bake-procreate-brushes.mjs.
+// (Nature Outline, Portrait) — appended so they group into their own library
+// categories. Baked by scripts/bake-procreate-brushes.mjs. (Fairy used to be
+// built in too; it now ships as import-only samples in samples/brushes/fairy/.)
 BRUSH_PRESETS.push(...PROCREATE_PRESETS);
 
 export function getPreset(id: string): BrushPreset {
