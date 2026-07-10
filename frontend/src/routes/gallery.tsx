@@ -218,7 +218,9 @@ const Gallery: Component = () => {
         </Match>
         <Match when={(docs() ?? []).length === 0}>
           <section class="gallery__state gallery__state--empty">
-            <p>No drawings yet.</p>
+            {/* Mascot: shared single-source art (also the boot splash). */}
+            <img class="gallery__mascot" src="/dragon-mascot.svg" alt="" aria-hidden="true" />
+            <p>No drawings yet — let's make something.</p>
             <button class="button button--primary" onClick={() => setDialogOpen(true)}>
               <Plus size={16} /> Create your first drawing
             </button>

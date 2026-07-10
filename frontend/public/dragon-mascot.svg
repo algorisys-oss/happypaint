@@ -1,0 +1,113 @@
+<svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg">
+  <!--
+    HappyPaint mascot — interim hand-authored vector dragon holding a paintbrush.
+    Single source of truth: referenced by the boot splash (index.html) and the
+    gallery empty-state. To be replaced later by a real hand-painted-in-HappyPaint
+    dragon — swap this one file.
+  -->
+  <defs>
+    <linearGradient id="bodyGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8b6cff" />
+      <stop offset="0.5" stop-color="#4c8dff" />
+      <stop offset="1" stop-color="#22d3ee" />
+    </linearGradient>
+    <linearGradient id="bellyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fef3c7" />
+      <stop offset="1" stop-color="#fcd6a8" />
+    </linearGradient>
+    <linearGradient id="wingGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f472b6" />
+      <stop offset="1" stop-color="#a855f7" />
+    </linearGradient>
+    <linearGradient id="hornGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff7e6" />
+      <stop offset="1" stop-color="#f6c667" />
+    </linearGradient>
+    <linearGradient id="spikeGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34d399" />
+      <stop offset="1" stop-color="#22d3ee" />
+    </linearGradient>
+    <linearGradient id="brushPaint" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff5db1" />
+      <stop offset="1" stop-color="#ffd23f" />
+    </linearGradient>
+    <linearGradient id="swoosh" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f472b6" />
+      <stop offset="0.35" stop-color="#a855f7" />
+      <stop offset="0.65" stop-color="#4c8dff" />
+      <stop offset="1" stop-color="#34d399" />
+    </linearGradient>
+  </defs>
+
+  <!-- colourful paint swoosh (echoes the brush) behind the dragon -->
+  <path d="M34,208 C74,150 118,232 168,178 C206,138 200,96 236,80" fill="none"
+        stroke="url(#swoosh)" stroke-width="15" stroke-linecap="round" opacity="0.5" />
+
+  <!-- tail with spade tip -->
+  <path d="M150,192 C200,216 246,196 236,150 C232,164 210,172 184,162 C173,158 160,178 150,192 Z"
+        fill="url(#bodyGrad)" />
+  <path d="M236,150 l16,-6 -5,15 -15,7 z" fill="url(#wingGrad)" />
+
+  <!-- wing -->
+  <path d="M96,116 C64,94 40,104 46,138 C58,129 64,135 68,148 C76,135 84,141 90,154 C96,141 104,147 108,158 Z"
+        fill="url(#wingGrad)" opacity="0.95" />
+
+  <!-- dorsal spikes down the back -->
+  <path d="M182,138 l16,-4 -9,14 z" fill="url(#spikeGrad)" />
+  <path d="M188,162 l17,-1 -11,14 z" fill="url(#spikeGrad)" />
+
+  <!-- body + belly -->
+  <ellipse cx="130" cy="168" rx="60" ry="56" fill="url(#bodyGrad)" />
+  <ellipse cx="130" cy="176" rx="38" ry="42" fill="url(#bellyGrad)" />
+  <path d="M100,160 Q130,172 160,160" fill="none" stroke="#e9b98a" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+  <path d="M99,178 Q130,190 161,178" fill="none" stroke="#e9b98a" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+  <path d="M103,196 Q130,206 157,196" fill="none" stroke="#e9b98a" stroke-width="2.5" stroke-linecap="round" opacity="0.7" />
+
+  <!-- feet -->
+  <ellipse cx="104" cy="214" rx="20" ry="14" fill="url(#bodyGrad)" />
+  <ellipse cx="156" cy="214" rx="20" ry="14" fill="url(#bodyGrad)" />
+  <g fill="#fff7e6">
+    <path d="M92,220 l4,-8 4,8 z" /><path d="M102,222 l4,-8 4,8 z" /><path d="M112,220 l4,-8 4,8 z" />
+    <path d="M144,220 l4,-8 4,8 z" /><path d="M154,222 l4,-8 4,8 z" /><path d="M164,220 l4,-8 4,8 z" />
+  </g>
+
+  <!-- resting paw on belly -->
+  <ellipse cx="86" cy="172" rx="15" ry="12" fill="url(#bodyGrad)" />
+
+  <!-- head crest + horns -->
+  <path d="M122,46 l6,-15 6,15 z" fill="url(#spikeGrad)" />
+  <path d="M104,56 Q90,34 82,20 Q102,30 114,52 Z" fill="url(#hornGrad)" />
+  <path d="M156,56 Q170,34 178,20 Q158,30 146,52 Z" fill="url(#hornGrad)" />
+
+  <!-- head -->
+  <ellipse cx="130" cy="94" rx="52" ry="46" fill="url(#bodyGrad)" />
+  <!-- muzzle -->
+  <ellipse cx="130" cy="112" rx="30" ry="20" fill="url(#bellyGrad)" />
+  <ellipse cx="121" cy="110" rx="2.4" ry="3.2" fill="#7c3f2a" />
+  <ellipse cx="139" cy="110" rx="2.4" ry="3.2" fill="#7c3f2a" />
+  <path d="M117,120 Q130,131 143,120" fill="none" stroke="#7c3f2a" stroke-width="2.2" stroke-linecap="round" />
+  <!-- blush -->
+  <ellipse cx="99" cy="104" rx="9" ry="5" fill="#fb7185" opacity="0.5" />
+  <ellipse cx="161" cy="104" rx="9" ry="5" fill="#fb7185" opacity="0.5" />
+  <!-- eyes -->
+  <circle cx="112" cy="86" r="15" fill="#ffffff" />
+  <circle cx="148" cy="86" r="15" fill="#ffffff" />
+  <circle cx="115" cy="88" r="8" fill="#26243b" />
+  <circle cx="145" cy="88" r="8" fill="#26243b" />
+  <circle cx="112" cy="84" r="3" fill="#ffffff" />
+  <circle cx="142" cy="84" r="3" fill="#ffffff" />
+
+  <!-- raised arm holding the paintbrush -->
+  <line x1="160" y1="158" x2="188" y2="122" stroke="#5b8def" stroke-width="16" stroke-linecap="round" />
+  <circle cx="190" cy="120" r="13" fill="#6d8cf5" />
+  <!-- brush handle -->
+  <line x1="184" y1="126" x2="222" y2="60" stroke="#c8791f" stroke-width="9" stroke-linecap="round" />
+  <line x1="186" y1="125" x2="221" y2="64" stroke="#e8a94a" stroke-width="3" stroke-linecap="round" opacity="0.7" />
+  <!-- ferrule -->
+  <line x1="214" y1="74" x2="224" y2="56" stroke="#cbd5e1" stroke-width="11" stroke-linecap="round" />
+  <line x1="215" y1="72" x2="222" y2="60" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round" />
+  <!-- paint-dipped bristles + drip -->
+  <path d="M221,60 C231,44 241,40 246,45 C248,52 241,60 230,68 Z" fill="url(#brushPaint)" />
+  <circle cx="242" cy="45" r="6" fill="#ff5db1" />
+  <path d="M234,54 q-3,11 2,16 q6,-4 2,-16 z" fill="#ff5db1" />
+</svg>

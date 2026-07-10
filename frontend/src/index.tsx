@@ -63,3 +63,15 @@ render(
   ),
   root,
 );
+
+// Fade out the boot splash (index.html) now that the app has mounted. Kept
+// defensive: the CSS transitionend removes it, with a timeout fallback in case
+// the event never fires (reduced-motion, backgrounded tab).
+const splash = document.getElementById('splash');
+if (splash) {
+  requestAnimationFrame(() => {
+    splash.classList.add('splash--done');
+    splash.addEventListener('transitionend', () => splash.remove(), { once: true });
+    setTimeout(() => splash.remove(), 900);
+  });
+}
