@@ -1,0 +1,125 @@
+/**
+ * What's-New changelog data — the source for the popup opened by tapping the
+ * version in the status bar / gallery footer (see components/whats-new-dialog).
+ *
+ * Hand-maintained, **newest first**. Add ONE entry per shipped release as part
+ * of the "ship it" ritual (CLAUDE.md, step 2), alongside the long-form
+ * `release-notes/<version>.md`. Keep the copy **user-facing and benefit-first**
+ * — what the artist gets, not the commit message. A handful of bullets is
+ * plenty; the release note carries the detail. Trim the tail occasionally so the
+ * list stays a "recent highlights" reel rather than the full history.
+ */
+
+export interface WhatsNewEntry {
+  /** Must match a real shipped version (drives the "current" badge + seen dot). */
+  version: string;
+  /** Ship date, YYYY-MM-DD. */
+  date: string;
+  /** Optional short headline for the entry. */
+  title?: string;
+  /** Benefit-first, end-user language. */
+  items: string[];
+}
+
+export const WHATS_NEW: WhatsNewEntry[] = [
+  {
+    version: '0.147.7',
+    date: '2026-07-10',
+    title: 'The dragon comes alive',
+    items: [
+      'The loading dragon now gently breathes, flutters its wing, and drips a drop of pink paint — on the boot splash and the empty gallery.',
+      'Respects your system “reduce motion” setting: it holds still if you’ve asked for less animation.',
+    ],
+  },
+  {
+    version: '0.147.0',
+    date: '2026-07-06',
+    title: 'Nature & Fairy brushes',
+    items: [
+      'Two new built-in brush categories: Nature Outline (grass, foliage, botanical outlines) and Fairy (sprigs, leaves, sparkles).',
+      '49 natural-media brushes with real textured tips — no import needed.',
+    ],
+  },
+  {
+    version: '0.145.0',
+    date: '2026-07-06',
+    title: 'Thick oils + velocity',
+    items: [
+      'Thick oil (RGBA) paint brushes with real loaded-brush colour — bristle ridges, picked-up value, warm/cool hue break.',
+      'Velocity sensitivity: link size and opacity to stroke speed, so a mouse gets a natural taper without pen pressure.',
+      'Recolour a colour tip and search the brush settings to find any control fast (0.146.0).',
+    ],
+  },
+  {
+    version: '0.143.0',
+    date: '2026-07-05',
+    title: 'Impasto persists',
+    items: [
+      'Thick, light-catching impasto/oil relief is now saved with your document — no more going flat when you reopen.',
+      'Rename a drawing straight from the home page, without opening it.',
+    ],
+  },
+  {
+    version: '0.142.0',
+    date: '2026-07-05',
+    title: 'Procedural FX',
+    items: [
+      'New Generate group in the Adjustments (wand) menu: Clouds, Fog, Smoke, Nebula, Starfield and Lightning.',
+      'Live-preview panel with sliders, colours and a 🎲 re-roll — always non-destructive (a fresh layer), masked to your selection.',
+    ],
+  },
+  {
+    version: '0.141.0',
+    date: '2026-07-05',
+    title: 'Animation Assist',
+    items: [
+      'A Procreate-style flipbook built on the layer stack — each layer becomes a frame.',
+      'Scrub and play back, onion-skin neighbours, hold frames, and export to GIF, MP4, WebM, a PNG sequence, or a standalone HTML player.',
+    ],
+  },
+  {
+    version: '0.140.0',
+    date: '2026-07-05',
+    title: 'Rich text',
+    items: [
+      'Style individual characters in a text object — bold, italic, underline, strike, size and colour on just the selection.',
+      'A smoother text toolbar with a real colour picker.',
+    ],
+  },
+  {
+    version: '0.138.0',
+    date: '2026-07-05',
+    title: 'Named palettes',
+    items: [
+      'Organise colours into named palettes — rename, duplicate, import/export, and extract a palette from any photo.',
+      'A dockable Palettes panel, plus harmony companions (complementary, triadic, and more) in the picker.',
+    ],
+  },
+  {
+    version: '0.137.0',
+    date: '2026-07-05',
+    title: 'Press profiles',
+    items: [
+      'Soft-proof and separate through your printer’s own .icc profile for print-accurate colour.',
+      'Part of the print/CMYK pipeline: proof it on screen, tag it, and hand it off (0.134.0).',
+    ],
+  },
+  {
+    version: '0.136.0',
+    date: '2026-07-05',
+    title: 'Live oils',
+    items: [
+      'Paint that stays wet until you dry it — smear and blend into it, re-wet dried paint, and blow wet paint around.',
+      'Textured paper that the paint catches on.',
+    ],
+  },
+  {
+    version: '0.130.0',
+    date: '2026-07-03',
+    title: 'Dockable panels',
+    items: [
+      'Tear off the Layers and Brush panels and dock them where you like.',
+      'Import Photoshop (.abr) and Procreate (.brushset) brushes (0.129.0).',
+    ],
+  },
+];

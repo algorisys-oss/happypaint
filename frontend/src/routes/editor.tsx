@@ -35,6 +35,7 @@ import { animationState, seedAnimation, setAnimationEnabled } from '../state/ani
 import { loadReference } from '../state/reference-store';
 import PaintCanvas from '../components/canvas/paint-canvas';
 import HelpDialog from '../components/help-dialog/help-dialog';
+import OnboardingTour, { maybeAutoStartTour } from '../components/onboarding-tour/onboarding-tour';
 import LayerPanel from '../components/layer-panel/layer-panel';
 import SettingsDialog from '../components/settings-dialog/settings-dialog';
 import {
@@ -283,6 +284,9 @@ const Editor: Component = () => {
   createEffect(() => savePanelOpen('reference', uiState.referenceOpen));
   createEffect(() => savePanelOpen('color', colorState.pickerOpen));
   createEffect(() => savePanelOpen('palettes', uiState.palettesOpen));
+  // First-run onboarding: auto-start the guided tour once (skippable; replayable
+  // from Help). No-ops if the user has already seen it.
+  onMount(() => maybeAutoStartTour());
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cloudMode, setCloudMode] = createSignal<'save' | 'load'>('save');
   const [cameraOpen, setCameraOpen] = createSignal(false);
@@ -1030,6 +1034,9 @@ const Editor: Component = () => {
             <Show when={uiState.helpOpen}>
               <HelpDialog />
             </Show>
+
+            {/* Guided tour overlay — self-gated (renders nothing unless active). */}
+            <OnboardingTour />
 
             <Show when={uiState.settingsOpen}>
               <SettingsDialog />

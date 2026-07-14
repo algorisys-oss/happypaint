@@ -206,6 +206,7 @@ body {
 
 /* Version reads as inline text but is a tap target (check for updates). */
 .gallery__version {
+  position: relative;
   padding: 0;
   border: 0;
   background: none;
@@ -217,6 +218,16 @@ body {
 }
 .gallery__version:hover {
   color: var(--accent);
+}
+/* "Unread What's-New" dot on the gallery footer version. */
+.gallery__news-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
 }
 
 .gallery__grid {
@@ -446,6 +457,11 @@ body {
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
+}
+
+/* "Take the tour" sits at the left of the Help dialog's action row. */
+.help__tour-btn {
+  margin-right: auto;
 }
 
 /* ── Export dialog ── */

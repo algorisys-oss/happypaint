@@ -2,6 +2,7 @@ import type { Component } from 'solid-js';
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { toggleHelp } from '../../state/ui-store';
 import { pushEscape } from '../../utils/escape-stack';
+import { startTour } from '../onboarding-tour/onboarding-tour';
 
 /**
  * HelpDialog — keyboard shortcut & touch gesture reference. Keep in sync
@@ -9,6 +10,14 @@ import { pushEscape } from '../../utils/escape-stack';
  */
 
 const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
+  {
+    title: 'Getting started',
+    rows: [
+      ['Take the tour', 'A quick guided walkthrough of the workspace (button below) — auto-runs on your first visit'],
+      ['Tap the version (status bar)', '“What’s new” — the latest features & fixes, plus a check-for-updates button'],
+      ['Version dot', 'A small dot on the version means there are new changes you haven’t read yet'],
+    ],
+  },
   {
     title: 'Tools',
     rows: [
@@ -241,6 +250,15 @@ const HelpDialog: Component = () => {
           </a>
         </p>
         <div class="dialog__actions">
+          <button
+            class="button help__tour-btn"
+            onClick={() => {
+              toggleHelp(false);
+              startTour();
+            }}
+          >
+            Take the tour
+          </button>
           <button class="button button--primary" onClick={() => toggleHelp(false)}>
             Close
           </button>

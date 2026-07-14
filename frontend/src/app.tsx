@@ -2,6 +2,7 @@ import type { ParentComponent } from 'solid-js';
 import { ErrorBoundary } from 'solid-js';
 import PwaUpdate from './components/pwa-update/pwa-update';
 import Notice from './components/notice/notice';
+import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
 
 /**
@@ -19,6 +20,10 @@ const App: ParentComponent = (props) => {
       {/* App-wide toast: mounted once here so flashNotice() shows on every route
           (gallery, editor, …), including global async-error surfacing. */}
       <Notice />
+      {/* What's-New popup: mounted once here so tapping the version opens it on
+          any route (gallery footer or editor status bar). Self-gated (renders
+          nothing until opened). */}
+      <WhatsNewDialog />
       <PwaUpdate />
     </div>
   );

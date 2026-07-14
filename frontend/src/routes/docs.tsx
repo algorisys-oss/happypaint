@@ -161,6 +161,16 @@ const Docs: Component = () => {
             opening a document.
           </p>
           <p>
+            <strong>Guided tour &amp; What’s new:</strong> the first time you
+            open the editor, a short <em>guided tour</em> spotlights the toolbar,
+            canvas, layers and status bar. You can skip it, and replay it anytime
+            from the <em>?</em> Help dialog (“Take the tour”). Tapping the{' '}
+            <em>version number</em> in the status bar (or the gallery footer)
+            opens <em>What’s new</em> — a list of recent features and fixes with a
+            button to check for the latest build. A small dot on the version
+            appears when there are new changes you haven’t read yet.
+          </p>
+          <p>
             Coordinate spaces are explicit: <em>screen</em> pixels (what you
             touch) convert to <em>document</em> pixels (the canvas) through the
             viewport transform — so painting stays accurate at any zoom/rotation.

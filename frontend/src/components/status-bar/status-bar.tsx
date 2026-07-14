@@ -20,8 +20,8 @@ import { pointerReadout } from '../../state/pointer-readout';
 import { setFillGrow, setFillTolerance, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { beginColorDropDrag } from '../../state/color-drop';
 import { guidesState, setPerspectiveEditing, toggleSymmetryAxis, toggleSymmetryEditing } from '../../state/guides-store';
-import { flashNotice, toggleGrayscale, uiState } from '../../state/ui-store';
-import { checkForAppUpdate } from '../pwa-update/pwa-update';
+import { toggleGrayscale, uiState } from '../../state/ui-store';
+import { hasUnseenWhatsNew, openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
 import {
   MAX_SCALE,
   MIN_SCALE,
@@ -153,6 +153,9 @@ const RotationDial: Component = () => {
 
 const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth; colorSpace: ColorSpace; paper?: { grainId: string; scale?: number; strength: number }; onChangePaper?: (paper: { grainId: string; scale?: number; strength: number } | undefined) => void; onChangeDpi?: (dpi: number) => void }> = (props) => {
   const [propsOpen, setPropsOpen] = createSignal(false);
+  // "New updates" dot on the version button — true when this build is newer than
+  // the last What's-New the user opened.
+  const [hasNews, setHasNews] = createSignal(hasUnseenWhatsNew(__APP_VERSION__));
   // On portrait / narrow screens the detail sections (`statusbar__hide-sm`) are
   // dropped from the bar to keep it from overflowing; this "…" popover brings
   // them back on demand so nothing is lost on a tablet.
@@ -523,22 +526,22 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         </Show>
       </div>
 
-      {/* App version — tap to force a service-worker update check (the iOS
-          "hard refresh" the browser doesn't offer). Reloads into the new build
-          if one is found, else confirms you're current. */}
+      {/* App version — tap to open "What's new" (recent releases + a
+          "Check for updates" button inside). A dot appears when the running
+          build is newer than the last one you read. */}
       <button
         class="statusbar__section statusbar__version"
-        data-tip="Tap to check for updates"
-        aria-label="Check for app updates"
-        onClick={async () => {
-          flashNotice('Checking for updates…');
-          const result = await checkForAppUpdate();
-          if (result === 'updating') flashNotice('Update found — reloading…');
-          else if (result === 'current') flashNotice('You’re on the latest version');
-          else flashNotice('Updates unavailable here');
+        data-tip="What’s new"
+        aria-label="What’s new"
+        onClick={() => {
+          openWhatsNew();
+          setHasNews(false);
         }}
       >
         v{__APP_VERSION__}
+        <Show when={hasNews()}>
+          <span class="statusbar__news-dot" aria-hidden="true" />
+        </Show>
       </button>
 
       {/* Copyright (hidden on narrow screens to keep the bar tidy).

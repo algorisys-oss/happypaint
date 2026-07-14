@@ -21,8 +21,7 @@ import { psdToStored, PSD_EXT } from '../storage/psd-file';
 import { resetTextStyle } from '../state/text-store';
 import { createDocumentFromImage } from '../storage/image-document';
 import { isCameraAvailable } from '../utils/camera';
-import { checkForAppUpdate } from '../components/pwa-update/pwa-update';
-import { flashNotice } from '../state/ui-store';
+import { hasUnseenWhatsNew, openWhatsNew } from '../components/whats-new-dialog/whats-new-dialog';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
@@ -37,6 +36,8 @@ const Gallery: Component = () => {
   const [dialogOpen, setDialogOpen] = createSignal(false);
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cameraOpen, setCameraOpen] = createSignal(false);
+  // "New updates" dot on the footer version — cleared once you open What's New.
+  const [hasNews, setHasNews] = createSignal(hasUnseenWhatsNew(__APP_VERSION__));
 
   // One STABLE object URL per doc, created lazily and cached (never re-created on
   // re-render), revoked on route teardown. Re-creating URLs each render — plus
@@ -316,22 +317,22 @@ const Gallery: Component = () => {
 
       <footer class="gallery__footer">
         © {new Date().getFullYear()} Algorisys Technologies Pvt. Ltd · HappyPaint{' '}
-        {/* Tap the version to force a service-worker update check (mirrors the
-            editor status bar) — the iOS "hard refresh" the browser doesn't offer. */}
+        {/* Tap the version to open "What's new" (recent releases + a check-for-
+            updates button inside) — mirrors the editor status bar. */}
         <button
           type="button"
           class="gallery__version"
-          data-tip="Tap to check for updates"
-          aria-label="Check for app updates"
-          onClick={async () => {
-            flashNotice('Checking for updates…');
-            const result = await checkForAppUpdate();
-            if (result === 'updating') flashNotice('Update found — reloading…');
-            else if (result === 'current') flashNotice('You’re on the latest version');
-            else flashNotice('Updates unavailable here');
+          data-tip="What’s new"
+          aria-label="What’s new"
+          onClick={() => {
+            openWhatsNew();
+            setHasNews(false);
           }}
         >
           v{__APP_VERSION__}
+          <Show when={hasNews()}>
+            <span class="gallery__news-dot" aria-hidden="true" />
+          </Show>
         </button>{' '}
         · Made with ❤️ in India
         <br />

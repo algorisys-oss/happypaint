@@ -71,9 +71,24 @@
   user-select: none;
 }
 
+.statusbar__version {
+  position: relative;
+}
+
 .statusbar__version:hover {
   opacity: 1;
   background: var(--bg);
+}
+
+/* "Unread What's-New" dot on the version button. */
+.statusbar__news-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
 }
 
 .statusbar__credit {
