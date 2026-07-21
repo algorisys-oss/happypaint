@@ -466,13 +466,18 @@ body {
 
 /* ── Export dialog ── */
 .dialog--export {
-  width: min(360px, 92vw);
+  width: min(420px, 92vw);
 }
 .export__row {
   display: flex;
   align-items: center;
   gap: 0.6rem;
   margin-bottom: 0.7rem;
+}
+/* The label keeps its column; the control takes the rest and may shrink/wrap
+   (a fixed-basis control clipped the format chips once PPM joined the row). */
+.export__row > *:not(.export__label) {
+  min-width: 0;
 }
 .export__label {
   width: 4.2rem;
@@ -489,22 +494,40 @@ body {
   font-variant-numeric: tabular-nums;
   margin-left: auto;
 }
+/* Format picker: wrapping chips rather than one rigid segmented bar — with six
+   formats it can't fit a tablet-width dialog on one line, and `overflow:hidden`
+   silently clipped the tail. Each chip carries its own border so a wrapped row
+   still reads as a group. */
 .export__seg {
-  display: inline-flex;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  flex: 1;
+}
+/* With the chips on two rows, a centred label floats between them — pin it to
+   the first row instead. */
+.export__row:has(.export__seg) {
+  align-items: flex-start;
+}
+.export__row:has(.export__seg) .export__label {
+  padding-top: 0.55rem;
 }
 .export__seg button {
-  padding: 0.3rem 0.9rem;
-  border: none;
+  flex: 0 1 auto;
+  min-height: 2.15rem; /* comfortable touch target on tablet */
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
   background: transparent;
   color: var(--fg);
   cursor: pointer;
   font: inherit;
+  font-size: 0.85rem;
+  white-space: nowrap;
 }
 .export__seg button.is-active {
   background: var(--accent);
+  border-color: var(--accent);
   color: #fff;
 }
 .export__note {

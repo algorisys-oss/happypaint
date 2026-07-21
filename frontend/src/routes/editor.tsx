@@ -58,6 +58,7 @@ import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
 import { PSD_EXT, PSD_MIME } from '../storage/psd-file';
+import { encodePpm } from '../storage/netpbm';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
@@ -306,7 +307,8 @@ const Editor: Component = () => {
 
   // Export dialog (PNG/JPEG + scale + quality).
   const [exportOpen, setExportOpen] = createSignal(false);
-  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'tiff' | 'psd'>('png');
+  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'tiff' | 'psd' | 'ppm'>('png');
+  const [ppmAscii, setPpmAscii] = createSignal(false);
   const [exportScale, setExportScale] = createSignal(100);
   const [exportQuality, setExportQuality] = createSignal(92);
 
@@ -489,6 +491,28 @@ const Editor: Component = () => {
     a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  // Netpbm PPM: the plainest possible interchange format (raw RGB, no
+  // compression) — what graphics/CV tooling and course assignments read. No
+  // alpha, so flatten onto white like the print path does.
+  const exportPpm = (scalePct = 100, ascii = false) => {
+    const composite = compositeToCanvas();
+    if (!composite) return;
+    const scale = scalePct / 100;
+    const w = Math.max(1, Math.round(composite.width * scale));
+    const h = Math.max(1, Math.round(composite.height * scale));
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    const ctx = out.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(composite, 0, 0, w, h);
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    downloadBlob(encodePpm(rgba, w, h, ascii), `${documentState.documentName || 'drawing'}.ppm`);
   };
 
   // CMYK TIFF for print hand-off: flatten onto white (print has no alpha),
@@ -1076,6 +1100,12 @@ const Editor: Component = () => {
                       >
                         PSD
                       </button>
+                      <button
+                        classList={{ 'is-active': exportFormat() === 'ppm' }}
+                        onClick={() => setExportFormat('ppm')}
+                      >
+                        PPM
+                      </button>
                     </div>
                   </div>
                   <Show
@@ -1117,6 +1147,23 @@ const Editor: Component = () => {
                         <span class="export__dim">{exportQuality()}%</span>
                       </label>
                       <p class="export__note">JPEG is flattened onto white (no transparency).</p>
+                    </Show>
+                    <Show when={exportFormat() === 'ppm'}>
+                      <label class="export__row">
+                        <span class="export__label">Encoding</span>
+                        <select
+                          class="brush-panel__select"
+                          value={ppmAscii() ? 'ascii' : 'binary'}
+                          onChange={(e) => setPpmAscii(e.currentTarget.value === 'ascii')}
+                        >
+                          <option value="binary">Binary (P6)</option>
+                          <option value="ascii">Plain text (P3)</option>
+                        </select>
+                      </label>
+                      <p class="export__note">
+                        Netpbm portable pixmap — uncompressed RGB, no transparency (flattened onto
+                        white). Plain text is human-readable but many times larger.
+                      </p>
                     </Show>
                     <Show when={exportFormat() === 'tiff'}>
                       <p class="export__note">
@@ -1171,6 +1218,7 @@ const Editor: Component = () => {
                         const fmt = exportFormat();
                         if (fmt === 'psd') void savePsd();
                         else if (fmt === 'tiff') exportCmykTiff(exportScale());
+                        else if (fmt === 'ppm') exportPpm(exportScale(), ppmAscii());
                         else void exportImage(fmt, exportScale(), exportQuality());
                         setExportOpen(false);
                       }}

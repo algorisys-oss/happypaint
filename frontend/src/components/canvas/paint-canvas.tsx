@@ -37,6 +37,7 @@ import type { StoredWorkspace } from '../../storage/document-db';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
 import { serializeToPsd } from '../../storage/psd-file';
+import { isNetpbmName, netpbmToBitmap, NETPBM_EXTS } from '../../storage/netpbm';
 import type { GestureSink, PaintSink } from '../../input/pointer-router';
 import { createPointerRouter } from '../../input/pointer-router';
 import type { PressureProvider } from '../../input/pressure';
@@ -654,7 +655,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     };
     const insertImageFromFile = (file: File | null | undefined) => {
-      if (!file || !file.type.startsWith('image/')) return;
+      if (!file) return;
+      // Netpbm has no browser decoder — parse it ourselves, then insert as usual.
+      if (isNetpbmName(file.name)) {
+        void file
+          .arrayBuffer()
+          .then(netpbmToBitmap)
+          .then(insertBitmap)
+          .catch((e) => flashNotice(`Couldn't insert image: ${(e as Error).message}`, 4000));
+        return;
+      }
+      if (!file.type.startsWith('image/')) return;
       void createImageBitmap(file).then(insertBitmap).catch(() => {});
     };
     const insertImageFromBlob = (blob: Blob) => {
@@ -663,7 +674,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const pickImageFile = () => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = 'image/*';
+      input.accept = `image/*,${NETPBM_EXTS.join(',')}`;
       input.onchange = () => insertImageFromFile(input.files?.[0]);
       input.click();
     };
@@ -820,7 +831,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const onDragOver = (e: DragEvent) => e.preventDefault();
     const onDrop = (e: DragEvent) => {
       const file = e.dataTransfer?.files?.[0];
-      if (file && file.type.startsWith('image/')) {
+      // `.ppm` & friends often arrive with an empty/odd MIME type — match the name too.
+      if (file && (file.type.startsWith('image/') || isNetpbmName(file.name))) {
         e.preventDefault();
         insertImageFromFile(file);
       }

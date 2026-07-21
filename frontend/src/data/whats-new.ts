@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.149.0',
+    date: '2026-07-21',
+    title: 'Open & export .ppm',
+    items: [
+      'Open .ppm / .pgm / .pbm / .pnm images — a format browsers can\u2019t show at all. Start a new drawing from one, drop it on the canvas, or add it as a layer with Insert image.',
+      'Export \u2192 PPM writes an uncompressed portable pixmap (binary or plain text) for graphics and computer-vision tooling.',
+      'The Export dialog no longer clips its format buttons on a tablet \u2014 they wrap into comfortable, touch-sized chips.',
+    ],
+  },
+  {
     version: '0.147.7',
     date: '2026-07-10',
     title: 'The dragon comes alive',

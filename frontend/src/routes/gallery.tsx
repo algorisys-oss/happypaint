@@ -18,6 +18,7 @@ import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
 import { importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
 import { psdToStored, PSD_EXT } from '../storage/psd-file';
+import { isNetpbmName, netpbmToPngBlob, NETPBM_EXTS } from '../storage/netpbm';
 import { resetTextStyle } from '../state/text-store';
 import { createDocumentFromImage } from '../storage/image-document';
 import { isCameraAvailable } from '../utils/camera';
@@ -139,10 +140,22 @@ const Gallery: Component = () => {
     navigate(`/editor/${id}`);
   };
 
+  // Netpbm (.ppm/.pgm/.pbm/.pnm): browsers can't decode these, so we convert to
+  // a PNG ourselves and open it as a fresh photo-style document.
+  const importNetpbm = async (file: File) => {
+    const png = await netpbmToPngBlob(await file.arrayBuffer());
+    const name = file.name.replace(/\.(ppm|pgm|pbm|pnm)$/i, '') || 'Imported';
+    navigate(`/editor/${await createDocumentFromImage(png, name)}`);
+  };
+
   const importFile = async (file: File) => {
     try {
       if (/\.psd$/i.test(file.name) || file.type === 'image/vnd.adobe.photoshop') {
         await importPsd(file);
+        return;
+      }
+      if (isNetpbmName(file.name)) {
+        await importNetpbm(file);
         return;
       }
       const id = await importHappyPaintBlob(file); // fresh id — never clobbers
@@ -195,7 +208,7 @@ const Gallery: Component = () => {
         <input
           ref={fileInput}
           type="file"
-          accept={`${HAPPYPAINT_EXT},${PSD_EXT}`}
+          accept={`${HAPPYPAINT_EXT},${PSD_EXT},${NETPBM_EXTS.join(',')}`}
           style={{ display: 'none' }}
           onChange={(e) => {
             const f = e.currentTarget.files?.[0];
