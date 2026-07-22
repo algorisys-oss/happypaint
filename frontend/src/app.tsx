@@ -1,9 +1,28 @@
 import type { ParentComponent } from 'solid-js';
-import { ErrorBoundary } from 'solid-js';
+import { ErrorBoundary, Suspense } from 'solid-js';
 import PwaUpdate from './components/pwa-update/pwa-update';
 import Notice from './components/notice/notice';
 import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
+
+/**
+ * Route-load screen — shown by the <Suspense> boundary while a lazy route
+ * chunk (editor, docs, …) downloads/parses, or a route's initial resource
+ * resolves. Without this boundary a lazy component renders *nothing*, so
+ * navigating gallery → editor flashed an entirely blank page until the editor
+ * bundle arrived. Mirrors the index.html boot splash (same mascot + dots) so
+ * boot and route loads read as one continuous experience.
+ */
+const RouteLoading: ParentComponent = () => (
+  <div class="route-loading" role="status" aria-label="Loading">
+    <img class="route-loading__dragon" src="/dragon-mascot.svg" alt="" aria-hidden="true" />
+    <div class="route-loading__dots" aria-hidden="true">
+      <i></i>
+      <i></i>
+      <i></i>
+    </div>
+  </div>
+);
 
 /**
  * App shell — the layout passed as `root` to <Router>. It wraps whatever route
@@ -15,7 +34,7 @@ const App: ParentComponent = (props) => {
   return (
     <div class="app-shell">
       <ErrorBoundary fallback={(err, reset) => <ErrorFallback err={err} reset={reset} />}>
-        {props.children}
+        <Suspense fallback={<RouteLoading />}>{props.children}</Suspense>
       </ErrorBoundary>
       {/* App-wide toast: mounted once here so flashNotice() shows on every route
           (gallery, editor, …), including global async-error surfacing. */}

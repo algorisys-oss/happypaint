@@ -658,6 +658,112 @@ body {
   color: var(--fg-muted);
 }
 
+/* "Beta" pill next to the logo/title — accent→violet gradient with a slow
+   shimmer sweep (skipped under prefers-reduced-motion). */
+.beta-tag {
+  display: inline-block;
+  vertical-align: 0.5em;
+  padding: 0.16em 0.55em;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff;
+  background: linear-gradient(120deg, var(--accent), #8b5cf6, var(--accent));
+  background-size: 200% 100%;
+  box-shadow: 0 1px 6px rgba(76, 141, 255, 0.45);
+  animation: beta-tag-shimmer 6s linear infinite;
+}
+
+@keyframes beta-tag-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .beta-tag {
+    animation: none;
+  }
+}
+
+/* Compact variant for tight chrome (editor topbar next to the 26px logo). */
+.beta-tag--mini {
+  margin-left: 0.35rem;
+  padding: 0.12em 0.45em;
+  font-size: 0.58rem;
+  vertical-align: 0.6em;
+  line-height: 1.2;
+  box-shadow: none;
+}
+
+/* ── Route-load screen (Suspense fallback in app.tsx) ──
+   Shown while a lazy route chunk / initial resource loads. Matches the
+   index.html boot splash (same background, mascot, bouncing dots). */
+.route-loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  background: radial-gradient(circle at 50% 36%, #2a2350 0%, #171526 56%, #0f0f17 100%);
+}
+.route-loading__dragon {
+  width: min(48vw, 250px);
+  height: auto;
+  filter: drop-shadow(0 14px 34px rgba(0, 0, 0, 0.45));
+  animation: route-loading-float 3.2s ease-in-out infinite;
+}
+@keyframes route-loading-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-9px);
+  }
+}
+.route-loading__dots {
+  display: flex;
+  gap: 9px;
+}
+.route-loading__dots i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #4c8dff;
+  display: block;
+  animation: route-loading-dot 1s ease-in-out infinite;
+}
+.route-loading__dots i:nth-child(2) {
+  background: #a855f7;
+  animation-delay: 0.15s;
+}
+.route-loading__dots i:nth-child(3) {
+  background: #22d3ee;
+  animation-delay: 0.3s;
+}
+@keyframes route-loading-dot {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translateY(-7px);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .route-loading__dragon,
+  .route-loading__dots i {
+    animation: none;
+  }
+}
+
 /* ── Editor ── */
 .editor {
   display: flex;

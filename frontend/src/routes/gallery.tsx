@@ -180,7 +180,9 @@ const Gallery: Component = () => {
       <header class="gallery__header">
         <AppLogo size={56} />
         <div class="gallery__titles">
-          <h1>HappyPaint</h1>
+          <h1>
+            HappyPaint <span class="beta-tag">Beta</span>
+          </h1>
           <p>A painting app for artists — Procreate &amp; Krita inspired.</p>
         </div>
       </header>

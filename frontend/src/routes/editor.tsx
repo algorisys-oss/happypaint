@@ -642,6 +642,7 @@ const Editor: Component = () => {
               <header class="editor__topbar" classList={{ 'editor__topbar--compact': isTopbarCramped() }}>
                 <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
                   <AppLogo size={26} />
+                  <span class="beta-tag beta-tag--mini">Beta</span>
                 </A>
                 {/* Name lives in the topbar on desktop; on compact/tablet it
                     moves into the ≡ menu (Rename) to free room for the brush
