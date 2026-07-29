@@ -25,6 +25,9 @@
   /* Transparency checkerboard squares (thumbnails, swatches, reference window). */
   --checker-a: #3a3a3a;
   --checker-b: #444444;
+  /* Matte behind a gallery thumbnail — the letterbox area around the artwork.
+     Deliberately NOT the checkerboard (see .doc-card__thumb). */
+  --thumb-matte: #1b1b1b;
 
   color-scheme: dark;
 }
@@ -50,6 +53,7 @@
   --shadow: rgba(0, 0, 0, 0.18);
   --checker-a: #c8c8cc;
   --checker-b: #e2e2e6;
+  --thumb-matte: #ececed;
 
   color-scheme: light;
 }
@@ -275,19 +279,30 @@ body {
   border-color: var(--accent);
 }
 
+/* Thumbnail frame. Documents come in every aspect ratio, so a fixed-size frame
+   always letterboxes — that leftover area is a neutral MATTE, never the
+   transparency checkerboard. Checkering the frame made an opaque 4:3 drawing in
+   a 200×130 card look like it had transparent bars down both sides. */
 .doc-card__thumb {
   height: 130px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background:
-    conic-gradient(var(--checker-a) 25%, var(--checker-b) 0 50%, var(--checker-a) 0 75%, var(--checker-b) 0) 0 0 / 16px 16px;
+  padding: 10px;
+  background: var(--thumb-matte);
+  border-bottom: 1px solid var(--border);
 }
 
+/* The checkerboard rides on the <img> itself, so it fills exactly the artwork's
+   box and only shows through pixels that are genuinely transparent. */
 .doc-card__thumb img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+  border-radius: 2px;
+  background:
+    conic-gradient(var(--checker-a) 25%, var(--checker-b) 0 50%, var(--checker-a) 0 75%, var(--checker-b) 0) 0 0 / 12px 12px;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35);
 }
 
 .doc-card__empty {

@@ -23,6 +23,24 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.149.2',
+    date: '2026-07-29',
+    title: 'Tidier gallery, faster new drawing',
+    items: [
+      'Gallery thumbnails no longer look half-transparent — your drawing sits on a neutral card with a soft shadow, and the checkerboard shows only where the artwork really is see-through.',
+      'In the New drawing dialog the name is ready to type the moment it opens, and Enter creates the drawing from any field.',
+    ],
+  },
+  {
+    version: '0.149.1',
+    date: '2026-07-22',
+    title: 'Beta badge · no more blank flash',
+    items: [
+      'Opening or creating a drawing no longer flashes a blank page — you get the dragon loading screen, or the gallery simply stays put until the editor is ready.',
+      'HappyPaint now wears a “Beta” badge beside the logo.',
+    ],
+  },
+  {
     version: '0.149.0',
     date: '2026-07-21',
     title: 'Open & export .ppm',

@@ -121,7 +121,14 @@ const NewDocumentDialog: Component<{
   const [colorSpace, setColorSpace] = createSignal<ColorSpace>(DEFAULT_COLOR_SPACE);
   const [bgColor, setBgColor] = createSignal('#ffffff');
   const [bgTransparent, setBgTransparent] = createSignal(false);
-  onMount(() => onCleanup(pushEscape(() => props.onClose())));
+  let nameInput: HTMLInputElement | undefined;
+  onMount(() => {
+    onCleanup(pushEscape(() => props.onClose()));
+    // Focus (and select) the name so you can type a title and hit Enter without
+    // ever touching the mouse — and so Enter has a target inside the dialog.
+    nameInput?.focus();
+    nameInput?.select();
+  });
 
   const widthPx = () => clampSize(toPx(width(), unit(), clampDpi(dpi())));
   const heightPx = () => clampSize(toPx(height(), unit(), clampDpi(dpi())));
@@ -159,18 +166,26 @@ const NewDocumentDialog: Component<{
 
   const depthHint = () => DEPTHS.find((d) => d.value === depth())?.hint ?? '';
 
+  // Enter anywhere in the dialog = Create (the primary action), so the keyboard
+  // path works from the size/DPI fields too, not just Name. Controls that own
+  // the key themselves are skipped: buttons/links already fire on Enter (which
+  // would double-trigger), and a select is mid-choice.
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'A') return;
+    e.preventDefault();
+    create();
+  };
+
   return (
     <div class="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div class="dialog" role="dialog" aria-label="New drawing">
+      <div class="dialog" role="dialog" aria-label="New drawing" tabIndex={-1} onKeyDown={onKeyDown}>
         <h2 class="dialog__title">New drawing</h2>
 
         <label class="dialog__field">
           Name
-          <input
-            value={name()}
-            onInput={(e) => setName(e.currentTarget.value)}
-            onKeyDown={(e) => e.key === 'Enter' && create()}
-          />
+          <input ref={nameInput} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
         </label>
 
         <div class="dialog__field">

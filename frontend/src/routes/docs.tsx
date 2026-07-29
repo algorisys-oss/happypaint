@@ -877,7 +877,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'New', v: 'Name, size (64–4096 px; presets incl. A4/Letter, in px/in/mm/cm), DPI, bit depth, and paper (Smooth/Rough/Fine grain/Canvas/Linen — the texture wet media interacts with).' },
+              { k: 'New', v: 'Name, size (64–4096 px; presets incl. A4/Letter, in px/in/mm/cm), DPI, bit depth, and paper (Smooth/Rough/Fine grain/Canvas/Linen — the texture wet media interacts with). The name is focused when the dialog opens, and Enter creates the drawing from any field (Esc closes).' },
               { k: 'Bit depth', v: '8-bit (standard), 16-bit float (smoother gradients — recommended), or 32-bit float (HDR/pro). Float docs composite in scene-linear light for correct edges and glow.' },
               { k: 'Colour space', v: 'Documents are sRGB. (Wide-gamut Display-P3 support is built into the display pipeline but the selector is hidden until the wide-gamut painting/import side lands — it’d look identical to sRGB until then.)' },
               { k: 'Document properties', v: 'Click the size/DPI in the status bar to view depth/colour space, change the paper (wet media re-simulates on the new texture; dried paint keeps the paper it was painted on), and Resize the canvas (crop/extend with a 3×3 anchor) or Scale the image (resample all layers).' },
