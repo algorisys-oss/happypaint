@@ -42,7 +42,7 @@ import type { GestureSink, PaintSink } from '../../input/pointer-router';
 import { createPointerRouter } from '../../input/pointer-router';
 import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
-import { brushState, effectiveBrush, setSize } from '../../state/brush-store';
+import { brushState, effectiveBrush, setSize, toolOpacities, toolSizes } from '../../state/brush-store';
 import { getTip } from '../../engine/brush/brush-tips';
 import { currentHex, pushRecent, setHex } from '../../state/color-store';
 import {
@@ -471,7 +471,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   let hoverAngle: number | null = null;
   const MOVE_EPS = 1.5; // px — ignore sub-pixel jitter so the angle stays stable
   const cursorTool = () =>
-    toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';
+    (toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge') &&
+    !panMode();
+
+  // ── Pan (hand) ──
+  // Space held with ANY tool = temporary pan (Photoshop/Krita muscle memory);
+  // it never disturbs a stroke already in flight, only the next interaction.
+  const [spacePan, setSpacePan] = createSignal(false);
+  // True only while a pan drag is actually in progress (drives grab/grabbing).
+  const [panning, setPanning] = createSignal(false);
+  const panMode = () => toolState.tool === 'pan' || spacePan();
   // Square-tipped brushes (Flat Brush, Chisel Marker, the Square tip) stamp a
   // square dab, so the size cursor should be square too rather than a circle.
   const cursorSquare = () => {
@@ -1568,6 +1577,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         settings: effectiveBrush() as unknown as Record<string, unknown>,
       },
       colorHex: currentHex(),
+      sizeByTool: toolSizes(toolState.tool),
+      opacityByTool: toolOpacities(toolState.tool),
     });
 
     const doSave = async () => {
@@ -1720,6 +1731,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // sampling live (loupe follows), release commits. Touch uses the hold gesture
     // instead. While true, the orphan-clearing move listener leaves the loupe be.
     let eyedropDrag = false;
+    // Pan drag (Pan tool / held Space / middle mouse button): the last pointer
+    // position in CSS px. The viewport offset is screen-space, so each move pans
+    // by the raw screen delta — correct at any zoom or canvas rotation, and the
+    // document never changes (no stroke, no history entry).
+    let panDrag: { x: number; y: number } | null = null;
 
     const drawEyedropperLoupe = (ctx: CanvasRenderingContext2D) => {
       if (!loupe) return;
@@ -3737,6 +3753,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       });
     }
 
+    // ── Pan drag helpers, shared by the Pan tool / Space-pan (which arrive
+    // through the paint sink) and the middle-mouse-button shortcut (which
+    // bypasses the router — it only begins strokes on the left button). ──
+    const beginPan = (x: number, y: number) => {
+      panDrag = { x, y };
+      setPanning(true);
+    };
+    const movePan = (x: number, y: number) => {
+      if (!panDrag) return;
+      panBy(x - panDrag.x, y - panDrag.y);
+      panDrag = { x, y };
+    };
+    const endPan = () => {
+      if (!panDrag) return;
+      panDrag = null;
+      setPanning(false);
+    };
+
     const paintSink: PaintSink = {
       // The pen lifted into the router's end-grace window (a possible tip-pressure
       // dip during slow tracing). Pause QuickShape's idle timer: a real
@@ -3760,6 +3794,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const hex = engine.pickColor(toDocRaw(e.clientX, e.clientY));
           if (hex) setAdjustmentParam({ target: hexToRgb01(hex) });
           setAdjustmentSampling(false);
+          return;
+        }
+        // Pan tool (or Space held): this interaction only moves the view. Claim
+        // it before any tool branch so nothing paints, selects or opens an
+        // editor — panning is legal on every layer kind, including text/path
+        // layers where painting is blocked.
+        if (panMode()) {
+          beginPan(e.clientX, e.clientY);
           return;
         }
         const tool = toolState.tool;
@@ -4024,6 +4066,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       extend(e) {
+        // Pan drag owns the interaction outright — move the view, touch nothing
+        // else. Checked first so a released Space mid-drag can't hand the rest
+        // of the gesture to the previous tool.
+        if (panDrag) {
+          movePan(e.clientX, e.clientY);
+          return;
+        }
         // Eyedropper drag (Alt+mouse/pen): keep sampling the colour under the
         // pointer; the loupe tracks and the active colour updates live.
         if (eyedropDrag) {
@@ -4182,6 +4231,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       end() {
+        if (panDrag) {
+          endPan();
+          return;
+        }
         // Eyedropper drag committed: the colour was already applied live; just
         // drop the loupe.
         if (eyedropDrag) {
@@ -4281,6 +4334,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       cancel() {
+        // A second finger took over (gesture transform): drop the one-finger pan
+        // and let the recognizer drive pan/zoom/rotate from here.
+        if (panDrag) {
+          endPan();
+          return;
+        }
         if (eyedropDrag) {
           eyedropDrag = false;
           loupe = null;
@@ -4390,6 +4449,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let gestureRawRotation: number | null = null;
 
     const gestureSink: GestureSink = {
+      // Panning with one finger often means a slow drag with pauses — don't let
+      // a stationary moment turn into the touch-and-hold eyedropper (which
+      // cancels the stroke and would strand the pan mid-gesture).
+      holdEnabled: () => !panMode(),
       transform(g) {
         if (toolState.tool === 'move') {
           // Pinch drives the LAYER transform while the move tool is active.
@@ -4514,6 +4577,42 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
 
+    // ── Middle-mouse-button pan (any tool) ──
+    // The router only starts strokes on the LEFT button, so button 1 is free —
+    // claim it here for a universal pan, the way every desktop editor does.
+    // preventDefault kills Chrome/Firefox's middle-click autoscroll; the paired
+    // auxclick guard stops the click that follows the release.
+    // Owned separately from `panDrag` so a middle-click during a Pan-tool drag
+    // (or vice-versa) can't end the other one's gesture.
+    let auxPanning = false;
+    const onAuxDown = (e: PointerEvent) => {
+      if (e.button !== 1 || e.pointerType !== 'mouse' || panDrag) return;
+      e.preventDefault();
+      auxPanning = true;
+      beginPan(e.clientX, e.clientY);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Pointer already retired — the window listeners below still finish it.
+      }
+    };
+    const onAuxMove = (e: PointerEvent) => {
+      if (auxPanning) movePan(e.clientX, e.clientY);
+    };
+    const onAuxUp = (e: PointerEvent) => {
+      if (!auxPanning || (e.type === 'pointerup' && e.button !== 1)) return;
+      auxPanning = false;
+      endPan();
+    };
+    const onAuxClick = (e: MouseEvent) => {
+      if (e.button === 1) e.preventDefault();
+    };
+    canvas.addEventListener('pointerdown', onAuxDown);
+    canvas.addEventListener('pointermove', onAuxMove);
+    window.addEventListener('pointerup', onAuxUp);
+    window.addEventListener('pointercancel', onAuxUp);
+    canvas.addEventListener('auxclick', onAuxClick);
+
     // ── Cursor position readout (status bar) ──
     const onHover = (e: PointerEvent) => {
       const p = screenToDocument(
@@ -4553,6 +4652,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // An open adjustment session owns Enter/Esc (Apply/Cancel) and shouldn't
       // let tool/nav shortcuts fire underneath its panel.
       if (adjustmentsState.activeKind) return;
+      // Space = temporary pan while held (any tool). preventDefault stops the
+      // page from scrolling AND stops Space from "clicking" a focused toolbar
+      // button — after tapping a tool the focus is still on it. Auto-repeat
+      // re-fires keydown, so only the first one matters.
+      if (e.code === 'Space' || e.key === ' ') {
+        if (!e.repeat) setSpacePan(true);
+        e.preventDefault();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
         if (e.shiftKey) redo();
         else undo();
@@ -4719,6 +4827,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         case 'tool-move':
           setTool('move');
           break;
+        case 'tool-pan':
+          setTool('pan');
+          break;
         case 'tool-smudge':
           setTool('smudge');
           break;
@@ -4812,6 +4923,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     window.addEventListener('keydown', onKeyDown);
 
+    // Releasing Space drops the temporary pan. A pan drag already in flight is
+    // left alone — the sink finishes it on pointerup, so lifting the key
+    // mid-drag doesn't strand the gesture in the previous tool. Window blur /
+    // tab hide clear it too: a keyup delivered to another window would never
+    // reach us and Space would stay stuck down.
+    const releaseSpacePan = () => setSpacePan(false);
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.key === ' ') releaseSpacePan();
+    };
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseSpacePan);
+
     onCleanup(() => {
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
@@ -4832,10 +4955,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       window.removeEventListener('pointermove', clearLoupeIfNotTouch);
       window.removeEventListener('pointerdown', clearLoupeIfNotTouch);
       canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('pointerdown', onAuxDown);
+      canvas.removeEventListener('pointermove', onAuxMove);
+      window.removeEventListener('pointerup', onAuxUp);
+      window.removeEventListener('pointercancel', onAuxUp);
+      canvas.removeEventListener('auxclick', onAuxClick);
       canvas.removeEventListener('pointermove', onHover);
       canvas.removeEventListener('pointerleave', onHoverLeave);
       clearPointerReadout();
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseSpacePan);
       document.removeEventListener('visibilitychange', onVisibility);
       // Persist pending edits, then dispose — disposing first would delete the
       // textures mid-serialization. Never persist a replay/export state: the
@@ -4859,6 +4989,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         classList={{
           'paint-canvas--move': toolState.tool === 'move',
           'paint-canvas--sampling': adjustmentsState.sampling,
+          'paint-canvas--pan': panMode() && !panning(),
+          'paint-canvas--panning': panning(),
         }}
         onPointerMove={updateCursor}
         onPointerLeave={() => {

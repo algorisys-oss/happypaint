@@ -1,6 +1,7 @@
 import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
 import { recordUiAction } from './recording-store';
+import { syncBrushMemoryOnToolChange } from './brush-store';
 
 /**
  * Tool store — which tool is active plus tool-specific settings that don't
@@ -13,6 +14,7 @@ export type Tool =
   | 'eraser'
   | 'fill'
   | 'move'
+  | 'pan'
   | 'smudge'
   | 'gradient'
   | 'liquify'
@@ -97,6 +99,9 @@ const [state, setState] = createStore<{
 export const toolState = state;
 
 export function setTool(tool: Tool): void {
+  // Brush / eraser / smudge each keep their own size + opacity — park the
+  // outgoing tool's and adopt the incoming one's before the switch lands.
+  syncBrushMemoryOnToolChange(state.tool, tool);
   setState('tool', tool);
   // The per-object text transform box only lives under the Text tool.
   if (tool !== 'text') setState('activeText', null);

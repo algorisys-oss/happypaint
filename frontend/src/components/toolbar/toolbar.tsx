@@ -26,6 +26,7 @@ import Triangle from 'lucide-solid/icons/triangle';
 import Spline from 'lucide-solid/icons/spline';
 import Waypoints from 'lucide-solid/icons/waypoints';
 import PenTool from 'lucide-solid/icons/pen-tool';
+import Hand from 'lucide-solid/icons/hand';
 import Magnet from 'lucide-solid/icons/magnet';
 import Check from 'lucide-solid/icons/check';
 import CircleDashed from 'lucide-solid/icons/circle-dashed';
@@ -1612,6 +1613,15 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
           onClick={() => setTool('pen')}
         >
           <PenTool size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'pan' }}
+          data-tip="Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button"
+          aria-label="Pan"
+          onClick={() => setTool('pan')}
+        >
+          <Hand size={ICON_SIZE} />
         </button>
       </div>
 

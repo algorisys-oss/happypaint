@@ -77,6 +77,10 @@ export interface StoredWorkspace {
   activeLayerId?: string;
   brush?: { presetId: string; settings: Record<string, unknown> };
   colorHex?: string;
+  /** Per-tool brush size + opacity memory (brush/eraser/smudge), v0.150.0.
+   *  Absent on older docs — they just start with an empty memory. */
+  sizeByTool?: Record<string, number>;
+  opacityByTool?: Record<string, number>;
 }
 
 /** Animation Assist per-document settings (additive; old builds ignore). */

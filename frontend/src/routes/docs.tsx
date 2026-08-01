@@ -263,7 +263,7 @@ const Docs: Component = () => {
           <PropTable
             rows={[
               { k: 'Zoom', v: 'Pinch, Ctrl/⌘+wheel, +/− keys, or the status-bar buttons (5%–6400%).' },
-              { k: 'Pan', v: 'Two-finger drag or scroll wheel.' },
+              { k: 'Pan', v: 'Two-finger drag, scroll wheel, the Pan tool (H), holding Space with any tool, or a middle-mouse drag.' },
               { k: 'Rotate', v: 'Two-finger twist, Shift+wheel, Ctrl+[ / Ctrl+] (15° steps), or the status-bar dial. Snaps near 0/90/180/270°.' },
               { k: 'Fit / 100%', v: 'Quick pinch-in, or 0 (fit) and 1 (100%).' },
               { k: 'Reset rotation', v: '5, click the rotation dial, or double-click its degree label.' },
@@ -286,11 +286,12 @@ const Docs: Component = () => {
           <PropTable
             rows={[
               { k: 'Brush (B)', v: 'Lays down the current color with the active brush preset. Pressure and speed drive size/opacity so lines taper naturally.' },
-              { k: 'Eraser (E)', v: 'Same brush mechanics, but removes pixels (paints transparency) instead of color — soft brushes erase softly.' },
+              { k: 'Eraser (E)', v: 'Same brush mechanics, but removes pixels (paints transparency) instead of color — soft brushes erase softly. It keeps its own size and opacity: sizing the eraser up (or taking it to 100%) to wipe a big area leaves your brush settings untouched (brush, eraser and smudge each remember their own pair, saved with the document).' },
               { k: 'Fill (G)', v: 'Flood-fills a connected region with the current color. Tolerance controls how different a neighbouring pixel can be and still be filled; “Grow” expands the fill a few px to tuck under anti-aliased outlines (no 1px halo).' },
               { k: 'ColorDrop', v: 'Drag the status-bar colour swatch onto the canvas to flood-fill; pause to lock the seed, then slide to set the threshold live, release to commit.' },
               { k: 'Fill mode (F)', v: 'A brush modifier (brush panel / status bar / press F): the stroke fills its closed silhouette with a solid, hard-edged colour — draw a loop, get a filled shape. Live preview; commits on release; self-crossing scribbles fill their pockets (even-odd); honours Symmetry.' },
               { k: 'Move / Transform (V)', v: 'Repositions, scales and rotates the whole layer — or just the selected pixels if there’s a selection. Corner handles scale uniformly, edges stretch one axis, the top handle rotates; also Distort & Warp modes (see Selections & transform). Enter applies, Esc reverts.' },
+              { k: 'Pan (H)', v: 'Drags the canvas around — no pixels are touched, so it works on any layer (including text and path layers, where painting is blocked). Hold Space with any tool for a temporary pan, or drag with the middle mouse button; the wheel and a two-finger drag pan too.' },
               { k: 'Smudge (S)', v: 'Picks up paint under the brush and drags it, smearing colors into each other (blending, soft shading, hair/fur). Strength sets how much it pulls.' },
               { k: 'Gradient', v: 'Drag a line to lay a linear gradient from the current color to transparent; the drag sets its direction and length. Confined to the selection if one exists.' },
               { k: 'Liquify', v: 'Warps existing pixels like wet paint — Push shoves them along the drag, Twirl swirls, Pinch/Expand pull in or push out, Reconstruct eases them back. Size sets the radius; Strength the intensity.' },
@@ -914,9 +915,10 @@ const Docs: Component = () => {
               <PropTable
                 rows={[
                   { k: 'B / E / G / V / S', v: 'Brush / Eraser / Fill / Move / Smudge.' },
+                  { k: 'H · Space (hold)', v: 'Pan tool · temporary pan with any tool (middle-mouse drag works too).' },
                   { k: 'T', v: 'Text.' },
                   { k: 'M / L / W', v: 'Rect select / Lasso / Magic wand.' },
-                  { k: '[ / ]', v: 'Brush size down / up.' },
+                  { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own size and opacity.' },
                   { k: 'F', v: 'Fill mode (silhouette) on/off.' },
                   { k: 'Y / Shift+Y', v: 'Symmetry on/off · move symmetry axis.' },
                   { k: 'Ctrl+Z / Ctrl+Shift+Z', v: 'Undo / Redo.' },
@@ -942,7 +944,7 @@ const Docs: Component = () => {
                   { k: 'Two-finger tap', v: 'Undo (hold = repeat).' },
                   { k: 'Three-finger tap', v: 'Redo.' },
                   { k: 'Three-finger swipe down', v: 'Copy/paste pill: Cut · Copy · Duplicate · Paste (honours the selection; Paste drops in as a new layer).' },
-                  { k: 'Touch & hold', v: 'Eyedropper (loupe).' },
+                  { k: 'Touch & hold', v: 'Eyedropper (loupe). Suppressed under the Pan tool so a paused finger keeps panning.' },
                   { k: 'Three-finger scrub', v: 'Clear layer.' },
                   { k: 'Four-finger tap', v: 'Toggle UI (zen mode).' },
                 ]}

@@ -20,6 +20,7 @@ export type ActionId =
   | 'tool-eraser'
   | 'tool-fill'
   | 'tool-move'
+  | 'tool-pan'
   | 'tool-smudge'
   | 'tool-text'
   | 'tool-pen'
@@ -57,6 +58,7 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-eraser', label: 'Eraser', category: 'Tools', defaults: ['e'] },
   { id: 'tool-fill', label: 'Fill (bucket)', category: 'Tools', defaults: ['g'] },
   { id: 'tool-move', label: 'Move / transform', category: 'Tools', defaults: ['v'] },
+  { id: 'tool-pan', label: 'Pan (hand) — hold Space for a temporary pan', category: 'Tools', defaults: ['h'] },
   { id: 'tool-smudge', label: 'Smudge', category: 'Tools', defaults: ['s'] },
   { id: 'tool-text', label: 'Text', category: 'Tools', defaults: ['t'] },
   { id: 'tool-pen', label: 'Pen (vector path)', category: 'Tools', defaults: ['p'] },

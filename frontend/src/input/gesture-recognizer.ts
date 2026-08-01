@@ -48,6 +48,13 @@ export interface GestureCallbacks {
   /** Three-finger horizontal back-and-forth scrub = clear layer. */
   threeFingerScrub(): void;
   // Touch-and-hold eyedropper (client coords).
+  /**
+   * Optional veto, asked once when the first finger lands: return false and the
+   * hold timer is never armed, so a stationary finger keeps its one-finger
+   * gesture instead of being reclassified as an eyedropper hold. The Pan tool
+   * uses it — a slow drag that pauses must keep panning, not pick a colour.
+   */
+  holdEnabled?(): boolean;
   holdBegin(p: { x: number; y: number }): void;
   holdMove(p: { x: number; y: number }): void;
   holdEnd(): void;
@@ -167,6 +174,7 @@ export function createGestureRecognizer(cb: GestureCallbacks): GestureRecognizer
         // Paint immediately; a hold or a second finger reclassifies it.
         s.mode = 'single-stroke';
         cb.strokeBegin(e);
+        if (cb.holdEnabled?.() === false) return; // hold vetoed (e.g. Pan tool)
         s.holdTimer = setTimeout(() => {
           s.holdTimer = null;
           if (s.mode !== 'single-stroke' || s.touches.size !== 1) return;

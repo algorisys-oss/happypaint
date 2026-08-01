@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.150.0',
+    date: '2026-08-01',
+    title: 'Pan tool · the eraser keeps its own size & opacity',
+    items: [
+      'A new Pan (hand) tool: press H, or pick the hand in the toolbar, and drag to move the canvas around — with a mouse, a stylus or one finger.',
+      'Hold Space with any tool for a quick pan, then let go and carry on painting. A middle-mouse drag pans too.',
+      'Panning never touches your pixels, so it works on text and path layers as well.',
+      'The eraser now remembers its own size and opacity — take it big and opaque to wipe an area, and your brush comes back exactly as small and as soft as you left it (smudge keeps its own settings too).',
+    ],
+  },
+  {
     version: '0.149.2',
     date: '2026-07-29',
     title: 'Tidier gallery, faster new drawing',

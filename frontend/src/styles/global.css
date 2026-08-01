@@ -3521,6 +3521,14 @@ body {
 .paint-canvas--sampling {
   cursor: crosshair;
 }
+/* Pan tool / held Space / middle-drag: open hand when armed, closed while
+   dragging. Listed after the others so pan wins when both classes apply. */
+.paint-canvas--pan {
+  cursor: grab;
+}
+.paint-canvas--panning {
+  cursor: grabbing;
+}
 
 /* Drawing guides (grid/symmetry/perspective) — a 2D overlay above the WebGL
    canvas; never intercepts pointer input. */

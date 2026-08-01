@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.150.0](0.150.0.md) — Pan (hand) tool, hold-Space to pan, per-tool brush size & opacity
 - [0.149.2](0.149.2.md) — Cleaner gallery thumbnails + Enter creates a drawing
 - [0.149.1](0.149.1.md) — Beta badge near the logo + no blank flash opening a drawing
 - [0.149.0](0.149.0.md) — Netpbm `.ppm` open & export (+ export dialog no longer clips)

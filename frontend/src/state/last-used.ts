@@ -14,12 +14,23 @@ import type { StoredWorkspace } from '../storage/document-db';
 
 const KEY = 'happypaint:last-used';
 
-export type LastUsed = Pick<StoredWorkspace, 'tool' | 'brush' | 'colorHex'>;
+export type LastUsed = Pick<
+  StoredWorkspace,
+  'tool' | 'brush' | 'colorHex' | 'sizeByTool' | 'opacityByTool'
+>;
 
 /** Persist the app-level last-used slice of a workspace snapshot. */
 export function saveLastUsed(ws: StoredWorkspace): void {
   try {
-    const slice: LastUsed = { tool: ws.tool, brush: ws.brush, colorHex: ws.colorHex };
+    const slice: LastUsed = {
+      tool: ws.tool,
+      brush: ws.brush,
+      colorHex: ws.colorHex,
+      // Per-tool size + opacity carry to a NEW document too — the eraser you
+      // sized up stays sized up, same as the brush in your hand.
+      sizeByTool: ws.sizeByTool,
+      opacityByTool: ws.opacityByTool,
+    };
     localStorage.setItem(KEY, JSON.stringify(slice));
   } catch {
     // Best-effort — never let a storage failure interrupt painting.

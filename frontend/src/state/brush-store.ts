@@ -364,6 +364,66 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
   });
 }
 
+// ── Per-tool size & opacity memory (v0.150.0) ──
+// Brush / eraser / smudge share one working brush, but they must NOT share a
+// size or an opacity: sizing the eraser up to wipe a region used to leave the
+// brush that big too, and a full-strength eraser dragged the brush to 100% as
+// well — so every erase cost a resize *and* an opacity fix. Each of these tools
+// now remembers the size + opacity it was last used at; switching parks the
+// outgoing tool's values and adopts the incoming one's. Plain module state
+// (nothing renders it directly); persisted with the document workspace so it
+// survives a reload.
+const SIZED_TOOLS = ['brush', 'eraser', 'smudge'] as const;
+type SizedTool = (typeof SIZED_TOOLS)[number];
+const isSizedTool = (t: string): t is SizedTool =>
+  (SIZED_TOOLS as readonly string[]).includes(t);
+let sizeByTool: Partial<Record<SizedTool, number>> = {};
+let opacityByTool: Partial<Record<SizedTool, number>> = {};
+
+/** Called by setTool. A tool with nothing remembered keeps the current value,
+ *  so the first switch never jumps; from there each tool tracks its own. */
+export function syncBrushMemoryOnToolChange(from: string, to: string): void {
+  if (from === to) return;
+  if (isSizedTool(from)) {
+    sizeByTool[from] = state.size;
+    opacityByTool[from] = state.opacity;
+  }
+  if (!isSizedTool(to)) return;
+  const size = sizeByTool[to];
+  const opacity = opacityByTool[to];
+  if (size !== undefined) setSize(size);
+  if (opacity !== undefined) setOpacity(opacity);
+}
+
+/** Snapshots for the workspace save — each folds in the live value of
+ *  `current`, which hasn't been parked yet (that only happens on a switch). */
+export function toolSizes(current: string): Record<string, number> {
+  return isSizedTool(current) ? { ...sizeByTool, [current]: state.size } : { ...sizeByTool };
+}
+export function toolOpacities(current: string): Record<string, number> {
+  return isSizedTool(current)
+    ? { ...opacityByTool, [current]: state.opacity }
+    : { ...opacityByTool };
+}
+
+/** Adopt a saved workspace's memory. Always call on document open (even with
+ *  nothing saved) so values from the previously open document don't leak in. */
+export function restoreToolMemory(
+  sizes: Record<string, number> | undefined,
+  opacities: Record<string, number> | undefined,
+): void {
+  sizeByTool = {};
+  opacityByTool = {};
+  for (const t of SIZED_TOOLS) {
+    const size = sizes?.[t];
+    if (typeof size === 'number' && Number.isFinite(size) && size >= 1) sizeByTool[t] = size;
+    const opacity = opacities?.[t];
+    if (typeof opacity === 'number' && Number.isFinite(opacity) && opacity > 0 && opacity <= 1) {
+      opacityByTool[t] = opacity;
+    }
+  }
+}
+
 export function setSize(size: number): void {
   // Ceiling is user-configurable in Settings (default 1000, up to 10000 — like
   // Krita). Guard against NaN from an empty/half-typed numeric field.

@@ -77,7 +77,7 @@ import { viewportState } from '../state/viewport-store';
 import { resetGuides } from '../state/guides-store';
 import { setTool, toolState } from '../state/tool-store';
 import type { Tool } from '../state/tool-store';
-import { applyBrush, brushState, setOpacity, setSize, setStabilizer } from '../state/brush-store';
+import { applyBrush, brushState, restoreToolMemory, setOpacity, setSize, setStabilizer } from '../state/brush-store';
 import type { BrushSettings } from '../engine/brush/brush-presets';
 import { customBrushes } from '../state/custom-brushes';
 import Spline from 'lucide-solid/icons/spline';
@@ -149,6 +149,10 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     });
   }
   if (ws?.colorHex) setHex(ws.colorHex);
+  // Unconditional: clears the memory when the document has none saved, so the
+  // previously open document's eraser size can't leak into this one. Must come
+  // after setTool/applyBrush, which both touch the live size.
+  restoreToolMemory(ws?.sizeByTool, ws?.opacityByTool);
 
   const decodeNode = async (n: (typeof stored.data.layers)[number]): Promise<InitialNode | null> => {
     const common = {
