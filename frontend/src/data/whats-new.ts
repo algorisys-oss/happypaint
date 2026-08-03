@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.151.0',
+    date: '2026-08-03',
+    title: 'The eraser is its own tool',
+    items: [
+      'Real erasers: a new Eraser category in the brush library — Hard (clears in one pass), Soft (feathered) and Textured (lifts tone like a kneaded eraser).',
+      'The eraser keeps its own brush. Pick a proper eraser while erasing and your brush tool is untouched — no more switching back to the pencil after every erase.',
+      'Pick up the eraser for the first time and you get Hard Eraser, not whatever you were painting with. Any brush still works as an eraser if you want its texture — it just stays on the eraser.',
+      'The Canvas/Screen brush setting is now called “Brush size follows” and explains, on screen, what changes when you zoom.',
+    ],
+  },
+  {
     version: '0.150.1',
     date: '2026-08-03',
     title: 'Colour mode in plain sight',

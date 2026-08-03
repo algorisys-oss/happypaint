@@ -16,7 +16,7 @@ const KEY = 'happypaint:last-used';
 
 export type LastUsed = Pick<
   StoredWorkspace,
-  'tool' | 'brush' | 'colorHex' | 'sizeByTool' | 'opacityByTool'
+  'tool' | 'brush' | 'colorHex' | 'sizeByTool' | 'opacityByTool' | 'brushByTool'
 >;
 
 /** Persist the app-level last-used slice of a workspace snapshot. */
@@ -26,10 +26,11 @@ export function saveLastUsed(ws: StoredWorkspace): void {
       tool: ws.tool,
       brush: ws.brush,
       colorHex: ws.colorHex,
-      // Per-tool size + opacity carry to a NEW document too — the eraser you
-      // sized up stays sized up, same as the brush in your hand.
+      // Per-tool brush memory carries to a NEW document too — the eraser you
+      // sized up (and chose) stays that way, same as the brush in your hand.
       sizeByTool: ws.sizeByTool,
       opacityByTool: ws.opacityByTool,
+      brushByTool: ws.brushByTool,
     };
     localStorage.setItem(KEY, JSON.stringify(slice));
   } catch {

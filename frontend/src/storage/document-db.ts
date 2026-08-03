@@ -81,6 +81,12 @@ export interface StoredWorkspace {
    *  Absent on older docs — they just start with an empty memory. */
   sizeByTool?: Record<string, number>;
   opacityByTool?: Record<string, number>;
+  /** Per-tool **whole-brush** memory (v0.151.0): each of brush/eraser/smudge
+   *  keeps its own preset/tip/grain/dynamics, so choosing a proper eraser stops
+   *  swapping the brush tool's. Full BrushUiState snapshots (same rationale as
+   *  `brush` above — a since-deleted custom brush still restores). Absent on
+   *  older docs, which fall back to the size/opacity maps. */
+  brushByTool?: Record<string, unknown>;
 }
 
 /** Animation Assist per-document settings (additive; old builds ignore). */

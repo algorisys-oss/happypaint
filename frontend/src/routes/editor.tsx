@@ -152,7 +152,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
   // Unconditional: clears the memory when the document has none saved, so the
   // previously open document's eraser size can't leak into this one. Must come
   // after setTool/applyBrush, which both touch the live size.
-  restoreToolMemory(ws?.sizeByTool, ws?.opacityByTool);
+  restoreToolMemory(ws?.sizeByTool, ws?.opacityByTool, ws?.brushByTool);
 
   const decodeNode = async (n: (typeof stored.data.layers)[number]): Promise<InitialNode | null> => {
     const common = {

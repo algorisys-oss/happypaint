@@ -436,17 +436,26 @@ const BrushControls: Component = () => {
           class="brush-panel__toggle"
           classList={{ 'is-active': settingsState.brushSizeScaling === 'screen' }}
           aria-pressed={settingsState.brushSizeScaling === 'screen'}
-          title="Size scaling — Canvas: brush is a fixed document width (looks bigger when zoomed). Screen: on-screen thickness stays constant across zoom (Procreate). Baked at stroke start."
+          title="Brush size follows — Canvas: a fixed document width, so the mark looks thicker as you zoom in. Screen: the same on-screen thickness at any zoom (Procreate). Applies to every brush; baked at stroke start."
           onClick={() =>
             setBrushSizeScaling(settingsState.brushSizeScaling === 'screen' ? 'canvas' : 'screen')
           }
         >
           <Scaling size={16} />
-          <span class="brush-panel__toggle-label">Size scaling</span>
+          <span class="brush-panel__toggle-label">Brush size follows</span>
           <span class="brush-panel__toggle-state">
             {settingsState.brushSizeScaling === 'screen' ? 'Screen' : 'Canvas'}
           </span>
         </button>
+        {/* Spelled out, not tooltip-only: this is the one control here that's a
+            GLOBAL setting rather than a brush property, and a tablet has no
+            hover — the title above never appears on touch (v0.151.0). */}
+        <p class="brush-panel__hint">
+          {settingsState.brushSizeScaling === 'screen'
+            ? 'Zooming in does not thicken the mark — the same on-screen width at any zoom.'
+            : 'Zooming in thickens the mark — the size is a fixed width in the drawing.'}{' '}
+          Applies to all brushes.
+        </p>
         <label class="brush-panel__row" data-tip="Brush opacity">
           <span class="brush-panel__name">Opacity</span>
           <input

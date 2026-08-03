@@ -1798,6 +1798,15 @@ body {
   cursor: pointer;
 }
 
+/* Explanatory line under a brush-panel control. Used where a tooltip alone
+   wouldn't do — touch devices have no hover (v0.151.0). */
+.brush-panel__hint {
+  margin: -0.15rem 0 0.15rem;
+  color: var(--fg-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
 .brush-panel__toggle.is-active {
   border-color: var(--accent);
   color: var(--accent);

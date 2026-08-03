@@ -280,13 +280,16 @@ const Docs: Component = () => {
           <Shot src="toolbar.png" alt="Tool dock" caption="The floating tool dock (resize the width to reflow icons)." />
           <p>
             A tool decides what a stroke <em>does</em> on the active layer. The
-            brush, eraser and smudge tools share the brush settings (size,
-            opacity, dynamics); the others have their own options described below.
+            brush, eraser and smudge tools all paint through the brush engine,
+            but each keeps its <em>own</em> brush — preset, size, opacity and all
+            — so choosing a proper eraser never disturbs the brush you were
+            drawing with. The other tools have their own options, described below.
           </p>
           <PropTable
             rows={[
               { k: 'Brush (B)', v: 'Lays down the current color with the active brush preset. Pressure and speed drive size/opacity so lines taper naturally.' },
-              { k: 'Eraser (E)', v: 'Same brush mechanics, but removes pixels (paints transparency) instead of color — soft brushes erase softly. It keeps its own size and opacity: sizing the eraser up (or taking it to 100%) to wipe a big area leaves your brush settings untouched (brush, eraser and smudge each remember their own pair, saved with the document).' },
+              { k: 'Eraser (E)', v: 'Same brush mechanics, but removes pixels (paints transparency) instead of colour — soft brushes erase softly. It keeps its own brush, size and opacity: pick a different eraser, size it up, take it to 100% to wipe an area, and the brush tool is left exactly as you had it (brush, eraser and smudge each remember their own, saved with the document and carried into new drawings).' },
+              { k: 'Choosing an eraser', v: 'The first time you pick up the eraser it loads Hard Eraser — flat, grainless, full flow, so one pass clears completely. That matters: erasing with a textured painting brush (the Pencil, say) removes only part of the alpha per dab and leaves speckle in the grain, so a mark takes three or four passes to clear. The Eraser category in the brush library also has Soft Eraser (feathered, for blending edges back) and Textured Eraser (grainy and short of full flow — a kneaded-eraser feel for lifting tone off charcoal). Any brush in the library works as an eraser if you want its exact texture; that choice sticks to the eraser alone.' },
               { k: 'Fill (G)', v: 'Flood-fills a connected region with the current color. Tolerance controls how different a neighbouring pixel can be and still be filled; “Grow” expands the fill a few px to tuck under anti-aliased outlines (no 1px halo).' },
               { k: 'ColorDrop', v: 'Drag the status-bar colour swatch onto the canvas to flood-fill; pause to lock the seed, then slide to set the threshold live, release to commit.' },
               { k: 'Fill mode (F)', v: 'A brush modifier (brush panel / status bar / press F): the stroke fills its closed silhouette with a solid, hard-edged colour — draw a loop, get a filled shape. Live preview; commits on release; self-crossing scribbles fill their pockets (even-odd); honours Symmetry.' },
@@ -430,6 +433,7 @@ const Docs: Component = () => {
           <PropTable
             rows={[
               { k: 'Size', v: 'Stamp diameter at full pressure (1–500 doc px) — the maximum width of the mark; pressure scales it down. [ and ] nudge it.' },
+              { k: 'Brush size follows', v: 'What zooming does to your brush — a global setting (it applies to every brush), in the brush panel and Settings. Canvas: the size is a fixed width in the drawing, so zooming in makes the mark look thicker on screen — Krita/Photoshop behaviour, and the default. Screen: the size is in screen pixels, so the mark keeps the same on-screen thickness however far you zoom — Procreate behaviour, handy for detail work where you want the same visual line weight while zoomed right in. To see the difference, zoom to 400% and draw one line in each mode. The choice is baked in when a stroke starts, so zooming mid-stroke never changes its width.' },
               { k: 'Opacity', v: 'The stroke’s maximum strength (1–100%): a ceiling one pass won’t exceed — predictable, even coverage.' },
               { k: 'Flow', v: 'Paint laid per stamp (1–100%). Low + overlap = gradual build-up; high = opaque immediately.' },
               { k: 'Blend', v: 'How the stroke combines with the layer (Normal, Multiply, Screen, …). A Multiply brush deepens shadows; Screen/Add paints glow — without a separate layer.' },
@@ -919,7 +923,7 @@ const Docs: Component = () => {
                   { k: 'H · Space (hold)', v: 'Pan tool · temporary pan with any tool (middle-mouse drag works too).' },
                   { k: 'T', v: 'Text.' },
                   { k: 'M / L / W', v: 'Rect select / Lasso / Magic wand.' },
-                  { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own size and opacity.' },
+                  { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own brush, size and opacity.' },
                   { k: 'F', v: 'Fill mode (silhouette) on/off.' },
                   { k: 'Y / Shift+Y', v: 'Symmetry on/off · move symmetry axis.' },
                   { k: 'Ctrl+Z / Ctrl+Shift+Z', v: 'Undo / Redo.' },

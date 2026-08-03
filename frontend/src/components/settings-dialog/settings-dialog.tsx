@@ -149,9 +149,11 @@ const SettingsDialog: Component = () => {
           </div>
           <div class="settings__row">
             <span class="settings__label">
-              Size scaling
+              Brush size follows
               <span class="settings__sublabel">
-                Canvas = fixed document px; Screen = uniform on-screen thickness across zoom (Procreate)
+                What happens when you zoom in. Canvas = the size is a fixed width in the
+                drawing, so the mark looks thicker (Krita/Photoshop). Screen = the same
+                on-screen thickness at any zoom (Procreate).
               </span>
             </span>
             <div class="settings__binding">

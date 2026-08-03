@@ -42,7 +42,7 @@ import type { GestureSink, PaintSink } from '../../input/pointer-router';
 import { createPointerRouter } from '../../input/pointer-router';
 import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
-import { brushState, effectiveBrush, setSize, toolOpacities, toolSizes } from '../../state/brush-store';
+import { brushState, effectiveBrush, setSize, toolBrushes, toolOpacities, toolSizes } from '../../state/brush-store';
 import { getTip } from '../../engine/brush/brush-tips';
 import { currentHex, pushRecent, setHex } from '../../state/color-store';
 import {
@@ -1579,6 +1579,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       colorHex: currentHex(),
       sizeByTool: toolSizes(toolState.tool),
       opacityByTool: toolOpacities(toolState.tool),
+      brushByTool: toolBrushes(toolState.tool),
     });
 
     const doSave = async () => {

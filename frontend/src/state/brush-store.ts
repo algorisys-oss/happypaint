@@ -1,6 +1,6 @@
 import { createStore } from 'solid-js/store';
 import type { BrushSettings } from '../engine/brush/brush-presets';
-import { BRUSH_PRESETS, getPreset } from '../engine/brush/brush-presets';
+import { BRUSH_PRESETS, DEFAULT_ERASER_PRESET, getPreset } from '../engine/brush/brush-presets';
 import type { CurveInterp, CurvePoint, SensorBinding } from '../engine/brush/dynamics';
 import type { BlendMode } from '../engine/layer';
 import { hexToRgb01, rgbBytesToHex } from '../engine/color/color';
@@ -364,31 +364,79 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
   });
 }
 
-// ── Per-tool size & opacity memory (v0.150.0) ──
-// Brush / eraser / smudge share one working brush, but they must NOT share a
-// size or an opacity: sizing the eraser up to wipe a region used to leave the
-// brush that big too, and a full-strength eraser dragged the brush to 100% as
-// well — so every erase cost a resize *and* an opacity fix. Each of these tools
-// now remembers the size + opacity it was last used at; switching parks the
-// outgoing tool's values and adopts the incoming one's. Plain module state
-// (nothing renders it directly); persisted with the document workspace so it
-// survives a reload.
+// ── Per-tool brush memory (size + opacity v0.150.0; whole brush v0.151.0) ──
+// Brush / eraser / smudge share one working brush, but they must NOT share its
+// settings. v0.150.0 split the *size* and *opacity*: sizing the eraser up to
+// wipe a region used to leave the brush that big too, and a full-strength
+// eraser dragged the brush to 100% as well. The same complaint came back one
+// level up — picking a decent eraser (a flat round instead of the grainy Pencil
+// you were drawing with) also swapped the *brush* tool's preset, so you retuned
+// on every switch. So the memory now holds the **entire working brush** per
+// tool: preset, tip, grain, dynamics, curves, the lot.
+//
+// Plain module state (nothing renders it directly); persisted with the document
+// workspace and in last-used, so it survives a reload and carries into a new
+// drawing.
 const SIZED_TOOLS = ['brush', 'eraser', 'smudge'] as const;
 type SizedTool = (typeof SIZED_TOOLS)[number];
 const isSizedTool = (t: string): t is SizedTool =>
   (SIZED_TOOLS as readonly string[]).includes(t);
 let sizeByTool: Partial<Record<SizedTool, number>> = {};
 let opacityByTool: Partial<Record<SizedTool, number>> = {};
+let brushByTool: Partial<Record<SizedTool, BrushUiState>> = {};
 
-/** Called by setTool. A tool with nothing remembered keeps the current value,
- *  so the first switch never jumps; from there each tool tracks its own. */
+/** Copy only keys the live state actually has, so a stored snapshot (JSON from
+ *  disk) can never inject unknown keys into the store. */
+function sanitizeSnapshot(raw: unknown): BrushUiState | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const src = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  let n = 0;
+  for (const key of Object.keys(state)) {
+    if (key in src) {
+      out[key] = src[key];
+      n++;
+    }
+  }
+  // A snapshot missing nearly everything is corrupt, not partial — drop it
+  // rather than half-applying it over the live brush.
+  return n >= 8 ? (out as unknown as BrushUiState) : null;
+}
+
+/** Adopt a parked snapshot. Size/opacity go through their setters so the
+ *  clamps (max brush size, 0<opacity≤1) still apply to stored values. */
+function applySnapshot(snap: BrushUiState): void {
+  const { size, opacity, ...rest } = snap;
+  setState(rest as Partial<BrushUiState>);
+  if (typeof size === 'number' && Number.isFinite(size)) setSize(size);
+  if (typeof opacity === 'number' && Number.isFinite(opacity)) setOpacity(opacity);
+}
+
+/**
+ * Called by setTool. Parks the outgoing tool's whole brush and adopts the
+ * incoming one's.
+ *
+ * With nothing remembered the rule differs by tool, deliberately:
+ *  - brush/smudge keep the current brush, so the first switch never jumps;
+ *  - **eraser** adopts {@link DEFAULT_ERASER_PRESET} instead, because
+ *    inheriting the brush is exactly the behaviour being fixed — a grainy
+ *    part-flow pencil is a poor eraser (see the preset's comment). Any
+ *    remembered size/opacity from v0.150.0 docs is layered back on top.
+ */
 export function syncBrushMemoryOnToolChange(from: string, to: string): void {
   if (from === to) return;
   if (isSizedTool(from)) {
     sizeByTool[from] = state.size;
     opacityByTool[from] = state.opacity;
+    brushByTool[from] = { ...state };
   }
   if (!isSizedTool(to)) return;
+  const snap = brushByTool[to];
+  if (snap) {
+    applySnapshot(snap);
+    return;
+  }
+  if (to === 'eraser') setPreset(DEFAULT_ERASER_PRESET);
   const size = sizeByTool[to];
   const opacity = opacityByTool[to];
   if (size !== undefined) setSize(size);
@@ -405,15 +453,20 @@ export function toolOpacities(current: string): Record<string, number> {
     ? { ...opacityByTool, [current]: state.opacity }
     : { ...opacityByTool };
 }
+export function toolBrushes(current: string): Record<string, unknown> {
+  return isSizedTool(current) ? { ...brushByTool, [current]: { ...state } } : { ...brushByTool };
+}
 
 /** Adopt a saved workspace's memory. Always call on document open (even with
  *  nothing saved) so values from the previously open document don't leak in. */
 export function restoreToolMemory(
   sizes: Record<string, number> | undefined,
   opacities: Record<string, number> | undefined,
+  brushes?: Record<string, unknown> | undefined,
 ): void {
   sizeByTool = {};
   opacityByTool = {};
+  brushByTool = {};
   for (const t of SIZED_TOOLS) {
     const size = sizes?.[t];
     if (typeof size === 'number' && Number.isFinite(size) && size >= 1) sizeByTool[t] = size;
@@ -421,6 +474,10 @@ export function restoreToolMemory(
     if (typeof opacity === 'number' && Number.isFinite(opacity) && opacity > 0 && opacity <= 1) {
       opacityByTool[t] = opacity;
     }
+    // Absent on pre-v0.151 docs — those fall back to the size/opacity maps
+    // above, and the eraser adopts its default preset on the next switch.
+    const snap = sanitizeSnapshot(brushes?.[t]);
+    if (snap) brushByTool[t] = snap;
   }
 }
 

@@ -211,6 +211,7 @@ export type BrushCategory =
   | 'Paint'
   | 'Watercolor'
   | 'Airbrush'
+  | 'Eraser'
   | 'Charcoal & Chalk'
   | 'Texture & FX'
   | 'Nature'
@@ -226,6 +227,7 @@ export const BRUSH_CATEGORIES: BrushCategory[] = [
   'Paint',
   'Watercolor',
   'Airbrush',
+  'Eraser',
   'Charcoal & Chalk',
   'Texture & FX',
   'Nature',
@@ -233,6 +235,18 @@ export const BRUSH_CATEGORIES: BrushCategory[] = [
   'Nature Outline',
   'Portrait',
 ];
+
+/**
+ * What the Eraser tool picks up the first time you use it (v0.151.0). The
+ * eraser shares the working-brush machinery with the brush, so before this it
+ * simply inherited whatever you were painting with — and erasing with e.g. the
+ * Pencil (flow 0.85, flowPressure 0.6, paper grain 0.4) removes only part of
+ * the alpha per dab and leaves speckle in the grain valleys, so it took three
+ * or four passes to clear a mark. A dedicated flat, grainless eraser clears in
+ * one. Pick any other brush as an eraser if you want its texture — that choice
+ * is now remembered per tool.
+ */
+export const DEFAULT_ERASER_PRESET = 'eraser-hard';
 
 export interface BrushPreset extends BrushSettings {
   id: string;
@@ -276,6 +290,67 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.4,
     pressureCurve: 1.0,
     tipId: 'round',
+  },
+  // ── Erasers (v0.151.0) ──
+  // Erasing is subtractive: what matters is *coverage per dab*. Flow 1 with no
+  // flow-pressure and no grain means one pass clears completely — the property
+  // a painting brush deliberately lacks. Size runs large (erasing is usually a
+  // bigger gesture than drawing) and is remembered per tool anyway.
+  {
+    id: 'eraser-hard',
+    name: 'Hard Eraser',
+    category: 'Eraser',
+    size: 40,
+    spacing: 0.08,
+    hardness: 0.95,
+    flow: 1,
+    opacity: 1,
+    // Pressure tapers the *width* a little (so a light touch nibbles an edge),
+    // never the coverage — a half-erased pixel is the thing being fixed here.
+    sizePressure: 0.5,
+    flowPressure: 0,
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    id: 'eraser-soft',
+    name: 'Soft Eraser',
+    category: 'Eraser',
+    size: 60,
+    spacing: 0.06,
+    hardness: 0.12,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'round',
+  },
+  {
+    id: 'eraser-textured',
+    name: 'Textured Eraser',
+    category: 'Eraser',
+    size: 45,
+    spacing: 0.1,
+    hardness: 0.75,
+    // Deliberately grainy and short of full flow: a kneaded-eraser feel for
+    // lifting tone off charcoal/pastel rather than clearing to nothing.
+    flow: 0.9,
+    opacity: 1,
+    sizePressure: 0.6,
+    flowPressure: 0.25,
+    smoothing: 0.2,
+    wash: false,
+    tiltStrength: 0.5,
+    pressureCurve: 1.2,
+    tipId: 'round',
+    grain: { id: 'grain', scale: 40, strength: 0.3 },
   },
   {
     id: 'soft-airbrush',
