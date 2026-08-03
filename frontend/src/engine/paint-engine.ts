@@ -123,6 +123,18 @@ export interface InitialNode {
   children?: InitialNode[];
 }
 
+/**
+ * How much of the paper's strength bites a *dry* stamp (v0.153.0).
+ *
+ * The paper's 0..1 is tuned for the wet sim, where 0.85 (Rough) is a sane
+ * absorption/granulation figure. Fed raw into the stamp shader's tooth cutoff
+ * — which is a *coverage* threshold, a far blunter instrument — it shreds a
+ * pencil line into confetti. This fraction lands it where Rough visibly breaks
+ * a stroke while Fine grain only whispers, and it stacks under the brush's own
+ * grain rather than replacing it.
+ */
+const DRY_PAPER_SCALE = 0.55;
+
 /** Document paper (textured-paper wet sim, v0.135.1): a grain pattern the
  *  LIVE watercolor interacts with — absorption, diffusion drag, granulation.
  *  Doc metadata, persisted; smooth (undefined) leaves the sim untouched. */
@@ -490,6 +502,10 @@ export class PaintEngine {
     const lum = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
     const effColor: Rgb = maskTarget ? (erase ? [1, 1, 1] : [lum, lum, lum]) : color;
     const effErase = maskTarget ? false : erase;
+    // The document paper bites paint going ON, never an erase (a tooth-carved
+    // eraser needs several passes to clear — the v0.151.0 complaint). A mask
+    // stroke is a matte, not paint, so it stays smooth too.
+    this.brushEngine.setPaperActive(!effErase && !maskTarget);
     // Settle (wet-engine P0) only applies to normal paint strokes — an erased
     // or mask stroke has no pigment to settle.
     const settleFx = brush.settle;
@@ -2201,6 +2217,7 @@ export class PaintEngine {
     if (!paper || !pattern) {
       if (this.wetRenderer.supported) this.wetRenderer.setPaper(null, 1, 0);
       this.compositor.setPaper(null, 1, 0);
+      this.brushEngine.setDocPaper(null);
       this.options.onNeedsRender?.();
       return;
     }
@@ -2211,6 +2228,13 @@ export class PaintEngine {
     // The *visible* tooth is independent of the wet sim: a device without the
     // wet renderer still gets a paper it can see (v0.152.0).
     this.compositor.setPaper(tex, texel, paper.strength);
+    // ...and dry media is bitten by it too (v0.153.0), which is what makes the
+    // paper a surface rather than a backdrop.
+    this.brushEngine.setDocPaper({
+      pattern,
+      scale: size * (paper.scale ?? 1),
+      strength: paper.strength * DRY_PAPER_SCALE,
+    });
     this.options.onNeedsRender?.();
   }
 

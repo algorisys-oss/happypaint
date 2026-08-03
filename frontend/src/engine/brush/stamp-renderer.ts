@@ -83,6 +83,10 @@ uniform float u_grainStrength;
 uniform sampler2D u_maskTip;  // dual-brush mask (a second image tip)
 uniform float u_maskMode2;    // 1.0 = carve coverage by the mask tip
 uniform float u_maskStrength; // 0..1 blend amount
+uniform sampler2D u_paper;    // DOCUMENT paper tooth (canvas-fixed), unit 3
+uniform float u_paperMode;    // 1.0 = the document's paper also carves coverage
+uniform float u_paperScale;   // doc px per paper tile
+uniform float u_paperStrength;
 in vec2 v_local;
 in float v_alpha;
 in vec2 v_maskUv;
@@ -155,6 +159,26 @@ void main() {
     float g = texture(u_grain, (v_docPos - v_grainOff) / u_grainScale).r;
     a *= max(smoothstep(u_grainStrength - 0.25, u_grainStrength + 0.05, g), 0.12);
   }
+  if (u_paperMode > 0.5) {
+    // DOCUMENT paper (v0.153.0): the surface itself bites every dry mark, so a
+    // pencil on Rough breaks up the way it does on real cold-press — Rebelle's
+    // behaviour, and what "paper" means to an artist beyond the wet sim.
+    //
+    // Same tooth/cutoff shape as the brush's own grain above, including the
+    // 0.12 relative floor, so the paper stays *workable*: one pass shows the
+    // tooth, further passes accumulate source-over and fill it in like graphite
+    // being worked into the sheet. An absolute cut would leave valleys white
+    // forever (the v0.117 pencil-gap report).
+    //
+    // ALWAYS canvas-fixed — no grainOff. Rolling tooth is a brush effect; the
+    // paper does not travel with the stroke.
+    //
+    // The two multiply, so a grainy brush on a rough paper is rougher than
+    // either alone. That is correct — it is the real-world result — and the
+    // engine keeps doc paper strength well below the brush's for that reason.
+    float p = texture(u_paper, v_docPos / u_paperScale).r;
+    a *= max(smoothstep(u_paperStrength - 0.25, u_paperStrength + 0.05, p), 0.12);
+  }
   // Colour (RGBA) tip: either paint the tip's baked paint colours, or use the
   // tip's value + hue-break to enrich the picked colour (thick oil in any hue).
   vec3 base = v_color;
@@ -201,6 +225,10 @@ export class StampRenderer {
   private readonly uMaskTip: WebGLUniformLocation | null;
   private readonly uMaskMode2: WebGLUniformLocation | null;
   private readonly uMaskStrength: WebGLUniformLocation | null;
+  private readonly uPaper: WebGLUniformLocation | null;
+  private readonly uPaperMode: WebGLUniformLocation | null;
+  private readonly uPaperScale: WebGLUniformLocation | null;
+  private readonly uPaperStrength: WebGLUniformLocation | null;
   /** Lazily-created GL textures for image tips, keyed by tip id. */
   private readonly tipTextures = new Map<string, WebGLTexture>();
   /** Ids of image tips that carry colour (RGBA), learned when first resolved. */
@@ -231,6 +259,10 @@ export class StampRenderer {
     this.uMaskTip = gl.getUniformLocation(this.program, 'u_maskTip');
     this.uMaskMode2 = gl.getUniformLocation(this.program, 'u_maskMode2');
     this.uMaskStrength = gl.getUniformLocation(this.program, 'u_maskStrength');
+    this.uPaper = gl.getUniformLocation(this.program, 'u_paper');
+    this.uPaperMode = gl.getUniformLocation(this.program, 'u_paperMode');
+    this.uPaperScale = gl.getUniformLocation(this.program, 'u_paperScale');
+    this.uPaperStrength = gl.getUniformLocation(this.program, 'u_paperStrength');
 
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('gl.createVertexArray returned null');
@@ -292,12 +324,15 @@ export class StampRenderer {
     maskStrength = 0,
     useTipColor = false,
     tipRecolor: { hue: number; sat: number; val: number } | null = null,
+    /** Document paper tooth (v0.153.0) — null while erasing, see BrushEngine. */
+    paper: GrainDraw | null = null,
   ): void {
     if (count <= 0) return;
     const gl = this.gl;
     const tipTexture = tip.kind === 'image' ? this.resolveTip(tip) : null;
     const tipIsColor = tipTexture != null && this.colorTipIds.has(tip.id);
     const grainTexture = grain ? this.resolveGrain(grain.pattern) : null;
+    const paperTexture = paper ? this.resolveGrain(paper.pattern) : null;
     // Dual-brush mask: only image tips carve; reuse the tip-texture cache by id.
     const maskTexture =
       maskTip && maskTip.kind === 'image' && maskStrength > 0 ? this.resolveTip(maskTip) : null;
@@ -333,6 +368,12 @@ export class StampRenderer {
     gl.uniform1f(this.uMaskMode2, maskTexture ? 1 : 0);
     gl.uniform1f(this.uMaskStrength, maskStrength);
     gl.uniform1i(this.uMaskTip, 4);
+    gl.uniform1f(this.uPaperMode, paperTexture ? 1 : 0);
+    gl.uniform1f(this.uPaperScale, paper ? Math.max(1, paper.scale) : 1);
+    gl.uniform1f(this.uPaperStrength, paper ? paper.strength : 0);
+    gl.uniform1i(this.uPaper, 5);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, paperTexture);
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, maskTexture);
     gl.activeTexture(gl.TEXTURE3);

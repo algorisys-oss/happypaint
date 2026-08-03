@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.153.0',
+    date: '2026-08-04',
+    title: 'Paper you can draw into',
+    items: [
+      'Your pencil now catches the paper. Draw on Rough and the stroke breaks over the ridges like real cold-press; on Fine grain it only whispers; on Smooth nothing changes.',
+      'Keep going over the same spot and the graphite works into the tooth, just like the real thing — no permanent white specks.',
+      'Erasing is untouched: one pass still clears completely, whatever paper you are on.',
+    ],
+  },
+  {
     version: '0.152.0',
     date: '2026-08-04',
     title: 'Paper you can see',

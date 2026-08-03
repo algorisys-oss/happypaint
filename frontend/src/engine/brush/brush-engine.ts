@@ -602,7 +602,35 @@ export class BrushEngine {
       this.maskStrength,
       this.brush.useTipColor ?? false,
       this.brush.tipRecolor ?? null,
+      this.paperActive ? this.docPaper : null,
     );
+  }
+
+  /**
+   * The document's paper, as a tooth every painting stamp is bitten by
+   * (v0.153.0). Set by the paint engine from `setPaper`; null = smooth.
+   *
+   * Strength is scaled down from the paper's own value by the caller: the
+   * paper's 0..1 is tuned for the wet sim's physics, and applied raw as a
+   * coverage cutoff it would shred a dry stroke.
+   */
+  private docPaper: GrainDraw | null = null;
+  /** False while erasing — see `setPaperActive`. */
+  private paperActive = true;
+
+  setDocPaper(paper: GrainDraw | null): void {
+    this.docPaper = paper;
+  }
+
+  /**
+   * Whether the document paper bites this stroke. The paint engine turns it OFF
+   * for erase strokes, and that is not a detail: an eraser carved by the paper
+   * tooth stops clearing in one pass, which is precisely the complaint fixed in
+   * v0.151.0 ("you have to move the eraser 3-4 times"). Paper texture belongs
+   * to *laying paint down*, not to taking it away.
+   */
+  setPaperActive(active: boolean): void {
+    this.paperActive = active;
   }
 
   /**
