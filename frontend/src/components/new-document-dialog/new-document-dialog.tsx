@@ -10,6 +10,10 @@ import { pushEscape } from '../../utils/escape-stack';
  * Width/Height can be entered in px, inches, mm or cm; physical units convert to
  * pixels through the DPI. Sizes are clamped to safe WebGL texture limits. DPI is
  * print metadata — it sets the physical size, not extra pixels.
+ *
+ * Color mode is shown read-only ("RGB · sRGB", v0.150.1): documents are always
+ * RGB and there is nothing to choose, but print users were left guessing — the
+ * hint points them at the soft-proof and CMYK TIFF export instead.
  */
 
 import { PAPER_PRESETS } from '../../utils/paper-presets';
@@ -264,15 +268,28 @@ const NewDocumentDialog: Component<{
         </label>
         <p class="dialog__hint">{depthHint()}</p>
 
+        <div class="dialog__field">
+          Color mode
+          <span class="dialog__static">RGB · sRGB</span>
+        </div>
+        <p class="dialog__hint">
+          Painting is always RGB. For print, use View → Print preview (CMYK
+          proof) and Export → TIFF (CMYK), which accepts your press's .icc
+          profile.
+        </p>
+
         <label class="dialog__field">
-          Paper
+          Paper (wet media)
           <select value={paper()} onChange={(e) => setPaper(e.currentTarget.value)}>
             <For each={PAPER_PRESETS}>
               {(pp) => <option value={pp.id}>{pp.label}</option>}
             </For>
           </select>
         </label>
-        <p class="dialog__hint">{PAPER_PRESETS.find((x) => x.id === paper())?.hint ?? ''}</p>
+        <p class="dialog__hint">
+          {PAPER_PRESETS.find((x) => x.id === paper())?.hint ?? ''} · Shapes how
+          wet media spreads and granulates — not a visible canvas texture.
+        </p>
 
         <label class="dialog__field">
           Background

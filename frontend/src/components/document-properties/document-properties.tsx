@@ -8,9 +8,13 @@ import { pushEscape } from '../../utils/escape-stack';
 
 /**
  * DocumentProperties — a read-only summary of the open document: name, pixel
- * dimensions, print size/resolution, color depth (flagging a GPU downgrade),
- * and layer count. Opened from the status-bar size readout. Mirrors Krita's
- * "Image Properties" / Photoshop's "Image Size" info panes.
+ * dimensions, print size/resolution, color mode/depth (flagging a GPU
+ * downgrade), and layer count. Opened from the status-bar size readout. Mirrors
+ * Krita's "Image Properties" / Photoshop's "Image Size" info panes.
+ *
+ * Color mode is stated (always RGB) rather than offered: the engine composites
+ * in RGB float textures, and print goes through the soft-proof + CMYK TIFF
+ * export path. Print users asked to see this instead of inferring it (v0.150.1).
  */
 
 const DEPTH_LABEL: Record<ColorDepth, string> = {
@@ -130,6 +134,7 @@ const DocumentProperties: Component<{
         ? `${DEPTH_LABEL[props.depth]} (running as ${DEPTH_LABEL[active()!]})`
         : DEPTH_LABEL[props.depth],
     },
+    { label: 'Color mode', value: 'RGB' },
     { label: 'Color space', value: props.colorSpace === 'display-p3' ? 'Display-P3' : 'sRGB' },
     { label: 'Layers', value: String(countLayers(documentState.layers)) },
     { label: 'Memory', value: `~${formatBytes(memBytes())}` },
@@ -173,7 +178,7 @@ const DocumentProperties: Component<{
             </dd>
           </div>
           <div class="docprops__row">
-            <dt class="docprops__label">Paper</dt>
+            <dt class="docprops__label">Paper (wet media)</dt>
             <dd class="docprops__value">
               <Show
                 when={props.onChangePaper}
@@ -194,8 +199,12 @@ const DocumentProperties: Component<{
           </div>
         </dl>
         <p class="dialog__hint">
-          Paper shapes the LIVE wet media (blooms, drying, granulation) — dried
-          paint keeps the paper it was painted on.
+          Paper shapes the LIVE wet media (blooms, drying, granulation), not the
+          canvas appearance — dried paint keeps the paper it was painted on.
+        </p>
+        <p class="dialog__hint">
+          Painting is RGB. For print, use View → Print preview (CMYK proof) and
+          Export → TIFF (CMYK), which accepts your press's .icc profile.
         </p>
 
         <Show when={downgraded()}>

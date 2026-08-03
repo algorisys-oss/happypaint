@@ -418,6 +418,14 @@ body {
   font: inherit;
 }
 
+/* Read-only value inside a dialog field (e.g. New drawing → Color mode): reads
+   as a field row without pretending to be an editable control. */
+.dialog__static {
+  color: var(--fg);
+  font-size: 0.9rem;
+  padding: 0.4rem 0;
+}
+
 /* ColorDrop: the colour chip that trails the pointer + the threshold pill. */
 .colordrop-chip {
   position: fixed;

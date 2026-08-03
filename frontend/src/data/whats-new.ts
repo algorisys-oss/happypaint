@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.150.1',
+    date: '2026-08-03',
+    title: 'Colour mode in plain sight',
+    items: [
+      'The New drawing dialog now tells you the colour mode: RGB (sRGB). If you are heading to print, it points you at View → Print preview (CMYK proof) and Export → TIFF (CMYK), which takes your own press .icc profile.',
+      'Document properties shows the same, for a drawing you already have open.',
+      '“Paper” is now labelled “Paper (wet media)” — it changes how watercolour spreads, dries and granulates, and is not a visible canvas texture. Picking Linen no longer looks like nothing happened.',
+    ],
+  },
+  {
     version: '0.150.0',
     date: '2026-08-01',
     title: 'Pan tool · the eraser keeps its own size & opacity',
