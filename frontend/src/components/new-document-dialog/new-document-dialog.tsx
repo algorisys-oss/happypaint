@@ -93,21 +93,77 @@ const clampSize = (v: number) =>
 const clampDpi = (v: number) =>
   Math.min(MAX_DPI, Math.max(MIN_DPI, Math.round(v) || DEFAULT_DPI));
 
-// Screen presets carry the web-standard 72; print/art presets default to 300.
-const PRESETS = [
-  { label: 'Screen (1600 × 1200)', width: 1600, height: 1200, dpi: 72 },
-  { label: 'HD (1920 × 1080)', width: 1920, height: 1080, dpi: 72 },
-  { label: 'Square (2048 × 2048)', width: 2048, height: 2048, dpi: 300 },
-  { label: 'Portrait (1536 × 2048)', width: 1536, height: 2048, dpi: 300 },
-  { label: 'A4 Print (2480 × 3508)', width: 2480, height: 3508, dpi: 300 },
-  { label: 'Letter Print (2550 × 3300)', width: 2550, height: 3300, dpi: 300 },
+/**
+ * Size presets, grouped by intent (v0.154.0). One flat list mixing screen and
+ * print sizes made a print user hunt; Rebelle splits them into Print / Screen
+ * tabs and shows the DPI on every entry, which is the information you actually
+ * choose on. Screen presets carry the web-standard 72; print presets carry the
+ * DPI that makes the paper size fit inside MAX_SIZE — a 300 DPI A3 would be
+ * 4961 px, past the safe WebGL texture limit, so the bigger sheets are offered
+ * at 200 (still a real print resolution, and what Rebelle itself defaults to).
+ */
+type PresetTab = 'print' | 'screen' | 'saved';
+
+interface SizePreset {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  dpi: number;
+}
+
+const PRINT_PRESETS: SizePreset[] = [
+  { id: 'a4-300', name: 'A4', width: 2480, height: 3508, dpi: 300 },
+  { id: 'a5-300', name: 'A5', width: 1748, height: 2480, dpi: 300 },
+  { id: 'a3-200', name: 'A3', width: 2339, height: 3307, dpi: 200 },
+  { id: 'letter-300', name: 'Letter', width: 2550, height: 3300, dpi: 300 },
+  { id: 'legal-200', name: 'Legal', width: 1700, height: 2800, dpi: 200 },
+  { id: 'tabloid-200', name: 'Tabloid', width: 2200, height: 3400, dpi: 200 },
+  { id: 'photo-5x7', name: '5 × 7 in', width: 1500, height: 2100, dpi: 300 },
+  { id: 'photo-8x10', name: '8 × 10 in', width: 2400, height: 3000, dpi: 300 },
 ];
 
-/** Physical size label for pixel dims at `dpi` (e.g. "6.83 × 5.12 in"). */
-const physicalSize = (w: number, h: number, dpi: number): string => {
-  if (!(dpi > 0)) return '';
-  const inch = (px: number) => Math.round((px / dpi) * 100) / 100;
-  return `${inch(w)} × ${inch(h)} in`;
+const SCREEN_PRESETS: SizePreset[] = [
+  { id: 'screen', name: 'Screen', width: 1600, height: 1200, dpi: 72 },
+  { id: 'hd', name: 'HD', width: 1920, height: 1080, dpi: 72 },
+  { id: 'uhd', name: '4K UHD', width: 3840, height: 2160, dpi: 72 },
+  { id: 'square', name: 'Square', width: 2048, height: 2048, dpi: 72 },
+  { id: 'social', name: 'Social square', width: 1080, height: 1080, dpi: 72 },
+  { id: 'phone', name: 'Phone', width: 1170, height: 2532, dpi: 72 },
+];
+
+// ── Saved presets (localStorage) ──
+const SAVED_KEY = 'happypaint:size-presets';
+
+function loadSaved(): SizePreset[] {
+  try {
+    const raw = localStorage.getItem(SAVED_KEY);
+    if (!raw) return [];
+    const v = JSON.parse(raw);
+    if (!Array.isArray(v)) return [];
+    return v.filter(
+      (p): p is SizePreset =>
+        !!p && typeof p.id === 'string' && typeof p.name === 'string' &&
+        Number.isFinite(p.width) && Number.isFinite(p.height) && Number.isFinite(p.dpi),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistSaved(list: SizePreset[]): void {
+  try {
+    localStorage.setItem(SAVED_KEY, JSON.stringify(list));
+  } catch {
+    /* private mode / quota — the preset just doesn't outlive the session */
+  }
+}
+
+/** Physical size for pixel dims at `dpi`, in `unit`, to 2dp. */
+const physical = (px: number, dpi: number, unit: 'in' | 'cm'): number => {
+  if (!(dpi > 0)) return 0;
+  const inches = px / dpi;
+  return Math.round((unit === 'in' ? inches : inches * 2.54) * 100) / 100;
 };
 
 const NewDocumentDialog: Component<{
@@ -117,9 +173,11 @@ const NewDocumentDialog: Component<{
   const [name, setName] = createSignal('Untitled');
   const [unit, setUnit] = createSignal<Unit>('px');
   // width/height are stored in the *current* unit; px is derived via the DPI.
-  const [width, setWidth] = createSignal<number>(PRESETS[0].width);
-  const [height, setHeight] = createSignal<number>(PRESETS[0].height);
-  const [dpi, setDpi] = createSignal(PRESETS[0].dpi);
+  const [width, setWidth] = createSignal<number>(SCREEN_PRESETS[0].width);
+  const [height, setHeight] = createSignal<number>(SCREEN_PRESETS[0].height);
+  const [dpi, setDpi] = createSignal(SCREEN_PRESETS[0].dpi);
+  const [tab, setTab] = createSignal<PresetTab>('screen');
+  const [saved, setSaved] = createSignal<SizePreset[]>(loadSaved());
   const [depth, setDepth] = createSignal<ColorDepth>(DEFAULT_COLOR_DEPTH);
   const [paper, setPaper] = createSignal('smooth');
   const [colorSpace, setColorSpace] = createSignal<ColorSpace>(DEFAULT_COLOR_SPACE);
@@ -147,11 +205,46 @@ const NewDocumentDialog: Component<{
     setHeight(roundUnit(fromPx(hpx, next, d), next));
   };
 
-  const usePreset = (p: (typeof PRESETS)[number]) => {
+  const usePreset = (p: SizePreset) => {
     setUnit('px'); // presets are defined in pixels
     setWidth(p.width);
     setHeight(p.height);
     setDpi(p.dpi);
+  };
+
+  const presets = (): SizePreset[] =>
+    tab() === 'print' ? PRINT_PRESETS : tab() === 'screen' ? SCREEN_PRESETS : saved();
+
+  /** A preset is "active" when the current px size *and* DPI match it. Compared
+   *  in px so it still lights up after a unit switch. */
+  const isActive = (p: SizePreset) =>
+    widthPx() === p.width && heightPx() === p.height && clampDpi(dpi()) === p.dpi;
+
+  /** Swap width/height — A4 portrait ⇄ landscape without retyping. */
+  const swapOrientation = () => {
+    const w = width();
+    setWidth(height());
+    setHeight(w);
+  };
+
+  const saveCurrent = () => {
+    const w = widthPx();
+    const h = heightPx();
+    const d = clampDpi(dpi());
+    // No name: the card's meta line already reads "W × H · DPI", and a
+    // generated name would just repeat it.
+    const entry: SizePreset = { id: `s${w}x${h}@${d}`, name: '', width: w, height: h, dpi: d };
+    // Same size + DPI twice is a no-op rather than a duplicate row.
+    const next = [entry, ...saved().filter((p) => p.id !== entry.id)].slice(0, 12);
+    setSaved(next);
+    persistSaved(next);
+    setTab('saved');
+  };
+
+  const removeSaved = (id: string) => {
+    const next = saved().filter((p) => p.id !== id);
+    setSaved(next);
+    persistSaved(next);
   };
 
   const create = () => {
@@ -194,21 +287,70 @@ const NewDocumentDialog: Component<{
 
         <div class="dialog__field">
           Size
-          <div class="dialog__presets">
-            <For each={PRESETS}>
-              {(p) => (
+          <div class="preset-tabs" role="tablist" aria-label="Preset group">
+            <For each={[['print', 'Print'], ['screen', 'Screen'], ['saved', 'Saved']] as const}>
+              {([id, label]) => (
                 <button
-                  class="button"
-                  classList={{
-                    'is-active':
-                      unit() === 'px' && width() === p.width && height() === p.height && dpi() === p.dpi,
-                  }}
-                  onClick={() => usePreset(p)}
+                  class="preset-tabs__tab"
+                  classList={{ 'is-active': tab() === id }}
+                  role="tab"
+                  aria-selected={tab() === id}
+                  onClick={() => setTab(id)}
                 >
-                  {p.label}
+                  {label}
+                  <Show when={id === 'saved' && saved().length > 0}>
+                    <span class="preset-tabs__count">{saved().length}</span>
+                  </Show>
                 </button>
               )}
             </For>
+            <button
+              class="preset-tabs__save"
+              data-tip="Save the current size + DPI as a preset"
+              aria-label="Save current size as a preset"
+              onClick={() => saveCurrent()}
+            >
+              + Save
+            </button>
+          </div>
+          <div class="dialog__presets">
+            <For each={presets()}>
+              {(p) => (
+                <button
+                  class="preset-card"
+                  classList={{ 'is-active': isActive(p) }}
+                  onClick={() => usePreset(p)}
+                >
+                  <Show when={p.name}>
+                    <span class="preset-card__name">{p.name}</span>
+                  </Show>
+                  {/* Dimensions and DPI are what you actually choose on, so they
+                      are on the card rather than hidden behind a tooltip. */}
+                  <span class="preset-card__meta">
+                    {p.width} × {p.height} · {p.dpi} DPI
+                  </span>
+                  <Show when={tab() === 'saved'}>
+                    <span
+                      class="preset-card__remove"
+                      role="button"
+                      aria-label={`Remove preset ${p.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation(); // don't also apply the preset
+                        removeSaved(p.id);
+                      }}
+                    >
+                      ✕
+                    </span>
+                  </Show>
+                </button>
+              )}
+            </For>
+            <Show when={tab() === 'saved' && saved().length === 0}>
+              <p class="dialog__hint">
+                No saved sizes yet — set a width, height and DPI, then press
+                “+ Save”.
+              </p>
+            </Show>
           </div>
         </div>
 
@@ -249,14 +391,43 @@ const NewDocumentDialog: Component<{
               onInput={(e) => setDpi(Number(e.currentTarget.value))}
             />
           </label>
+          <div class="dialog__field dialog__field--shrink">
+            <span aria-hidden="true">&nbsp;</span>
+            <button
+              class="button button--icon"
+              data-tip="Swap width and height (portrait ⇄ landscape)"
+              aria-label="Swap width and height"
+              onClick={() => swapOrientation()}
+            >
+              ⇄
+            </button>
+          </div>
         </div>
 
-        <p class="dialog__hint">
-          {physicalSize(widthPx(), heightPx(), clampDpi(dpi()))}
-          <Show when={unit() !== 'px'}>
-            {' '}· {widthPx()} × {heightPx()} px
-          </Show>
-        </p>
+        {/* All three units at once (v0.154.0). A print user thinks in cm or
+            inches, a screen user in px, and everyone eventually needs the other
+            — showing one and making you switch the Unit control to see the rest
+            was busywork. */}
+        <dl class="size-info">
+          <div class="size-info__row">
+            <dt>Pixels</dt>
+            <dd>{widthPx()} × {heightPx()}</dd>
+          </div>
+          <div class="size-info__row">
+            <dt>cm</dt>
+            <dd>
+              {physical(widthPx(), clampDpi(dpi()), 'cm')} ×{' '}
+              {physical(heightPx(), clampDpi(dpi()), 'cm')}
+            </dd>
+          </div>
+          <div class="size-info__row">
+            <dt>Inches</dt>
+            <dd>
+              {physical(widthPx(), clampDpi(dpi()), 'in')} ×{' '}
+              {physical(heightPx(), clampDpi(dpi()), 'in')}
+            </dd>
+          </div>
+        </dl>
 
         <label class="dialog__field">
           Color depth

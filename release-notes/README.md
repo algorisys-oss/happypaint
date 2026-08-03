@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.153.1](0.153.1.md) — A New-drawing dialog that knows about print
 - [0.153.0](0.153.0.md) — Paper you can draw into (dry media catches the tooth)
 - [0.152.0](0.152.0.md) — Paper you can see, a cursor you can choose (+ autosave fix)
 - [0.151.0](0.151.0.md) — The eraser is its own tool (per-tool brushes + Eraser category)

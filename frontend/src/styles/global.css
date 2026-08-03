@@ -460,6 +460,139 @@ body {
   gap: 0.35rem;
 }
 
+/* New-drawing size presets, grouped by intent (v0.154.0). */
+.preset-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-bottom: 0.15rem;
+}
+
+.preset-tabs__tab {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.6rem;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--fg-muted);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.preset-tabs__tab.is-active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.preset-tabs__count {
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: var(--border);
+  color: var(--fg-muted);
+  font-size: 0.7rem;
+}
+
+.preset-tabs__save {
+  margin-left: auto;
+  padding: 0.2rem 0.5rem;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--fg-muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.preset-tabs__save:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Two-line preset card: name, then the dimensions + DPI you choose on. */
+.preset-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  padding: 0.35rem 0.6rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.preset-card.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.preset-card__name {
+  font-size: 0.82rem;
+}
+
+.preset-card__meta {
+  color: var(--fg-muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.preset-card.is-active .preset-card__meta {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.preset-card__remove {
+  position: absolute;
+  top: 1px;
+  right: 3px;
+  padding: 0 2px;
+  color: var(--fg-muted);
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.preset-card__remove:hover {
+  color: var(--accent);
+}
+
+/* Pixels / cm / inches together, so no one has to switch units to compare. */
+.size-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.1rem;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.78rem;
+}
+
+.size-info__row {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.size-info dt {
+  opacity: 0.75;
+}
+
+.size-info dd {
+  margin: 0;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A field that shouldn't stretch like the number inputs beside it. */
+.dialog__field--shrink {
+  flex: 0 0 auto;
+}
+
 .dialog__presets .button.is-active {
   border-color: var(--accent);
   color: var(--accent);

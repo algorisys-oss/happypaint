@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.153.1',
+    date: '2026-08-04',
+    title: 'New drawing, made for print too',
+    items: [
+      'Size presets are now split into Print (A4, A5, A3, Letter, Legal, Tabloid, 5 × 7, 8 × 10) and Screen (HD, 4K, Square, Social, Phone) — and each one tells you its pixel size and its DPI.',
+      'Save your own sizes: set a width, height and DPI, press “+ Save”, and it is waiting for you next time.',
+      'Pixels, centimetres and inches are all shown at once, and ⇄ swaps width and height for landscape.',
+    ],
+  },
+  {
     version: '0.153.0',
     date: '2026-08-04',
     title: 'Paper you can draw into',
