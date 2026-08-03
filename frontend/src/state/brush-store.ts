@@ -385,6 +385,26 @@ let sizeByTool: Partial<Record<SizedTool, number>> = {};
 let opacityByTool: Partial<Record<SizedTool, number>> = {};
 let brushByTool: Partial<Record<SizedTool, BrushUiState>> = {};
 
+/**
+ * Deep-copy a brush snapshot to **plain** data.
+ *
+ * `{ ...state }` on a solid store spreads the top level, but nested values
+ * (`customBase`, the curve arrays) come back as store **proxies**. IndexedDB's
+ * structured clone cannot clone a Proxy, so persisting one throws
+ * `DataCloneError` and autosave dies — and only for an *edited* brush, since a
+ * pristine preset leaves those fields null (that's what made it slip through
+ * v0.151.0). Snapshots are plain JSON data, so a round-trip is both correct and
+ * cheap at one-per-tool-switch. Cloning also breaks store aliasing, so a parked
+ * snapshot can't be mutated later through the live store.
+ */
+function plainSnapshot<T>(snap: T): T {
+  try {
+    return JSON.parse(JSON.stringify(snap)) as T;
+  } catch {
+    return { ...snap }; // never let a snapshot failure break a tool switch
+  }
+}
+
 /** Copy only keys the live state actually has, so a stored snapshot (JSON from
  *  disk) can never inject unknown keys into the store. */
 function sanitizeSnapshot(raw: unknown): BrushUiState | null {
@@ -428,7 +448,7 @@ export function syncBrushMemoryOnToolChange(from: string, to: string): void {
   if (isSizedTool(from)) {
     sizeByTool[from] = state.size;
     opacityByTool[from] = state.opacity;
-    brushByTool[from] = { ...state };
+    brushByTool[from] = plainSnapshot({ ...state });
   }
   if (!isSizedTool(to)) return;
   const snap = brushByTool[to];
@@ -454,7 +474,10 @@ export function toolOpacities(current: string): Record<string, number> {
     : { ...opacityByTool };
 }
 export function toolBrushes(current: string): Record<string, unknown> {
-  return isSizedTool(current) ? { ...brushByTool, [current]: { ...state } } : { ...brushByTool };
+  // The live tool hasn't been parked yet, so it still needs flattening here.
+  return isSizedTool(current)
+    ? { ...brushByTool, [current]: plainSnapshot({ ...state }) }
+    : { ...brushByTool };
 }
 
 /** Adopt a saved workspace's memory. Always call on document open (even with

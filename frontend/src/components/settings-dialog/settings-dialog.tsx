@@ -3,10 +3,14 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { toggleSettings } from '../../state/ui-store';
 import {
   BRUSH_SIZE_HARD_MAX,
+  type BrushCursorStyle,
   combosFor,
   resetAllKeybindings,
   resetKeybinding,
+  setBrushCursor,
   setBrushSizeScaling,
+  setCursorThickness,
+  setCursorUseColor,
   setKeybinding,
   setMaxBrushSize,
   settingsState,
@@ -167,6 +171,68 @@ const SettingsDialog: Component = () => {
                 <option value="canvas">Relative to canvas</option>
                 <option value="screen">Relative to screen</option>
               </select>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Brush cursor
+              <span class="settings__sublabel">
+                What follows the pointer on the canvas. A crosshair marks the exact
+                centre — useful with a big soft brush, where the ring alone doesn’t
+                tell you where the mark lands.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <select
+                class="settings__select"
+                value={settingsState.brushCursor}
+                aria-label="Brush cursor style"
+                onChange={(e) => setBrushCursor(e.currentTarget.value as BrushCursorStyle)}
+              >
+                <option value="ring">Ring (brush size)</option>
+                <option value="crosshair">Crosshair</option>
+                <option value="both">Ring + crosshair</option>
+                <option value="dot">Dot</option>
+              </select>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Cursor in paint colour
+              <span class="settings__sublabel">
+                Draws the cursor in the colour you’re painting with instead of a
+                neutral outline — easier to see on a busy canvas.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.cursorUseColor}
+                  onChange={(e) => setCursorUseColor(e.currentTarget.checked)}
+                />
+                Use paint colour
+              </label>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Cursor thickness
+              <span class="settings__sublabel">
+                Outline width in pixels (1–4). A hairline can vanish against a
+                textured canvas.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <input
+                class="settings__num"
+                type="number"
+                min="1"
+                max="4"
+                value={settingsState.cursorThickness}
+                aria-label="Cursor thickness"
+                onInput={(e) => setCursorThickness(Number(e.currentTarget.value))}
+              />
             </div>
           </div>
         </section>

@@ -2194,18 +2194,24 @@ export class PaintEngine {
    * doc px → grain uv. Deterministic: static tile, doc-anchored sampling.
    */
   setPaper(paper: PaperSettings | null): void {
-    if (!this.wetRenderer.supported) return;
     // Recorded: papers are changeable mid-document (v0.136.4) and the wet sim
     // behaves differently per paper, so replay must switch at the same point.
     this.record('setPaper', { paper });
     const pattern = paper ? getGrain(paper.grainId) : null;
     if (!paper || !pattern) {
-      this.wetRenderer.setPaper(null, 1, 0);
+      if (this.wetRenderer.supported) this.wetRenderer.setPaper(null, 1, 0);
+      this.compositor.setPaper(null, 1, 0);
+      this.options.onNeedsRender?.();
       return;
     }
     const tex = this.brushEngine.grainTexture(paper.grainId);
     const size = pattern.generate().size;
-    this.wetRenderer.setPaper(tex, 1 / (size * (paper.scale ?? 1)), paper.strength);
+    const texel = 1 / (size * (paper.scale ?? 1));
+    if (this.wetRenderer.supported) this.wetRenderer.setPaper(tex, texel, paper.strength);
+    // The *visible* tooth is independent of the wet sim: a device without the
+    // wet renderer still gets a paper it can see (v0.152.0).
+    this.compositor.setPaper(tex, texel, paper.strength);
+    this.options.onNeedsRender?.();
   }
 
   /**

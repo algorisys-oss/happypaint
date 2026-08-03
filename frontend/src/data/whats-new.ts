@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.152.0',
+    date: '2026-08-04',
+    title: 'Paper you can see',
+    items: [
+      'Pick Linen or Canvas and you can actually see the weave — the paper is now a lit surface on the canvas, not just something wet paint reacts to. It scales as you zoom, and Smooth stays perfectly flat.',
+      'The brush library follows your tool: with the eraser active it shows your erasers and says so. Tap “All brushes” for the full set — any brush still works as an eraser.',
+      'Three more erasers: Square Hard (clears into a corner), Square Soft, and Spatter for distressing an edge.',
+      'Choose your brush cursor in Settings — ring, crosshair, both or a dot, in your paint colour if you like, at the thickness you like.',
+      'Fixed: autosave could stop working after you adjusted a brush (a bug introduced in 0.151.0). If you are on 0.151.0, please update.',
+    ],
+  },
+  {
     version: '0.151.0',
     date: '2026-08-03',
     title: 'The eraser is its own tool',

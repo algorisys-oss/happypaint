@@ -80,6 +80,17 @@
   border-color: var(--accent);
 }
 
+/* Checkbox + label pair in a settings row (v0.152.0, cursor colour). */
+.settings__toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
 .settings__select {
   padding: 0.28rem 0.5rem;
   font: inherit;

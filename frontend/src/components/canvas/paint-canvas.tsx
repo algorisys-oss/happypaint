@@ -113,7 +113,7 @@ import {
   setPointerReadout,
   setViewSize,
 } from '../../state/pointer-readout';
-import { actionForEvent, docBrushSize } from '../../state/settings-store';
+import { actionForEvent, docBrushSize, settingsState } from '../../state/settings-store';
 import {
   fitToView,
   panBy,
@@ -1562,25 +1562,42 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let saveFailures = 0;
     let savedOnce = false;
 
-    /** Working state saved with the document ("pick up where you left off"). */
-    const captureWorkspace = (): StoredWorkspace => ({
-      viewport: {
-        scale: viewportState.scale,
-        rotation: viewportState.rotation,
-        offsetX: viewportState.offsetX,
-        offsetY: viewportState.offsetY,
-      },
-      tool: toolState.tool,
-      activeLayerId: documentState.activeLayerId ?? undefined,
-      brush: {
-        presetId: brushState.presetId,
-        settings: effectiveBrush() as unknown as Record<string, unknown>,
-      },
-      colorHex: currentHex(),
-      sizeByTool: toolSizes(toolState.tool),
-      opacityByTool: toolOpacities(toolState.tool),
-      brushByTool: toolBrushes(toolState.tool),
-    });
+    /**
+     * Working state saved with the document ("pick up where you left off").
+     *
+     * Flattened to plain JSON before it leaves: several fields are assembled
+     * from solid stores, whose nested values are **proxies**, and IndexedDB's
+     * structured clone throws `DataCloneError` on a Proxy — which kills the
+     * whole save, not just the workspace (v0.152.0 fix; it slipped through
+     * v0.151.0 because the offending fields are null on an unedited brush).
+     * The workspace is metadata only — no Blobs — so a round-trip is safe here.
+     * Do NOT do this to the document meta: that carries the thumbnail Blob.
+     */
+    const captureWorkspace = (): StoredWorkspace => {
+      const ws: StoredWorkspace = {
+        viewport: {
+          scale: viewportState.scale,
+          rotation: viewportState.rotation,
+          offsetX: viewportState.offsetX,
+          offsetY: viewportState.offsetY,
+        },
+        tool: toolState.tool,
+        activeLayerId: documentState.activeLayerId ?? undefined,
+        brush: {
+          presetId: brushState.presetId,
+          settings: effectiveBrush() as unknown as Record<string, unknown>,
+        },
+        colorHex: currentHex(),
+        sizeByTool: toolSizes(toolState.tool),
+        opacityByTool: toolOpacities(toolState.tool),
+        brushByTool: toolBrushes(toolState.tool),
+      };
+      try {
+        return JSON.parse(JSON.stringify(ws)) as StoredWorkspace;
+      } catch {
+        return ws; // a save with a stale workspace beats no save at all
+      }
+    };
 
     const doSave = async () => {
       if (saving) return;
@@ -5007,18 +5024,48 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           // mode, so in 'screen' mode the ring stays a constant size on screen.
           const d = () =>
             Math.max(2, docBrushSize(brushState.size, viewportState.scale) * viewportState.scale);
+          const style = () => settingsState.brushCursor;
+          const showRing = () => style() === 'ring' || style() === 'both';
+          // The centre marker is size-independent on purpose: its whole job is
+          // marking the exact point when the ring is too big (or absent) to
+          // tell you where the dab lands.
+          const showCross = () => style() === 'crosshair' || style() === 'both';
+          // Colour mode drops the difference blend — the point is to show the
+          // actual paint colour, which inverting would defeat.
+          const tint = () => (settingsState.cursorUseColor ? currentHex() : undefined);
           return (
-            <div
-              class="brush-cursor"
-              classList={{ 'brush-cursor--square': cursorSquare() }}
-              style={{
-                left: `${c().x}px`,
-                top: `${c().y}px`,
-                width: `${d()}px`,
-                height: `${d()}px`,
-                transform: cursorTransform(),
-              }}
-            />
+            <>
+              <Show when={showRing() || style() === 'dot'}>
+                <div
+                  class="brush-cursor"
+                  classList={{
+                    'brush-cursor--square': cursorSquare(),
+                    'brush-cursor--dot': style() === 'dot',
+                    'brush-cursor--tinted': settingsState.cursorUseColor,
+                  }}
+                  style={{
+                    left: `${c().x}px`,
+                    top: `${c().y}px`,
+                    width: style() === 'dot' ? '7px' : `${d()}px`,
+                    height: style() === 'dot' ? '7px' : `${d()}px`,
+                    transform: style() === 'dot' ? 'translate(-50%, -50%)' : cursorTransform(),
+                    ...(tint() ? { 'border-color': tint(), background: style() === 'dot' ? tint() : undefined } : {}),
+                    'border-width': `${settingsState.cursorThickness}px`,
+                  }}
+                />
+              </Show>
+              <Show when={showCross()}>
+                <div
+                  class="brush-cursor-cross"
+                  classList={{ 'brush-cursor--tinted': settingsState.cursorUseColor }}
+                  style={{
+                    left: `${c().x}px`,
+                    top: `${c().y}px`,
+                    ...(tint() ? { color: tint() } : {}),
+                  }}
+                />
+              </Show>
+            </>
           );
         }}
       </Show>

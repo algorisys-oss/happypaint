@@ -178,7 +178,7 @@ const DocumentProperties: Component<{
             </dd>
           </div>
           <div class="docprops__row">
-            <dt class="docprops__label">Paper (wet media)</dt>
+            <dt class="docprops__label">Paper</dt>
             <dd class="docprops__value">
               <Show
                 when={props.onChangePaper}
@@ -199,8 +199,9 @@ const DocumentProperties: Component<{
           </div>
         </dl>
         <p class="dialog__hint">
-          Paper shapes the LIVE wet media (blooms, drying, granulation), not the
-          canvas appearance — dried paint keeps the paper it was painted on.
+          The paper is visible on the canvas and shapes the LIVE wet media
+          (blooms, drying, granulation) — dried paint keeps the paper it was
+          painted on.
         </p>
         <p class="dialog__hint">
           Painting is RGB. For print, use View → Print preview (CMYK proof) and

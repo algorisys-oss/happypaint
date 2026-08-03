@@ -22,6 +22,17 @@ import { type ActionId, KEY_ACTIONS, eventToCombo } from '../input/keybindings';
  */
 export type BrushSizeScaling = 'canvas' | 'screen';
 
+/**
+ * Brush-cursor style (v0.152.0), mirroring yappy's `pointerStyle` setting.
+ *   'ring'      — outline at the brush's size, following the tip shape (default)
+ *   'crosshair' — a fixed small cross at the exact centre, size-independent
+ *   'both'      — the ring plus a centre cross (Rebelle's; precision at any size)
+ *   'dot'       — a small filled dot; the least intrusive
+ * A big soft brush makes the ring alone useless for placing a mark precisely,
+ * which is why the centre marker exists.
+ */
+export type BrushCursorStyle = 'ring' | 'crosshair' | 'both' | 'dot';
+
 interface SettingsState {
   /** Per-action override; absent = use the action's built-in default. */
   keybindings: Partial<Record<ActionId, string>>;
@@ -37,6 +48,15 @@ interface SettingsState {
   forceSizePressure: boolean;
   /** Global "always use pen pressure for Opacity" (drives per-dab flow). */
   forceOpacityPressure: boolean;
+  /** Brush-cursor style on the canvas. */
+  brushCursor: BrushCursorStyle;
+  /** Draw the cursor in the current paint colour instead of the neutral
+   *  difference-blended grey. Far easier to see on a busy canvas, and it
+   *  previews the colour you're about to lay down (Rebelle does this). */
+  cursorUseColor: boolean;
+  /** Cursor outline thickness in px (1–4). The 1px hairline disappears on a
+   *  textured canvas; 2 is a good default on a hi-dpi screen. */
+  cursorThickness: number;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -57,6 +77,20 @@ function coerceScaling(v: unknown): BrushSizeScaling {
   return v === 'screen' ? 'screen' : DEFAULT_BRUSH_SIZE_SCALING;
 }
 
+export const DEFAULT_BRUSH_CURSOR: BrushCursorStyle = 'ring';
+const CURSOR_STYLES: BrushCursorStyle[] = ['ring', 'crosshair', 'both', 'dot'];
+
+function coerceCursor(v: unknown): BrushCursorStyle {
+  return CURSOR_STYLES.includes(v as BrushCursorStyle)
+    ? (v as BrushCursorStyle)
+    : DEFAULT_BRUSH_CURSOR;
+}
+
+function clampThickness(v: unknown): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(4, Math.max(1, n)) : 1;
+}
+
 function load(): SettingsState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -69,6 +103,9 @@ function load(): SettingsState {
           brushSizeScaling: coerceScaling(parsed.brushSizeScaling),
           forceSizePressure: !!parsed.forceSizePressure,
           forceOpacityPressure: !!parsed.forceOpacityPressure,
+          brushCursor: coerceCursor(parsed.brushCursor),
+          cursorUseColor: !!parsed.cursorUseColor,
+          cursorThickness: clampThickness(parsed.cursorThickness ?? 1),
         };
       }
     }
@@ -81,6 +118,9 @@ function load(): SettingsState {
     brushSizeScaling: DEFAULT_BRUSH_SIZE_SCALING,
     forceSizePressure: false,
     forceOpacityPressure: false,
+    brushCursor: DEFAULT_BRUSH_CURSOR,
+    cursorUseColor: false,
+    cursorThickness: 1,
   };
 }
 
@@ -153,6 +193,24 @@ export function setMaxBrushSize(n: number): void {
 /** Set how brush size is measured (canvas/doc px vs screen px). */
 export function setBrushSizeScaling(mode: BrushSizeScaling): void {
   setState('brushSizeScaling', coerceScaling(mode));
+  persist();
+}
+
+/** Brush-cursor style on the canvas. */
+export function setBrushCursor(style: BrushCursorStyle): void {
+  setState('brushCursor', coerceCursor(style));
+  persist();
+}
+
+/** Draw the cursor in the current paint colour (vs neutral difference blend). */
+export function setCursorUseColor(on: boolean): void {
+  setState('cursorUseColor', on);
+  persist();
+}
+
+/** Cursor outline thickness in px (1–4). */
+export function setCursorThickness(px: number): void {
+  setState('cursorThickness', clampThickness(px));
   persist();
 }
 

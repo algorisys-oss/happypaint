@@ -279,7 +279,7 @@ const NewDocumentDialog: Component<{
         </p>
 
         <label class="dialog__field">
-          Paper (wet media)
+          Paper
           <select value={paper()} onChange={(e) => setPaper(e.currentTarget.value)}>
             <For each={PAPER_PRESETS}>
               {(pp) => <option value={pp.id}>{pp.label}</option>}
@@ -287,8 +287,9 @@ const NewDocumentDialog: Component<{
           </select>
         </label>
         <p class="dialog__hint">
-          {PAPER_PRESETS.find((x) => x.id === paper())?.hint ?? ''} · Shapes how
-          wet media spreads and granulates — not a visible canvas texture.
+          {PAPER_PRESETS.find((x) => x.id === paper())?.hint ?? ''} · You'll see
+          the surface on the canvas, and wet media spreads and granulates into
+          its tooth.
         </p>
 
         <label class="dialog__field">

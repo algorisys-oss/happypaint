@@ -24,6 +24,16 @@ import type { Size, ViewportState } from '../utils/coords';
  *    in the layer's place.
  */
 
+/**
+ * How much of the paper's own strength becomes *visible* tooth (v0.152.0). The
+ * paper's 0..1 drives the wet sim's physics, where 0.85 (Rough) is a strong but
+ * sane absorption/granulation figure. Shading the canvas by that much would
+ * bury the artwork under noise, so the visible pass takes a fraction of it —
+ * enough that Linen reads as linen at 100% zoom, not so much that a drawing
+ * looks dirty.
+ */
+const VISIBLE_PAPER_SCALE = 0.42;
+
 const VERTEX_SRC = `#version 300 es
 in vec2 a_pos;                // unit quad, (0,0)..(1,1)
 uniform mat3 u_matrix;        // unit quad -> clip space
@@ -83,6 +93,11 @@ uniform vec2 u_heightTexel;
 uniform float u_metallic;     // per-layer metallic paint strength (0 = off)
 uniform vec2 u_lightRot;      // cos/sin of the canvas rotation (glints shimmer)
 uniform vec2 u_metalDoc;      // doc size in px (flake noise is doc-anchored)
+uniform float u_paperVis;     // 1 = draw the document paper's tooth (final present only)
+uniform sampler2D u_paperTex; // paper grain tile (R8, REPEAT) on unit 5
+uniform float u_paperTexel;   // 1 / (tile px × scale): doc px → grain uv
+uniform float u_paperAmt;     // visible-tooth strength 0..1
+uniform vec2 u_paperDoc;      // doc size in px (the tooth is doc-anchored)
 in vec2 v_uv;
 out vec4 outColor;
 float mhash(vec2 p) {
@@ -147,6 +162,34 @@ void main() {
   float lum = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
   c.rgb = mix(c.rgb, u_ghost.rgb * c.a, u_ghost.a); // onion-skin tint (premult)
   outColor = vec4(mix(c.rgb, vec3(lum), u_grayscale), c.a);
+  // Visible paper tooth (v0.152.0). Until now the document's paper only fed the
+  // wet sim, so choosing Linen left the canvas looking blank — the artist's
+  // report. Rebelle renders the surface itself, and paint sits *in* it.
+  //
+  // Relief lighting from the grain as a height field (same normal-from-gradient
+  // trick as impasto above, one fixed light), so the weave reads as a lit
+  // surface rather than flat noise. Anchored in DOC pixels, so the tooth stays
+  // put on the paper as you pan and zoom instead of crawling with the viewport.
+  //
+  // Darken-only on purpose: outColor is premultiplied, so scaling rgb by <=1 is
+  // always valid, while brightening could push rgb past alpha and produce a
+  // colour that can't exist. On white paper a pure darken still reads as tooth.
+  if (u_paperVis > 0.5) {
+    vec2 pUv = v_uv * u_paperDoc * u_paperTexel;
+    vec2 pTexel = vec2(u_paperTexel);
+    float pl = texture(u_paperTex, pUv - vec2(pTexel.x, 0.0)).r;
+    float pr = texture(u_paperTex, pUv + vec2(pTexel.x, 0.0)).r;
+    float pu = texture(u_paperTex, pUv - vec2(0.0, pTexel.y)).r;
+    float pd = texture(u_paperTex, pUv + vec2(0.0, pTexel.y)).r;
+    vec3 pn = normalize(vec3((pl - pr) * 2.0, (pu - pd) * 2.0, 1.0));
+    vec3 pL = normalize(vec3(-0.45, -0.6, 0.66));
+    float lambert = clamp(dot(pn, pL), 0.0, 1.0);
+    // Height itself also shades: valleys sit in shadow even where the surface
+    // is locally flat, which is what stops a fine weave reading as pure noise.
+    float h = texture(u_paperTex, pUv).r;
+    float shade = mix(1.0, 0.55 + 0.45 * (0.35 + 0.65 * lambert) * (0.4 + 0.6 * h), u_paperAmt);
+    outColor.rgb *= shade;
+  }
   // CMYK soft-proof (print preview): a print has no transparency, so composite
   // over paper, separate into inks and print them back. With a loaded press
   // profile (u_proofMode 1) the round trip samples the profile-baked 3D LUT
@@ -541,6 +584,28 @@ export class Compositor {
   private readonly uMetallic: WebGLUniformLocation | null;
   private readonly uProofMode: WebGLUniformLocation | null;
   private proofLutTex: WebGLTexture | null = null;
+  /** Document paper for the *visible* tooth (v0.152.0) — null = smooth, no pass.
+   *  Separate from the wet sim's copy: that one shapes how paint behaves, this
+   *  one shapes how the canvas looks. Both come from the same grain tile. */
+  private paperTex: WebGLTexture | null = null;
+  private paperTexel = 1;
+  private paperAmt = 0;
+  private uPaperVis: WebGLUniformLocation | null = null;
+  private uPaperTexel: WebGLUniformLocation | null = null;
+  private uPaperAmt: WebGLUniformLocation | null = null;
+  private uPaperDoc: WebGLUniformLocation | null = null;
+
+  /**
+   * Set the document paper's visible tooth. `texel` is 1/(tile px × scale) and
+   * `strength` the paper's own 0..1, scaled down here — the wet sim wants the
+   * full value for its physics, but at full strength the *visible* tooth reads
+   * as noise over the artwork rather than paper under it.
+   */
+  setPaper(tex: WebGLTexture | null, texel: number, strength: number): void {
+    this.paperTex = tex;
+    this.paperTexel = texel;
+    this.paperAmt = tex ? Math.max(0, Math.min(1, strength)) * VISIBLE_PAPER_SCALE : 0;
+  }
   private readonly uLightRot: WebGLUniformLocation | null;
   private readonly uMetalDoc: WebGLUniformLocation | null;
   /** Canvas rotation at the current render (metallic glints shimmer with it). */
@@ -614,6 +679,12 @@ export class Compositor {
     gl.uniform1i(gl.getUniformLocation(this.program, 'u_proofLut'), 7); // 3D LUT on unit 7
     this.blackHeight = createTexture(gl, 1, 1);
     gl.uniform1i(gl.getUniformLocation(this.program, 'u_height'), 6); // height lives on unit 6
+    gl.uniform1i(gl.getUniformLocation(this.program, 'u_paperTex'), 5); // paper grain on unit 5
+    this.uPaperVis = gl.getUniformLocation(this.program, 'u_paperVis');
+    this.uPaperTexel = gl.getUniformLocation(this.program, 'u_paperTexel');
+    this.uPaperAmt = gl.getUniformLocation(this.program, 'u_paperAmt');
+    this.uPaperDoc = gl.getUniformLocation(this.program, 'u_paperDoc');
+    gl.uniform1f(this.uPaperVis, 0);
     gl.uniform1i(this.uSelMask, 1); // mask always lives on unit 1
     this.antsProgram = createProgram(gl, VERTEX_SRC, ANTS_FRAGMENT_SRC, { a_pos: 0 });
     this.uAntsMatrix = gl.getUniformLocation(this.antsProgram, 'u_matrix');
@@ -724,6 +795,18 @@ export class Compositor {
         gl.activeTexture(gl.TEXTURE0);
       }
     }
+    // Visible paper tooth: final present only, like relief and the proof — the
+    // eyedropper and export read unshaded pixels (see compositeDocument).
+    const paper = this.paperTex !== null && this.paperAmt > 0.001;
+    if (paper) {
+      gl.uniform1f(this.uPaperVis, 1);
+      gl.uniform1f(this.uPaperTexel, this.paperTexel);
+      gl.uniform1f(this.uPaperAmt, this.paperAmt);
+      gl.uniform2f(this.uPaperDoc, doc.width, doc.height);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.paperTex);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     // Scene-linear doc: encode linear→sRGB only on this final blit to the screen.
     // The stage was composited in linear (correct "over"); intermediate draws
     // kept u_oetf = 0. 8-bit docs stay sRGB throughout, so u_oetf never trips.
@@ -732,6 +815,7 @@ export class Compositor {
     // P3 document on a P3-tagged canvas: re-encode sRGB→Display-P3 on this blit.
     if (this.displayP3) gl.uniform1f(this.uGamut, 1);
     this.drawQuad(this.stageTexture!, matrix, 1);
+    if (paper) gl.uniform1f(this.uPaperVis, 0);
     if (this.displayP3) gl.uniform1f(this.uGamut, 0);
     if (oetf) gl.uniform1f(this.uOetf, 0);
     if (this.softProof) gl.uniform1f(this.uProof, 0);

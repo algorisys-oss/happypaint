@@ -20,16 +20,30 @@ import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
 import { flashNotice, isCompact } from '../../state/ui-store';
+import { toolState } from '../../state/tool-store';
 import { brushThumbnail } from './brush-thumbnail';
 
 /**
  * BrushLibrary — modal listing built-in presets and the user's saved brushes,
  * plus "save current brush" and "Capture brush" (turn what you drew into a
  * custom stamp tip, Photoshop/Krita style).
+ *
+ * **Tool-scoped (v0.152.0.)** With the eraser active the list opens on the
+ * Eraser category alone, and the title says so — Rebelle's model, which an
+ * artist called out as "only one panel that changes, very easy to understand":
+ * you never scroll past 90 painting brushes hunting for an eraser.
+ *
+ * We stop short of Rebelle's *hard* filter, though. Their erasers are a
+ * separate species; since v0.151.0 any of our brushes works as an eraser and
+ * keeps its own slot, which is a capability artists asked for by name. So the
+ * scope is a default, not a cage — one tap on "All brushes" shows everything.
  */
 
 const [open, setOpen] = createSignal(false);
 export const openBrushLibrary = () => setOpen(true);
+
+/** Category the active tool scopes the library to (null = no scoping). */
+const SCOPE_FOR_TOOL: Record<string, string | undefined> = { eraser: 'Eraser' };
 
 /** Render a 128² coverage mask as a preview (dark = opaque ink on white). */
 function maskPreviewUrl(data: Uint8Array, size: number): string {
@@ -202,6 +216,26 @@ export const BrushLibraryBody: Component = () => {
   const anyResults = () =>
     BRUSH_CATEGORIES.some((c) => presetsFor(c).length > 0) || customMatches().length > 0;
 
+  // ── Tool scoping ──
+  const scope = () => SCOPE_FOR_TOOL[toolState.tool] ?? null;
+  const [showAll, setShowAll] = createSignal(false);
+  // Leaving and re-entering a scoped tool should land on its own brushes again,
+  // so the escape hatch never becomes a sticky setting you forgot you flipped.
+  createEffect(() => {
+    toolState.tool;
+    setShowAll(false);
+  });
+  /** Searching means you want the whole library — a query beats the scope. */
+  const scoped = () => scope() !== null && !showAll() && query().trim() === '';
+  const categories = () => {
+    const s = scope();
+    if (scoped()) return [s as string];
+    if (!s) return BRUSH_CATEGORIES;
+    // Unscoped but on a scoped tool: keep its category at the top.
+    return [s, ...BRUSH_CATEGORIES.filter((c) => c !== s)];
+  };
+  const title = () => (scope() && scoped() ? `${scope()} brushes` : 'Brushes');
+
   return (
     <>
             <header
@@ -210,7 +244,7 @@ export const BrushLibraryBody: Component = () => {
                 if (!isCompact()) libDrag.down(e); // compact keeps the modal
               }}
             >
-              <span>Brushes</span>
+              <span>{title()}</span>
               <Show when={placement('library').kind === 'dock' && !isCompact()}>
                 <button
                   class="brush-lib__close"
@@ -247,7 +281,31 @@ export const BrushLibraryBody: Component = () => {
               />
             </div>
 
-            <For each={BRUSH_CATEGORIES}>
+            <Show when={scope()}>
+              <div class="brush-lib__scope" role="group" aria-label="Brush list scope">
+                <button
+                  class="brush-lib__scope-btn"
+                  classList={{ 'is-active': scoped() }}
+                  aria-pressed={scoped()}
+                  onClick={() => setShowAll(false)}
+                >
+                  {scope()}s
+                </button>
+                <button
+                  class="brush-lib__scope-btn"
+                  classList={{ 'is-active': !scoped() }}
+                  aria-pressed={!scoped()}
+                  onClick={() => setShowAll(true)}
+                >
+                  All brushes
+                </button>
+                <span class="brush-lib__scope-hint">
+                  Any brush works as an eraser — it stays on the eraser tool.
+                </span>
+              </div>
+            </Show>
+
+            <For each={categories()}>
               {(cat) => {
                 const presets = () => presetsFor(cat);
                 return (
@@ -284,7 +342,9 @@ export const BrushLibraryBody: Component = () => {
               <div class="brush-lib__empty">No brushes match “{query()}”.</div>
             </Show>
 
-            <Show when={customMatches().length > 0}>
+            {/* Saved brushes carry no category, so they'd read as erasers if
+                shown under an Eraser-scoped list — "All brushes" reveals them. */}
+            <Show when={customMatches().length > 0 && !scoped()}>
               <div class="brush-lib__section">My brushes</div>
               <div class="brush-lib__grid">
                 <For each={customMatches()}>

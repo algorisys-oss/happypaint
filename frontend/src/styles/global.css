@@ -3591,6 +3591,91 @@ body {
   border-radius: 0;
 }
 
+/* Brush-library tool scope chips (v0.152.0): "Erasers" | "All brushes" when a
+   scoped tool is active, plus a line explaining the escape hatch. */
+.brush-lib__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0 0.6rem 0.5rem;
+}
+
+.brush-lib__scope-btn {
+  padding: 0.25rem 0.6rem;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--fg-muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.brush-lib__scope-btn.is-active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.brush-lib__scope-hint {
+  flex-basis: 100%;
+  color: var(--fg-muted);
+  font-size: 0.7rem;
+}
+
+/* Colour cursor (v0.152.0): the border colour is set inline from the current
+   paint colour, so drop the difference blend — inverting it would defeat the
+   point. A dark halo keeps it legible on same-coloured paint. */
+.brush-cursor--tinted {
+  mix-blend-mode: normal;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.65));
+}
+
+/* 'dot' style: a small filled marker, size-independent — the least intrusive
+   cursor, for artists who find a big ring distracting. */
+.brush-cursor--dot {
+  background: rgba(128, 128, 128, 0.9);
+  border-radius: 50%;
+}
+
+/* Centre marker for the 'crosshair' / 'both' styles. Deliberately a FIXED small
+   size: its job is to mark the exact point when the ring is too large (or
+   absent) to show you where the dab lands. Drawn with two pseudo-element bars
+   so it needs no SVG. */
+.brush-cursor-cross {
+  position: absolute;
+  z-index: 36;
+  width: 13px;
+  height: 13px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  color: rgba(128, 128, 128, 0.9);
+  mix-blend-mode: difference;
+}
+
+.brush-cursor-cross::before,
+.brush-cursor-cross::after {
+  content: '';
+  position: absolute;
+  background: currentColor;
+}
+
+.brush-cursor-cross::before {
+  left: 50%;
+  top: 0;
+  width: 1px;
+  height: 100%;
+  transform: translateX(-50%);
+}
+
+.brush-cursor-cross::after {
+  top: 50%;
+  left: 0;
+  height: 1px;
+  width: 100%;
+  transform: translateY(-50%);
+}
+
 /* Live text-tool editor: a transparent textarea overlaid on the canvas, styled
    to match the text being typed (WYSIWYG). Rasterized into a layer on commit. */
 .text-editor {
