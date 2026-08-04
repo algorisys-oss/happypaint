@@ -105,6 +105,18 @@ export interface BrushSettings {
    */
   grain?: { id: string; scale: number; strength: number; move?: number };
   /**
+   * How strongly the DOCUMENT paper's tooth bites this brush (0..1, default 1).
+   * Scales the doc-paper strength the stamp shader thresholds against; 0 skips
+   * the paper pass entirely.
+   *
+   * This is a medium property, not a preference. Ink, markers and screentone are
+   * wet/solvent media that flood the tooth and read as high-contrast regardless
+   * of the sheet, so they ship at 0 — before this they picked up pencil-like
+   * white speckle on any textured paper (artist report). Dry media (pencil,
+   * charcoal, pastel, dry ink) stay at 1, which is the whole point of paper.
+   */
+  paperResponse?: number;
+  /**
    * Optional dual-brush mask: a second image tip multiplied into each dab in
    * dab-local space, so it rotates/scales **with** the stamp (unlike grain,
    * which is canvas-fixed). `id` references a brush tip; `strength` 0..1 blends
@@ -464,6 +476,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.2,
     pressureCurve: 1.0,
     tipId: 'round',
+    paperResponse: 0,
   },
   {
     // Procreate's default lineart brush, by feel: crisp hard round, moderate
@@ -486,6 +499,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'round',
+    paperResponse: 0,
     taper: { entry: 10, exit: 12 },
     dynamics: {
       size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.5 }, { x: 1, y: 1 }] }],
@@ -602,6 +616,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'round',
+    paperResponse: 0,
   },
   {
     // Showcase of pressure→hardness dynamics: a liner that's soft/feathered at a
@@ -621,6 +636,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'round',
+    paperResponse: 0,
     dynamics: {
       size: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.25 }, { x: 1, y: 1 }] }],
       hardness: [{ sensor: 'pressure', curve: [{ x: 0, y: 0.35 }, { x: 1, y: 1 }] }],
@@ -643,6 +659,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'round',
+    paperResponse: 0,
   },
   {
     // Expressive brush pen — big pressure→size range + tilt shaping (Sumi-e).
@@ -663,6 +680,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.8,
     pressureCurve: 1.3,
     tipId: 'round',
+    paperResponse: 0,
   },
   {
     // Krita e)_Marker_*: very tight spacing, flat even colour that does NOT
@@ -682,6 +700,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.3,
     pressureCurve: 1.0,
     tipId: 'round',
+    paperResponse: 0.2,
   },
   {
     // Dry textured charcoal — image tip + coarse grain, pressure on size & flow.
@@ -923,6 +942,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.9,
     pressureCurve: 1.0,
     tipId: 'square',
+    paperResponse: 0.2,
   },
   {
     // Twist calligraphy — a chisel nib whose edge follows the pen's BARREL
@@ -944,6 +964,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'square',
+    paperResponse: 0,
     dynamics: {
       rotation: { source: 'twist' },
       ratio: [
@@ -1375,6 +1396,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.2,
     pressureCurve: 1.1,
     tipId: 'round',
+    paperResponse: 0,
     taper: { entry: 16, exit: 26 },
   },
   {
@@ -1397,6 +1419,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 1.0,
     pressureCurve: 1.1,
     tipId: 'square',
+    paperResponse: 0,
     taper: { entry: 12, exit: 20 },
   },
   {
@@ -1418,6 +1441,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'round',
+    paperResponse: 0,
   },
   {
     // Gouache: opaque matte body colour that covers and lightly mixes, over a
@@ -1504,6 +1528,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'round',
+    paperResponse: 0,
     grain: { id: 'halftone', scale: 20, strength: 1 },
   },
 

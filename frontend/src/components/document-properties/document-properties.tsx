@@ -1,6 +1,6 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
-import { PAPER_PRESETS, paperPresetId } from '../../utils/paper-presets';
+import { PAPER_PRESETS, PAPER_SCALE_MAX, PAPER_SCALE_MIN, paperPresetId } from '../../utils/paper-presets';
 import { documentState, resizeCanvas, scaleImage } from '../../state/document-store';
 import type { LayerMeta } from '../../state/document-store';
 import { getDocumentSize } from '../../storage/document-db';
@@ -197,12 +197,42 @@ const DocumentProperties: Component<{
               </Show>
             </dd>
           </div>
+          <Show when={props.onChangePaper && props.paper}>
+            <div class="docprops__row">
+              <dt class="docprops__label">Texture scale</dt>
+              <dd class="docprops__value">
+                <span class="docprops__scale">
+                  <input
+                    type="range"
+                    aria-label="Paper texture scale"
+                    min={PAPER_SCALE_MIN * 100}
+                    max={PAPER_SCALE_MAX * 100}
+                    step="5"
+                    value={Math.round((props.paper!.scale ?? 1) * 100)}
+                    onInput={(e) => {
+                      const scale = Number(e.currentTarget.value) / 100;
+                      props.onChangePaper?.({ ...props.paper!, scale });
+                    }}
+                  />
+                  {(props.paper!.scale ?? 1).toFixed(2)}×
+                </span>
+              </dd>
+            </div>
+          </Show>
         </dl>
         <p class="dialog__hint">
           The paper is visible on the canvas and shapes the LIVE wet media
           (blooms, drying, granulation) — dried paint keeps the paper it was
           painted on.
         </p>
+        <Show when={props.paper}>
+          <p class="dialog__hint">
+            Texture scale sizes the tooth. Lower it for a finer, tighter grain
+            (sketching paper); raise it for coarse, blotchy cold-press. Only new
+            strokes pick up the change — paint already down keeps the tooth it
+            was laid with.
+          </p>
+        </Show>
         <p class="dialog__hint">
           Painting is RGB. For print, use View → Print preview (CMYK proof) and
           Export → TIFF (CMYK), which accepts your press's .icc profile.

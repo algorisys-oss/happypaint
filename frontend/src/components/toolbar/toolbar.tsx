@@ -32,6 +32,8 @@ import Check from 'lucide-solid/icons/check';
 import CircleDashed from 'lucide-solid/icons/circle-dashed';
 import Fingerprint from 'lucide-solid/icons/fingerprint-pattern';
 import Lasso from 'lucide-solid/icons/lasso';
+import FlipHorizontal from 'lucide-solid/icons/flip-horizontal';
+import FlipVertical from 'lucide-solid/icons/flip-vertical';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import RotateCw from 'lucide-solid/icons/rotate-cw';
 import X from 'lucide-solid/icons/x';
@@ -69,6 +71,7 @@ import {
   setGrainScale,
   setGrainStrength,
   setGrainMove,
+  setPaperResponse,
   setMaskTip,
   setMaskStrength,
   setFlowCurve,
@@ -136,6 +139,7 @@ import {
   setWarpMode,
   transformApply,
   transformCancel,
+  transformFlip,
   transformRotate,
   transformScale,
 } from '../../state/document-store';
@@ -350,6 +354,13 @@ const BrushTryView: Component = () => {
  * maximized brush studio so the markup lives in one place.
  */
 const BrushControls: Component = () => {
+  // Any wetness routes the whole stroke through the wet mixer (smudge pickup)
+  // instead of the tip-stamp shader, so everything the stamp shader owns — tip
+  // texture, grain, document paper, the dual-brush mask — silently does nothing.
+  // Say so rather than leaving dead sliders (artist report: "I used all the dual
+  // brushes one by one and see no difference").
+  const wetBypass = () => brushState.wetness > 0;
+
   // Import a texture image as a custom grain, then select it.
   const importGrainFile = () => {
     const input = document.createElement('input');
@@ -958,7 +969,7 @@ const BrushControls: Component = () => {
 
       <section class="brush-section">
         <h4 class="brush-section__title">Wet</h4>
-        <label class="brush-panel__row" data-tip="Wet — how strongly the brush picks up & smears the canvas (0 = dry)">
+        <label class="brush-panel__row" data-tip="Wet — dilution: how much of the canvas colour the brush drags along (0 = dry, no pickup). Does NOT set the mark's opacity — Load and Opacity do.">
           <span class="brush-panel__name">Wet</span>
           <input
             type="range"
@@ -970,7 +981,7 @@ const BrushControls: Component = () => {
           <span class="toolbar__value">{Math.round(brushState.wetness * 100)}%</span>
         </label>
         <Show when={brushState.wetness > 0}>
-          <label class="brush-panel__row" data-tip="Load — paint in the brush; runs out along the stroke into a pure smear">
+          <label class="brush-panel__row" data-tip="Load — paint on the brush: drives the mark's opacity and contrast, and runs out along the stroke into a pure smear">
             <span class="brush-panel__name">Load</span>
             <input
               type="range"
@@ -1023,8 +1034,14 @@ const BrushControls: Component = () => {
         </section>
       </Show>
 
-      <section class="brush-section">
+      <section class="brush-section" classList={{ 'brush-section--inert': wetBypass() }}>
         <h4 class="brush-section__title">Grain</h4>
+        <Show when={wetBypass()}>
+          <p class="brush-section__note">
+            Wet is above 0, so this brush paints through the wet mixer — it has no
+            tip stamp for a grain to bite. Set Wet to 0 to use grain.
+          </p>
+        </Show>
         <div class="brush-panel__tips" role="group" aria-label="Grain pattern">
           <button
             class="brush-panel__tip"
@@ -1120,12 +1137,32 @@ const BrushControls: Component = () => {
             <span class="toolbar__value">{Math.round(brushState.grainMove * 100)}%</span>
           </label>
         </Show>
+        <label
+          class="brush-panel__row"
+          data-tip="How hard the DOCUMENT paper's tooth bites this brush. 0 = ignores the paper (ink, marker); 100 = full tooth (pencil, charcoal)"
+        >
+          <span class="brush-panel__name">Paper</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(brushState.paperResponse * 100)}
+            onInput={(e) => setPaperResponse(Number(e.currentTarget.value) / 100)}
+          />
+          <span class="toolbar__value">{Math.round(brushState.paperResponse * 100)}%</span>
+        </label>
       </section>
 
-      <section class="brush-section">
+      <section class="brush-section" classList={{ 'brush-section--inert': wetBypass() }}>
         <h4 class="brush-section__title" data-tip="A second tip multiplied into each dab (carves the stroke; rotates/scales with it)">
           Dual brush
         </h4>
+        <Show when={wetBypass()}>
+          <p class="brush-section__note">
+            No effect while Wet is above 0 — the wet mixer lays down round dabs
+            and never runs the tip stamp the mask would carve. Set Wet to 0.
+          </p>
+        </Show>
         <div class="brush-panel__tips" role="group" aria-label="Dual brush mask">
           <button
             class="brush-panel__tip"
@@ -1563,8 +1600,8 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'move' }}
-          data-tip="Move / transform (V) · pinch or buttons scale & rotate"
-          aria-label="Move / transform"
+          data-tip="Move / Transform (V) · flip, rotate & scale from the buttons, or pinch"
+          aria-label="Move / Transform"
           onClick={() => setTool('move')}
         >
           <Move size={ICON_SIZE} />
@@ -1753,6 +1790,22 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
 
       <Show when={toolState.tool === 'move'}>
         <div class="toolbar__group" role="group" aria-label="Transform">
+          <button
+            class="button button--icon"
+            data-tip="Flip horizontal — mirror the layer or selection left/right"
+            aria-label="Flip horizontal"
+            onClick={() => transformFlip('x')}
+          >
+            <FlipHorizontal size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Flip vertical — mirror the layer or selection up/down"
+            aria-label="Flip vertical"
+            onClick={() => transformFlip('y')}
+          >
+            <FlipVertical size={ICON_SIZE} />
+          </button>
           <button
             class="button button--icon"
             data-tip="Rotate left 15°"

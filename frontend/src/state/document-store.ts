@@ -111,6 +111,7 @@ export interface DocumentHandler {
   /** Transform session controls (move tool). */
   transformRotate(deltaRadians: number): void;
   transformScale(factor: number): void;
+  transformFlip(axis: 'x' | 'y'): void;
   transformApply(): void;
   transformCancel(): void;
   /** Crop/extend the canvas (not a resample); content offset by (dx,dy) top-left. */
@@ -330,5 +331,6 @@ export function setWarpMode(on: boolean): void {
 
 export const transformRotate = (d: number) => handler?.transformRotate(d);
 export const transformScale = (f: number) => handler?.transformScale(f);
+export const transformFlip = (axis: 'x' | 'y') => handler?.transformFlip(axis);
 export const transformApply = () => handler?.transformApply();
 export const transformCancel = () => handler?.transformCancel();

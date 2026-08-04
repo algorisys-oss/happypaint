@@ -102,7 +102,7 @@ import {
   setAdjustmentParam,
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
-import { isSelectTool, setActiveText, setFillTolerance, setTextPanelOpen, setTool, toggleFillShapeMode, toolState } from '../../state/tool-store';
+import { isSelectTool, setActiveText, setFillTolerance, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, uiState } from '../../state/ui-store';
@@ -480,6 +480,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   const [spacePan, setSpacePan] = createSignal(false);
   // True only while a pan drag is actually in progress (drives grab/grabbing).
   const [panning, setPanning] = createSignal(false);
+  // ── Hold-to-erase ──
+  // Tap the eraser key = latch to the eraser (unchanged). HOLD it = a temporary
+  // eraser that springs back to the tool you were drawing with on release —
+  // rough sketching alternates pencil/eraser constantly, and round-tripping
+  // through two keypresses per correction is the thing that breaks the flow
+  // (artist report). Same shape as Space-pan above, and the same blur caveat.
+  let eraserHoldFrom: Tool | null = null;
+  let eraserHoldCode: string | null = null;
+  let eraserHoldAt = 0;
+  let eraserHoldDrew = false;
+  /** Below this, a press reads as a tap (latch); above it, as a hold (spring back). */
+  const ERASER_HOLD_MS = 250;
   const panMode = () => toolState.tool === 'pan' || spacePan();
   // Square-tipped brushes (Flat Brush, Chisel Marker, the Square tip) stamp a
   // square dab, so the size cursor should be square too rather than a circle.
@@ -1409,6 +1421,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
     });
+    // Debounced paper persistence — see setDocumentPaper. Flushed on unmount so
+    // a change made just before leaving the editor still lands.
+    let paperPersistTimer: number | null = null;
+    let paperPending: { grainId: string; scale?: number; strength: number } | undefined;
+    let paperDirty = false;
+    const flushPaper = () => {
+      if (paperPersistTimer !== null) {
+        clearTimeout(paperPersistTimer);
+        paperPersistTimer = null;
+      }
+      if (!paperDirty) return;
+      paperDirty = false;
+      void updateDocumentPaper(props.documentId, paperPending).catch(() => {});
+    };
+    onCleanup(flushPaper);
+
     registerDocumentHandler({
       setActiveLayer: (id) => engine.setActiveLayer(id),
       setLayerProps: (id, props_) => engine.setLayerProps(id, props_),
@@ -1438,7 +1466,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       setDocumentPaper: (paper) => {
         engine.setPaper(paper ?? null);
-        void updateDocumentPaper(props.documentId, paper).catch(() => {});
+        // The Texture scale slider fires this per drag tick; the engine side is
+        // cheap (cached grain tile + uniforms) but the IndexedDB write is not.
+        paperPending = paper;
+        paperDirty = true;
+        if (paperPersistTimer !== null) clearTimeout(paperPersistTimer);
+        paperPersistTimer = window.setTimeout(flushPaper, 250);
         markDirty();
       },
       setDocumentDpi: (dpi) => {
@@ -1547,7 +1580,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       transformScale: (f) => {
         const t = ensureXform();
         if (!t) return;
-        t.scale = Math.min(20, Math.max(0.05, t.scale * f));
+        const sign = t.scale < 0 ? -1 : 1;
+        t.scale = sign * Math.min(20, Math.max(0.05, Math.abs(t.scale) * f));
+        if (t.scaleY !== undefined) {
+          const signY = t.scaleY < 0 ? -1 : 1;
+          t.scaleY = signY * Math.min(20, Math.max(0.05, Math.abs(t.scaleY) * f));
+        }
+        pushXform();
+      },
+      transformFlip: (axis) => {
+        const t = ensureXform();
+        if (!t) return;
+        // Mirror = negate one axis scale. `scaleY` is optional (undefined means
+        // "same as scale"), so materialize it before flipping X, or a horizontal
+        // flip would silently mirror both axes.
+        if (t.scaleY === undefined) t.scaleY = t.scale;
+        if (axis === 'x') t.scale = -t.scale;
+        else t.scaleY = -t.scaleY;
         pushXform();
       },
       transformApply: () => applyXform(),
@@ -2168,6 +2217,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       return false;
     };
 
+    /** Clamp a scale away from zero **keeping its sign** — a negative axis scale
+     *  is a mirror (Flip H/V), and a plain `Math.max(0.02, …)` would silently
+     *  unflip the layer the moment a handle is dragged. */
+    const clampAxisScale = (v: number) => (v < 0 ? -1 : 1) * Math.max(0.02, Math.abs(v));
+
     /** Apply the active handle drag for pointer doc position `p`. */
     const dragTransformHandle = (p: Pt) => {
       if (!xform || !handleDrag) return;
@@ -2189,12 +2243,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       let sy = t0.scaleY;
       if (d.kind === 'corner') {
         const r = Math.hypot(vx, vy) / grabLen; // uniform: keep aspect
-        sx = Math.max(0.02, t0.scale * r);
-        sy = Math.max(0.02, t0.scaleY * r);
+        sx = clampAxisScale(t0.scale * r);
+        sy = clampAxisScale(t0.scaleY * r);
       } else {
-        const r = (vx * axis.x + vy * axis.y) / grabLen; // project onto the axis
-        if (d.kind === 'edgeX') sx = Math.max(0.02, t0.scale * r);
-        else sy = Math.max(0.02, t0.scaleY * r);
+        // The edge projection goes negative past the pivot, which mirrors the
+        // layer — the standard Photoshop/Krita drag-through-to-flip.
+        const r = (vx * axis.x + vy * axis.y) / grabLen;
+        if (d.kind === 'edgeX') sx = clampAxisScale(t0.scale * r);
+        else sy = clampAxisScale(t0.scaleY * r);
       }
       const m = applyM(sx, sy, t0.rotation, pivotBounds.x - C.x, pivotBounds.y - C.y);
       xform = { scale: sx, scaleY: sy, rotation: t0.rotation, dx: qOpp.x - C.x - m.x, dy: qOpp.y - C.y - m.y };
@@ -2326,13 +2382,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const applyXform = () => {
       if (!xform) return;
-      // A non-uniform stretch can't be a font size, so it bakes the text to pixels.
-      if (
-        activeIsTextLayer() &&
-        xform.scaleY !== undefined &&
-        Math.abs(xform.scaleY - xform.scale) > 1e-4
-      ) {
-        flashNotice('Text layer rasterized (non-uniform scale)');
+      // Neither a non-uniform stretch nor a mirror can be a font size, so both
+      // bake the text to pixels (the engine makes the same call in endTransform).
+      if (activeIsTextLayer()) {
+        const mirrored = xform.scale < 0 || (xform.scaleY ?? xform.scale) < 0;
+        const stretched =
+          xform.scaleY !== undefined && Math.abs(xform.scaleY - xform.scale) > 1e-4;
+        if (mirrored) flashNotice('Text layer rasterized (flipped)');
+        else if (stretched) flashNotice('Text layer rasterized (non-uniform scale)');
       }
       engine.endTransform();
       xform = null;
@@ -2561,11 +2618,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       | {
           kind: 'smudge';
           size: number;
-          /** Smear strength (smudge-tool strength or a wet brush's wetness). */
+          /** Master dab coverage (smudge-tool strength or the brush's opacity). */
           opacity: number;
           color: ReturnType<typeof hexToRgb01> | null;
           /** Wet-brush mixing (absent = pure smudge tool). */
-          wet?: { mix: number; load: number; pigment?: boolean };
+          wet?: {
+            mix: number;
+            load: number;
+            pigment?: boolean;
+            wetness?: number;
+            sizePressure?: number;
+            flowPressure?: number;
+          };
           sym: ReturnType<typeof strokeSymmetry>;
         };
     let shapePts: { x: number; y: number }[] = [];
@@ -4025,20 +4089,27 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Wet brush: route through the smudge pickup path, depositing fresh
         // colour at the wet rate while dragging the underlying colour.
         if (tool === 'brush' && eb.wet && eb.wet.wetness > 0) {
-          const p = toDocRaw(e.clientX, e.clientY);
+          const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist);
+          const p = { x: fp.x, y: fp.y };
           const sym = strokeSymmetry();
           const wetColor = hexToRgb01(hex);
-          const wet = { mix: eb.wet.mix, load: eb.wet.load, pigment: eb.wet.pigment };
-          // The brush Opacity slider scales the wet mark's overall strength (the
-          // smudge `strength` is the dab's master coverage in the shader). At
-          // opacity 1 this is a no-op (strength = wetness); lower = lighter, more
-          // transparent wet strokes. Without this, Opacity had no effect on wet
-          // brushes (the wet path ignored it).
-          const wetStrength = eb.wet.wetness * eb.opacity;
-          engine.beginSmudge(
-            { ...p, pressure: 1 }, eb.size, wetStrength, wetColor, sym, wet,
-            eb.impasto?.depth,
-          );
+          const wet = {
+            mix: eb.wet.mix,
+            load: eb.wet.load,
+            pigment: eb.wet.pigment,
+            wetness: eb.wet.wetness,
+            // Carry the brush's pressure dynamics into the wet path, so a brush
+            // pen keeps its taper when you wet it (the scalar knobs, plus the
+            // global force-pressure overrides — the wet path has no dab loop to
+            // evaluate full sensor→curve bindings against).
+            sizePressure: eb.forceSizePressure ? 1 : eb.sizePressure,
+            flowPressure: eb.forceFlowPressure ? 1 : eb.flowPressure,
+          };
+          // The brush Opacity slider IS the wet mark's master coverage now.
+          // Wetness no longer scales it — it only controls how much canvas paint
+          // the brush drags (see smudge-renderer's wet model).
+          const wetStrength = eb.opacity;
+          engine.beginSmudge(fp, eb.size, wetStrength, wetColor, sym, wet, eb.impasto?.depth);
           armSnap(p);
           pushRecent(hex);
           if (engine.smudgeActive) {
@@ -4547,7 +4618,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       engine.recordInteraction({ kind: 'pointer', x: p.x, y: p.y, down: recCursorDown, pt: e.pointerType });
     };
     const recMove = (e: PointerEvent) => recCursor(e);
-    const recDown = (e: PointerEvent) => recCursor(e, true);
+    const recDown = (e: PointerEvent) => {
+      // Any mark made while the eraser key is held makes it a hold, not a tap,
+      // so a fast flick-correction still springs back to the drawing tool.
+      if (eraserHoldFrom !== null) eraserHoldDrew = true;
+      recCursor(e, true);
+    };
     const recUp = (e: PointerEvent) => recCursor(e, false);
     canvas.addEventListener('pointermove', recMove, { passive: true });
     canvas.addEventListener('pointerdown', recDown, { passive: true });
@@ -4837,6 +4913,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           setTool('brush');
           break;
         case 'tool-eraser':
+          // Auto-repeat must not restart the hold, or the "from" tool would be
+          // overwritten with 'eraser' and release would have nowhere to go back to.
+          if (!e.repeat && toolState.tool !== 'eraser' && eraserHoldFrom === null) {
+            eraserHoldFrom = toolState.tool;
+            eraserHoldCode = e.code;
+            eraserHoldAt = e.timeStamp;
+            eraserHoldDrew = false;
+          }
           setTool('eraser');
           break;
         case 'tool-fill':
@@ -4947,11 +5031,32 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // tab hide clear it too: a keyup delivered to another window would never
     // reach us and Space would stay stuck down.
     const releaseSpacePan = () => setSpacePan(false);
+    /** End a hold-to-erase. `springBack` false = the press was a tap, so latch. */
+    const endEraserHold = (springBack: boolean) => {
+      const from = eraserHoldFrom;
+      eraserHoldFrom = null;
+      eraserHoldCode = null;
+      eraserHoldDrew = false;
+      // Only spring back if the eraser is still what we switched to — the user
+      // may have picked another tool while holding, and that choice wins.
+      if (springBack && from !== null && toolState.tool === 'eraser') setTool(from);
+    };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.key === ' ') releaseSpacePan();
+      if (eraserHoldCode !== null && e.code === eraserHoldCode) {
+        // Drew while holding ⇒ always a hold, however brief. Otherwise fall back
+        // to the duration, so a quick tap still latches the eraser as before.
+        endEraserHold(eraserHoldDrew || e.timeStamp - eraserHoldAt >= ERASER_HOLD_MS);
+      }
     };
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', releaseSpacePan);
+    // A keyup delivered to another window never reaches us, so a blur would
+    // otherwise strand the temporary eraser latched on. Spring back.
+    const releaseEraserHold = () => {
+      if (eraserHoldFrom !== null) endEraserHold(true);
+    };
+    window.addEventListener('blur', releaseEraserHold);
 
     onCleanup(() => {
       cancelAnimationFrame(rafId);
@@ -4984,6 +5089,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', releaseSpacePan);
+      window.removeEventListener('blur', releaseEraserHold);
       document.removeEventListener('visibilitychange', onVisibility);
       // Persist pending edits, then dispose — disposing first would delete the
       // textures mid-serialization. Never persist a replay/export state: the

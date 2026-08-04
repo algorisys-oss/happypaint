@@ -288,12 +288,13 @@ const Docs: Component = () => {
           <PropTable
             rows={[
               { k: 'Brush (B)', v: 'Lays down the current color with the active brush preset. Pressure and speed drive size/opacity so lines taper naturally.' },
+              { k: 'Hold E', v: 'Temporary eraser. Hold E, erase the stray line, let go and you are back on the pencil — no round trip through two keypresses. Tapping E still latches the eraser as before; the difference is whether you held the key (or drew while it was down).' },
               { k: 'Eraser (E)', v: 'Same brush mechanics, but removes pixels (paints transparency) instead of colour — soft brushes erase softly. It keeps its own brush, size and opacity: pick a different eraser, size it up, take it to 100% to wipe an area, and the brush tool is left exactly as you had it (brush, eraser and smudge each remember their own, saved with the document and carried into new drawings).' },
               { k: 'Choosing an eraser', v: 'Open the brush library with the eraser active and it shows the Eraser brushes only — one panel that changes with the tool, so you never scroll past ninety painting brushes hunting for an eraser. Six of them: Hard (flat, grainless, full flow — one pass clears completely), Soft (feathered, for blending an edge back), Square Hard (clears into a corner with no scalloped edge — the classic block eraser), Square Soft, Spatter (breaks an edge into flecks, for distressing rather than clearing) and Textured (grainy and short of full flow — a kneaded-eraser feel for lifting tone off charcoal). Tap “All brushes” for the full library: any brush works as an eraser if you want its exact texture, and that choice sticks to the eraser alone. Why the default matters: erasing with a textured painting brush like the Pencil removes only part of the alpha per dab and leaves speckle in the grain, so a mark takes three or four passes to clear.' },
               { k: 'Fill (G)', v: 'Flood-fills a connected region with the current color. Tolerance controls how different a neighbouring pixel can be and still be filled; “Grow” expands the fill a few px to tuck under anti-aliased outlines (no 1px halo).' },
               { k: 'ColorDrop', v: 'Drag the status-bar colour swatch onto the canvas to flood-fill; pause to lock the seed, then slide to set the threshold live, release to commit.' },
               { k: 'Fill mode (F)', v: 'A brush modifier (brush panel / status bar / press F): the stroke fills its closed silhouette with a solid, hard-edged colour — draw a loop, get a filled shape. Live preview; commits on release; self-crossing scribbles fill their pockets (even-odd); honours Symmetry.' },
-              { k: 'Move / Transform (V)', v: 'Repositions, scales and rotates the whole layer — or just the selected pixels if there’s a selection. Corner handles scale uniformly, edges stretch one axis, the top handle rotates; also Distort & Warp modes (see Selections & transform). Enter applies, Esc reverts.' },
+              { k: 'Move / Transform (V)', v: 'Repositions, scales, rotates and flips the whole layer — or just the selected pixels if there’s a selection. Corner handles scale uniformly, edges stretch one axis, the top handle rotates, and dragging an edge handle past the far side mirrors. The toolbar adds Flip H, Flip V, rotate ±15° and scale ±10% buttons, plus Distort & Warp modes (see Selections & transform). Enter applies, Esc reverts. Ctrl/⌘+T selects the tool in the installed app; in a browser tab that shortcut belongs to New Tab and cannot be intercepted, so use V.' },
               { k: 'Pan (H)', v: 'Drags the canvas around — no pixels are touched, so it works on any layer (including text and path layers, where painting is blocked). Hold Space with any tool for a temporary pan, or drag with the middle mouse button; the wheel and a two-finger drag pan too.' },
               { k: 'Smudge (S)', v: 'Picks up paint under the brush and drags it, smearing colors into each other (blending, soft shading, hair/fur). Strength sets how much it pulls.' },
               { k: 'Gradient', v: 'Drag a line to lay a linear gradient from the current color to transparent; the drag sets its direction and length. Confined to the selection if one exists.' },
@@ -449,7 +450,8 @@ const Docs: Component = () => {
               { k: 'Hardness', v: 'Edge falloff (0–100). 0 is a soft airbrushed edge that fades to nothing; 100 is crisp.' },
               { k: 'Smooth', v: 'Stabilizes shaky input (0–100%). Higher irons jitter into clean curves but adds a little lag.' },
               { k: 'Stabilizer', v: 'Optional pulled-string smoothing (per brush): the brush trails the cursor on a leash whose length scales with Amount — great for long, confident inking curves.' },
-              { k: 'Dual brush', v: 'A second image tip carved into each dab (rotates/scales with the stamp) for textured, masked tips.' },
+              { k: 'Dual brush', v: 'A second image tip carved into each dab (rotates/scales with the stamp) for textured, masked tips. Needs a dry brush — it has no effect while Wet is above 0.' },
+              { k: 'Paper', v: 'How hard the document paper’s tooth bites this brush, 0–100%. Dry media (pencil, charcoal, pastel, Dry Ink) ship at 100% — that is what makes paper mean anything. Ink, gel pens and screentone ship at 0 and markers at 20%: they are wet or solvent media that flood the tooth, and a high-contrast ink line should not break up into pencil speckle. Turn it up on an ink brush if you want a dry-pen look.' },
             ]}
           />
 
@@ -498,12 +500,20 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Wet', v: 'How strongly the brush picks up and smears the canvas (0 = dry).' },
-              { k: 'Load', v: 'Reservoir of fresh paint that depletes along the stroke — it runs out into a pure smear.' },
-              { k: 'Mix', v: 'Canvas-pickup vs reservoir ratio (0 = your brush color, 100 = all picked-up canvas color).' },
+              { k: 'Wet', v: 'Dilution: how much of the colour already on the canvas the brush drags along (0 = dry, no pickup). It does not set how opaque the mark is — Load and Opacity do that. Turning Wet up used to thin the mark as a side effect, which made a fully loaded brush paint a ghost.' },
+              { k: 'Load', v: 'How much paint is on the brush. This is what drives the mark’s opacity and contrast, and it depletes along the stroke — run it out and you are left with a pure smear.' },
+              { k: 'Mix', v: 'Canvas-pickup vs reservoir ratio (0 = your brush color, 100 = all picked-up canvas color). At 100 the brush carries no paint of its own, so Load has nothing to lay down.' },
               { k: 'Pigment', v: 'Subtractive (Kubelka–Munk) mixing on wet brushes: yellow over blue makes green like real paint, not RGB averaging.' },
             ]}
           />
+
+          <p>
+            A wet brush keeps your pressure dynamics — a brush pen still tapers
+            with pressure when you wet it. But it paints through the mixer rather
+            than stamping a tip, so the tip texture, Grain, Dual brush and the
+            document paper have nothing to act on and are greyed out while Wet is
+            above 0. Set Wet to 0 to get them back.
+          </p>
 
           <h3>Grain (texture)</h3>
           <PropTable
@@ -886,7 +896,7 @@ const Docs: Component = () => {
               { k: 'Size presets', v: 'Grouped by what you are making. Print has A4, A5, A3, Letter, Legal, Tabloid, 5 × 7 and 8 × 10, each at a real print resolution; Screen has Screen, HD, 4K UHD, Square, Social square and Phone at 72 DPI. Every card shows its pixel dimensions and DPI, because that is what you actually choose on. The bigger sheets are offered at 200 DPI rather than 300 — A3 at 300 would be 4961 px, past the 4096 px safe canvas limit.' },
               { k: 'Saved sizes', v: 'Set any width, height and DPI and press “+ Save” to keep it under the Saved tab — it persists across sessions, and “✕” on a card removes it. Handy if you always work to one client format.' },
               { k: 'Size readout', v: 'Pixels, centimetres and inches are shown together and update live, so you never have to switch the Unit control just to check the other measurement. The ⇄ button swaps width and height — A4 portrait to landscape without retyping.' },
-              { k: 'Paper', v: 'The surface you paint on, and it does three things. It is visible: pick Linen or Canvas and the weave is on the canvas straight away, lit as a real surface rather than printed as flat noise, anchored to the drawing so it scales as you zoom. It bites dry media: a pencil or charcoal on Rough breaks up over the ridges the way it does on real cold-press, and each further pass works more graphite into the tooth instead of leaving permanent white specks. And it drives the wet simulation — a rough tooth drinks water so washes dry unevenly, breaks a spreading front into ragged fingers, and granulates pigment into the valleys. Change it any time from Document properties; dried paint keeps the paper it was painted on. Smooth (the default) leaves the canvas perfectly flat. The eraser is never carved by the paper — erasing clears in one pass on any surface.' },
+              { k: 'Paper', v: 'The surface you paint on, and it does three things. It is visible: pick Linen or Canvas and the weave is on the canvas straight away, lit as a real surface rather than printed as flat noise, anchored to the drawing so it scales as you zoom. It bites dry media: a pencil or charcoal on Rough breaks up over the ridges the way it does on real cold-press, and each further pass works more graphite into the tooth instead of leaving permanent white specks. And it drives the wet simulation — a rough tooth drinks water so washes dry unevenly, breaks a spreading front into ragged fingers, and granulates pigment into the valleys. Change it any time from Document properties; dried paint keeps the paper it was painted on. Smooth (the default) leaves the canvas perfectly flat. The eraser is never carved by the paper — erasing clears in one pass on any surface. Two controls shape how it reads: Texture scale in Document properties sizes the tooth (drop it for a fine sketching-paper grain, raise it for coarse blotchy cold-press), and each brush has its own Paper amount in the brush panel — ink and markers ignore the tooth so they stay high-contrast, pencil and charcoal take it in full.' },
               { k: 'Bit depth', v: '8-bit (standard), 16-bit float (smoother gradients — recommended), or 32-bit float (HDR/pro). Float docs composite in scene-linear light for correct edges and glow.' },
               { k: 'Colour mode', v: 'Documents are always RGB — painting, layers and blending all composite in RGB (like Procreate, and Krita’s default). There is no CMYK working mode; the print path is instead View → Print preview (CMYK proof) to see the ink shift on screen, and Export → TIFF (CMYK) to separate for the press, optionally through your own .icc profile. The New-drawing dialog and Document properties both state the mode so it never has to be inferred.' },
               { k: 'Colour space', v: 'Documents are sRGB. (Wide-gamut Display-P3 support is built into the display pipeline but the selector is hidden until the wide-gamut painting/import side lands — it’d look identical to sRGB until then.)' },
@@ -926,6 +936,7 @@ const Docs: Component = () => {
               <PropTable
                 rows={[
                   { k: 'B / E / G / V / S', v: 'Brush / Eraser / Fill / Move / Smudge.' },
+                  { k: 'E (hold)', v: 'Temporary eraser — springs back to your drawing tool on release. Tap it to latch instead.' },
                   { k: 'H · Space (hold)', v: 'Pan tool · temporary pan with any tool (middle-mouse drag works too).' },
                   { k: 'T', v: 'Text.' },
                   { k: 'M / L / W', v: 'Rect select / Lasso / Magic wand.' },

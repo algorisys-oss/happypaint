@@ -18,6 +18,14 @@ import { SRGB_GLSL } from '../color/color';
  * a pure smear. With deposit = 1, mix = 1−colorRate and a fresh reservoir this is
  * exactly the old single-knob smudge.
  *
+ * The three knobs map onto what an artist means by them:
+ *   load    → how much paint is on the brush ⇒ the mark's OPACITY/contrast
+ *   wet     → dilution ⇒ how much canvas paint the brush drags (`u_wet`)
+ *   mix     → reservoir-vs-canvas COLOUR ratio
+ * Wetness deliberately does NOT scale the dab's overall alpha. It used to, which
+ * made a fully loaded brush paint a ghost whenever wet was low — artists read
+ * that as "load does nothing".
+ *
  * The reservoir is a 1×1 texture (ping-ponged so the contaminate pass can read
  * the old value while writing the new). The pickup average comes from the pickup
  * texture's smallest mip level — kept on-GPU, no per-dab readback.
@@ -45,10 +53,11 @@ uniform sampler2D u_pickup;
 uniform sampler2D u_mask;
 uniform sampler2D u_reservoir;  // 1×1, straight reservoir colour (a = unused)
 uniform float u_useMask;        // 1.0 = clip the smudge to the selection mask
-uniform float u_strength;       // wetness × coverage
+uniform float u_strength;       // master dab coverage (brush opacity / smudge strength)
 uniform float u_hardness;
 uniform float u_mix;            // 0 = all reservoir paint, 1 = all canvas pickup
 uniform float u_deposit;        // remaining load 0..1 (scales the reservoir share)
+uniform float u_wet;            // 0..1 smear: how much picked-up canvas paint carries
 uniform float u_pigment;        // 1.0 = subtractive pigment mix, 0.0 = RGB lerp
 uniform float u_linear;         // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
 in vec2 v_local;
@@ -75,7 +84,11 @@ void main() {
   // Subtractive pigment blend (yellow+blue=green) when enabled, else RGB lerp.
   vec3 colW = u_pigment > 0.5 ? pigmentMix(pcW, rcW, resW) : mix(pcW, rcW, resW);
   vec3 col = u_linear > 0.5 ? srgb2lin(colW) : colW;
-  float al = mix(p.a, 1.0, resW);
+  // Opacity comes from the LOAD (reservoir share), not from wetness. Wetness is
+  // dilution/smear and only scales what the canvas pickup carries. Previously
+  // wetness multiplied the whole dab, so "load 100%" still painted a ghost at a
+  // low wet setting — the exact complaint that motivated this split.
+  float al = mix(p.a * u_wet, 1.0, resW);
   outColor = vec4(col, 1.0) * (al * cov); // premultiplied
 }`;
 
@@ -133,6 +146,7 @@ export class SmudgeRenderer {
   private readonly uReservoir: WebGLUniformLocation | null;
   private readonly uMix: WebGLUniformLocation | null;
   private readonly uDeposit: WebGLUniformLocation | null;
+  private readonly uWet: WebGLUniformLocation | null;
   private readonly uPigment: WebGLUniformLocation | null;
   private readonly uResPickup: WebGLUniformLocation | null;
   private readonly uResPrev: WebGLUniformLocation | null;
@@ -152,6 +166,7 @@ export class SmudgeRenderer {
     this.uReservoir = gl.getUniformLocation(this.program, 'u_reservoir');
     this.uMix = gl.getUniformLocation(this.program, 'u_mix');
     this.uDeposit = gl.getUniformLocation(this.program, 'u_deposit');
+    this.uWet = gl.getUniformLocation(this.program, 'u_wet');
     this.uPigment = gl.getUniformLocation(this.program, 'u_pigment');
 
     this.reservoirProgram = createProgram(gl, RESERVOIR_VERTEX_SRC, RESERVOIR_FRAGMENT_SRC);
@@ -264,8 +279,10 @@ export class SmudgeRenderer {
   }
 
   /**
-   * Paint the pickup×reservoir blend at (cx, cy). `strength` is wetness×coverage;
-   * `mix` 0 = reservoir paint, 1 = canvas pickup; `deposit` is the remaining load.
+   * Paint the pickup×reservoir blend at (cx, cy). `strength` is the dab's master
+   * coverage (the brush's opacity, or the smudge tool's strength); `mix` 0 =
+   * reservoir paint, 1 = canvas pickup; `deposit` is the remaining load; `wet`
+   * scales the canvas pickup's alpha (1 = the pure smudge tool).
    */
   drawStamp(
     layerFramebuffer: WebGLFramebuffer,
@@ -279,6 +296,7 @@ export class SmudgeRenderer {
     mix = 0,
     deposit = 1,
     pigment = false,
+    wet = 1,
   ): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
@@ -294,6 +312,7 @@ export class SmudgeRenderer {
     gl.uniform1f(this.uHardness, 0.35);
     gl.uniform1f(this.uMix, mix);
     gl.uniform1f(this.uDeposit, deposit);
+    gl.uniform1f(this.uWet, Math.min(1, Math.max(0, wet)));
     gl.uniform1f(this.uPigment, pigment ? 1 : 0);
     gl.uniform1f(gl.getUniformLocation(this.program, 'u_linear'), isFloatColor(gl) ? 1 : 0);
     gl.uniform1f(this.uUseMask, mask ? 1 : 0);

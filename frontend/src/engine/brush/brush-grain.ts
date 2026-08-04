@@ -126,6 +126,22 @@ function roughPaper(): { size: number; data: Uint8Array } {
   return fieldToBytes(fractalNoise([12, 24, 48], [1, 0.55, 0.28]), 1.7);
 }
 
+/**
+ * Cold-press tooth as a *document paper*: the same character as `rough` but
+ * built from high-frequency octaves, so the blocked valleys come out as dense
+ * grain rather than blobs.
+ *
+ * `rough`'s lowest octave is a 12-cell grid — 21 texels, which at any tile scale
+ * big enough not to visibly repeat lands ~30-75 doc px. Shading over that with a
+ * pencil reads as white *patches*, not as paper (artist report). Real cold-press
+ * tooth is sub-millimetre. Kept as its own id rather than retuning `rough`, so
+ * the existing Rough brush grain and every document already painted on it are
+ * bit-identical.
+ */
+function roughTooth(): { size: number; data: Uint8Array } {
+  return fieldToBytes(fractalNoise([40, 80, 160], [1, 0.5, 0.25]), 1.55);
+}
+
 /** Concrete / stucco: broad fractal mottle, gentle contrast. */
 function concrete(): { size: number; data: Uint8Array } {
   return fieldToBytes(fractalNoise([6, 12, 24, 48, 96], [1, 0.7, 0.5, 0.32, 0.2]), 1.25);
@@ -173,6 +189,7 @@ export const BRUSH_GRAINS: GrainPattern[] = [
   { id: 'paper', name: 'Paper', generate: () => noiseTip(64) },
   { id: 'grain', name: 'Grain', generate: () => noiseTip(24) },
   { id: 'rough', name: 'Rough', generate: roughPaper },
+  { id: 'rough-tooth', name: 'Cold Press', generate: roughTooth },
   { id: 'concrete', name: 'Concrete', generate: concrete },
   { id: 'speckle', name: 'Speckle', generate: speckle },
   { id: 'linen', name: 'Linen', generate: linen },
@@ -238,4 +255,20 @@ export function imageToGrain(src: CanvasImageSource, w: number, h: number): Uint
 
 export function getGrain(id: string): GrainPattern | null {
   return BRUSH_GRAINS.find((g) => g.id === id) ?? customGrains.get(id) ?? null;
+}
+
+const tileCache = new Map<string, { size: number; data: Uint8Array }>();
+
+/**
+ * The pattern's tile, generated once per id. `generate()` is a full SIZE² fBm /
+ * weave synthesis, so callers that only want the tile *size* (e.g. converting
+ * doc px → uv when the paper scale changes) must not call it per frame.
+ */
+export function grainTile(pattern: GrainPattern): { size: number; data: Uint8Array } {
+  let tile = tileCache.get(pattern.id);
+  if (!tile) {
+    tile = pattern.generate();
+    tileCache.set(pattern.id, tile);
+  }
+  return tile;
 }

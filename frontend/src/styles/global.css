@@ -1756,6 +1756,19 @@ body {
   color: var(--fg-muted);
 }
 
+/* Why a section's controls are inert right now (e.g. wet brushes bypass the
+   stamp shader, so tip texture, grain and the dual brush have nothing to act on). */
+.brush-section__note {
+  margin: 0.15rem 0 0;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--fg-muted);
+}
+
+.brush-section--inert {
+  opacity: 0.5;
+}
+
 /* Imported-grain management list (under the grain picker). */
 .brush-panel__grain-list {
   display: flex;
@@ -4295,6 +4308,14 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+.docprops__scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.docprops__scale input {
+  width: 110px;
 }
 .docprops__dpi input {
   width: 64px;

@@ -162,6 +162,7 @@ export class BrushEngine {
     const mt = brush.maskTip && brush.maskTip.strength > 0 ? getTip(brush.maskTip.id) : null;
     this.maskTip = mt && mt.kind === 'image' ? mt : null;
     this.maskStrength = brush.maskTip?.strength ?? 0;
+    this.syncPaperDraw();
     this.color = color;
     this.target = target;
     this.bounds = null;
@@ -602,7 +603,7 @@ export class BrushEngine {
       this.maskStrength,
       this.brush.useTipColor ?? false,
       this.brush.tipRecolor ?? null,
-      this.paperActive ? this.docPaper : null,
+      this.paperActive ? this.paperDraw : null,
     );
   }
 
@@ -615,11 +616,28 @@ export class BrushEngine {
    * coverage cutoff it would shred a dry stroke.
    */
   private docPaper: GrainDraw | null = null;
+  /** `docPaper` × the current brush's `paperResponse`; null = no paper pass. */
+  private paperDraw: GrainDraw | null = null;
   /** False while erasing — see `setPaperActive`. */
   private paperActive = true;
 
   setDocPaper(paper: GrainDraw | null): void {
     this.docPaper = paper;
+    this.syncPaperDraw();
+  }
+
+  /**
+   * Fold the brush's `paperResponse` into the document paper's strength. A
+   * response of 0 nulls the paper out rather than passing strength 0 — the
+   * shader's cutoff still nicks the darkest tile pixels at zero strength, which
+   * is exactly the speckle an ink brush must not have.
+   */
+  private syncPaperDraw(): void {
+    const response = Math.min(1, Math.max(0, this.brush?.paperResponse ?? 1));
+    this.paperDraw =
+      this.docPaper && response > 0
+        ? { ...this.docPaper, strength: this.docPaper.strength * response }
+        : null;
   }
 
   /**

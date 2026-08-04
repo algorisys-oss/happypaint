@@ -21,7 +21,7 @@ import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect } from './history/tile-grid';
-import { getGrain } from './brush/brush-grain';
+import { getGrain, grainTile } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
@@ -297,6 +297,11 @@ export interface FileLayerData {
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
   children?: FileLayerData[];
+}
+
+/** Whether a transform mirrors the layer (Flip H/V is a negative axis scale). */
+function isMirrored(t: DocTransform): boolean {
+  return t.scale < 0 || (t.scaleY ?? t.scale) < 0;
 }
 
 /** Wet-paint reservoir tuning. */
@@ -1719,7 +1724,10 @@ export class PaintEngine {
     // (resolution-independent) instead of stretching the lifted pixels — but only
     // for a uniform scale with no selection split (else fall back to pixels).
     const uniform = s.t.scaleY === undefined || Math.abs(s.t.scaleY - s.t.scale) <= 1e-4;
-    if (isTextLayer(s.layer) && uniform && !s.restTexture) {
+    // A mirrored transform is a negative scale, and a negative scale is not a
+    // font size — flipped text must go down the pixel path or `transformSpec`
+    // would hand the rasterizer `fontSizePx: -48`.
+    if (isTextLayer(s.layer) && uniform && !isMirrored(s.t) && !s.restTexture) {
       this.previewTextTransform(s);
     } else {
       this.redrawTransformed();
@@ -1776,7 +1784,8 @@ export class PaintEngine {
     this.transformState = null;
     if (!this.contextLost) {
       const { dx, dy, scale, scaleY, rotation } = s.t;
-      const nonUniform = scaleY !== undefined && Math.abs(scaleY - scale) > 1e-4;
+      const nonUniform =
+        (scaleY !== undefined && Math.abs(scaleY - scale) > 1e-4) || isMirrored(s.t);
       const quadMoved = !!s.quad && this.quadMovedFrom(s.bounds, s.quad);
       const warpMoved = !!s.warp && this.warpMovedFrom(s.bounds, s.warp);
       const affineMoved =
@@ -2001,6 +2010,12 @@ export class PaintEngine {
     color: Rgb | null;
     /** Pickup-vs-reservoir ratio: 0 = all reservoir paint, 1 = all canvas. */
     mix: number;
+    /** Dilution 0..1: how much of the picked-up canvas paint the brush carries. */
+    wetness: number;
+    /** Pressure→size depth 0..1 (0 = constant radius, the classic smudge tool). */
+    sizePressure: number;
+    /** Pressure→opacity depth 0..1 (0 = constant coverage). */
+    flowPressure: number;
     /** Reservoir paint budget remaining (dabs-worth); drains as paint deposits. */
     budget: number;
     /** Per-dab reservoir→canvas colour drift (0 = no contamination). */
@@ -2026,7 +2041,7 @@ export class PaintEngine {
     strength: number,
     color: Rgb | null = null,
     symmetry?: SymmetryTransform[],
-    wet?: { mix: number; load: number; pigment?: boolean },
+    wet?: { mix: number; load: number; pigment?: boolean; wetness?: number; sizePressure?: number; flowPressure?: number },
     impasto?: number,
   ): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
@@ -2041,6 +2056,11 @@ export class PaintEngine {
     // Pure smudge tool (no wet config): all-pickup smear, no reservoir paint.
     const mix = wet ? wet.mix : 1;
     const load = wet ? wet.load : 0;
+    // Pure smudge tool: no reservoir, and its `strength` is already the master
+    // coverage — so it carries the full pickup (wet = 1) and no pressure→size.
+    const wetness = wet ? Math.min(1, Math.max(0, wet.wetness ?? 1)) : 1;
+    const sizePressure = wet ? Math.min(1, Math.max(0, wet.sizePressure ?? 0)) : 0;
+    const flowPressure = wet ? Math.min(1, Math.max(0, wet.flowPressure ?? 0)) : 0;
     // Scene-linear docs: the reservoir holds linear-light paint (it mixes with
     // linear picked-up canvas; the smudge shader sRGB-wraps the pigment blend).
     this.smudgeRenderer.resetReservoir(color && isFloatColor(this.gl) ? rgbToLinear(color) : color); // reload each stroke
@@ -2052,9 +2072,15 @@ export class PaintEngine {
       strength,
       color,
       mix,
+      wetness,
+      sizePressure,
+      flowPressure,
       budget: load * WET_LOAD_CAPACITY,
-      // Reservoir muddies faster the wetter the brush and the more it pulls canvas.
-      contam: wet ? WET_CONTAM_RATE * strength * mix : 0,
+      // Reservoir muddies faster the wetter the brush and the more it pulls
+      // canvas. Keyed off wetness, not `strength` — since the opacity/wetness
+      // split, `strength` is the brush's opacity and says nothing about how much
+      // canvas paint is being dragged.
+      contam: wet ? WET_CONTAM_RATE * wetness * mix : 0,
       pigment: wet?.pigment ?? false,
       // Impasto (wet-engine Phase 3): thick paint builds a per-layer height
       // field that the compositor relief-lights. 0/undefined = flat.
@@ -2074,9 +2100,14 @@ export class PaintEngine {
     const s = this.smudgeState;
     if (!s || this.contextLost) return;
     if (this.recorder) this.record('continueSmudge', { points });
-    const radius = s.size / 2;
+    const maxRadius = s.size / 2;
     const mask = this.activeSelectionTexture();
-    const r = radius + 1;
+    // A wet brush is pressure-sensitive like any other (v0.154.0). It was not:
+    // every dab used a constant radius and coverage, so turning wetness up on a
+    // brush pen threw away the pressure taper that defines it. `sizePressure` /
+    // `flowPressure` are 0 for the plain smudge tool, which keeps it constant.
+    const depth = (amount: number, pressure: number) =>
+      Math.max(0.05, 1 - amount + amount * Math.min(1, Math.max(0, pressure)));
     // One smear pass: pick up at `from`, deposit at `to`. The pickup is
     // re-sampled every dab, so each symmetry transform can sample/draw its own
     // mirrored region without needing a separate persistent pickup buffer.
@@ -2086,14 +2117,17 @@ export class PaintEngine {
       toX: number,
       toY: number,
       deposit: number,
+      radius: number,
+      strength: number,
     ) => {
       this.smudgeRenderer.samplePickup(
         s.layer.framebuffer, this.doc.width, this.doc.height, fromX, fromY, radius,
       );
       this.smudgeRenderer.drawStamp(
-        s.layer.framebuffer, this.doc.width, this.doc.height, toX, toY, radius, s.strength,
-        mask, s.mix, deposit, s.pigment,
+        s.layer.framebuffer, this.doc.width, this.doc.height, toX, toY, radius, strength,
+        mask, s.mix, deposit, s.pigment, s.wetness,
       );
+      const r = radius + 1;
       s.bounds.minX = Math.min(s.bounds.minX, toX - r);
       s.bounds.minY = Math.min(s.bounds.minY, toY - r);
       s.bounds.maxX = Math.max(s.bounds.maxX, toX + r);
@@ -2105,16 +2139,18 @@ export class PaintEngine {
         // Remaining load → how much fresh reservoir paint this dab deposits;
         // ramps to 0 over the last WET_LOAD_FADE dabs so paint runs out smoothly.
         const deposit = Math.max(0, Math.min(1, s.budget / WET_LOAD_FADE));
+        const radius = maxRadius * depth(s.sizePressure, stamp.pressure);
+        const strength = s.strength * depth(s.flowPressure, stamp.pressure);
         if (s.transforms) {
           for (const tf of s.transforms) {
             const a = applyTransform(tf, s.prev.x, s.prev.y);
             const b = applyTransform(tf, stamp.x, stamp.y);
-            smear(a.x, a.y, b.x, b.y, deposit);
+            smear(a.x, a.y, b.x, b.y, deposit, radius, strength);
             if (s.impasto > 0)
               heightDabs.push({ x: b.x, y: b.y, radius, amount: s.impasto * 0.14 * deposit });
           }
         } else {
-          smear(s.prev.x, s.prev.y, stamp.x, stamp.y, deposit);
+          smear(s.prev.x, s.prev.y, stamp.x, stamp.y, deposit, radius, strength);
           if (s.impasto > 0)
             heightDabs.push({ x: stamp.x, y: stamp.y, radius, amount: s.impasto * 0.14 * deposit });
         }
@@ -2222,7 +2258,7 @@ export class PaintEngine {
       return;
     }
     const tex = this.brushEngine.grainTexture(paper.grainId);
-    const size = pattern.generate().size;
+    const size = grainTile(pattern).size;
     const texel = 1 / (size * (paper.scale ?? 1));
     if (this.wetRenderer.supported) this.wetRenderer.setPaper(tex, texel, paper.strength);
     // The *visible* tooth is independent of the wet sim: a device without the
@@ -2687,7 +2723,11 @@ export class PaintEngine {
       case 'beginSmudge':
         this.beginSmudge(a.first as StampPoint, a.size as number, a.strength as number,
           (a.color as Rgb | null) ?? null, a.symmetry as SymmetryTransform[] | undefined,
-          a.wet as { mix: number; load: number; pigment?: boolean } | undefined,
+          // A pre-v0.154.0 recording has no wetness/sizePressure in its `wet`,
+          // so they default to 1 / 0 — which is exactly the old behaviour
+          // (wetness was already folded into the recorded `strength`, and the
+          // wet path had no pressure), so old replays stay bit-identical.
+          a.wet as Parameters<PaintEngine['beginSmudge']>[5],
           a.impasto as number | undefined);
         break;
       case 'continueSmudge': this.continueSmudge(a.points as StampPoint[]); break;

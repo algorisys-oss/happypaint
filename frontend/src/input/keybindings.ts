@@ -57,7 +57,11 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-brush', label: 'Brush', category: 'Tools', defaults: ['b'] },
   { id: 'tool-eraser', label: 'Eraser', category: 'Tools', defaults: ['e'] },
   { id: 'tool-fill', label: 'Fill (bucket)', category: 'Tools', defaults: ['g'] },
-  { id: 'tool-move', label: 'Move / transform', category: 'Tools', defaults: ['v'] },
+  // Ctrl/Cmd+T is the transform muscle memory everywhere else, so it's bound —
+  // but browsers reserve it for "new tab" and a page cannot preventDefault it.
+  // It therefore only reaches us in the installed PWA / desktop build, which is
+  // why `v` stays the primary binding and the one the help lists first.
+  { id: 'tool-move', label: 'Move / transform', category: 'Tools', defaults: ['v', 'ctrl+t'] },
   { id: 'tool-pan', label: 'Pan (hand) — hold Space for a temporary pan', category: 'Tools', defaults: ['h'] },
   { id: 'tool-smudge', label: 'Smudge', category: 'Tools', defaults: ['s'] },
   { id: 'tool-text', label: 'Text', category: 'Tools', defaults: ['t'] },

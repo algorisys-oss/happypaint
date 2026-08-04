@@ -40,7 +40,32 @@ import { brushThumbnail } from './brush-thumbnail';
  */
 
 const [open, setOpen] = createSignal(false);
-export const openBrushLibrary = () => setOpen(true);
+
+/**
+ * Open the library — beside the brush panel when that panel is docked, rather
+ * than as a centred modal on top of it.
+ *
+ * Picking a brush and tuning it is one task, and a modal that covers the
+ * parameters makes it two ("keep the brush panel and the brush dynamics panel
+ * together, or snap-able" — artist report). Docking them into the same zone
+ * tab-stacks them, which is the behaviour that was already possible but that
+ * nobody found. Only moves a library still sitting at its `home` default, so a
+ * placement the user chose deliberately is never overridden.
+ */
+export const openBrushLibrary = () => {
+  const brush = placement('brush');
+  if (placement('library').kind === 'home' && !isCompact()) {
+    if (brush.kind === 'dock') {
+      setPlacement('library', { kind: 'dock', side: brush.side });
+    } else if (brush.kind === 'float') {
+      // Snap alongside the floating brush panel (.brush-panel is a fixed 288px
+      // wide), clamped so it can't open off-screen on a narrow window.
+      const x = Math.max(8, Math.min(window.innerWidth - 300, brush.x + 288 + 8));
+      setPlacement('library', { kind: 'float', x, y: brush.y });
+    }
+  }
+  setOpen(true);
+};
 
 /** Category the active tool scopes the library to (null = no scoping). */
 const SCOPE_FOR_TOOL: Record<string, string | undefined> = { eraser: 'Eraser' };

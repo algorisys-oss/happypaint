@@ -2,7 +2,7 @@ import { createProgram, isFloatColor } from '../renderer/gl-utils';
 import { SRGB_GLSL } from '../color/color';
 import type { BrushTip } from './brush-tips';
 import { autoShapeCode } from './brush-tips';
-import type { GrainPattern } from './brush-grain';
+import { grainTile, type GrainPattern } from './brush-grain';
 
 /** Grain settings resolved for a draw call. */
 export interface GrainDraw {
@@ -441,7 +441,7 @@ export class StampRenderer {
     const cached = this.grainTextures.get(pattern.id);
     if (cached) return cached;
     const gl = this.gl;
-    const { size, data } = pattern.generate();
+    const { size, data } = grainTile(pattern);
     const tex = gl.createTexture();
     if (!tex) return null;
     gl.bindTexture(gl.TEXTURE_2D, tex);

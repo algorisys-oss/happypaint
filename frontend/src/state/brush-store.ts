@@ -72,6 +72,8 @@ interface BrushUiState {
   grainStrength: number;
   /** Grain movement 0..1: 0 = canvas-fixed tooth, 1 = grain rolls with the brush. */
   grainMove: number;
+  /** How strongly the DOCUMENT paper bites this brush, 0..1 (1 = full tooth). */
+  paperResponse: number;
   /** Dual-brush mask tip id ('none' = off) + carve strength 0..1. */
   maskTipId: string;
   maskStrength: number;
@@ -207,6 +209,7 @@ const [state, setState] = createStore<BrushUiState>({
   grainScale: first.grain?.scale ?? 160,
   grainStrength: first.grain?.strength ?? 0.5,
   grainMove: first.grain?.move ?? 0,
+  paperResponse: first.paperResponse ?? 1,
   maskTipId: first.maskTip?.id ?? 'none',
   maskStrength: first.maskTip?.strength ?? 0.7,
   ...colorFrom(first),
@@ -274,6 +277,7 @@ export function setPreset(presetId: string): void {
     grainScale: preset.grain?.scale ?? 160,
     grainStrength: preset.grain?.strength ?? 0.5,
     grainMove: preset.grain?.move ?? 0,
+    paperResponse: preset.paperResponse ?? 1,
     maskTipId: preset.maskTip?.id ?? 'none',
     maskStrength: preset.maskTip?.strength ?? 0.7,
     wetness: presetWet.wetness,
@@ -335,6 +339,7 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     grainScale: b.grain?.scale ?? 160,
     grainStrength: b.grain?.strength ?? 0.5,
     grainMove: b.grain?.move ?? 0,
+    paperResponse: b.paperResponse ?? 1,
     maskTipId: b.maskTip?.id ?? 'none',
     maskStrength: b.maskTip?.strength ?? 0.7,
     ...colorFrom(b),
@@ -599,6 +604,10 @@ export function setGrainMove(v: number): void {
 
 export function setGrainScale(v: number): void {
   setState('grainScale', Math.min(600, Math.max(16, Math.round(v))));
+}
+
+export function setPaperResponse(v: number): void {
+  setState('paperResponse', Math.min(1, Math.max(0, v)));
 }
 
 export function setMaskTip(maskTipId: string): void {
@@ -881,6 +890,7 @@ export function effectiveBrush(): BrushSettings {
       state.grainId === 'none'
         ? undefined
         : { id: state.grainId, scale: state.grainScale, strength: state.grainStrength, move: state.grainMove },
+    paperResponse: state.paperResponse,
     maskTip:
       state.maskTipId === 'none'
         ? undefined
