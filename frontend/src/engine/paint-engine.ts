@@ -5016,10 +5016,18 @@ export class PaintEngine {
     return canvasToBlob(pixelsToCanvas(pixels, this.doc.width, this.doc.height, true), 'image/png');
   }
 
-  /** Flatten all visible layers to a 2D canvas (straight alpha). */
-  compositeToCanvas(): HTMLCanvasElement | null {
+  /**
+   * Flatten all visible layers to a 2D canvas (straight alpha).
+   *
+   * `surface` bakes in what makes the canvas look like a canvas — impasto
+   * relief and the document paper's tooth — which every *image* export wants
+   * (PNG/JPEG/TIFF/PPM/PSD/video) and every colour *sample* (eyedropper,
+   * adjustment source) must not have. Off by default: sampling is the path
+   * that breaks silently when it's wrong.
+   */
+  compositeToCanvas(opts?: { surface?: boolean }): HTMLCanvasElement | null {
     if (this.contextLost) return null;
-    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer);
+    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, opts?.surface ?? false);
     const gl = this.gl;
     const n = this.doc.width * this.doc.height * 4;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratchFramebuffer);
@@ -5711,11 +5719,18 @@ export class PaintEngine {
     return canvas;
   }
 
-  /** Press-profile proof LUT (v0.137.0): while set, the soft-proof is
-   *  colorimetric through the loaded ICC profile instead of the built-in
-   *  model. Display-only — never recorded (doesn't affect the artwork). */
+  /** Press proof LUT: the baked sRGB → printed-sRGB + gamut-ΔE table of the
+   *  active press (built-in model or a loaded ICC profile). Display-only —
+   *  never recorded (doesn't affect the artwork). */
   setPressProofLut(data: Uint8Array | null, grid: number): void {
     this.compositor.setProofLut(data, grid);
+  }
+
+  /** Soft-proof display options: the linear black/white the print is
+   *  normalised against (paper-white / black-ink simulation) and the gamut
+   *  warning threshold (LUT-encoded ΔE; 0 = off). */
+  setProofOptions(lo: [number, number, number], hi: [number, number, number], gamutWarn: number): void {
+    this.compositor.setProofOptions(lo, hi, gamutWarn);
   }
 
   /** Resize the drawing buffer to CSS size × devicePixelRatio. */

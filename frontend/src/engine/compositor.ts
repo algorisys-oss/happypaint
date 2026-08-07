@@ -4,7 +4,6 @@ import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { isAdjustmentLayer, isGroup } from './layer';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { PIGMENT_GLSL } from './color/pigment';
-import { CMYK_PROOF_GLSL } from './color/cmyk';
 import { P3_GLSL, rgbToLinear, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
 
@@ -75,7 +74,6 @@ const FRAGMENT_SRC = `#version 300 es
 precision highp float;
 ${SRGB_GLSL}
 ${P3_GLSL}
-${CMYK_PROOF_GLSL}
 uniform sampler2D u_tex;
 uniform float u_opacity;
 uniform sampler2D u_selMask;
@@ -83,8 +81,11 @@ uniform float u_maskMode;     // 0 = off, 1 = keep selected, -1 = keep unselecte
 uniform float u_grayscale;    // 0 = colour, 1 = desaturate (value-check view)
 uniform vec4 u_ghost;         // onion-skin tint (rgb) + mix strength (a); 0 = off
 uniform float u_proof;        // 1 = CMYK soft-proof present (print preview)
-uniform float u_proofMode;    // 0 = built-in press model; 1 = loaded ICC profile LUT
-uniform highp sampler3D u_proofLut; // sRGB → proofed sRGB (33³, profile-baked)
+uniform highp sampler3D u_proofLut; // sRGB → printed sRGB + gamut ΔE in alpha
+uniform float u_lutGrid;      // proof LUT edge length (points per axis)
+uniform vec3 u_proofLo;       // linear black the proof is normalised against
+uniform vec3 u_proofHi;       // linear white the proof is normalised against
+uniform float u_gamutWarn;    // flag colours above this ΔE (×8, LUT units); 0 = off
 uniform float u_oetf;         // 1 = encode linear→sRGB (final present of a scene-linear doc)
 uniform float u_gamut;        // 1 = re-encode sRGB→Display-P3 (final present of a P3 doc)
 uniform float u_relief;       // 1 = impasto relief lighting (final present only)
@@ -98,6 +99,7 @@ uniform sampler2D u_paperTex; // paper grain tile (R8, REPEAT) on unit 5
 uniform float u_paperTexel;   // 1 / (tile px × scale): doc px → grain uv
 uniform float u_paperAmt;     // visible-tooth strength 0..1
 uniform vec2 u_paperDoc;      // doc size in px (the tooth is doc-anchored)
+uniform float u_paperLinear;  // 1 = the tooth is shading scene-linear pixels
 in vec2 v_uv;
 out vec4 outColor;
 float mhash(vec2 p) {
@@ -188,21 +190,39 @@ void main() {
     // is locally flat, which is what stops a fine weave reading as pure noise.
     float h = texture(u_paperTex, pUv).r;
     float shade = mix(1.0, 0.55 + 0.45 * (0.35 + 0.65 * lambert) * (0.4 + 0.6 * h), u_paperAmt);
-    outColor.rgb *= shade;
+    // On screen the tooth shades the sRGB-encoded present. The export pass
+    // shades a scene-linear stage instead (a float document is encoded to sRGB
+    // afterwards, JS-side), so raise the factor to the sRGB exponent there —
+    // otherwise the same paper reads weaker in the file than on the canvas.
+    outColor.rgb *= u_paperLinear > 0.5 ? pow(shade, 2.2) : shade;
   }
-  // CMYK soft-proof (print preview): a print has no transparency, so composite
-  // over paper, separate into inks and print them back. With a loaded press
-  // profile (u_proofMode 1) the round trip samples the profile-baked 3D LUT
-  // (colorimetric, incl. the profile's own paper white — so composite over
-  // WHITE and let the LUT shift it); otherwise the built-in model applies.
-  if (u_proof > 0.5) {
-    if (u_proofMode > 0.5) {
-      vec3 onWhite = clamp(outColor.rgb + vec3(1.0 - outColor.a), 0.0, 1.0);
-      vec3 uvw = onWhite * (32.0 / 33.0) + vec3(0.5 / 33.0);
-      outColor = vec4(texture(u_proofLut, uvw).rgb, 1.0);
-    } else {
-      outColor = vec4(proofPresent(outColor.rgb, outColor.a), 1.0);
+  // CMYK soft-proof (print preview). A print has no transparency, so composite
+  // over white, then sample the press LUT — built-in model or loaded ICC
+  // profile, both baked the same way (engine/color/press-profile.ts). The LUT's
+  // rgb is the *absolute* print (paper white and ink black included) and its
+  // alpha carries the gamut error (ΔE × 8) for this colour.
+  //
+  // u_proofLo/u_proofHi normalise that absolute print back onto the display's
+  // black/white. Both default to the press's own black/white — so paper tint
+  // and the fact that ink black isn't display black don't wash out the whole
+  // preview — and "simulate paper white" / "simulate black ink" put them back
+  // to 0/1, which is the *absolute* rendering. Same idea as a proofing app's
+  // paper-simulation checkbox, plus black-point compensation.
+  //
+  // The gamut warning shares the lookup but is an independent toggle (as in
+  // Photoshop/Affinity): the proof shows what a colour *becomes*, the warning
+  // shows *where the press had to move it* — useful while painting, before
+  // committing to the proofed view.
+  if (u_proof > 0.5 || u_gamutWarn > 0.0) {
+    vec3 onWhite = clamp(outColor.rgb + vec3(1.0 - outColor.a), 0.0, 1.0);
+    vec3 uvw = onWhite * ((u_lutGrid - 1.0) / u_lutGrid) + vec3(0.5 / u_lutGrid);
+    vec4 press = texture(u_proofLut, uvw);
+    if (u_proof > 0.5) {
+      vec3 rel = (srgb2lin(press.rgb) - u_proofLo) / max(u_proofHi - u_proofLo, vec3(1e-4));
+      outColor = vec4(lin2srgb(clamp(rel, 0.0, 1.0)), 1.0);
     }
+    // Flat red, the way proofing apps flag "non-printable colours".
+    if (u_gamutWarn > 0.0 && press.a * 255.0 >= u_gamutWarn) outColor = vec4(0.78, 0.06, 0.10, 1.0);
   }
   // P3-tagged canvas: re-encode the sRGB present into Display-P3 so our sRGB
   // content displays correctly (in-gamut sRGB is unchanged; only set on the
@@ -551,8 +571,9 @@ export class Compositor {
    *  separate into inks, print on the modelled coated press. Non-destructive. */
   softProof = false;
 
-  /** Load / clear the press-profile proof LUT (RGB bytes, grid³×3, r fastest).
-   *  While set, the soft-proof samples it instead of the built-in model. */
+  /** Load / clear the press proof LUT (RGBA bytes, grid³×4, r fastest: rgb =
+   *  printed colour, a = gamut ΔE×8). No LUT ⇒ no soft-proof (the present
+   *  falls through unchanged rather than showing a black canvas). */
   setProofLut(data: Uint8Array | null, grid: number): void {
     const gl = this.gl;
     if (this.proofLutTex) {
@@ -560,18 +581,10 @@ export class Compositor {
       this.proofLutTex = null;
     }
     if (!data) return;
-    // Pad RGB → RGBA (avoids UNPACK_ALIGNMENT pitfalls with 3-byte texels).
-    const n = grid * grid * grid;
-    const rgba = new Uint8Array(n * 4);
-    for (let i = 0; i < n; i++) {
-      rgba[i * 4] = data[i * 3];
-      rgba[i * 4 + 1] = data[i * 3 + 1];
-      rgba[i * 4 + 2] = data[i * 3 + 2];
-      rgba[i * 4 + 3] = 255;
-    }
+    this.proofGrid = grid;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_3D, tex);
-    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, grid, grid, grid, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, grid, grid, grid, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -580,9 +593,28 @@ export class Compositor {
     gl.bindTexture(gl.TEXTURE_3D, null);
     this.proofLutTex = tex;
   }
+  /**
+   * Soft-proof display options. `lo`/`hi` are the linear-light black/white the
+   * absolute print is normalised against — the press's own ink black and paper
+   * white by default, 0/1 when the artist asks to *simulate* them. `gamutWarn`
+   * is the LUT-encoded ΔE (ΔE × `DELTA_E_SCALE`) above which a colour is
+   * flagged unprintable; 0 = no warning.
+   */
+  setProofOptions(lo: [number, number, number], hi: [number, number, number], gamutWarn: number): void {
+    this.proofLo = lo;
+    this.proofHi = hi;
+    this.proofGamutWarn = gamutWarn;
+  }
+  private proofLo: [number, number, number] = [0, 0, 0];
+  private proofHi: [number, number, number] = [1, 1, 1];
+  private proofGamutWarn = 0;
+  private proofGrid = 33;
   private readonly uProof: WebGLUniformLocation | null;
   private readonly uMetallic: WebGLUniformLocation | null;
-  private readonly uProofMode: WebGLUniformLocation | null;
+  private readonly uLutGrid: WebGLUniformLocation | null;
+  private readonly uProofLo: WebGLUniformLocation | null;
+  private readonly uProofHi: WebGLUniformLocation | null;
+  private readonly uGamutWarn: WebGLUniformLocation | null;
   private proofLutTex: WebGLTexture | null = null;
   /** Document paper for the *visible* tooth (v0.152.0) — null = smooth, no pass.
    *  Separate from the wet sim's copy: that one shapes how paint behaves, this
@@ -594,6 +626,7 @@ export class Compositor {
   private uPaperTexel: WebGLUniformLocation | null = null;
   private uPaperAmt: WebGLUniformLocation | null = null;
   private uPaperDoc: WebGLUniformLocation | null = null;
+  private uPaperLinear: WebGLUniformLocation | null = null;
 
   /**
    * Set the document paper's visible tooth. `texel` is 1/(tile px × scale) and
@@ -662,7 +695,10 @@ export class Compositor {
     this.uHeightTexel = gl.getUniformLocation(this.program, 'u_heightTexel');
     this.uGamut = gl.getUniformLocation(this.program, 'u_gamut');
     this.uMetallic = gl.getUniformLocation(this.program, 'u_metallic');
-    this.uProofMode = gl.getUniformLocation(this.program, 'u_proofMode');
+    this.uLutGrid = gl.getUniformLocation(this.program, 'u_lutGrid');
+    this.uProofLo = gl.getUniformLocation(this.program, 'u_proofLo');
+    this.uProofHi = gl.getUniformLocation(this.program, 'u_proofHi');
+    this.uGamutWarn = gl.getUniformLocation(this.program, 'u_gamutWarn');
     this.uLightRot = gl.getUniformLocation(this.program, 'u_lightRot');
     this.uMetalDoc = gl.getUniformLocation(this.program, 'u_metalDoc');
     gl.useProgram(this.program);
@@ -675,7 +711,10 @@ export class Compositor {
     gl.uniform1f(this.uRelief, 0);
     gl.uniform1f(this.uMetallic, 0);
     gl.uniform2f(this.uLightRot, 1, 0);
-    gl.uniform1f(this.uProofMode, 0);
+    gl.uniform1f(this.uLutGrid, 33);
+    gl.uniform3f(this.uProofLo, 0, 0, 0);
+    gl.uniform3f(this.uProofHi, 1, 1, 1);
+    gl.uniform1f(this.uGamutWarn, 0);
     gl.uniform1i(gl.getUniformLocation(this.program, 'u_proofLut'), 7); // 3D LUT on unit 7
     this.blackHeight = createTexture(gl, 1, 1);
     gl.uniform1i(gl.getUniformLocation(this.program, 'u_height'), 6); // height lives on unit 6
@@ -684,7 +723,9 @@ export class Compositor {
     this.uPaperTexel = gl.getUniformLocation(this.program, 'u_paperTexel');
     this.uPaperAmt = gl.getUniformLocation(this.program, 'u_paperAmt');
     this.uPaperDoc = gl.getUniformLocation(this.program, 'u_paperDoc');
+    this.uPaperLinear = gl.getUniformLocation(this.program, 'u_paperLinear');
     gl.uniform1f(this.uPaperVis, 0);
+    gl.uniform1f(this.uPaperLinear, 0);
     gl.uniform1i(this.uSelMask, 1); // mask always lives on unit 1
     this.antsProgram = createProgram(gl, VERTEX_SRC, ANTS_FRAGMENT_SRC, { a_pos: 0 });
     this.uAntsMatrix = gl.getUniformLocation(this.antsProgram, 'u_matrix');
@@ -785,15 +826,20 @@ export class Compositor {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     // Desaturate only the final present of the artwork (not the checker/layers).
     if (this.grayscale) gl.uniform1f(this.uGrayscale, 1);
-    // CMYK soft-proof: also final-present-only (exports/layers stay RGB).
-    if (this.softProof) {
-      gl.uniform1f(this.uProof, 1);
-      gl.uniform1f(this.uProofMode, this.proofLutTex ? 1 : 0);
-      if (this.proofLutTex) {
-        gl.activeTexture(gl.TEXTURE7);
-        gl.bindTexture(gl.TEXTURE_3D, this.proofLutTex);
-        gl.activeTexture(gl.TEXTURE0);
-      }
+    // CMYK soft-proof and the gamut warning: both final-present-only (exports
+    // and layer pixels stay RGB) and both read the press LUT, so they share one
+    // setup. No LUT yet (it bakes on idle after mount) ⇒ present normally.
+    const warn = this.proofGamutWarn > 0 && this.proofLutTex !== null;
+    const proof = this.softProof && this.proofLutTex !== null;
+    if (proof || warn) {
+      if (proof) gl.uniform1f(this.uProof, 1);
+      if (warn) gl.uniform1f(this.uGamutWarn, this.proofGamutWarn);
+      gl.uniform1f(this.uLutGrid, this.proofGrid);
+      gl.uniform3f(this.uProofLo, this.proofLo[0], this.proofLo[1], this.proofLo[2]);
+      gl.uniform3f(this.uProofHi, this.proofHi[0], this.proofHi[1], this.proofHi[2]);
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_3D, this.proofLutTex);
+      gl.activeTexture(gl.TEXTURE0);
     }
     // Visible paper tooth: final present only, like relief and the proof — the
     // eyedropper and export read unshaded pixels (see compositeDocument).
@@ -818,7 +864,8 @@ export class Compositor {
     if (paper) gl.uniform1f(this.uPaperVis, 0);
     if (this.displayP3) gl.uniform1f(this.uGamut, 0);
     if (oetf) gl.uniform1f(this.uOetf, 0);
-    if (this.softProof) gl.uniform1f(this.uProof, 0);
+    if (proof) gl.uniform1f(this.uProof, 0);
+    if (warn) gl.uniform1f(this.uGamutWarn, 0);
     if (this.grayscale) gl.uniform1f(this.uGrayscale, 0);
 
     // Selection marching ants on top.
@@ -843,22 +890,51 @@ export class Compositor {
 
   /**
    * Composite all visible layers into a document-sized framebuffer (no
-   * viewport transform). Used by the eyedropper and export.
+   * viewport transform). Used by the eyedropper, adjustment sources and export.
+   *
+   * `surface` includes the *surface* lighting the artist sees on canvas —
+   * impasto relief and the document paper's tooth. Image exports want it (an
+   * artist reported v0.152's visible paper vanishing from PNG/JPEG, which also
+   * made the unpainted paper pits the wet sim leaves read as white speckle,
+   * since the tooth is a darken-only pass). Colour *sampling* — eyedropper,
+   * adjustment sources, brush capture — must stay unshaded, so it defaults off.
    */
-  compositeDocument(doc: PaintDocument, framebuffer: WebGLFramebuffer): void {
+  compositeDocument(doc: PaintDocument, framebuffer: WebGLFramebuffer, surface = false): void {
     const gl = this.gl;
     this.currentSS = 1; // doc-res: never use supersampled display textures here
-    // Relief is display-only lighting — exports/eyedropper stay unshaded.
     const heights = this.heights;
-    this.heights = null;
+    if (!surface) this.heights = null;
     this.ensureScratches(doc);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.enable(gl.BLEND);
-    this.bindTarget({ fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc);
+    // The tooth multiplies the finished image once, so with paper the document
+    // composites into the stage first and the tooth rides the stage→target blit
+    // (per-layer shading would multiply it once per layer).
+    const paper = surface && this.paperTex !== null && this.paperAmt > 0.001;
+    const target = { fbo: paper ? this.stageFramebuffer : framebuffer, matrix: DOC_SPACE_MATRIX };
+    this.bindTarget(target, doc);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.compositeDoc({ fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc);
+    this.compositeDoc(target, doc);
+    if (paper) {
+      gl.useProgram(this.program);
+      this.bindTarget({ fbo: framebuffer, matrix: DOC_SPACE_MATRIX }, doc);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.uniform1f(this.uPaperVis, 1);
+      gl.uniform1f(this.uPaperTexel, this.paperTexel);
+      gl.uniform1f(this.uPaperAmt, this.paperAmt);
+      gl.uniform2f(this.uPaperDoc, doc.width, doc.height);
+      gl.uniform1f(this.uPaperLinear, isFloatColor(gl) ? 1 : 0);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.paperTex);
+      gl.activeTexture(gl.TEXTURE0);
+      this.drawQuad(this.stageTexture!, DOC_SPACE_MATRIX, 1);
+      gl.uniform1f(this.uPaperVis, 0);
+      gl.uniform1f(this.uPaperLinear, 0);
+    }
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.heights = heights;

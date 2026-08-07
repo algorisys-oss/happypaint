@@ -1,20 +1,21 @@
 import { evalLut, labToPcs, parseCmykProfile, pcsToLab, type CmykProfile } from './icc-cmyk';
 
 /**
- * press-profile — drive the print pipeline through a loaded CMYK ICC profile
- * (colorimetric proofing/separation), replacing the built-in approximate
- * coated-press model when present.
+ * press-profile — the machinery every press model is driven through: a loaded
+ * CMYK ICC profile (colorimetric proofing/separation) or, when there is none,
+ * the built-in coated-press model in `cmyk.ts`.
  *
- * The profile's LUTs are evaluated per grid point ONCE into two baked tables:
- *   - separation: sRGB → CMYK   (export; SEP_GRID³ → 4ch)
- *   - proof:      sRGB → sRGB'  (soft-proof round trip RGB→Lab→CMYK→Lab→RGB;
- *                  PROOF_GRID³ → 3ch, uploaded as a 3D texture for the shader)
+ * A press is baked per grid point ONCE into two tables (`bakeProofLuts`):
+ *   - separation: sRGB → CMYK   (export; PROOF_GRID³ → 4ch)
+ *   - proof:      sRGB → sRGB' + gamut ΔE (soft-proof round trip; PROOF_GRID³
+ *                 → 4ch, uploaded as a 3D texture for the shader)
  *
  * Colour math: sRGB (D65) → XYZ → Bradford → D50 → Lab, matching the ICC PCS.
  */
 
 export const PROOF_GRID = 33;
-const SEP_GRID = 33;
+/** Separation grid — same resolution, so one loop bakes both tables. */
+const SEP_GRID = PROOF_GRID;
 
 // sRGB D65 → XYZ D50 (Bradford-adapted), row-major.
 const M = [
@@ -67,11 +68,82 @@ export function labToSrgb(L: number, a: number, b: number): [number, number, num
 
 export interface PressProfile {
   name: string;
-  bytes: Uint8Array;
+  /** Raw `.icc` bytes to embed in a CMYK TIFF; null for the built-in model. */
+  bytes: Uint8Array | null;
   /** sRGB (0..1 per channel, SEP_GRID³ grid) → CMYK bytes (0..255 × 4). */
   sepLut: Uint8Array;
-  /** sRGB → proofed sRGB, PROOF_GRID³ × RGB bytes (3D-texture payload). */
+  /** sRGB → proofed sRGB + gamut error, PROOF_GRID³ × RGBA bytes (3D-texture
+   *  payload). RGB is the *absolute* print (paper white included); A is the
+   *  media-relative ΔE between the source colour and what the press can
+   *  actually print it as, encoded ΔE × `DELTA_E_SCALE` (see `proofDeltaE`). */
   proofLut: Uint8Array;
+  /** What the press prints for sRGB white / black, sRGB 0..1. The soft-proof
+   *  normalises against these unless paper-white / black-ink simulation is on. */
+  white: [number, number, number];
+  black: [number, number, number];
+}
+
+/** ΔE is stored in a byte: 0..~32 ΔE at 1/8 precision covers every real case. */
+export const DELTA_E_SCALE = 8;
+
+/** Media-relative view of an absolute proof: white → display white, black →
+ *  display black (the print equivalent of black-point compensation). Mirrors
+ *  the compositor's shader so bake-time ΔE and on-screen pixels agree. */
+export function normalizeProof(
+  rgb: readonly number[],
+  white: readonly number[],
+  black: readonly number[],
+): [number, number, number] {
+  const out: number[] = [];
+  for (let ch = 0; ch < 3; ch++) {
+    const lo = s2l(black[ch]);
+    const hi = s2l(white[ch]);
+    const v = (s2l(rgb[ch]) - lo) / Math.max(hi - lo, 1e-4);
+    out.push(l2s(Math.min(1, Math.max(0, v))));
+  }
+  return out as [number, number, number];
+}
+
+/** ΔE (CIE76, Lab) between a source colour and its media-relative proof —
+ *  how far the press has to move a colour, i.e. how out-of-gamut it is. */
+function proofDeltaE(src: readonly number[], proofed: readonly number[]): number {
+  const a = srgbToLab(src[0], src[1], src[2]);
+  const b = srgbToLab(proofed[0], proofed[1], proofed[2]);
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+/**
+ * Bake a separation + proof LUT pair from any press model: `sep` maps sRGB
+ * (0..1) → CMYK coverages, `print` maps those coverages back to the sRGB the
+ * press produces. Shared by the ICC path and the built-in model so both feed
+ * the compositor and the TIFF export through identical tables.
+ */
+export function bakeProofLuts(
+  sep: (r: number, g: number, b: number) => number[],
+  print: (cmyk: number[]) => [number, number, number],
+): Pick<PressProfile, 'sepLut' | 'proofLut' | 'white' | 'black'> {
+  const sepLut = new Uint8Array(SEP_GRID ** 3 * 4);
+  const proofLut = new Uint8Array(PROOF_GRID ** 3 * 4);
+  const white = print(sep(1, 1, 1));
+  const black = print(sep(0, 0, 0));
+  // LUT order in OUR baked tables: r varies fastest (matches the 3D texture
+  // upload: x = r, y = g, z = b).
+  let si = 0;
+  let pi = 0;
+  for (let bi = 0; bi < SEP_GRID; bi++) {
+    for (let gi = 0; gi < SEP_GRID; gi++) {
+      for (let ri = 0; ri < SEP_GRID; ri++) {
+        const src = [ri / (SEP_GRID - 1), gi / (SEP_GRID - 1), bi / (SEP_GRID - 1)];
+        const cmyk = sep(src[0], src[1], src[2]);
+        for (let ch = 0; ch < 4; ch++) sepLut[si++] = Math.round(cmyk[ch] * 255);
+        const proofed = print(cmyk);
+        for (let ch = 0; ch < 3; ch++) proofLut[pi++] = Math.round(proofed[ch] * 255);
+        const dE = proofDeltaE(src, normalizeProof(proofed, white, black));
+        proofLut[pi++] = Math.min(255, Math.round(dE * DELTA_E_SCALE));
+      }
+    }
+  }
+  return { sepLut, proofLut, white, black };
 }
 
 /** sRGB → CMYK through the profile's B2A (single colour; used by tests). */
@@ -89,39 +161,15 @@ export function cmykToRgbProfile(profile: CmykProfile, cmyk: number[]): [number,
 /** Parse + bake a press profile from `.icc` bytes. Throws on unusable files. */
 export function buildPressProfile(bytes: Uint8Array): PressProfile {
   const profile = parseCmykProfile(bytes);
-  const sepLut = new Uint8Array(SEP_GRID ** 3 * 4);
-  const proofLut = new Uint8Array(PROOF_GRID ** 3 * 3);
-  // ICC CLUT order in OUR baked tables: r varies fastest (matches the 3D
-  // texture upload: x = r, y = g, z = b).
-  let si = 0;
-  for (let bi = 0; bi < SEP_GRID; bi++) {
-    for (let gi = 0; gi < SEP_GRID; gi++) {
-      for (let ri = 0; ri < SEP_GRID; ri++) {
-        const cmyk = rgbToCmykProfile(profile, ri / (SEP_GRID - 1), gi / (SEP_GRID - 1), bi / (SEP_GRID - 1));
-        sepLut[si++] = Math.round(cmyk[0] * 255);
-        sepLut[si++] = Math.round(cmyk[1] * 255);
-        sepLut[si++] = Math.round(cmyk[2] * 255);
-        sepLut[si++] = Math.round(cmyk[3] * 255);
-      }
-    }
-  }
-  let pi = 0;
-  for (let bi = 0; bi < PROOF_GRID; bi++) {
-    for (let gi = 0; gi < PROOF_GRID; gi++) {
-      for (let ri = 0; ri < PROOF_GRID; ri++) {
-        const cmyk = rgbToCmykProfile(profile, ri / (PROOF_GRID - 1), gi / (PROOF_GRID - 1), bi / (PROOF_GRID - 1));
-        const [pr, pg, pb] = cmykToRgbProfile(profile, cmyk);
-        proofLut[pi++] = Math.round(pr * 255);
-        proofLut[pi++] = Math.round(pg * 255);
-        proofLut[pi++] = Math.round(pb * 255);
-      }
-    }
-  }
-  return { name: profile.description, bytes, sepLut, proofLut };
+  const baked = bakeProofLuts(
+    (r, g, b) => rgbToCmykProfile(profile, r, g, b),
+    (cmyk) => cmykToRgbProfile(profile, cmyk),
+  );
+  return { name: profile.description, bytes, ...baked };
 }
 
 /** Separate an RGBA buffer through the baked profile LUT (trilinear). */
-export function rgbaToCmykBytesProfile(p: PressProfile, rgba: Uint8ClampedArray): Uint8Array {
+export function separateThroughLut(p: PressProfile, rgba: Uint8ClampedArray): Uint8Array {
   const n = rgba.length / 4;
   const out = new Uint8Array(n * 4);
   const g = SEP_GRID;

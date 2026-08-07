@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
-import { hexToRgb01 } from '../../engine/color/color';
+import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
 import type { DocTransform, InitialNode } from '../../engine/paint-engine';
 import { PaintEngine } from '../../engine/paint-engine';
@@ -31,8 +31,8 @@ import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon } from '../../engine/selection/selection';
 import { putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
 import { saveLastUsed } from '../../state/last-used';
-import { pressProfile, restorePressProfile } from '../../state/press-profile-store';
-import { PROOF_GRID } from '../../engine/color/press-profile';
+import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from '../../state/press-profile-store';
+import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
 import type { StoredWorkspace } from '../../storage/document-db';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
@@ -1304,7 +1304,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             // Don't markDirty here — the on-screen render could run at a zoom
             // supersample factor and thrash the compositor buffers against the
             // doc-res export composite. The progress bar shows status instead.
-            const composite = engine.compositeToCanvas();
+            const composite = engine.compositeToCanvas({ surface: true });
             if (cctx) {
               cctx.fillStyle = '#fff';
               cctx.fillRect(0, 0, ow, oh);
@@ -1493,7 +1493,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       selectFromMask: (id) => engine.selectFromMask(id),
       selectLayerOpaque: (id, mode) => engine.selectFromLayerAlpha(id, mode),
       layerThumbnail: (id, w, h) => engine.layerThumbnail(id, w, h),
-      compositeToCanvas: () => engine.compositeToCanvas(),
+      compositeToCanvas: (opts) => engine.compositeToCanvas(opts),
       captureBrushTip: (invert) => engine.captureBrushTip(invert),
       createTextLayer: (spec) => engine.createTextLayer(spec),
       addTextObject: (id, spec) => engine.addTextObject(id, spec),
@@ -1568,7 +1568,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return serializeToPsd(
           { width: props.docWidth, height: props.docHeight },
           nodes,
-          engine.compositeToCanvas(),
+          engine.compositeToCanvas({ surface: true }),
         );
       },
       transformRotate: (d) => {
@@ -2015,12 +2015,26 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
 
-    // Press profile (v0.137.0): keep the compositor's proof LUT in sync with
-    // the loaded ICC profile (restored lazily from localStorage).
+    // Press profile: keep the compositor's proof LUT in sync with the active
+    // press — a loaded ICC profile (restored lazily from localStorage) or the
+    // built-in model, baked on idle so the first Print preview is instant.
     restorePressProfile();
+    warmBuiltinPressProfile();
     createEffect(() => {
-      const p = pressProfile();
+      const p = activePressProfile();
       engine.setPressProofLut(p ? p.proofLut : null, PROOF_GRID);
+      markDirty();
+    });
+
+    // Proof display options: what the absolute print is normalised against
+    // (paper white / ink black) and the non-printable-colour threshold.
+    createEffect(() => {
+      const p = activePressProfile();
+      // Simulating a press feature = leaving it in the picture, i.e. NOT
+      // normalising it away: paper white stays hi = the press's own white.
+      const lo: Rgb = p && !uiState.proofBlackInk ? rgbToLinear(p.black) : [0, 0, 0];
+      const hi: Rgb = p && !uiState.proofPaperWhite ? rgbToLinear(p.white) : [1, 1, 1];
+      engine.setProofOptions(lo, hi, uiState.proofGamutWarn * DELTA_E_SCALE);
       markDirty();
     });
 

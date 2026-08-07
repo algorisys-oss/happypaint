@@ -25,5 +25,7 @@
       "~/*": ["src/*"]
     }
   },
-  "include": ["src", "vite.config.ts"]
+  // Tests run under `bun test` (bun:test types aren't part of the app build).
+  "include": ["src", "vite.config.ts"],
+  "exclude": ["src/**/*.test.ts"]
 }

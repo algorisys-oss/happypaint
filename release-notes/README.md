@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.155.0](0.155.0.md) — Exports keep your paper, and a print preview you can trust (artist feedback round 2)
 - [0.154.0](0.154.0.md) — Paper that behaves, ink that stays ink (artist feedback round 1)
 - [0.153.1](0.153.1.md) — A New-drawing dialog that knows about print
 - [0.153.0](0.153.0.md) — Paper you can draw into (dry media catches the tooth)

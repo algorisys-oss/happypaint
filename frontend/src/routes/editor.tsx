@@ -96,8 +96,13 @@ import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
 import { embedIcc } from '../utils/image-icc';
 import { encodeCmykTiff } from '../utils/tiff-cmyk';
-import { clearPressProfile, loadPressProfileFile, pressProfile } from '../state/press-profile-store';
-import { rgbaToCmykBytesProfile } from '../engine/color/press-profile';
+import {
+  clearPressProfile,
+  loadPressProfileFile,
+  pressProfile,
+  requirePressProfile,
+} from '../state/press-profile-store';
+import { separateThroughLut } from '../engine/color/press-profile';
 
 /**
  * Editor — the painting workspace for one saved document (`/editor/:id`).
@@ -460,7 +465,9 @@ const Editor: Component = () => {
   ];
 
   const exportImage = async (type: 'png' | 'jpeg', scalePct = 100, quality = 92) => {
-    const composite = compositeToCanvas();
+    // `surface: true` — an image export is what the artist sees, paper tooth
+    // and impasto relief included (v0.155.0; they used to be screen-only).
+    const composite = compositeToCanvas({ surface: true });
     if (!composite) return;
     const scale = scalePct / 100;
     const w = Math.max(1, Math.round(composite.width * scale));
@@ -501,7 +508,7 @@ const Editor: Component = () => {
   // compression) — what graphics/CV tooling and course assignments read. No
   // alpha, so flatten onto white like the print path does.
   const exportPpm = (scalePct = 100, ascii = false) => {
-    const composite = compositeToCanvas();
+    const composite = compositeToCanvas({ surface: true });
     if (!composite) return;
     const scale = scalePct / 100;
     const w = Math.max(1, Math.round(composite.width * scale));
@@ -522,7 +529,7 @@ const Editor: Component = () => {
   // CMYK TIFF for print hand-off: flatten onto white (print has no alpha),
   // separate through engine/color/cmyk (GCR + 300% ink limit), wrap in TIFF.
   const exportCmykTiff = (scalePct = 100) => {
-    const composite = compositeToCanvas();
+    const composite = compositeToCanvas({ surface: true });
     if (!composite) return;
     const scale = scalePct / 100;
     const w = Math.max(1, Math.round(composite.width * scale));
@@ -537,13 +544,14 @@ const Editor: Component = () => {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(composite, 0, 0, w, h);
     const rgba = ctx.getImageData(0, 0, w, h).data;
-    // With a loaded press profile the separation is colorimetric (its B2A
-    // table) and the profile itself is embedded so prepress reads the intent.
-    const pp = pressProfile();
-    const blob = encodeCmykTiff(
-      rgba, w, h, effectiveDpi(),
-      pp ? { cmyk: rgbaToCmykBytesProfile(pp, rgba), icc: pp.bytes } : undefined,
-    );
+    // Separate through the active press: a loaded profile's B2A table
+    // (colorimetric, and the profile is embedded so prepress reads the intent)
+    // or the built-in model's baked table — the same one Print preview shows.
+    const pp = requirePressProfile();
+    const blob = encodeCmykTiff(rgba, w, h, effectiveDpi(), {
+      cmyk: separateThroughLut(pp, rgba),
+      icc: pp.bytes ?? undefined,
+    });
     downloadBlob(blob, `${documentState.documentName || 'drawing'}.tif`);
   };
 

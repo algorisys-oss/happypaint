@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.155.0',
+    date: '2026-08-07',
+    title: 'Exports keep your paper — and a print preview you can trust',
+    items: [
+      'PNG, JPEG, TIFF, PPM and PSD exports now carry the surface you painted on: the paper’s tooth and any impasto relief are in the file, so a Rough or Linen drawing no longer flattens out (and unpainted pits stop reading as white speckle).',
+      'Print preview leaves printable colour alone. A muted sky or a skin tone now proofs to itself; only colours the press genuinely cannot reach shift — so when something dulls, that is real information.',
+      'New: View → Non-printable colours flags in red exactly what the press cannot reproduce, at ΔE 5 or a stricter ΔE 2.',
+      'Simulate paper white and Simulate black ink are now yours to choose, under Print preview — off by default, so the preview is no longer washed out by the stock’s tint.',
+      'Load your press .icc straight from View → Print preview → Press, not just the export dialog. The CMYK TIFF separates through the same press you proofed with, keeps black out of the light tones, and stays within a 300% ink limit.',
+    ],
+  },
+  {
     version: '0.153.1',
     date: '2026-08-04',
     title: 'New drawing, made for print too',

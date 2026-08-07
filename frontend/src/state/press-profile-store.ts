@@ -1,23 +1,53 @@
 import { createSignal } from 'solid-js';
+import { builtinPressProfile } from '../engine/color/cmyk';
 import { buildPressProfile, type PressProfile } from '../engine/color/press-profile';
 
 /**
- * press-profile-store — the app-level CMYK press profile (v0.137.0).
+ * press-profile-store — the app-level CMYK press (v0.137.0).
  *
- * When a profile is loaded (FOGRA39, SWOP, GRACoL … via Export → TIFF →
- * Load .icc), the print pipeline turns colorimetric: the soft-proof samples
- * the profile's round-trip LUT and the CMYK TIFF separates through its B2A
- * table (and embeds the profile). Without one, the built-in approximate
- * coated-press model applies — exactly the pre-v0.137 behaviour.
+ * Every print surface — the soft-proof, the gamut warning, the CMYK TIFF
+ * separation — runs through ONE `PressProfile`: a loaded `.icc` (FOGRA39,
+ * SWOP, GRACoL …) when the artist has one, otherwise the built-in coated-press
+ * model baked into the same LUT pair (v0.155.0; before that the built-in path
+ * was a separate shader model that could — and did — drift from the export).
  *
- * Persisted in localStorage as base64 (press profiles are 0.3–2 MB; within
- * budget) and rebuilt (parse + LUT bake, ~100 ms) on first app use.
+ * A loaded profile is persisted in localStorage as base64 (press profiles are
+ * 0.3–2 MB; within budget) and rebuilt (parse + LUT bake, ~100 ms) on first
+ * app use. The built-in bake is ~0.7 s of Newton solves, so it runs on idle
+ * after the editor mounts — by the time Print preview is toggled it's there.
  */
 
 const KEY = 'happypaint:press-profile';
 
 const [profile, setProfile] = createSignal<PressProfile | null>(null);
+/** The loaded ICC profile, or null when the built-in model is in charge. */
 export const pressProfile = profile;
+
+const [builtin, setBuiltin] = createSignal<PressProfile | null>(null);
+
+/** The press everything prints through — loaded profile, else the built-in
+ *  model (null only in the moment before the built-in bake lands). */
+export const activePressProfile = (): PressProfile | null => profile() ?? builtin();
+
+/** Bake the built-in press off the critical path (called on editor mount). */
+export function warmBuiltinPressProfile(): void {
+  if (builtin()) return;
+  const bake = () => setBuiltin(builtinPressProfile());
+  const idle = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void })
+    .requestIdleCallback;
+  if (idle) idle(bake, { timeout: 3000 });
+  else setTimeout(bake, 300);
+}
+
+/** The active press, baking the built-in synchronously if it isn't warm yet —
+ *  for export paths that need a separation *now*. */
+export function requirePressProfile(): PressProfile {
+  const loaded = profile();
+  if (loaded) return loaded;
+  const b = builtin() ?? builtinPressProfile();
+  if (!builtin()) setBuiltin(b);
+  return b;
+}
 
 let restored = false;
 

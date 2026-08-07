@@ -61,7 +61,7 @@ export interface DocumentHandler {
   selectLayerOpaque(id: string, mode: SelMode): void;
   layerThumbnail(id: string, width: number, height: number): Uint8ClampedArray | null;
   /** Flattened document as a 2D canvas (export). */
-  compositeToCanvas(): HTMLCanvasElement | null;
+  compositeToCanvas(opts?: { surface?: boolean }): HTMLCanvasElement | null;
   /** Capture a 128² coverage mask from the active layer for a custom brush tip. */
   captureBrushTip(invert: boolean): { size: number; data: Uint8Array } | null;
   /** Encode the live document to a native .happypaint Blob. */
@@ -269,7 +269,8 @@ export function toggleLocked(id: string): void {
 }
 export const layerThumbnail = (id: string, w: number, h: number) =>
   handler?.layerThumbnail(id, w, h) ?? null;
-export const compositeToCanvas = () => handler?.compositeToCanvas() ?? null;
+export const compositeToCanvas = (opts?: { surface?: boolean }) =>
+  handler?.compositeToCanvas(opts) ?? null;
 export const captureBrushTip = (invert: boolean) => handler?.captureBrushTip(invert) ?? null;
 export const exportHappyPaint = (): Promise<Blob | null> =>
   handler?.exportHappyPaint() ?? Promise.resolve(null);

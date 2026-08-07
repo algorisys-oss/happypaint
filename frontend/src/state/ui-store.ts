@@ -114,6 +114,17 @@ interface UiState {
   /** Non-destructive CMYK soft-proof "print preview" view. Simulates the
    *  export separation printed on a generic coated press (engine/color/cmyk). */
   softProof: boolean;
+  /** Proof the press's *paper* colour too, not just its inks. Off by default
+   *  (v0.155.0): simulating a warm stock washes the whole preview out, which
+   *  reads as "the print preview is broken" rather than as information —
+   *  proofing apps default it off for the same reason. */
+  proofPaperWhite: boolean;
+  /** Proof ink black as the dark grey it really is, instead of mapping it to
+   *  display black (i.e. turn black-point compensation off). Off by default. */
+  proofBlackInk: boolean;
+  /** Flag colours the press cannot print, in flat red, above this ΔE.
+   *  0 = off. 5 is the usual "visibly different" threshold. */
+  proofGamutWarn: number;
   helpOpen: boolean;
   settingsOpen: boolean;
   /** Floating reference-image window (import + pan/zoom + colour-pick). */
@@ -139,6 +150,9 @@ const [state, setState] = createStore<UiState>({
   chromeHidden: false,
   grayscale: false,
   softProof: false,
+  proofPaperWhite: false,
+  proofBlackInk: false,
+  proofGamutWarn: 0,
   helpOpen: false,
   settingsOpen: false,
   referenceOpen: false,
@@ -209,6 +223,23 @@ export function toggleGrayscale(on?: boolean): void {
 export function toggleSoftProof(on?: boolean): void {
   setState('softProof', (current) => on ?? !current);
   flashNotice(state.softProof ? 'Print preview (CMYK proof) on' : 'Print preview off');
+}
+
+export function toggleProofPaperWhite(on?: boolean): void {
+  setState('proofPaperWhite', (current) => on ?? !current);
+  flashNotice(state.proofPaperWhite ? 'Proofing the paper colour too' : 'Proof normalised to display white');
+}
+
+export function toggleProofBlackInk(on?: boolean): void {
+  setState('proofBlackInk', (current) => on ?? !current);
+  flashNotice(state.proofBlackInk ? 'Proofing ink black as printed' : 'Proof blacks mapped to display black');
+}
+
+/** Cycle the gamut warning: off → ΔE 5 (visibly different) → ΔE 2 (strict). */
+export function cycleProofGamutWarn(): void {
+  setState('proofGamutWarn', (current) => (current === 0 ? 5 : current === 5 ? 2 : 0));
+  const v = state.proofGamutWarn;
+  flashNotice(v === 0 ? 'Non-printable colours off' : `Non-printable colours: ΔE > ${v}`);
 }
 
 export function toggleHelp(open?: boolean): void {

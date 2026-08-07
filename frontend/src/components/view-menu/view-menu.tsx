@@ -2,17 +2,22 @@ import { type Component, createSignal, For, Show } from 'solid-js';
 import Eye from 'lucide-solid/icons/eye';
 import Check from 'lucide-solid/icons/check';
 import {
+  cycleProofGamutWarn,
+  flashNotice,
   toggleBrushPanel,
   toggleChrome,
   toggleGrayscale,
   toggleHelp,
   toggleLayersPanel,
+  toggleProofBlackInk,
+  toggleProofPaperWhite,
   toggleReference,
   toggleSettings,
   toggleSoftProof,
   toggleToolbarOrientation,
   uiState,
 } from '../../state/ui-store';
+import { clearPressProfile, loadPressProfileFile, pressProfile } from '../../state/press-profile-store';
 import { toggleFillShapeMode, toolState } from '../../state/tool-store';
 import {
   guidesState,
@@ -46,6 +51,25 @@ const shortcutFor = (id: ActionId): string => {
   return combo ? formatCombo(combo) : '';
 };
 
+/** Pick a press `.icc` to proof (and separate) through. Same profile the TIFF
+ *  export uses — loading it from either place is the same press. */
+const pickPressProfile = (): void => {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.icc,.icm';
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const p = await loadPressProfileFile(file);
+      flashNotice(`Press profile loaded: ${p.name}`);
+    } catch (e) {
+      flashNotice(`Couldn't use that profile: ${(e as Error).message}`, 4000);
+    }
+  };
+  input.click();
+};
+
 const ViewMenu: Component = () => {
   const [open, setOpen] = createSignal(false);
 
@@ -60,6 +84,7 @@ const ViewMenu: Component = () => {
   const anyActive = () =>
     uiState.grayscale ||
     uiState.softProof ||
+    uiState.proofGamutWarn > 0 ||
     toolState.fillShapeMode ||
     symOn() ||
     (guideOn() && !guidesState.visible);
@@ -68,6 +93,33 @@ const ViewMenu: Component = () => {
     { header: 'View' },
     { label: 'Grayscale (value-check)', active: uiState.grayscale, shortcut: 'Ctrl + Y', onClick: () => toggleGrayscale() },
     { label: 'Print preview (CMYK proof)', active: uiState.softProof, onClick: () => toggleSoftProof() },
+    {
+      // Independent of the proof (Photoshop/Affinity behave the same): the
+      // proof shows what a colour becomes, this shows where the press moved it.
+      label: `Non-printable colours${uiState.proofGamutWarn ? ` (ΔE > ${uiState.proofGamutWarn})` : ''}`,
+      active: uiState.proofGamutWarn > 0,
+      onClick: () => cycleProofGamutWarn(),
+    },
+    // Press options only matter once you're proofing, so they fold away with it.
+    ...(uiState.softProof
+      ? ([
+          {
+            label: `　Press: ${pressProfile()?.name ?? 'Generic coated (built-in)'}`,
+            active: !!pressProfile(),
+            onClick: () => (pressProfile() ? clearPressProfile() : pickPressProfile()),
+          },
+          {
+            label: '　Simulate paper white',
+            active: uiState.proofPaperWhite,
+            onClick: () => toggleProofPaperWhite(),
+          },
+          {
+            label: '　Simulate black ink',
+            active: uiState.proofBlackInk,
+            onClick: () => toggleProofBlackInk(),
+          },
+        ] as MenuItem[])
+      : []),
     {
       label: 'Fill mode (silhouette)',
       active: toolState.fillShapeMode,
