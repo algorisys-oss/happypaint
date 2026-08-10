@@ -197,6 +197,10 @@ const DocumentProperties: Component<{
               </Show>
             </dd>
           </div>
+          {/* Texture scale only means something once the document has a paper,
+              so the slider is hidden on Smooth. Keep the labelled row visible
+              either way — with the slider gone AND the label gone, artists went
+              looking for a "texture slider" that appeared not to exist. */}
           <Show when={props.onChangePaper && props.paper}>
             <div class="docprops__row">
               <dt class="docprops__label">Texture scale</dt>
@@ -219,13 +223,30 @@ const DocumentProperties: Component<{
               </dd>
             </div>
           </Show>
+          <Show when={props.onChangePaper && !props.paper}>
+            <div class="docprops__row">
+              <dt class="docprops__label">Texture scale</dt>
+              <dd class="docprops__value docprops__note">
+                Pick a paper above to unlock
+              </dd>
+            </div>
+          </Show>
         </dl>
         <p class="dialog__hint">
           The paper is visible on the canvas and shapes the LIVE wet media
           (blooms, drying, granulation) — dried paint keeps the paper it was
           painted on.
         </p>
-        <Show when={props.paper}>
+        <Show
+          when={props.paper}
+          fallback={
+            <p class="dialog__hint">
+              Smooth is a flat surface with no tooth. Pick Rough, Fine grain,
+              Canvas or Linen above to paint on a texture — the Texture scale
+              slider appears with it.
+            </p>
+          }
+        >
           <p class="dialog__hint">
             Texture scale sizes the tooth. Lower it for a finer, tighter grain
             (sketching paper); raise it for coarse, blotchy cold-press. Only new

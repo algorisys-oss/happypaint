@@ -4314,6 +4314,12 @@ body {
   align-items: center;
   gap: 8px;
 }
+/* Stand-in for a control that is not applicable yet (e.g. Texture scale while
+   the paper is Smooth) — keeps the row's label findable. */
+.docprops__note {
+  color: var(--fg-muted);
+  font-style: italic;
+}
 .docprops__scale input {
   width: 110px;
 }
