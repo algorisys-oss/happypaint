@@ -122,6 +122,12 @@ export class BrushEngine {
    * distance. Empty when exit taper is off.
    */
   private pending: { cumDist: number; data: Float32Array }[] = [];
+  /**
+   * Impasto height dabs accrued since the last `takeHeightDabs()` — the paint
+   * engine owns the height field, so the brush engine only records where thick
+   * paint was laid and how much. Empty unless the brush has `impasto`.
+   */
+  private heightDabs: { x: number; y: number; radius: number; amount: number }[] = [];
   /** Per-stroke seeded RNG — all per-dab randomness draws from this so a stroke
    *  is reproducible from its seed (recording & replay). */
   private rng: () => number = Math.random;
@@ -167,6 +173,7 @@ export class BrushEngine {
     this.target = target;
     this.bounds = null;
     this.tiles = new Set();
+    this.heightDabs = [];
     this.cumDist = 0;
     this.stampIndex = 0;
     this.prevPos = null;
@@ -205,6 +212,14 @@ export class BrushEngine {
     return this.tiles;
   }
 
+  /** Drain the impasto height dabs stamped since the last call (see heightDabs). */
+  takeHeightDabs(): { x: number; y: number; radius: number; amount: number }[] {
+    if (this.heightDabs.length === 0) return this.heightDabs;
+    const dabs = this.heightDabs;
+    this.heightDabs = [];
+    return dabs;
+  }
+
   /** Feed raw input points (already in document space). */
   add(points: StampPoint[]): void {
     if (!this.brush || !this.sampler || !this.smoother || !this.target) return;
@@ -240,6 +255,7 @@ export class BrushEngine {
     const b = this.brush;
     const dyn = b.dynamics;
     const transforms = this.transforms;
+    const impasto = b.impasto?.depth ?? 0;
     // Headroom for fan-corner dabs (Krita's paintFan): sharp turns with an
     // orientation-following anisotropic tip insert extra swept dabs. Bounded
     // per emit so the worst case stays small.
@@ -449,6 +465,14 @@ export class BrushEngine {
           // Record the tiles this dab covers (base radius is a superset of the
           // tapered draw radius, so never misses a painted pixel).
           addTilesForBox(this.tiles, tx - r, ty - r, tx + r, ty + r);
+          // Impasto: a dry stamp brush builds relief too (v0.156.0). Until now
+          // only the wet/fluid paths stamped the height field, so `thick-paint`
+          // and `rgba-oil` — the brushes whose whole point is thick oil — had
+          // their texture painted INTO the pixels and never lit as a surface.
+          // Amount rides the dab's alpha: a light, thin pass leaves a thin film.
+          if (impasto > 0) {
+            this.heightDabs.push({ x: tx, y: ty, radius, amount: impasto * 0.1 * alpha });
+          }
         }
       };
 
@@ -521,6 +545,15 @@ export class BrushEngine {
   grainTexture(id: string): WebGLTexture | null {
     const pattern = getGrain(id);
     return pattern ? this.stampRenderer.resolveGrain(pattern) : null;
+  }
+
+  /**
+   * GPU texture for a brush tip id (stamp renderer's cache), or null for an
+   * auto/procedural tip. Used by the wet mixer to shape its dab with the
+   * brush's own tip — blending that keeps the mark's texture.
+   */
+  tipTexture(id: string): { texture: WebGLTexture; rgba: boolean } | null {
+    return this.stampRenderer.tipTexture(getTip(id));
   }
 
   // ── Taper (stroke-end thinning) ──

@@ -72,6 +72,7 @@ uniform float u_tipMode;      // 0 = procedural auto tip, 1 = image tip
 uniform float u_tipRGBA;      // 1.0 = colour tip: sample vec4 (rgb=paint, a=coverage)
 uniform float u_tipBaked;     // 1.0 = paint the tip's baked colours; 0 = tint to picked colour
 uniform float u_tipVariation; // tint mode: how strongly tip value + hue-break enriches the colour
+uniform float u_tipLum;       // tint mode: the tip's own mean luminance (its "middle grey")
 uniform float u_tipHue;       // recolour a colour tip: hue rotation (fraction of the wheel)
 uniform float u_tipSat;       // recolour: saturation multiplier (1 = unchanged)
 uniform float u_tipVal;       // recolour: value/brightness multiplier (1 = unchanged)
@@ -187,10 +188,20 @@ void main() {
       base = tipRgb;                                     // Krita-faithful RGBA
     } else {
       float L = dot(tipRgb, vec3(0.299, 0.587, 0.114));  // tip luminance
-      // Value: overlay-style light/dark ridges (L=0.5 leaves the colour intact).
-      // Hue-break: bleed in the tip's chroma residual for loaded-brush richness.
-      base = v_color * mix(1.0, 2.0 * L, u_tipVariation)
-             + (tipRgb - vec3(L)) * (u_tipVariation * 0.5);
+      // Value: light/dark ridges around the TIP's own mean luminance, so the
+      // picked colour keeps its value and only gains the ridge relief. The old
+      // 2.0*L assumed a mid-grey tip; the oil daubs average ~0.6, so every
+      // colour was pulled toward the tip's warm value and a pale blue or yellow
+      // came out dim and washed — "as if the opacity is down" (artist report).
+      float rel = clamp(L / max(u_tipLum, 0.05), 0.0, 2.0);
+      // Hue-break rides the picked colour's own chroma: a saturated hue carries
+      // the loaded-brush warm/cool break well, a pale tint is just muddied by it
+      // (the ochre residual turning a light blue grey-green was the same report).
+      float mx = max(max(v_color.r, v_color.g), v_color.b);
+      float mn = min(min(v_color.r, v_color.g), v_color.b);
+      float sat = (mx - mn) / max(mx, 1e-4);
+      base = v_color * mix(1.0, rel, u_tipVariation)
+             + (tipRgb - vec3(L)) * (u_tipVariation * 0.5 * mix(0.25, 1.0, sat));
       base = clamp(base, 0.0, 1.0);
     }
   }
@@ -214,6 +225,7 @@ export class StampRenderer {
   private readonly uTipRGBA: WebGLUniformLocation | null;
   private readonly uTipBaked: WebGLUniformLocation | null;
   private readonly uTipVariation: WebGLUniformLocation | null;
+  private readonly uTipLum: WebGLUniformLocation | null;
   private readonly uTipHue: WebGLUniformLocation | null;
   private readonly uTipSat: WebGLUniformLocation | null;
   private readonly uTipVal: WebGLUniformLocation | null;
@@ -233,6 +245,8 @@ export class StampRenderer {
   private readonly tipTextures = new Map<string, WebGLTexture>();
   /** Ids of image tips that carry colour (RGBA), learned when first resolved. */
   private readonly colorTipIds = new Set<string>();
+  /** Mean luminance of each colour tip (see TipMask.lum), learned on resolve. */
+  private readonly tipLums = new Map<string, number>();
   /** Lazily-created GL textures for grain patterns, keyed by pattern id. */
   private readonly grainTextures = new Map<string, WebGLTexture>();
 
@@ -248,6 +262,7 @@ export class StampRenderer {
     this.uTipRGBA = gl.getUniformLocation(this.program, 'u_tipRGBA');
     this.uTipBaked = gl.getUniformLocation(this.program, 'u_tipBaked');
     this.uTipVariation = gl.getUniformLocation(this.program, 'u_tipVariation');
+    this.uTipLum = gl.getUniformLocation(this.program, 'u_tipLum');
     this.uTipHue = gl.getUniformLocation(this.program, 'u_tipHue');
     this.uTipSat = gl.getUniformLocation(this.program, 'u_tipSat');
     this.uTipVal = gl.getUniformLocation(this.program, 'u_tipVal');
@@ -356,6 +371,7 @@ export class StampRenderer {
     gl.uniform1f(this.uTipRGBA, tipIsColor ? 1 : 0);
     gl.uniform1f(this.uTipBaked, tipIsColor && useTipColor ? 1 : 0);
     gl.uniform1f(this.uTipVariation, 0.85);
+    gl.uniform1f(this.uTipLum, this.tipLums.get(tip.id) ?? 0.5);
     gl.uniform1f(this.uTipHue, tipRecolor?.hue ?? 0);
     gl.uniform1f(this.uTipSat, tipRecolor?.sat ?? 1);
     gl.uniform1f(this.uTipVal, tipRecolor?.val ?? 1);
@@ -400,13 +416,24 @@ export class StampRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  /**
+   * GPU texture for an image tip plus whether it carries colour — public so the
+   * wet mixer can shape its dab with the very same tip (textured blending).
+   * Null for auto (procedural) tips, which have no texture to sample.
+   */
+  tipTexture(tip: BrushTip): { texture: WebGLTexture; rgba: boolean } | null {
+    if (tip.kind !== 'image') return null;
+    const texture = this.resolveTip(tip);
+    return texture ? { texture, rgba: this.colorTipIds.has(tip.id) } : null;
+  }
+
   /** Lazily build (and cache) a texture for an image tip: R8 for a plain alpha
    *  mask, RGBA8 (rgb=paint, a=coverage) for a colour tip (records the id). */
   private resolveTip(tip: Extract<BrushTip, { kind: 'image' }>): WebGLTexture | null {
     const cached = this.tipTextures.get(tip.id);
     if (cached) return cached;
     const gl = this.gl;
-    const { size, data, rgb } = tip.generate();
+    const { size, data, rgb, lum } = tip.generate();
     const tex = gl.createTexture();
     if (!tex) return null;
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -422,6 +449,7 @@ export class StampRenderer {
       }
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
       this.colorTipIds.add(tip.id);
+      if (lum !== undefined) this.tipLums.set(tip.id, lum);
     } else {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, size, size, 0, gl.RED, gl.UNSIGNED_BYTE, data);
     }
@@ -464,6 +492,7 @@ export class StampRenderer {
     for (const tex of this.tipTextures.values()) this.gl.deleteTexture(tex);
     for (const tex of this.grainTextures.values()) this.gl.deleteTexture(tex);
     this.tipTextures.clear();
+    this.tipLums.clear();
     this.grainTextures.clear();
   }
 }

@@ -552,6 +552,26 @@ export class PaintEngine {
     if (this.contextLost || !this.activeStroke) return;
     if (this.recorder) this.record('continueStroke', { points });
     this.brushEngine.add(points);
+    this.drainStrokeHeight();
+  }
+
+  /**
+   * Stamp the impasto relief a dry stroke laid down into the owning layer's
+   * height field (v0.156.0). The brush engine records where thick paint went;
+   * the height field lives here. No-op for brushes without `impasto`, and for
+   * erase / mask strokes — neither lays paint down.
+   *
+   * Like the wet path, the field is not in undo history: the compositor gates
+   * relief by the layer's own alpha, so height left behind by an undo shades
+   * nothing (see HeightRenderer's header).
+   */
+  private drainStrokeHeight(): void {
+    if (this.contextLost) return;
+    const dabs = this.brushEngine.takeHeightDabs();
+    const s = this.activeStroke;
+    if (dabs.length === 0 || !s || s.erase || s.maskTarget) return;
+    if (!this.heightRenderer.ensure(s.layerId, this.doc.width, this.doc.height)) return;
+    this.heightRenderer.stamp(s.layerId, dabs);
   }
 
   /** Approximate bytes retained by the undo/redo stacks (diagnostics). */
@@ -588,10 +608,11 @@ export class PaintEngine {
     if (!this.activeStroke) return;
     this.record('endStroke', {});
     const { opacity, erase, layerId, blendMode, maskTarget, settle } = this.activeStroke;
-    this.activeStroke = null;
     // end() flushes any deferred taper tail (which extends the dirty bounds), so
     // read strokeBounds AFTER it, not before.
     this.brushEngine.end();
+    this.drainStrokeHeight(); // the tail's relief too — reads `activeStroke`
+    this.activeStroke = null;
     const bounds = this.brushEngine.strokeBounds;
     if (this.contextLost) return;
     const layer = this.paintLayerById(layerId);
@@ -2024,6 +2045,13 @@ export class PaintEngine {
     pigment: boolean;
     /** Impasto depth per dab (0 = flat); builds the relief height field. */
     impasto: number;
+    /** Tip texture shaping each dab (null = the classic smooth mixer disc). */
+    tip: { texture: WebGLTexture; rgba: boolean } | null;
+    /** Blend strength 0..1: level the relief under the dab instead of building
+     *  it. Mutually exclusive with `impasto` (a blender doesn't pile paint up). */
+    blend: number;
+    /** Last good stroke direction (radians) for the tip's rake. */
+    tipAngle: number;
     sampler: ReturnType<typeof createStrokeSampler>;
     smoother: ReturnType<typeof createSmoother>;
     bounds: { minX: number; minY: number; maxX: number; maxY: number };
@@ -2041,7 +2069,18 @@ export class PaintEngine {
     strength: number,
     color: Rgb | null = null,
     symmetry?: SymmetryTransform[],
-    wet?: { mix: number; load: number; pigment?: boolean; wetness?: number; sizePressure?: number; flowPressure?: number },
+    wet?: {
+      mix: number;
+      load: number;
+      pigment?: boolean;
+      wetness?: number;
+      sizePressure?: number;
+      flowPressure?: number;
+      /** Tip id whose texture shapes each dab (textured blending). */
+      tipId?: string;
+      /** Blend strength 0..1 — level the relief instead of building it. */
+      blend?: number;
+    },
     impasto?: number,
   ): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
@@ -2084,10 +2123,23 @@ export class PaintEngine {
       pigment: wet?.pigment ?? false,
       // Impasto (wet-engine Phase 3): thick paint builds a per-layer height
       // field that the compositor relief-lights. 0/undefined = flat.
+      // Blending wins over impasto: the same brush in blend mode must knock the
+      // relief back, not keep piling it on with its preset's own depth.
       impasto:
-        impasto && impasto > 0 && this.heightRenderer.ensure(layer.id, this.doc.width, this.doc.height)
+        impasto &&
+        impasto > 0 &&
+        !(wet?.blend && wet.blend > 0) &&
+        this.heightRenderer.ensure(layer.id, this.doc.width, this.doc.height)
           ? impasto
           : 0,
+      // Textured blending (v0.156.0): the brush's own tip shapes each mixer dab
+      // so the blend keeps the mark's tooth. Auto tips resolve to null (nothing
+      // to sample) and fall back to the smooth disc.
+      tip: wet?.tipId ? this.brushEngine.tipTexture(wet.tipId) : null,
+      // A blender levels relief rather than laying it down — only meaningful on
+      // a layer that already has a field, so no `ensure` here.
+      blend: Math.min(1, Math.max(0, wet?.blend ?? 0)),
+      tipAngle: 0,
       sampler,
       smoother,
       bounds: { minX: p.x - r, minY: p.y - r, maxX: p.x + r, maxY: p.y + r },
@@ -2123,9 +2175,18 @@ export class PaintEngine {
       this.smudgeRenderer.samplePickup(
         s.layer.framebuffer, this.doc.width, this.doc.height, fromX, fromY, radius,
       );
+      // Bristles rake along the stroke: the tip rotates to the pickup→deposit
+      // direction, held from the previous dab when the move is sub-pixel (an
+      // atan2 of near-zero motion snaps to 0 and makes the tip flick sideways).
+      if (s.tip) {
+        const dx = toX - fromX;
+        const dy = toY - fromY;
+        if (dx * dx + dy * dy > 0.0625) s.tipAngle = Math.atan2(dy, dx);
+      }
       this.smudgeRenderer.drawStamp(
         s.layer.framebuffer, this.doc.width, this.doc.height, toX, toY, radius, strength,
         mask, s.mix, deposit, s.pigment, s.wetness,
+        s.tip ? { ...s.tip, rotation: s.tipAngle } : null,
       );
       const r = radius + 1;
       s.bounds.minX = Math.min(s.bounds.minX, toX - r);
@@ -2134,6 +2195,8 @@ export class PaintEngine {
       s.bounds.maxY = Math.max(s.bounds.maxY, toY + r);
     };
     const heightDabs: HeightDab[] = [];
+    /** Blender dabs: they level the relief they cross instead of adding to it. */
+    const blendDabs: HeightDab[] = [];
     for (const raw of points) {
       for (const stamp of s.sampler.add(s.smoother.next(raw))) {
         // Remaining load → how much fresh reservoir paint this dab deposits;
@@ -2148,11 +2211,15 @@ export class PaintEngine {
             smear(a.x, a.y, b.x, b.y, deposit, radius, strength);
             if (s.impasto > 0)
               heightDabs.push({ x: b.x, y: b.y, radius, amount: s.impasto * 0.14 * deposit });
+            else if (s.blend > 0)
+              blendDabs.push({ x: b.x, y: b.y, radius, amount: strength });
           }
         } else {
           smear(s.prev.x, s.prev.y, stamp.x, stamp.y, deposit, radius, strength);
           if (s.impasto > 0)
             heightDabs.push({ x: stamp.x, y: stamp.y, radius, amount: s.impasto * 0.14 * deposit });
+          else if (s.blend > 0)
+            blendDabs.push({ x: stamp.x, y: stamp.y, radius, amount: strength });
         }
         // Drift the reservoir toward the canvas, and drain the paint actually
         // used (none when mix = 1, so a pure smear never depletes).
@@ -2162,6 +2229,10 @@ export class PaintEngine {
       }
     }
     if (heightDabs.length > 0) this.heightRenderer.stamp(s.layer.id, heightDabs);
+    // Per-dab flatten is deliberately small: a stroke lays down dozens of dabs,
+    // so a big per-dab figure would erase the impasto in one pass instead of
+    // knocking it back the way a blender worked over paint does.
+    if (blendDabs.length > 0) this.heightRenderer.smooth(s.layer.id, blendDabs, s.blend * 0.12);
     this.options.onNeedsRender?.();
   }
 
@@ -5614,6 +5685,16 @@ export class PaintEngine {
    * Eyedropper: composite the visible document into the scratch buffer and
    * read the pixel at the given document point. Returns "#rrggbb" or null
    * (outside the document / fully transparent).
+   *
+   * Sampled WITH the surface lighting (`surface = true`) — impasto relief and
+   * the paper's visible tooth — because an eyedropper must return the colour
+   * the artist is looking at. Sampling the unshaded composite made picking off
+   * one's own painting land somewhere else entirely (artist report): relief
+   * shades a thick stroke by ±38% and the tooth darkens by up to 16%, so the
+   * "same" colour came back visibly lighter than the pixel under the loupe.
+   * Reference *images* picked fine, which is exactly the tell — they carry no
+   * relief. Other samplers (adjustment sources, brush capture) still read the
+   * unshaded document: they consume pixels, not what the eye sees.
    */
   pickColor(point: { x: number; y: number }): string | null {
     if (this.contextLost) return null;
@@ -5621,7 +5702,7 @@ export class PaintEngine {
     const y = Math.floor(point.y);
     if (x < 0 || y < 0 || x >= this.doc.width || y >= this.doc.height) return null;
 
-    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer);
+    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, true);
     const gl = this.gl;
     const float = isFloatColor(gl);
     const px: Uint8Array | Float32Array = float ? new Float32Array(4) : new Uint8Array(4);

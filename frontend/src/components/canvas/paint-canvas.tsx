@@ -2643,6 +2643,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             wetness?: number;
             sizePressure?: number;
             flowPressure?: number;
+            tipId?: string;
+            blend?: number;
           };
           sym: ReturnType<typeof strokeSymmetry>;
         };
@@ -4112,6 +4114,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             load: eb.wet.load,
             pigment: eb.wet.pigment,
             wetness: eb.wet.wetness,
+            // Textured wet dab: the brush's own tip shapes the mixer stamp, so
+            // blending keeps the mark's tooth instead of wiping it smooth.
+            tipId: eb.wet.tip ? eb.tipId : undefined,
+            blend: eb.wet.blend,
             // Carry the brush's pressure dynamics into the wet path, so a brush
             // pen keeps its taper when you wet it (the scalar knobs, plus the
             // global force-pressure overrides — the wet path has no dab loop to

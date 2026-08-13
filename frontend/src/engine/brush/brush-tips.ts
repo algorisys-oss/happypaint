@@ -25,6 +25,14 @@ export interface TipMask {
    * mask (`data` only).
    */
   rgb?: Uint8Array;
+  /**
+   * Mean luminance of `rgb` over the covered pixels (0..1) — the tip's own
+   * "middle grey". Tint mode divides by it so the tip's ridges modulate the
+   * picked colour *around* it instead of dragging every colour toward the tip's
+   * own value (a pale blue used to come out washed and dim — artist report).
+   * Only meaningful with `rgb`.
+   */
+  lum?: number;
 }
 
 export type BrushTip =
@@ -286,6 +294,8 @@ function paintDaub(seed: string, streakN: number, ridge: number, zoneCols: numbe
   const rng = mulberry32(hashSeed(seed)); // deterministic so replays/thumbs match
   const data = new Uint8Array(s * s);
   const rgb = new Uint8Array(s * s * 3);
+  let lumSum = 0;
+  let lumN = 0;
   // Horizontal bristle streaks (a flat brush dragged sideways): each carries a
   // value so ridges read lighter/darker like impasto catching light.
   const streaks = Array.from({ length: streakN }, () => ({
@@ -337,14 +347,30 @@ function paintDaub(seed: string, streakN: number, ridge: number, zoneCols: numbe
         b += z.col[2] * w;
         wsum += w;
       }
-      // Ridge value lightens/darkens the picked-up colour (impasto shading).
-      const shade = 1 - ridge + ridge * (0.6 + 0.8 * v);
-      rgb[idx * 3] = Math.round(Math.min(1, (r / wsum) * shade) * 255);
-      rgb[idx * 3 + 1] = Math.round(Math.min(1, (g / wsum) * shade) * 255);
-      rgb[idx * 3 + 2] = Math.round(Math.min(1, (b / wsum) * shade) * 255);
+      // Ridge value lightens AND darkens the picked-up colour. Centred on 1.0
+      // (v = 0.75, the mid of the streak range) on purpose: the old curve was
+      // 1.02..1.28, i.e. every ridge brightened and none ever fell into shadow,
+      // so the daub read as a pale-edged smear. Real thick paint is legible
+      // because the furrows between ridges sit in *shadow* — Rebelle's thick
+      // brush is dark-shadowed where ours was light-edged (artist comparison).
+      const shade = 1 + ridge * (v - 0.75) * 1.6;
+      // The daub's rim is the lip of the paint: it turns away from the light, so
+      // it darkens as the envelope falls off rather than just fading out.
+      const rim = 1 - 0.28 * ridge * (1 - env);
+      const sh = shade * rim;
+      const cr = Math.min(1, Math.max(0, (r / wsum) * sh));
+      const cg = Math.min(1, Math.max(0, (g / wsum) * sh));
+      const cb = Math.min(1, Math.max(0, (b / wsum) * sh));
+      rgb[idx * 3] = Math.round(cr * 255);
+      rgb[idx * 3 + 1] = Math.round(cg * 255);
+      rgb[idx * 3 + 2] = Math.round(cb * 255);
+      // Coverage-weighted mean luminance = the tip's own middle value (see
+      // TipMask.lum); tint mode modulates the picked colour around it.
+      lumSum += (0.299 * cr + 0.587 * cg + 0.114 * cb) * cov;
+      lumN += cov;
     }
   }
-  return { size: s, data, rgb };
+  return { size: s, data, rgb, lum: lumN > 0 ? lumSum / lumN : 0.5 };
 }
 
 // Warm oil palette (ochre / raw umber / olive / cream / sienna) — a versatile

@@ -104,6 +104,22 @@ interface BrushUiState {
   wetness: number;
   wetLoad: number;
   wetMix: number;
+  /**
+   * Blend mode (v0.156.0) — the same brush, blending instead of depositing:
+   * it runs through the wet mixer with its OWN tip shaping each dab (so the
+   * mark keeps its texture), pulls its colour from the canvas, and levels the
+   * impasto it crosses rather than piling more on. Rebelle's blend brush, and
+   * the missing half of oil painting: Wet ("Oil") is dilution, Load
+   * ("Pigment") is how much of your colour still goes down.
+   */
+  blend: boolean;
+  /**
+   * True when turning Blend ON is what made this brush wet (it was dry). Turning
+   * Blend off then puts it back to dry — without this, toggling the blender on
+   * and off silently converted a dry brush into a wet one, which reads as the
+   * brush breaking (its tip colour and texture quietly stop applying).
+   */
+  blendWetted: boolean;
   /** Wet-engine fluid brush (live watercolor): water per dab (0 = not a fluid
    *  brush) and pigment load (0 = pure water). Seeded from the preset. */
   fluidWater: number;
@@ -149,7 +165,9 @@ interface BrushUiState {
 }
 
 /** Wet settings from a brush, honouring the legacy scalar `wetMix` (old saved brushes). */
-function wetFrom(b: BrushSettings): { wetness: number; load: number; mix: number } {
+function wetFrom(
+  b: BrushSettings,
+): { wetness: number; load: number; mix: number; blend?: number } {
   if (b.wet) return b.wet;
   const legacy = (b as { wetMix?: number }).wetMix;
   if (legacy && legacy > 0) return { wetness: 0.75, load: 1, mix: 1 - legacy };
@@ -226,6 +244,8 @@ const [state, setState] = createStore<BrushUiState>({
   wetness: firstWet.wetness,
   wetLoad: firstWet.load,
   wetMix: firstWet.mix,
+  blend: (firstWet.blend ?? 0) > 0,
+  blendWetted: false,
   fluidWater: firstFluid.water,
   fluidPigment: firstFluid.pigment,
   fluidRewet: firstFluid.rewet ?? 0,
@@ -283,6 +303,8 @@ export function setPreset(presetId: string): void {
     wetness: presetWet.wetness,
     wetLoad: presetWet.load,
     wetMix: presetWet.mix,
+    blend: (presetWet.blend ?? 0) > 0,
+    blendWetted: false,
     fluidWater: preset.fluid?.water ?? 0,
     fluidPigment: preset.fluid?.pigment ?? 0,
     fluidRewet: preset.fluid?.rewet ?? 0,
@@ -356,6 +378,8 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     wetness: bWet.wetness,
     wetLoad: bWet.load,
     wetMix: bWet.mix,
+    blend: (bWet.blend ?? 0) > 0,
+    blendWetted: false,
     fluidWater: b.fluid?.water ?? 0,
     fluidPigment: b.fluid?.pigment ?? 0,
     fluidRewet: b.fluid?.rewet ?? 0,
@@ -666,6 +690,25 @@ export function setWetMix(v: number): void {
   setState('wetMix', Math.min(1, Math.max(0, v)));
 }
 
+/**
+ * Turn the current brush into a blender (and back). Switching it on gives a dry
+ * brush usable blending defaults rather than leaving it inert: full Oil (a
+ * blender's whole job is dragging the paint that's there) and a light 20%
+ * Pigment — the thin glaze an oil painter blends with. Switching it off leaves
+ * the sliders alone: a brush that was wet before stays wet.
+ */
+export function setBlend(on: boolean): void {
+  if (on) {
+    if (state.wetness > 0) setState('blend', true);
+    else setState({ blend: true, wetness: 1, wetLoad: 0.2, blendWetted: true });
+  } else if (state.blendWetted) {
+    // It was a dry brush before we wetted it for blending — give it back dry.
+    setState({ blend: false, wetness: 0, blendWetted: false });
+  } else {
+    setState('blend', false);
+  }
+}
+
 export function setFluidWater(v: number): void {
   setState('fluidWater', Math.min(2, Math.max(0, v)));
 }
@@ -864,7 +907,17 @@ export function effectiveBrush(): BrushSettings {
         : undefined,
     wet:
       state.wetness > 0
-        ? { wetness: state.wetness, load: state.wetLoad, mix: state.wetMix, pigment: base.wet?.pigment }
+        ? {
+            wetness: state.wetness,
+            load: state.wetLoad,
+            // Blending pulls its colour from the canvas: Pigment (Load) is the
+            // only share of your own colour that goes down, so the canvas share
+            // is the rest. Off, the Mix slider stays the artist's to set.
+            mix: state.blend ? 1 - state.wetLoad : state.wetMix,
+            pigment: base.wet?.pigment,
+            // A blender keeps the brush's texture and knocks impasto back.
+            ...(state.blend ? { tip: true, blend: 1 } : { tip: base.wet?.tip, blend: base.wet?.blend }),
+          }
         : undefined,
     fluid:
       // A brush is "fluid" when it carries water OR is a pure air stream

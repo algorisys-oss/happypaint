@@ -111,6 +111,7 @@ import {
   setTaperExit,
   setTiltStrength,
   setTip,
+  setBlend,
   setWetLoad,
   setWetMix,
   setFluidWater,
@@ -355,8 +356,9 @@ const BrushTryView: Component = () => {
  */
 const BrushControls: Component = () => {
   // Any wetness routes the whole stroke through the wet mixer (smudge pickup)
-  // instead of the tip-stamp shader, so everything the stamp shader owns — tip
-  // texture, grain, document paper, the dual-brush mask — silently does nothing.
+  // instead of the tip-stamp shader, so most of what the stamp shader owns —
+  // grain, document paper, the dual-brush mask — silently does nothing. (Blend
+  // is the exception: it shapes the mixer dab with the brush's own tip.)
   // Say so rather than leaving dead sliders (artist report: "I used all the dual
   // brushes one by one and see no difference").
   const wetBypass = () => brushState.wetness > 0;
@@ -969,8 +971,26 @@ const BrushControls: Component = () => {
 
       <section class="brush-section">
         <h4 class="brush-section__title">Wet</h4>
-        <label class="brush-panel__row" data-tip="Wet — dilution: how much of the canvas colour the brush drags along (0 = dry, no pickup). Does NOT set the mark's opacity — Load and Opacity do.">
-          <span class="brush-panel__name">Wet</span>
+        <label class="brush-panel__row" data-tip="Blender — the same brush, blending instead of painting: it keeps its own tip texture, takes its colour from the canvas, and softens the impasto it crosses instead of adding more. Pigment is how much of your colour still goes down (20% = a glaze); Oil is how much paint it drags. (Not the same as the brush Blend MODE above, which is compositing.)">
+          <span class="brush-panel__name">Blender</span>
+          <button
+            type="button"
+            class="toolbar__value"
+            title={brushState.blend ? 'Blending — click to paint normally' : 'Paint — click to blend'}
+            onClick={() => setBlend(!brushState.blend)}
+          >
+            {brushState.blend ? 'On' : 'Off'}
+          </button>
+        </label>
+        <label
+          class="brush-panel__row"
+          data-tip={
+            brushState.blend
+              ? 'Oil — dilution: how much of the canvas paint the brush drags along as it blends'
+              : "Wet — dilution: how much of the canvas colour the brush drags along (0 = dry, no pickup). Does NOT set the mark's opacity — Load and Opacity do."
+          }
+        >
+          <span class="brush-panel__name">{brushState.blend ? 'Oil' : 'Wet'}</span>
           <input
             type="range"
             min="0"
@@ -981,8 +1001,15 @@ const BrushControls: Component = () => {
           <span class="toolbar__value">{Math.round(brushState.wetness * 100)}%</span>
         </label>
         <Show when={brushState.wetness > 0}>
-          <label class="brush-panel__row" data-tip="Load — paint on the brush: drives the mark's opacity and contrast, and runs out along the stroke into a pure smear">
-            <span class="brush-panel__name">Load</span>
+          <label
+            class="brush-panel__row"
+            data-tip={
+              brushState.blend
+                ? 'Pigment — how much of your colour the blender lays down (0 = pure blending, 20% = a thin glaze)'
+                : "Load — paint on the brush: drives the mark's opacity and contrast, and runs out along the stroke into a pure smear"
+            }
+          >
+            <span class="brush-panel__name">{brushState.blend ? 'Pigment' : 'Load'}</span>
             <input
               type="range"
               min="0"
@@ -992,17 +1019,20 @@ const BrushControls: Component = () => {
             />
             <span class="toolbar__value">{Math.round(brushState.wetLoad * 100)}%</span>
           </label>
-          <label class="brush-panel__row" data-tip="Mix — canvas vs brush colour (0 = brush paint, 100 = all canvas pickup)">
-            <span class="brush-panel__name">Mix</span>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              value={Math.round(brushState.wetMix * 100)}
-              onInput={(e) => setWetMix(Number(e.currentTarget.value) / 100)}
-            />
-            <span class="toolbar__value">{Math.round(brushState.wetMix * 100)}%</span>
-          </label>
+          {/* Mix is derived from Pigment while blending (canvas gets the rest). */}
+          <Show when={!brushState.blend}>
+            <label class="brush-panel__row" data-tip="Mix — canvas vs brush colour (0 = brush paint, 100 = all canvas pickup)">
+              <span class="brush-panel__name">Mix</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={Math.round(brushState.wetMix * 100)}
+                onInput={(e) => setWetMix(Number(e.currentTarget.value) / 100)}
+              />
+              <span class="toolbar__value">{Math.round(brushState.wetMix * 100)}%</span>
+            </label>
+          </Show>
         </Show>
       </section>
 
@@ -1159,8 +1189,9 @@ const BrushControls: Component = () => {
         </h4>
         <Show when={wetBypass()}>
           <p class="brush-section__note">
-            No effect while Wet is above 0 — the wet mixer lays down round dabs
-            and never runs the tip stamp the mask would carve. Set Wet to 0.
+            No effect while Wet is above 0 — the wet mixer shapes its dab
+            directly (from the brush tip while blending, else a plain disc) and
+            never runs the tip stamp the mask would carve. Set Wet to 0.
           </p>
         </Show>
         <div class="brush-panel__tips" role="group" aria-label="Dual brush mask">

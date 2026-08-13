@@ -60,6 +60,10 @@ uniform float u_deposit;        // remaining load 0..1 (scales the reservoir sha
 uniform float u_wet;            // 0..1 smear: how much picked-up canvas paint carries
 uniform float u_pigment;        // 1.0 = subtractive pigment mix, 0.0 = RGB lerp
 uniform float u_linear;         // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
+uniform sampler2D u_tip;        // brush tip mask (R8 alpha, or RGBA colour tip)
+uniform float u_tipMode;        // 1.0 = shape the dab with the tip instead of a plain disc
+uniform float u_tipRGBA;        // 1.0 = colour tip: coverage is in .a, not .r
+uniform vec2 u_tipRot;          // cos/sin of the dab rotation (bristles rake along the stroke)
 in vec2 v_local;
 in vec2 v_maskUv;
 out vec4 outColor;
@@ -69,6 +73,17 @@ void main() {
   float d = length(v_local);
   float cov = (1.0 - smoothstep(u_hardness, 1.0, d)) * u_strength;
   cov *= mix(1.0, texture(u_mask, v_maskUv).r, u_useMask);
+  // Textured blending (v0.156.0): the wet dab is a plain radial disc, which is
+  // why every wet/blender brush used to erase the paint's texture as it mixed —
+  // an oil blender must leave bristle streaks, not a smooth wipe. Shaping the
+  // dab with the brush's own tip (rotated with the stroke, like the dry stamp
+  // path) blends the colour AND keeps the tooth of the mark.
+  if (u_tipMode > 0.5) {
+    vec2 tl = vec2(v_local.x * u_tipRot.x + v_local.y * u_tipRot.y,
+                   -v_local.x * u_tipRot.y + v_local.y * u_tipRot.x);
+    vec4 tx = texture(u_tip, tl * 0.5 + 0.5);
+    cov *= u_tipRGBA > 0.5 ? tx.a : tx.r;
+  }
   vec4 p = texture(u_pickup, v_local * 0.5 + 0.5); // premultiplied picked colour
   vec3 rc = texture(u_reservoir, vec2(0.5)).rgb;   // straight reservoir colour
   // Confidence-blend toward the reservoir at very low alpha: unpremultiplying
@@ -148,6 +163,10 @@ export class SmudgeRenderer {
   private readonly uDeposit: WebGLUniformLocation | null;
   private readonly uWet: WebGLUniformLocation | null;
   private readonly uPigment: WebGLUniformLocation | null;
+  private readonly uTip: WebGLUniformLocation | null;
+  private readonly uTipMode: WebGLUniformLocation | null;
+  private readonly uTipRGBA: WebGLUniformLocation | null;
+  private readonly uTipRot: WebGLUniformLocation | null;
   private readonly uResPickup: WebGLUniformLocation | null;
   private readonly uResPrev: WebGLUniformLocation | null;
   private readonly uResRate: WebGLUniformLocation | null;
@@ -168,6 +187,10 @@ export class SmudgeRenderer {
     this.uDeposit = gl.getUniformLocation(this.program, 'u_deposit');
     this.uWet = gl.getUniformLocation(this.program, 'u_wet');
     this.uPigment = gl.getUniformLocation(this.program, 'u_pigment');
+    this.uTip = gl.getUniformLocation(this.program, 'u_tip');
+    this.uTipMode = gl.getUniformLocation(this.program, 'u_tipMode');
+    this.uTipRGBA = gl.getUniformLocation(this.program, 'u_tipRGBA');
+    this.uTipRot = gl.getUniformLocation(this.program, 'u_tipRot');
 
     this.reservoirProgram = createProgram(gl, RESERVOIR_VERTEX_SRC, RESERVOIR_FRAGMENT_SRC);
     this.uResPickup = gl.getUniformLocation(this.reservoirProgram, 'u_pickup');
@@ -283,6 +306,9 @@ export class SmudgeRenderer {
    * coverage (the brush's opacity, or the smudge tool's strength); `mix` 0 =
    * reservoir paint, 1 = canvas pickup; `deposit` is the remaining load; `wet`
    * scales the canvas pickup's alpha (1 = the pure smudge tool).
+   *
+   * `tip` shapes the dab with the brush's tip mask (rotated by `tip.rotation`)
+   * instead of a plain disc — a textured blender. Null = the classic smooth dab.
    */
   drawStamp(
     layerFramebuffer: WebGLFramebuffer,
@@ -297,6 +323,7 @@ export class SmudgeRenderer {
     deposit = 1,
     pigment = false,
     wet = 1,
+    tip: { texture: WebGLTexture; rgba: boolean; rotation: number } | null = null,
   ): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
@@ -315,6 +342,12 @@ export class SmudgeRenderer {
     gl.uniform1f(this.uWet, Math.min(1, Math.max(0, wet)));
     gl.uniform1f(this.uPigment, pigment ? 1 : 0);
     gl.uniform1f(gl.getUniformLocation(this.program, 'u_linear'), isFloatColor(gl) ? 1 : 0);
+    gl.uniform1f(this.uTipMode, tip ? 1 : 0);
+    gl.uniform1f(this.uTipRGBA, tip?.rgba ? 1 : 0);
+    gl.uniform2f(this.uTipRot, Math.cos(tip?.rotation ?? 0), Math.sin(tip?.rotation ?? 0));
+    gl.uniform1i(this.uTip, 3);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, tip?.texture ?? null);
     gl.uniform1f(this.uUseMask, mask ? 1 : 0);
     gl.uniform1i(this.uMask, 1);
     gl.activeTexture(gl.TEXTURE1);

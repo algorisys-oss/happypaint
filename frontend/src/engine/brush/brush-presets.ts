@@ -144,6 +144,20 @@ export interface BrushSettings {
      * `engine/color/pigment.ts`. Default false (legacy RGB lerp).
      */
     pigment?: boolean;
+    /**
+     * Shape the wet dab with the brush's own **tip** instead of a plain radial
+     * disc, rotated along the stroke (v0.156.0). This is what lets a brush blend
+     * paint *and keep its texture* — the smooth dab is why blending used to wipe
+     * every mark's tooth away. Off = the classic smooth mixer dab.
+     */
+    tip?: boolean;
+    /**
+     * Blend mode (0..1): the dab levels the impasto relief it passes over rather
+     * than building it, taking this fraction of the height off at full coverage.
+     * The rest is a smoothing pass, so ridges soften instead of vanishing — an
+     * oil blender knocking back impasto while the texture survives.
+     */
+    blend?: number;
   };
   /**
    * Opacity linearization (0..1, default 0.9). Rescales each dab's alpha so a
@@ -1918,7 +1932,17 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.3,
     pressureCurve: 1.0,
     tipId: 'oil-daub',
+    // Body colour sits ON the canvas and fills its tooth — only a scumble skips
+    // over the weave. At full response the paper cut the daub into white speckle,
+    // which read as "light colours come out transparent" (artist report): the
+    // pits stayed canvas-white and swallowed a pale blue or yellow. A light bite
+    // still breaks the stroke's edge where the paint runs thin.
+    paperResponse: 0.25,
     dynamics: { rotation: { source: 'angle' } },
+    // Relief, not just painted-on ridges: the daub's own coverage builds the
+    // height field, so the compositor lights the slab with real highlights AND
+    // shadows (Rebelle's thick brush reads as shadow, ours only ever lightened).
+    impasto: { depth: 0.7 },
   },
   {
     // RGBA Oil — the same colour tip in *baked* mode (`useTipColor`): it paints
@@ -1941,7 +1965,35 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     pressureCurve: 1.0,
     tipId: 'impasto-daub',
     useTipColor: true,
+    paperResponse: 0.25, // thick oil fills the tooth — see `thick-paint`
     dynamics: { rotation: { source: 'angle' } },
+    impasto: { depth: 1 }, // palette-knife slab: the deepest relief we build
+  },
+  {
+    // Oil Blender — the blending half of oil painting (v0.156.0). Runs through
+    // the wet mixer like `fan-blender`, but its dab is shaped by the bristle
+    // *tip* and raked along the stroke, so it pulls colour together while the
+    // brush marks stay legible — and it levels the impasto it crosses instead
+    // of piling more on. The smudge tool smears texture away; this keeps it.
+    // Pigment (Load) 20% is the thin glaze an oil painter blends with; push it
+    // up to lay more of your own colour in as you go.
+    id: 'oil-blender',
+    name: 'Oil Blender',
+    category: 'Paint',
+    size: 34,
+    spacing: 0.04,
+    hardness: 0.4,
+    flow: 1,
+    opacity: 0.9,
+    sizePressure: 0.35,
+    flowPressure: 0.5, // press harder = a stronger blend
+    smoothing: 0.25,
+    wash: false,
+    tiltStrength: 0.3,
+    pressureCurve: 1.0,
+    tipId: 'bristle',
+    dynamics: { rotation: { source: 'angle' } },
+    wet: { wetness: 1, load: 0.2, mix: 0.8, pigment: true, tip: true, blend: 1 },
   },
   {
     // Dry Scumbler — a dry expressive bristle for scumbling and broken-colour

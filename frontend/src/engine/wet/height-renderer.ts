@@ -47,6 +47,48 @@ void main() {
   outColor = vec4(cov, 0.0, 0.0, 0.0); // additive build-up
 }`;
 
+// Blend pass (v0.156.0): a blender drags wet paint across the surface — it
+// levels the ridges it passes over without wiping them flat. Each dab mixes the
+// field toward its local 5-tap average and takes a little off the top, weighted
+// by the dab's own coverage, reading a scratch copy so the source is stable.
+// `u_flatten` is how much of the height the pass removes at full coverage; the
+// smoothing is what keeps the *texture* (Rebelle's blend brush "removes some of
+// the impasto while still keeping some texture" — the artist's description).
+const SMOOTH_VERT = `#version 300 es
+in vec2 a_corner;
+in vec4 a_dab;                 // cx, cy (doc px), radius, amount
+uniform vec2 u_docSize;
+out vec2 v_local;
+out vec2 v_uv;
+out float v_amount;
+void main() {
+  v_local = a_corner;
+  v_amount = a_dab.w;
+  vec2 pos = a_dab.xy + a_corner * a_dab.z;
+  v_uv = pos / u_docSize;
+  gl_Position = vec4(pos / u_docSize * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const SMOOTH_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;       // scratch copy of the field
+uniform vec2 u_texel;          // 1 / doc size
+uniform float u_flatten;       // 0..1 height removed at full dab weight
+in vec2 v_local;
+in vec2 v_uv;
+in float v_amount;
+out vec4 outColor;
+void main() {
+  float c = texture(u_src, v_uv).r;
+  float l = texture(u_src, v_uv - vec2(u_texel.x, 0.0)).r;
+  float r = texture(u_src, v_uv + vec2(u_texel.x, 0.0)).r;
+  float u = texture(u_src, v_uv - vec2(0.0, u_texel.y)).r;
+  float d = texture(u_src, v_uv + vec2(0.0, u_texel.y)).r;
+  float avg = (c + l + r + u + d) * 0.2;
+  float k = clamp((1.0 - smoothstep(0.35, 1.0, length(v_local))) * v_amount, 0.0, 1.0);
+  outColor = vec4(mix(c, avg * (1.0 - u_flatten), k), 0.0, 0.0, 0.0);
+}`;
+
 // Fullscreen additive copy — merge-down / duplicate move height across fields.
 const COPY_VERT = `#version 300 es
 layout(location = 0) in vec2 a_corner;
@@ -139,6 +181,13 @@ export class HeightRenderer {
   readonly supported: boolean;
   private program!: WebGLProgram;
   private uDocSize: WebGLUniformLocation | null = null;
+  private smoothProgram!: WebGLProgram;
+  private smoothVao!: WebGLVertexArrayObject;
+  private uSmoothDocSize: WebGLUniformLocation | null = null;
+  private uSmoothTexel: WebGLUniformLocation | null = null;
+  private uSmoothFlatten: WebGLUniformLocation | null = null;
+  /** Scratch copy the blend pass reads while it writes the field (lazily made). */
+  private smoothScratch: Field | null = null;
   private copyProgram!: WebGLProgram;
   private xformProgram!: WebGLProgram;
   private uXformMatrix: WebGLUniformLocation | null = null;
@@ -194,14 +243,20 @@ export class HeightRenderer {
     gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_src'), 0);
     gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_mask'), 1);
     gl.useProgram(null);
+    this.smoothProgram = createProgram(gl, SMOOTH_VERT, SMOOTH_FRAG);
+    this.uSmoothDocSize = gl.getUniformLocation(this.smoothProgram, 'u_docSize');
+    this.uSmoothTexel = gl.getUniformLocation(this.smoothProgram, 'u_texel');
+    this.uSmoothFlatten = gl.getUniformLocation(this.smoothProgram, 'u_flatten');
     const vao = gl.createVertexArray();
     const copyVao = gl.createVertexArray();
     const xformVao = gl.createVertexArray();
+    const smoothVao = gl.createVertexArray();
     const dabBuffer = gl.createBuffer();
     const cornerBuf = gl.createBuffer();
     const unitQuadBuf = gl.createBuffer();
-    if (!vao || !copyVao || !xformVao || !dabBuffer || !cornerBuf || !unitQuadBuf)
+    if (!vao || !copyVao || !xformVao || !smoothVao || !dabBuffer || !cornerBuf || !unitQuadBuf)
       throw new Error('height buffers failed');
+    this.smoothVao = smoothVao;
     this.vao = vao;
     this.copyVao = copyVao;
     this.xformVao = xformVao;
@@ -218,6 +273,17 @@ export class HeightRenderer {
     gl.enableVertexAttribArray(dabLoc);
     gl.vertexAttribPointer(dabLoc, 4, gl.FLOAT, false, HeightRenderer.DAB_FLOATS * 4, 0);
     gl.vertexAttribDivisor(dabLoc, 1);
+    // Blend pass: same instanced dab layout as the stamp pass, own program.
+    gl.bindVertexArray(smoothVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
+    const smoothCorner = gl.getAttribLocation(this.smoothProgram, 'a_corner');
+    gl.enableVertexAttribArray(smoothCorner);
+    gl.vertexAttribPointer(smoothCorner, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, dabBuffer);
+    const smoothDab = gl.getAttribLocation(this.smoothProgram, 'a_dab');
+    gl.enableVertexAttribArray(smoothDab);
+    gl.vertexAttribPointer(smoothDab, 4, gl.FLOAT, false, HeightRenderer.DAB_FLOATS * 4, 0);
+    gl.vertexAttribDivisor(smoothDab, 1);
     gl.bindVertexArray(copyVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuf);
     const copyCorner = gl.getAttribLocation(this.copyProgram, 'a_corner');
@@ -369,6 +435,78 @@ export class HeightRenderer {
     }
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bump(layerId);
+  }
+
+  /**
+   * Blend pass: level (and slightly lower) the relief under `dabs` instead of
+   * building it up — what a blender does to wet paint. `flatten` 0..1 is how
+   * much height a full-weight dab takes off; the rest is smoothing, which is
+   * what preserves the texture while softening the ridge.
+   *
+   * A no-op on a layer with no relief. Reads a scratch copy of the touched
+   * region so the 5-tap average sees a stable source; dabs inside one call read
+   * the same copy, so heavy overlap within a single batch levels slightly less
+   * than dab-by-dab would — invisible over a stroke's worth of passes.
+   */
+  smooth(layerId: string, dabs: HeightDab[], flatten: number): void {
+    const field = this.fields.get(layerId);
+    if (!field || dabs.length === 0 || !this.width || !this.height) return;
+    if (!this.smoothScratch) {
+      this.smoothScratch = this.allocField();
+      if (!this.smoothScratch) return;
+    }
+    const scratch = this.smoothScratch;
+    const gl = this.gl;
+    // Copy just the dabs' bounding box — a full-document copy per pointer move
+    // would cost more bandwidth than the whole stroke.
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const d of dabs) {
+      minX = Math.min(minX, d.x - d.radius - 1);
+      minY = Math.min(minY, d.y - d.radius - 1);
+      maxX = Math.max(maxX, d.x + d.radius + 1);
+      maxY = Math.max(maxY, d.y + d.radius + 1);
+    }
+    const x0 = Math.max(0, Math.floor(minX));
+    const y0 = Math.max(0, Math.floor(minY));
+    const x1 = Math.min(this.width, Math.ceil(maxX));
+    const y1 = Math.min(this.height, Math.ceil(maxY));
+    if (x1 <= x0 || y1 <= y0) return;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, field.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scratch.fbo);
+    gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, field.fbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.smoothProgram);
+    gl.uniform2f(this.uSmoothDocSize, this.width, this.height);
+    gl.uniform2f(this.uSmoothTexel, 1 / this.width, 1 / this.height);
+    gl.uniform1f(this.uSmoothFlatten, Math.min(1, Math.max(0, flatten)));
+    gl.uniform1i(gl.getUniformLocation(this.smoothProgram, 'u_src'), 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, scratch.tex);
+    gl.disable(gl.BLEND); // the pass writes the mixed height, it doesn't accumulate
+    gl.bindVertexArray(this.smoothVao);
+    for (let start = 0; start < dabs.length; start += HeightRenderer.DAB_BATCH) {
+      const n = Math.min(HeightRenderer.DAB_BATCH, dabs.length - start);
+      for (let i = 0; i < n; i++) {
+        const d = dabs[start + i];
+        const o = i * HeightRenderer.DAB_FLOATS;
+        this.dabData[o] = d.x;
+        this.dabData[o + 1] = d.y;
+        this.dabData[o + 2] = d.radius;
+        this.dabData[o + 3] = d.amount;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dabBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.dabData.subarray(0, n * HeightRenderer.DAB_FLOATS));
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    }
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.bump(layerId);
   }
@@ -603,6 +741,12 @@ export class HeightRenderer {
 
   releaseAll(): void {
     for (const id of [...this.fields.keys()]) this.release(id);
+    // The blend scratch is doc-sized too, so it dies with the fields.
+    if (this.smoothScratch) {
+      this.gl.deleteFramebuffer(this.smoothScratch.fbo);
+      this.gl.deleteTexture(this.smoothScratch.tex);
+      this.smoothScratch = null;
+    }
     this.width = this.height = 0;
   }
 
@@ -610,6 +754,7 @@ export class HeightRenderer {
     this.releaseAll();
     if (this.supported) {
       this.gl.deleteProgram(this.program);
+      this.gl.deleteProgram(this.smoothProgram);
       this.gl.deleteProgram(this.copyProgram);
       this.gl.deleteProgram(this.xformProgram);
       this.gl.deleteProgram(this.maskClearProgram);

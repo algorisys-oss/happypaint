@@ -304,7 +304,7 @@ const Docs: Component = () => {
               { k: 'Text (T)', v: 'Editable, resolution-independent text layers (see the Text section).' },
               { k: 'Pen (P)', v: 'Draws editable vector paths (a path layer, re-strokeable with any brush). Two modes (the Anchor | Curve pill in the options row): Anchor — click to drop corner points, click-drag for smooth Bézier curves; Curvature — just tap a series of points and a smooth curve is fitted through them. Finish the path the same way in both modes: click back on the first point to close it, double-tap (or press Enter) to finish it open, Backspace removes the last point, Esc cancels. Options: Fill the closed path, Snap anchors to the grid/guides, Constrain handles to 45° (the keyboard-free stand-in for Shift), and a tablet edit mode (move / add / delete / corner⇄smooth points). Convert to paint layer to bake it to pixels.' },
               { k: 'Selections', v: 'Rectangle (M), ellipse, lasso (L), polygon, and magic wand (W). Everything outside the selection is protected.' },
-              { k: 'Eyedropper', v: 'Alt+drag (mouse/pen) or touch-and-hold (finger) samples the composited colour under the cursor, with a Procreate-style loupe.' },
+              { k: 'Eyedropper', v: 'Alt+drag (mouse/pen) or touch-and-hold (finger) samples the colour under the cursor exactly as you see it — impasto relief and paper tooth included — with a Procreate-style loupe.' },
             ]}
           />
         </section>
@@ -506,15 +506,17 @@ const Docs: Component = () => {
               { k: 'Load', v: 'How much paint is on the brush. This is what drives the mark’s opacity and contrast, and it depletes along the stroke — run it out and you are left with a pure smear.' },
               { k: 'Mix', v: 'Canvas-pickup vs reservoir ratio (0 = your brush color, 100 = all picked-up canvas color). At 100 the brush carries no paint of its own, so Load has nothing to lay down.' },
               { k: 'Pigment', v: 'Subtractive (Kubelka–Munk) mixing on wet brushes: yellow over blue makes green like real paint, not RGB averaging.' },
+              { k: 'Blender', v: 'Turns the brush you already have into a blender — the same brush, blending instead of painting. It keeps its own tip texture (so the brush marks survive the blend, unlike the Smudge tool, which wipes them smooth), takes its colour from the canvas, and softens the impasto it crosses instead of piling more on. While it is on, Wet is labelled Oil (how much paint it drags) and Load is labelled Pigment (how much of your own colour still goes down — 20% is a thin glaze); Mix follows from Pigment, so it steps aside. Press harder for a stronger blend. Ready-made: the Oil Blender preset in Paint.' },
             ]}
           />
 
           <p>
             A wet brush keeps your pressure dynamics — a brush pen still tapers
             with pressure when you wet it. But it paints through the mixer rather
-            than stamping a tip, so the tip texture, Grain, Dual brush and the
-            document paper have nothing to act on and are greyed out while Wet is
-            above 0. Set Wet to 0 to get them back.
+            than stamping a tip, so Grain, Dual brush and the document paper have
+            nothing to act on and are greyed out while Wet is above 0. Set Wet to
+            0 to get them back. (The tip texture is the exception: turn Blend on
+            and the mixer shapes its dab with the brush's own tip.)
           </p>
 
           <h3>Grain (texture)</h3>
