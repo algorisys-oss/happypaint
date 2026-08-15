@@ -3,6 +3,7 @@ import type { SymmetryTransform } from './brush/brush-engine';
 import { applyTransform } from './brush/symmetry';
 import type { BrushSettings } from './brush/brush-presets';
 import { getPreset } from './brush/brush-presets';
+import { pigmentOpacity } from './brush/paint-medium';
 import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
 import { WetRenderer, WetClock, SIM_DT_MS, type WetDab } from './wet/wet-renderer';
@@ -523,14 +524,30 @@ export class PaintEngine {
             hardness: brush.hardness,
           }
         : undefined;
+    // Pigment thins the paint (v0.157.0): a low-Pigment pass is a glaze, capped
+    // at the stroke level so it doesn't build past its own limit in one pass but
+    // stacks across passes — exactly how thin oil glazing works. Pigment
+    // defaults to 100%, so every existing brush is untouched. Paint only: an
+    // eraser is not made of pigment, and a weak eraser is a bug we already
+    // fixed once (v0.151.0). A mask stroke is a matte, not paint, either.
+    const pigmentCap =
+      effErase || maskTarget ? 1 : pigmentOpacity(brush.wet?.load ?? 1);
     this.activeStroke = {
-      opacity: brush.opacity,
+      opacity: brush.opacity * pigmentCap,
       erase: effErase,
       layerId: layer.id,
       blendMode: effErase || maskTarget ? 'normal' : brush.blendMode ?? 'normal',
       maskTarget,
       settle,
     };
+    // The tooth bites an EMPTY surface (v0.157.0): hand the stamp shader the
+    // paint already on this layer so the paper backs off where it's filled. An
+    // impasto brush allocates its height field NOW rather than on the first
+    // drain, so the texture is stable for the whole stroke — and so the daub
+    // fills its own tooth as the relief accumulates under it.
+    if ((brush.impasto?.depth ?? 0) > 0 && !effErase && !maskTarget) {
+      this.heightRenderer.ensure(layer.id, this.doc.width, this.doc.height);
+    }
     this.brushEngine.begin(
       brush,
       effColor,
@@ -539,6 +556,9 @@ export class PaintEngine {
         width: this.doc.width,
         height: this.doc.height,
         mask: this.activeSelectionTexture(),
+        surface: maskTarget
+          ? null
+          : { paint: layer.texture, height: this.heightRenderer.get(layer.id)?.texture ?? null },
       },
       first,
       symmetry,

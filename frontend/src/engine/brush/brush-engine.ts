@@ -5,6 +5,8 @@ import type { DynamicsState } from './dynamics';
 import { evalBindings } from './dynamics';
 import type { GrainDraw } from './stamp-renderer';
 import { getGrain } from './brush-grain';
+import { pigmentBody } from './paint-medium';
+import type { SurfaceDraw } from './stamp-renderer';
 import { FLOATS_PER_INSTANCE, StampRenderer } from './stamp-renderer';
 import type { Rgb } from '../color/color';
 import { hsvToRgb01, rgb01ToHsv } from '../color/color';
@@ -71,6 +73,12 @@ interface StrokeTarget {
   height: number;
   /** Selection mask — stamps are clipped to it when present. */
   mask: WebGLTexture | null;
+  /**
+   * The paint ALREADY on the layer (pixels + impasto height), so the document
+   * paper's tooth can back off where the surface is filled (v0.157.0). Absent =
+   * the tooth bites at full strength everywhere, the pre-0.157 behaviour.
+   */
+  surface?: SurfaceDraw | null;
 }
 
 export class BrushEngine {
@@ -255,7 +263,10 @@ export class BrushEngine {
     const b = this.brush;
     const dyn = b.dynamics;
     const transforms = this.transforms;
-    const impasto = b.impasto?.depth ?? 0;
+    // Impasto is the brush's depth THINNED BY PIGMENT (v0.157.0): a glaze of
+    // medium leaves no ridge, body colour stands off the canvas. Pigment
+    // defaults to 100%, so every shipped brush keeps its own depth.
+    const impasto = pigmentBody(b.impasto?.depth ?? 0, b.wet?.load ?? 1);
     // Headroom for fan-corner dabs (Krita's paintFan): sharp turns with an
     // orientation-following anisotropic tip insert extra swept dabs. Bounded
     // per emit so the worst case stays small.
@@ -637,6 +648,8 @@ export class BrushEngine {
       this.brush.useTipColor ?? false,
       this.brush.tipRecolor ?? null,
       this.paperActive ? this.paperDraw : null,
+      // Only the paper pass reads the surface, so don't bind it otherwise.
+      this.paperActive && this.paperDraw ? this.target.surface ?? null : null,
     );
   }
 

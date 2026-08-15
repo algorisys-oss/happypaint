@@ -506,9 +506,33 @@ const Docs: Component = () => {
               { k: 'Load', v: 'How much paint is on the brush. This is what drives the mark’s opacity and contrast, and it depletes along the stroke — run it out and you are left with a pure smear.' },
               { k: 'Mix', v: 'Canvas-pickup vs reservoir ratio (0 = your brush color, 100 = all picked-up canvas color). At 100 the brush carries no paint of its own, so Load has nothing to lay down.' },
               { k: 'Pigment', v: 'Subtractive (Kubelka–Munk) mixing on wet brushes: yellow over blue makes green like real paint, not RGB averaging.' },
-              { k: 'Blender', v: 'Turns the brush you already have into a blender — the same brush, blending instead of painting. It keeps its own tip texture (so the brush marks survive the blend, unlike the Smudge tool, which wipes them smooth), takes its colour from the canvas, and softens the impasto it crosses instead of piling more on. While it is on, Wet is labelled Oil (how much paint it drags) and Load is labelled Pigment (how much of your own colour still goes down — 20% is a thin glaze); Mix follows from Pigment, so it steps aside. Press harder for a stronger blend. Ready-made: the Oil Blender preset in Paint.' },
+              { k: 'Blender', v: 'Turns the brush you already have into a blender — the same brush, blending instead of painting. It keeps its own tip texture (so the brush marks survive the blend, unlike the Smudge tool, which wipes them smooth), takes its colour from the canvas, and softens the impasto it crosses instead of piling more on. While it is on, Wet is labelled Oil (how much paint it drags, and how much impasto it levels) and Load is labelled Pigment (how much of your own colour still goes down — 20% is a thin glaze); Mix follows from Pigment, so it steps aside. Press harder for a stronger blend. Ready-made: the Oil Blender preset in Paint.' },
             ]}
           />
+
+          <h3>Oil &amp; Pigment — mixing your own paint</h3>
+          <p>
+            On a <strong>body-paint brush</strong> (one that builds impasto —
+            Thick Paint, RGBA Oil, Impasto, Oil Paint, Oil Blender) the same two
+            sliders are labelled <strong>Oil</strong> and{' '}
+            <strong>Pigment</strong>, and they behave like the real thing whether
+            or not the Blender is on. They are properties of the{' '}
+            <em>paint</em>, not settings of the mixer.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Pigment', v: 'How much colour is suspended in the medium. It drives the opacity of the mark AND how much impasto it stands up: thin it down and you get a transparent glaze that leaves no ridge for the light to catch; at 100% you get full body colour standing off the canvas. A low-Pigment pass is a real glaze — it will not build past its own limit inside one stroke, but repeated passes stack, exactly like thin oil.' },
+              { k: 'Oil', v: 'How much vehicle is in the paint. It is how much of the canvas colour the brush drags along, and — with the Blender on — how much of the impasto it knocks down as it passes. An oily blender is fluid and levels the ridges it crosses; a lean one drags the paint while leaving the texture standing.' },
+            ]}
+          />
+          <p>
+            The document paper’s tooth follows the paint: it only bites a{' '}
+            <em>surface it can still reach</em>. Thick paint fills the weave as
+            you lay it, so a loaded daub goes down solid while the thin, dragged
+            edge of the same stroke still breaks up on the tooth — which is why a
+            low-Pigment glaze shows the paper through it and a full-Pigment one
+            does not.
+          </p>
 
           <p>
             A wet brush keeps your pressure dynamics — a brush pen still tapers

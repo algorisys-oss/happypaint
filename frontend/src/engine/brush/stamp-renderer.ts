@@ -12,6 +12,16 @@ export interface GrainDraw {
 }
 
 /**
+ * The paint already on the layer being stroked (v0.157.0): its pixels and, when
+ * it has any, its impasto height field. Both doc-sized. The paper's tooth is
+ * thresholded against this — see the paper pass in the fragment shader.
+ */
+export interface SurfaceDraw {
+  paint: WebGLTexture;
+  height: WebGLTexture | null;
+}
+
+/**
  * StampRenderer — draws batches of brush stamps (instanced quads with a
  * radial-falloff shader) into a document-space framebuffer (the active-stroke
  * texture). Output is premultiplied alpha, blended "over" so flow accumulates.
@@ -88,6 +98,10 @@ uniform sampler2D u_paper;    // DOCUMENT paper tooth (canvas-fixed), unit 3
 uniform float u_paperMode;    // 1.0 = the document's paper also carves coverage
 uniform float u_paperScale;   // doc px per paper tile
 uniform float u_paperStrength;
+uniform sampler2D u_surface;  // the layer's own pixels (paint already down), unit 6
+uniform float u_surfaceMode;  // 1.0 = let the paint underneath fill the tooth
+uniform sampler2D u_surfaceH; // the layer's impasto height field, unit 7
+uniform float u_surfaceHMode; // 1.0 = the layer carries relief worth sampling
 in vec2 v_local;
 in float v_alpha;
 in vec2 v_maskUv;
@@ -177,8 +191,31 @@ void main() {
     // The two multiply, so a grainy brush on a rough paper is rougher than
     // either alone. That is correct — it is the real-world result — and the
     // engine keeps doc paper strength well below the brush's for that reason.
+    //
+    // THE BITE FOLLOWS THE PAINT ALREADY THERE (v0.157.0, artist request). A
+    // tooth only bites an EMPTY surface: once paint sits in the valleys there is
+    // nothing left to break the next stroke up. Before this the tooth cut at
+    // full strength forever, so body colour kept picking up canvas-white pits
+    // no matter how thick it was laid — patched in v0.156.0 by dropping the
+    // thick brushes to paperResponse 0.25, which is a per-brush constant where
+    // the truth is per-pixel. Two signals fill the tooth:
+    //   height — the impasto field: real thickness, and it accumulates DURING
+    //            the stroke, so a loaded daub fills its own tooth as it goes.
+    //   alpha  — opacity, weighted lower: an opaque wash covers the sheet
+    //            without filling it, so it only softens the bite (a pencil over
+    //            a flat fill still finds tooth), while relief closes it.
+    float fill = 0.0;
+    if (u_surfaceMode > 0.5) {
+      fill = texture(u_surface, v_maskUv).a * 0.55;
+      if (u_surfaceHMode > 0.5) {
+        // Matches the compositor's relief ramp (smoothstep 0.02..0.25): where
+        // the height reads as a lit ridge, the tooth is full.
+        fill = max(fill, smoothstep(0.02, 0.25, texture(u_surfaceH, v_maskUv).r));
+      }
+    }
+    float bite = u_paperStrength * (1.0 - fill);
     float p = texture(u_paper, v_docPos / u_paperScale).r;
-    a *= max(smoothstep(u_paperStrength - 0.25, u_paperStrength + 0.05, p), 0.12);
+    a *= max(smoothstep(bite - 0.25, bite + 0.05, p), 0.12);
   }
   // Colour (RGBA) tip: either paint the tip's baked paint colours, or use the
   // tip's value + hue-break to enrich the picked colour (thick oil in any hue).
@@ -241,6 +278,10 @@ export class StampRenderer {
   private readonly uPaperMode: WebGLUniformLocation | null;
   private readonly uPaperScale: WebGLUniformLocation | null;
   private readonly uPaperStrength: WebGLUniformLocation | null;
+  private readonly uSurface: WebGLUniformLocation | null;
+  private readonly uSurfaceMode: WebGLUniformLocation | null;
+  private readonly uSurfaceH: WebGLUniformLocation | null;
+  private readonly uSurfaceHMode: WebGLUniformLocation | null;
   /** Lazily-created GL textures for image tips, keyed by tip id. */
   private readonly tipTextures = new Map<string, WebGLTexture>();
   /** Ids of image tips that carry colour (RGBA), learned when first resolved. */
@@ -278,6 +319,10 @@ export class StampRenderer {
     this.uPaperMode = gl.getUniformLocation(this.program, 'u_paperMode');
     this.uPaperScale = gl.getUniformLocation(this.program, 'u_paperScale');
     this.uPaperStrength = gl.getUniformLocation(this.program, 'u_paperStrength');
+    this.uSurface = gl.getUniformLocation(this.program, 'u_surface');
+    this.uSurfaceMode = gl.getUniformLocation(this.program, 'u_surfaceMode');
+    this.uSurfaceH = gl.getUniformLocation(this.program, 'u_surfaceH');
+    this.uSurfaceHMode = gl.getUniformLocation(this.program, 'u_surfaceHMode');
 
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('gl.createVertexArray returned null');
@@ -341,6 +386,9 @@ export class StampRenderer {
     tipRecolor: { hue: number; sat: number; val: number } | null = null,
     /** Document paper tooth (v0.153.0) — null while erasing, see BrushEngine. */
     paper: GrainDraw | null = null,
+    /** Paint already on the layer, so the tooth backs off where it's filled
+     *  (v0.157.0). Only read by the paper pass; null = bite at full strength. */
+    surface: SurfaceDraw | null = null,
   ): void {
     if (count <= 0) return;
     const gl = this.gl;
@@ -388,6 +436,17 @@ export class StampRenderer {
     gl.uniform1f(this.uPaperScale, paper ? Math.max(1, paper.scale) : 1);
     gl.uniform1f(this.uPaperStrength, paper ? paper.strength : 0);
     gl.uniform1i(this.uPaper, 5);
+    // Surface fill (v0.157.0): only meaningful while the paper pass runs, so a
+    // null paper means nothing gets bound and the branch stays off.
+    const surf = paperTexture ? surface : null;
+    gl.uniform1f(this.uSurfaceMode, surf ? 1 : 0);
+    gl.uniform1f(this.uSurfaceHMode, surf?.height ? 1 : 0);
+    gl.uniform1i(this.uSurface, 6);
+    gl.uniform1i(this.uSurfaceH, 7);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, surf?.height ?? null);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, surf?.paint ?? null);
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D, paperTexture);
     gl.activeTexture(gl.TEXTURE4);

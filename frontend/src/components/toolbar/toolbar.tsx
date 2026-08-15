@@ -111,6 +111,7 @@ import {
   setTaperExit,
   setTiltStrength,
   setTip,
+  isBodyPaint,
   setBlend,
   setWetLoad,
   setWetMix,
@@ -362,6 +363,9 @@ const BrushControls: Component = () => {
   // Say so rather than leaving dead sliders (artist report: "I used all the dual
   // brushes one by one and see no difference").
   const wetBypass = () => brushState.wetness > 0;
+  /** Oil/Pigment naming: a blender, or any brush that lays down body paint —
+   *  for those two the sliders are medium properties, not mixer settings. */
+  const oilPaint = () => brushState.blend || isBodyPaint();
 
   // Import a texture image as a custom grain, then select it.
   const importGrainFile = () => {
@@ -986,11 +990,13 @@ const BrushControls: Component = () => {
           class="brush-panel__row"
           data-tip={
             brushState.blend
-              ? 'Oil — dilution: how much of the canvas paint the brush drags along as it blends'
-              : "Wet — dilution: how much of the canvas colour the brush drags along (0 = dry, no pickup). Does NOT set the mark's opacity — Load and Opacity do."
+              ? 'Oil — dilution: how much of the canvas paint the brush drags along as it blends, and how much of the impasto it levels as it goes (lean = drags without flattening)'
+              : oilPaint()
+                ? "Oil — dilution: how much of the canvas paint the brush drags along (0 = dry, no pickup). Turn the Blender on and it also sets how much impasto the brush knocks down. Does NOT set the mark's opacity — Pigment and Opacity do."
+                : "Wet — dilution: how much of the canvas colour the brush drags along (0 = dry, no pickup). Does NOT set the mark's opacity — Load and Opacity do."
           }
         >
-          <span class="brush-panel__name">{brushState.blend ? 'Oil' : 'Wet'}</span>
+          <span class="brush-panel__name">{oilPaint() ? 'Oil' : 'Wet'}</span>
           <input
             type="range"
             min="0"
@@ -1000,16 +1006,21 @@ const BrushControls: Component = () => {
           />
           <span class="toolbar__value">{Math.round(brushState.wetness * 100)}%</span>
         </label>
-        <Show when={brushState.wetness > 0}>
+        {/* Pigment is a property of the PAINT, not of the mixer, so a body-paint
+            brush shows it even bone dry (v0.157.0) — it thins the colour into a
+            glaze and takes the impasto down with it. */}
+        <Show when={brushState.wetness > 0 || isBodyPaint()}>
           <label
             class="brush-panel__row"
             data-tip={
               brushState.blend
                 ? 'Pigment — how much of your colour the blender lays down (0 = pure blending, 20% = a thin glaze)'
-                : "Load — paint on the brush: drives the mark's opacity and contrast, and runs out along the stroke into a pure smear"
+                : oilPaint()
+                  ? 'Pigment — how much colour is in the paint: drives the opacity of the mark AND how much impasto it stands up (low = a thin glaze that leaves no ridge, 100% = full body colour)'
+                  : "Load — paint on the brush: drives the mark's opacity and contrast, and runs out along the stroke into a pure smear"
             }
           >
-            <span class="brush-panel__name">{brushState.blend ? 'Pigment' : 'Load'}</span>
+            <span class="brush-panel__name">{oilPaint() ? 'Pigment' : 'Load'}</span>
             <input
               type="range"
               min="0"
@@ -1019,8 +1030,9 @@ const BrushControls: Component = () => {
             />
             <span class="toolbar__value">{Math.round(brushState.wetLoad * 100)}%</span>
           </label>
-          {/* Mix is derived from Pigment while blending (canvas gets the rest). */}
-          <Show when={!brushState.blend}>
+          {/* Mix is derived from Pigment while blending (canvas gets the rest),
+              and there is nothing to mix with until the brush is wet. */}
+          <Show when={!brushState.blend && brushState.wetness > 0}>
             <label class="brush-panel__row" data-tip="Mix — canvas vs brush colour (0 = brush paint, 100 = all canvas pickup)">
               <span class="brush-panel__name">Mix</span>
               <input

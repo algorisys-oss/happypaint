@@ -795,6 +795,17 @@ export function setSpeedFlow(v: number): void {
   setState('speedFlow', Math.min(1, Math.max(0, v)));
 }
 
+/**
+ * True when the active brush is a BODY-paint brush — one that builds impasto
+ * relief. Those are the brushes whose Pigment/Oil are paint properties rather
+ * than mixer settings, so the panel labels and shows the sliders accordingly
+ * even when the brush is bone dry (v0.157.0). Reactive: reads store fields.
+ */
+export function isBodyPaint(): boolean {
+  const base = state.customBase ?? getPreset(state.presetId);
+  return (base.impasto?.depth ?? 0) > 0;
+}
+
 /** Snapshot of preset + overrides for the engine (plain data, not reactive). */
 export function effectiveBrush(): BrushSettings {
   const base = state.customBase ?? getPreset(state.presetId);
@@ -905,8 +916,12 @@ export function effectiveBrush(): BrushSettings {
       state.tipHue !== 0 || state.tipSat !== 1 || state.tipVal !== 1
         ? { hue: state.tipHue, sat: state.tipSat, val: state.tipVal }
         : undefined,
+    // Emitted whenever EITHER slider is off its neutral value. Oil (wetness)
+    // still gates the wet-mixer path — `wetness: 0` routes the stroke through
+    // the normal dry stamp — but Pigment is a property of the paint itself
+    // (opacity + impasto body), so a dry brush has to carry it too (v0.157.0).
     wet:
-      state.wetness > 0
+      state.wetness > 0 || state.wetLoad < 1
         ? {
             wetness: state.wetness,
             load: state.wetLoad,
@@ -915,8 +930,13 @@ export function effectiveBrush(): BrushSettings {
             // is the rest. Off, the Mix slider stays the artist's to set.
             mix: state.blend ? 1 - state.wetLoad : state.wetMix,
             pigment: base.wet?.pigment,
-            // A blender keeps the brush's texture and knocks impasto back.
-            ...(state.blend ? { tip: true, blend: 1 } : { tip: base.wet?.tip, blend: base.wet?.blend }),
+            // A blender keeps the brush's texture and knocks impasto back — by
+            // as much as there is OIL in it. Thin the blender down and it drags
+            // the paint while leaving the ridges standing; a fully oiled brush
+            // levels them, which is how a real oil blender behaves.
+            ...(state.blend
+              ? { tip: true, blend: state.wetness }
+              : { tip: base.wet?.tip, blend: base.wet?.blend }),
           }
         : undefined,
     fluid:

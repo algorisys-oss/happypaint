@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.157.0](0.157.0.md) — Oil and Pigment are the paint now, and the tooth knows when it's full (artist feedback round 4)
 - [0.156.0](0.156.0.md) — Oils that blend, and a dropper you can trust (artist feedback round 3)
 - [0.155.1](0.155.1.md) — The Texture scale slider stops hiding
 - [0.155.0](0.155.0.md) — Exports keep your paper, and a print preview you can trust (artist feedback round 2)

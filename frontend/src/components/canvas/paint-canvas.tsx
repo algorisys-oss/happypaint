@@ -44,6 +44,7 @@ import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
 import { brushState, effectiveBrush, setSize, toolBrushes, toolOpacities, toolSizes } from '../../state/brush-store';
 import { getTip } from '../../engine/brush/brush-tips';
+import { pigmentBody } from '../../engine/brush/paint-medium';
 import { currentHex, pushRecent, setHex } from '../../state/color-store';
 import {
   activeLayerClearBlock,
@@ -4129,7 +4130,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           // Wetness no longer scales it — it only controls how much canvas paint
           // the brush drags (see smudge-renderer's wet model).
           const wetStrength = eb.opacity;
-          engine.beginSmudge(fp, eb.size, wetStrength, wetColor, sym, wet, eb.impasto?.depth);
+          // Pigment thins the paint's BODY as well as its colour (v0.157.0), so
+          // a wet oil brush at low Pigment glazes without piling up relief —
+          // the same rule the dry stamp path applies.
+          const wetImpasto = pigmentBody(eb.impasto?.depth ?? 0, eb.wet.load);
+          engine.beginSmudge(fp, eb.size, wetStrength, wetColor, sym, wet, wetImpasto);
           armSnap(p);
           pushRecent(hex);
           if (engine.smudgeActive) {
