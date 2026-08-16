@@ -145,6 +145,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Frame ⋮ → Convert to tracks…', 'Turn the frames into one track, so other tracks can sit beside it'],
       ['Track grid', 'Rows are tracks, columns are frames of time — a cell spans its hold, a blank is a gap'],
       ['Tap a cell', 'Picks that drawing and that moment · tap a row name to switch track, same column'],
+      ['Drag a cell', 'Retimes that drawing along its row — slide it later to open a gap, back to close one'],
+      ['+ Track', 'Adds an empty track above the current one and moves you onto it'],
       ['Timeline ruler', 'Drag it to scrub — one cell per frame of time, so a held frame is visibly wider'],
       ['Frame count readout', 'Tap it to count in seconds instead of frames'],
       ['Shift + M', 'Drop a marker on the playhead (name and colour it in the ⚑ panel)'],
