@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.163.0',
+    date: '2026-08-17',
+    title: 'Build a real exposure sheet',
+    items: [
+      '+ Track adds a row, so you can finally have a line track over a colour track over a background — each with its own timing.',
+      'Drag a drawing along its row to retime it: slide it later to open a gap, or pull it back. A tap still just selects it.',
+      'Also fixed: the tool strip and its docked rail now start below the header instead of tucking under it.',
+    ],
+  },
+  {
     version: '0.162.0',
     date: '2026-08-16',
     title: 'The timeline becomes an exposure sheet',

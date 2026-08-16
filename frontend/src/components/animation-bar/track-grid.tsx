@@ -1,12 +1,15 @@
 import { type Component, For, Show } from 'solid-js';
 import {
+  addTrack,
   animationState,
   hasMarkRange,
+  moveSheet,
   playRange,
   setScrubbing,
   setSlot,
   totalSlots,
 } from '../../state/animation-store';
+import { flashNotice } from '../../state/ui-store';
 import { sheetAtColumn, tracksOf, type Track } from '../../state/animation-tracks';
 import { documentState, findLayerMeta, setActiveLayer } from '../../state/document-store';
 import './track-grid.css';
@@ -63,6 +66,28 @@ const TrackGrid: Component = () => {
   const pickSheet = (sheetId: string, column: number) => {
     setActiveLayer(sheetId);
     setSlot(column);
+  };
+
+  // ── Drag a cell along its row: retiming, not reordering ──
+  // A cell carries its drawing to another column (opening a gap, or holding it
+  // back). Under the 4px threshold it's a tap, so selecting still works.
+  let cellDrag: { id: string; startCol: number; startX: number; perCol: number; moved: boolean } | null = null;
+  const onCellDown = (e: PointerEvent & { currentTarget: HTMLElement }, sheetId: string, start: number) => {
+    const row = e.currentTarget.parentElement as HTMLElement | null;
+    const perCol = row ? (row.scrollWidth - LABEL_W) / Math.max(1, columns()) : 0;
+    cellDrag = { id: sheetId, startCol: start, startX: e.clientX, perCol, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onCellMove = (e: PointerEvent) => {
+    if (!cellDrag || cellDrag.perCol <= 0) return;
+    const delta = Math.round((e.clientX - cellDrag.startX) / cellDrag.perCol);
+    if (!cellDrag.moved && Math.abs(e.clientX - cellDrag.startX) < 4) return;
+    cellDrag.moved = true;
+    moveSheet(cellDrag.id, cellDrag.startCol + delta);
+  };
+  const onCellUp = (sheetId: string, start: number) => {
+    if (cellDrag && !cellDrag.moved) pickSheet(sheetId, start);
+    cellDrag = null;
   };
   /** Tapping a row label moves you to that track without changing the column. */
   const pickTrack = (t: Track) => {
@@ -149,9 +174,12 @@ const TrackGrid: Component = () => {
                         animationState.slot >= s.start && animationState.slot < s.start + s.hold,
                     }}
                     style={{ 'grid-column': `${s.start + 2} / span ${s.hold}` }}
-                    data-tip={`${nameOf(s.id)} — frame ${s.start + 1}${s.hold > 1 ? `–${s.start + s.hold}` : ''}`}
+                    data-tip={`${nameOf(s.id)} — frame ${s.start + 1}${s.hold > 1 ? `–${s.start + s.hold}` : ''} · drag to retime`}
                     aria-label={`${nameOf(s.id)} at frame ${s.start + 1}`}
-                    onClick={() => pickSheet(s.id, s.start)}
+                    onPointerDown={(e) => onCellDown(e, s.id, s.start)}
+                    onPointerMove={onCellMove}
+                    onPointerUp={() => onCellUp(s.id, s.start)}
+                    onPointerCancel={() => { cellDrag = null; }}
                   >
                     {/* An x-sheet reads as numbered exposures; the name is in
                         the tooltip, where a long layer name can't crowd out
@@ -164,6 +192,19 @@ const TrackGrid: Component = () => {
           </div>
         )}
       </For>
+
+      <div class="track-grid__add-row">
+        <button
+          class="track-grid__add"
+          data-tip="Add an empty track above this one"
+          onClick={() => {
+            const why = addTrack();
+            flashNotice(why ?? 'Track added');
+          }}
+        >
+          + Track
+        </button>
+      </div>
     </div>
   );
 };

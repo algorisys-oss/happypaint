@@ -153,3 +153,31 @@
   margin: 2px 0;
   padding: 0 6px;
 }
+
+.track-grid__add-row {
+  position: sticky;
+  left: 0;
+  display: flex;
+  padding-top: 2px;
+}
+
+.track-grid__add {
+  font: inherit;
+  font-size: 0.68rem;
+  color: var(--fg-muted);
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.track-grid__add:hover {
+  color: var(--fg);
+  border-style: solid;
+}
+
+/* A cell being dragged follows the pointer, so it must not scroll the row. */
+.track-grid__cell {
+  touch-action: none;
+}

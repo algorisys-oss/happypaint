@@ -7,6 +7,7 @@ import {
   findLayerMeta,
   groupLayer,
   groupLayers,
+  moveNodeTo,
   setActiveLayer,
   setNodeAnimMeta,
 } from './document-store';
@@ -411,6 +412,12 @@ export function addTrack(): string | null {
   addLayer();
   const sheetId = documentState.activeLayerId;
   if (!sheetId) return 'Could not add the track';
+  // Selecting a track makes the playhead sync jump to one of its SHEETS, so
+  // the new layer can land inside that track instead of beside it. Hoist it to
+  // the top level explicitly rather than trusting where the selection was.
+  if (trackOfLayer(documentState.layers, sheetId)?.id !== sheetId) {
+    moveNodeTo(sheetId, null, documentState.layers.length);
+  }
   groupLayer(sheetId);
   const trackId = documentState.activeLayerId;
   if (!trackId || trackId === sheetId) return 'Could not add the track';
