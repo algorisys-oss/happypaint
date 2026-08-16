@@ -218,7 +218,11 @@ export async function encodeHappyPaint(
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, children: n.children.map(toManifestNode),
+        blendMode: n.blendMode,
+        // The decoder reads these off groups (a TRACK is a group); writing them
+        // is what makes an exposure sheet survive a save (docs/animation-tracks-spec.md).
+        holdFrames: n.holdFrames, animTrack: n.animTrack, animStart: n.animStart,
+        animRole: n.animRole, children: n.children.map(toManifestNode),
       };
     }
     const m: ManifestNode = {

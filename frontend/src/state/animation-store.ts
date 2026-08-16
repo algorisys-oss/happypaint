@@ -7,6 +7,7 @@ import {
   findLayerMeta,
   groupLayer,
   groupLayers,
+  moveLayer,
   moveNodeTo,
   setActiveLayer,
   setNodeAnimMeta,
@@ -15,6 +16,7 @@ import type { StoredAnimation } from '../storage/document-db';
 import {
   columnCount,
   isTracksDoc,
+  sheetAtColumn,
   sheetsAtColumn,
   type Track,
   trackOfLayer,
@@ -93,6 +95,10 @@ const [state, setState] = createStore<{
   everEnabled: boolean;
   /** Frame ids picked for a batch retime; empty ⇒ ops act on the current frame. */
   selected: string[];
+  /** True while the timing ops bar is open (a tap then selects, not navigates).
+   *  Lives here rather than in the bar because BOTH surfaces drive it — the
+   *  flipbook strip and the track grid select the same set of ids. */
+  selectMode: boolean;
   /** Named points on the ruler (key poses, beats), sorted by slot. */
   markers: Marker[];
   /** True while the ruler is being dragged (onion can hide during a scrub). */
@@ -114,6 +120,7 @@ const [state, setState] = createStore<{
   settings: { ...DEFAULT_ANIMATION },
   everEnabled: false,
   selected: [],
+  selectMode: false,
   markers: [],
   scrubbing: false,
   outOfPegs: {},
@@ -313,6 +320,7 @@ export function setAnimationEnabled(on?: boolean): void {
   if (!next) {
     setState('playing', false);
     setState('selected', []);
+    setState('selectMode', false);
   }
   setState('slot', Math.min(state.slot, Math.max(0, totalSlots() - 1)));
 }
@@ -449,6 +457,71 @@ export function moveSheet(sheetId: string, column: number): void {
   setSlot(state.slot);
 }
 
+/**
+ * Add an empty drawing to the active track at `column` — the gap you tap when
+ * the line needs a new sheet three frames after the last one. Refuses to land
+ * on top of an existing sheet: a column already showing a drawing is not a gap,
+ * and silently shoving the neighbours along is exactly what an exposure sheet
+ * is meant to stop doing. Returns null on success, or why it couldn't.
+ */
+export function addSheetAtColumn(column: number = state.slot): string | null {
+  if (!inTracksMode()) return 'Convert to tracks first';
+  const t = activeTrack();
+  if (!t || t.kind === 'static') return 'Pick a track first';
+  const col = Math.max(0, Math.round(column));
+  if (sheetAtColumn(t, col)) return 'There’s already a drawing here';
+  // Where it belongs in the row: after every sheet that starts before it. The
+  // sheets after it are all pinned (an unpinned sheet packs against its
+  // predecessor, so it can never sit after a gap), which is why inserting here
+  // can't shift anything else in time.
+  const index = t.sheets.filter((s) => s.start < col).length;
+  addLayer();
+  const id = documentState.activeLayerId;
+  if (!id) return 'Could not add the drawing';
+  // Place it explicitly rather than trusting where addLayer landed: selecting
+  // a layer fires the playhead sync, which is free to move the selection out
+  // from under us between the two calls (the v0.163.0 trap).
+  moveNodeTo(id, t.id, index);
+  setNodeAnimMeta(id, { animStart: col, holdFrames: 1 });
+  setActiveLayer(id);
+  setSlot(col);
+  return null;
+}
+
+/** Tracks that hold drawings (static rows aren't rows you can delete/reorder). */
+function sheetTracks(): Track[] {
+  return tracksOf(documentState.layers).filter((t) => t.kind === 'sheets');
+}
+
+/**
+ * Delete a whole track — the row and every drawing on it. The last remaining
+ * track is kept: a tracks document with no tracks would silently become a
+ * flipbook again, which is not what deleting a row means.
+ */
+export function deleteTrack(trackId: string): string | null {
+  if (!inTracksMode()) return 'Not a tracks document';
+  if (sheetTracks().length <= 1) return 'The last track is always kept';
+  if (!documentState.layers.some((n) => n.id === trackId)) return 'No such track';
+  deleteLayer(trackId);
+  afterStructureChange();
+  return null;
+}
+
+/**
+ * Move a track one row up (+1, toward the front) or down. Rows ARE the
+ * compositing order — this is what puts the line track over the colour — so
+ * reordering here is a document-order change, not a timeline one; the columns
+ * are untouched.
+ */
+export function moveTrack(trackId: string, delta: 1 | -1): string | null {
+  if (!inTracksMode()) return 'Not a tracks document';
+  const at = documentState.layers.findIndex((n) => n.id === trackId);
+  if (at < 0) return 'No such track';
+  if (at + delta < 0 || at + delta >= documentState.layers.length) return 'Already at the end';
+  moveLayer(trackId, delta);
+  return null;
+}
+
 // ── Markers + play range ────────────────────────────────────────────────────
 // Markers live on the RULER, not on the frames: retiming or reordering sheets
 // leaves them where they are (Callipeg's rule), because they mark moments in
@@ -557,6 +630,32 @@ export function invertFrameSelection(): void {
 
 export function clearFrameSelection(): void {
   setState('selected', []);
+}
+
+/** Open/close the timing ops bar. Leaving it always drops the selection. */
+export function setSelectMode(on: boolean): void {
+  setState('selectMode', on);
+  if (!on) setState('selected', []);
+}
+
+/**
+ * A tap on a frame or a grid cell: pick it, extend the range, or toggle it into
+ * the batch. Shared by both timeline surfaces so shift/ctrl mean the same thing
+ * in the strip and in the exposure sheet. Returns true when it selected rather
+ * than navigated, so the caller can skip its own "go there" behaviour.
+ */
+export function tapFrame(id: string, mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }): boolean {
+  if (mods.shiftKey) {
+    setSelectMode(true);
+    selectFrameRange(id);
+    return true;
+  }
+  if (mods.ctrlKey || mods.metaKey || state.selectMode) {
+    setSelectMode(true);
+    toggleFrameSelected(id);
+    return true;
+  }
+  return false;
 }
 
 /** Drop ids that no longer exist and pull the playhead back in range. */
@@ -796,6 +895,7 @@ export function seedAnimation(meta: StoredAnimation | undefined): void {
     slot: 0,
     dir: 1,
     selected: [],
+    selectMode: false,
     scrubbing: false,
     pegMode: false,
     pegTarget: null,

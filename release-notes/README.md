@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.164.0](0.164.0.md) — Finish the exposure sheet; stop losing your timing on save
 - [0.163.2](0.163.2.md) — Pin the track model against odd file data
 - [0.163.1](0.163.1.md) — Track controls documented + tracks round-trip verified
 - [0.163.0](0.163.0.md) — Build a real exposure sheet: add tracks, drag drawings in time

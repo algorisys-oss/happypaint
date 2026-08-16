@@ -4,6 +4,7 @@
  * cloud-storage dialog so they all import identically.
  */
 
+import { animMetaOf } from '../engine/animation-meta';
 import type { StoredNode } from './document-db';
 import { putDocument } from './document-db';
 import { decodeHappyPaint } from './happypaint-file';
@@ -21,7 +22,7 @@ export async function decodedToStored(
     if (n.children) {
       out.push({
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, holdFrames: n.holdFrames, animRole: n.animRole,
+        blendMode: n.blendMode, ...animMetaOf(n),
         children: await decodedToStored(n.children, width, height),
       });
       continue;
@@ -30,7 +31,7 @@ export async function decodedToStored(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
-      holdFrames: n.holdFrames, animRole: n.animRole,
+      ...animMetaOf(n),
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.tiles) {

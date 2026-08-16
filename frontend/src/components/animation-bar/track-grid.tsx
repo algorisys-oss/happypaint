@@ -1,12 +1,23 @@
 import { type Component, For, Show } from 'solid-js';
+import ChevronUp from 'lucide-solid/icons/chevron-up';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import Trash2 from 'lucide-solid/icons/trash-2';
 import {
+  addSheetAtColumn,
   addTrack,
   animationState,
+  clearFrameSelection,
+  deleteTrack,
   hasMarkRange,
+  isFrameSelected,
   moveSheet,
+  moveTrack,
   playRange,
   setScrubbing,
+  setSelectMode,
   setSlot,
+  tapFrame,
+  toggleFrameSelected,
   totalSlots,
 } from '../../state/animation-store';
 import { flashNotice } from '../../state/ui-store';
@@ -22,9 +33,14 @@ import './track-grid.css';
  * Rows read TOP-FIRST to match the Layers panel — the line track above the
  * colour track appears above it here too — while the model is bottom-first,
  * so the rendering reverses.
+ *
+ * Three kinds of tap, which is the whole interaction model:
+ *   · a cell  — pick that drawing AND that moment (or Shift/Ctrl-tap to batch)
+ *   · a gap   — go to that column on that row; double-tap to draw a new sheet
+ *   · a label — switch rows, staying on the column you were on
  */
 
-const LABEL_W = 92;
+const LABEL_W = 136;
 
 /** Which slot an x lands on inside a grid row (label gutter excluded). */
 function slotAtX(el: HTMLElement, clientX: number, columns: number): number {
@@ -38,12 +54,17 @@ const TrackGrid: Component = () => {
   /** Top-first, the way the Layers panel reads. */
   const rows = (): Track[] => [...tracks()].reverse();
   const columns = () => Math.max(1, totalSlots());
+  const columnList = () => Array.from({ length: columns() }, (_, i) => i);
   // Sheets are CHILDREN of a track, so a top-level lookup finds nothing and
   // falls through to the raw id — search the tree.
   const nameOf = (id: string) => findLayerMeta(id)?.name ?? id;
   const activeId = () => documentState.activeLayerId;
   /** A track is current when the active layer is it or one of its sheets. */
   const isCurrentTrack = (t: Track) => t.id === activeId() || t.sheets.some((s) => s.id === activeId());
+  /** Rows you can delete/reorder — a static layer isn't a track you can drop. */
+  const trackCount = () => tracks().filter((t) => t.kind === 'sheets').length;
+
+  const say = (why: string | null, ok: string) => flashNotice(why ?? ok);
 
   let rulerEl: HTMLDivElement | undefined;
   let scrubbing = false;
@@ -68,6 +89,35 @@ const TrackGrid: Component = () => {
     setSlot(column);
   };
 
+  /**
+   * A batch selection is per-row: the timing ops read the ACTIVE track's
+   * sheets, so an id from another row would be filtered straight back out.
+   * Modifier-tapping a cell on another row therefore lands on that row first
+   * and starts a fresh batch there, rather than appearing to do nothing.
+   */
+  const tapCell = (t: Track, sheetId: string, start: number, e: MouseEvent) => {
+    const mods = { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey };
+    const batching = mods.shiftKey || mods.ctrlKey || mods.metaKey || animationState.selectMode;
+    if (batching && !isCurrentTrack(t)) {
+      clearFrameSelection();
+      pickSheet(sheetId, start);
+      setSelectMode(true);
+      toggleFrameSelected(sheetId);
+      return;
+    }
+    if (!tapFrame(sheetId, mods)) pickSheet(sheetId, start);
+  };
+
+  /** Tapping a gap goes there; double-tapping draws a new sheet into it. */
+  const tapGap = (t: Track, column: number) => {
+    setSlot(column);
+    if (!isCurrentTrack(t)) pickTrack(t);
+  };
+  const addSheetOn = (t: Track, column: number) => {
+    if (!isCurrentTrack(t)) pickTrack(t);
+    say(addSheetAtColumn(column), 'Drawing added');
+  };
+
   // ── Drag a cell along its row: retiming, not reordering ──
   // A cell carries its drawing to another column (opening a gap, or holding it
   // back). Under the 4px threshold it's a tap, so selecting still works.
@@ -85,8 +135,8 @@ const TrackGrid: Component = () => {
     cellDrag.moved = true;
     moveSheet(cellDrag.id, cellDrag.startCol + delta);
   };
-  const onCellUp = (sheetId: string, start: number) => {
-    if (cellDrag && !cellDrag.moved) pickSheet(sheetId, start);
+  const onCellUp = (t: Track, sheetId: string, start: number, e: MouseEvent) => {
+    if (cellDrag && !cellDrag.moved) tapCell(t, sheetId, start, e);
     cellDrag = null;
   };
   /** Tapping a row label moves you to that track without changing the column. */
@@ -119,7 +169,7 @@ const TrackGrid: Component = () => {
         onPointerCancel={endScrub}
       >
         <span class="track-grid__label track-grid__label--head">Tracks</span>
-        <For each={Array.from({ length: columns() }, (_, i) => i)}>
+        <For each={columnList()}>
           {(c) => (
             <span
               class="track-grid__tick"
@@ -140,14 +190,50 @@ const TrackGrid: Component = () => {
       <For each={rows()}>
         {(t) => (
           <div class="track-grid__row" style={{ 'grid-template-columns': gridCols() }}>
-            <button
-              class="track-grid__label"
-              classList={{ 'is-current': isCurrentTrack(t), 'is-static': t.kind === 'static' }}
-              data-tip={t.kind === 'static' ? `${nameOf(t.id)} — shows on every frame` : nameOf(t.id)}
-              onClick={() => pickTrack(t)}
-            >
-              {nameOf(t.id)}
-            </button>
+            {/* The label is a row of controls, not one button — a name button
+                nested inside another button isn't valid, and the reorder/delete
+                controls have to be reachable by keyboard too. */}
+            <div class="track-grid__label" classList={{ 'is-current': isCurrentTrack(t) }}>
+              <button
+                class="track-grid__name"
+                classList={{ 'is-static': t.kind === 'static' }}
+                data-tip={t.kind === 'static' ? `${nameOf(t.id)} — shows on every frame` : nameOf(t.id)}
+                onClick={() => pickTrack(t)}
+              >
+                {nameOf(t.id)}
+              </button>
+              <Show when={t.kind === 'sheets'}>
+                <span class="track-grid__row-ops">
+                  {/* Rows ARE the compositing order, so moving one up puts that
+                      track in front — the line over the colour. */}
+                  <button
+                    class="track-grid__row-op"
+                    aria-label={`Move ${nameOf(t.id)} up`}
+                    data-tip="Move this track in front"
+                    onClick={() => say(moveTrack(t.id, 1), 'Track moved up')}
+                  >
+                    <ChevronUp size={11} />
+                  </button>
+                  <button
+                    class="track-grid__row-op"
+                    aria-label={`Move ${nameOf(t.id)} down`}
+                    data-tip="Move this track behind"
+                    onClick={() => say(moveTrack(t.id, -1), 'Track moved down')}
+                  >
+                    <ChevronDown size={11} />
+                  </button>
+                  <button
+                    class="track-grid__row-op track-grid__row-op--danger"
+                    aria-label={`Delete track ${nameOf(t.id)}`}
+                    data-tip="Delete this track and every drawing on it"
+                    disabled={trackCount() <= 1}
+                    onClick={() => say(deleteTrack(t.id), 'Track deleted')}
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </span>
+              </Show>
+            </div>
             <Show
               when={t.kind === 'sheets'}
               fallback={
@@ -156,29 +242,46 @@ const TrackGrid: Component = () => {
                 </span>
               }
             >
-              {/* Empty cells are the gaps; a sheet spans its hold. */}
-              <For each={Array.from({ length: columns() }, (_, i) => i)}>
+              {/* Gaps first, so the sheets and the playhead paint over them.
+                  They're real buttons: an empty column is where a new drawing
+                  goes, and it needs somewhere to tap. */}
+              <For each={columnList()}>
                 {(c) => (
-                  <Show when={animationState.slot === c}>
-                    <span class="track-grid__playhead" style={{ 'grid-column': `${c + 2} / span 1` }} />
+                  <Show when={!sheetAtColumn(t, c)}>
+                    <button
+                      class="track-grid__gap"
+                      style={{ 'grid-column': `${c + 2} / span 1` }}
+                      aria-label={`Empty frame ${c + 1} on ${nameOf(t.id)}`}
+                      data-tip="Empty — double-tap to add a drawing here"
+                      onClick={() => tapGap(t, c)}
+                      onDblClick={() => addSheetOn(t, c)}
+                    />
                   </Show>
                 )}
               </For>
+              <Show when={animationState.slot < columns()}>
+                <span
+                  class="track-grid__playhead"
+                  style={{ 'grid-column': `${animationState.slot + 2} / span 1` }}
+                />
+              </Show>
               <For each={t.sheets}>
                 {(s) => (
                   <button
                     class="track-grid__cell"
                     classList={{
                       'is-active': s.id === activeId(),
+                      'is-selected': isFrameSelected(s.id),
                       'is-under-playhead':
                         animationState.slot >= s.start && animationState.slot < s.start + s.hold,
                     }}
                     style={{ 'grid-column': `${s.start + 2} / span ${s.hold}` }}
-                    data-tip={`${nameOf(s.id)} — frame ${s.start + 1}${s.hold > 1 ? `–${s.start + s.hold}` : ''} · drag to retime`}
+                    data-tip={`${nameOf(s.id)} — frame ${s.start + 1}${s.hold > 1 ? `–${s.start + s.hold}` : ''} · drag to retime, Shift/Ctrl-tap to select`}
                     aria-label={`${nameOf(s.id)} at frame ${s.start + 1}`}
+                    aria-pressed={isFrameSelected(s.id)}
                     onPointerDown={(e) => onCellDown(e, s.id, s.start)}
                     onPointerMove={onCellMove}
-                    onPointerUp={() => onCellUp(s.id, s.start)}
+                    onPointerUp={(e) => onCellUp(t, s.id, s.start, e)}
                     onPointerCancel={() => { cellDrag = null; }}
                   >
                     {/* An x-sheet reads as numbered exposures; the name is in
@@ -197,12 +300,16 @@ const TrackGrid: Component = () => {
         <button
           class="track-grid__add"
           data-tip="Add an empty track above this one"
-          onClick={() => {
-            const why = addTrack();
-            flashNotice(why ?? 'Track added');
-          }}
+          onClick={() => say(addTrack(), 'Track added')}
         >
           + Track
+        </button>
+        <button
+          class="track-grid__add"
+          data-tip="Add a drawing to this track at the playhead"
+          onClick={() => say(addSheetAtColumn(), 'Drawing added')}
+        >
+          + Drawing
         </button>
       </div>
     </div>

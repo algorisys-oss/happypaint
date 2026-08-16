@@ -22,7 +22,6 @@ import {
   addMarkerAtPlayhead,
   animationState,
   buildFrameSource,
-  clearFrameSelection,
   clearMarkRange,
   currentFrame,
   deleteFrames,
@@ -51,7 +50,6 @@ import {
   roleIds,
   selectAllFrames,
   selectedFrameIds,
-  selectFrameRange,
   setAnimSettings,
   setAnimationEnabled,
   setFramesDuration,
@@ -65,7 +63,8 @@ import {
   setSlot,
   splitFrames,
   setScrubbing,
-  toggleFrameSelected,
+  setSelectMode,
+  tapFrame,
   toggleOnion,
   toggleOnionNeighbour,
   totalSlots,
@@ -225,7 +224,9 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
   const [exportRangeOnly, setExportRangeOnly] = createSignal(false);
   const [menuPos, setMenuPos] = createSignal<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dragId, setDragId] = createSignal<string | null>(null);
-  const [selectMode, setSelectMode] = createSignal(false);
+  // Select mode lives in the store: the strip and the track grid select the
+  // same ids, so both surfaces have to see (and set) the same switch.
+  const selectMode = () => animationState.selectMode;
   const [durationOpen, setDurationOpen] = createSignal(false);
   const [splitOpen, setSplitOpen] = createSignal(false);
   const [markersOpen, setMarkersOpen] = createSignal(false);
@@ -259,14 +260,8 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
     setActiveLayer(id);
   };
   /** A tap on a thumbnail: pick the frame, or add it to the batch selection. */
-  const tapFrame = (id: string, e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
-    if (e.shiftKey) {
-      setSelectMode(true);
-      selectFrameRange(id);
-    } else if (e.ctrlKey || e.metaKey || selectMode()) {
-      setSelectMode(true);
-      toggleFrameSelected(id);
-    } else selectFrame(id);
+  const onTapFrame = (id: string, e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) => {
+    if (!tapFrame(id, e)) selectFrame(id);
   };
   /** Run a batch op and say so when some frames couldn't take part. */
   const runOp = (label: string, op: () => number, why: string) => {
@@ -316,7 +311,7 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
   };
   const onThumbUp = (id: string, e?: PointerEvent) => {
     if (from && !dragging) {
-      tapFrame(id, {
+      onTapFrame(id, {
         shiftKey: e?.shiftKey ?? false,
         ctrlKey: e?.ctrlKey ?? false,
         metaKey: e?.metaKey ?? false,
@@ -573,7 +568,6 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
             aria-label="Leave frame selection"
             data-tip="Done selecting"
             onClick={() => {
-              clearFrameSelection();
               setSelectMode(false);
             }}
           >
@@ -621,11 +615,7 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
           data-tip="Select frames (Shift/Ctrl-tap a thumbnail)"
           aria-label="Select frames"
           aria-pressed={selectMode()}
-          onClick={() => {
-            const on = !selectMode();
-            setSelectMode(on);
-            if (!on) clearFrameSelection();
-          }}
+          onClick={() => setSelectMode(!selectMode())}
         >
           <CheckSquare size={14} />
         </button>

@@ -35,6 +35,11 @@ export interface StoredNode {
   /** Metallic paint strength (v0.136.1); absent = off. */
   metallic?: number;
   holdFrames?: number;
+  /** Exposure sheet (docs/animation-tracks-spec.md): a group with `animTrack`
+   *  is a TRACK whose children are its sheets; `animStart` pins a sheet to a
+   *  column (absent ⇒ packed after the previous one). */
+  animTrack?: boolean;
+  animStart?: number;
   animRole?: 'background' | 'foreground';
   /** Inherit-alpha flag (paint layers) — clip to the composite below. */
   inheritAlpha?: boolean;

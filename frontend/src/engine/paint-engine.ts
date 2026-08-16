@@ -1,3 +1,4 @@
+import { animMetaOf } from './animation-meta';
 import { BrushEngine } from './brush/brush-engine';
 import type { SymmetryTransform } from './brush/brush-engine';
 import { applyTransform } from './brush/symmetry';
@@ -5012,10 +5013,7 @@ export class PaintEngine {
           visible: node.visible,
           opacity: node.opacity,
           blendMode: node.blendMode,
-          holdFrames: node.holdFrames,
-          animTrack: node.animTrack,
-          animStart: node.animStart,
-          animRole: node.animRole,
+          ...animMetaOf(node),
           children,
         });
       } else {
@@ -5038,7 +5036,10 @@ export class PaintEngine {
         for (const c of node.children) children.push(await walk(c));
         return {
           id: node.id, name: node.name, visible: node.visible,
-          opacity: node.opacity, blendMode: node.blendMode, children,
+          opacity: node.opacity, blendMode: node.blendMode,
+          // A TRACK is a group, so the animation fields ride on groups too —
+          // without them a saved exposure sheet reopens as a flipbook.
+          ...animMetaOf(node), children,
         };
       }
       const maskPng = await this.maskToBlob(node);
@@ -5046,6 +5047,7 @@ export class PaintEngine {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
+        ...animMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
@@ -5077,9 +5079,7 @@ export class PaintEngine {
       alphaLock: layer.alphaLock,
       metallic: layer.metallic,
       inheritAlpha: layer.inheritAlpha,
-      holdFrames: layer.holdFrames,
-      animStart: layer.animStart,
-      animRole: layer.animRole,
+      ...animMetaOf(layer),
       texts: layer.texts,
       paths: layer.paths,
       adjustmentKind: layer.adjustmentKind,
@@ -5106,7 +5106,10 @@ export class PaintEngine {
         for (const c of node.children) children.push(await walk(c));
         return {
           id: node.id, name: node.name, visible: node.visible,
-          opacity: node.opacity, blendMode: node.blendMode, children,
+          opacity: node.opacity, blendMode: node.blendMode,
+          // Same as above: the track group carries the row's identity, so it
+          // has to survive the file or the timeline reopens flattened.
+          ...animMetaOf(node), children,
         };
       }
       const maskTiles = node.maskTexture ? await this.layerTiles(node, true) : undefined;
@@ -5114,6 +5117,7 @@ export class PaintEngine {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
+        ...animMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskTiles,
       };
       // Adjustment layers carry no pixels — persist just the recipe.

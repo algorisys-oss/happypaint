@@ -1,0 +1,128 @@
+import { describe, expect, test } from 'bun:test';
+import type { FileLayerData } from '../engine/paint-engine';
+import { decodeHappyPaint, encodeHappyPaint, type HappyPaintMeta } from './happypaint-file';
+
+/**
+ * The native `.happypaint` container, round-tripped headlessly.
+ *
+ * The point of these tests is the ANIMATION metadata. It rides on the layer
+ * tree as optional fields, which made it easy to add — and just as easy to
+ * drop, because a group and a layer are written by two different branches and
+ * only one of them was carrying the fields. A saved exposure sheet reopened as
+ * a flipbook, with no error anywhere: the file simply didn't say it was a
+ * track. Nothing here touches pixels, so it runs without a canvas or a GL
+ * context — encode/decode only need Blob + CompressionStream.
+ *
+ * Run with `bun run test` (from `frontend/`).
+ */
+
+const meta = (): HappyPaintMeta => ({
+  id: 'doc1',
+  name: 'Walk cycle',
+  width: 64,
+  height: 48,
+  updatedAt: 1_000,
+});
+
+/** A pixel-free layer — enough to carry metadata through the container. */
+const leaf = (id: string, extra: Partial<FileLayerData> = {}): FileLayerData => ({
+  id,
+  name: id,
+  visible: true,
+  opacity: 1,
+  blendMode: 'normal',
+  ...extra,
+});
+
+const group = (id: string, children: FileLayerData[], extra: Partial<FileLayerData> = {}): FileLayerData =>
+  leaf(id, { children, ...extra });
+
+async function roundTrip(nodes: FileLayerData[]) {
+  const blob = await encodeHappyPaint(meta(), nodes, null, '0.0.0-test');
+  return decodeHappyPaint(blob);
+}
+
+describe('happypaint file round trip', () => {
+  test('the document meta survives', async () => {
+    const out = await roundTrip([leaf('a')]);
+    expect(out.meta.name).toBe('Walk cycle');
+    expect(out.width).toBe(64);
+    expect(out.height).toBe(48);
+  });
+
+  test('a flipbook keeps its holds and its background/foreground roles', async () => {
+    const out = await roundTrip([
+      leaf('bg', { animRole: 'background' }),
+      leaf('f1', { holdFrames: 3 }),
+      leaf('f2', { holdFrames: 2 }),
+      leaf('fg', { animRole: 'foreground' }),
+    ]);
+    expect(out.nodes.map((n) => [n.id, n.holdFrames ?? 1])).toEqual([
+      ['bg', 1],
+      ['f1', 3],
+      ['f2', 2],
+      ['fg', 1],
+    ]);
+    expect(out.nodes[0].animRole).toBe('background');
+    expect(out.nodes[3].animRole).toBe('foreground');
+  });
+
+  /**
+   * The regression that motivated this file: `animTrack` lives on a GROUP, and
+   * the group branch of the serialiser wrote only id/name/visible/opacity/
+   * blendMode. The file came back as ordinary groups, so `isTracksDoc()` said
+   * "flipbook" and every row collapsed into one.
+   */
+  test('an exposure sheet comes back as tracks, not as plain groups', async () => {
+    const out = await roundTrip([
+      leaf('paper', { animRole: 'background' }),
+      group('colour', [leaf('c1', { holdFrames: 4 })], { animTrack: true }),
+      group('line', [leaf('l1', { holdFrames: 2 }), leaf('l2', { holdFrames: 2, animStart: 3 })], {
+        animTrack: true,
+      }),
+    ]);
+    expect(out.nodes.map((n) => n.animTrack)).toEqual([undefined, true, true]);
+  });
+
+  test('every sheet keeps its own hold and its pinned column', async () => {
+    const out = await roundTrip([
+      group('line', [leaf('l1', { holdFrames: 2 }), leaf('l2', { holdFrames: 2, animStart: 5 })], {
+        animTrack: true,
+      }),
+    ]);
+    const sheets = out.nodes[0].children!;
+    expect(sheets.map((s) => [s.id, s.holdFrames, s.animStart])).toEqual([
+      ['l1', 2, undefined],
+      ['l2', 2, 5],
+    ]);
+  });
+
+  test('a gap is preserved: animStart 0 is a pin, not an absent field', async () => {
+    // 0 is falsy, so any `if (n.animStart)` on the write path would silently
+    // turn a sheet pinned to column 0 into a packed one.
+    const out = await roundTrip([group('line', [leaf('l1', { animStart: 0 })], { animTrack: true })]);
+    expect(out.nodes[0].children![0].animStart).toBe(0);
+  });
+
+  test('an ordinary group is untouched — no animation fields invented', async () => {
+    const out = await roundTrip([group('folder', [leaf('a'), leaf('b')])]);
+    expect(out.nodes[0].animTrack).toBeUndefined();
+    expect(out.nodes[0].animStart).toBeUndefined();
+    expect(out.nodes[0].children).toHaveLength(2);
+  });
+
+  test('the animation settings ride along in the document meta', async () => {
+    const blob = await encodeHappyPaint(
+      { ...meta(), animation: { enabled: true, fps: 24, loop: 'pingpong', onionBefore: 2, onionAfter: 1, onionOpacity: 0.4, onionTint: true } },
+      [leaf('a')],
+      null,
+      '0.0.0-test',
+    );
+    const out = await decodeHappyPaint(blob);
+    expect(out.meta.animation).toMatchObject({ enabled: true, fps: 24, loop: 'pingpong' });
+  });
+
+  test('a file that isn’t ours is rejected rather than misread', async () => {
+    await expect(decodeHappyPaint(new Blob([new Uint8Array(64)]))).rejects.toThrow('Not a .happypaint file');
+  });
+});

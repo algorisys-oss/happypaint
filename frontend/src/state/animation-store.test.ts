@@ -19,7 +19,12 @@ import {
   invertFrameSelection,
   hasPegs,
   activeTrack,
+  addSheetAtColumn,
   addTrack,
+  deleteTrack,
+  moveTrack,
+  setSelectMode,
+  tapFrame,
   convertToTracks,
   inTracksMode,
   moveSheet,
@@ -56,6 +61,7 @@ import {
   toggleOnion,
   totalSlots,
 } from './animation-store';
+import { type Track, tracksOf } from './animation-tracks';
 import { unwrap } from 'solid-js/store';
 import {
   type DocumentHandler,
@@ -118,6 +124,21 @@ function emit(active: string | null): void {
 
 const indexOfTop = (id: string): number => current.findIndex((n) => n.id === id);
 
+/** Find a node at either level, with the array it lives in — the engine's
+ *  findNode recurses, and a SHEET is a child of its track. */
+function findNodeIn(
+  id: string,
+): { node: LayerMeta; container: LayerMeta[]; index: number } | null {
+  const at = indexOfTop(id);
+  if (at >= 0) return { node: current[at], container: current, index: at };
+  for (const n of current) {
+    const kids = n.children as LayerMeta[] | undefined;
+    const i = kids?.findIndex((c) => c.id === id) ?? -1;
+    if (i >= 0) return { node: kids![i], container: kids!, index: i };
+  }
+  return null;
+}
+
 /**
  * Engine stand-in with the layer ops the timing tools drive. It mirrors the
  * real engine's placement rules: addLayer and duplicateLayer both insert
@@ -128,11 +149,15 @@ function fakeEngine(): void {
   nextId = 0;
   const handler = {
     setActiveLayer: (id: string) => setLayersMeta(current, id),
+    // The real addLayer inserts into the ACTIVE layer's own container — so with
+    // a sheet selected the new layer lands inside that track, not beside it.
+    // A top-level-only fake would hide exactly the placement bugs tracks have.
     addLayer: () => {
       added++;
-      const at = indexOfTop(documentState.activeLayerId ?? '');
+      const loc = findNodeIn(documentState.activeLayerId ?? '');
       const node = layer(`new${++nextId}`);
-      current.splice(at < 0 ? current.length : at + 1, 0, node);
+      if (loc) loc.container.splice(loc.index + 1, 0, node);
+      else current.push(node);
       emit(node.id);
     },
     duplicateLayer: (id: string) => {
@@ -156,6 +181,32 @@ function fakeEngine(): void {
       const g = layer(`grp${++nextId}`, { kind: 'group', children: [node] });
       current.splice(at, 0, g);
       emit(g.id);
+    },
+    // Mirrors applyMoveTo: same-container moves compensate for the removal
+    // shifting later indices down, and a group can only live at the top level.
+    moveNodeTo: (id: string, parentId: string | null, index: number) => {
+      const loc = findNodeIn(id);
+      if (!loc) return;
+      if (loc.node.kind === 'group' && parentId !== null) return; // no nested groups
+      const dest = parentId === null ? current : findNodeIn(parentId)?.node.children;
+      if (!dest) return;
+      let target = index;
+      if (loc.container === dest && loc.index < index) target -= 1;
+      if (loc.container === dest && target === loc.index) return; // identity move
+      loc.container.splice(loc.index, 1);
+      dest.splice(Math.max(0, Math.min(target, dest.length)), 0, loc.node);
+      emit(loc.node.id);
+    },
+    // Mirrors applyMove for a GROUP: a plain swap with its neighbour, and a
+    // no-op at the edge (a top-level node has no parent to escape into).
+    moveLayer: (id: string, delta: 1 | -1) => {
+      const at = indexOfTop(id);
+      if (at < 0) return;
+      const to = at + delta;
+      if (to < 0 || to >= current.length) return;
+      const [node] = current.splice(at, 1);
+      current.splice(to, 0, node);
+      emit(documentState.activeLayerId);
     },
     groupLayers: (ids: string[]) => {
       const picks = current.filter((n) => ids.includes(n.id) && n.kind !== 'group');
@@ -196,6 +247,9 @@ function fakeEngine(): void {
 
 /** Frame ids with their holds, bottom-first — the shape assertions read. */
 const frameShape = (): [string, number][] => frames().map((f) => [f.id, f.hold]);
+
+/** Every row of the exposure sheet, bottom-first (static rows included). */
+const tracksOfDoc = (): Track[] => tracksOf(documentState.layers);
 
 /** Three one-frame layers, bottom-first: a=frame 1, b=frame 2, c=frame 3. */
 function threeFrames(active = 'a'): void {
@@ -763,6 +817,124 @@ describe('tracks mode', () => {
     expect(frames().map((f) => f.id)).toEqual(['l1', 'l2']);
     setLayersMeta(current, 'c1');
     expect(frames().map((f) => f.id)).toEqual(['c1']);
+  });
+
+  // ── Adding drawings to a row (P3) ────────────────────────────────────────
+
+  test('a drawing can be added into a gap on the active track', () => {
+    setLayers([group('line', [layer('l1'), layer('l2', { animStart: 4 })], { animTrack: true })], 'l1');
+    expect(addSheetAtColumn(2)).toBeNull();
+    expect(activeTrack()!.sheets.map((s) => [s.id, s.start])).toEqual([
+      ['l1', 0],
+      ['new1', 2],
+      ['l2', 4],
+    ]);
+  });
+
+  test('the new drawing becomes the one you’re on, at that column', () => {
+    setLayers([group('line', [layer('l1'), layer('l2', { animStart: 4 })], { animTrack: true })], 'l1');
+    addSheetAtColumn(2);
+    expect(documentState.activeLayerId).toBe('new1');
+    expect(animationState.slot).toBe(2);
+  });
+
+  test('a column that already shows a drawing is not a gap', () => {
+    setLayers([group('line', [layer('l1', { holdFrames: 3 })], { animTrack: true })], 'l1');
+    expect(addSheetAtColumn(1)).toBe('There’s already a drawing here');
+    expect(activeTrack()!.sheets).toHaveLength(1);
+  });
+
+  test('adding past the end extends the timeline without touching what’s there', () => {
+    setLayers([group('line', [layer('l1', { holdFrames: 2 })], { animTrack: true })], 'l1');
+    expect(totalSlots()).toBe(2);
+    expect(addSheetAtColumn(5)).toBeNull();
+    expect(totalSlots()).toBe(6);
+    expect(activeTrack()!.sheets[0]).toMatchObject({ id: 'l1', start: 0, hold: 2 });
+  });
+
+  test('adding a drawing needs a track, not a static row', () => {
+    setLayers([layer('bg'), group('line', [layer('l1')], { animTrack: true })], 'bg');
+    expect(addSheetAtColumn(3)).toBe('Pick a track first');
+    setLayers([layer('a'), layer('b')], 'a');
+    expect(addSheetAtColumn(3)).toBe('Convert to tracks first');
+  });
+
+  // ── Deleting and reordering rows (P3) ────────────────────────────────────
+
+  test('deleting a track takes the row and its drawings with it', () => {
+    twoTracks('l1');
+    expect(deleteTrack('line')).toBeNull();
+    expect(tracksOfDoc().map((t) => t.id)).toEqual(['bg', 'colour']);
+    // The colour track was on 4s, so the timeline keeps its length.
+    expect(totalSlots()).toBe(4);
+  });
+
+  test('the last track is kept — an empty exposure sheet is just a flipbook', () => {
+    setLayers([layer('bg'), group('line', [layer('l1')], { animTrack: true })], 'l1');
+    expect(deleteTrack('line')).toBe('The last track is always kept');
+    expect(inTracksMode()).toBe(true);
+  });
+
+  test('moving a track changes the row order — which is the compositing order', () => {
+    twoTracks('l1');
+    expect(tracksOfDoc().map((t) => t.id)).toEqual(['bg', 'colour', 'line']);
+    expect(moveTrack('colour', 1)).toBeNull();
+    expect(tracksOfDoc().map((t) => t.id)).toEqual(['bg', 'line', 'colour']);
+    // Reordering rows is a document-order change, never a timing one.
+    expect(totalSlots()).toBe(4);
+  });
+
+  test('a track at the end of the stack stays there', () => {
+    twoTracks('l1');
+    expect(moveTrack('line', 1)).toBe('Already at the end');
+    expect(tracksOfDoc().map((t) => t.id)).toEqual(['bg', 'colour', 'line']);
+  });
+
+  test('the preview follows the new row order', () => {
+    twoTracks('l1');
+    moveTrack('colour', 1);
+    // soloIds are bottom-first, so 'colour' now draws last = in front.
+    expect(previewForColumn(0).soloIds).toEqual(['bg', 'line', 'colour']);
+  });
+
+  // ── Selecting cells for the retiming ops (P3) ────────────────────────────
+
+  test('a modifier-tap on a cell selects it instead of navigating', () => {
+    twoTracks('l1');
+    expect(tapFrame('l2', { ctrlKey: true })).toBe(true);
+    expect(animationState.selectMode).toBe(true);
+    expect(selectedFrameIds()).toEqual(['l2']);
+  });
+
+  test('a plain tap navigates and leaves the batch alone', () => {
+    twoTracks('l1');
+    expect(tapFrame('l2', {})).toBe(false);
+    expect(animationState.selectMode).toBe(false);
+  });
+
+  test('once select mode is on, a plain tap keeps selecting', () => {
+    twoTracks('l1');
+    setSelectMode(true);
+    expect(tapFrame('l1', {})).toBe(true);
+    expect(tapFrame('l2', {})).toBe(true);
+    expect(selectedFrameIds().sort()).toEqual(['l1', 'l2']);
+  });
+
+  test('leaving select mode drops the batch', () => {
+    twoTracks('l1');
+    tapFrame('l1', { ctrlKey: true });
+    setSelectMode(false);
+    expect(animationState.selected).toEqual([]);
+  });
+
+  test('the retiming ops act on the selected cells of the active track', () => {
+    twoTracks('l1');
+    tapFrame('l1', { ctrlKey: true });
+    expect(setFramesDuration(5)).toBe(1);
+    expect(activeTrack()!.sheets.map((s) => [s.id, s.hold])).toEqual([
+      ['l1', 5],
+      ['l2', 2],
+    ]);
   });
 });
 

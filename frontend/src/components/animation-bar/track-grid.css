@@ -33,17 +33,16 @@
   z-index: 3;
   display: flex;
   align-items: center;
+  gap: 2px;
   font: inherit;
   font-size: 0.7rem;
   color: var(--fg-muted);
   background: var(--bg-elevated);
   border: 1px solid transparent;
   border-radius: 5px;
-  padding: 0 6px;
-  cursor: pointer;
+  padding: 0 4px;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .track-grid__label.is-current {
@@ -51,14 +50,73 @@
   border-color: var(--accent);
 }
 
-.track-grid__label.is-static {
+/* The row's name: the tap target that switches you to this track. */
+.track-grid__name {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0 2px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.track-grid__name.is-static {
   font-style: italic;
+}
+
+/* Reorder/delete stay quiet until the row is hovered or focused, so a wall of
+   icons doesn't compete with the timing, which is what you're reading. */
+.track-grid__row-ops {
+  display: flex;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 90ms ease;
+}
+
+.track-grid__row:hover .track-grid__row-ops,
+.track-grid__label:focus-within .track-grid__row-ops {
+  opacity: 1;
+}
+
+.track-grid__row-op {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  color: var(--fg-muted);
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.track-grid__row-op:hover:not(:disabled) {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+}
+
+.track-grid__row-op:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.track-grid__row-op--danger:hover:not(:disabled) {
+  color: var(--danger, #e5484d);
 }
 
 .track-grid__label--head {
   cursor: default;
   font-weight: 600;
   color: var(--fg-muted);
+  padding: 0 6px;
 }
 
 .track-grid__tick {
@@ -125,6 +183,30 @@
   outline-offset: -2px;
 }
 
+/* Picked for a batch retime — a different signal from "this is the drawing
+   you're on", since the two are usually true of different cells. */
+.track-grid__cell.is-selected {
+  background: color-mix(in srgb, var(--accent) 55%, var(--bg));
+  border-color: var(--accent);
+}
+
+/* A gap: no drawing on this row at this column. Invisible until you hover it,
+   because an exposure sheet should read as marks on empty paper. */
+.track-grid__gap {
+  grid-row: 1;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  margin: 2px 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.track-grid__gap:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent);
+}
+
 .track-grid__cell-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -158,6 +240,7 @@
   position: sticky;
   left: 0;
   display: flex;
+  gap: 4px;
   padding-top: 2px;
 }
 
