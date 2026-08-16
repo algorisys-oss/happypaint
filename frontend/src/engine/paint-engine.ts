@@ -100,6 +100,11 @@ export interface InitialNode {
   metallic?: number;
   inheritAlpha?: boolean;
   holdFrames?: number;
+  /** Exposure-sheet fields (docs/animation-tracks-spec.md): a group with
+   *  `animTrack` is a TRACK whose children are its sheets; `animStart` pins a
+   *  sheet to a column (absent ⇒ packed after the previous one). */
+  animTrack?: boolean;
+  animStart?: number;
   animRole?: 'background' | 'foreground';
   bitmap?: ImageBitmap;
   /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
@@ -208,6 +213,11 @@ export interface LayerMeta {
   maskEnabled: boolean;
   /** Present for groups (bottom-to-top, like the engine). */
   holdFrames?: number;
+  /** Exposure-sheet fields (docs/animation-tracks-spec.md): a group with
+   *  `animTrack` is a TRACK whose children are its sheets; `animStart` pins a
+   *  sheet to a column (absent ⇒ packed after the previous one). */
+  animTrack?: boolean;
+  animStart?: number;
   animRole?: 'background' | 'foreground';
   children?: LayerMeta[];
   /** Present & non-empty ⇒ a text (vector/object) layer; the editable objects. */
@@ -233,6 +243,11 @@ export interface SerializedNode {
   metallic?: number;
   inheritAlpha?: boolean;
   holdFrames?: number;
+  /** Exposure-sheet fields (docs/animation-tracks-spec.md): a group with
+   *  `animTrack` is a TRACK whose children are its sheets; `animStart` pins a
+   *  sheet to a column (absent ⇒ packed after the previous one). */
+  animTrack?: boolean;
+  animStart?: number;
   animRole?: 'background' | 'foreground';
   /** @deprecated pre-tiling full-canvas PNG; new saves write `tiles` instead. */
   png?: Blob;
@@ -278,6 +293,11 @@ export interface FileLayerData {
   /** Cropped PNG (straight alpha); omitted for groups and empty layers. */
   png?: Blob;
   holdFrames?: number;
+  /** Exposure-sheet fields (docs/animation-tracks-spec.md): a group with
+   *  `animTrack` is a TRACK whose children are its sheets; `animStart` pins a
+   *  sheet to a column (absent ⇒ packed after the previous one). */
+  animTrack?: boolean;
+  animStart?: number;
   animRole?: 'background' | 'foreground';
   /** Tiled pixels (serializeLayersTiled, file format v7); bbox/png absent. */
   tiles?: TilePng[];
@@ -2989,6 +3009,8 @@ export class PaintEngine {
       maskActive: isGroup(n) ? false : n.maskActive,
       maskEnabled: isGroup(n) ? true : n.maskEnabled !== false,
       holdFrames: n.holdFrames,
+      animTrack: isGroup(n) ? n.animTrack : undefined,
+      animStart: n.animStart,
       animRole: n.animRole,
       children: isGroup(n) ? n.children.map(meta) : undefined,
       texts: isGroup(n) ? undefined : n.texts,
@@ -4991,6 +5013,8 @@ export class PaintEngine {
           opacity: node.opacity,
           blendMode: node.blendMode,
           holdFrames: node.holdFrames,
+          animTrack: node.animTrack,
+          animStart: node.animStart,
           animRole: node.animRole,
           children,
         });
@@ -5054,6 +5078,7 @@ export class PaintEngine {
       metallic: layer.metallic,
       inheritAlpha: layer.inheritAlpha,
       holdFrames: layer.holdFrames,
+      animStart: layer.animStart,
       animRole: layer.animRole,
       texts: layer.texts,
       paths: layer.paths,
@@ -5190,6 +5215,7 @@ export class PaintEngine {
       layer.metallic = s.metallic;
       layer.inheritAlpha = s.inheritAlpha ?? false;
       layer.holdFrames = s.holdFrames;
+      layer.animStart = s.animStart;
       layer.animRole = s.animRole;
       const texts = normalizeTexts(s);
       if (texts) layer.texts = texts;
@@ -5241,6 +5267,8 @@ export class PaintEngine {
       group.opacity = s.opacity;
       group.blendMode = s.blendMode;
       group.holdFrames = s.holdFrames;
+      group.animTrack = s.animTrack;
+      group.animStart = s.animStart;
       group.animRole = s.animRole;
       group.children = s.children.map(buildLayer);
       return group;

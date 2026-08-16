@@ -81,6 +81,9 @@ interface ManifestNode {
   /** Metallic paint (v0.136.1); additive JSON — older readers ignore it. */
   metallic?: number;
   holdFrames?: number;
+  /** Exposure sheet (docs/animation-tracks-spec.md); additive JSON. */
+  animTrack?: boolean;
+  animStart?: number;
   animRole?: 'background' | 'foreground';
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
@@ -140,6 +143,9 @@ export interface DecodedNode {
   alphaLock?: boolean;
   metallic?: number;
   holdFrames?: number;
+  /** Exposure sheet (docs/animation-tracks-spec.md); additive JSON. */
+  animTrack?: boolean;
+  animStart?: number;
   animRole?: 'background' | 'foreground';
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
@@ -218,7 +224,7 @@ export async function encodeHappyPaint(
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, holdFrames: n.holdFrames, animRole: n.animRole, texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, holdFrames: n.holdFrames, animStart: n.animStart, animRole: n.animRole, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.tiles) {
@@ -282,7 +288,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, holdFrames: n.holdFrames, animRole: n.animRole, children: n.children.map(toDecoded),
+        blendMode: n.blendMode, holdFrames: n.holdFrames, animTrack: n.animTrack, animStart: n.animStart, animRole: n.animRole, children: n.children.map(toDecoded),
       };
     }
     const png = slice(n.chunk, 'image/png');
@@ -296,7 +302,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
-      holdFrames: n.holdFrames, animRole: n.animRole,
+      holdFrames: n.holdFrames, animTrack: n.animTrack, animStart: n.animStart, animRole: n.animRole,
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,

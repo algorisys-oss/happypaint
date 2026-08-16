@@ -37,6 +37,11 @@ export type BlendMode =
 export interface Layer {
   /** Animation Assist: extra timeline slots this frame holds (default 1). */
   holdFrames?: number;
+  /** Exposure-sheet fields (docs/animation-tracks-spec.md): a group with
+   *  `animTrack` is a TRACK whose children are its sheets; `animStart` pins a
+   *  sheet to a column (absent ⇒ packed after the previous one). */
+  animTrack?: boolean;
+  animStart?: number;
   /** Animation Assist: drawn under/over EVERY frame instead of being one. */
   animRole?: 'background' | 'foreground';
   kind: 'layer';
@@ -128,6 +133,11 @@ export function isAdjustmentLayer(node: LayerNode): boolean {
 export interface LayerGroup {
   /** Animation Assist: extra timeline slots this frame holds (default 1). */
   holdFrames?: number;
+  /** Exposure-sheet fields (docs/animation-tracks-spec.md): a group with
+   *  `animTrack` is a TRACK whose children are its sheets; `animStart` pins a
+   *  sheet to a column (absent ⇒ packed after the previous one). */
+  animTrack?: boolean;
+  animStart?: number;
   /** Animation Assist: drawn under/over EVERY frame instead of being one. */
   animRole?: 'background' | 'foreground';
   kind: 'group';
