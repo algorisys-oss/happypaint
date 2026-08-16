@@ -166,6 +166,47 @@ describe('finding a layer’s track', () => {
   });
 });
 
+describe('odd data from a file', () => {
+  /**
+   * `animStart` rides in .happypaint now, so the model can be handed starts the
+   * UI would never produce — hand-edited, or written by a future version. None
+   * of it may throw or silently swallow a drawing; the timeline just reads the
+   * way the data says.
+   */
+  test('a negative start is pulled back to the first column', () => {
+    const ts = tracksOf([track('line', [layer('a', { animStart: -5 })])]);
+    expect(ts[0].sheets[0].start).toBe(0);
+  });
+
+  test('starts out of order still resolve a sheet at every column they cover', () => {
+    const t = tracksOf([track('line', [layer('a', { animStart: 4 }), layer('b', { animStart: 1 })])])[0];
+    expect(sheetAtColumn(t, 4)?.id).toBe('a');
+    expect(sheetAtColumn(t, 1)?.id).toBe('b');
+    expect(columnCount([t])).toBe(5);
+  });
+
+  test('overlapping sheets resolve to the first one, and nothing is lost', () => {
+    const t = tracksOf([
+      track('line', [layer('a', { animStart: 0, holdFrames: 4 }), layer('b', { animStart: 2 })]),
+    ])[0];
+    expect(t.sheets).toHaveLength(2);
+    expect(sheetAtColumn(t, 2)?.id).toBe('a'); // first match wins, deterministically
+  });
+
+  test('a fractional start is rounded rather than smearing a sheet across columns', () => {
+    const t = tracksOf([track('line', [layer('a', { animStart: 2.6 })])])[0];
+    expect(t.sheets[0].start).toBe(3);
+  });
+
+  test('a hold of zero or less still occupies its own column', () => {
+    const t = tracksOf([track('line', [layer('a', { holdFrames: 0 }), layer('b')])])[0];
+    expect(t.sheets.map((s) => [s.start, s.hold])).toEqual([
+      [0, 1],
+      [1, 1],
+    ]);
+  });
+});
+
 describe('a flipbook document read as tracks', () => {
   /**
    * The compatibility promise: with no track groups, every top-level layer is
