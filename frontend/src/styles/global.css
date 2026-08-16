@@ -1078,7 +1078,9 @@ body {
    stage, just under the topbar. ── */
 .toolbar {
   position: absolute;
-  top: 52px;
+  /* Below the header, whatever height it currently is (--topbar-h is measured
+     by the editor). A fixed 52px sat under the header's second row. */
+  top: calc(var(--topbar-h, 52px) + 4px);
   /* Default spot shifts right when a left dock zone is open (the editor root
      sets --left-dock-w) so the tool dock never covers a docked panel; a
      user-dragged position applies inline and overrides this. */
@@ -3018,7 +3020,7 @@ body {
    floating dock (no re-mount — drags stay alive); the editor reserves stage
    space via --rail-left/right so nothing is covered. */
 .toolbar--rail {
-  top: 52px;
+  top: var(--topbar-h, 52px);
   bottom: 40px;
   border-radius: 0;
   overflow-y: auto;

@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.162.1](0.162.1.md) — The tool strip really clears the header (measured --topbar-h)
 - [0.162.0](0.162.0.md) — The timeline becomes an exposure sheet (track grid)
 - [0.161.4](0.161.4.md) — The tool panel stops covering the header
 - [0.161.3](0.161.3.md) — Animation tracks: the engine can composite an exposure sheet

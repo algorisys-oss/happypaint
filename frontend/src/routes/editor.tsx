@@ -297,6 +297,30 @@ const Editor: Component = () => {
   // First-run onboarding: auto-start the guided tour once (skippable; replayable
   // from Help). No-ops if the user has already seen it.
   onMount(() => maybeAutoStartTour());
+  // The header's real height, published as --topbar-h so the tool strip (and
+  // its docked rail) can start below it instead of at a fixed guess. It grows
+  // a row on narrow windows, so it's measured rather than assumed.
+  let topbarEl: HTMLElement | undefined;
+  const [topbarH, setTopbarH] = createSignal(52);
+  onMount(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (topbarEl) setTopbarH(Math.round(topbarEl.getBoundingClientRect().height));
+    });
+    const attach = () => {
+      if (topbarEl) {
+        ro.observe(topbarEl);
+        setTopbarH(Math.round(topbarEl.getBoundingClientRect().height));
+      }
+    };
+    attach();
+    createEffect(() => {
+      void uiState.chromeHidden; // the header unmounts in zen mode
+      queueMicrotask(attach);
+    });
+    onCleanup(() => ro.disconnect());
+  });
+
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cloudMode, setCloudMode] = createSignal<'save' | 'load'>('save');
   const [cameraOpen, setCameraOpen] = createSignal(false);
@@ -648,10 +672,18 @@ const Editor: Component = () => {
                   ? (uiState.toolbar.size ?? 90) + 2
                   : 0
               }px`,
+              // How tall the header actually is. The tool strip used to start
+              // at a hard-coded 52px, which put it under the header's second
+              // row — and the header grows a row when the window is narrow.
+              '--topbar-h': `${uiState.chromeHidden ? 0 : topbarH()}px`,
             }}
           >
             <Show when={!uiState.chromeHidden}>
-              <header class="editor__topbar" classList={{ 'editor__topbar--compact': isTopbarCramped() }}>
+              <header
+                ref={topbarEl}
+                class="editor__topbar"
+                classList={{ 'editor__topbar--compact': isTopbarCramped() }}
+              >
                 <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
                   <AppLogo size={26} />
                   <span class="beta-tag beta-tag--mini">Beta</span>

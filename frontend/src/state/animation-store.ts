@@ -5,6 +5,7 @@ import {
   documentState,
   duplicateLayer,
   findLayerMeta,
+  groupLayer,
   groupLayers,
   setActiveLayer,
   setNodeAnimMeta,
@@ -397,6 +398,48 @@ export function convertToTracks(): string | null {
   setNodeAnimMeta(trackId, { animTrack: true });
   setSlot(state.slot);
   return null;
+}
+
+/**
+ * Add an empty track above the current one and move onto it — the row you add
+ * when the line needs its own timing over the colour. Returns null on success.
+ */
+export function addTrack(): string | null {
+  if (!inTracksMode()) return 'Convert to tracks first';
+  const top = documentState.layers[documentState.layers.length - 1];
+  if (top) setActiveLayer(top.id);
+  addLayer();
+  const sheetId = documentState.activeLayerId;
+  if (!sheetId) return 'Could not add the track';
+  groupLayer(sheetId);
+  const trackId = documentState.activeLayerId;
+  if (!trackId || trackId === sheetId) return 'Could not add the track';
+  setNodeAnimMeta(trackId, { animTrack: true });
+  setActiveLayer(sheetId);
+  return null;
+}
+
+/**
+ * Slide a sheet along its row to `column`, which is how you open a gap or hold
+ * a drawing back in time. Clamped so sheets can't overlap or swap places —
+ * reordering is what dragging in the LAYER panel is for; here the row's order
+ * is fixed and only its timing moves.
+ */
+export function moveSheet(sheetId: string, column: number): void {
+  if (!inTracksMode()) return;
+  const t = trackOfLayer(documentState.layers, sheetId);
+  if (!t || t.kind === 'static') return;
+  const at = t.sheets.findIndex((s) => s.id === sheetId);
+  if (at < 0) return;
+  const me = t.sheets[at];
+  const prev = t.sheets[at - 1];
+  const next = t.sheets[at + 1];
+  const lo = prev ? prev.start + prev.hold : 0;
+  const hi = next ? next.start - me.hold : Number.MAX_SAFE_INTEGER;
+  const start = Math.max(lo, Math.min(hi, Math.round(column)));
+  if (start === me.start) return;
+  setNodeAnimMeta(sheetId, { animStart: start });
+  setSlot(state.slot);
 }
 
 // ── Markers + play range ────────────────────────────────────────────────────

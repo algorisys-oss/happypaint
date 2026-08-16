@@ -18,8 +18,11 @@ import {
   gotoMarker,
   invertFrameSelection,
   hasPegs,
+  activeTrack,
+  addTrack,
   convertToTracks,
   inTracksMode,
+  moveSheet,
   lastFrame,
   onionGhosts,
   pegFor,
@@ -145,6 +148,15 @@ function fakeEngine(): void {
       current.splice(at, 1);
       emit(current[Math.min(at, current.length - 1)]?.id ?? null);
     },
+    groupLayer: (id: string) => {
+      const at = indexOfTop(id);
+      if (at < 0) return;
+      const node = current[at];
+      current.splice(at, 1);
+      const g = layer(`grp${++nextId}`, { kind: 'group', children: [node] });
+      current.splice(at, 0, g);
+      emit(g.id);
+    },
     groupLayers: (ids: string[]) => {
       const picks = current.filter((n) => ids.includes(n.id) && n.kind !== 'group');
       if (picks.length < 2) return;
@@ -164,14 +176,18 @@ function fakeEngine(): void {
         animStart?: number | null;
       },
     ) => {
-      const at = indexOfTop(id);
-      if (at < 0) return;
+      // The engine's findNode recurses, and a SHEET is a child of its track —
+      // a top-level-only fake would silently drop every sheet retime.
+      const node =
+        current.find((n) => n.id === id) ??
+        current.flatMap((n) => n.children ?? []).find((c) => c.id === id);
+      if (!node) return;
       if (meta.holdFrames !== undefined) {
-        current[at].holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(60, Math.round(meta.holdFrames)));
+        node.holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(60, Math.round(meta.holdFrames)));
       }
-      if (meta.animRole !== undefined) current[at].animRole = meta.animRole ?? undefined;
-      if (meta.animTrack !== undefined) current[at].animTrack = meta.animTrack ?? undefined;
-      if (meta.animStart !== undefined) current[at].animStart = meta.animStart ?? undefined;
+      if (meta.animRole !== undefined) node.animRole = meta.animRole ?? undefined;
+      if (meta.animTrack !== undefined) node.animTrack = meta.animTrack ?? undefined;
+      if (meta.animStart !== undefined) node.animStart = meta.animStart ?? undefined;
       emit(documentState.activeLayerId);
     },
   } as unknown as DocumentHandler;
@@ -691,6 +707,55 @@ describe('tracks mode', () => {
     // a sheet id would never match a top-level node and would silently vanish.
     expect(g).toHaveLength(1);
     expect(g[0]).toMatchObject({ id: 'line', sheet: 'l1' });
+  });
+
+  test('adding a track puts an empty row above and moves you onto it', () => {
+    twoTracks('l1');
+    const before = documentState.layers.length;
+    expect(addTrack()).toBeNull();
+    expect(documentState.layers.length).toBe(before + 1);
+    // You're on the new track, and it holds one blank sheet to draw on.
+    const t = activeTrack()!;
+    expect(t.kind).toBe('sheets');
+    expect(t.sheets).toHaveLength(1);
+    expect(['colour', 'line']).not.toContain(t.id);
+  });
+
+  test('a sheet can be moved along its row, opening a gap behind it', () => {
+    setLayers([group('line', [layer('l1'), layer('l2')], { animTrack: true })], 'l1');
+    moveSheet('l2', 4);
+    expect(activeTrack()!.sheets).toEqual([
+      { id: 'l1', start: 0, hold: 1 },
+      { id: 'l2', start: 4, hold: 1 },
+    ]);
+    expect(totalSlots()).toBe(5);
+    setSlot(2);
+    expect(previewForColumn().sheets).toEqual({}); // the gap really is empty
+  });
+
+  test('moving a sheet cannot make it overlap or cross its neighbours', () => {
+    setLayers(
+      [group('line', [layer('a', { holdFrames: 2 }), layer('b'), layer('c')], { animTrack: true })],
+      'b',
+    );
+    moveSheet('b', 0); // would land on top of 'a'
+    expect(activeTrack()!.sheets[1].start).toBe(2);
+    moveSheet('b', 99); // would jump past 'c'
+    expect(activeTrack()!.sheets[1].start).toBe(2);
+  });
+
+  test('the first sheet can slide right, and back to the start', () => {
+    setLayers([group('line', [layer('a'), layer('b', { animStart: 6 })], { animTrack: true })], 'a');
+    moveSheet('a', 3);
+    expect(activeTrack()!.sheets[0].start).toBe(3);
+    moveSheet('a', -5);
+    expect(activeTrack()!.sheets[0].start).toBe(0);
+  });
+
+  test('moving a sheet in a flipbook does nothing (there are no rows to move within)', () => {
+    threeFrames();
+    moveSheet('b', 4);
+    expect(frames().map((f) => f.firstSlot)).toEqual([0, 1, 2]);
   });
 
   test('the strip shows the active track’s sheets', () => {
