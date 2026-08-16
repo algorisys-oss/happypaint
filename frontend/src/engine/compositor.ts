@@ -422,6 +422,23 @@ const BLEND_MODE_INDEX: Record<string, number> = {
 /** Unit quad → full framebuffer in document orientation (no y-flip). */
 const DOC_SPACE_MATRIX = new Float32Array([2, 0, 0, 0, 2, 0, -1, -1, 1]);
 
+/**
+ * The children a TRACK group draws for one sheet: the sheet itself plus the
+ * clipped layers riding on it (a colour sheet clipped to its line sheet has to
+ * come along, or the drawing loses its clip family the moment it's a track).
+ */
+function sheetFamily(children: LayerNode[], sheetId: string): LayerNode[] {
+  const at = children.findIndex((c) => c.id === sheetId);
+  if (at < 0) return [];
+  const out: LayerNode[] = [children[at]];
+  for (let i = at + 1; i < children.length; i++) {
+    const next = children[i];
+    if (isGroup(next) || !next.clipped) break;
+    out.push(next);
+  }
+  return out;
+}
+
 export interface ActiveStrokeState {
   texture: WebGLTexture;
   /** Doc-space rect the texture covers (wet-rect sim preview). Omitted =
@@ -563,16 +580,22 @@ export class Compositor {
         tint: [number, number, number] | null;
         /** Out-of-pegs display offset (doc px / radians); null = in place. */
         peg: { dx: number; dy: number; rot: number; scale: number } | null;
+        /** Tracks: the sheet this ghost shows (the key is then the TRACK id). */
+        sheet?: string;
       }
     >;
     /** Ghosts over the current frame (Callipeg's onion "front") vs under it. */
     ghostsInFront: boolean;
+    /** Exposure sheet: the one child each TRACK group shows at this column
+     *  (docs/animation-tracks-spec.md). Absent group ⇒ composite it whole. */
+    sheets: Map<string, string>;
   } | null = null;
   /** Current animation pass (set by compositeDoc): which top-level nodes may
    *  draw, and the ghost styles for the onion pass. */
   private animPass: {
     allow: Set<string>;
     ghosts: NonNullable<Compositor['animPreview']>['ghosts'] | null;
+    sheets?: Map<string, string>;
   } | null = null;
   /** When true, the final stage→screen blit is desaturated (value-check view).
    *  Non-destructive: only the present is affected, never the layer pixels. */
@@ -1143,9 +1166,15 @@ export class Compositor {
     // One pass PER ghost: keeps the draw order explicit (as listed by the
     // preview — farthest first) and sidesteps a multi-draw-per-pass GL
     // interaction where only the first ghost landed.
-    const ghostPasses = [...ap.ghosts.keys()].map((id) => ({ allow: new Set([id]), ghosts: ap.ghosts }));
+    // A ghost in tracks mode is a TRACK showing one of its other sheets, so
+    // each ghost pass overrides that track's sheet for the duration of the pass.
+    const ghostPasses = [...ap.ghosts.entries()].map(([id, g]) => ({
+      allow: new Set([id]),
+      ghosts: ap.ghosts,
+      sheets: g.sheet ? new Map(ap.sheets).set(id, g.sheet) : ap.sheets,
+    }));
     const solo = { allow: ap.solo, ghosts: null };
-    const passes: { allow: Set<string>; ghosts: typeof ap.ghosts | null }[] = [
+    const passes: { allow: Set<string>; ghosts: typeof ap.ghosts | null; sheets?: Map<string, string> }[] = [
       { allow: bg, ghosts: null },
       // Ghosts under the drawing (default) or over it, which is what you want
       // when the current frame is dark and the neighbours would disappear.
@@ -1154,7 +1183,7 @@ export class Compositor {
     ];
     for (const pass of passes) {
       if (pass.allow.size === 0) continue;
-      this.animPass = pass;
+      this.animPass = { ...pass, sheets: pass.sheets ?? ap.sheets };
       this.compositeNodes(doc.layers, target, doc, true, stroke);
     }
     this.animPass = null;
@@ -1687,7 +1716,11 @@ export class Compositor {
     this.bindTarget(groupTarget, doc);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.compositeNodes(group.children, groupTarget, doc, false, stroke);
+    // A TRACK group draws only the sheet covering the current column; its
+    // other sheets are other moments in time, not layers stacked underneath.
+    const sheetId = this.animPass?.sheets?.get(group.id);
+    const children = sheetId ? sheetFamily(group.children, sheetId) : group.children;
+    this.compositeNodes(children, groupTarget, doc, false, stroke);
     return this.groupTexture!;
   }
 

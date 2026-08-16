@@ -33,7 +33,9 @@ import {
   hasMarkRange,
   invertFrameSelection,
   isFrameSelected,
+  convertToTracks,
   hasPegs,
+  inTracksMode,
   isOnionNeighbourMuted,
   MARKER_COLORS,
   onionGhosts,
@@ -422,6 +424,19 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
                       <button role="menuitem" onClick={() => { duplicateLayer(f.id); setMenuFor(null); }}>
                         Duplicate frame
                       </button>
+                      <Show when={!inTracksMode()}>
+                        <button
+                          role="menuitem"
+                          data-tip="Make these frames one track, so you can add more rows beside it"
+                          onClick={() => {
+                            setMenuFor(null);
+                            const why = convertToTracks();
+                            flashNotice(why ?? 'Converted to a track');
+                          }}
+                        >
+                          Convert to tracks…
+                        </button>
+                      </Show>
                       <button
                         role="menuitem"
                         onClick={() => {

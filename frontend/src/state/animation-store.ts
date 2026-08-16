@@ -5,10 +5,19 @@ import {
   documentState,
   duplicateLayer,
   findLayerMeta,
+  groupLayers,
   setActiveLayer,
   setNodeAnimMeta,
 } from './document-store';
 import type { StoredAnimation } from '../storage/document-db';
+import {
+  columnCount,
+  isTracksDoc,
+  sheetsAtColumn,
+  type Track,
+  trackOfLayer,
+  tracksOf,
+} from './animation-tracks';
 
 /**
  * animation-store — Animation Assist runtime state (docs/animation-spec.md).
@@ -121,8 +130,32 @@ export interface FrameInfo {
   firstSlot: number;
 }
 
-/** Frames: top-level nodes bottom-first, roles excluded. */
+/**
+ * True when this document is an exposure sheet rather than a flipbook —
+ * derived from the layers (any top-level track group), never stored, so the
+ * answer can't drift from the data (docs/animation-tracks-spec.md).
+ */
+export function inTracksMode(): boolean {
+  return isTracksDoc(documentState.layers);
+}
+
+/** The track the active layer sits in (tracks mode only). */
+export function activeTrack(): Track | null {
+  const id = documentState.activeLayerId;
+  return id ? trackOfLayer(documentState.layers, id) : null;
+}
+
+/**
+ * Frames: top-level nodes bottom-first, roles excluded. In tracks mode this is
+ * the ACTIVE TRACK's sheets instead — the strip shows the row you're working
+ * on, which keeps every Tier-1 control meaningful until the grid lands (P2).
+ */
 export function frames(): FrameInfo[] {
+  if (inTracksMode()) {
+    const t = activeTrack();
+    if (!t) return [];
+    return t.sheets.map((s) => ({ id: s.id, hold: s.hold, firstSlot: s.start }));
+  }
   const out: FrameInfo[] = [];
   let slot = 0;
   for (const n of documentState.layers) {
@@ -134,20 +167,48 @@ export function frames(): FrameInfo[] {
   return out;
 }
 
+/**
+ * What the compositor should show at the current column. In tracks mode every
+ * track draws (each picking its own sheet); in flipbook mode it's the single
+ * current frame plus the background/foreground roles.
+ */
+export function previewForColumn(column: number = state.slot): {
+  soloIds: string[];
+  alwaysIds: string[];
+  sheets: Record<string, string>;
+} {
+  if (!inTracksMode()) {
+    const f = frameAtSlot(column);
+    return { soloIds: f ? [f.id] : [], alwaysIds: roleIds(), sheets: {} };
+  }
+  const at = sheetsAtColumn(tracksOf(documentState.layers), column);
+  const sheets: Record<string, string> = {};
+  for (const { trackId, sheetId } of at) if (trackId !== sheetId) sheets[trackId] = sheetId;
+  return { soloIds: at.map((s) => s.trackId), alwaysIds: [], sheets };
+}
+
 /** Ids of role nodes (drawn in every frame). */
 export function roleIds(): string[] {
   return documentState.layers.filter((n) => n.animRole).map((n) => n.id);
 }
 
-/** Total timeline slots (frames expanded by their holds). */
+/** Total timeline slots: columns in tracks mode, frames×holds in flipbook. */
 export function totalSlots(): number {
+  if (inTracksMode()) return columnCount(tracksOf(documentState.layers));
   return frames().reduce((s, f) => s + f.hold, 0);
 }
 
-/** The frame occupying a timeline slot (clamped), or null with no frames. */
+/**
+ * The frame at a timeline slot, or null with no frames. In tracks mode the
+ * sheet is looked up by column and a gap really is nothing — the active track
+ * may simply have no drawing there.
+ */
 export function frameAtSlot(slot: number): FrameInfo | null {
   const fs = frames();
   if (fs.length === 0) return null;
+  if (inTracksMode()) {
+    return fs.find((f) => slot >= f.firstSlot && slot < f.firstSlot + f.hold) ?? null;
+  }
   const total = fs.reduce((s, f) => s + f.hold, 0);
   const t = Math.max(0, Math.min(total - 1, slot));
   for (const f of fs) if (t < f.firstSlot + f.hold) return f;
@@ -180,6 +241,15 @@ function inRoleNode(layerId: string): boolean {
  */
 export function syncActiveToPlayhead(): void {
   if (!state.enabled) return;
+  // Tracks: select this column's sheet ON THE TRACK YOU'RE ON. Moving the
+  // playhead is a move through time, never a move to another row.
+  if (inTracksMode()) {
+    const t = activeTrack();
+    if (!t || t.kind === 'static') return;
+    const sheet = t.sheets.find((s) => state.slot >= s.start && state.slot < s.start + s.hold);
+    if (sheet && sheet.id !== documentState.activeLayerId) setActiveLayer(sheet.id);
+    return;
+  }
   const f = currentFrame();
   if (!f) return;
   const active = documentState.activeLayerId;
@@ -304,6 +374,29 @@ export function addFrameAfterCurrent(): void {
   const added = documentState.activeLayerId;
   const landed = added ? frameOfLayer(added) : null;
   if (landed) setSlot(landed.firstSlot);
+}
+
+/**
+ * Turn a flipbook into an exposure sheet: wrap the frames into one track, so
+ * they become that track's sheets. The timeline is unchanged by construction —
+ * the sheets keep their holds and pack in the same order — you simply now have
+ * a row you can add more rows beside. Background/foreground layers stay
+ * top-level and become static tracks.
+ *
+ * Returns null on success, or why it couldn't.
+ */
+export function convertToTracks(): string | null {
+  if (inTracksMode()) return 'Already using tracks';
+  const fs = frames();
+  if (fs.length < 2) return 'Needs at least two frames';
+  const isGroupFrame = (id: string) => documentState.layers.find((n) => n.id === id)?.kind === 'group';
+  if (fs.some((f) => isGroupFrame(f.id))) return 'Group frames can’t be converted yet';
+  groupLayers(fs.map((f) => f.id));
+  const trackId = documentState.activeLayerId;
+  if (!trackId) return 'Could not create the track';
+  setNodeAnimMeta(trackId, { animTrack: true });
+  setSlot(state.slot);
+  return null;
 }
 
 // ── Markers + play range ────────────────────────────────────────────────────
@@ -543,11 +636,14 @@ function hexToRgb(hex: string): [number, number, number] | null {
 }
 
 export interface OnionGhost {
+  /** The node the ghost pass draws: a frame, or a TRACK in tracks mode. */
   id: string;
   opacity: number;
   tint: [number, number, number] | null;
   /** Out-of-pegs offset for this ghost (display only), or null. */
   peg: Peg | null;
+  /** Tracks: the sheet `id` should show for this ghost. */
+  sheet?: string;
 }
 
 // ── Out of pegs ─────────────────────────────────────────────────────────────
@@ -620,15 +716,20 @@ export function onionGhosts(): OnionGhost[] {
   const before = hexToRgb(st.onionColorBefore) ?? hexToRgb(ONION_BEFORE)!;
   const after = hexToRgb(st.onionColorAfter) ?? hexToRgb(ONION_AFTER)!;
   const out: OnionGhost[] = [];
+  // In tracks mode the ghosts are the ACTIVE TRACK's neighbouring sheets, and
+  // the pass draws that track showing a different sheet — you onion the row
+  // you're drawing on while the other rows sit still.
+  const trackId = inTracksMode() ? activeTrack()?.id : null;
   const add = (d: number) => {
     if (st.onionMuted.includes(d)) return;
     const f = fs[at + d];
     if (!f) return;
     out.push({
-      id: f.id,
+      id: trackId ?? f.id,
       opacity: st.onionOpacity / Math.abs(d),
       tint: st.onionTint ? (d < 0 ? before : after) : null,
       peg: state.outOfPegs[f.id] ? { ...state.outOfPegs[f.id] } : null,
+      sheet: trackId ? f.id : undefined,
     });
   };
   for (let d = 1; d <= st.onionBefore; d++) add(-d);
@@ -699,9 +800,15 @@ export function animationMetaForSave(): StoredAnimation | undefined {
 // The canvas registers a renderer that composites one frame (solo node + role
 // layers, no ghosts) to a canvas; the store maps timeline slots → frame ids.
 
-let frameRenderer: ((soloId: string, roleIds: string[]) => HTMLCanvasElement | null) | null = null;
+export interface ColumnPreview {
+  soloIds: string[];
+  alwaysIds: string[];
+  sheets: Record<string, string>;
+}
 
-export function registerFrameRenderer(fn: ((soloId: string, roleIds: string[]) => HTMLCanvasElement | null) | null): void {
+let frameRenderer: ((p: ColumnPreview) => HTMLCanvasElement | null) | null = null;
+
+export function registerFrameRenderer(fn: ((p: ColumnPreview) => HTMLCanvasElement | null) | null): void {
   frameRenderer = fn;
 }
 
@@ -718,15 +825,16 @@ export interface AnimFrameSource {
  * to review is what you hand over — otherwise the whole timeline.
  */
 export function buildFrameSource(width: number, height: number, rangeOnly = false): AnimFrameSource {
-  const roles = roleIds();
   const { lo, hi } = rangeOnly && hasMarkRange() ? playRange() : { lo: 0, hi: Math.max(0, totalSlots() - 1) };
   return {
     width,
     height,
     totalSlots: totalSlots() === 0 ? 0 : hi - lo + 1,
     frameForSlot(slot) {
-      const f = frameAtSlot(lo + slot);
-      return f && frameRenderer ? frameRenderer(f.id, roles) : null;
+      // Same per-column preview the canvas uses, so a tracks document exports
+      // every track at that column rather than one frame.
+      const p = previewForColumn(lo + slot);
+      return p.soloIds.length > 0 && frameRenderer ? frameRenderer(p) : null;
     },
   };
 }

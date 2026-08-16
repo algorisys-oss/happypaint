@@ -5808,9 +5808,13 @@ export class PaintEngine {
         opacity: number;
         tint?: [number, number, number] | null;
         peg?: { dx: number; dy: number; rot: number; scale: number } | null;
+        /** Tracks: the sheet this ghost shows (`id` is then the track). */
+        sheet?: string;
       }[];
       /** Draw the ghosts over the current frame instead of under it. */
       ghostsInFront?: boolean;
+      /** Exposure sheet: the sheet each track group shows at this column. */
+      sheets?: Record<string, string>;
     } | null,
   ): void {
     this.compositor.animPreview = p
@@ -5818,9 +5822,13 @@ export class PaintEngine {
           solo: new Set(p.soloIds),
           always: new Set(p.alwaysIds),
           ghosts: new Map(
-            (p.ghosts ?? []).map((g) => [g.id, { opacity: g.opacity, tint: g.tint ?? null, peg: g.peg ?? null }]),
+            (p.ghosts ?? []).map((g) => [
+              g.id,
+              { opacity: g.opacity, tint: g.tint ?? null, peg: g.peg ?? null, sheet: g.sheet },
+            ]),
           ),
           ghostsInFront: p.ghostsInFront ?? false,
+          sheets: new Map(Object.entries(p.sheets ?? {})),
         }
       : null;
     this.options.onNeedsRender?.();
@@ -5828,7 +5836,17 @@ export class PaintEngine {
 
   /** Set a node's animation metadata (hold slots / background–foreground
    *  role); a role is exclusive — setting it clears the same role elsewhere. */
-  setNodeAnimMeta(id: string, meta: { holdFrames?: number | null; animRole?: 'background' | 'foreground' | null }): void {
+  setNodeAnimMeta(
+    id: string,
+    meta: {
+      holdFrames?: number | null;
+      animRole?: 'background' | 'foreground' | null;
+      /** Mark a GROUP as an exposure-sheet track (its children are sheets). */
+      animTrack?: boolean | null;
+      /** Pin a sheet to a column; null ⇒ pack after the previous one. */
+      animStart?: number | null;
+    },
+  ): void {
     const node = this.findNode(id)?.node;
     if (!node) return;
     if (meta.holdFrames !== undefined) {
@@ -5840,6 +5858,10 @@ export class PaintEngine {
       }
       node.animRole = meta.animRole ?? undefined;
     }
+    if (meta.animTrack !== undefined && isGroup(node)) node.animTrack = meta.animTrack ?? undefined;
+    if (meta.animStart !== undefined) {
+      node.animStart = meta.animStart == null ? undefined : Math.max(0, Math.round(meta.animStart));
+    }
     this.layersChanged();
   }
 
@@ -5849,10 +5871,16 @@ export class PaintEngine {
    * composites, then restores the caller's preview. Straight (unpremultiplied)
    * RGBA over transparency; the exporter composites onto its own background.
    */
-  renderAnimationFrame(soloId: string, roleIds: string[]): HTMLCanvasElement | null {
+  renderAnimationFrame(soloIds: string[], roleIds: string[], sheets?: Record<string, string>): HTMLCanvasElement | null {
     if (this.contextLost) return null;
     const prev = this.compositor.animPreview;
-    this.compositor.animPreview = { solo: new Set([soloId]), always: new Set(roleIds), ghosts: new Map(), ghostsInFront: false };
+    this.compositor.animPreview = {
+      solo: new Set(soloIds),
+      always: new Set(roleIds),
+      ghosts: new Map(),
+      ghostsInFront: false,
+      sheets: new Map(Object.entries(sheets ?? {})),
+    };
     const canvas = this.compositeToCanvas();
     this.compositor.animPreview = prev;
     return canvas;

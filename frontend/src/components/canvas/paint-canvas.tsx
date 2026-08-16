@@ -85,9 +85,9 @@ import {
   lastFrame,
   onionGhosts,
   pegFor,
+  previewForColumn,
   registerFrameRenderer,
   setPeg,
-  roleIds,
   setAnimationEnabled,
   setMarkIn,
   setMarkOut,
@@ -838,7 +838,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       }
     };
-    registerFrameRenderer((soloId, roles) => engine.renderAnimationFrame(soloId, roles));
+    registerFrameRenderer((p) => engine.renderAnimationFrame(p.soloIds, p.alwaysIds, p.sheets));
     registerClipboardHandler({
       insertImageFile: pickImageFile,
       insertImageBlob: insertImageFromBlob,
@@ -1990,10 +1990,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
-      const frame = currentFrame();
+      // One shape for both models: a flipbook sends its current frame + role
+      // layers, an exposure sheet sends every track plus the sheet each shows.
+      const p = previewForColumn();
       engine.setAnimationPreview({
-        soloIds: frame ? [frame.id] : [],
-        alwaysIds: roleIds(),
+        soloIds: p.soloIds,
+        alwaysIds: p.alwaysIds,
+        sheets: p.sheets,
         ghosts: onionGhosts(),
         ghostsInFront: animationState.settings.onionFront,
       });

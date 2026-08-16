@@ -18,10 +18,13 @@ import {
   gotoMarker,
   invertFrameSelection,
   hasPegs,
+  convertToTracks,
+  inTracksMode,
   lastFrame,
   onionGhosts,
   pegFor,
   playRange,
+  previewForColumn,
   resetAllPegs,
   resetPeg,
   registerFrameRenderer,
@@ -142,13 +145,33 @@ function fakeEngine(): void {
       current.splice(at, 1);
       emit(current[Math.min(at, current.length - 1)]?.id ?? null);
     },
-    setNodeAnimMeta: (id: string, meta: { holdFrames?: number | null; animRole?: 'background' | 'foreground' | null }) => {
+    groupLayers: (ids: string[]) => {
+      const picks = current.filter((n) => ids.includes(n.id) && n.kind !== 'group');
+      if (picks.length < 2) return;
+      const topIndex = Math.max(...picks.map((n) => indexOfTop(n.id)));
+      const below = picks.filter((n) => indexOfTop(n.id) < topIndex).length;
+      current = current.filter((n) => !ids.includes(n.id));
+      const g = layer(`grp${++nextId}`, { kind: 'group', children: picks });
+      current.splice(topIndex - below, 0, g);
+      emit(g.id);
+    },
+    setNodeAnimMeta: (
+      id: string,
+      meta: {
+        holdFrames?: number | null;
+        animRole?: 'background' | 'foreground' | null;
+        animTrack?: boolean | null;
+        animStart?: number | null;
+      },
+    ) => {
       const at = indexOfTop(id);
       if (at < 0) return;
       if (meta.holdFrames !== undefined) {
         current[at].holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(60, Math.round(meta.holdFrames)));
       }
       if (meta.animRole !== undefined) current[at].animRole = meta.animRole ?? undefined;
+      if (meta.animTrack !== undefined) current[at].animTrack = meta.animTrack ?? undefined;
+      if (meta.animStart !== undefined) current[at].animStart = meta.animStart ?? undefined;
       emit(documentState.activeLayerId);
     },
   } as unknown as DocumentHandler;
@@ -578,16 +601,120 @@ describe('onion skins', () => {
   });
 });
 
+describe('tracks mode', () => {
+  /** Two tracks: colour on 4s under line on 2s, plus a static background. */
+  function twoTracks(active = 'l1'): void {
+    setLayers(
+      [
+        layer('bg'),
+        group('colour', [layer('c1', { holdFrames: 4 })], { animTrack: true }),
+        group('line', [layer('l1', { holdFrames: 2 }), layer('l2', { holdFrames: 2 })], { animTrack: true }),
+      ],
+      active,
+    );
+  }
+
+  test('the timeline is as long as the longest track', () => {
+    twoTracks();
+    expect(inTracksMode()).toBe(true);
+    expect(totalSlots()).toBe(4);
+  });
+
+  test('a flipbook document stays in flipbook mode', () => {
+    threeFrames();
+    expect(inTracksMode()).toBe(false);
+    expect(totalSlots()).toBe(3);
+  });
+
+  test('the preview solos every track and picks each one’s sheet', () => {
+    twoTracks();
+    setSlot(2);
+    const p = previewForColumn();
+    expect(p.soloIds.sort()).toEqual(['bg', 'colour', 'line']);
+    expect(p.sheets).toEqual({ colour: 'c1', line: 'l2' });
+  });
+
+  test('a track with a gap contributes no sheet at that column', () => {
+    setLayers(
+      [group('line', [layer('l1'), layer('l2', { animStart: 3 })], { animTrack: true })],
+      'l1',
+    );
+    setSlot(1);
+    expect(previewForColumn().sheets).toEqual({});
+    setSlot(3);
+    expect(previewForColumn().sheets).toEqual({ line: 'l2' });
+  });
+
+  test('the playhead selects the active track’s sheet, staying on that track', () => {
+    twoTracks('l1');
+    setSlot(2);
+    expect(documentState.activeLayerId).toBe('l2');
+    // Working on the colour track: scrubbing keeps you there, it doesn't
+    // jump you back to the line track.
+    setLayersMeta(current, 'c1');
+    setSlot(0);
+    expect(documentState.activeLayerId).toBe('c1');
+  });
+
+  test('converting a flipbook keeps the timeline identical, one track deep', () => {
+    setLayers([layer('a'), layer('b', { holdFrames: 2 }), layer('c')], 'a');
+    const before = totalSlots();
+    expect(convertToTracks()).toBeNull();
+    expect(inTracksMode()).toBe(true);
+    expect(totalSlots()).toBe(before);
+    expect(frames().map((f) => [f.id, f.hold, f.firstSlot])).toEqual([
+      ['a', 1, 0],
+      ['b', 2, 1],
+      ['c', 1, 3],
+    ]);
+  });
+
+  test('a background layer stays out of the track and becomes a static one', () => {
+    setLayers([layer('bg', { animRole: 'background' }), layer('a'), layer('b')], 'a');
+    expect(convertToTracks()).toBeNull();
+    expect(documentState.layers.map((n) => n.id)).toEqual(['bg', 'grp1']);
+    expect(previewForColumn(0).soloIds).toContain('bg');
+  });
+
+  test('converting refuses when there is nothing to convert', () => {
+    setLayers([layer('a')], 'a');
+    expect(convertToTracks()).toBe('Needs at least two frames');
+    twoTracks();
+    expect(convertToTracks()).toBe('Already using tracks');
+  });
+
+  test('onion ghosts the active track’s neighbouring sheets, not other rows', () => {
+    twoTracks('l1');
+    setSlot(2); // line is on sheet l2, colour still on c1
+    const g = onionGhosts();
+    // The pass draws the LINE track showing its other sheet — a ghost keyed by
+    // a sheet id would never match a top-level node and would silently vanish.
+    expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ id: 'line', sheet: 'l1' });
+  });
+
+  test('the strip shows the active track’s sheets', () => {
+    twoTracks('l1');
+    expect(frames().map((f) => f.id)).toEqual(['l1', 'l2']);
+    setLayersMeta(current, 'c1');
+    expect(frames().map((f) => f.id)).toEqual(['c1']);
+  });
+});
+
 describe('export frame source', () => {
+  /** The rendered "frame" is just the preview it was asked for. */
+  const soloOf = (cv: HTMLCanvasElement | null): string | undefined =>
+    (cv as unknown as { soloIds: string[] } | null)?.soloIds[0];
+
   beforeEach(() => {
     setLayers([layer('a'), layer('b', { holdFrames: 2 }), layer('c')], 'a');
-    registerFrameRenderer((soloId) => ({ soloId }) as unknown as HTMLCanvasElement);
+    registerFrameRenderer((p) => p as unknown as HTMLCanvasElement);
   });
 
   test('exports every slot, holds included', () => {
     const src = buildFrameSource(100, 50);
     expect(src.totalSlots).toBe(4);
-    expect((src.frameForSlot(2) as unknown as { soloId: string }).soloId).toBe('b');
+    expect(soloOf(src.frameForSlot(2))).toBe('b');
   });
 
   test('range-only export starts at the in point and stops at the out point', () => {
@@ -595,8 +722,24 @@ describe('export frame source', () => {
     setMarkOut(2);
     const src = buildFrameSource(100, 50, true);
     expect(src.totalSlots).toBe(2);
-    expect((src.frameForSlot(0) as unknown as { soloId: string }).soloId).toBe('b');
-    expect((src.frameForSlot(1) as unknown as { soloId: string }).soloId).toBe('b');
+    expect(soloOf(src.frameForSlot(0))).toBe('b');
+    expect(soloOf(src.frameForSlot(1))).toBe('b');
+  });
+
+  test('a tracks document exports every track at each column', () => {
+    setLayers(
+      [
+        layer('bg'),
+        group('colour', [layer('c1', { holdFrames: 4 })], { animTrack: true }),
+        group('line', [layer('l1', { holdFrames: 2 }), layer('l2', { holdFrames: 2 })], { animTrack: true }),
+      ],
+      'l1',
+    );
+    const src = buildFrameSource(100, 50);
+    expect(src.totalSlots).toBe(4);
+    const at3 = src.frameForSlot(3) as unknown as { soloIds: string[]; sheets: Record<string, string> };
+    expect(at3.soloIds.sort()).toEqual(['bg', 'colour', 'line']);
+    expect(at3.sheets).toEqual({ colour: 'c1', line: 'l2' });
   });
 
   test('range-only falls back to everything when no range is marked', () => {
