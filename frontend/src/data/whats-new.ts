@@ -23,6 +23,58 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.161.0',
+    date: '2026-08-16',
+    title: 'Out of pegs — move the onion skin, not the drawing',
+    items: [
+      'Slide, turn or resize an onion skin without moving the drawing it came from, the way you would pull the paper under your hand to keep a head turn on model.',
+      'Turn on Out of pegs in the onion panel, pick a ghost, then drag the canvas. Rotate and Scale are there too, and Reset puts everything back exactly — nothing was ever moved for real.',
+      'The offsets are saved with your drawing.',
+    ],
+  },
+  {
+    version: '0.160.0',
+    date: '2026-08-16',
+    title: 'Onion skins you can tune',
+    items: [
+      'Mute a single ghost frame: the onion panel has a pip per neighbour (−3 … +3), so you can drop one muddy drawing out of the view and keep the rest.',
+      'Up to eight neighbours each way, in colours you choose — or turn Tint off and see the neighbouring drawings in their own colours to check your light and shadow.',
+      'Draw the ghosts in front of the current frame when your drawing is too dark to see them through, and have them hide while you scrub the timeline.',
+      'Fixed: autosave could fail once you muted a neighbour — please update if you are on 0.159.0.',
+    ],
+  },
+  {
+    version: '0.159.0',
+    date: '2026-08-16',
+    title: 'Markers, and playing just the bit you are working on',
+    items: [
+      'Drop markers on the timeline (Shift + M) to label your key poses or beats, give them names and colours, and flip straight from one to the next with Alt + , and Alt + .',
+      'Mark in and mark out (Shift + I / Shift + O) to loop just a section while you work on it — the rest of the timeline is hatched out, and play always starts inside the range.',
+      'Markers and the play range are saved with the drawing.',
+    ],
+  },
+  {
+    version: '0.158.0',
+    date: '2026-08-16',
+    title: 'A timeline you can scrub — and bulk retiming',
+    items: [
+      'The animation bar now has a ruler: one cell per frame of time, so a frame you hold for six is six cells wide. Drag it to scrub anywhere in the animation.',
+      'Select a range of frames (the ☑ button, or Shift-tap) and retime them together: set their duration, split a long exposure into shorter sheets without changing the total timing, or drop in-betweens between them to draw into.',
+      'Tap the frame count to read the timeline in seconds instead of frames — handy for timing an animatic.',
+    ],
+  },
+  {
+    version: '0.157.1',
+    date: '2026-08-16',
+    title: 'Flip through your frames — and draw while it plays',
+    items: [
+      'Animation now has the keys you actually use: , and . flip a frame back and forward, < and > jump to the ends, K plays and pauses, N adds a frame, O toggles onion skins, Shift + A opens animation mode. Rebind any of them in Settings.',
+      'You always paint on the frame you are looking at — playback included. Leave it playing and dab as the frames go by to animate rain, sparks or speed lines.',
+      'No more painting into thin air: picking a frame’s layer in the Layers panel moves the playhead to it, and the playhead moves the selection back.',
+      '+ now adds a frame right after the one you are on, instead of at the end.',
+    ],
+  },
+  {
     version: '0.155.0',
     date: '2026-08-07',
     title: 'Exports keep your paper — and a print preview you can trust',

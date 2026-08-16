@@ -24,7 +24,7 @@ import {
 } from '../../input/keybindings';
 import './settings-dialog.css';
 
-const CATEGORIES: KeyAction['category'][] = ['Tools', 'Brush', 'View'];
+const CATEGORIES: KeyAction['category'][] = ['Tools', 'Brush', 'View', 'Animation'];
 
 const SettingsDialog: Component = () => {
   const [capturing, setCapturing] = createSignal<ActionId | null>(null);

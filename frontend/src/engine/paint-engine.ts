@@ -5775,14 +5775,24 @@ export class PaintEngine {
     p: {
       soloIds: string[];
       alwaysIds: string[];
-      ghosts?: { id: string; opacity: number; tint?: [number, number, number] | null }[];
+      ghosts?: {
+        id: string;
+        opacity: number;
+        tint?: [number, number, number] | null;
+        peg?: { dx: number; dy: number; rot: number; scale: number } | null;
+      }[];
+      /** Draw the ghosts over the current frame instead of under it. */
+      ghostsInFront?: boolean;
     } | null,
   ): void {
     this.compositor.animPreview = p
       ? {
           solo: new Set(p.soloIds),
           always: new Set(p.alwaysIds),
-          ghosts: new Map((p.ghosts ?? []).map((g) => [g.id, { opacity: g.opacity, tint: g.tint ?? null }])),
+          ghosts: new Map(
+            (p.ghosts ?? []).map((g) => [g.id, { opacity: g.opacity, tint: g.tint ?? null, peg: g.peg ?? null }]),
+          ),
+          ghostsInFront: p.ghostsInFront ?? false,
         }
       : null;
     this.options.onNeedsRender?.();
@@ -5814,7 +5824,7 @@ export class PaintEngine {
   renderAnimationFrame(soloId: string, roleIds: string[]): HTMLCanvasElement | null {
     if (this.contextLost) return null;
     const prev = this.compositor.animPreview;
-    this.compositor.animPreview = { solo: new Set([soloId]), always: new Set(roleIds), ghosts: new Map() };
+    this.compositor.animPreview = { solo: new Set([soloId]), always: new Set(roleIds), ghosts: new Map(), ghostsInFront: false };
     const canvas = this.compositeToCanvas();
     this.compositor.animPreview = prev;
     return canvas;

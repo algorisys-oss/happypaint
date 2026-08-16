@@ -15,6 +15,233 @@
   box-shadow: 0 8px 24px var(--shadow);
 }
 
+/* Time ruler: one cell per slot, so a held frame reads as wider. Cells flex to
+   fill the bar; past ~4px each the row scrolls instead of collapsing. */
+.anim-bar__ruler {
+  display: flex;
+  align-items: stretch;
+  height: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  cursor: ew-resize;
+  touch-action: none;
+  scrollbar-width: none;
+}
+
+.anim-bar__ruler::-webkit-scrollbar {
+  display: none;
+}
+
+.anim-bar__slot {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 4px;
+  border-right: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+}
+
+.anim-bar__slot:last-child {
+  border-right: none;
+}
+
+.anim-bar__slot.is-frame-start {
+  border-left: 1px solid var(--border);
+}
+
+.anim-bar__slot.is-current {
+  background: var(--accent);
+}
+
+/* Slots playback skips because a mark-in/out range is set. */
+.anim-bar__slot.is-outside {
+  background: repeating-linear-gradient(
+    45deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--border) 55%, transparent) 3px 6px
+  );
+  opacity: 0.6;
+}
+
+.anim-bar__marker {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 4px;
+  border-radius: 0 0 2px 2px;
+}
+
+.anim-bar__markers-wrap {
+  position: relative;
+}
+
+.anim-bar__markers {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 250px;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.anim-bar__markers-row {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.anim-bar__markers-range,
+.anim-bar__markers-empty {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+}
+
+.anim-bar__marker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.anim-bar__marker-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.anim-bar__marker-swatch {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  padding: 0;
+  cursor: pointer;
+}
+
+.anim-bar__marker-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.15rem 0.3rem;
+  font: inherit;
+  font-size: 0.74rem;
+}
+
+.anim-bar__slot-num {
+  position: absolute;
+  left: 2px;
+  top: 0;
+  font-size: 0.58rem;
+  line-height: 17px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.anim-bar__slot.is-current .anim-bar__slot-num {
+  color: var(--on-accent);
+}
+
+/* Batch retiming row (visible in select mode). */
+.anim-bar__ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 4px 2px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.anim-bar__ops-count {
+  font-size: 0.72rem;
+  color: var(--fg-muted);
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.anim-bar__ops-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: inherit;
+  font-size: 0.72rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.anim-bar__ops-btn:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.15));
+}
+
+.anim-bar__ops-btn--danger {
+  color: var(--danger, #e5484d);
+}
+
+.anim-bar__ops-close {
+  flex-shrink: 0;
+}
+
+.anim-bar__dur-wrap,
+.anim-bar__split-wrap {
+  position: relative;
+}
+
+.anim-bar__pop {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 92px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.anim-bar__pop button {
+  border: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.76rem;
+  text-align: left;
+  padding: 4px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.anim-bar__pop button:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.15));
+}
+
 .anim-bar__strip {
   display: flex;
   align-items: center;
@@ -46,6 +273,11 @@
 
 .anim-bar__frame.is-dragging .anim-bar__thumb {
   opacity: 0.5;
+}
+
+.anim-bar__frame.is-selected .anim-bar__thumb {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .anim-bar__thumb-canvas {
@@ -181,6 +413,10 @@
   color: var(--fg);
   padding: 0 4px;
   white-space: nowrap;
+  background: none;
+  border: none;
+  font-family: inherit;
+  cursor: pointer;
 }
 
 .anim-bar__slots {
@@ -273,6 +509,63 @@
   color: var(--fg) !important;
 }
 
+/* Onion bar: one pip per neighbour, muted ones struck through. */
+.anim-bar__onion-bar {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.anim-bar__onion-pip {
+  flex: 1 1 auto;
+  min-width: 22px;
+  font: inherit;
+  font-size: 0.62rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--pip, var(--fg-muted)) 32%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pip, var(--border)) 65%, transparent);
+  border-radius: 5px;
+  padding: 1px 0;
+  cursor: pointer;
+}
+
+.anim-bar__onion-pip.is-muted {
+  background: none;
+  border-style: dashed;
+  color: var(--fg-muted);
+  text-decoration: line-through;
+}
+
+.anim-bar__onion-pip.is-peg-target {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.anim-bar__pegs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.anim-bar__onion-colors {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.anim-bar__onion-colors input[type='color'] {
+  width: 24px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+}
+
 .anim-bar__export-wrap {
   position: relative;
 }
@@ -310,6 +603,18 @@
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
   padding: 0 2px;
+}
+
+.anim-bar__export-range {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px 7px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+  font-size: 0.72rem;
+  color: var(--fg);
+  cursor: pointer;
 }
 
 .anim-bar__export-bg {

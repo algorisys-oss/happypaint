@@ -1,5 +1,13 @@
 import { createStore } from 'solid-js/store';
-import { documentState } from './document-store';
+import {
+  addLayer,
+  deleteLayer,
+  documentState,
+  duplicateLayer,
+  findLayerMeta,
+  setActiveLayer,
+  setNodeAnimMeta,
+} from './document-store';
 import type { StoredAnimation } from '../storage/document-db';
 
 /**
@@ -14,19 +22,52 @@ export type LoopMode = 'loop' | 'pingpong' | 'once';
 export interface AnimationSettings {
   fps: number;
   loop: LoopMode;
+  onionEnabled: boolean;
   onionBefore: number;
   onionAfter: number;
   onionOpacity: number;
+  /** Tint the ghosts vs show them in their own colours (Callipeg's colour/image). */
   onionTint: boolean;
+  onionColorBefore: string;
+  onionColorAfter: string;
+  /** Draw the ghosts over the current frame instead of under it. */
+  onionFront: boolean;
+  /** Hide the ghosts while dragging the ruler. */
+  onionHideWhileScrubbing: boolean;
+  /** Muted neighbours by signed distance (−2 = two frames back). */
+  onionMuted: number[];
 }
+
+/** A named point on the ruler — a key pose, a beat, a section boundary. */
+export interface Marker {
+  slot: number;
+  name: string;
+  color: string;
+}
+
+/** Colours new markers cycle through (Procreate-ish, readable on both themes). */
+export const MARKER_COLORS = ['#e5484d', '#f5a524', '#30a46c', '#3b82f6', '#a855f7'];
+
+/** Procreate's onion colours: previous red, next green. */
+export const ONION_BEFORE = '#ff2626';
+export const ONION_AFTER = '#1ad940';
+
+/** Neighbours the onion reaches in each direction (Callipeg's limit). */
+export const ONION_MAX = 8;
 
 export const DEFAULT_ANIMATION: AnimationSettings = {
   fps: 12,
   loop: 'loop',
+  onionEnabled: true,
   onionBefore: 1,
   onionAfter: 1,
   onionOpacity: 0.35,
   onionTint: true,
+  onionColorBefore: ONION_BEFORE,
+  onionColorAfter: ONION_AFTER,
+  onionFront: false,
+  onionHideWhileScrubbing: false,
+  onionMuted: [],
 };
 
 const [state, setState] = createStore<{
@@ -39,7 +80,37 @@ const [state, setState] = createStore<{
   settings: AnimationSettings;
   /** True once animation was ever enabled for this document (persist settings). */
   everEnabled: boolean;
-}>({ enabled: false, playing: false, slot: 0, dir: 1, settings: { ...DEFAULT_ANIMATION }, everEnabled: false });
+  /** Frame ids picked for a batch retime; empty ⇒ ops act on the current frame. */
+  selected: string[];
+  /** Named points on the ruler (key poses, beats), sorted by slot. */
+  markers: Marker[];
+  /** True while the ruler is being dragged (onion can hide during a scrub). */
+  scrubbing: boolean;
+  /** Per-frame display offsets for the onion ghosts ("out of pegs"). */
+  outOfPegs: Record<string, Peg>;
+  /** Canvas drags nudge the ghost instead of painting. */
+  pegMode: boolean;
+  /** The frame whose ghost a drag moves (a frame id). */
+  pegTarget: string | null;
+  /** Play range: null ⇒ the whole timeline. */
+  markIn: number | null;
+  markOut: number | null;
+}>({
+  enabled: false,
+  playing: false,
+  slot: 0,
+  dir: 1,
+  settings: { ...DEFAULT_ANIMATION },
+  everEnabled: false,
+  selected: [],
+  markers: [],
+  scrubbing: false,
+  outOfPegs: {},
+  pegMode: false,
+  pegTarget: null,
+  markIn: null,
+  markOut: null,
+});
 
 export const animationState = state;
 
@@ -87,28 +158,79 @@ export function currentFrame(): FrameInfo | null {
   return frameAtSlot(state.slot);
 }
 
+/** The frame a layer belongs to (itself, or the group frame containing it). */
+function frameOfLayer(layerId: string): FrameInfo | null {
+  for (const f of frames()) {
+    const node = documentState.layers.find((n) => n.id === f.id);
+    if (node && findLayerMeta(layerId, [node])) return f;
+  }
+  return null;
+}
+
+/** True when the layer lives in a background/foreground role node. */
+function inRoleNode(layerId: string): boolean {
+  return documentState.layers.some((n) => n.animRole && findLayerMeta(layerId, [n]));
+}
+
 /**
- * Pure playback step: next slot given the loop mode and ping-pong direction.
- * Returns the new slot, direction, and whether playback finished ('once').
+ * Point the active layer at the frame under the playhead, so you always paint
+ * on the frame you're looking at — including while playback runs (Callipeg's
+ * draw-during-play). A sublayer selection inside a group frame is kept: only
+ * *leaving* that frame moves the selection.
+ */
+export function syncActiveToPlayhead(): void {
+  if (!state.enabled) return;
+  const f = currentFrame();
+  if (!f) return;
+  const active = documentState.activeLayerId;
+  if (active && frameOfLayer(active)?.id === f.id) return;
+  // Background/foreground layers aren't frames — they show under or over all of
+  // them, so scrubbing must not steal the selection while you paint on one.
+  if (active && inRoleNode(active)) return;
+  setActiveLayer(f.id);
+}
+
+/**
+ * The inverse: selecting a frame's layer elsewhere (the Layers panel) moves
+ * the playhead to it. Without this you'd be painting on a layer the solo
+ * preview isn't showing. Stays put while the frame is already under the
+ * playhead, so a hold doesn't snap back to its first slot.
+ */
+export function syncPlayheadToActive(): void {
+  if (!state.enabled) return;
+  const active = documentState.activeLayerId;
+  if (!active) return;
+  const f = frameOfLayer(active);
+  if (!f || f.id === currentFrame()?.id) return;
+  setSlot(f.firstSlot);
+}
+
+/**
+ * Pure playback step over the slots `lo..hi` (the mark-in/out range, or the
+ * whole timeline). Returns the new slot, direction, and whether playback
+ * finished ('once').
  */
 export function stepSlot(
   slot: number,
-  total: number,
+  lo: number,
+  hi: number,
   mode: LoopMode,
   dir: 1 | -1,
 ): { slot: number; dir: 1 | -1; done: boolean } {
-  if (total <= 1) return { slot: 0, dir, done: mode === 'once' };
-  let next = slot + dir;
+  if (hi <= lo) return { slot: lo, dir, done: mode === 'once' };
+  const at = Math.max(lo, Math.min(hi, slot));
+  const next = at + dir;
   if (mode === 'loop') {
-    return { slot: ((next % total) + total) % total, dir, done: false };
+    const span = hi - lo + 1;
+    return { slot: lo + (((next - lo) % span) + span) % span, dir, done: false };
   }
   if (mode === 'pingpong') {
-    if (next >= total) return { slot: total - 2, dir: -1, done: false };
-    if (next < 0) return { slot: 1, dir: 1, done: false };
+    if (next > hi) return { slot: hi - 1, dir: -1, done: false };
+    if (next < lo) return { slot: lo + 1, dir: 1, done: false };
     return { slot: next, dir, done: false };
   }
   // once
-  if (next >= total) return { slot: total - 1, dir, done: true };
+  if (next > hi) return { slot: hi, dir, done: true };
   return { slot: next, dir, done: false };
 }
 
@@ -116,37 +238,402 @@ export function setAnimationEnabled(on?: boolean): void {
   const next = on ?? !state.enabled;
   setState('enabled', next);
   if (next) setState('everEnabled', true);
-  if (!next) setState('playing', false);
+  if (!next) {
+    setState('playing', false);
+    setState('selected', []);
+  }
   setState('slot', Math.min(state.slot, Math.max(0, totalSlots() - 1)));
 }
 
 export function setPlaying(on?: boolean): void {
   setState('playing', on ?? !state.playing);
-  if (state.playing && state.settings.loop === 'once' && state.slot >= totalSlots() - 1) {
-    setState('slot', 0); // replay from the start
+  if (!state.playing) return;
+  const { lo, hi } = playRange();
+  // Starting outside the marked range (or at the end of a play-once) begins at
+  // the in-point rather than playing nothing.
+  if (state.slot < lo || state.slot > hi || (state.settings.loop === 'once' && state.slot >= hi)) {
+    setState('slot', lo);
     setState('dir', 1);
+    syncActiveToPlayhead();
   }
 }
 
 export function setSlot(slot: number): void {
   setState('slot', Math.max(0, Math.min(Math.max(0, totalSlots() - 1), Math.round(slot))));
+  syncActiveToPlayhead();
 }
 
 /** Advance one playback tick; stops on 'once' completion. */
 export function tick(): void {
-  const r = stepSlot(state.slot, totalSlots(), state.settings.loop, state.dir);
+  const { lo, hi } = playRange();
+  const r = stepSlot(state.slot, lo, hi, state.settings.loop, state.dir);
   setState('slot', r.slot);
   setState('dir', r.dir);
   if (r.done) setState('playing', false);
+  syncActiveToPlayhead();
+}
+
+/** Step `delta` FRAMES (not slots) from the current one, clamped at the ends. */
+export function gotoFrame(delta: number): void {
+  const fs = frames();
+  if (fs.length === 0) return;
+  const at = fs.findIndex((f) => f.id === currentFrame()?.id);
+  const next = Math.max(0, Math.min(fs.length - 1, (at < 0 ? 0 : at) + delta));
+  setSlot(fs[next].firstSlot);
+}
+
+export function firstFrame(): void {
+  setSlot(0);
+}
+
+export function lastFrame(): void {
+  const fs = frames();
+  if (fs.length > 0) setSlot(fs[fs.length - 1].firstSlot);
+}
+
+/**
+ * Add an empty frame right after the current one and move the playhead onto
+ * it (Callipeg's +: the new sheet lands next to the one you're on, not at the
+ * end of the animation). The engine inserts above the active layer, so
+ * selecting the current frame first puts the new frame after it.
+ */
+export function addFrameAfterCurrent(): void {
+  const f = currentFrame();
+  if (f) setActiveLayer(f.id);
+  addLayer();
+  const added = documentState.activeLayerId;
+  const landed = added ? frameOfLayer(added) : null;
+  if (landed) setSlot(landed.firstSlot);
+}
+
+// ── Markers + play range ────────────────────────────────────────────────────
+// Markers live on the RULER, not on the frames: retiming or reordering sheets
+// leaves them where they are (Callipeg's rule), because they mark moments in
+// the shot — a key pose, a beat — not particular drawings.
+
+/** Slots playback covers: the marked range, clamped, else the whole timeline. */
+export function playRange(): { lo: number; hi: number } {
+  const last = Math.max(0, totalSlots() - 1);
+  const clamp = (n: number) => Math.max(0, Math.min(last, Math.round(n)));
+  const a = state.markIn == null ? 0 : clamp(state.markIn);
+  const b = state.markOut == null ? last : clamp(state.markOut);
+  return a <= b ? { lo: a, hi: b } : { lo: b, hi: a };
+}
+
+/** True when a play range narrower than the whole timeline is set. */
+export function hasMarkRange(): boolean {
+  return state.markIn != null || state.markOut != null;
+}
+
+export function setMarkIn(slot: number | null = state.slot): void {
+  setState('markIn', slot == null ? null : Math.max(0, Math.round(slot)));
+}
+
+export function setMarkOut(slot: number | null = state.slot): void {
+  setState('markOut', slot == null ? null : Math.max(0, Math.round(slot)));
+}
+
+export function clearMarkRange(): void {
+  setState({ markIn: null, markOut: null });
+}
+
+/** Drop a marker on the playhead; a slot already marked is left alone. */
+export function addMarkerAtPlayhead(): void {
+  const slot = state.slot;
+  if (state.markers.some((m) => m.slot === slot)) return;
+  const marker: Marker = {
+    slot,
+    name: `M${state.markers.length + 1}`,
+    color: MARKER_COLORS[state.markers.length % MARKER_COLORS.length],
+  };
+  setState('markers', [...state.markers, marker].sort((a, b) => a.slot - b.slot));
+}
+
+export function removeMarker(slot: number): void {
+  setState('markers', state.markers.filter((m) => m.slot !== slot));
+}
+
+export function renameMarker(slot: number, name: string): void {
+  setState('markers', (ms) => ms.map((m) => (m.slot === slot ? { ...m, name } : m)));
+}
+
+export function setMarkerColor(slot: number, color: string): void {
+  setState('markers', (ms) => ms.map((m) => (m.slot === slot ? { ...m, color } : m)));
+}
+
+/** Jump to the next (+1) or previous (−1) marker; stays put at the ends. */
+export function gotoMarker(delta: number): void {
+  const ms = state.markers;
+  if (ms.length === 0) return;
+  const next =
+    delta > 0 ? ms.find((m) => m.slot > state.slot) : [...ms].reverse().find((m) => m.slot < state.slot);
+  if (next) setSlot(next.slot);
+}
+
+// ── Frame selection + batch retiming ────────────────────────────────────────
+// Callipeg's timeline works on a *range* of sheets: pick several, then set
+// their duration, split them, or drop in-betweens between them. Ops with an
+// empty selection fall back to the frame under the playhead, so every button
+// does something sensible without selecting first.
+
+/** Frames the timing ops act on: the selection, else the current frame. */
+export function selectedFrameIds(): string[] {
+  const live = frames();
+  const picked = live.filter((f) => state.selected.includes(f.id)).map((f) => f.id);
+  if (picked.length > 0) return picked;
+  const f = currentFrame();
+  return f ? [f.id] : [];
+}
+
+export function isFrameSelected(id: string): boolean {
+  return state.selected.includes(id);
+}
+
+export function toggleFrameSelected(id: string): void {
+  setState('selected', (sel) => (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]));
+}
+
+/** Select every frame between the current one and `id` (inclusive). */
+export function selectFrameRange(id: string): void {
+  const fs = frames();
+  const from = fs.findIndex((f) => f.id === currentFrame()?.id);
+  const to = fs.findIndex((f) => f.id === id);
+  if (from < 0 || to < 0) return;
+  const [lo, hi] = from <= to ? [from, to] : [to, from];
+  setState('selected', fs.slice(lo, hi + 1).map((f) => f.id));
+}
+
+export function selectAllFrames(): void {
+  setState('selected', frames().map((f) => f.id));
+}
+
+export function invertFrameSelection(): void {
+  const sel = state.selected;
+  setState('selected', frames().filter((f) => !sel.includes(f.id)).map((f) => f.id));
+}
+
+export function clearFrameSelection(): void {
+  setState('selected', []);
+}
+
+/** Drop ids that no longer exist and pull the playhead back in range. */
+function afterStructureChange(): void {
+  const live = new Set(frames().map((f) => f.id));
+  setState('selected', (sel) => sel.filter((id) => live.has(id)));
+  setSlot(Math.min(state.slot, Math.max(0, totalSlots() - 1)));
+}
+
+/** Hold every selected frame for `hold` timeline slots. */
+export function setFramesDuration(hold: number): number {
+  const ids = selectedFrameIds();
+  for (const id of ids) setNodeAnimMeta(id, { holdFrames: hold });
+  afterStructureChange();
+  return ids.length;
+}
+
+/**
+ * Cut each selected frame into sheets of `duration` slots, keeping its content
+ * and its total timing (the last piece takes the remainder). Group frames are
+ * skipped — the engine doesn't duplicate groups. Returns how many were split.
+ */
+export function splitFrames(duration: number): number {
+  const step = Math.max(1, Math.round(duration));
+  let done = 0;
+  for (const id of selectedFrameIds()) {
+    const f = frames().find((x) => x.id === id);
+    const node = documentState.layers.find((n) => n.id === id);
+    if (!f || !node || node.kind === 'group') continue;
+    const pieces = Math.ceil(f.hold / step);
+    if (pieces < 2) continue;
+    const ids = [id];
+    for (let i = 1; i < pieces; i++) {
+      duplicateLayer(id);
+      const copy = documentState.activeLayerId;
+      if (!copy || ids.includes(copy)) break;
+      ids.push(copy);
+    }
+    // Each copy lands directly above the source, so creation order is the
+    // reverse of timeline order — sort before handing out the durations, or
+    // the remainder ends up in the middle of the run.
+    const order = new Map(frames().map((f, i) => [f.id, i]));
+    ids.sort((x, y) => (order.get(x) ?? 0) - (order.get(y) ?? 0));
+    for (let i = 0; i < ids.length; i++) {
+      const last = i === ids.length - 1;
+      setNodeAnimMeta(ids[i], { holdFrames: last ? f.hold - step * (ids.length - 1) : step });
+    }
+    done++;
+  }
+  afterStructureChange();
+  return done;
+}
+
+/** Add an empty frame after each selected frame (the in-between you draw into). */
+export function addInbetweens(): number {
+  const ids = selectedFrameIds();
+  for (const id of ids) {
+    setActiveLayer(id);
+    addLayer();
+  }
+  afterStructureChange();
+  return ids.length;
+}
+
+/** Duplicate each selected frame, content and all. Groups are skipped. */
+export function duplicateFrames(): number {
+  let done = 0;
+  for (const id of selectedFrameIds()) {
+    const node = documentState.layers.find((n) => n.id === id);
+    if (!node || node.kind === 'group') continue;
+    duplicateLayer(id);
+    done++;
+  }
+  afterStructureChange();
+  return done;
+}
+
+/** Delete the selected frames, always leaving at least one behind. */
+export function deleteFrames(): number {
+  let done = 0;
+  for (const id of selectedFrameIds()) {
+    if (frames().length <= 1) break;
+    deleteLayer(id);
+    done++;
+  }
+  afterStructureChange();
+  return done;
 }
 
 export function setAnimSettings(patch: Partial<AnimationSettings>): void {
   const next = { ...state.settings, ...patch };
   next.fps = Math.max(1, Math.min(60, Math.round(next.fps)));
-  next.onionBefore = Math.max(0, Math.min(5, Math.round(next.onionBefore)));
-  next.onionAfter = Math.max(0, Math.min(5, Math.round(next.onionAfter)));
+  next.onionBefore = Math.max(0, Math.min(ONION_MAX, Math.round(next.onionBefore)));
+  next.onionAfter = Math.max(0, Math.min(ONION_MAX, Math.round(next.onionAfter)));
   next.onionOpacity = Math.max(0.05, Math.min(1, next.onionOpacity));
   setState('settings', next);
+}
+
+/** Onion skins on/off, keeping the before/after counts for when they come back. */
+export function toggleOnion(on?: boolean): void {
+  setAnimSettings({ onionEnabled: on ?? !state.settings.onionEnabled });
+}
+
+/** Mute/unmute one neighbour by signed distance (−1 = the frame before). */
+export function toggleOnionNeighbour(distance: number): void {
+  const muted = state.settings.onionMuted;
+  setAnimSettings({
+    onionMuted: muted.includes(distance) ? muted.filter((d) => d !== distance) : [...muted, distance],
+  });
+}
+
+export function isOnionNeighbourMuted(distance: number): boolean {
+  return state.settings.onionMuted.includes(distance);
+}
+
+/** The ruler sets this while it's being dragged. */
+export function setScrubbing(on: boolean): void {
+  setState('scrubbing', on);
+}
+
+/** '#rrggbb' → normalised rgb, or null when it isn't a hex colour. */
+function hexToRgb(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+export interface OnionGhost {
+  id: string;
+  opacity: number;
+  tint: [number, number, number] | null;
+  /** Out-of-pegs offset for this ghost (display only), or null. */
+  peg: Peg | null;
+}
+
+// ── Out of pegs ─────────────────────────────────────────────────────────────
+// Callipeg's best idea: move an onion skin around WITHOUT moving the drawing,
+// the way you slide the paper under your hand to keep a head turn on model.
+// Purely a display offset — it never touches pixels, history or layer order.
+
+export interface Peg {
+  /** Offset in document px. */
+  dx: number;
+  dy: number;
+  /** Rotation in radians about the document centre. */
+  rot: number;
+  scale: number;
+}
+
+const NO_PEG: Peg = { dx: 0, dy: 0, rot: 0, scale: 1 };
+
+/** The peg on a frame, or null when it sits where it was drawn. */
+export function pegFor(id: string): Peg | null {
+  return state.outOfPegs[id] ?? null;
+}
+
+export function hasPegs(): boolean {
+  return Object.keys(state.outOfPegs).length > 0;
+}
+
+/** Nudge/rotate/scale one frame's ghost. Absolute values, not deltas. */
+export function setPeg(id: string, patch: Partial<Peg>): void {
+  const next = { ...(state.outOfPegs[id] ?? NO_PEG), ...patch };
+  next.scale = Math.max(0.1, Math.min(4, next.scale));
+  setState('outOfPegs', id, next);
+}
+
+// Setting a store path to an object MERGES it, so a peg has to be removed by
+// writing undefined at its key — returning a copy without it leaves it behind.
+export function resetPeg(id: string): void {
+  setState('outOfPegs', id, undefined as unknown as Peg);
+}
+
+export function resetAllPegs(): void {
+  for (const id of Object.keys(state.outOfPegs)) resetPeg(id);
+}
+
+/** Which frame the canvas drag nudges while out-of-pegs mode is on. */
+export function setPegTarget(id: string | null): void {
+  setState('pegTarget', id);
+}
+
+export function setPegMode(on: boolean): void {
+  setState('pegMode', on);
+  if (!on) setState('pegTarget', null);
+}
+
+/**
+ * The ghost frames to composite around the current one: nearest first, opacity
+ * falling off with distance, previous and next tinted their own colour. Empty
+ * while playing (you're watching the animation, not drawing against it) and
+ * while scrubbing if that option is on.
+ */
+export function onionGhosts(): OnionGhost[] {
+  const st = state.settings;
+  if (!state.enabled || !st.onionEnabled || state.playing) return [];
+  if (st.onionHideWhileScrubbing && state.scrubbing) return [];
+  const frame = currentFrame();
+  if (!frame) return [];
+  const fs = frames();
+  const at = fs.findIndex((f) => f.id === frame.id);
+  if (at < 0) return [];
+  const before = hexToRgb(st.onionColorBefore) ?? hexToRgb(ONION_BEFORE)!;
+  const after = hexToRgb(st.onionColorAfter) ?? hexToRgb(ONION_AFTER)!;
+  const out: OnionGhost[] = [];
+  const add = (d: number) => {
+    if (st.onionMuted.includes(d)) return;
+    const f = fs[at + d];
+    if (!f) return;
+    out.push({
+      id: f.id,
+      opacity: st.onionOpacity / Math.abs(d),
+      tint: st.onionTint ? (d < 0 ? before : after) : null,
+      peg: state.outOfPegs[f.id] ? { ...state.outOfPegs[f.id] } : null,
+    });
+  };
+  for (let d = 1; d <= st.onionBefore; d++) add(-d);
+  for (let d = 1; d <= st.onionAfter; d++) add(d);
+  return out;
 }
 
 /** Seed from a loaded document's meta (or reset for a fresh/legacy doc). */
@@ -157,23 +644,54 @@ export function seedAnimation(meta: StoredAnimation | undefined): void {
     playing: false,
     slot: 0,
     dir: 1,
+    selected: [],
+    scrubbing: false,
+    pegMode: false,
+    pegTarget: null,
+    outOfPegs: meta?.outOfPegs
+      ? Object.fromEntries(Object.entries(meta.outOfPegs).map(([k, v]) => [k, { ...v }]))
+      : {},
+    markers: meta?.markers ? [...meta.markers].sort((a, b) => a.slot - b.slot) : [],
+    markIn: meta?.markIn ?? null,
+    markOut: meta?.markOut ?? null,
     settings: meta
       ? {
           fps: meta.fps,
           loop: meta.loop,
+          // Documents saved before the on/off switch existed load with onion on.
+          onionEnabled: meta.onionEnabled ?? true,
           onionBefore: meta.onionBefore,
           onionAfter: meta.onionAfter,
           onionOpacity: meta.onionOpacity,
           onionTint: meta.onionTint,
+          // Onion II fields; documents saved before them get the defaults.
+          onionColorBefore: meta.onionColorBefore ?? ONION_BEFORE,
+          onionColorAfter: meta.onionColorAfter ?? ONION_AFTER,
+          onionFront: meta.onionFront ?? false,
+          onionHideWhileScrubbing: meta.onionHideWhileScrubbing ?? false,
+          onionMuted: meta.onionMuted ? [...meta.onionMuted] : [],
         }
       : { ...DEFAULT_ANIMATION },
   });
 }
 
-/** Snapshot for the autosaved document meta (undefined until first enabled). */
+/**
+ * Snapshot for the autosaved document meta (undefined until first enabled).
+ * Every array and object here must be PLAIN: IndexedDB structured-clones the
+ * payload and a Solid store proxy is not cloneable, so handing one over fails
+ * the save (silently, until you reload and the work is gone).
+ */
 export function animationMetaForSave(): StoredAnimation | undefined {
   if (!state.everEnabled) return undefined;
-  return { enabled: state.enabled, ...state.settings };
+  return {
+    enabled: state.enabled,
+    ...state.settings,
+    onionMuted: [...state.settings.onionMuted],
+    markers: state.markers.map((m) => ({ ...m })),
+    outOfPegs: Object.fromEntries(Object.entries(state.outOfPegs).map(([k, v]) => [k, { ...v }])),
+    markIn: state.markIn,
+    markOut: state.markOut,
+  };
 }
 
 
@@ -194,15 +712,20 @@ export interface AnimFrameSource {
   frameForSlot(slot: number): HTMLCanvasElement | null;
 }
 
-/** Build an export frame source from the current document + registered renderer. */
-export function buildFrameSource(width: number, height: number): AnimFrameSource {
+/**
+ * Build an export frame source from the current document + registered renderer.
+ * With `rangeOnly`, it exports just the mark-in/out stretch — what you marked
+ * to review is what you hand over — otherwise the whole timeline.
+ */
+export function buildFrameSource(width: number, height: number, rangeOnly = false): AnimFrameSource {
   const roles = roleIds();
+  const { lo, hi } = rangeOnly && hasMarkRange() ? playRange() : { lo: 0, hi: Math.max(0, totalSlots() - 1) };
   return {
     width,
     height,
-    totalSlots: totalSlots(),
+    totalSlots: totalSlots() === 0 ? 0 : hi - lo + 1,
     frameForSlot(slot) {
-      const f = frameAtSlot(slot);
+      const f = frameAtSlot(lo + slot);
       return f && frameRenderer ? frameRenderer(f.id, roles) : null;
     },
   };

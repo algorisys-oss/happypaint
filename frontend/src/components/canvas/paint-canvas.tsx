@@ -73,7 +73,30 @@ import {
 } from '../../state/document-store';
 import { allFonts, ensureFontReady, setTextStyle, textState } from '../../state/text-store';
 import { htmlToRuns, plainToHtml, runsToHtml } from '../../utils/rich-text-html';
-import { animationMetaForSave, animationState, currentFrame, frames, registerFrameRenderer, roleIds, tick } from '../../state/animation-store';
+import {
+  addFrameAfterCurrent,
+  addMarkerAtPlayhead,
+  animationMetaForSave,
+  animationState,
+  currentFrame,
+  firstFrame,
+  gotoFrame,
+  gotoMarker,
+  lastFrame,
+  onionGhosts,
+  pegFor,
+  registerFrameRenderer,
+  setPeg,
+  roleIds,
+  setAnimationEnabled,
+  setMarkIn,
+  setMarkOut,
+  setPlaying,
+  syncActiveToPlayhead,
+  syncPlayheadToActive,
+  tick,
+  toggleOnion,
+} from '../../state/animation-store';
 import type { RunBaseStyle } from '../../utils/rich-text-html';
 import {
   redo,
@@ -1799,6 +1822,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // sampling live (loupe follows), release commits. Touch uses the hold gesture
     // instead. While true, the orphan-clearing move listener leaves the loupe be.
     let eyedropDrag = false;
+    /** Out-of-pegs drag: the ghost being slid, and where it started. */
+    let pegDrag: { id: string; doc: { x: number; y: number }; dx: number; dy: number } | null = null;
     // Pan drag (Pan tool / held Space / middle mouse button): the last pointer
     // position in CSS px. The viewport offset is screen-space, so each move pans
     // by the raw screen delta — correct at any zoom or canvas rotation, and the
@@ -1966,37 +1991,47 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       const frame = currentFrame();
-      // Onion skins: neighbours of the current frame, hidden while playing.
-      // Opacity falls off with distance; previous = red, next = green
-      // (Procreate's colours) when tinting is on.
-      const ghosts: { id: string; opacity: number; tint?: [number, number, number] | null }[] = [];
-      if (frame && !animationState.playing) {
-        const fs = frames();
-        const idx = fs.findIndex((f) => f.id === frame.id);
-        const st = animationState.settings;
-        for (let d = 1; d <= st.onionBefore; d++) {
-          const f = fs[idx - d];
-          if (f) ghosts.push({ id: f.id, opacity: st.onionOpacity / d, tint: st.onionTint ? [1, 0.15, 0.15] : null });
-        }
-        for (let d = 1; d <= st.onionAfter; d++) {
-          const f = fs[idx + d];
-          if (f) ghosts.push({ id: f.id, opacity: st.onionOpacity / d, tint: st.onionTint ? [0.1, 0.85, 0.25] : null });
-        }
-      }
       engine.setAnimationPreview({
         soloIds: frame ? [frame.id] : [],
         alwaysIds: roleIds(),
-        ghosts,
+        ghosts: onionGhosts(),
+        ghostsInFront: animationState.settings.onionFront,
       });
       markDirty();
     });
 
-    // Animation settings live in the store, not layer content — persist them
-    // by scheduling a save when they change (deferred: loading a doc seeds
-    // the store and must not mark a fresh document dirty).
+    // Draw on the frame you're looking at: the playhead owns the selection
+    // while animation mode is on. Skipped mid-stroke so a stroke started on
+    // frame 3 can't finish on frame 4 (the lift handler catches up).
     createEffect(
       on(
-        () => [animationState.enabled, animationState.everEnabled, JSON.stringify(animationState.settings)],
+        () => (animationState.enabled ? (currentFrame()?.id ?? null) : null),
+        (id) => {
+          if (id && !engine.strokeActive) syncActiveToPlayhead();
+        },
+      ),
+    );
+
+    // The inverse: picking a frame's layer in the Layers panel moves the
+    // playhead onto it, so the solo preview shows the layer you just selected
+    // instead of leaving you painting on something invisible.
+    createEffect(
+      on(
+        () => (animationState.enabled ? documentState.activeLayerId : null),
+        (id) => {
+          if (id) syncPlayheadToActive();
+        },
+      ),
+    );
+
+    // Animation settings, markers and the play range live in the store, not in
+    // layer content — persist them by scheduling a save when they change
+    // (deferred: loading a doc seeds the store and must not mark a fresh
+    // document dirty). Tracking the saved payload itself means a new field can
+    // never be added to the save without also triggering one.
+    createEffect(
+      on(
+        () => JSON.stringify(animationMetaForSave() ?? null),
         () => scheduleSave(),
         { defer: true },
       ),
@@ -3903,6 +3938,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           beginPan(e.clientX, e.clientY);
           return;
         }
+        // Out of pegs: this drag slides the selected onion GHOST around, not
+        // the drawing. Claim it before every tool branch — the point of the
+        // mode is that nothing paints while it's on.
+        if (animationState.pegMode && animationState.pegTarget) {
+          const p = pegFor(animationState.pegTarget) ?? { dx: 0, dy: 0, rot: 0, scale: 1 };
+          pegDrag = { id: animationState.pegTarget, doc: toDocRaw(e.clientX, e.clientY), dx: p.dx, dy: p.dy };
+          return;
+        }
         const tool = toolState.tool;
         // A text editor is open. With the Text tool, a click elsewhere on the
         // canvas commits the current text and immediately starts a new one at
@@ -4187,6 +4230,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePan(e.clientX, e.clientY);
           return;
         }
+        // Out of pegs: slide the ghost by the drag delta, in document px, so it
+        // keeps up with the pointer at any zoom or canvas rotation.
+        if (pegDrag) {
+          const at = toDocRaw(e.clientX, e.clientY);
+          setPeg(pegDrag.id, {
+            dx: pegDrag.dx + (at.x - pegDrag.doc.x),
+            dy: pegDrag.dy + (at.y - pegDrag.doc.y),
+          });
+          markDirty();
+          return;
+        }
         // Eyedropper drag (Alt+mouse/pen): keep sampling the colour under the
         // pointer; the loupe tracks and the active colour updates live.
         if (eyedropDrag) {
@@ -4349,6 +4403,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPan();
           return;
         }
+        if (pegDrag) {
+          pegDrag = null;
+          return;
+        }
         // Eyedropper drag committed: the colour was already applied live; just
         // drop the loupe.
         if (eyedropDrag) {
@@ -4445,9 +4503,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           resetShapeState();
           engine.endStroke();
         }
+        // Playback keeps running while you draw, but a stroke must not be split
+        // across two layers — the playhead sync is skipped mid-stroke, so catch
+        // up on lift.
+        syncActiveToPlayhead();
         markDirty();
       },
       cancel() {
+        pegDrag = null;
         // A second finger took over (gesture transform): drop the one-finger pan
         // and let the recognizer drive pan/zoom/rotate from here.
         if (panDrag) {
@@ -5042,6 +5105,64 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'toggle-help':
           toggleHelp();
+          break;
+        case 'anim-toggle':
+          setAnimationEnabled();
+          flashNotice(animationState.enabled ? 'Animation mode on' : 'Animation mode off');
+          break;
+        // The rest only make sense with the timeline up; without it they stay
+        // unhandled so the key keeps whatever meaning it has elsewhere.
+        case 'anim-play-pause':
+          if (!animationState.enabled) return;
+          setPlaying();
+          break;
+        case 'anim-prev-frame':
+          if (!animationState.enabled) return;
+          gotoFrame(-1);
+          break;
+        case 'anim-next-frame':
+          if (!animationState.enabled) return;
+          gotoFrame(1);
+          break;
+        case 'anim-first-frame':
+          if (!animationState.enabled) return;
+          firstFrame();
+          break;
+        case 'anim-last-frame':
+          if (!animationState.enabled) return;
+          lastFrame();
+          break;
+        case 'anim-add-frame':
+          if (!animationState.enabled) return;
+          addFrameAfterCurrent();
+          break;
+        case 'anim-toggle-onion':
+          if (!animationState.enabled) return;
+          toggleOnion();
+          flashNotice(animationState.settings.onionEnabled ? 'Onion skins on' : 'Onion skins off');
+          break;
+        case 'anim-add-marker':
+          if (!animationState.enabled) return;
+          addMarkerAtPlayhead();
+          flashNotice(`Marker at frame ${animationState.slot + 1}`);
+          break;
+        case 'anim-prev-marker':
+          if (!animationState.enabled) return;
+          gotoMarker(-1);
+          break;
+        case 'anim-next-marker':
+          if (!animationState.enabled) return;
+          gotoMarker(1);
+          break;
+        case 'anim-mark-in':
+          if (!animationState.enabled) return;
+          setMarkIn();
+          flashNotice(`Play range starts at frame ${animationState.slot + 1}`);
+          break;
+        case 'anim-mark-out':
+          if (!animationState.enabled) return;
+          setMarkOut();
+          flashNotice(`Play range ends at frame ${animationState.slot + 1}`);
           break;
         default:
           return;

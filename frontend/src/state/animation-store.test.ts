@@ -1,0 +1,710 @@
+import { beforeEach, describe, expect, test } from 'bun:test';
+import type { LayerMeta } from '../engine/paint-engine';
+import {
+  addFrameAfterCurrent,
+  addInbetweens,
+  addMarkerAtPlayhead,
+  animationMetaForSave,
+  buildFrameSource,
+  animationState,
+  clearFrameSelection,
+  clearMarkRange,
+  currentFrame,
+  deleteFrames,
+  duplicateFrames,
+  firstFrame,
+  frames,
+  gotoFrame,
+  gotoMarker,
+  invertFrameSelection,
+  hasPegs,
+  lastFrame,
+  onionGhosts,
+  pegFor,
+  playRange,
+  resetAllPegs,
+  resetPeg,
+  registerFrameRenderer,
+  removeMarker,
+  renameMarker,
+  seedAnimation,
+  selectAllFrames,
+  selectedFrameIds,
+  selectFrameRange,
+  setAnimationEnabled,
+  setAnimSettings,
+  setFramesDuration,
+  setMarkerColor,
+  setMarkIn,
+  setMarkOut,
+  setPeg,
+  setPlaying,
+  setScrubbing,
+  setSlot,
+  splitFrames,
+  toggleOnionNeighbour,
+  stepSlot,
+  syncActiveToPlayhead,
+  tick,
+  toggleFrameSelected,
+  toggleOnion,
+  totalSlots,
+} from './animation-store';
+import { unwrap } from 'solid-js/store';
+import {
+  type DocumentHandler,
+  documentState,
+  registerDocumentHandler,
+  setLayersMeta,
+} from './document-store';
+
+/**
+ * Animation Assist store — the timeline maths and the playhead⇄active-layer
+ * coupling that lets you draw on the frame you're looking at (Callipeg's
+ * "draw during playback"). The engine is faked: only setActiveLayer/addLayer
+ * are exercised, since nothing here touches pixels.
+ *
+ * Run with `bun run test` (from `frontend/`), NOT bare `bun test`: the script
+ * passes `--conditions browser` so solid-js/store resolves to the build the app
+ * ships. Bun's default (SSR) build's `reconcile` never shrinks an array's
+ * length, which leaves holes in `documentState.layers` and fails these tests
+ * for reasons that don't exist in the browser.
+ */
+
+const layer = (id: string, extra: Partial<LayerMeta> = {}): LayerMeta =>
+  ({
+    id,
+    name: id,
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    kind: 'layer',
+    clipped: false,
+    locked: false,
+    alphaLock: false,
+    inheritAlpha: false,
+    hasMask: false,
+    maskActive: false,
+    maskEnabled: true,
+    ...extra,
+  }) as LayerMeta;
+
+const group = (id: string, children: LayerMeta[], extra: Partial<LayerMeta> = {}): LayerMeta =>
+  layer(id, { kind: 'group', children, ...extra });
+
+let added = 0;
+/** The plain (non-proxied) layer list the fake engine owns — reconcile must
+ *  never be handed the store's own array back. */
+let current: LayerMeta[] = [];
+let nextId = 0;
+
+/** Load a layer stack the way the engine reports it. */
+function setLayers(list: LayerMeta[], active: string | null): void {
+  current = list;
+  setLayersMeta(list, active);
+}
+
+/** Push the fake engine's stack to the store (fresh array, like the engine). */
+function emit(active: string | null): void {
+  current = current.map((n) => ({ ...n }));
+  setLayersMeta(current, active);
+}
+
+const indexOfTop = (id: string): number => current.findIndex((n) => n.id === id);
+
+/**
+ * Engine stand-in with the layer ops the timing tools drive. It mirrors the
+ * real engine's placement rules: addLayer and duplicateLayer both insert
+ * directly ABOVE the source and make the new node active.
+ */
+function fakeEngine(): void {
+  added = 0;
+  nextId = 0;
+  const handler = {
+    setActiveLayer: (id: string) => setLayersMeta(current, id),
+    addLayer: () => {
+      added++;
+      const at = indexOfTop(documentState.activeLayerId ?? '');
+      const node = layer(`new${++nextId}`);
+      current.splice(at < 0 ? current.length : at + 1, 0, node);
+      emit(node.id);
+    },
+    duplicateLayer: (id: string) => {
+      const at = indexOfTop(id);
+      if (at < 0 || current[at].kind === 'group') return; // engine refuses groups
+      const copy = { ...current[at], id: `copy${++nextId}`, name: `${current[at].name} copy` };
+      current.splice(at + 1, 0, copy);
+      emit(copy.id);
+    },
+    deleteLayer: (id: string) => {
+      const at = indexOfTop(id);
+      if (at < 0) return;
+      current.splice(at, 1);
+      emit(current[Math.min(at, current.length - 1)]?.id ?? null);
+    },
+    setNodeAnimMeta: (id: string, meta: { holdFrames?: number | null; animRole?: 'background' | 'foreground' | null }) => {
+      const at = indexOfTop(id);
+      if (at < 0) return;
+      if (meta.holdFrames !== undefined) {
+        current[at].holdFrames = meta.holdFrames == null ? undefined : Math.max(1, Math.min(60, Math.round(meta.holdFrames)));
+      }
+      if (meta.animRole !== undefined) current[at].animRole = meta.animRole ?? undefined;
+      emit(documentState.activeLayerId);
+    },
+  } as unknown as DocumentHandler;
+  registerDocumentHandler(handler);
+}
+
+/** Frame ids with their holds, bottom-first — the shape assertions read. */
+const frameShape = (): [string, number][] => frames().map((f) => [f.id, f.hold]);
+
+/** Three one-frame layers, bottom-first: a=frame 1, b=frame 2, c=frame 3. */
+function threeFrames(active = 'a'): void {
+  setLayers([layer('a'), layer('b'), layer('c')], active);
+}
+
+beforeEach(() => {
+  fakeEngine();
+  seedAnimation(undefined);
+  threeFrames();
+  setAnimationEnabled(true);
+});
+
+describe('frame indexing', () => {
+  test('frames are top-level layers bottom-first, roles excluded', () => {
+    setLayers([layer('bg', { animRole: 'background' }), layer('a'), layer('b')], 'a');
+    expect(frames().map((f) => f.id)).toEqual(['a', 'b']);
+  });
+
+  test('holds expand a frame into several slots', () => {
+    setLayers([layer('a', { holdFrames: 3 }), layer('b')], 'a');
+    expect(totalSlots()).toBe(4);
+    expect(frames()[1].firstSlot).toBe(3);
+  });
+});
+
+describe('stepSlot', () => {
+  test('loop wraps to the start of the range', () => {
+    expect(stepSlot(2, 0, 2, 'loop', 1)).toEqual({ slot: 0, dir: 1, done: false });
+    expect(stepSlot(4, 2, 4, 'loop', 1)).toEqual({ slot: 2, dir: 1, done: false });
+  });
+
+  test('ping-pong turns around at both ends of the range', () => {
+    expect(stepSlot(2, 0, 2, 'pingpong', 1)).toEqual({ slot: 1, dir: -1, done: false });
+    expect(stepSlot(0, 0, 2, 'pingpong', -1)).toEqual({ slot: 1, dir: 1, done: false });
+    expect(stepSlot(4, 2, 4, 'pingpong', 1)).toEqual({ slot: 3, dir: -1, done: false });
+  });
+
+  test('once stops on the last slot of the range', () => {
+    expect(stepSlot(2, 0, 2, 'once', 1)).toEqual({ slot: 2, dir: 1, done: true });
+  });
+
+  test('a single-slot range has nowhere to go', () => {
+    expect(stepSlot(3, 3, 3, 'loop', 1)).toEqual({ slot: 3, dir: 1, done: false });
+  });
+});
+
+describe('playhead ⇄ active layer', () => {
+  test('scrubbing selects the frame under the playhead', () => {
+    setSlot(2);
+    expect(documentState.activeLayerId).toBe('c');
+  });
+
+  test('playback advances the active layer with the playhead', () => {
+    tick();
+    expect(animationState.slot).toBe(1);
+    expect(documentState.activeLayerId).toBe('b');
+  });
+
+  test('a hold keeps the same frame selected across its slots', () => {
+    setLayers([layer('a', { holdFrames: 2 }), layer('b')], 'a');
+    setSlot(1);
+    expect(documentState.activeLayerId).toBe('a');
+    setSlot(2);
+    expect(documentState.activeLayerId).toBe('b');
+  });
+
+  test('a sublayer selection inside a group frame is kept', () => {
+    setLayers([group('g1', [layer('ink1'), layer('col1')]), group('g2', [layer('ink2')])], 'col1');
+    setSlot(0);
+    expect(documentState.activeLayerId).toBe('col1');
+  });
+
+  test('moving to another frame leaves the old frame’s sublayer', () => {
+    setLayers([group('g1', [layer('ink1')]), group('g2', [layer('ink2')])], 'ink1');
+    setSlot(1);
+    expect(documentState.activeLayerId).toBe('g2');
+  });
+
+  test('painting on a background role layer survives a scrub', () => {
+    setLayers([layer('bg', { animRole: 'background' }), layer('a'), layer('b')], 'bg');
+    setSlot(1);
+    expect(documentState.activeLayerId).toBe('bg');
+  });
+
+  test('does nothing while animation mode is off', () => {
+    setAnimationEnabled(false);
+    threeFrames('a');
+    setSlot(2);
+    expect(documentState.activeLayerId).toBe('a');
+  });
+
+  test('survives an empty document', () => {
+    setLayers([], null);
+    expect(() => syncActiveToPlayhead()).not.toThrow();
+  });
+});
+
+describe('transport helpers', () => {
+  test('gotoFrame steps and clamps at both ends', () => {
+    gotoFrame(1);
+    expect(currentFrame()?.id).toBe('b');
+    gotoFrame(-5);
+    expect(currentFrame()?.id).toBe('a');
+    gotoFrame(9);
+    expect(currentFrame()?.id).toBe('c');
+  });
+
+  test('gotoFrame steps by frame, not by slot, across a hold', () => {
+    setLayers([layer('a', { holdFrames: 4 }), layer('b')], 'a');
+    setSlot(0);
+    gotoFrame(1);
+    expect(currentFrame()?.id).toBe('b');
+    expect(animationState.slot).toBe(4);
+  });
+
+  test('first/last jump to the ends', () => {
+    lastFrame();
+    expect(currentFrame()?.id).toBe('c');
+    firstFrame();
+    expect(animationState.slot).toBe(0);
+  });
+
+  test('addFrameAfterCurrent inserts after the current frame and moves onto it', () => {
+    setSlot(1);
+    addFrameAfterCurrent();
+    expect(added).toBe(1);
+    expect(frames().map((f) => f.id)).toEqual(['a', 'b', 'new1', 'c']);
+    expect(currentFrame()?.id).toBe('new1');
+    expect(documentState.activeLayerId).toBe('new1');
+  });
+});
+
+describe('frame selection', () => {
+  test('with nothing selected the ops act on the current frame', () => {
+    setSlot(1);
+    expect(selectedFrameIds()).toEqual(['b']);
+  });
+
+  test('toggling adds and removes frames', () => {
+    toggleFrameSelected('a');
+    toggleFrameSelected('c');
+    expect(selectedFrameIds()).toEqual(['a', 'c']);
+    toggleFrameSelected('a');
+    expect(selectedFrameIds()).toEqual(['c']);
+  });
+
+  test('selecting a range covers everything between, in document order', () => {
+    setSlot(0);
+    selectFrameRange('c');
+    expect(selectedFrameIds()).toEqual(['a', 'b', 'c']);
+  });
+
+  test('select all / invert / clear', () => {
+    selectAllFrames();
+    expect(selectedFrameIds()).toEqual(['a', 'b', 'c']);
+    toggleFrameSelected('b');
+    invertFrameSelection();
+    expect(selectedFrameIds()).toEqual(['b']);
+    clearFrameSelection();
+    setSlot(0);
+    expect(selectedFrameIds()).toEqual(['a']);
+  });
+
+  test('deleted frames drop out of the selection', () => {
+    selectAllFrames();
+    deleteFrames();
+    expect(frames().length).toBe(1);
+    expect(selectedFrameIds().length).toBe(1);
+  });
+
+  test('leaving animation mode clears the selection', () => {
+    selectAllFrames();
+    setAnimationEnabled(false);
+    expect(animationState.selected).toEqual([]);
+  });
+});
+
+describe('timing ops', () => {
+  test('set duration applies to every selected frame', () => {
+    toggleFrameSelected('a');
+    toggleFrameSelected('c');
+    setFramesDuration(4);
+    expect(frameShape()).toEqual([
+      ['a', 4],
+      ['b', 1],
+      ['c', 4],
+    ]);
+  });
+
+  test('split cuts a held frame into sheets of the chosen duration', () => {
+    setLayers([layer('a', { holdFrames: 8 }), layer('b')], 'a');
+    toggleFrameSelected('a');
+    expect(splitFrames(2)).toBe(1);
+    expect(frames().length).toBe(5); // 4 pieces + b
+    expect(frames().slice(0, 4).map((f) => f.hold)).toEqual([2, 2, 2, 2]);
+    expect(totalSlots()).toBe(9); // timing preserved: 8 + b's 1
+  });
+
+  test('split puts the leftover on the last piece', () => {
+    setLayers([layer('a', { holdFrames: 5 })], 'a');
+    toggleFrameSelected('a');
+    splitFrames(2);
+    expect(frames().map((f) => f.hold)).toEqual([2, 2, 1]);
+  });
+
+  test('split leaves a frame that is already short enough alone', () => {
+    setLayers([layer('a', { holdFrames: 2 })], 'a');
+    toggleFrameSelected('a');
+    expect(splitFrames(2)).toBe(0);
+    expect(frames().length).toBe(1);
+  });
+
+  test('split skips group frames the engine cannot duplicate', () => {
+    setLayers([group('g', [layer('ink')], { holdFrames: 4 })], 'g');
+    toggleFrameSelected('g');
+    expect(splitFrames(2)).toBe(0);
+    expect(frames().length).toBe(1);
+  });
+
+  test('in-betweens insert one empty frame after each selected frame', () => {
+    toggleFrameSelected('a');
+    toggleFrameSelected('c');
+    expect(addInbetweens()).toBe(2);
+    expect(frames().map((f) => f.id)).toEqual(['a', 'new1', 'b', 'c', 'new2']);
+  });
+
+  test('duplicate copies each selected frame with its content', () => {
+    toggleFrameSelected('b');
+    expect(duplicateFrames()).toBe(1);
+    expect(frames().map((f) => f.id)).toEqual(['a', 'b', 'copy1', 'c']);
+  });
+
+  test('delete removes the selection but never the last frame', () => {
+    toggleFrameSelected('a');
+    toggleFrameSelected('b');
+    expect(deleteFrames()).toBe(2);
+    expect(frames().map((f) => f.id)).toEqual(['c']);
+    toggleFrameSelected('c');
+    expect(deleteFrames()).toBe(0);
+    expect(frames().length).toBe(1);
+  });
+
+  test('the playhead stays on a real slot after frames are removed', () => {
+    setSlot(2);
+    toggleFrameSelected('b');
+    toggleFrameSelected('c');
+    deleteFrames();
+    expect(animationState.slot).toBeLessThan(totalSlots());
+    expect(currentFrame()?.id).toBe('a');
+  });
+});
+
+describe('markers', () => {
+  test('a marker lands on the playhead and reads back sorted', () => {
+    setSlot(2);
+    addMarkerAtPlayhead();
+    setSlot(0);
+    addMarkerAtPlayhead();
+    expect(animationState.markers.map((m) => m.slot)).toEqual([0, 2]);
+  });
+
+  test('a second marker on the same slot is not added twice', () => {
+    addMarkerAtPlayhead();
+    addMarkerAtPlayhead();
+    expect(animationState.markers.length).toBe(1);
+  });
+
+  test('rename, recolour and remove', () => {
+    addMarkerAtPlayhead();
+    renameMarker(0, 'key pose');
+    setMarkerColor(0, '#ff0000');
+    expect(animationState.markers[0]).toMatchObject({ name: 'key pose', color: '#ff0000' });
+    removeMarker(0);
+    expect(animationState.markers).toEqual([]);
+  });
+
+  test('flipping marker to marker moves the playhead and stops at the ends', () => {
+    setLayers([layer('a'), layer('b'), layer('c'), layer('d')], 'a');
+    setSlot(0);
+    addMarkerAtPlayhead();
+    setSlot(2);
+    addMarkerAtPlayhead();
+    setSlot(1);
+    gotoMarker(1);
+    expect(animationState.slot).toBe(2);
+    gotoMarker(1);
+    expect(animationState.slot).toBe(2); // already on the last one
+    gotoMarker(-1);
+    expect(animationState.slot).toBe(0);
+  });
+
+  test('markers survive a save/load round trip', () => {
+    addMarkerAtPlayhead();
+    renameMarker(0, 'start');
+    setMarkIn(0);
+    setMarkOut(2);
+    const saved = animationMetaForSave();
+    seedAnimation(saved);
+    expect(animationState.markers).toEqual([{ slot: 0, name: 'start', color: expect.any(String) }]);
+    expect(animationState.markIn).toBe(0);
+    expect(animationState.markOut).toBe(2);
+  });
+});
+
+describe('play range (mark in / out)', () => {
+  test('with no range set, playback covers the whole timeline', () => {
+    expect(playRange()).toEqual({ lo: 0, hi: 2 });
+  });
+
+  test('in and out clamp to the timeline and sort themselves', () => {
+    setMarkIn(2);
+    setMarkOut(1);
+    expect(playRange()).toEqual({ lo: 1, hi: 2 });
+    setMarkOut(99);
+    expect(playRange().hi).toBe(2);
+  });
+
+  test('loop playback wraps inside the range', () => {
+    setMarkIn(1);
+    setMarkOut(2);
+    setSlot(2);
+    tick();
+    expect(animationState.slot).toBe(1);
+  });
+
+  test('play from outside the range jumps into it', () => {
+    setMarkIn(1);
+    setMarkOut(2);
+    setSlot(0);
+    setPlaying(true);
+    expect(animationState.slot).toBe(1);
+  });
+
+  test('once stops at the out point, not the end of the timeline', () => {
+    setAnimSettings({ loop: 'once' });
+    setMarkIn(0);
+    setMarkOut(1);
+    setSlot(1);
+    tick();
+    expect(animationState.slot).toBe(1);
+    expect(animationState.playing).toBe(false);
+  });
+
+  test('clearing the range restores the full timeline', () => {
+    setMarkIn(1);
+    setMarkOut(1);
+    clearMarkRange();
+    expect(playRange()).toEqual({ lo: 0, hi: 2 });
+  });
+});
+
+describe('onion skins', () => {
+  beforeEach(() => {
+    setLayers([layer('a'), layer('b'), layer('c'), layer('d'), layer('e')], 'a');
+    setSlot(2); // frame c, with two neighbours each side
+  });
+
+  test('ghosts are the neighbours, nearest first, fading with distance', () => {
+    setAnimSettings({ onionBefore: 2, onionAfter: 2, onionOpacity: 0.4 });
+    const g = onionGhosts();
+    expect(g.map((x) => x.id)).toEqual(['b', 'a', 'd', 'e']);
+    expect(g[0].opacity).toBeCloseTo(0.4);
+    expect(g[1].opacity).toBeCloseTo(0.2);
+  });
+
+  test('previous frames tint one colour, next frames the other', () => {
+    setAnimSettings({ onionBefore: 1, onionAfter: 1, onionColorBefore: '#ff0000', onionColorAfter: '#00ff00' });
+    const [before, after] = onionGhosts();
+    expect(before.tint).toEqual([1, 0, 0]);
+    expect(after.tint).toEqual([0, 1, 0]);
+  });
+
+  test('tint off shows the drawings in their own colours', () => {
+    setAnimSettings({ onionTint: false });
+    expect(onionGhosts().every((g) => g.tint === null)).toBe(true);
+  });
+
+  test('switching onion off drops every ghost', () => {
+    toggleOnion(false);
+    expect(onionGhosts()).toEqual([]);
+  });
+
+  test('a muted neighbour is skipped, the others keep their distance fade', () => {
+    setAnimSettings({ onionBefore: 2, onionAfter: 2, onionOpacity: 0.4 });
+    toggleOnionNeighbour(-1);
+    const g = onionGhosts();
+    expect(g.map((x) => x.id)).toEqual(['a', 'd', 'e']);
+    expect(g[0].opacity).toBeCloseTo(0.2); // still the distance-2 fade
+    toggleOnionNeighbour(-1);
+    expect(onionGhosts().length).toBe(4);
+  });
+
+  test('ghosts stop at the ends of the timeline', () => {
+    setSlot(0);
+    setAnimSettings({ onionBefore: 3, onionAfter: 1 });
+    expect(onionGhosts().map((g) => g.id)).toEqual(['b']);
+  });
+
+  test('up to eight neighbours each way', () => {
+    setAnimSettings({ onionBefore: 8, onionAfter: 8 });
+    expect(animationState.settings.onionBefore).toBe(8);
+    setAnimSettings({ onionBefore: 99 });
+    expect(animationState.settings.onionBefore).toBe(8);
+  });
+
+  test('scrubbing hides the ghosts only when that setting is on', () => {
+    setScrubbing(true);
+    expect(onionGhosts().length).toBeGreaterThan(0);
+    setAnimSettings({ onionHideWhileScrubbing: true });
+    expect(onionGhosts()).toEqual([]);
+    setScrubbing(false);
+    expect(onionGhosts().length).toBeGreaterThan(0);
+  });
+
+  test('playback hides the ghosts', () => {
+    setPlaying(true);
+    expect(onionGhosts()).toEqual([]);
+  });
+});
+
+describe('export frame source', () => {
+  beforeEach(() => {
+    setLayers([layer('a'), layer('b', { holdFrames: 2 }), layer('c')], 'a');
+    registerFrameRenderer((soloId) => ({ soloId }) as unknown as HTMLCanvasElement);
+  });
+
+  test('exports every slot, holds included', () => {
+    const src = buildFrameSource(100, 50);
+    expect(src.totalSlots).toBe(4);
+    expect((src.frameForSlot(2) as unknown as { soloId: string }).soloId).toBe('b');
+  });
+
+  test('range-only export starts at the in point and stops at the out point', () => {
+    setMarkIn(1);
+    setMarkOut(2);
+    const src = buildFrameSource(100, 50, true);
+    expect(src.totalSlots).toBe(2);
+    expect((src.frameForSlot(0) as unknown as { soloId: string }).soloId).toBe('b');
+    expect((src.frameForSlot(1) as unknown as { soloId: string }).soloId).toBe('b');
+  });
+
+  test('range-only falls back to everything when no range is marked', () => {
+    clearMarkRange();
+    expect(buildFrameSource(100, 50, true).totalSlots).toBe(4);
+  });
+});
+
+describe('out of pegs', () => {
+  beforeEach(() => {
+    setLayers([layer('a'), layer('b'), layer('c')], 'a');
+    setSlot(1); // frame b, with a ghost each side
+  });
+
+  test('a frame with no peg reports none', () => {
+    expect(pegFor('a')).toBeNull();
+    expect(hasPegs()).toBe(false);
+  });
+
+  test('nudging a ghost accumulates and keeps the other fields', () => {
+    setPeg('a', { dx: 10, dy: -4 });
+    setPeg('a', { rot: 0.5 });
+    expect(pegFor('a')).toEqual({ dx: 10, dy: -4, rot: 0.5, scale: 1 });
+    expect(hasPegs()).toBe(true);
+  });
+
+  test('scale is clamped to something usable', () => {
+    setPeg('a', { scale: 99 });
+    expect(pegFor('a')!.scale).toBeLessThanOrEqual(4);
+    setPeg('a', { scale: 0 });
+    expect(pegFor('a')!.scale).toBeGreaterThan(0);
+  });
+
+  test('the ghosts carry their pegs to the compositor', () => {
+    setPeg('a', { dx: 12 });
+    const g = onionGhosts();
+    expect(g.find((x) => x.id === 'a')!.peg).toMatchObject({ dx: 12 });
+    expect(g.find((x) => x.id === 'c')!.peg).toBeNull();
+  });
+
+  test('reset clears one peg, reset-all clears the lot', () => {
+    setPeg('a', { dx: 5 });
+    setPeg('c', { dy: 5 });
+    resetPeg('a');
+    expect(pegFor('a')).toBeNull();
+    expect(hasPegs()).toBe(true);
+    resetAllPegs();
+    expect(hasPegs()).toBe(false);
+  });
+
+  test('a peg moves the ghost only — the drawing itself never moves', () => {
+    setPeg('a', { dx: 40, dy: 40 });
+    // Frames, holds and the layer stack are all untouched: out of pegs is a
+    // display offset, exactly like sliding the paper under your hand.
+    expect(frames().map((f) => f.id)).toEqual(['a', 'b', 'c']);
+    expect(documentState.layers.every((n) => !('dx' in n))).toBe(true);
+  });
+
+  test('pegs survive a save/load round trip as plain data', () => {
+    setPeg('a', { dx: 7, rot: 0.2 });
+    const saved = animationMetaForSave()!;
+    expect(unwrap(saved.outOfPegs!)).toBe(saved.outOfPegs);
+    expect(() => structuredClone(saved)).not.toThrow();
+    seedAnimation(saved);
+    expect(pegFor('a')).toMatchObject({ dx: 7, rot: 0.2 });
+  });
+});
+
+describe('onion settings', () => {
+  test('toggleOnion flips enabled without losing the before/after counts', () => {
+    setAnimSettings({ onionBefore: 3, onionAfter: 2 });
+    toggleOnion();
+    expect(animationState.settings.onionEnabled).toBe(false);
+    toggleOnion();
+    expect(animationState.settings.onionEnabled).toBe(true);
+    expect(animationState.settings.onionBefore).toBe(3);
+    expect(animationState.settings.onionAfter).toBe(2);
+  });
+
+  test('documents saved before onionEnabled existed load with onion on', () => {
+    seedAnimation({
+      enabled: true,
+      fps: 12,
+      loop: 'loop',
+      onionBefore: 1,
+      onionAfter: 1,
+      onionOpacity: 0.35,
+      onionTint: true,
+    });
+    expect(animationState.settings.onionEnabled).toBe(true);
+  });
+
+  test('the saved meta carries onionEnabled', () => {
+    toggleOnion();
+    expect(animationMetaForSave()?.onionEnabled).toBe(false);
+  });
+
+  /**
+   * IndexedDB structured-clones whatever it's handed, and a Solid store proxy
+   * is not cloneable — a proxied array in the payload fails every autosave
+   * with DataCloneError (same shape as the v0.138.4 brush-curve bug).
+   */
+  test('the saved meta is plain data, not store proxies', () => {
+    toggleOnionNeighbour(-1);
+    addMarkerAtPlayhead();
+    const saved = animationMetaForSave()!;
+    expect(unwrap(saved.onionMuted!)).toBe(saved.onionMuted);
+    expect(unwrap(saved.markers!)).toBe(saved.markers);
+    expect(() => structuredClone(saved)).not.toThrow();
+  });
+});

@@ -33,6 +33,12 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.161.1](0.161.1.md) — Export just the marked range (+ architecture doc: Animation Assist)
+- [0.161.0](0.161.0.md) — Out of pegs: move the onion skin, not the drawing
+- [0.160.0](0.160.0.md) — Onion skins you can actually tune (+ autosave DataCloneError fix)
+- [0.159.0](0.159.0.md) — Markers on the ruler, and a play range
+- [0.158.0](0.158.0.md) — A timeline you can scrub, and frames you can retime in bulk
+- [0.157.1](0.157.1.md) — Flip through your frames, and draw while it plays
 - [0.157.0](0.157.0.md) — Oil and Pigment are the paint now, and the tooth knows when it's full (artist feedback round 4)
 - [0.156.0](0.156.0.md) — Oils that blend, and a dropper you can trust (artist feedback round 3)
 - [0.155.1](0.155.1.md) — The Texture scale slider stops hiding

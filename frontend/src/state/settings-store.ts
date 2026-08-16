@@ -33,6 +33,9 @@ export type BrushSizeScaling = 'canvas' | 'screen';
  */
 export type BrushCursorStyle = 'ring' | 'crosshair' | 'both' | 'dot';
 
+/** How the animation timeline counts: frame numbers or elapsed seconds. */
+export type TimelineMetric = 'frames' | 'seconds';
+
 interface SettingsState {
   /** Per-action override; absent = use the action's built-in default. */
   keybindings: Partial<Record<ActionId, string>>;
@@ -57,6 +60,9 @@ interface SettingsState {
   /** Cursor outline thickness in px (1–4). The 1px hairline disappears on a
    *  textured canvas; 2 is a good default on a hi-dpi screen. */
   cursorThickness: number;
+  /** Animation timeline readout: frame counts or seconds (Callipeg's timeline
+   *  metric — frames while animating, time when timing an animatic). */
+  timelineMetric: TimelineMetric;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -106,6 +112,7 @@ function load(): SettingsState {
           brushCursor: coerceCursor(parsed.brushCursor),
           cursorUseColor: !!parsed.cursorUseColor,
           cursorThickness: clampThickness(parsed.cursorThickness ?? 1),
+          timelineMetric: parsed.timelineMetric === 'seconds' ? 'seconds' : 'frames',
         };
       }
     }
@@ -121,6 +128,7 @@ function load(): SettingsState {
     brushCursor: DEFAULT_BRUSH_CURSOR,
     cursorUseColor: false,
     cursorThickness: 1,
+    timelineMetric: 'frames',
   };
 }
 
@@ -211,6 +219,12 @@ export function setCursorUseColor(on: boolean): void {
 /** Cursor outline thickness in px (1–4). */
 export function setCursorThickness(px: number): void {
   setState('cursorThickness', clampThickness(px));
+  persist();
+}
+
+/** Animation timeline readout: frame counts or seconds. */
+export function setTimelineMetric(metric: TimelineMetric): void {
+  setState('timelineMetric', metric === 'seconds' ? 'seconds' : 'frames');
   persist();
 }
 

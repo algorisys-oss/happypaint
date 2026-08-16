@@ -43,12 +43,25 @@ export type ActionId =
   | 'toggle-layers-panel'
   | 'toggle-brush-panel'
   | 'toggle-reference'
-  | 'toggle-help';
+  | 'toggle-help'
+  | 'anim-toggle'
+  | 'anim-play-pause'
+  | 'anim-prev-frame'
+  | 'anim-next-frame'
+  | 'anim-first-frame'
+  | 'anim-last-frame'
+  | 'anim-add-frame'
+  | 'anim-toggle-onion'
+  | 'anim-add-marker'
+  | 'anim-prev-marker'
+  | 'anim-next-marker'
+  | 'anim-mark-in'
+  | 'anim-mark-out';
 
 export interface KeyAction {
   id: ActionId;
   label: string;
-  category: 'Tools' | 'Brush' | 'View';
+  category: 'Tools' | 'Brush' | 'View' | 'Animation';
   /** Default combos; the first is shown as the primary binding in the UI. */
   defaults: string[];
 }
@@ -86,6 +99,24 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'toggle-brush-panel', label: 'Brush settings panel', category: 'View', defaults: ['alt+b'] },
   { id: 'toggle-reference', label: 'Reference window', category: 'View', defaults: ['alt+r'] },
   { id: 'toggle-help', label: 'Shortcuts & gestures', category: 'View', defaults: ['?'] },
+  // Animation — flipping between frames is the motion an animator repeats all
+  // day, so it gets the two keys next to each other. Space is already the
+  // temporary-pan hold, hence K (video-editor muscle memory) for play/pause.
+  { id: 'anim-toggle', label: 'Animation mode on/off', category: 'Animation', defaults: ['shift+a'] },
+  { id: 'anim-play-pause', label: 'Play / pause', category: 'Animation', defaults: ['k'] },
+  { id: 'anim-prev-frame', label: 'Previous frame (flip back)', category: 'Animation', defaults: [','] },
+  { id: 'anim-next-frame', label: 'Next frame (flip forward)', category: 'Animation', defaults: ['.'] },
+  // Shifted punctuation arrives as the symbol itself ('<'), not shift+',' —
+  // eventToCombo drops the redundant modifier.
+  { id: 'anim-first-frame', label: 'First frame', category: 'Animation', defaults: ['<'] },
+  { id: 'anim-last-frame', label: 'Last frame', category: 'Animation', defaults: ['>'] },
+  { id: 'anim-add-frame', label: 'Add frame after the current one', category: 'Animation', defaults: ['n'] },
+  { id: 'anim-toggle-onion', label: 'Onion skins on/off', category: 'Animation', defaults: ['o'] },
+  { id: 'anim-add-marker', label: 'Add a marker here', category: 'Animation', defaults: ['shift+m'] },
+  { id: 'anim-prev-marker', label: 'Previous marker', category: 'Animation', defaults: ['alt+,'] },
+  { id: 'anim-next-marker', label: 'Next marker', category: 'Animation', defaults: ['alt+.'] },
+  { id: 'anim-mark-in', label: 'Play range: mark in', category: 'Animation', defaults: ['shift+i'] },
+  { id: 'anim-mark-out', label: 'Play range: mark out', category: 'Animation', defaults: ['shift+o'] },
 ];
 
 export const ACTION_BY_ID: Record<ActionId, KeyAction> = Object.fromEntries(

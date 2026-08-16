@@ -556,13 +556,23 @@ export class Compositor {
   animPreview: {
     solo: Set<string>;
     always: Set<string>;
-    ghosts: Map<string, { opacity: number; tint: [number, number, number] | null }>;
+    ghosts: Map<
+      string,
+      {
+        opacity: number;
+        tint: [number, number, number] | null;
+        /** Out-of-pegs display offset (doc px / radians); null = in place. */
+        peg: { dx: number; dy: number; rot: number; scale: number } | null;
+      }
+    >;
+    /** Ghosts over the current frame (Callipeg's onion "front") vs under it. */
+    ghostsInFront: boolean;
   } | null = null;
   /** Current animation pass (set by compositeDoc): which top-level nodes may
    *  draw, and the ghost styles for the onion pass. */
   private animPass: {
     allow: Set<string>;
-    ghosts: Map<string, { opacity: number; tint: [number, number, number] | null }> | null;
+    ghosts: NonNullable<Compositor['animPreview']>['ghosts'] | null;
   } | null = null;
   /** When true, the final stage→screen blit is desaturated (value-check view).
    *  Non-destructive: only the present is affected, never the layer pixels. */
@@ -1130,13 +1140,16 @@ export class Compositor {
       if (n.animRole === 'foreground') fg.add(n.id);
       else bg.add(n.id);
     }
+    // One pass PER ghost: keeps the draw order explicit (as listed by the
+    // preview — farthest first) and sidesteps a multi-draw-per-pass GL
+    // interaction where only the first ghost landed.
+    const ghostPasses = [...ap.ghosts.keys()].map((id) => ({ allow: new Set([id]), ghosts: ap.ghosts }));
+    const solo = { allow: ap.solo, ghosts: null };
     const passes: { allow: Set<string>; ghosts: typeof ap.ghosts | null }[] = [
       { allow: bg, ghosts: null },
-      // One pass PER ghost: keeps the draw order explicit (as listed by the
-      // preview — farthest first) and sidesteps a multi-draw-per-pass GL
-      // interaction where only the first ghost landed.
-      ...[...ap.ghosts.keys()].map((id) => ({ allow: new Set([id]), ghosts: ap.ghosts })),
-      { allow: ap.solo, ghosts: null },
+      // Ghosts under the drawing (default) or over it, which is what you want
+      // when the current frame is dark and the neighbours would disappear.
+      ...(ap.ghostsInFront ? [solo, ...ghostPasses] : [...ghostPasses, solo]),
       { allow: fg, ghosts: null },
     ];
     for (const pass of passes) {
@@ -1206,7 +1219,8 @@ export class Compositor {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         if (ghost.tint) gl.uniform4f(this.uGhost, ghost.tint[0], ghost.tint[1], ghost.tint[2], 0.65);
-        this.drawQuad(tex, target.matrix, Math.min(1, ghOpacity));
+        const gm = ghost.peg ? this.pegMatrix(target.matrix, ghost.peg, doc) : target.matrix;
+        this.drawQuad(tex, gm, Math.min(1, ghOpacity));
         gl.uniform4f(this.uGhost, 0, 0, 0, 0);
         continue;
       }
@@ -1949,6 +1963,44 @@ export class Compositor {
     const out = new Float32Array(9);
     out[0] = m[0] * sx; out[1] = m[1] * sx; out[2] = m[2] * sx;
     out[3] = m[3] * sy; out[4] = m[4] * sy; out[5] = m[5] * sy;
+    out[6] = m[0] * tx + m[3] * ty + m[6];
+    out[7] = m[1] * tx + m[4] * ty + m[7];
+    out[8] = m[2] * tx + m[5] * ty + m[8];
+    return out;
+  }
+
+  /**
+   * Compose a ghost's out-of-pegs offset onto its draw matrix. The quad is in
+   * unit space, so the transform runs: unit → doc px (rotation stays circular
+   * on a non-square canvas) → scale/rotate about the centre → back to unit,
+   * then the doc-px translation. Display only: the layer's pixels never move.
+   */
+  private pegMatrix(
+    base: Float32Array,
+    peg: { dx: number; dy: number; rot: number; scale: number },
+    doc: Size,
+  ): Float32Array {
+    const c = Math.cos(peg.rot) * peg.scale;
+    const s = Math.sin(peg.rot) * peg.scale;
+    const w = doc.width;
+    const h = doc.height;
+    // Rotate+scale about (0.5, 0.5) with the aspect corrected, in unit space.
+    const a = c;
+    const b = (s * h) / w;
+    const cc = (-s * w) / h;
+    const d = c;
+    // Column-major mat3: [a, b, 0, cc, d, 0, tx, ty, 1]
+    const tx = 0.5 - (a * 0.5 + cc * 0.5) + peg.dx / w;
+    const ty = 0.5 - (b * 0.5 + d * 0.5) + peg.dy / h;
+    const m = base;
+    const out = new Float32Array(9);
+    // out = base ∘ M
+    out[0] = m[0] * a + m[3] * b;
+    out[1] = m[1] * a + m[4] * b;
+    out[2] = m[2] * a + m[5] * b;
+    out[3] = m[0] * cc + m[3] * d;
+    out[4] = m[1] * cc + m[4] * d;
+    out[5] = m[2] * cc + m[5] * d;
     out[6] = m[0] * tx + m[3] * ty + m[6];
     out[7] = m[1] * tx + m[4] * ty + m[7];
     out[8] = m[2] * tx + m[5] * ty + m[8];

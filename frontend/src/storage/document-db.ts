@@ -94,10 +94,25 @@ export interface StoredAnimation {
   enabled: boolean;
   fps: number;
   loop: 'loop' | 'pingpong' | 'once';
+  /** Onion skins on/off; absent on docs saved before v0.158.0 (⇒ on). */
+  onionEnabled?: boolean;
   onionBefore: number;
   onionAfter: number;
   onionOpacity: number;
   onionTint: boolean;
+  /** Onion II (v0.160.0+): tint colours, front/behind, scrub, muted neighbours. */
+  onionColorBefore?: string;
+  onionColorAfter?: string;
+  onionFront?: boolean;
+  onionHideWhileScrubbing?: boolean;
+  onionMuted?: number[];
+  /** Out-of-pegs display offsets per frame id (v0.161.0+); pixels never move. */
+  outOfPegs?: Record<string, { dx: number; dy: number; rot: number; scale: number }>;
+  /** Ruler markers (v0.159.0+); absent on older docs. */
+  markers?: { slot: number; name: string; color: string }[];
+  /** Play range in timeline slots; null/absent ⇒ the whole timeline. */
+  markIn?: number | null;
+  markOut?: number | null;
 }
 
 export interface StoredDocMeta {
