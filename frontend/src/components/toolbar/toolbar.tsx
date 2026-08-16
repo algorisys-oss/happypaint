@@ -1497,7 +1497,10 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
       setToolsDock(null);
       const parent = toolbarEl?.offsetParent as HTMLElement | null;
       const pr = parent?.getBoundingClientRect();
-      setToolbarPos({ x: r.left - (pr?.left ?? 0), y: r.top - (pr?.top ?? 0) });
+      setToolbarPos({
+        x: r.left - (pr?.left ?? 0),
+        y: Math.max(minFloatTop(), r.top - (pr?.top ?? 0)),
+      });
     }
     tbDragging = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -1510,9 +1513,10 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
     const h = toolbarEl?.offsetHeight ?? 0;
     const maxX = (parent?.clientWidth ?? window.innerWidth) - w - 4;
     const maxY = (parent?.clientHeight ?? window.innerHeight) - h - 4;
+    const minY = minFloatTop();
     setToolbarPos({
       x: Math.max(4, Math.min(maxX, e.clientX - (pr?.left ?? 0) - tbOff.x)),
-      y: Math.max(4, Math.min(maxY, e.clientY - (pr?.top ?? 0) - tbOff.y)),
+      y: Math.min(Math.max(minY, e.clientY - (pr?.top ?? 0) - tbOff.y), Math.max(minY, maxY)),
     });
     if (!isCompact()) {
       const side = dropDockSide(e, toolbarEl);
@@ -1565,6 +1569,19 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
   };
 
   const tb = () => uiState.toolbar;
+  /**
+   * Lowest the floating toolbar may sit, in offset-parent coordinates. The
+   * topbar carries the document name, the save state and the menus, so a
+   * toolbar parked over it hides controls with no way back — the drag clamp
+   * used the parent box, and the parent is the whole editor.
+   */
+  const minFloatTop = (): number => {
+    const bar = document.querySelector('.editor__topbar')?.getBoundingClientRect();
+    if (!bar) return 4;
+    const parentTop = (toolbarEl?.offsetParent as HTMLElement | null)?.getBoundingClientRect().top ?? 0;
+    return Math.max(4, Math.round(bar.bottom - parentTop) + 4);
+  };
+
   const tbStyle = () => {
     // Compact: a fixed edge rail (CSS-driven) owns position/size — ignore the
     // persisted free placement so the toolbar can't open off a small screen.
@@ -1575,8 +1592,11 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
       // Clamp into the viewport in case the position was saved on a larger window.
       const w = typeof window !== 'undefined' ? window.innerWidth : t.pos.x + 100;
       const h = typeof window !== 'undefined' ? window.innerHeight : t.pos.y + 100;
+      // A position saved before this clamp existed (or on a bigger window) is
+      // corrected here too, so an old layout can't reopen over the topbar.
+      const minTop = minFloatTop();
       s.left = `${Math.max(0, Math.min(t.pos.x, w - 48))}px`;
-      s.top = `${Math.max(0, Math.min(t.pos.y, h - 48))}px`;
+      s.top = `${Math.min(Math.max(minTop, t.pos.y), Math.max(minTop, h - 48))}px`;
     }
     if (t.size) s.width = `${t.size}px`; // snapped to whole columns on resize
     return s;
