@@ -82,6 +82,7 @@ import {
   setActiveLayer,
   setNodeAnimMeta,
 } from '../../state/document-store';
+import TrackGrid from './track-grid';
 import './animation-bar.css';
 
 /**
@@ -358,8 +359,11 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
 
   return (
     <div class="anim-bar" role="toolbar" aria-label="Animation">
-      <Show when={totalSlots() > 0}>
+      <Show when={totalSlots() > 0 && !inTracksMode()}>
         <Ruler />
+      </Show>
+      <Show when={inTracksMode()}>
+        <TrackGrid />
       </Show>
       <div class="anim-bar__strip" ref={stripEl}>
         <For each={roleIds()}>

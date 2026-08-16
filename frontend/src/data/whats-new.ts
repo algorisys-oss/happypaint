@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.162.0',
+    date: '2026-08-16',
+    title: 'The timeline becomes an exposure sheet',
+    items: [
+      'Convert your frames into a track and the timeline turns into a grid: rows are tracks, columns are frames of time, and a cell is as wide as the drawing is held.',
+      'Gaps are allowed, which is the point — a colour track can hold still under a line track that changes every frame.',
+      'Tap a cell to pick that drawing and that moment; tap a row name to switch tracks without leaving the column you are on.',
+      'Also fixed: dragging the left tool panel could park it on top of the header.',
+    ],
+  },
+  {
     version: '0.161.0',
     date: '2026-08-16',
     title: 'Out of pegs — move the onion skin, not the drawing',

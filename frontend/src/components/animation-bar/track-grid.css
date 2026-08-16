@@ -1,0 +1,155 @@
+/* Exposure sheet: rows are tracks, columns are frames of time. Every row uses
+   the same grid template, so cells line up under the ruler without measuring. */
+.track-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 190px;
+  overflow-y: auto;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.track-grid__row {
+  display: grid;
+  align-items: stretch;
+  gap: 1px;
+  min-height: 26px;
+}
+
+.track-grid__row--ruler {
+  min-height: 20px;
+  cursor: ew-resize;
+  touch-action: none;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-elevated);
+}
+
+.track-grid__label {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  font: inherit;
+  font-size: 0.7rem;
+  color: var(--fg-muted);
+  background: var(--bg-elevated);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 0 6px;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.track-grid__label.is-current {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+.track-grid__label.is-static {
+  font-style: italic;
+}
+
+.track-grid__label--head {
+  cursor: default;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.track-grid__tick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.58rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  border-left: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+  pointer-events: none;
+}
+
+.track-grid__tick.is-current {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.track-grid__tick.is-outside {
+  background: repeating-linear-gradient(
+    45deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--border) 55%, transparent) 3px 6px
+  );
+}
+
+.track-grid__marker {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+}
+
+/* A cell is a sheet: it spans its hold, and the space between cells is a gap. */
+.track-grid__cell {
+  display: flex;
+  align-items: center;
+  font: inherit;
+  font-size: 0.64rem;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 4px;
+  padding: 0 4px;
+  margin: 2px 0;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  grid-row: 1;
+}
+
+.track-grid__cell:hover {
+  background: color-mix(in srgb, var(--accent) 32%, var(--bg));
+}
+
+.track-grid__cell.is-under-playhead {
+  border-color: var(--accent);
+}
+
+.track-grid__cell.is-active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.track-grid__cell-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The current column, drawn behind the cells so it reads across empty gaps. */
+.track-grid__playhead {
+  grid-row: 1;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-left: 1px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  pointer-events: none;
+}
+
+.track-grid__static {
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  font-size: 0.62rem;
+  color: var(--fg-muted);
+  background: repeating-linear-gradient(
+    45deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--border) 40%, transparent) 4px 8px
+  );
+  border-radius: 4px;
+  margin: 2px 0;
+  padding: 0 6px;
+}
