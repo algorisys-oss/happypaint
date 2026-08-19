@@ -519,6 +519,20 @@ export function quadHomography(c: { x: number; y: number }[]): Float32Array {
     h = (dx1 * dy3 - dx3 * dy1) / den;
     a = x1 - x0 + g * x1; b = x3 - x0 + h * x3;
     d = y1 - y0 + g * y1; e = y3 - y0 + h * y3;
+    // A projective quad only rasterizes as a quad while w > 0 across it. The
+    // shader feeds w = p.z = g·u + h·v + 1, which is affine in (u,v), so its
+    // extrema over the unit square ARE the four corners — this test is exact,
+    // not a heuristic. Let w touch or cross zero and the quad wraps through
+    // infinity: the GPU rasterizes far outside the intended shape and smears the
+    // source across the whole target. That is easy to hit in mesh warp, where a
+    // wide, shallow content bbox subdivides into sliver cells whose near-parallel
+    // edges make `den` tiny and blow g/h up past 1. Degrade those cells to the
+    // affine (parallelogram) map: over one cell of a WARP_GRID subdivision the
+    // difference is sub-pixel, and it is unconditionally well behaved — whereas
+    // the projective map here is not merely imprecise but wrong.
+    if (Math.min(1, g + 1, h + 1, g + h + 1) <= 1e-3) {
+      a = x1 - x0; b = x3 - x0; d = y1 - y0; e = y3 - y0; g = 0; h = 0;
+    }
   }
   return new Float32Array([a, d, g, b, e, h, x0, y0, 1]);
 }
@@ -714,8 +728,19 @@ export class Compositor {
     this.uDistortGray = gl.getUniformLocation(this.distortProgram, 'u_grayscale');
     this.uDistortOetf = gl.getUniformLocation(this.distortProgram, 'u_oetf');
     gl.useProgram(this.distortProgram);
+    // EVERY sampler in FRAGMENT_SRC needs its unit here, not just the two this
+    // program actually reads. Samplers left unassigned default to unit 0, and
+    // `u_proofLut` is a sampler3D — a sampler3D and a sampler2D (`u_tex`) sharing
+    // unit 0 is "two textures of different types use the same sampler location",
+    // which WebGL rejects with INVALID_OPERATION and drops the draw. That was the
+    // v0.164.1 bug: Distort and Warp previews rendered nothing, so the artwork
+    // vanished the moment you entered either mode. Keep these units in step with
+    // the main program's below.
     gl.uniform1i(gl.getUniformLocation(this.distortProgram, 'u_tex'), 0);
     gl.uniform1i(gl.getUniformLocation(this.distortProgram, 'u_selMask'), 1);
+    gl.uniform1i(gl.getUniformLocation(this.distortProgram, 'u_paperTex'), 5);
+    gl.uniform1i(gl.getUniformLocation(this.distortProgram, 'u_height'), 6);
+    gl.uniform1i(gl.getUniformLocation(this.distortProgram, 'u_proofLut'), 7);
     this.uMatrix = gl.getUniformLocation(this.program, 'u_matrix');
     this.uOpacity = gl.getUniformLocation(this.program, 'u_opacity');
     this.uSelMask = gl.getUniformLocation(this.program, 'u_selMask');

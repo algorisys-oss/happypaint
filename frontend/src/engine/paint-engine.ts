@@ -31,6 +31,7 @@ import type { TextSpec } from './text/text-renderer';
 import { rasterizeTexts, textSpecBounds, runsPlainText, scaleRunSizes } from './text/text-renderer';
 import { renderLightning } from './adjustments/lightning';
 import { Recorder } from './recording/recorder';
+import { installGlErrorAssert } from './renderer/gl-debug';
 import type { RecCommand, Recording } from './recording/recorder';
 
 /** Mesh-warp control lattice size (WARP_N × WARP_N draggable points) and the
@@ -442,6 +443,9 @@ export class PaintEngine {
     });
     if (!gl) throw new Error('WebGL2 is not supported on this device/browser');
     this.gl = gl;
+    // Dev-mode only: report draws the driver refuses instead of letting them
+    // vanish (see gl-debug.ts — this is how v0.164.1's two bugs stayed hidden).
+    installGlErrorAssert(gl);
     // Select the document's color-texture format (8-bit / 16-bit float / 32-bit
     // float), downgrading where the GPU can't support it. Must run before any
     // color texture is made; record the effective depth for save metadata + UI.
@@ -6119,6 +6123,7 @@ export class PaintEngine {
     const gl = this.canvas.getContext('webgl2');
     if (!gl) return;
     this.gl = gl;
+    installGlErrorAssert(gl);
     this.activeColorDepth = configureColorFormat(gl, this.options.colorDepth ?? DEFAULT_COLOR_DEPTH).depth;
     // Old entries reference textures from the lost context.
     this.history.clear();

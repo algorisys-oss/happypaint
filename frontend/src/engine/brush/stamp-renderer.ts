@@ -471,6 +471,20 @@ export class StampRenderer {
     }
 
     if (wash) gl.blendEquation(gl.FUNC_ADD); // restore default for other passes
+    // Release the surface samplers (units 6/7) before leaving. Unlike the tip /
+    // grain / paper textures these are the layer's OWN paint and height — render
+    // TARGETS, not static assets. Left bound, the next draw *into* one of them —
+    // endStroke's flatten into `layer.framebuffer`, or heightRenderer.stamp()
+    // into the height FBO — is a texture/framebuffer feedback loop, which WebGL
+    // rejects with INVALID_OPERATION and silently drops. That is the v0.164.1
+    // bug: every brush with `paperResponse > 0` (the whole Sketching set) drew
+    // fine into the stroke buffer, then vanished on pointer-up because the
+    // flatten never landed.
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
