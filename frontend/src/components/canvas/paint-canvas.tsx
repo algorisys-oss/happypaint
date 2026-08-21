@@ -1967,6 +1967,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
 
+    // Undo/redo step cap (Settings → History) → push it to the engine's stack.
+    // Runs on mount too, so a saved preference applies to a fresh document.
+    createEffect(() => {
+      engine.setMaxHistorySteps(settingsState.maxHistorySteps);
+    });
+
     // Grayscale (value-check) view → push the flag to the engine and repaint.
     createEffect(() => {
       engine.setGrayscale(uiState.grayscale);

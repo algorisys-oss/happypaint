@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.164.2](0.164.2.md) — Choose how many undo steps to keep
 - [0.164.1](0.164.1.md) — Sketching brushes and Warp keep your artwork
 - [0.164.0](0.164.0.md) — Finish the exposure sheet; stop losing your timing on save
 - [0.163.2](0.163.2.md) — Pin the track model against odd file data

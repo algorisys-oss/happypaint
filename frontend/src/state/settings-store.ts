@@ -1,4 +1,5 @@
 import { createStore } from 'solid-js/store';
+import { DEFAULT_MAX_HISTORY_ENTRIES } from '../engine/history/history';
 import { type ActionId, KEY_ACTIONS, eventToCombo } from '../input/keybindings';
 
 /**
@@ -63,6 +64,10 @@ interface SettingsState {
   /** Animation timeline readout: frame counts or seconds (Callipeg's timeline
    *  metric — frames while animating, time when timing an animatic). */
   timelineMetric: TimelineMetric;
+  /** How many undo steps the history keeps (Krita's "Number of undo levels").
+   * Fewer steps free memory on a big canvas; more give a longer runway back.
+   * The engine's memory budget still evicts first if the steps are expensive. */
+  maxHistorySteps: number;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -72,6 +77,16 @@ export const BRUSH_SIZE_HARD_MAX = 10000;
 export const DEFAULT_MAX_BRUSH_SIZE = 1000;
 
 export const DEFAULT_BRUSH_SIZE_SCALING: BrushSizeScaling = 'canvas';
+
+/** Bounds for the undo/redo step cap (Krita allows a comparable range). */
+export const MIN_HISTORY_STEPS = 5;
+export const MAX_HISTORY_STEPS = 1000;
+
+function clampHistorySteps(n: unknown): number {
+  const v = Math.round(Number(n));
+  if (!Number.isFinite(v)) return DEFAULT_MAX_HISTORY_ENTRIES;
+  return Math.min(MAX_HISTORY_STEPS, Math.max(MIN_HISTORY_STEPS, v));
+}
 
 function clampMaxBrushSize(n: unknown): number {
   const v = Math.round(Number(n));
@@ -113,6 +128,7 @@ function load(): SettingsState {
           cursorUseColor: !!parsed.cursorUseColor,
           cursorThickness: clampThickness(parsed.cursorThickness ?? 1),
           timelineMetric: parsed.timelineMetric === 'seconds' ? 'seconds' : 'frames',
+          maxHistorySteps: clampHistorySteps(parsed.maxHistorySteps ?? DEFAULT_MAX_HISTORY_ENTRIES),
         };
       }
     }
@@ -129,6 +145,7 @@ function load(): SettingsState {
     cursorUseColor: false,
     cursorThickness: 1,
     timelineMetric: 'frames',
+    maxHistorySteps: DEFAULT_MAX_HISTORY_ENTRIES,
   };
 }
 
@@ -219,6 +236,12 @@ export function setCursorUseColor(on: boolean): void {
 /** Cursor outline thickness in px (1–4). */
 export function setCursorThickness(px: number): void {
   setState('cursorThickness', clampThickness(px));
+  persist();
+}
+
+/** How many undo steps history keeps (clamped to the supported range). */
+export function setMaxHistorySteps(n: number): void {
+  setState('maxHistorySteps', clampHistorySteps(n));
   persist();
 }
 

@@ -19,17 +19,42 @@ export interface HistoryEntry {
 }
 
 const DEFAULT_MAX_BYTES = 192 * 1024 * 1024;
-const MAX_ENTRIES = 200;
+
+/** Undo/redo steps retained by default (Settings → History can change it). */
+export const DEFAULT_MAX_HISTORY_ENTRIES = 200;
+
+/** A usable step cap from any input — a junk value keeps the default, and
+ * even 0 leaves one step, so history is never wiped by a bad setting. */
+function clampEntries(n: number): number {
+  const v = Math.floor(Number(n));
+  if (!Number.isFinite(v)) return DEFAULT_MAX_HISTORY_ENTRIES;
+  return Math.max(1, v);
+}
 
 export class History {
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
   private totalBytes = 0;
+  private maxEntries: number;
 
   constructor(
     private readonly onChange?: () => void,
     private readonly maxBytes: number = DEFAULT_MAX_BYTES,
-  ) {}
+    maxEntries: number = DEFAULT_MAX_HISTORY_ENTRIES,
+  ) {
+    this.maxEntries = clampEntries(maxEntries);
+  }
+
+  /**
+   * Change the step cap while the stack holds entries (the user moved the
+   * Settings slider). Lowering it evicts the oldest steps immediately rather
+   * than waiting for the next push, so the memory is actually released.
+   */
+  setMaxEntries(n: number): void {
+    this.maxEntries = clampEntries(n);
+    this.evict();
+    this.onChange?.();
+  }
 
   get canUndo(): boolean {
     return this.undoStack.length > 0;
@@ -50,15 +75,19 @@ export class History {
     // A new edit invalidates the redo branch.
     for (const e of this.redoStack) this.totalBytes -= e.bytes;
     this.redoStack = [];
-    // Evict oldest beyond the byte/entry budget (always keep the latest).
+    this.evict();
+    this.onChange?.();
+  }
+
+  /** Drop oldest entries beyond the byte/step budget (always keep the latest). */
+  private evict(): void {
     while (
       this.undoStack.length > 1 &&
-      (this.totalBytes > this.maxBytes || this.undoStack.length > MAX_ENTRIES)
+      (this.totalBytes > this.maxBytes || this.undoStack.length > this.maxEntries)
     ) {
       const evicted = this.undoStack.shift()!;
       this.totalBytes -= evicted.bytes;
     }
-    this.onChange?.();
   }
 
   undo(): void {

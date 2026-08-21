@@ -1,9 +1,12 @@
 import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { toggleSettings } from '../../state/ui-store';
+import { DEFAULT_MAX_HISTORY_ENTRIES } from '../../engine/history/history';
 import {
   BRUSH_SIZE_HARD_MAX,
   type BrushCursorStyle,
+  MAX_HISTORY_STEPS,
+  MIN_HISTORY_STEPS,
   combosFor,
   resetAllKeybindings,
   resetKeybinding,
@@ -13,6 +16,7 @@ import {
   setCursorUseColor,
   setKeybinding,
   setMaxBrushSize,
+  setMaxHistorySteps,
   settingsState,
 } from '../../state/settings-store';
 import {
@@ -233,6 +237,43 @@ const SettingsDialog: Component = () => {
                 aria-label="Cursor thickness"
                 onInput={(e) => setCursorThickness(Number(e.currentTarget.value))}
               />
+            </div>
+          </div>
+        </section>
+
+        <section class="settings__group">
+          <h3 class="settings__group-title">History</h3>
+          <div class="settings__row">
+            <span class="settings__label">
+              Undo steps
+              <span class="settings__sublabel">
+                How far back Undo and Redo can go ({MIN_HISTORY_STEPS}–{MAX_HISTORY_STEPS} steps).
+                Each step holds the pixels it changed, so fewer steps free
+                memory on a big canvas — and steps may still be dropped earlier once
+                they add up to the engine’s memory budget. Lowering this discards the
+                oldest steps immediately.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <input
+                class="settings__num"
+                type="number"
+                min={MIN_HISTORY_STEPS}
+                max={MAX_HISTORY_STEPS}
+                step="10"
+                value={settingsState.maxHistorySteps}
+                aria-label="Maximum undo steps"
+                onChange={(e) => setMaxHistorySteps(Number(e.currentTarget.value))}
+              />
+              <button
+                class="settings__reset"
+                title={`Reset to default (${DEFAULT_MAX_HISTORY_ENTRIES})`}
+                disabled={settingsState.maxHistorySteps === DEFAULT_MAX_HISTORY_ENTRIES}
+                onClick={() => setMaxHistorySteps(DEFAULT_MAX_HISTORY_ENTRIES)}
+                aria-label="Reset undo steps"
+              >
+                <RotateCcw size={13} />
+              </button>
             </div>
           </div>
         </section>

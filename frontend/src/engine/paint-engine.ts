@@ -625,6 +625,15 @@ export class PaintEngine {
   }
 
   /**
+   * Set how many undo steps history keeps (Settings → History). Lowering it
+   * drops the oldest steps right away; the memory budget still evicts first
+   * when the steps themselves are large.
+   */
+  setMaxHistorySteps(n: number): void {
+    this.history.setMaxEntries(n);
+  }
+
+  /**
    * Airbrush: while a stroke is held, spray dabs at the last point on a clock
    * (`rate` dabs/sec) so coverage builds even when stationary. Driven once per
    * frame by the canvas; a no-op unless the active brush is an airbrush. Returns
