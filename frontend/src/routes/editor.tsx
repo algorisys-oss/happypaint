@@ -19,6 +19,7 @@ import Cloud from 'lucide-solid/icons/cloud';
 import Camera from 'lucide-solid/icons/camera';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
 import Settings from 'lucide-solid/icons/settings';
+import { formatCombo } from '../input/keybindings';
 import Sun from 'lucide-solid/icons/sun';
 import Folder from 'lucide-solid/icons/folder';
 import Adjustments from '../components/adjustments/adjustments';
@@ -40,6 +41,7 @@ import OnboardingTour, { maybeAutoStartTour } from '../components/onboarding-tou
 import LayerPanel from '../components/layer-panel/layer-panel';
 import SettingsDialog from '../components/settings-dialog/settings-dialog';
 import {
+  combosFor,
   settingsState,
   toggleForceSizePressure,
   toggleForceOpacityPressure,
@@ -485,8 +487,16 @@ const Editor: Component = () => {
       icon: () => (uiState.theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />),
       onClick: () => toggleTheme(),
     },
-    { label: 'Settings', icon: () => <Settings size={18} />, onClick: () => toggleSettings() },
+    {
+      label: `Settings (${settingsCombo()})`,
+      icon: () => <Settings size={18} />,
+      onClick: () => toggleSettings(),
+    },
   ];
+
+  /** The chord currently opening Settings, for tooltips/menu labels — reads
+   * the registry so a rebind in Settings ▸ View is reflected everywhere. */
+  const settingsCombo = (): string => formatCombo(combosFor('toggle-settings')[0] ?? '');
 
   const exportImage = async (type: 'png' | 'jpeg', scalePct = 100, quality = 92) => {
     // `surface: true` — an image export is what the artist sees, paper tooth
@@ -991,12 +1001,27 @@ const Editor: Component = () => {
                           onClick: () => toggleTheme(),
                         },
                         {
-                          label: 'Settings',
+                          label: `Settings (${settingsCombo()})`,
                           icon: () => <Settings size={16} />,
                           onClick: () => toggleSettings(),
                         },
                       ]}
                     />
+                    {/* Settings earns a permanent seat rather than living only
+                        at the bottom of ⋯ — it holds shortcuts, brush ceiling,
+                        cursor and undo depth, and people went looking for it.
+                        Cramped layouts drop this row entirely and keep the
+                        menu entry above. */}
+                    <button
+                      class="button button--icon tip-right"
+                      classList={{ 'is-active': uiState.settingsOpen }}
+                      data-tip={`Settings — shortcuts, brush, cursor, history (${settingsCombo()})`}
+                      aria-label="Settings"
+                      aria-pressed={uiState.settingsOpen}
+                      onClick={() => toggleSettings()}
+                    >
+                      <Settings size={18} />
+                    </button>
                   </>
                 </Show>
                 <span class="editor__zoom tip-right" data-tip="Zoom · 0 = fit · 1 = 100%">

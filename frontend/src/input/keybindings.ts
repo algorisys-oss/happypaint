@@ -44,6 +44,7 @@ export type ActionId =
   | 'toggle-brush-panel'
   | 'toggle-reference'
   | 'toggle-help'
+  | 'toggle-settings'
   | 'anim-toggle'
   | 'anim-play-pause'
   | 'anim-prev-frame'
@@ -99,6 +100,10 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'toggle-brush-panel', label: 'Brush settings panel', category: 'View', defaults: ['alt+b'] },
   { id: 'toggle-reference', label: 'Reference window', category: 'View', defaults: ['alt+r'] },
   { id: 'toggle-help', label: 'Shortcuts & gestures', category: 'View', defaults: ['?'] },
+  // Ctrl/Cmd+, is the Preferences chord everywhere else (VS Code, Chrome,
+  // every macOS app), and nothing in the app wants it — a bare ',' stays
+  // 'flip back a frame'.
+  { id: 'toggle-settings', label: 'Settings', category: 'View', defaults: ['ctrl+,'] },
   // Animation — flipping between frames is the motion an animator repeats all
   // day, so it gets the two keys next to each other. Space is already the
   // temporary-pan hold, hence K (video-editor muscle memory) for play/pause.

@@ -129,7 +129,7 @@ import {
 import { isSelectTool, setActiveText, setFillTolerance, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
-import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, uiState } from '../../state/ui-store';
+import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
@@ -5114,6 +5114,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'toggle-help':
           toggleHelp();
+          break;
+        case 'toggle-settings':
+          toggleSettings();
           break;
         case 'anim-toggle':
           setAnimationEnabled();

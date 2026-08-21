@@ -64,6 +64,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Alt + L', 'Layers panel show/hide (View menu lists all panels)'],
       ['Alt + B', 'Brush settings panel show/hide'],
       ['Alt + R', 'Reference window — import an image, pan/zoom, click to eyedrop its colours'],
+      ['Ctrl + ,', 'Settings — shortcuts, brush ceiling, cursor, undo depth (gear in the header too)'],
     ],
   },
   {

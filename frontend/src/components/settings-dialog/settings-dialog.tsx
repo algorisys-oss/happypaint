@@ -5,6 +5,7 @@ import { DEFAULT_MAX_HISTORY_ENTRIES } from '../../engine/history/history';
 import {
   BRUSH_SIZE_HARD_MAX,
   type BrushCursorStyle,
+  actionForEvent,
   MAX_HISTORY_STEPS,
   MIN_HISTORY_STEPS,
   combosFor,
@@ -48,6 +49,17 @@ const SettingsDialog: Component = () => {
     if (!id) {
       if (e.key === 'Escape') {
         e.preventDefault();
+        toggleSettings(false);
+      }
+      // The canvas keyboard handler stands down while this dialog is open, so
+      // the Settings chord has to close it from here — otherwise Ctrl+, opens
+      // but never toggles shut. This listener is on the CAPTURE phase, so it
+      // must also stop the event: the canvas handler would otherwise see the
+      // store already flipped to closed and re-open the dialog in the same
+      // keystroke.
+      if (actionForEvent(e) === 'toggle-settings') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         toggleSettings(false);
       }
       return;

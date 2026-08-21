@@ -960,7 +960,7 @@ const Docs: Component = () => {
           <h2>Settings &amp; customization</h2>
           <PropTable
             rows={[
-              { k: 'Settings (gear)', v: 'The header gear opens Settings. The first section is configurable keyboard shortcuts, grouped as Tools, Brush, View and Animation — click an action to rebind it; duplicate combos are flagged; reset per-action or all.' },
+              { k: 'Settings (gear · Ctrl + ,)', v: 'The gear on the right of the header opens Settings, as does Ctrl/Cmd + , from anywhere in the editor (the same chord closes it, and it is rebindable under Settings ▸ View). It is also in the ⋯ and View menus. The first section is configurable keyboard shortcuts, grouped as Tools, Brush, View and Animation — click an action to rebind it; duplicate combos are flagged; reset per-action or all.' },
               { k: 'Brush cursor', v: 'Choose what follows the pointer while a paint tool is active: Ring (an outline at the brush’s size, following the tip shape — round or square), Crosshair (a small fixed cross at the exact centre), Ring + crosshair, or Dot. The crosshair earns its keep with a big soft brush, where a wide ring tells you the size but not precisely where the mark lands.' },
               { k: 'Cursor colour & thickness', v: 'Draw the cursor in the colour you’re painting with instead of the neutral outline — much easier to follow on a busy canvas, and it previews the colour. Thickness (1–4 px) fixes the other common complaint: a hairline outline disappears against a textured canvas or a mid-grey wash.' },
               { k: 'Undo steps', v: 'How far back Undo and Redo can go — 5 to 1000 steps, 200 by default. Every step keeps the pixels it changed, so a long history on a big canvas costs memory: drop the number if you are working huge and want it back, raise it if you like undoing your way out of a long detour. Steps can still be dropped sooner once they add up to the engine’s memory budget (~192 MB), and lowering the setting discards the oldest steps straight away.' },
@@ -996,6 +996,7 @@ const Docs: Component = () => {
                   { k: 'Ctrl+Y', v: 'Grayscale value-check view.' },
                   { k: 'Tab', v: 'Zen mode (hide UI).' },
                   { k: 'Delete', v: 'Clear layer.' },
+                  { k: 'Ctrl + ,', v: 'Settings — rebind shortcuts, brush ceiling, cursor style, undo depth. The gear on the right of the header opens the same dialog.' },
                   { k: '? ', v: 'Help / shortcut reference.' },
                 ]}
               />
