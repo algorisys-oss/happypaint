@@ -50,6 +50,88 @@ export function rasterizePolygon(
   }
 }
 
+/** Sub-scanlines sampled per pixel row by `rasterizePolygonCoverage`. Four is
+ *  the usual quality/cost knee: vertical edges are exact either way (the x
+ *  overlap is analytic), and 4 steps put a shallow diagonal's error under one
+ *  16th of a pixel — visually clean without a 16× scanline bill on a big doc. */
+const COVERAGE_SUBSAMPLES = 4;
+
+/**
+ * Anti-aliased sibling of `rasterizePolygon`: rasterize a closed polygon into a
+ * 0..255 *coverage* map instead of a binary mask. Coverage is analytic in x (the
+ * exact overlap of each span with each pixel) and 4× supersampled in y, so
+ * sloped edges come out smooth rather than stair-stepped.
+ *
+ * Coverage is merged with **max**, not added — calling this once per symmetry
+ * copy unions the copies, and an overlap can't darken a soft edge twice.
+ *
+ * Used by Fill mode (`paint-engine.fillShape`), which needs a real alpha per
+ * pixel so the fill can composite at the brush opacity; the selection tools keep
+ * the binary version, whose feathering happens later on the GPU mask.
+ */
+export function rasterizePolygonCoverage(
+  cov: Uint8Array,
+  width: number,
+  height: number,
+  points: SelPoint[],
+): void {
+  if (points.length < 3) return;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const x0 = Math.max(0, Math.floor(minX));
+  const x1 = Math.min(width - 1, Math.ceil(maxX));
+  const y0 = Math.max(0, Math.floor(minY));
+  const y1 = Math.min(height - 1, Math.ceil(maxY));
+  if (x1 < x0 || y1 < y0) return; // entirely off-canvas
+
+  const row = new Float32Array(x1 - x0 + 1);
+  const share = 1 / COVERAGE_SUBSAMPLES;
+  const xs: number[] = [];
+
+  for (let y = y0; y <= y1; y++) {
+    row.fill(0);
+    for (let s = 0; s < COVERAGE_SUBSAMPLES; s++) {
+      const cy = y + (s + 0.5) * share;
+      xs.length = 0;
+      for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+        const a = points[j];
+        const b = points[i];
+        if (a.y <= cy === b.y <= cy) continue; // edge doesn't cross this sub-scanline
+        xs.push(a.x + ((cy - a.y) / (b.y - a.y)) * (b.x - a.x));
+      }
+      if (xs.length < 2) continue;
+      xs.sort((p, q) => p - q);
+      // Even-odd pairing gives disjoint spans, so a span may be accumulated
+      // without worrying about double-counting within this sub-scanline.
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const sx = Math.max(x0, xs[k]);
+        const ex = Math.min(x1 + 1, xs[k + 1]);
+        if (ex <= sx) continue;
+        const pxEnd = Math.ceil(ex) - 1;
+        for (let px = Math.floor(sx); px <= pxEnd; px++) {
+          const overlap = Math.min(px + 1, ex) - Math.max(px, sx);
+          if (overlap > 0) row[px - x0] += overlap * share;
+        }
+      }
+    }
+    const base = y * width;
+    for (let x = x0; x <= x1; x++) {
+      const v = row[x - x0];
+      if (v <= 0) continue;
+      const a = v >= 1 ? 255 : Math.round(v * 255);
+      if (a > cov[base + x]) cov[base + x] = a;
+    }
+  }
+}
+
 /**
  * Even-odd fill across *multiple* closed contours into `mask` (writes 1 inside).
  * Crossings from every contour share one scanline tally, so nested subpaths

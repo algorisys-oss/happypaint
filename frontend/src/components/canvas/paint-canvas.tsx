@@ -2545,7 +2545,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // ── Fill mode (Alchemy-style): collect the brush path, draw a live filled
     // silhouette preview on the overlay, then commit a solid fill on release. ──
     let fillStroke:
-      | { pts: { x: number; y: number }[]; color: ReturnType<typeof hexToRgb01>; sym: ReturnType<typeof strokeSymmetry> }
+      | {
+          pts: { x: number; y: number }[];
+          color: ReturnType<typeof hexToRgb01>;
+          sym: ReturnType<typeof strokeSymmetry>;
+          opacity: number;
+        }
       | null = null;
 
     // ── Text drag (Text tool): press on a text layer to move it; a tap (no
@@ -3126,8 +3131,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           ? fillStroke.sym.map((tf) => fillStroke!.pts.map((p) => applyTransform(tf, p.x, p.y)))
           : [fillStroke.pts];
       ctx.save();
-      // Slightly translucent so it reads as a preview; the commit is opaque.
-      ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, 0.78)`;
+      // WYSIWYG: preview at the opacity the fill will actually commit at.
+      ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${fillStroke.opacity})`;
       for (const copy of copies) {
         const pts = copy.map((p) => documentToScreen(p, viewportState, v, doc));
         ctx.beginPath();
@@ -4120,7 +4125,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // and the fill commits on release. Eraser keeps its normal behaviour.
         if (tool === 'brush' && toolState.fillShapeMode) {
           const hex = currentHex();
-          fillStroke = { pts: [toDocRaw(e.clientX, e.clientY)], color: hexToRgb01(hex), sym: strokeSymmetry() };
+          fillStroke = {
+            pts: [toDocRaw(e.clientX, e.clientY)],
+            color: hexToRgb01(hex),
+            sym: strokeSymmetry(),
+            // Baked at stroke start like the brush's size/scaling mode, so
+            // nudging the slider mid-drag can't change what commits.
+            opacity: brushState.opacity,
+          };
           pushRecent(hex);
           markDirty();
           return;
@@ -4440,7 +4452,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (fillStroke) {
           const fs = fillStroke;
           fillStroke = null;
-          if (fs.pts.length >= 3) engine.fillShape(fs.pts, fs.color, fs.sym);
+          if (fs.pts.length >= 3) engine.fillShape(fs.pts, fs.color, fs.sym, fs.opacity);
           markDirty();
           return;
         }

@@ -569,7 +569,7 @@ const BrushControls: Component = () => {
           class="brush-panel__toggle"
           classList={{ 'is-active': toolState.fillShapeMode }}
           aria-pressed={toolState.fillShapeMode}
-          title="Fill mode (Alchemy-style): a brush stroke fills its closed silhouette with a solid colour. Press F to toggle."
+          title="Fill mode (Alchemy-style): a brush stroke fills its closed silhouette with flat colour, at the brush Opacity. Press F to toggle."
           onClick={() => toggleFillShapeMode()}
         >
           <PaintBucket size={16} />

@@ -20,6 +20,7 @@ import type { PaintDocument } from './document';
 import { createDocument, destroyDocument, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
 import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
+import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect } from './history/tile-grid';
@@ -64,7 +65,7 @@ import {
   type ColorSpace,
 } from './renderer/gl-utils';
 import type { SelMode, SelPoint } from './selection/selection';
-import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, rasterizeContoursEvenOdd, smoothMask } from './selection/selection';
+import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, rasterizePolygonCoverage, rasterizeContoursEvenOdd, smoothMask } from './selection/selection';
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
@@ -1441,32 +1442,40 @@ export class PaintEngine {
 
   /**
    * "Fill mode" (Alchemy-style): fill the closed polygon traced by `points`
-   * (document space) with a solid, hard-edged colour — the stroke is treated as
-   * a silhouette, brush texture ignored. Even-odd rasterization with an implicit
+   * (document space) with a solid colour — the stroke is treated as a
+   * silhouette, brush texture ignored. Even-odd rasterization with an implicit
    * close, so self-crossing scribbles fill their pockets. Confined to the
    * committed selection; honours alpha lock. Commits as one undo entry.
    *
    * `symmetry` replicates the silhouette through the active symmetry transforms
    * (mirror / mandala) — each transformed copy is rasterized into the same mask,
    * so the mirrored fills land in one undo entry.
+   *
+   * `opacity` is the brush Opacity slider (0..1). The fill composites at
+   * `coverage × opacity` rather than overwriting, so a translucent fill reads
+   * as translucent and overlapping fills build up (v0.164.4 — before that it
+   * always committed opaque and the slider did nothing here). It defaults to a
+   * fully opaque fill, which is what recordings made before then replay as.
    */
-  fillShape(points: { x: number; y: number }[], color: Rgb, symmetry?: SymmetryTransform[]): void {
+  fillShape(points: { x: number; y: number }[], color: Rgb, symmetry?: SymmetryTransform[], opacity = 1): void {
     if (this.contextLost || this.interactionActive) return;
     if (points.length < 3) return;
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
-    this.record('fillShape', { points, color, symmetry });
+    this.record('fillShape', { points, color, symmetry, opacity });
     const { width: w, height: h } = this.doc;
 
-    // Rasterize the closed path (and each symmetry copy) into one coverage mask,
-    // then find its bounds (intersected with the committed selection, if any).
+    // Rasterize the closed path (and each symmetry copy) into one anti-aliased
+    // 0..255 coverage mask — so the silhouette's edge is as smooth as the
+    // brush's own, and copies merge with max rather than darkening a shared
+    // edge twice — then find its bounds (intersected with the selection).
     const mask = new Uint8Array(w * h);
     if (symmetry && symmetry.length > 0) {
       for (const tf of symmetry) {
-        rasterizePolygon(mask, w, h, points.map((p) => applyTransform(tf, p.x, p.y)), 1);
+        rasterizePolygonCoverage(mask, w, h, points.map((p) => applyTransform(tf, p.x, p.y)));
       }
     } else {
-      rasterizePolygon(mask, w, h, points, 1);
+      rasterizePolygonCoverage(mask, w, h, points);
     }
     const sel = this.selectionBase;
     let minX = w;
@@ -1493,33 +1502,10 @@ export class PaintEngine {
     const pixels = this.readLayerRegion(layer, rect);
     const before = pixels.slice();
 
-    // Premultiplied, opaque hard fill. Under alpha lock, recolour but keep alpha.
-    // Work in the buffer's native scale (float 0..1 linear-light, bytes 0..255 sRGB).
-    const float = pixels instanceof Float32Array;
-    const FULL = float ? 1 : 255;
-    const enc = (v: number) => (float ? v : Math.round(v));
-    const lock = layer.alphaLock;
-    const c = float ? rgbToLinear(color) : color;
-    const fr = enc(c[0] * FULL);
-    const fg = enc(c[1] * FULL);
-    const fb = enc(c[2] * FULL);
-    for (let y = 0; y < rect.height; y++) {
-      for (let x = 0; x < rect.width; x++) {
-        if (!mask[(rect.y + y) * w + (rect.x + x)]) continue;
-        const i = (y * rect.width + x) * 4;
-        if (lock) {
-          const a = pixels[i + 3];
-          pixels[i] = enc(c[0] * a);
-          pixels[i + 1] = enc(c[1] * a);
-          pixels[i + 2] = enc(c[2] * a);
-        } else {
-          pixels[i] = fr;
-          pixels[i + 1] = fg;
-          pixels[i + 2] = fb;
-          pixels[i + 3] = FULL;
-        }
-      }
-    }
+    // Premultiplied source-over at coverage × opacity; alpha lock recolours in
+    // place. Works in the buffer's native scale (float 0..1 linear-light, bytes
+    // 0..255 sRGB) — see engine/color/fill-blend.ts.
+    blendCoverageFill(pixels, rect, mask, w, color, opacity, layer.alphaLock);
     this.writeLayerRegion(layer, rect, pixels);
     this.history.push(
       this.buildRegionEntry(layer, rect, before, pixels),
@@ -2834,7 +2820,9 @@ export class PaintEngine {
         break;
       case 'fillShape':
         this.fillShape(a.points as { x: number; y: number }[], a.color as Rgb,
-          a.symmetry as SymmetryTransform[] | undefined);
+          a.symmetry as SymmetryTransform[] | undefined,
+          // Recordings made before v0.164.4 carry no opacity — they replay opaque.
+          (a.opacity as number | undefined) ?? 1);
         break;
       case 'addLayer': this.addLayer(a.id as string); break;
       case 'deleteLayer': this.deleteLayer(a.id as string); break;
