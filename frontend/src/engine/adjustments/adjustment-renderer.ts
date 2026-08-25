@@ -1,7 +1,8 @@
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
 import type { CurvePoint, CurveInterp } from '../brush/dynamics';
 import { evalCurve } from '../brush/dynamics';
-import { SRGB_GLSL } from '../color/color';
+import { rgb01ToHsv, SRGB_GLSL } from '../color/color';
+import { MAX_COLOR_SAMPLES, SELECTIVE_COLOR_GLSL, type ColorSample } from './selective-color';
 import type { Size } from '../../utils/coords';
 
 /**
@@ -28,6 +29,7 @@ export type AdjustmentKind =
   | 'gradient-map'
   | 'color-to-alpha'
   | 'replace-color'
+  | 'selective-color'
   | 'gaussian-blur'
   | 'motion-blur'
   | 'sharpen'
@@ -80,6 +82,10 @@ export interface AdjustmentParams {
   target?: [number, number, number]; // colour to knock out / replace (straight RGB 0..1)
   threshold?: number; // 0..1 tolerance — higher removes/affects more near the target
   replace?: [number, number, number]; // replace-color: the new colour (straight RGB 0..1)
+  // selective-color — stacked sampled colour ranges (docs/kala-inspired-features-spec.md §1).
+  // Each entry recolours the range around its sampled target; see engine/adjustments/selective-color.ts.
+  colorSamples?: ColorSample[];
+  showRange?: boolean; // selective-color: render the selection coverage instead of the result
   // blur / sharpen / noise
   radius?: number; // gaussian-blur, doc px (0..50)
   angle?: number; // motion-blur, degrees
@@ -181,6 +187,9 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { target: [1, 1, 1], threshold: 0 };
     case 'replace-color':
       return { target: [1, 1, 1], replace: [0.2, 0.45, 1], threshold: 0.3 };
+    case 'selective-color':
+      // One identity sample so the panel opens with a row to eyedropper into.
+      return { colorSamples: [{ target: [1, 0, 0], reach: 0.25, falloff: 0.15, dh: 0, ds: 0, dv: 0 }], showRange: false };
     case 'gaussian-blur':
       return { radius: 0 };
     case 'motion-blur':
@@ -272,6 +281,11 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return false; // always knocks out the target tint
     case 'replace-color':
       return false; // always remaps the matched colour
+    case 'selective-color':
+      // Nothing selected or every delta at zero ⇒ a no-op — unless the range
+      // preview is up, which has to render even while the deltas are still zero.
+      return !p.showRange &&
+        !(p.colorSamples ?? []).some((c) => c.enabled !== false && (c.dh !== 0 || c.ds !== 0 || c.dv !== 0));
     case 'gaussian-blur':
       return (p.radius ?? 0) <= 0;
     case 'motion-blur':
@@ -529,6 +543,29 @@ void main() {
   vec3 rh = rgb2hsv(clamp(u_replace, 0.0, 1.0));
   vec3 recolored = hsv2rgb(vec3(rh.x, rh.y, ph.z)); // new hue+sat, keep value
   vec3 o = mix(rgb, recolored, w);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+// ── Selective Colour+ ── stacked sampled colour ranges. The metric, the weight
+// accumulation and the H/S/V application all live in `selective-color.ts` (CPU
+// reference + this GLSL, one source of truth); this shader is just the plumbing.
+const SELECTIVE_COLOR_SRC = `${HEAD}
+${SELECTIVE_COLOR_GLSL}
+uniform float u_showRange; // 1 = draw the selection coverage instead of the result
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  vec3 o = scApply(rgb);
+  if (u_showRange > 0.5) {
+    // Range preview (quick-mask style): flatten to grey, then flood the
+    // selection red — so reach/softness are tuned by eye. Tinting the *shifted*
+    // colour instead would read as whatever red+shift mixes to (a +120° hue
+    // shift lands on green, and green under a red tint just looks yellow).
+    float cov = scCoverage(rgb);
+    vec3 grey = vec3(dot(rgb, vec3(0.299, 0.587, 0.114)) * 0.55);
+    o = mix(grey * 0.5, mix(grey, vec3(1.0, 0.15, 0.15), 0.75), cov);
+  }
   outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
@@ -869,6 +906,7 @@ export class AdjustmentRenderer {
       'gradient-map': createProgram(gl, VERTEX_SRC, GRADIENT_MAP_SRC),
       'color-to-alpha': createProgram(gl, VERTEX_SRC, COLOR_TO_ALPHA_SRC),
       'replace-color': createProgram(gl, VERTEX_SRC, REPLACE_COLOR_SRC),
+      'selective-color': createProgram(gl, VERTEX_SRC, SELECTIVE_COLOR_SRC),
       'black-white': createProgram(gl, VERTEX_SRC, BLACK_WHITE_SRC),
       invert: createProgram(gl, VERTEX_SRC, INVERT_SRC),
       threshold: createProgram(gl, VERTEX_SRC, THRESHOLD_SRC),
@@ -992,6 +1030,31 @@ export class AdjustmentRenderer {
       gl.uniform3f(u('u_target'), t[0], t[1], t[2]);
       gl.uniform3f(u('u_replace'), rep[0], rep[1], rep[2]);
       gl.uniform1f(u('u_threshold'), params.threshold ?? 0.3);
+    } else if (kind === 'selective-color') {
+      // Disabled rows are dropped here, so the shader needs no enabled flag.
+      const samples = (params.colorSamples ?? [])
+        .filter((c) => c.enabled !== false)
+        .slice(0, MAX_COLOR_SAMPLES);
+      const targets = new Float32Array(MAX_COLOR_SAMPLES * 3);
+      const deltas = new Float32Array(MAX_COLOR_SAMPLES * 3);
+      const ranges = new Float32Array(MAX_COLOR_SAMPLES * 2);
+      samples.forEach((c, i) => {
+        // Targets go up as HSV with hue in *turns* — the shader never converts.
+        const hsv = rgb01ToHsv(c.target[0], c.target[1], c.target[2]);
+        targets[i * 3] = hsv.h / 360;
+        targets[i * 3 + 1] = hsv.s;
+        targets[i * 3 + 2] = hsv.v;
+        deltas[i * 3] = c.dh / 360;
+        deltas[i * 3 + 1] = c.ds;
+        deltas[i * 3 + 2] = c.dv;
+        ranges[i * 2] = c.reach;
+        ranges[i * 2 + 1] = c.falloff;
+      });
+      gl.uniform3fv(u('u_scTarget'), targets);
+      gl.uniform3fv(u('u_scDelta'), deltas);
+      gl.uniform2fv(u('u_scRange'), ranges);
+      gl.uniform1i(u('u_scCount'), samples.length);
+      gl.uniform1f(u('u_showRange'), params.showRange ? 1 : 0);
     } else if (kind === 'noise') {
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
       gl.uniform1f(u('u_mono'), params.mono ? 1 : 0);

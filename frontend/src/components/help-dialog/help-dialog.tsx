@@ -190,6 +190,18 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Selective Color+ (colour grading)',
+    rows: [
+      ['Adjustments (wand) → Selective Color+', 'Recolour by sampled colour range, not by a fixed primary'],
+      ['Pipette on a row', 'Arms the eyedropper — click the canvas to sample that row\u2019s colour'],
+      ['Reach · Softness', 'How far the selection spreads from the sample, and how soft its edge is'],
+      ['Hue · Sat · Val', 'The shift applied to that range only'],
+      ['Add colour', 'Stack up to 8 ranges; overlaps blend instead of doubling up'],
+      ['Show range', 'Preview the selection — red = selected, dimmed = not'],
+      ['As a layer', 'Layers panel → add adjustment layer, for a re-editable grade'],
+    ],
+  },
+  {
     title: 'Procedural FX (Generate)',
     rows: [
       ['Adjustments (wand) → Generate', 'Clouds · Fog · Smoke · Nebula · Starfield · Lightning'],

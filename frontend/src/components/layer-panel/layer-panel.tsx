@@ -80,6 +80,7 @@ import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
 import GradientStops, { gradientStopsOf } from '../adjustments/gradient-stops';
+import ColorSampleStack, { newColorSample } from '../adjustments/color-samples';
 
 const toHex = (c?: [number, number, number]): string =>
   '#' +
@@ -228,6 +229,7 @@ const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField
     ],
   },
   // Rich-widget kinds (no plain sliders) — handled specially in AdjustmentEditor.
+  { kind: 'selective-color', label: 'Selective Color+', fields: [] },
   { kind: 'curves', label: 'Curves', fields: [] },
   { kind: 'gradient-map', label: 'Gradient Map', fields: [] },
   { kind: 'invert', label: 'Invert', fields: [] },
@@ -280,6 +282,26 @@ const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) => {
             commitAdjustmentParams(props.node().id, prev, { ...params(), gradientStops: stops });
             before = null;
           }}
+        />
+      </Show>
+
+      {/* Selective Colour+: the stacked sampled-range editor. */}
+      <Show when={props.node().adjustmentKind === 'selective-color'}>
+        <ColorSampleStack
+          samples={params().colorSamples ?? [newColorSample(0)]}
+          showRange={!!params().showRange}
+          samplingSlot={null}
+          onSample={() => {}}
+          onPreview={(samples) => {
+            if (!before) begin();
+            preview({ colorSamples: samples });
+          }}
+          onCommit={(samples) => {
+            const prev = before ?? params();
+            commitAdjustmentParams(props.node().id, prev, { ...params(), colorSamples: samples });
+            before = null;
+          }}
+          onShowRange={(on) => commitPatch({ showRange: on })}
         />
       </Show>
 

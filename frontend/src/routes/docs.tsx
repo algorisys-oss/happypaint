@@ -694,7 +694,8 @@ const Docs: Component = () => {
           <p class="docs__note">
             Kinds available as adjustment layers: Brightness/Contrast, Hue/
             Saturation, Black &amp; White, Color Balance, Levels, Curves, Gradient
-            Map, Posterize, Threshold, Invert, Replace Color, Gaussian/Motion Blur,
+            Map, Posterize, Threshold, Invert, Replace Color, Selective Color+,
+            Gaussian/Motion Blur,
             Sharpen, Noise, Chromatic Aberration, Bloom, Halftone, Glitch. You
             can’t paint on an adjustment layer (only on its mask).
           </p>
@@ -741,6 +742,7 @@ const Docs: Component = () => {
               { k: 'Gradient Map', v: 'Map tones by brightness onto a multi-stop gradient — drag the bar to add colour stops, drag them to reorder, double-click to delete, click to recolour. Two stops = a duotone; more = rich stylized grades.' },
               { k: 'Black & White / Invert / Threshold / Posterize', v: 'Desaturate with control; invert colours; 1-bit luminance stencil; reduce to N tone steps.' },
               { k: 'Replace Color / Color to Alpha', v: 'Recolour pixels near a target colour (preserving shading); or knock a colour out to transparency.' },
+              { k: 'Selective Color+', v: 'Grade by sampled colour range: eyedropper a colour off the canvas, set how far the selection Reaches and how soft its edge is, then shift that range\u2019s Hue / Sat / Val. Stack up to 8 samples \u2014 skin, sky and foliage each graded separately in one adjustment, and overlapping ranges blend instead of fighting. Tick Show range to see exactly which pixels are selected (red) and which aren\u2019t (dimmed).' },
               { k: 'Blur / Sharpen / Noise', v: 'Gaussian (uniform) and Motion (angle+distance) blur; sharpen edges; add (mono) noise to fight banding.' },
               { k: 'Effects', v: 'Bloom (glow bright areas), Chromatic Aberration, Halftone dot screen, Glitch (RGB split / row-tear).' },
               { k: 'Line Art', v: 'One-click photo → line art (Sobel edges or inky XDoG) onto a new layer above the source — a base to ink over.' },

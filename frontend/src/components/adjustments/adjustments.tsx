@@ -6,6 +6,8 @@ import type { AdjustmentKind } from '../../engine/adjustments/adjustment-rendere
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
 import GradientStops, { gradientStopsOf } from './gradient-stops';
+import ColorSampleStack, { newColorSample } from './color-samples';
+import type { ColorSample } from '../../engine/adjustments/selective-color';
 import {
   ADJUSTMENT_FILTER_START,
   ADJUSTMENT_GEN_START,
@@ -388,6 +390,18 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
           max={100}
           value={Math.round((p().threshold ?? 0.3) * 100)}
           onInput={(v) => setAdjustmentParam({ threshold: v / 100 })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'selective-color'}>
+        <ColorSampleStack
+          samples={p().colorSamples ?? [newColorSample(0)]}
+          showRange={!!p().showRange}
+          samplingSlot={adjustmentsState.samplingSlot}
+          onSample={(i) => setAdjustmentSampling(i !== null, i)}
+          onPreview={(samples: ColorSample[]) => setAdjustmentParam({ colorSamples: samples })}
+          onCommit={(samples: ColorSample[]) => setAdjustmentParam({ colorSamples: samples })}
+          onShowRange={(on) => setAdjustmentParam({ showRange: on })}
         />
       </Match>
 

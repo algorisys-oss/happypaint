@@ -123,8 +123,8 @@ import { patchReplay, registerReplayController, replayState } from '../../state/
 import { registerSelectionHandler, setSelectionActive } from '../../state/selection-store';
 import {
   adjustmentsState,
+  applySampledColor,
   registerAdjustmentHandler,
-  setAdjustmentParam,
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
 import { isSelectTool, setActiveText, setFillTolerance, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState } from '../../state/tool-store';
@@ -3964,11 +3964,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           loupe = null;
           markDirty();
         }
-        // Color-to-Alpha eyedropper armed: this click samples the target colour
-        // from the canvas (composited doc) and feeds it to the adjustment.
+        // An adjustment's eyedropper is armed: this click samples the target
+        // colour from the canvas (composited doc) and feeds it to the
+        // adjustment, which decides where it lands (single target, or one row
+        // of a Selective Colour+ stack).
         if (adjustmentsState.sampling) {
           const hex = engine.pickColor(toDocRaw(e.clientX, e.clientY));
-          if (hex) setAdjustmentParam({ target: hexToRgb01(hex) });
+          if (hex) applySampledColor(hexToRgb01(hex));
           setAdjustmentSampling(false);
           return;
         }
