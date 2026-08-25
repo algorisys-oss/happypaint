@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  HappyPaint sitemap.
+
+  Only THREE URLs, and that is not an oversight: the app is a hash-routed SPA
+  (`HashRouter` in src/index.tsx), so /#/docs, /#/editor and /#/gallery are all
+  the *same* document to a crawler — Google discards the fragment. Listing them
+  would just be three duplicate entries for `/`. The two static legal pages are
+  real files (public/privacy.html, public/terms.html) and are separately
+  indexable; they're also the URLs registered on the Google OAuth consent screen
+  (docs/google-oauth-setup.md §4).
+
+  Making the long-form manual (/#/docs) indexable needs real paths +
+  prerendering, the way the sibling yappy app did it — see todo.md.
+
+  Host: `www` throughout, matching index.html's <link rel="canonical">.
+  Hand-maintained: bump <lastmod> when a listed page's content actually changes,
+  not on every release.
+-->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://www.happypaint.art/</loc>
+    <lastmod>2026-08-25</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://www.happypaint.art/privacy.html</loc>
+    <lastmod>2026-06-24</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://www.happypaint.art/terms.html</loc>
+    <lastmod>2026-06-24</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+</urlset>

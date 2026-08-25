@@ -1,0 +1,15 @@
+# HappyPaint — https://www.happypaint.art
+#
+# Vite copies this file from public/ into dist/, so it ships with every deploy
+# and sits at the site root. `www` is the canonical host (index.html carries the
+# matching <link rel="canonical">); the sitemap below uses the same host so the
+# two signals agree.
+
+User-agent: *
+Allow: /
+
+# Machine endpoint for the Google Drive OAuth popup — it posts a code back to
+# the opener and has no content to index.
+Disallow: /oauth-callback.html
+
+Sitemap: https://www.happypaint.art/sitemap.xml

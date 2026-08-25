@@ -14,6 +14,14 @@
     <title>HappyPaint</title>
     <meta name="description" content="HappyPaint — a browser-based raster painting app for artists. Natural-media brushes, layers, and pressure/tilt support." />
     <!--
+      Canonical host. Both happypaint.art and www.happypaint.art answer 200, which
+      Google reads as two copies of the same site; this names the one that counts,
+      and public/sitemap.xml + robots.txt use the same host so the signals agree.
+      Self-hosting a fork? Change or drop this line — otherwise your deployment
+      tells Google it is a duplicate of happypaint.art.
+    -->
+    <link rel="canonical" href="https://www.happypaint.art/" />
+    <!--
       Boot splash — mascot shown the instant the page opens, before the JS
       bundle loads, so first paint is the dragon rather than a blank #1a1a1a
       flash. index.tsx fades it out (adds #splash.splash--done) once the app has

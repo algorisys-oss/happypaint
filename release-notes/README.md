@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.164.6](0.164.6.md) — Google can find the site now
 - [0.164.5](0.164.5.md) — The cursor is the brush; pen handles keep up
 - [0.164.4](0.164.4.md) — Fill mode respects your brush opacity
 - [0.164.3](0.164.3.md) — Settings has a gear and a shortcut

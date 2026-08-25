@@ -63,8 +63,16 @@ export default defineConfig({
         // Same reason for the static legal pages (privacy.html / terms.html):
         // they're the crawler-accessible, hash-free Privacy/Terms URLs registered
         // on the Google OAuth consent screen, so navigations to them must hit the
-        // real file, not the SPA shell.
-        navigateFallbackDenylist: [/oauth-callback\.html$/, /privacy\.html$/, /terms\.html$/],
+        // real file, not the SPA shell. robots.txt / sitemap.xml likewise: a
+        // browser (or an SEO checker) opening one of them must see the file, not
+        // the app. Crawlers don't run the SW, so this is belt-and-braces.
+        navigateFallbackDenylist: [
+          /oauth-callback\.html$/,
+          /privacy\.html$/,
+          /terms\.html$/,
+          /robots\.txt$/,
+          /sitemap\.xml$/,
+        ],
       },
       // Hash router + relative base (GitHub Pages friendly).
       manifest: {
