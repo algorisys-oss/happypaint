@@ -58,6 +58,10 @@ interface SettingsState {
    *  difference-blended grey. Far easier to see on a busy canvas, and it
    *  previews the colour you're about to lay down (Rebelle does this). */
   cursorUseColor: boolean;
+  /** Trace the cursor outline from the active tip's own coverage mask instead of
+   *  drawing a plain circle — Photoshop's "Normal Brush Tip" cursor. Procedural
+   *  tips (round/square) keep their exact geometric outline either way. */
+  cursorTipShape: boolean;
   /** Cursor outline thickness in px (1–4). The 1px hairline disappears on a
    *  textured canvas; 2 is a good default on a hi-dpi screen. */
   cursorThickness: number;
@@ -126,6 +130,7 @@ function load(): SettingsState {
           forceOpacityPressure: !!parsed.forceOpacityPressure,
           brushCursor: coerceCursor(parsed.brushCursor),
           cursorUseColor: !!parsed.cursorUseColor,
+          cursorTipShape: parsed.cursorTipShape !== false,
           cursorThickness: clampThickness(parsed.cursorThickness ?? 1),
           timelineMetric: parsed.timelineMetric === 'seconds' ? 'seconds' : 'frames',
           maxHistorySteps: clampHistorySteps(parsed.maxHistorySteps ?? DEFAULT_MAX_HISTORY_ENTRIES),
@@ -143,6 +148,7 @@ function load(): SettingsState {
     forceOpacityPressure: false,
     brushCursor: DEFAULT_BRUSH_CURSOR,
     cursorUseColor: false,
+    cursorTipShape: true,
     cursorThickness: 1,
     timelineMetric: 'frames',
     maxHistorySteps: DEFAULT_MAX_HISTORY_ENTRIES,
@@ -230,6 +236,12 @@ export function setBrushCursor(style: BrushCursorStyle): void {
 /** Draw the cursor in the current paint colour (vs neutral difference blend). */
 export function setCursorUseColor(on: boolean): void {
   setState('cursorUseColor', on);
+  persist();
+}
+
+/** Trace the cursor from the tip's own mask (vs a plain circle). */
+export function setCursorTipShape(on: boolean): void {
+  setState('cursorTipShape', on);
   persist();
 }
 

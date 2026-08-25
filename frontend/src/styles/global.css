@@ -3739,6 +3739,18 @@ body {
   border-radius: 0;
 }
 
+/* Brush-shape cursor (Photoshop's "Normal Brush Tip"): the tip's own silhouette,
+   traced from its coverage mask and scaled to the brush size. Replaces the ring
+   for image tips; round/square tips keep the cheaper CSS outline above. */
+.brush-cursor-shape {
+  position: absolute;
+  z-index: 35;
+  overflow: visible;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  mix-blend-mode: difference;
+}
+
 /* Brush-library tool scope chips (v0.152.0): "Erasers" | "All brushes" when a
    scoped tool is active, plus a line explaining the escape hatch. */
 .brush-lib__scope {

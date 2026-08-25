@@ -9,6 +9,7 @@ import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
 import { WetRenderer, WetClock, SIM_DT_MS, type WetDab } from './wet/wet-renderer';
 import { HeightRenderer, type HeightDab } from './wet/height-renderer';
+import { bevelFieldFromAlpha, DEFAULT_BEVEL, type BevelOptions } from './wet/bevel-field';
 import { encodeHeightPng } from './wet/height-codec';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { AdjustmentRenderer, defaultParams, isIdentity } from './adjustments/adjustment-renderer';
@@ -869,6 +870,66 @@ export class PaintEngine {
       this.options.onSelectionChanged?.(false);
     }
     this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+    return true;
+  }
+
+  /**
+   * Emboss a layer from its own alpha — Photoshop's Bevel & Emboss.
+   *
+   * The impasto height field has only ever been filled by brush dabs, so relief was
+   * something you painted. This derives it instead: the layer's alpha becomes a mask, the
+   * mask becomes a rounded height field (`wet/bevel-field.ts`), and the compositor's
+   * existing relief pass lights it. Anything already on the layer — a stroke, a fill,
+   * lettering, a pasted shape — gets a lit edge without a single dab of height.
+   *
+   * Replaces whatever height the layer had rather than adding to it, because the field is
+   * derived from what is painted *now*: adding would compound every time the slider moved.
+   * Painting more after embossing re-embosses nothing on its own — call again.
+   *
+   * Returns false when there is nothing painted, when depth is zero, or when the platform
+   * has no float render targets (`HeightRenderer.supported`), leaving any existing field
+   * alone in every case.
+   */
+  bevelFromAlpha(id: string, opts: Partial<BevelOptions> = {}): boolean {
+    if (this.contextLost) return false;
+    const found = this.findNode(id);
+    const node = found?.node;
+    if (!node || isGroup(node)) return false;
+    const layer = node as Layer;
+    const { width: w, height: h } = this.doc;
+    if (!this.heightRenderer.ensure(id, w, h)) return false;
+
+    const o: BevelOptions = { ...DEFAULT_BEVEL, ...opts };
+    const pixels = this.readLayerRegion(layer, this.fullRect());
+    const field = bevelFieldFromAlpha(pixels, w, h, o);
+    if (!field) return false;
+
+    // Read the old field BEFORE overwriting it — withHeightHistory needs it to undo.
+    const heightBefore = this.heightRenderer.readField(id);
+    this.heightRenderer.uploadField(id, w, h, field);
+    this.record('bevelFromAlpha', { id, ...o });
+
+    // The paint itself does not change, so the base entry is a no-op; all the state that
+    // moved is the height field, which withHeightHistory restores on either side.
+    const base: HistoryEntry = { bytes: 0, undo: () => {}, redo: () => {} };
+    this.history.push(this.withHeightHistory(base, id, heightBefore));
+
+    this.contentChanged();
+    this.options.onNeedsRender?.();
+    return true;
+  }
+
+  /** Drop a layer's derived relief, returning it to flat. Undoable. */
+  clearBevel(id: string): boolean {
+    if (this.contextLost) return false;
+    const heightBefore = this.heightRenderer.readField(id);
+    if (!heightBefore) return false;
+    this.heightRenderer.release(id);
+    this.record('clearBevel', { id });
+    const base: HistoryEntry = { bytes: 0, undo: () => {}, redo: () => {} };
+    this.history.push(this.withHeightHistory(base, id, heightBefore));
+    this.contentChanged();
     this.options.onNeedsRender?.();
     return true;
   }

@@ -54,6 +54,8 @@ import {
   toggleAlphaLock,
   toggleMetallic,
   setLayerMetallic,
+  bevelFromAlpha,
+  clearBevel,
   toggleInheritAlpha,
   toggleLocked,
   ungroupLayer,
@@ -425,6 +427,12 @@ const clipboardReadSupported =
 // ── Context-menu state (single panel → module-level avoids prop-drilling) ──
 const [menu, setMenu] = createSignal<{ node: LayerMeta; x: number; y: number } | null>(null);
 const [renaming, setRenaming] = createSignal<string | null>(null);
+
+// Bevel is DERIVED from the layer's alpha, so there is nothing on the layer to read a
+// slider position back from — these remember where the sliders were left. Panel state, not
+// document state: a reopened file shows the relief it saved, with the sliders back at rest.
+const [bevelDepth, setBevelDepth] = createSignal(0);
+const [bevelSoftness, setBevelSoftness] = createSignal(0.25);
 
 // ── Drag-to-reorder state ──
 type DropTarget = {
@@ -1311,6 +1319,43 @@ const LayerPanel: Component = () => {
           <footer class="layer-panel__detail">
             <Show when={node().adjustmentKind}>
               <AdjustmentEditor node={node} />
+            </Show>
+            {/* Bevel & Emboss. The sliders re-derive on every input rather than editing a
+                stored value, because the relief comes from what is painted NOW — there is no
+                "current bevel" to nudge, only a recipe to re-run. Cheap enough to drag: it
+                is one CPU pass over the doc, and the paint itself never moves. */}
+            <label class="layer-panel__control" data-tip="Emboss this layer from its own shape — how far the surface rises">
+              Bevel
+              <input
+                type="range"
+                min="0"
+                max="150"
+                value={Math.round(bevelDepth() * 100)}
+                onInput={(e) => {
+                  const d = Number(e.currentTarget.value) / 100;
+                  setBevelDepth(d);
+                  if (d > 0) bevelFromAlpha(node().id, { depth: d, softness: bevelSoftness() });
+                  else clearBevel(node().id);
+                }}
+              />
+              <span class="layer-panel__value">{Math.round(bevelDepth() * 100)}%</span>
+            </label>
+            <Show when={bevelDepth() > 0}>
+              <label class="layer-panel__control" data-tip="Rounder, softer relief — at the cost of fine detail">
+                Bevel soften
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  value={Math.round(bevelSoftness() * 100)}
+                  onInput={(e) => {
+                    const sft = Number(e.currentTarget.value) / 100;
+                    setBevelSoftness(sft);
+                    bevelFromAlpha(node().id, { depth: bevelDepth(), softness: sft });
+                  }}
+                />
+                <span class="layer-panel__value">{Math.round(bevelSoftness() * 100)}%</span>
+              </label>
             </Show>
             <Show when={(node().metallic ?? 0) > 0}>
               <label class="layer-panel__control" data-tip="Metallic strength — how strongly the paint reads as metal">

@@ -52,6 +52,10 @@ export interface DocumentHandler {
   toggleAlphaLock(id: string): void;
   toggleMetallic(id: string): void;
   setLayerMetallic(id: string, strength: number): void;
+  /** Emboss a layer from its own alpha (Photoshop's Bevel & Emboss). */
+  bevelFromAlpha(id: string, opts?: { depth?: number; softness?: number }): void;
+  /** Drop a layer's derived relief. */
+  clearBevel(id: string): void;
   setDocumentPaper(paper: { grainId: string; scale?: number; strength: number } | undefined): void;
   setDocumentDpi(dpi: number): void;
   setNodeAnimMeta(id: string, meta: NodeAnimMeta): void;
@@ -226,6 +230,9 @@ export const toggleClipped = (id: string) => handler?.toggleClipped(id);
 export const toggleAlphaLock = (id: string) => handler?.toggleAlphaLock(id);
 export const toggleMetallic = (id: string) => handler?.toggleMetallic(id);
 export const setLayerMetallic = (id: string, strength: number) => handler?.setLayerMetallic(id, strength);
+export const bevelFromAlpha = (id: string, opts?: { depth?: number; softness?: number }) =>
+  handler?.bevelFromAlpha(id, opts);
+export const clearBevel = (id: string) => handler?.clearBevel(id);
 export const setDocumentPaper = (paper: { grainId: string; scale?: number; strength: number } | undefined) => handler?.setDocumentPaper(paper);
 export const setDocumentDpi = (dpi: number) => handler?.setDocumentDpi(dpi);
 export const setNodeAnimMeta = (id: string, meta: NodeAnimMeta) =>

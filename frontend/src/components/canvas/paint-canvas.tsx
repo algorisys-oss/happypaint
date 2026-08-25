@@ -44,6 +44,7 @@ import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
 import { brushState, effectiveBrush, setSize, toolBrushes, toolOpacities, toolSizes } from '../../state/brush-store';
 import { getTip } from '../../engine/brush/brush-tips';
+import { tipOutlinePath } from '../../engine/brush/tip-outline';
 import { pigmentBody } from '../../engine/brush/paint-medium';
 import { currentHex, pushRecent, setHex } from '../../state/color-store';
 import {
@@ -523,6 +524,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     if (toolState.tool === 'smudge') return false; // smudge doesn't stamp a tip mask
     const tip = getTip(brushState.tipId);
     return tip.kind === 'auto' && tip.shape === 'square';
+  };
+  // Photoshop's "Normal Brush Tip" cursor: for an image tip, outline the shape
+  // the brush actually stamps instead of a generic circle. Null (⇒ the plain
+  // ring/square above) for procedural tips, smudge, or a mask too busy to read.
+  const cursorShape = () => {
+    if (toolState.tool === 'smudge' || !settingsState.cursorTipShape) return null;
+    return tipOutlinePath(brushState.tipId);
   };
   // Angled dab preview — mirrors the engine's per-dab orient + squash (brush-engine
   // tiltShape / rotation dynamics) so the hover cursor matches what the brush stamps:
@@ -1488,6 +1496,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.setLayerMetallic(id, strength);
         markDirty();
       },
+      bevelFromAlpha: (id, opts) => {
+        engine.bevelFromAlpha(id, opts);
+        markDirty();
+      },
+      clearBevel: (id) => {
+        engine.clearBevel(id);
+        markDirty();
+      },
       setDocumentPaper: (paper) => {
         engine.setPaper(paper ?? null);
         // The Texture scale slider fires this per drag tick; the engine side is
@@ -2094,6 +2110,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             cancelPathEdit(penEditActiveId());
             penEditDrag = null;
             penEditBase = null;
+            penEditPreview = null;
           }
           if (penCommittable()) penCommit(false);
           else if (penBuilding()) penReset();
@@ -2827,6 +2844,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     type PenHit = { pathIdx: number; subIdx: number; anchorIdx: number; target: 'anchor' | 'in' | 'out' };
     let penEditDrag: PenHit | null = null;
     let penEditBase: PathSpec | null = null;
+    // The spec the live drag is previewing. `previewPathObject` re-rasterizes the
+    // path in the engine but deliberately doesn't emit layer metadata (that would
+    // churn the store every pointermove), so the overlay would otherwise keep
+    // drawing the pre-drag anchors/handles while the curve moved under them.
+    let penEditPreview: { pathIdx: number; spec: PathSpec } | null = null;
     /** Constrain handles to 45° — Shift, a held second finger, or the on-screen toggle. */
     const penConstrainOn = (shift: boolean) => shift || touchConstrain || toolState.penConstrain;
     // Double-tap detection so a path can be finished without the keyboard (Enter)
@@ -3072,7 +3094,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           anchors = setHandle(sub.anchors, anchorIdx, target, hx, hy);
         }
-        previewPathObject(penEditActiveId(), pathIdx, replaceSub(penEditBase, subIdx, { ...sub, anchors }));
+        const next = replaceSub(penEditBase, subIdx, { ...sub, anchors });
+        penEditPreview = { pathIdx, spec: next };
+        previewPathObject(penEditActiveId(), pathIdx, next);
         markDirty();
         return;
       }
@@ -3098,6 +3122,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         commitPathEdit(penEditActiveId(), penEditDrag.pathIdx);
         penEditDrag = null;
         penEditBase = null;
+        penEditPreview = null;
         markDirty();
         return;
       }
@@ -3263,7 +3288,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const v = viewSize();
       const doc = docSize();
       ctx.save();
-      for (const spec of specs) {
+      for (let pi = 0; pi < specs.length; pi++) {
+        // Mid-drag the store's copy is one pointermove behind — draw the spec the
+        // engine is actually rasterizing so anchors and handles track the curve.
+        const spec = penEditPreview && penEditPreview.pathIdx === pi ? penEditPreview.spec : specs[pi];
         for (const sub of spec.subpaths) {
           for (const a of sub.anchors) {
             const s = documentToScreen(a, viewportState, v, doc);
@@ -4990,6 +5018,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           cancelPathEdit(penEditActiveId()); // abandon the drag-edit, restore the path
           penEditDrag = null;
           penEditBase = null;
+          penEditPreview = null;
           markDirty();
           e.preventDefault();
           return;
@@ -5311,7 +5340,29 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const tint = () => (settingsState.cursorUseColor ? currentHex() : undefined);
           return (
             <>
-              <Show when={showRing() || style() === 'dot'}>
+              <Show when={showRing() && style() !== 'dot' && cursorShape()}>
+                {(path) => (
+                  <svg
+                    class="brush-cursor-shape"
+                    classList={{ 'brush-cursor--tinted': settingsState.cursorUseColor }}
+                    viewBox="0 0 1 1"
+                    preserveAspectRatio="none"
+                    width={d()}
+                    height={d()}
+                    aria-hidden="true"
+                    style={{ left: `${c().x}px`, top: `${c().y}px`, transform: cursorTransform() }}
+                  >
+                    <path
+                      d={path()}
+                      fill="none"
+                      stroke={tint() ?? 'rgba(128,128,128,0.9)'}
+                      stroke-width={settingsState.cursorThickness}
+                      vector-effect="non-scaling-stroke"
+                    />
+                  </svg>
+                )}
+              </Show>
+              <Show when={(showRing() && !cursorShape()) || style() === 'dot'}>
                 <div
                   class="brush-cursor"
                   classList={{

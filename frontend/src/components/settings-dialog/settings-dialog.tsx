@@ -14,6 +14,7 @@ import {
   setBrushCursor,
   setBrushSizeScaling,
   setCursorThickness,
+  setCursorTipShape,
   setCursorUseColor,
   setKeybinding,
   setMaxBrushSize,
@@ -210,6 +211,26 @@ const SettingsDialog: Component = () => {
                 <option value="both">Ring + crosshair</option>
                 <option value="dot">Dot</option>
               </select>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Follow brush shape
+              <span class="settings__sublabel">
+                Traces the cursor from the tip the brush actually stamps — a leaf
+                brush shows a leaf, not a circle (Photoshop's brush-tip cursor).
+                Round and square tips are unaffected.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.cursorTipShape}
+                  onChange={(e) => setCursorTipShape(e.currentTarget.checked)}
+                />
+                Trace the tip
+              </label>
             </div>
           </div>
           <div class="settings__row">
