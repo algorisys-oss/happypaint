@@ -4052,10 +4052,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           penBegin(e);
           return;
         }
-        // Alt+drag (mouse/pen) = eyedropper, like every desktop paint app: sample
-        // on press and keep sampling live as the pointer drags (loupe follows),
-        // commit on release.
-        if (e.altKey) {
+        // Eyedropper: either the dedicated tool (a press/drag anywhere samples —
+        // no modifier, so it works on a tablet) or Alt+drag from any tool, like
+        // every desktop paint app. Sample on press and keep sampling live as the
+        // pointer drags (loupe follows), commit on release.
+        if (e.altKey || tool === 'eyedropper') {
           eyedropDrag = true;
           pickAt({ x: e.clientX, y: e.clientY });
           return;
@@ -4458,11 +4459,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           pegDrag = null;
           return;
         }
-        // Eyedropper drag committed: the colour was already applied live; just
-        // drop the loupe.
+        // Eyedropper drag committed: the colour was already applied live; drop
+        // the loupe and file the colour under Recents — a lift is the deliberate
+        // "this is the colour I want" moment (live drag would spam the strip).
         if (eyedropDrag) {
           eyedropDrag = false;
           loupe = null;
+          pushRecent(currentHex());
           markDirty();
           return;
         }
@@ -5066,6 +5069,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         case 'tool-fill':
           setTool('fill');
           break;
+        case 'tool-eyedropper':
+          setTool('eyedropper');
+          break;
         case 'tool-move':
           setTool('move');
           break;
@@ -5313,7 +5319,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         class="paint-canvas"
         classList={{
           'paint-canvas--move': toolState.tool === 'move',
-          'paint-canvas--sampling': adjustmentsState.sampling,
+          'paint-canvas--sampling': adjustmentsState.sampling || toolState.tool === 'eyedropper',
           'paint-canvas--pan': panMode() && !panning(),
           'paint-canvas--panning': panning(),
         }}

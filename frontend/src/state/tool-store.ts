@@ -13,6 +13,7 @@ export type Tool =
   | 'brush'
   | 'eraser'
   | 'fill'
+  | 'eyedropper'
   | 'move'
   | 'pan'
   | 'smudge'

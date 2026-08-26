@@ -357,6 +357,12 @@ const Gallery: Component = () => {
             are the hash-free static pages (public/privacy.html, public/terms.html)
             registered on the Google OAuth consent screen. Matches yappy's
             status-bar legal links. */}
+        {/* `rel="external"` (not target="_blank") is what lets this one leave the
+            SPA in the SAME tab: the router's anchor interceptor bails on
+            `download`, a `target`, a foreign origin, or rel="external"
+            (@solidjs/router handleAnchor). Without it, "/" would be swallowed
+            and hash-routed straight back to this gallery. */}
+        <a href="/" rel="external">About HappyPaint</a> ·{' '}
         <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a> ·{' '}
         <a href="/terms.html" target="_blank" rel="noopener noreferrer">Terms of Service</a>
       </footer>

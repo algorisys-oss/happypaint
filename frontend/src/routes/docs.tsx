@@ -304,7 +304,7 @@ const Docs: Component = () => {
               { k: 'Text (T)', v: 'Editable, resolution-independent text layers (see the Text section).' },
               { k: 'Pen (P)', v: 'Draws editable vector paths (a path layer, re-strokeable with any brush). Two modes (the Anchor | Curve pill in the options row): Anchor — click to drop corner points, click-drag for smooth Bézier curves; Curvature — just tap a series of points and a smooth curve is fitted through them. Finish the path the same way in both modes: click back on the first point to close it, double-tap (or press Enter) to finish it open, Backspace removes the last point, Esc cancels. Options: Fill the closed path, Snap anchors to the grid/guides, Constrain handles to 45° (the keyboard-free stand-in for Shift), and a tablet edit mode (move / add / delete / corner⇄smooth points). Convert to paint layer to bake it to pixels.' },
               { k: 'Selections', v: 'Rectangle (M), ellipse, lasso (L), polygon, and magic wand (W). Everything outside the selection is protected.' },
-              { k: 'Eyedropper', v: 'Alt+drag (mouse/pen) or touch-and-hold (finger) samples the colour under the cursor exactly as you see it — impasto relief and paper tooth included — with a Procreate-style loupe.' },
+              { k: 'Eyedropper (I)', v: 'Samples the colour under the cursor exactly as you see it \u2014 impasto relief and paper tooth included \u2014 with a Procreate-style loupe showing old/new. Three ways in: the toolbar pipette (or I) latches it as a tool, so a press-and-drag on the canvas samples with no modifier at all (the tablet-friendly route); Alt+drag (mouse/pen) or touch-and-hold (finger) samples without leaving the tool you\u2019re painting with. Drag to hunt for the exact pixel \u2014 the colour updates live and lands in Recents when you lift.' },
             ]}
           />
         </section>
@@ -589,7 +589,7 @@ const Docs: Component = () => {
               { k: 'H / S / V sliders', v: 'Type or drag exact Hue, Saturation, Value (and a hex value) for precise, repeatable colors.' },
               { k: 'Harmony', v: 'The hue ring with companion dots for the chosen relationship — complementary, split-complementary, analogous, triadic or tetradic. Tap a companion swatch to paint with it; + saves the whole scheme into the active palette.' },
               { k: 'Recent', v: 'Colors you’ve just used, kept so you can jump back without re-mixing.' },
-              { k: 'Eyedropper', v: 'Sample a colour on the canvas: Alt+drag (mouse/pen) or touch-and-hold (finger), with a split-circle loupe showing old/new.' },
+              { k: 'Eyedropper', v: 'Sample a colour on the canvas: the Eyedropper tool (toolbar pipette / I) drags to sample with no modifier, or Alt+drag (mouse/pen) / touch-and-hold (finger) from any tool. A split-circle loupe shows old/new, and the picked colour joins Recents on release.' },
             ]}
           />
           <h3>Palettes</h3>
@@ -986,6 +986,7 @@ const Docs: Component = () => {
                   { k: 'E (hold)', v: 'Temporary eraser — springs back to your drawing tool on release. Tap it to latch instead.' },
                   { k: 'H · Space (hold)', v: 'Pan tool · temporary pan with any tool (middle-mouse drag works too).' },
                   { k: 'T', v: 'Text.' },
+                  { k: 'I · Alt+drag', v: 'Eyedropper tool (latched) \u00b7 transient eyedropper from any tool.' },
                   { k: 'M / L / W', v: 'Rect select / Lasso / Magic wand.' },
                   { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own brush, size and opacity.' },
                   { k: 'F', v: 'Fill mode (silhouette) on/off.' },

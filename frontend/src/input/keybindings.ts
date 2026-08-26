@@ -19,6 +19,7 @@ export type ActionId =
   | 'tool-brush'
   | 'tool-eraser'
   | 'tool-fill'
+  | 'tool-eyedropper'
   | 'tool-move'
   | 'tool-pan'
   | 'tool-smudge'
@@ -71,6 +72,9 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-brush', label: 'Brush', category: 'Tools', defaults: ['b'] },
   { id: 'tool-eraser', label: 'Eraser', category: 'Tools', defaults: ['e'] },
   { id: 'tool-fill', label: 'Fill (bucket)', category: 'Tools', defaults: ['g'] },
+  // Photoshop/Krita muscle memory. Alt+drag stays the transient eyedropper from
+  // any tool; this latches it so a tablet user never needs a modifier key.
+  { id: 'tool-eyedropper', label: 'Eyedropper (colour picker)', category: 'Tools', defaults: ['i'] },
   // Ctrl/Cmd+T is the transform muscle memory everywhere else, so it's bound —
   // but browsers reserve it for "new tab" and a page cannot preventDefault it.
   // It therefore only reaches us in the installed PWA / desktop build, which is

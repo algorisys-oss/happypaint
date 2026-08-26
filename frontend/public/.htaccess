@@ -21,9 +21,11 @@
     Header set Cache-Control "public, max-age=604800"
   </FilesMatch>
 
-  # The SW registration script + app shell — always revalidate so a new deploy
-  # is picked up at once. Must come AFTER the broad asset rule above to override
-  # it for sw.js.
+  # The SW registration script + both HTML documents (the landing page at / and
+  # the app shell at /app/) — always revalidate so a new deploy is picked up at
+  # once. The `(^|/)` prefix is what makes this match app/index.html as well as
+  # the root one. Must come AFTER the broad asset rule above to override it for
+  # sw.js.
   <FilesMatch "(^|/)(sw\.js|index\.html)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
     Header set Pragma "no-cache"
@@ -36,6 +38,27 @@
   </FilesMatch>
 </IfModule>
 
-# Note: the app uses a hash router (start_url '.', base './'), so no SPA
-# rewrite is needed — every route is index.html#/…, and the static pages
-# (privacy.html, terms.html, oauth-callback.html) are served as real files.
+# `/app` → `/app/`. The app is a second HTML entry in the subdirectory (the
+# landing page owns `/` — docs/landing-page-spec.md). Without the trailing slash
+# the browser resolves the shell's RELATIVE asset paths (`base: './'`) against
+# `/` instead of `/app/`, so every chunk 404s. DirectoryIndex would serve the
+# right document; only the base URL is wrong, hence an explicit redirect.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Apex → www, permanently. Both hosts answer 200, which reads to a search
+  # engine as two complete copies of the site; index.html's <link rel="canonical">
+  # names www, and robots.txt + sitemap.xml agree, but a canonical tag is only a
+  # hint — this is the part that actually resolves it. Scoped to the bare apex,
+  # so www requests never match and cannot loop. HTTPS is assumed (the host
+  # already redirects http→https).
+  RewriteCond %{HTTP_HOST} ^happypaint\.art$ [NC]
+  RewriteRule ^(.*)$ https://www.happypaint.art/$1 [R=301,L]
+
+  RewriteRule ^app$ /app/ [R=301,L]
+</IfModule>
+
+# Note: the app still uses a hash router (base './'), so no SPA rewrite is
+# needed — every app route is /app/index.html#/…, the landing page is a real
+# file at /, and the static pages (privacy.html, terms.html,
+# oauth-callback.html) are served as real files too.

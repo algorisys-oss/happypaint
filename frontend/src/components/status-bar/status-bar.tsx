@@ -47,6 +47,7 @@ const TOOL_LABELS: Record<string, string> = {
   brush: 'Brush',
   eraser: 'Eraser',
   fill: 'Fill',
+  eyedropper: 'Eyedropper',
   move: 'Move',
   smudge: 'Smudge',
   gradient: 'Gradient',

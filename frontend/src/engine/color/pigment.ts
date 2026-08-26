@@ -192,6 +192,17 @@ export function pigmentMix(a: Rgb, b: Rgb, t: number): Rgb {
  * holds. Mirrored bit-for-bit in `PIGMENT_GLSL` below.
  */
 const CHROMA_RESTORE = 0.55;
+/** Saturation at which KM's own hue is fully trusted (below it, fade to the
+ *  endpoints' arc hue). Roughly "has visible colour". */
+const HUE_TRUST_SAT = 0.22;
+/** Half-width of the soft band around the arc boundary, in sine-of-angle. */
+const ARC_SOFT = 0.12;
+
+/** Hermite smoothstep, matching GLSL's. */
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
 
 function sat3(c: Rgb): number {
   const mx = Math.max(c[0], c[1], c[2]);
@@ -229,27 +240,80 @@ function chromaRestore(a: Rgb, b: Rgb, t: number, o: Rgb): Rgb {
   const mx0 = (1 - t) * sat3(a) * ua[0] + t * sat3(b) * ub[0];
   const my0 = (1 - t) * sat3(a) * ua[1] + t * sat3(b) * ub[1];
   const mm = Math.hypot(mx0, my0);
-  // Is o's hue inside the shorter arc a→b? (cross-product sign test; a 180°
-  // tie or achromatic endpoint counts as on-arc → keep KM's hue.)
+  // How far inside the shorter arc a→b does o's hue sit? Positive = inside,
+  // negative = outside, and the magnitude is the sine of the angle to the
+  // nearer arc end — so it crosses zero smoothly instead of flipping a flag.
+  // (A 180° tie has no shorter side; `cab ≈ 0` is handled as always-inside.)
   const cab = ua[0] * ub[1] - ua[1] * ub[0];
-  const onArc =
-    Math.abs(cab) < 1e-4
-      ? true
-      : (ua[0] * uo[1] - ua[1] * uo[0]) * cab >= 0 && (uo[0] * ub[1] - uo[1] * ub[0]) * cab >= 0;
+  const sideA = (ua[0] * uo[1] - ua[1] * uo[0]) * Math.sign(cab);
+  const sideB = (uo[0] * ub[1] - uo[1] * ub[0]) * Math.sign(cab);
+  const arcSide = Math.min(sideA, sideB);
   const satNew = Math.min(1, so + (target - so) * CHROMA_RESTORE);
   const vo = Math.max(o[0], Math.max(o[1], o[2]));
-  if (so > 5e-4 && onArc) {
-    // Hue fine — chroma-only boost (the original restoration).
-    const f = satNew / so;
-    return [
-      Math.min(1, Math.max(0, vo - (vo - o[0]) * f)),
-      Math.min(1, Math.max(0, vo - (vo - o[1]) * f)),
-      Math.min(1, Math.max(0, vo - (vo - o[2]) * f)),
-    ];
-  }
   if (mm < 1e-4) return o; // no defined endpoint hue (grey × grey / exact tie)
-  // Off-arc (or achromatic murk): rebuild from the endpoints' arc hue.
-  return hsvVecToRgb(mx0 / mm, my0 / mm, satNew, vo);
+
+  // How far to trust KM's OWN hue, 0..1 (v0.165.1). This used to be two hard
+  // predicates — `so > 5e-4` and a boolean `onArc` — and the colour was rebuilt
+  // one way on each side of them. Both were cliffs: crossing either mid-ramp
+  // changed the output hue in a single step, which an artist sees as a band
+  // edge in a gradient or a smudge. They are now one continuous weight.
+  //
+  // Two things erode that trust, and both fade in smoothly:
+  //   · low chroma — the hue of a near-grey is numerical noise, and `hueVec`
+  //     normalises whatever tiny vector it finds;
+  //   · sitting off the shorter arc between the endpoints — a subtractive mix
+  //     cannot land on a hue neither parent could make, so an excursion is the
+  //     model straying (the red-into-blue-via-emerald report, v0.133.2).
+  // Where trust is low we lean on the endpoints' (weight × saturation)-weighted
+  // mean hue instead, which is always well defined here (mm ≥ 1e-4).
+  const chromaTrust = smoothstep(0, HUE_TRUST_SAT, so);
+  // One-sided on purpose: anything at or inside the arc is fully trusted, and
+  // trust fades only as the hue travels OUTSIDE it. A band centred on zero
+  // would half-distrust the boundary itself — and the endpoints of a mix sit
+  // exactly there, which cost them their bit-for-bit round-trip.
+  const arcTrust = Math.abs(cab) < 1e-4 ? 1 : smoothstep(-ARC_SOFT, 0, arcSide);
+  const trust = chromaTrust * arcTrust;
+
+  const mux = mx0 / mm;
+  const muy = my0 / mm;
+  let hx = uo[0] * trust + mux * (1 - trust);
+  let hy = uo[1] * trust + muy * (1 - trust);
+  const hm = Math.hypot(hx, hy);
+  if (hm < 1e-5) {
+    // KM's hue is diametrically opposed to the arc hue and they cancelled —
+    // the arc is the one with physical meaning, so take it.
+    hx = mux;
+    hy = muy;
+  } else {
+    hx /= hm;
+    hy /= hm;
+  }
+  // Two ways to land on `satNew`, blended by the same trust weight:
+  //
+  //   · scaling each channel away from the max. This is EXACT — at satNew == so
+  //     the factor is 1 and the colour comes back bit-for-bit, which is what
+  //     keeps `pigmentMix(x, x, t) === x` and the endpoints exact. It also
+  //     preserves KM's hue precisely, including the part of it that the
+  //     hexagonal rebuild below would round off.
+  //   · rebuilding from the blended hue, for when KM's hue is the thing we do
+  //     not trust.
+  //
+  // The scale factor is unbounded as so → 0, but that is precisely where trust
+  // → 0 (smoothstep is O(so²) there while the factor grows as 1/so), so the
+  // unstable term is weighted out faster than it blows up.
+  const f = so > 1e-6 ? satNew / so : 1;
+  const scaled: Rgb = [
+    Math.min(1, Math.max(0, vo - (vo - o[0]) * f)),
+    Math.min(1, Math.max(0, vo - (vo - o[1]) * f)),
+    Math.min(1, Math.max(0, vo - (vo - o[2]) * f)),
+  ];
+  if (trust >= 1) return scaled;
+  const rebuilt = hsvVecToRgb(hx, hy, satNew, vo);
+  return [
+    scaled[0] * trust + rebuilt[0] * (1 - trust),
+    scaled[1] * trust + rebuilt[1] * (1 - trust),
+    scaled[2] * trust + rebuilt[2] * (1 - trust),
+  ];
 }
 
 /** Emit a GLSL float[] literal (e.g. `float[9](1.0, ...)`). */
@@ -263,6 +327,8 @@ function glslArr(name: string, flat: number[]): string {
  * fragment shader, then call `pigmentMix(vec3 a, vec3 b, float t)`.
  */
 const CHROMA_RESTORE_GLSL = CHROMA_RESTORE.toFixed(2);
+const HUE_TRUST_GLSL = HUE_TRUST_SAT.toFixed(4);
+const ARC_SOFT_GLSL = (-ARC_SOFT).toFixed(4);
 
 export const PIGMENT_GLSL = `
 ${glslArr('PIG_B', B.flat())}  // 9×3 basis, band-major (band*3 + primary)
@@ -322,9 +388,12 @@ vec3 pigmentMix(vec3 a, vec3 b, float t) {
   o = pig_l2s(o);
   // Chroma + hue restoration — mirrors the CPU twin (see chromaRestore):
   // restore part of the saturation KM collapses on near-complementary
-  // mixes, and project off-arc hues (K/S band-death/revival asymmetry can
-  // detour red×blue through green) back onto the endpoints' shorter hue
+  // mixes, and pull off-arc hues (K/S band-death/revival asymmetry can
+  // detour red×blue through green) back toward the endpoints' shorter hue
   // arc. A 180° tie (yellow×blue) keeps KM's hue; no-op for same-colour.
+  // Both corrections fade in CONTINUOUSLY (v0.165.1) — as hard predicates
+  // they put a step in the middle of a gradient. Keep in lockstep with the
+  // CPU path; pigment.test.ts pins the behaviour they share.
   float satA = pig_sat(a);
   float satB = pig_sat(b);
   float satO = pig_sat(o);
@@ -336,15 +405,26 @@ vec3 pigmentMix(vec3 a, vec3 b, float t) {
     vec2 m = (1.0 - t) * satA * ua + t * satB * ub;
     float mm = length(m);
     float cab = ua.x * ub.y - ua.y * ub.x;
-    bool onArc = abs(cab) < 0.0001 ||
-      ((ua.x * uo.y - ua.y * uo.x) * cab >= 0.0 && (uo.x * ub.y - uo.y * ub.x) * cab >= 0.0);
     float satNew = min(1.0, satO + (target - satO) * ${CHROMA_RESTORE_GLSL});
     float vo = max(o.r, max(o.g, o.b));
-    if (satO > 0.0005 && onArc) {
-      float f = satNew / satO;
-      o = clamp(vo - (vo - o) * f, 0.0, 1.0);
-    } else if (mm >= 0.0001) {
-      o = pig_hsvVecToRgb(m / mm, satNew, vo);
+    if (mm >= 0.0001) {
+      // Signed distance inside the shorter arc, and how much chroma the mix
+      // actually has — the two reasons to doubt KM's own hue.
+      float sgn = sign(cab);
+      float arcSide = min((ua.x * uo.y - ua.y * uo.x) * sgn, (uo.x * ub.y - uo.y * ub.x) * sgn);
+      float arcTrust = abs(cab) < 0.0001 ? 1.0 : smoothstep(${ARC_SOFT_GLSL}, 0.0, arcSide);
+      float trust = smoothstep(0.0, ${HUE_TRUST_GLSL}, satO) * arcTrust;
+
+      vec2 mu = m / mm;
+      vec2 h = uo * trust + mu * (1.0 - trust);
+      float hm = length(h);
+      h = hm < 0.00001 ? mu : h / hm;
+
+      // Exact, hue-preserving scaling blended with the arc-hue rebuild. The
+      // scale factor is unbounded as satO → 0, but trust → 0 faster there.
+      float f = satO > 0.000001 ? satNew / satO : 1.0;
+      vec3 scaled = clamp(vo - (vo - o) * f, 0.0, 1.0);
+      o = mix(pig_hsvVecToRgb(h, satNew, vo), scaled, trust);
     }
   }
   return o;

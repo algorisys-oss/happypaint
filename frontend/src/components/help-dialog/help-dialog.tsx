@@ -24,6 +24,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['B', 'Brush'],
       ['E', 'Eraser'],
       ['G', 'Fill (bucket)'],
+      ['I', 'Eyedropper — drag the canvas to sample a colour (the toolbar pipette latches the same tool)'],
       ['V  (or Ctrl/⌘ + T)', 'Move / Transform — flip, rotate, scale, distort, warp. Ctrl+T only works in the installed app; browsers keep it for New Tab'],
       ['H', 'Pan (hand) — drag to move the canvas'],
       ['S', 'Smudge'],
@@ -38,7 +39,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Draw & hold', 'QuickShape — snap to line / ellipse / rect / polygon'],
       ['Hold + Shift', 'Constrain QuickShape (45° · circle · square)'],
       ['After snap', 'Drag handles to edit · Enter/tap-off commits · Esc cancels'],
-      ['Alt + click', 'Eyedropper'],
+      ['Alt + click', 'Eyedropper — transient, from any tool (I latches the dedicated tool)'],
     ],
   },
   {
@@ -186,7 +187,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Manage (⚙ in picker)', 'Open the Palettes panel — dockable, like Layers'],
       ['Palettes panel', 'Palette cards: rename · duplicate · export .swatches · delete'],
       ['Panel header', '+ new palette · import .swatches/.aco/.ase/.gpl · new from image'],
-      ['Alt + drag / touch & hold', 'Eyedrop a colour from the canvas'],
+      ['Eyedropper tool (I)', 'The toolbar pipette — drag the canvas to sample, no modifier needed'],
+      ['Alt + drag / touch & hold', 'Eyedrop a colour from the canvas without leaving your tool'],
     ],
   },
   {

@@ -2,112 +2,302 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // Two things, both before first paint, both optional (the page renders
+      // fine without JS):
+      //  1. Legacy links. Every URL shared before the /app split looks like
+      //     happypaint.art/#/editor/abc. Forward them, hash intact.
+      //  2. Theme. Match whatever the app is set to so returning visitors don't
+      //     get flashed the opposite theme; with no stored choice the CSS falls
+      //     back to prefers-color-scheme on its own.
+      (function () {
+        if (location.hash.indexOf('#/') === 0) {
+          location.replace('app/' + location.hash);
+          return;
+        }
+        try {
+          var t = localStorage.getItem('happypaint-theme');
+          if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+        } catch (e) {
+          /* private mode / storage blocked — the media query still applies */
+        }
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#1a1a1a" />
-    <!-- iOS: allow install-to-home-screen standalone mode + status-bar styling. -->
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="HappyPaint" />
-    <title>HappyPaint</title>
-    <meta name="description" content="HappyPaint — a browser-based raster painting app for artists. Natural-media brushes, layers, and pressure/tilt support." />
-    <!--
-      Canonical host. Both happypaint.art and www.happypaint.art answer 200, which
-      Google reads as two copies of the same site; this names the one that counts,
-      and public/sitemap.xml + robots.txt use the same host so the signals agree.
-      Self-hosting a fork? Change or drop this line — otherwise your deployment
-      tells Google it is a duplicate of happypaint.art.
-    -->
+
+    <title>HappyPaint — a real painting app that runs in your browser</title>
+    <meta
+      name="description"
+      content="A free, open-source painting app for artists — natural-media brushes, real pigment mixing, layers with blend modes, animation and pressure/tilt support. Runs in the browser on an iPad, a tablet or a laptop. Nothing to install, no account, no subscription."
+    />
     <link rel="canonical" href="https://www.happypaint.art/" />
-    <!--
-      Boot splash — mascot shown the instant the page opens, before the JS
-      bundle loads, so first paint is the dragon rather than a blank #1a1a1a
-      flash. index.tsx fades it out (adds #splash.splash--done) once the app has
-      mounted. Mascot art is /dragon-mascot.svg (shared with the gallery
-      empty-state) — interim hand-authored vector dragon, to be replaced later by
-      a real hand-painted-in-HappyPaint dragon; swap that one file.
-    -->
-    <style>
-      #splash {
-        position: fixed;
-        inset: 0;
-        z-index: 9999;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 24px;
-        background: radial-gradient(circle at 50% 36%, #2a2350 0%, #171526 56%, #0f0f17 100%);
-        opacity: 1;
-        transition: opacity 0.5s ease;
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="HappyPaint" />
+    <meta property="og:title" content="HappyPaint — a real painting app that runs in your browser" />
+    <meta
+      property="og:description"
+      content="Natural-media brushes, real pigment mixing, layers, animation and pressure/tilt support. Free, open source, nothing to install."
+    />
+    <meta property="og:url" content="https://www.happypaint.art/" />
+    <meta property="og:image" content="https://www.happypaint.art/landing/hero.jpg" />
+    <meta property="og:image:width" content="1600" />
+    <meta property="og:image:height" content="900" />
+    <meta property="og:image:alt" content="A treehouse at dusk, painted in HappyPaint." />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "HappyPaint",
+        "applicationCategory": "DesignApplication",
+        "operatingSystem": "Any (web browser)",
+        "url": "https://www.happypaint.art/",
+        "description": "A free, open-source raster painting app for artists that runs in the browser. Natural-media brushes, real pigment mixing, layers with blend modes, animation, and pressure/tilt support.",
+        "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
       }
-      #splash.splash--done {
-        opacity: 0;
-        pointer-events: none;
-      }
-      #splash .dragon {
-        width: min(48vw, 250px);
-        height: auto;
-        filter: drop-shadow(0 14px 34px rgba(0, 0, 0, 0.45));
-        animation: splashFloat 3.2s ease-in-out infinite;
-      }
-      @keyframes splashFloat {
-        0%, 100% { transform: translateY(0); }
-        50% { transform: translateY(-9px); }
-      }
-      #splash .wordmark {
-        font-family: system-ui, -apple-system, sans-serif;
-        font-weight: 800;
-        font-size: 27px;
-        letter-spacing: 0.4px;
-        color: #f4f4f8;
-      }
-      #splash .wordmark b { color: #4c8dff; font-weight: 800; }
-      #splash .dots { display: flex; gap: 9px; }
-      #splash .dots i {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: #4c8dff;
-        display: block;
-        animation: splashDot 1s ease-in-out infinite;
-      }
-      #splash .dots i:nth-child(2) { background: #a855f7; animation-delay: 0.15s; }
-      #splash .dots i:nth-child(3) { background: #22d3ee; animation-delay: 0.3s; }
-      @keyframes splashDot {
-        0%, 100% { transform: translateY(0); opacity: 0.5; }
-        50% { transform: translateY(-7px); opacity: 1; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        #splash .dragon,
-        #splash .dots i { animation: none; }
-      }
-    </style>
+    </script>
+
+    <link rel="stylesheet" href="./src/landing/landing.css" />
   </head>
   <body>
-    <div id="splash" role="status" aria-label="Loading HappyPaint">
-      <!-- Mascot art is the single-source /dragon-mascot.svg (also used by the
-           gallery empty-state). An <img> of a ~3 KB same-origin file paints far
-           sooner than the JS bundle, so the blank-flash problem is still gone. -->
-      <img class="dragon" src="/dragon-mascot.svg" alt="" aria-hidden="true" />
-      <div class="wordmark">Happy<b>Paint</b></div>
-      <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="wrap">
+      <header class="site-head">
+        <a class="brand" href="/">
+          <img src="dragon-mascot.svg" alt="" width="30" height="30" />
+          <span>Happy<b>Paint</b></span>
+        </a>
+        <nav class="site-nav">
+          <a class="nav-hide" href="app/#/docs">Manual</a>
+          <a class="nav-hide" href="https://github.com/algorisys-oss/happypaint" rel="noopener">Source</a>
+          <a class="btn btn--primary" href="app/">Open the app</a>
+        </nav>
+      </header>
     </div>
-    <div id="root"></div>
-    <!--
-      Crawler-/no-JS-visible footer. Once the SPA boots, the homepage renders its
-      own footer with these links; this <noscript> fallback guarantees an
-      indexable, easily accessible link to the (static, responsive) Privacy Policy
-      and Terms for bots that don't run JavaScript — required for Google OAuth
-      app verification.
-    -->
-    <noscript>
-      <footer style="text-align:center;padding:1rem;font-family:system-ui,sans-serif">
-        <a href="/privacy.html">Privacy Policy</a> · <a href="/terms.html">Terms of Service</a>
-      </footer>
-    </noscript>
-    <script src="/src/index.tsx" type="module"></script>
+
+    <main>
+      <div class="wrap">
+        <section class="hero">
+          <h1>A real painting app. In your browser.</h1>
+          <p>
+            Natural-media brushes, paint that mixes like paint, layers, and an
+            Apple Pencil that feels like a pencil. Nothing to install.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn--primary" href="app/">Start painting</a>
+            <a class="btn btn--ghost" href="app/#/docs">See what it does</a>
+          </div>
+          <p class="hero-note">Free and open source · no account · works offline</p>
+
+          <figure class="hero-art">
+            <picture>
+              <source srcset="landing/hero.webp" type="image/webp" />
+              <img
+                src="landing/hero.jpg"
+                width="1600"
+                height="900"
+                alt="A treehouse at dusk — lit windows, a great tree and a low sun over green hills — painted in HappyPaint."
+              />
+            </picture>
+            <figcaption>Painted in HappyPaint.</figcaption>
+          </figure>
+        </section>
+      </div>
+
+      <div class="wrap">
+        <section class="feature">
+          <div class="feature__text">
+            <h2>It runs on whatever you're holding</h2>
+            <p>
+              An iPad with an Apple Pencil. A Wacom on a desktop. A Surface pen, a
+              trackpad, a plain mouse, a phone on the train. <strong>The same app,
+              the same files, at the same URL</strong> — because it's a web page,
+              not five separate downloads.
+            </p>
+            <p>
+              Pressure and tilt come straight from the pen. Hardware that reports
+              no pressure gets a stroke-velocity taper instead, so lines still
+              thin out at speed rather than going flat and dead.
+            </p>
+          </div>
+          <div class="feature__media">
+            <picture>
+              <source srcset="landing/editor.webp" type="image/webp" />
+              <img
+                src="landing/editor.jpg"
+                width="1600"
+                height="1000"
+                loading="lazy"
+                alt="The HappyPaint editor with a treehouse-at-dusk painting open, showing the tool palette, the layer stack and the colour controls."
+              />
+            </picture>
+          </div>
+        </section>
+
+        <section class="feature feature--flip">
+          <div class="feature__text">
+            <h2>Paint that mixes like paint</h2>
+            <p>
+              Blend yellow into blue in most digital tools and you get grey — the
+              two colours share no wavelengths, so averaging them just drains the
+              life out of both.
+            </p>
+            <p>
+              HappyPaint mixes <strong>subtractively</strong>, the way real
+              pigment does: each paint absorbs part of the spectrum and whatever
+              they both reflect survives. Yellow into blue makes
+              <strong>green</strong>. Same two paints, below — ordinary blending
+              on top, ours underneath.
+            </p>
+          </div>
+          <div class="feature__media">
+            <picture>
+              <source srcset="landing/pigment.webp" type="image/webp" />
+              <img
+                src="landing/pigment.jpg"
+                width="1200"
+                height="466"
+                loading="lazy"
+                alt="Two gradient bars mixing the same yellow and blue. The top bar, ordinary digital blending, passes through grey. The bottom bar, HappyPaint, passes through green."
+              />
+            </picture>
+          </div>
+        </section>
+
+        <section class="feature">
+          <div class="feature__text">
+            <h2>Change your mind a month from now</h2>
+            <p>
+              Adjustments live on their own layers — blur, curves, colour grades —
+              stacked, reordered, masked and switched off without ever touching
+              the pixels underneath.
+            </p>
+            <p>
+              <strong>Selective Color+</strong> grades by sampled colour range:
+              eyedropper the sky, set how far the selection reaches, shift its
+              hue. Stack another for the skin, another for the foliage. Come back
+              next month and move them again.
+            </p>
+          </div>
+          <div class="feature__media">
+            <picture>
+              <source srcset="landing/grading.webp" type="image/webp" />
+              <img
+                src="landing/grading.jpg"
+                width="1600"
+                height="1000"
+                loading="lazy"
+                alt="Selective Color+ open over the treehouse painting: a sampled green with reach, softness and hue-shift sliders, previewing live on the canvas."
+              />
+            </picture>
+          </div>
+        </section>
+      </div>
+
+      <div class="wrap">
+        <section class="more">
+          <h2>What else is in here</h2>
+          <ul>
+            <li>
+              <h3>Perspective guides that snap</h3>
+              <p>
+                One-, two- and three-point, isometric — and fish-eye, which
+                Photoshop still can't do. Strokes snap softly or hard.
+              </p>
+            </li>
+            <li>
+              <h3>It animates</h3>
+              <p>
+                Onion skinning, an exposure sheet, tracks and holds. Export to
+                MP4, WebM or GIF.
+              </p>
+            </li>
+            <li>
+              <h3>Wet paint and impasto</h3>
+              <p>
+                Paint that stays wet and shoves colour around, with relief that
+                catches the light.
+              </p>
+            </li>
+            <li>
+              <h3>Text and vector paths</h3>
+              <p>
+                Editable text and a pen tool, both resolution-independent until
+                you choose to bake them.
+              </p>
+            </li>
+            <li>
+              <h3>Brushes you already own</h3>
+              <p>
+                Import Photoshop <code>.abr</code> and Procreate brush sets, or
+                capture a brush tip from the canvas.
+              </p>
+            </li>
+            <li>
+              <h3>Works with the plane in the air</h3>
+              <p>
+                Install it and it keeps working offline. Your documents were
+                never on a server to begin with.
+              </p>
+            </li>
+          </ul>
+        </section>
+
+        <section class="promise">
+          <div>
+            <h2>Your art never leaves your device</h2>
+            <p>
+              No account to make. No telemetry, no analytics, no upload. Your
+              documents live in your own browser's storage, and the only time
+              anything is sent anywhere is if <em>you</em> connect Google Drive
+              and press save.
+            </p>
+            <p>
+              That's not a policy page — it's how the app is built.
+            </p>
+          </div>
+          <div>
+            <h2>Free, and open source</h2>
+            <p>
+              No subscription, no trial, no "pro" tier holding the good brushes
+              hostage. HappyPaint is licensed under the
+              <strong>AGPL-3.0</strong> and the source is public.
+            </p>
+            <p>
+              <a href="https://github.com/algorisys-oss/happypaint" rel="noopener"
+                >Read the source on GitHub</a
+              >
+            </p>
+          </div>
+        </section>
+
+        <section class="close">
+          <h2>Open a canvas and make a mess</h2>
+          <p>
+            No sign-up, no download, no trial clock. It's a link — and there's a
+            blank canvas on the other side of it.
+          </p>
+          <a class="btn btn--primary" href="app/">Start painting</a>
+        </section>
+      </div>
+
+      <div class="wrap">
+        <footer class="site-foot">
+          <span>© 2026 Algorisys Technologies · AGPL-3.0</span>
+          <nav>
+            <a href="app/#/docs">Manual</a>
+            <a href="app/#/gallery">Gallery</a>
+            <a href="/privacy.html">Privacy</a>
+            <a href="/terms.html">Terms</a>
+            <a href="https://github.com/algorisys-oss/happypaint" rel="noopener">GitHub</a>
+          </nav>
+        </footer>
+      </div>
+    </main>
   </body>
 </html>

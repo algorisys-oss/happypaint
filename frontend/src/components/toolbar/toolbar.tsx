@@ -21,6 +21,7 @@ import Contrast from 'lucide-solid/icons/contrast';
 import Droplet from 'lucide-solid/icons/droplet';
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Eraser from 'lucide-solid/icons/eraser';
+import Pipette from 'lucide-solid/icons/pipette';
 import Waves from 'lucide-solid/icons/waves';
 import Triangle from 'lucide-solid/icons/triangle';
 import Spline from 'lucide-solid/icons/spline';
@@ -1659,6 +1660,15 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
           onClick={() => setTool('fill')}
         >
           <PaintBucket size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'eyedropper' }}
+          data-tip="Eyedropper (I) — drag the canvas to sample a colour (Alt+drag does the same from any tool)"
+          aria-label="Eyedropper"
+          onClick={() => setTool('eyedropper')}
+        >
+          <Pipette size={ICON_SIZE} />
         </button>
         <button
           class="button button--icon"

@@ -20,6 +20,27 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: null,
+      // The service worker lives NEXT TO THE APP, at /app/sw.js, and is
+      // therefore scoped to /app/ (a worker can only control its own directory
+      // and below). Two reasons, one forced and one chosen:
+      //   - Forced: registration is relative (`base: './'`), so the shell at
+      //     /app/ asks for ./sw.js. With the worker at the site root that is a
+      //     404 and the PWA silently stops existing — no offline, no install.
+      //   - Chosen: a worker scoped to /app/ *cannot* answer a navigation to
+      //     `/`, so the landing page is always served fresh from the host and
+      //     can never be replaced by a cached app shell (or vice versa).
+      // `base`/`scope` are absolute here even though Vite's own `base` stays
+      // './'. VitePWA builds the registration URL as base + filename, and a
+      // RELATIVE one is resolved against the page — from /app/ that gives
+      // /app/app/sw.js. Absolute is the only form that is correct from a page
+      // one directory deep. Cost: a subpath deploy (a GitHub Pages *project*
+      // site at /<repo>/) would look for /app/sw.js at the domain root and fail
+      // to register — the app itself still runs, it just loses offline and
+      // install there. Production is a root deploy, and `bun run deploy` is
+      // disabled anyway (CLAUDE.md), so this is the right trade.
+      base: '/',
+      filename: 'app/sw.js',
+      scope: '/app/',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       workbox: {
         // woff alongside woff2: @fontsource emits both, and a fallback that
@@ -73,14 +94,31 @@ export default defineConfig({
           /robots\.txt$/,
           /sitemap\.xml$/,
         ],
+        // The app lives at /app/ and the LANDING PAGE is the root index.html
+        // (docs/landing-page-spec.md). Without these two lines Workbox would
+        // answer every navigation with the precached root document — i.e. serve
+        // the marketing page to someone opening /app/#/editor/abc offline.
+        // Fall back to the app shell, and only for navigations inside /app/;
+        // everything else (/, the legal pages, robots, sitemap) hits the real
+        // file. The allowlist pattern is deliberately un-anchored so it still
+        // matches when the site is served from a subpath (GitHub Pages project
+        // site), where the path is /<repo>/app/….
+        navigateFallback: 'app/index.html',
+        navigateFallbackAllowlist: [/\/app\//],
       },
       // Hash router + relative base (GitHub Pages friendly).
+      // `start_url`/`scope` are 'app/' — RELATIVE, and resolved against the
+      // manifest's own URL (Vite emits manifest.webmanifest at the build root).
+      // So they land on /app/ at a root deploy and /<repo>/app/ from a subpath,
+      // keeping the "works from any host path" property. They must NOT stay '.'
+      // now that the root document is the landing page: an installed PWA would
+      // open the marketing page instead of the app.
       manifest: {
         name: 'HappyPaint',
         short_name: 'HappyPaint',
         description: 'A browser-based raster painting app for artists.',
-        start_url: '.',
-        scope: '.',
+        start_url: 'app/',
+        scope: 'app/',
         display: 'standalone',
         background_color: '#1a1a1a',
         theme_color: '#1a1a1a',
@@ -99,6 +137,20 @@ export default defineConfig({
   },
   // Relative asset paths so the build works from any host path (GitHub Pages).
   base: './',
+  // Two HTML entries (docs/landing-page-spec.md): the marketing page at `/` and
+  // the app shell at `/app/`. Same origin — that is the whole point, since
+  // IndexedDB documents, the service worker and the Google OAuth redirect URIs
+  // are all origin-scoped and a subdomain would strand every one of them.
+  build: {
+    rollupOptions: {
+      // Paths are relative to Vite's `root` (this directory) — which avoids
+      // pulling @types/node in just to call resolve(__dirname, …).
+      input: {
+        landing: 'index.html',
+        app: 'app/index.html',
+      },
+    },
+  },
   server: {
     port: 5173,
   },
