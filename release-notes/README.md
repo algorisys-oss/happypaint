@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.165.3](0.165.3.md) — The manual is readable on a phone
 - [0.165.2](0.165.2.md) — The Eyedropper is a tool now, not just a shortcut
 - [0.165.1](0.165.1.md) — Pigment blends smoothly; the manual gets a real URL
 - [0.165.0](0.165.0.md) — A landing page at last; the app moves to /app/

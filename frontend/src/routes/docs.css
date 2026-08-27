@@ -199,8 +199,28 @@
   .docs__nav {
     position: static;
     max-height: none;
+    /* Must drop the scroll container too: an `overflow-y: auto` grid item
+     * contributes 0 to an `auto` row, so the TOC row collapsed to 0px and the
+     * article painted on top of the links (mobile text overlap, v0.165.3). */
+    overflow: visible;
+    gap: 0.2rem;
+    padding-bottom: 0.8rem;
+    border-bottom: 1px solid var(--border);
   }
   .docs__nav nav {
     flex-flow: row wrap;
+    gap: 0.15rem 0.2rem;
+  }
+  .docs {
+    padding: 1rem;
+  }
+  /* Long key cells ("Hue / Saturation / Brightness") can't stay on one line at
+   * phone widths without pushing the page into horizontal scroll. */
+  .docs__k {
+    white-space: normal;
+    width: 38%;
+  }
+  .docs__body {
+    overflow-wrap: break-word;
   }
 }
