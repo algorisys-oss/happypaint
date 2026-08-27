@@ -69,6 +69,17 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Documents',
+    rows: [
+      ['Settings → Documents', 'Turn on "Open documents in tabs" — off by default'],
+      ['Tab strip', 'Click a tab to switch drawings; ✕ closes, + opens the gallery'],
+      ['Ctrl + Alt + ← / →', 'Previous / next open drawing'],
+      ['On a tablet', 'A switcher button above the canvas replaces the strip'],
+      ['Ctrl/⌘ + C, then switch, then Ctrl/⌘ + V', 'Copy a layer or selection into another drawing'],
+      ['Note', 'Switching reloads the drawing: the view, tool and brush come back, the undo history does not'],
+    ],
+  },
+  {
     title: 'Layers panel',
     rows: [
       ['Search button (header)', 'Search & filter the layer list — by name, kind or attribute'],

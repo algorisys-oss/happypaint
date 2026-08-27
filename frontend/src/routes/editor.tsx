@@ -36,6 +36,7 @@ import AnimationBar from '../components/animation-bar/animation-bar';
 import { animationState, seedAnimation, setAnimationEnabled } from '../state/animation-store';
 import { loadReference } from '../state/reference-store';
 import PaintCanvas from '../components/canvas/paint-canvas';
+import DocumentTabs from '../components/document-tabs/document-tabs';
 import HelpDialog from '../components/help-dialog/help-dialog';
 import OnboardingTour, { maybeAutoStartTour } from '../components/onboarding-tour/onboarding-tour';
 import LayerPanel from '../components/layer-panel/layer-panel';
@@ -58,6 +59,7 @@ import {
   setOpenDocument,
 } from '../state/document-store';
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
+import { openDocumentTab, rememberTabName } from '../state/tabs-store';
 import { importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
 import { PSD_EXT, PSD_MIME } from '../storage/psd-file';
@@ -253,6 +255,18 @@ const Editor: Component = () => {
   createEffect(() => {
     const doc = loaded();
     if (doc) seedAnimation(doc.animation);
+  });
+  // Opening a document puts it in the tab strip (and activates it if it was
+  // already there). Harmless when the strip is switched off — the list is just
+  // never drawn, and is there the moment the setting is turned on.
+  createEffect(() => {
+    const doc = loaded();
+    if (doc) openDocumentTab(doc.id, doc.name);
+  });
+  // …and the label follows a rename, so the strip never shows a stale title.
+  createEffect(() => {
+    const id = documentState.documentId;
+    if (id) rememberTabName(id, documentState.documentName);
   });
   // Paper is changeable on an existing document (v0.136.4): the override
   // shadows the loaded value once the user picks a new paper in Document
@@ -1034,11 +1048,22 @@ const Editor: Component = () => {
               {/* headerToolsEl accessor passed to the Toolbar for its Portal */}
             </Show>
 
+            <DocumentTabs />
+
             <div class="editor__main">
               <Show when={!uiState.chromeHidden && !isCompact()}>
                 <DockZone side="left" />
               </Show>
               <div class="editor__stage">
+                {/* Keyed on the document id: the canvas owns a PaintEngine built
+                    once in onMount from `initialLayers`, so it MUST be torn down
+                    and rebuilt when the document changes. Without this the
+                    engine kept the previous document's pixels while its saves
+                    addressed the new id, overwriting the drawing you switched
+                    to. `Show … keyed` recreates the subtree on every change of
+                    the id. (`engine.documentId` is the second half of the
+                    guard — see PaintEngine.) */}
+                <Show when={doc().id} keyed>
                 <PaintCanvas
                   docWidth={docW()}
                   docHeight={docH()}
@@ -1053,6 +1078,7 @@ const Editor: Component = () => {
                   onDocResized={(w, h) => setSizeOverride({ w, h })}
                   onRequestReloadLayers={async () => (await loadDoc(doc().id))?.layers ?? null}
                 />
+                </Show>
                 <BrushHud />
                 <ColorDropHud />
                 <ReplayBar />

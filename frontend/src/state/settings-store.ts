@@ -44,6 +44,13 @@ interface SettingsState {
    * (default 1000, allowed up to 10000). The size slider tops out here and the
    * numeric field / `setSize` clamp to it. */
   maxBrushSize: number;
+  /** Show the open-documents tab strip (docs/multi-document-spec.md).
+   *  Off by default while the feature is new. */
+  documentTabs: boolean;
+  /** How many documents may stay open at once. Each open tab is a document
+   *  whose name and thumbnail are restored at boot, so this is a real cost —
+   *  opening past the cap closes the least-recently-active tab. */
+  maxOpenTabs: number;
   /** Whether brush size is measured in canvas (doc) px or screen px. */
   brushSizeScaling: BrushSizeScaling;
   /** Global "always use pen pressure for Size" — Photoshop's options-bar
@@ -111,6 +118,16 @@ function coerceCursor(v: unknown): BrushCursorStyle {
     : DEFAULT_BRUSH_CURSOR;
 }
 
+export const DEFAULT_MAX_OPEN_TABS = 6;
+export const MIN_OPEN_TABS = 2;
+export const MAX_OPEN_TABS = 12;
+
+export function clampOpenTabs(v: unknown): number {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n)) return DEFAULT_MAX_OPEN_TABS;
+  return Math.min(MAX_OPEN_TABS, Math.max(MIN_OPEN_TABS, n));
+}
+
 function clampThickness(v: unknown): number {
   const n = Math.round(Number(v));
   return Number.isFinite(n) ? Math.min(4, Math.max(1, n)) : 1;
@@ -125,6 +142,8 @@ function load(): SettingsState {
         return {
           keybindings: parsed.keybindings,
           maxBrushSize: clampMaxBrushSize(parsed.maxBrushSize ?? DEFAULT_MAX_BRUSH_SIZE),
+          documentTabs: !!parsed.documentTabs,
+          maxOpenTabs: clampOpenTabs(parsed.maxOpenTabs ?? DEFAULT_MAX_OPEN_TABS),
           brushSizeScaling: coerceScaling(parsed.brushSizeScaling),
           forceSizePressure: !!parsed.forceSizePressure,
           forceOpacityPressure: !!parsed.forceOpacityPressure,
@@ -143,6 +162,8 @@ function load(): SettingsState {
   return {
     keybindings: {},
     maxBrushSize: DEFAULT_MAX_BRUSH_SIZE,
+    documentTabs: false,
+    maxOpenTabs: DEFAULT_MAX_OPEN_TABS,
     brushSizeScaling: DEFAULT_BRUSH_SIZE_SCALING,
     forceSizePressure: false,
     forceOpacityPressure: false,
@@ -218,6 +239,17 @@ export function resetAllKeybindings(): void {
 /** Configured upper limit for brush size (doc px). */
 export function setMaxBrushSize(n: number): void {
   setState('maxBrushSize', clampMaxBrushSize(n));
+  persist();
+}
+
+/** Show or hide the open-documents tab strip. */
+export function setDocumentTabs(on: boolean): void {
+  setState('documentTabs', on);
+  persist();
+}
+
+export function setMaxOpenTabs(n: number): void {
+  setState('maxOpenTabs', clampOpenTabs(n));
   persist();
 }
 

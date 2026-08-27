@@ -44,6 +44,7 @@ const TOC = [
   ['tools', 'Tools'],
   ['brushes', 'Brush engine'],
   ['color', 'Color'],
+  ['documents', 'Several drawings at once'],
   ['layers', 'Layers'],
   ['masks', 'Masks & clipping'],
   ['adjustment-layers', 'Adjustment layers'],
@@ -609,6 +610,27 @@ const Docs: Component = () => {
               { k: 'Import', v: 'Panel header → Import — opens Procreate .swatches, Photoshop .aco, Adobe .ase and GIMP .gpl files; each palette in the file arrives as its own named palette.' },
               { k: 'Export', v: 'On each card → writes that palette as a Procreate-compatible .swatches file (first 30 colours).' },
               { k: 'From image', v: 'Panel header → New from image — extracts up to 30 representative colours from a photo (median-cut) into a new palette named after the file.' },
+            ]}
+          />
+        </section>
+
+        <section id="documents">
+          <h2>Working on several drawings</h2>
+          <p>
+            Turn on <strong>Settings → Documents → Open documents in tabs</strong>
+            and a strip appears above the canvas listing everything you have
+            open. Click a tab to switch, ✕ to close, + to go back to the gallery.
+            On a tablet the strip becomes a switcher button, because a row of
+            tabs is the wrong shape next to a toolbar.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Only one is loaded', v: 'The drawing you are looking at is the only one in memory — which is why keeping several open costs nothing. Switching reloads, and takes about half a second.' },
+              { k: 'What comes back', v: 'Zoom, rotation and pan, the active tool, brush and colour, and the active layer are all saved per drawing, so a switch lands you where you left off.' },
+              { k: 'What does not', v: 'The undo history of the drawing you leave. Finish an edit before switching if you might want to take it back.' },
+              { k: 'Most tabs at once', v: 'Six by default (2–12 in Settings). Opening one past the cap closes whichever you looked at longest ago, saving it first.' },
+              { k: 'Between drawings', v: 'Copy (Ctrl/⌘+C) in one, switch, paste (Ctrl/⌘+V) in another — it arrives as a new layer. A copy bigger than the drawing you paste into is cropped to fit.' },
+              { k: 'Switching', v: 'Ctrl+Alt+← / → cycle the open drawings; both are rebindable in Settings → Shortcuts.' },
             ]}
           />
         </section>

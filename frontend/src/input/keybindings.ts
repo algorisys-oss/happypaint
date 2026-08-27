@@ -16,6 +16,8 @@
  */
 
 export type ActionId =
+  | 'doc-next-tab'
+  | 'doc-prev-tab'
   | 'tool-brush'
   | 'tool-eraser'
   | 'tool-fill'
@@ -63,7 +65,7 @@ export type ActionId =
 export interface KeyAction {
   id: ActionId;
   label: string;
-  category: 'Tools' | 'Brush' | 'View' | 'Animation';
+  category: 'Tools' | 'Brush' | 'View' | 'Animation' | 'Documents';
   /** Default combos; the first is shown as the primary binding in the UI. */
   defaults: string[];
 }
@@ -87,6 +89,20 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-select-rect', label: 'Rectangle select', category: 'Tools', defaults: ['m'] },
   { id: 'tool-select-lasso', label: 'Lasso select', category: 'Tools', defaults: ['l'] },
   { id: 'tool-select-wand', label: 'Magic wand select', category: 'Tools', defaults: ['w'] },
+  // Ctrl/Cmd+Tab and Ctrl+W belong to the browser outside the installed app, so
+  // the defaults deliberately avoid them. Rebindable like everything else.
+  {
+    id: 'doc-next-tab',
+    label: 'Next open drawing',
+    category: 'Documents',
+    defaults: ['ctrl+alt+arrowright'],
+  },
+  {
+    id: 'doc-prev-tab',
+    label: 'Previous open drawing',
+    category: 'Documents',
+    defaults: ['ctrl+alt+arrowleft'],
+  },
   { id: 'brush-size-down', label: 'Brush size down', category: 'Brush', defaults: ['['] },
   { id: 'brush-size-up', label: 'Brush size up', category: 'Brush', defaults: [']'] },
   { id: 'toggle-fill-shape', label: 'Fill mode (silhouette)', category: 'Brush', defaults: ['f'] },

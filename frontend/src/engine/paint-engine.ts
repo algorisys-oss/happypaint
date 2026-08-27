@@ -157,6 +157,10 @@ export interface PaperSettings {
 }
 
 export interface PaintEngineOptions {
+  /** The document these pixels belong to. The engine keeps it so the save path
+   *  can address the record it actually holds, rather than a prop that may have
+   *  moved on — see `PaintEngine.documentId`. */
+  documentId?: string;
   docWidth: number;
   docHeight: number;
   /** Document bit depth (Krita-style). Omitted ⇒ DEFAULT_COLOR_DEPTH. */
@@ -457,6 +461,17 @@ export class PaintEngine {
   private layerNameCounter = 1; // the default document starts with "Layer 1"
 
   private readonly options: PaintEngineOptions;
+  /**
+   * The document this engine's pixels came from, fixed at construction.
+   *
+   * Autosave addresses **this**, never a component prop. The two used to be
+   * separate: the canvas built its engine once and never rebuilt it, while the
+   * save path read a reactive `props.documentId` — so navigating from one
+   * document to another left the engine holding document A while its saves
+   * landed on document B, replacing B's artwork. Reading the id off the engine
+   * makes that divergence unrepresentable rather than a thing to remember.
+   */
+  readonly documentId: string;
   /** The bit depth actually in use (after any GPU-capability downgrade). */
   private activeColorDepth: ColorDepth = DEFAULT_COLOR_DEPTH;
   /** The colour space actually in use (after any browser/GPU downgrade to sRGB). */
@@ -468,6 +483,7 @@ export class PaintEngine {
   constructor(canvas: HTMLCanvasElement, options: PaintEngineOptions) {
     this.canvas = canvas;
     this.options = options;
+    this.documentId = options.documentId ?? '';
 
     const gl = canvas.getContext('webgl2', {
       alpha: false,
@@ -4364,11 +4380,67 @@ export class PaintEngine {
     return { rect, pixels: extractRegion(full, w, rect) };
   }
 
-  /** Paste a copied region as a new layer, placed at its original location. */
+  /**
+   * Paste a copied region as a new layer, at its original location where that
+   * still makes sense.
+   *
+   * The region may have come from **another document** (the clipboard outlives a
+   * document switch), so nothing about it can be assumed to fit here:
+   *   - a rect larger than this canvas, or hanging off its edge, would make
+   *     `texSubImage2D` an INVALID_VALUE — it is cropped and nudged into bounds;
+   *   - 8-bit pixels uploaded into a float document (or the reverse) is also
+   *     invalid, and drivers report it inconsistently — the buffer is converted
+   *     to whatever this document uses.
+   */
   pasteRegion(region: { rect: Rect; pixels: Uint8Array | Float32Array }): void {
+    const fitted = this.fitRegionToDoc(region);
+    if (!fitted) return;
     this.addFilledLayer('Pasted', (layer) => {
-      this.writeLayerRegion(layer, region.rect, region.pixels);
+      this.writeLayerRegion(layer, fitted.rect, fitted.pixels);
     });
+  }
+
+  /** Crop/convert a copied region so it can be written into THIS document. */
+  private fitRegionToDoc(region: {
+    rect: Rect;
+    pixels: Uint8Array | Float32Array;
+  }): { rect: Rect; pixels: Uint8Array | Float32Array } | null {
+    const { width: dw, height: dh } = this.doc;
+    const src = region.rect;
+    // Crop to what fits, keeping the top-left where it was when it can be; a
+    // region wider than the canvas keeps its left edge rather than centring,
+    // which is what "paste in place" means when the place is smaller.
+    const w = Math.min(src.width, dw);
+    const h = Math.min(src.height, dh);
+    if (w <= 0 || h <= 0) return null;
+    const x = Math.max(0, Math.min(src.x, dw - w));
+    const y = Math.max(0, Math.min(src.y, dh - h));
+    let pixels = region.pixels;
+    if (w !== src.width || h !== src.height) {
+      const out =
+        pixels instanceof Float32Array ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
+      for (let row = 0; row < h; row += 1) {
+        const from = row * src.width * 4;
+        out.set(pixels.subarray(from, from + w * 4), row * w * 4);
+      }
+      pixels = out;
+    }
+
+    // Match this document's pixel type. Float layers hold linear 0…1; 8-bit
+    // layers hold 0…255 of the same value.
+    const wantFloat = isFloatColor(this.gl);
+    if (wantFloat && pixels instanceof Uint8Array) {
+      const f = new Float32Array(pixels.length);
+      for (let i = 0; i < pixels.length; i += 1) f[i] = pixels[i] / 255;
+      pixels = f;
+    } else if (!wantFloat && pixels instanceof Float32Array) {
+      const u = new Uint8Array(pixels.length);
+      for (let i = 0; i < pixels.length; i += 1) {
+        u[i] = Math.max(0, Math.min(255, Math.round(pixels[i] * 255)));
+      }
+      pixels = u;
+    }
+    return { rect: { x, y, width: w, height: h }, pixels };
   }
 
   /**

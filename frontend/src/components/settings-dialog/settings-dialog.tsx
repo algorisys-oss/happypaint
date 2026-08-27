@@ -6,8 +6,11 @@ import {
   BRUSH_SIZE_HARD_MAX,
   type BrushCursorStyle,
   actionForEvent,
+  DEFAULT_MAX_OPEN_TABS,
   MAX_HISTORY_STEPS,
+  MAX_OPEN_TABS,
   MIN_HISTORY_STEPS,
+  MIN_OPEN_TABS,
   combosFor,
   resetAllKeybindings,
   resetKeybinding,
@@ -17,8 +20,10 @@ import {
   setCursorTipShape,
   setCursorUseColor,
   setKeybinding,
+  setDocumentTabs,
   setMaxBrushSize,
   setMaxHistorySteps,
+  setMaxOpenTabs,
   settingsState,
 } from '../../state/settings-store';
 import {
@@ -138,6 +143,62 @@ const SettingsDialog: Component = () => {
               </div>
             )}
           </For>
+        </section>
+
+        <section class="settings__group">
+          <h3 class="settings__group-title">Documents</h3>
+          <div class="settings__row">
+            <span class="settings__label">
+              Open documents in tabs
+              <span class="settings__sublabel">
+                Keep several drawings open and switch between them from a strip above
+                the canvas, instead of going back to the gallery each time. Only the
+                drawing you are looking at is loaded, so the others cost nothing to
+                keep open — but switching reloads, and the undo history of the drawing
+                you leave is not kept.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.documentTabs}
+                  onChange={(e) => setDocumentTabs(e.currentTarget.checked)}
+                />
+                <span>{settingsState.documentTabs ? 'On' : 'Off'}</span>
+              </label>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Most tabs at once
+              <span class="settings__sublabel">
+                Opening one past this closes whichever you looked at longest ago
+                ({MIN_OPEN_TABS}–{MAX_OPEN_TABS}). Its work is saved first.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <input
+                class="settings__num"
+                type="number"
+                min={MIN_OPEN_TABS}
+                max={MAX_OPEN_TABS}
+                step="1"
+                disabled={!settingsState.documentTabs}
+                value={settingsState.maxOpenTabs}
+                onChange={(e) => setMaxOpenTabs(Number(e.currentTarget.value))}
+              />
+              <button
+                class="settings__reset"
+                title={`Reset to default (${DEFAULT_MAX_OPEN_TABS})`}
+                disabled={settingsState.maxOpenTabs === DEFAULT_MAX_OPEN_TABS}
+                onClick={() => setMaxOpenTabs(DEFAULT_MAX_OPEN_TABS)}
+                aria-label="Reset maximum open tabs"
+              >
+                <RotateCcw size={13} />
+              </button>
+            </div>
+          </div>
         </section>
 
         <section class="settings__group">

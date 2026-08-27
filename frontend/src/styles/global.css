@@ -1080,7 +1080,10 @@ body {
   position: absolute;
   /* Below the header, whatever height it currently is (--topbar-h is measured
      by the editor). A fixed 52px sat under the header's second row. */
-  top: calc(var(--topbar-h, 52px) + 4px);
+  /* …and below the open-documents strip when it's shown. The strip is layout;
+     this dock is an overlay anchored to the top, so its origin has to move down
+     by the strip's height or it lands on top of the first tab. */
+  top: calc(var(--topbar-h, 52px) + var(--doc-tabs-h, 0px) + 4px);
   /* Default spot shifts right when a left dock zone is open (the editor root
      sets --left-dock-w) so the tool dock never covers a docked panel; a
      user-dragged position applies inline and overrides this. */
@@ -3020,7 +3023,7 @@ body {
    floating dock (no re-mount — drags stay alive); the editor reserves stage
    space via --rail-left/right so nothing is covered. */
 .toolbar--rail {
-  top: var(--topbar-h, 52px);
+  top: calc(var(--topbar-h, 52px) + var(--doc-tabs-h, 0px));
   bottom: 40px;
   border-radius: 0;
   overflow-y: auto;
@@ -3429,6 +3432,227 @@ body {
   border-radius: 50%;
   color: #fff;
   background: var(--accent);
+}
+
+/* ── Open-document tabs (docs/multi-document-spec.md) ─────────────────── */
+
+/* Compact viewports get a switcher instead of a strip — one button plus a
+   sheet, because a row of tabs is the wrong shape next to a toolbar. */
+.doc-switch {
+  position: relative;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.doc-switch__btn {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.35rem 0.6rem;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.doc-switch__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-switch__count {
+  flex: none;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  color: var(--fg-muted);
+  font-size: 0.66rem;
+  line-height: 15px;
+  text-align: center;
+}
+
+.doc-switch__list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 50vh;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 0 0 8px 8px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.doc-switch__row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding-right: 0.35rem;
+  border-radius: 6px;
+}
+
+.doc-switch__row.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.doc-switch__row.is-active .doc-switch__item {
+  color: var(--fg);
+}
+
+.doc-switch__item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-switch__item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-card__open {
+  align-self: flex-start;
+  margin-bottom: 0.15rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.doc-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 0.4rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.doc-tab {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 190px;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 7px 7px 0 0;
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.doc-tab:hover {
+  background: var(--bg-elevated);
+  color: var(--fg);
+}
+
+/* The active tab joins the canvas below it — no bottom edge between them. */
+.doc-tab.is-active {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  color: var(--fg);
+  margin-bottom: -1px;
+  padding-bottom: calc(0.3rem + 1px);
+}
+
+/* A switch tears down one document and builds the next (~0.5 s for a small
+   drawing); the old canvas stays painted throughout, so the strip is the only
+   place that can say something is happening. */
+.doc-tab.is-loading .doc-tab__name {
+  opacity: 0.55;
+}
+
+.doc-tab.is-loading::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+  border-top-color: transparent;
+  animation: doc-tab-spin 0.7s linear infinite;
+}
+
+@keyframes doc-tab-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-tab.is-loading::before { animation: none; }
+}
+
+.doc-tab__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-tab__dirty {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.doc-tab__close,
+.doc-tab__new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.doc-tab__close:hover,
+.doc-tab__new:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+}
+
+.doc-tab__new {
+  align-self: center;
+  margin-left: 0.2rem;
+  color: var(--fg-muted);
 }
 
 .layer-panel__filter {

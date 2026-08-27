@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.170.0',
+    date: '2026-08-28',
+    title: 'Several drawings open at once',
+    items: [
+      'Turn on Settings → Documents → "Open documents in tabs" and a strip appears above the canvas — keep a few drawings open and click between them instead of going back to the gallery.',
+      'Copy in one drawing, switch, paste in another: it arrives as a new layer. Copying between files was the point of the whole thing.',
+      'Only the drawing you are looking at is loaded, so the rest cost nothing to keep open. Switching takes about half a second, and the undo history of the one you leave does not come with you.',
+      'Also fixed, and worth knowing: moving between two drawings in one session used to save the one you left over the one you opened. That is gone.',
+    ],
+  },
+  {
     version: '0.168.0',
     date: '2026-08-28',
     title: 'Move several layers as one',

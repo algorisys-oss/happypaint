@@ -1,0 +1,108 @@
+- generic [ref=f44e556]:
+  - banner [ref=f44e557]:
+    - link "Gallery" [ref=f44e558] [cursor=pointer]:
+      - /url: "#/"
+      - img "HappyPaint" [ref=f44e559]:
+        - generic [ref=f44e560]: HP
+      - generic [ref=f44e562]: Beta
+    - textbox "Drawing name" [ref=f44e563]: Untitled
+    - generic [ref=f44e564]:
+      - button "Open brush library" [ref=f44e565] [cursor=pointer]
+      - generic [ref=f44e570]:
+        - text: Size
+        - slider "Size" [ref=f44e571]: "30"
+        - spinbutton [ref=f44e572]: "30"
+      - generic [ref=f44e573]:
+        - text: Opacity
+        - slider "Opacity 100%" [ref=f44e574]: "100"
+        - generic [ref=f44e575]: 100%
+      - button "Toggle brush stabilizer" [ref=f44e576] [cursor=pointer]
+      - button "Force pen pressure for size" [ref=f44e581] [cursor=pointer]:
+        - generic [ref=f44e587]: S
+      - button "Force pen pressure for opacity" [ref=f44e588] [cursor=pointer]:
+        - generic [ref=f44e594]: O
+    - generic [ref=f44e595]: Saved
+    - generic [ref=f44e598]:
+      - button "Brush color" [ref=f44e600] [cursor=pointer]
+      - button "Brush settings" [ref=f44e602] [cursor=pointer]
+      - button "Drawing guides" [ref=f44e605] [cursor=pointer]
+      - button "Insert image" [ref=f44e608] [cursor=pointer]
+      - button "Paste image from clipboard" [ref=f44e613] [cursor=pointer]
+      - button "Toggle layers panel" [ref=f44e619] [cursor=pointer]
+    - generic [ref=f44e624]:
+      - button "View and panels menu" [ref=f44e626] [cursor=pointer]
+      - button "Adjustments" [ref=f44e631] [cursor=pointer]
+      - button "File — save & export" [ref=f44e636] [cursor=pointer]
+      - button "Capture — record & replays" [ref=f44e640] [cursor=pointer]
+      - button "More — reference, help, theme, settings" [ref=f44e644] [cursor=pointer]
+      - button "Settings" [ref=f44e649] [cursor=pointer]
+      - generic [ref=f44e653]: 32%
+  - generic [ref=f44e654]:
+    - group "Tool" [ref=f44e664]:
+      - button "Brush" [ref=f44e665] [cursor=pointer]
+      - button "Eraser" [ref=f44e670] [cursor=pointer]
+      - button "Fill" [ref=f44e674] [cursor=pointer]
+      - button "Eyedropper" [ref=f44e679] [cursor=pointer]
+      - button "Move / Transform" [ref=f44e684] [cursor=pointer]
+      - button "Smudge" [ref=f44e690] [cursor=pointer]
+      - button "Gradient" [ref=f44e700] [cursor=pointer]
+      - button "Liquify" [ref=f44e703] [cursor=pointer]
+      - button "Text" [ref=f44e708] [cursor=pointer]
+      - button "Pen" [ref=f44e711] [cursor=pointer]
+      - button "Pan" [ref=f44e717] [cursor=pointer]
+    - group "Selection" [ref=f44e723]:
+      - button "Rectangle select" [ref=f44e724] [cursor=pointer]
+      - button "Ellipse select" [ref=f44e730] [cursor=pointer]
+      - button "Lasso select" [ref=f44e740] [cursor=pointer]
+      - button "Polygon select" [ref=f44e745] [cursor=pointer]
+      - button "Magic wand select" [ref=f44e748] [cursor=pointer]
+    - group "History" [ref=f44e752]:
+      - button "Undo" [disabled] [ref=f44e753]
+      - button "Redo" [disabled] [ref=f44e757]
+    - group "Canvas" [ref=f44e761]:
+      - button "Clear layer" [ref=f44e762] [cursor=pointer]
+      - button "Zen mode" [ref=f44e766] [cursor=pointer]
+  - tablist "Open drawings" [ref=f44e773]:
+    - tab "Untitled Close Untitled" [selected] [ref=f44e774] [cursor=pointer]:
+      - generic [ref=f44e775]: Untitled
+      - button "Close Untitled" [ref=f44e776]
+    - tab "Untitled Close Untitled" [ref=f44e780] [cursor=pointer]:
+      - generic [ref=f44e781]: Untitled
+      - button "Close Untitled" [ref=f44e782]
+    - button "Open another drawing" [ref=f44e786] [cursor=pointer]
+  - contentinfo [ref=f44e791]:
+    - generic [ref=f44e792]: Saved
+    - generic [ref=f44e795]: Brush
+    - generic [ref=f44e797]:
+      - generic [ref=f44e798]: Impasto
+      - generic [ref=f44e799]: 30 px
+    - generic [ref=f44e800]: "#C32727"
+    - generic [ref=f44e803]:
+      - generic [ref=f44e804]: Layer
+      - generic [ref=f44e805]: Layer 1
+    - generic [ref=f44e806]:
+      - generic [ref=f44e807]: X –
+      - generic [ref=f44e808]: Y –
+    - button "Document properties" [ref=f44e809] [cursor=pointer]:
+      - generic [ref=f44e810]: 1600 × 1200
+      - generic [ref=f44e811]: 72 DPI
+      - generic [ref=f44e812]: 16f
+    - generic [ref=f44e813]: 2 layers
+    - generic [ref=f44e815]:
+      - img "Drag to rotate · click to reset (Ctrl+[ / Ctrl+] · 5)" [ref=f44e816]
+      - generic [ref=f44e818] [cursor=pointer]: 0°
+    - generic [ref=f44e819]:
+      - button "Zoom out" [ref=f44e820] [cursor=pointer]
+      - button "Reset zoom to 100%" [ref=f44e822] [cursor=pointer]: 32%
+      - button "Zoom in" [ref=f44e823] [cursor=pointer]
+    - generic [ref=f44e825]:
+      - button "Undo" [disabled] [ref=f44e826]
+      - button "Redo" [disabled] [ref=f44e830]
+    - generic [ref=f44e834]:
+      - button "Toggle vertical symmetry" [ref=f44e835] [cursor=pointer]
+      - button "Toggle horizontal symmetry" [ref=f44e839] [cursor=pointer]
+    - generic [ref=f44e843]:
+      - button "Toggle fill mode" [ref=f44e844] [cursor=pointer]
+      - button "Toggle grayscale value-check view" [ref=f44e849] [cursor=pointer]
+    - button "What’s new" [ref=f44e853] [cursor=pointer]: v0.169.0
+    - generic [ref=f44e855]: © 2026 Algorisys Technologies Pvt. Ltd

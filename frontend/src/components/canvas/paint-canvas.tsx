@@ -16,7 +16,11 @@ import {
   toggleSymmetryEditing,
 } from '../../state/guides-store';
 import { applyTransform, buildSymmetryTransforms } from '../../engine/brush/symmetry';
-import { registerClipboardHandler } from '../../state/clipboard-store';
+import {
+  clipboardRegion,
+  registerClipboardHandler,
+  setClipboardRegion,
+} from '../../state/clipboard-store';
 import { selectedTransformableIds } from '../../state/layer-selection';
 import {
   applyDocTransform,
@@ -635,6 +639,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let finalizeMoveSession: (() => void) | null = null;
 
     const engine = new PaintEngine(canvas, {
+      // Read ONCE, at construction — this engine belongs to this document for
+      // its whole life, and every save addresses `engine.documentId`. See the
+      // field's comment for the data-loss bug that motivated it.
+      documentId: props.documentId,
       docWidth: props.docWidth,
       docHeight: props.docHeight,
       colorDepth: props.depth,
@@ -703,7 +711,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     onCleanup(() => setActiveColorSpace(null));
 
     // ── Image insert + clipboard ──
-    let clipboardRegion: { rect: { x: number; y: number; width: number; height: number }; pixels: Uint8Array | Float32Array } | null = null;
+    // The copied pixels live in the clipboard STORE, not here: this closure dies
+    // with the canvas on every document switch, and a clipboard that dies with
+    // it cannot carry anything between drawings.
+
     const insertBitmap = (bmp: ImageBitmap) => {
       engine.insertImage(bmp);
       markDirty();
@@ -829,12 +840,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
     };
     const doCopy = () => {
-      clipboardRegion = engine.copyRegion();
+      const r = engine.copyRegion();
+      setClipboardRegion(r ? { ...r, sourceDocumentId: engine.documentId } : null);
     };
     const doCut = () => {
       const r = engine.copyRegion();
       if (!r) return;
-      clipboardRegion = r;
+      setClipboardRegion({ ...r, sourceDocumentId: engine.documentId });
       if (documentState.activeLayerId) {
         finalizeMoveSession?.(); // else an armed Move session blocks the clear
         engine.clearLayer(documentState.activeLayerId);
@@ -842,10 +854,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     };
     const doPaste = () => {
-      if (clipboardRegion) {
-        engine.pasteRegion(clipboardRegion);
-        markDirty();
+      const clip = clipboardRegion();
+      if (!clip) return;
+      engine.pasteRegion(clip);
+      if (clip.sourceDocumentId && clip.sourceDocumentId !== engine.documentId) {
+        flashNotice('Pasted from another drawing', 2200);
       }
+      markDirty();
     };
     registerFrameRenderer((p) => engine.renderAnimationFrame(p.soloIds, p.alwaysIds, p.sheets));
     registerClipboardHandler({
@@ -855,7 +870,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       copy: doCopy,
       cut: doCut,
       paste: doPaste,
-      hasClipboard: () => clipboardRegion !== null,
+      hasClipboard: () => clipboardRegion() !== null,
     });
 
     // System clipboard / Ctrl+V: prefer a pasted image, else the internal region.
@@ -874,7 +889,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
         }
       }
-      if (clipboardRegion) {
+      if (clipboardRegion()) {
         e.preventDefault();
         doPaste();
       }
@@ -924,7 +939,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           void putRecording(
             {
               id: crypto.randomUUID(),
-              docId: props.documentId,
+              docId: engine.documentId,
               name: `Recording ${new Date().toLocaleString()}`,
               createdAt: Date.now(),
               durationMs: rec.durationMs,
@@ -959,7 +974,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       void putScreenRecording(
         {
           id: crypto.randomUUID(),
-          docId: props.documentId,
+          docId: engine.documentId,
           name: `Screen capture ${new Date().toLocaleString()}`,
           createdAt: Date.now(),
           durationMs: 0,
@@ -1466,7 +1481,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       if (!paperDirty) return;
       paperDirty = false;
-      void updateDocumentPaper(props.documentId, paperPending).catch(() => {});
+      void updateDocumentPaper(engine.documentId, paperPending).catch(() => {});
     };
     onCleanup(flushPaper);
 
@@ -1520,7 +1535,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       setDocumentDpi: (dpi) => {
         // Metadata only (print size) — nothing engine-side changes; the
         // editor's effectiveDpi() feeds autosave/exports/status bar.
-        void updateDocumentDpi(props.documentId, dpi).catch(() => {});
+        void updateDocumentDpi(engine.documentId, dpi).catch(() => {});
       },
       setNodeAnimMeta: (id, meta) => {
         engine.setNodeAnimMeta(id, meta);
@@ -1590,7 +1605,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         return encodeHappyPaint(
           {
-            id: props.documentId,
+            id: engine.documentId,
             name: documentState.documentName,
             width: props.docWidth,
             height: props.docHeight,
@@ -1717,7 +1732,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         await putDocument(
           {
-            id: props.documentId,
+            id: engine.documentId,
             name: documentState.documentName,
             width: props.docWidth,
             height: props.docHeight,
@@ -1730,7 +1745,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             animation: animationMetaForSave(),
             workspace: captureWorkspace(),
           },
-          { id: props.documentId, layers, reference: referenceForSave() ?? undefined },
+          { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
         );
         setSaveStatus('saved');
         saveFailures = 0;
@@ -1815,7 +1830,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         wsTimer = null;
         const ws = captureWorkspace();
         saveLastUsed(ws); // app-level defaults for the NEXT new document
-        void updateDocumentWorkspace(props.documentId, ws).catch(() => {});
+        void updateDocumentWorkspace(engine.documentId, ws).catch(() => {});
       }, 1500);
     });
     onCleanup(() => {
@@ -1823,7 +1838,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Best-effort final patch so closing the editor keeps the last state.
       const ws = captureWorkspace();
       saveLastUsed(ws);
-      void updateDocumentWorkspace(props.documentId, ws).catch(() => {});
+      void updateDocumentWorkspace(engine.documentId, ws).catch(() => {});
     });
 
     const viewSize = () => ({

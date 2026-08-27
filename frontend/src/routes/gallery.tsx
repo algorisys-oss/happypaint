@@ -1,6 +1,6 @@
 import { A, useNavigate } from '@solidjs/router';
 import type { Component } from 'solid-js';
-import { createResource, createSignal, For, lazy, Match, onCleanup, Show, Switch } from 'solid-js';
+import { createEffect, createResource, createSignal, For, lazy, Match, onCleanup, Show, Switch } from 'solid-js';
 import Plus from 'lucide-solid/icons/plus';
 import FolderOpen from 'lucide-solid/icons/folder-open';
 import BookOpen from 'lucide-solid/icons/book-open';
@@ -14,6 +14,7 @@ import NewDocumentDialog from '../components/new-document-dialog/new-document-di
 import type { NewDocumentSpec } from '../components/new-document-dialog/new-document-dialog';
 import type { StoredDocMeta } from '../storage/document-db';
 import { deleteDocument, getDocument, listDocuments, putDocument, renameDocument } from '../storage/document-db';
+import { pruneDocumentTabs, tabs, tabsEnabled } from '../state/tabs-store';
 import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
 import { importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
@@ -34,6 +35,13 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 const Gallery: Component = () => {
   const navigate = useNavigate();
   const [docs, { refetch }] = createResource(listDocuments);
+  // The gallery is the one place that knows which documents still exist, so it
+  // is where the tab strip gets cleaned up: a drawing deleted here (or in
+  // another browser tab) must not leave a tab pointing at nothing.
+  createEffect(() => {
+    const list = docs();
+    if (list) pruneDocumentTabs(list.map((d) => d.id));
+  });
   const [dialogOpen, setDialogOpen] = createSignal(false);
   const [cloudOpen, setCloudOpen] = createSignal(false);
   const [cameraOpen, setCameraOpen] = createSignal(false);
@@ -261,6 +269,11 @@ const Gallery: Component = () => {
                 </Show>
               </div>
               <div class="doc-card__info">
+                <Show when={tabsEnabled() && tabs().ids.includes(doc.id)}>
+                  <span class="doc-card__open" title="Already open in a tab">
+                    Open
+                  </span>
+                </Show>
                 <span class="doc-card__name" title={doc.name}>
                   {doc.name}
                 </span>
