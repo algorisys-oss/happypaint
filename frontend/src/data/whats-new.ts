@@ -23,6 +23,36 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.168.0',
+    date: '2026-08-28',
+    title: 'Move several layers as one',
+    items: [
+      'Pick a few layers in the panel, press V, and the Move tool takes all of them — drag, scale, rotate, flip, distort or warp them together.',
+      'They stay separate layers the whole time. Nothing is flattened, and one undo puts the lot back.',
+      'Hidden and locked layers sit it out, so a locked background stays where you put it. Select a group and its contents move.',
+    ],
+  },
+  {
+    version: '0.167.0',
+    date: '2026-08-28',
+    title: 'Find a layer in a forty-layer file',
+    items: [
+      'The magnifier in the Layers header opens a search box — type part of a name and the list narrows to it.',
+      'The funnel beside it filters by what a layer is (paint, text, vector path, adjustment, group, has a mask) and what has been done to it (locked, hidden, clipped, alpha locked, masked, a blend mode other than Normal, selected).',
+      'A group shows up whenever it matches or anything inside it does, so you never lose a layer behind a closed folder.',
+    ],
+  },
+  {
+    version: '0.166.0',
+    date: '2026-08-28',
+    title: 'Work on several layers at once',
+    items: [
+      'Ctrl/⌘-click layer rows to pick out a few, or Shift-click to take everything in between. On a tablet, swipe a row right as before.',
+      'The bar above the list then acts on all of them: group, merge, duplicate, lock, hide or delete — and one undo puts it all back.',
+      'Drag any selected row by its grip and the whole set moves together, keeping its order.',
+    ],
+  },
+  {
     version: '0.163.0',
     date: '2026-08-17',
     title: 'Build a real exposure sheet',

@@ -3431,6 +3431,109 @@ body {
   background: var(--accent);
 }
 
+.layer-panel__filter {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.layer-panel__filter-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.layer-panel__filter-menu-wrap {
+  position: relative;
+  flex: none;
+}
+
+/* Count of active kind/attribute picks, on the funnel button. */
+.layer-panel__filter-count {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.6rem;
+  line-height: 14px;
+  text-align: center;
+}
+
+.layer-panel__filter-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 30;
+  min-width: 178px;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin-top: 4px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+}
+
+.layer-panel__filter-heading {
+  margin: 0.35rem 0.55rem 0.15rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.layer-panel__filter-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.layer-panel__filter-item:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.15));
+}
+
+.layer-panel__filter-clear {
+  margin: 0.3rem 0.15rem 0.15rem;
+  justify-content: center;
+}
+
+.layer-panel__filter-empty {
+  margin: 0;
+  padding: 0.9rem 0.6rem;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--fg-muted);
+}
+
+.layer-panel__filter-reset {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .layer-panel__multibar {
   display: flex;
   align-items: center;

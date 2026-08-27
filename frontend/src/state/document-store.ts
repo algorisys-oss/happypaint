@@ -38,10 +38,14 @@ export interface DocumentHandler {
   ): void;
   addLayer(): void;
   deleteLayer(id: string): void;
+  /** Run several layer ops as one undo step (multi-layer selection actions). */
+  batchHistory(fn: () => void): void;
   duplicateLayer(id: string): void;
   moveLayer(id: string, delta: 1 | -1): void;
   /** Move a node into container `parentId` (null = top) at engine index. */
   moveNodeTo(id: string, parentId: string | null, index: number): void;
+  /** Move several nodes as one block; `ids` in display order (top-first). */
+  moveNodesTo(ids: string[], parentId: string | null, index: number): void;
   mergeDown(id: string): void;
   clearLayer(id: string): void;
   groupLayer(id: string): void;
@@ -217,10 +221,18 @@ export const commitLayerProps: DocumentHandler['commitLayerProps'] = (id, before
   handler?.commitLayerProps(id, before, after);
 export const addLayer = () => handler?.addLayer();
 export const deleteLayer = (id: string) => handler?.deleteLayer(id);
+/**
+ * Group several layer ops into one undo step. Falls back to running them
+ * straight through when no engine is registered, so callers never branch.
+ */
+export const batchHistory = (fn: () => void): void =>
+  handler ? handler.batchHistory(fn) : fn();
 export const duplicateLayer = (id: string) => handler?.duplicateLayer(id);
 export const moveLayer = (id: string, delta: 1 | -1) => handler?.moveLayer(id, delta);
 export const moveNodeTo = (id: string, parentId: string | null, index: number) =>
   handler?.moveNodeTo(id, parentId, index);
+export const moveNodesTo = (ids: string[], parentId: string | null, index: number) =>
+  handler?.moveNodesTo(ids, parentId, index);
 export const mergeDown = (id: string) => handler?.mergeDown(id);
 export const clearLayer = (id: string) => handler?.clearLayer(id);
 export const groupLayer = (id: string) => handler?.groupLayer(id);

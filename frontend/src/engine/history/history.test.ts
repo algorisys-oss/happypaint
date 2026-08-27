@@ -96,3 +96,109 @@ describe('History entry cap', () => {
     expect(h.bytes).toBeLessThanOrEqual(3);
   });
 });
+
+/**
+ * `transact` exists for multi-layer operations: deleting or merging five
+ * selected layers is five engine calls but ONE thing the artist did, so it has
+ * to be one undo step. The children must unwind newest-first, or a merge would
+ * undo in the wrong order and lose pixels.
+ */
+describe('History.transact', () => {
+  test('collapses every push inside it into one undo step', () => {
+    const h = new History(undefined, undefined, 100);
+    h.transact(() => {
+      h.push(entry([], 'a'));
+      h.push(entry([], 'b'));
+      h.push(entry([], 'c'));
+    });
+    expect(h.bytes).toBe(3); // one entry, carrying its children's bytes
+    h.undo();
+    expect(h.canUndo).toBe(false);
+  });
+
+  test('undo runs the children newest-first, redo oldest-first', () => {
+    const log: string[] = [];
+    const h = new History();
+    h.transact(() => {
+      h.push(entry(log, '1'));
+      h.push(entry(log, '2'));
+      h.push(entry(log, '3'));
+    });
+    h.undo();
+    expect(log).toEqual(['undo3', 'undo2', 'undo1']);
+    log.length = 0;
+    h.redo();
+    expect(log).toEqual(['redo1', 'redo2', 'redo3']);
+  });
+
+  test('a single push inside a transaction stays a plain entry', () => {
+    const log: string[] = [];
+    const h = new History();
+    h.transact(() => h.push(entry(log, 'only')));
+    h.undo();
+    expect(log).toEqual(['undoonly']);
+  });
+
+  test('a transaction that pushes nothing leaves history untouched', () => {
+    const h = new History();
+    h.push(entry());
+    h.transact(() => {});
+    expect(h.bytes).toBe(1);
+    expect(h.canUndo).toBe(true);
+  });
+
+  test('a throwing transaction still commits what it pushed', () => {
+    const log: string[] = [];
+    const h = new History();
+    expect(() =>
+      h.transact(() => {
+        h.push(entry(log, 'a'));
+        h.push(entry(log, 'b'));
+        throw new Error('layer vanished mid-batch');
+      }),
+    ).toThrow('layer vanished mid-batch');
+    h.undo();
+    expect(log).toEqual(['undob', 'undoa']); // both, as one step
+  });
+
+  test('entries pushed after the transaction are separate steps again', () => {
+    const log: string[] = [];
+    const h = new History();
+    h.transact(() => {
+      h.push(entry(log, 'a'));
+      h.push(entry(log, 'b'));
+    });
+    h.push(entry(log, 'c'));
+    h.undo();
+    expect(log).toEqual(['undoc']);
+  });
+
+  test('nested transactions collapse into the outermost step', () => {
+    const log: string[] = [];
+    const h = new History();
+    h.transact(() => {
+      h.push(entry(log, 'a'));
+      h.transact(() => {
+        h.push(entry(log, 'b'));
+        h.push(entry(log, 'c'));
+      });
+      h.push(entry(log, 'd'));
+    });
+    h.undo();
+    expect(log).toEqual(['undod', 'undoc', 'undob', 'undoa']);
+    expect(h.canUndo).toBe(false);
+  });
+
+  test('a transaction invalidates the redo branch exactly once', () => {
+    const h = new History();
+    h.push(entry());
+    h.undo(); // one entry now sits on the redo stack
+    expect(h.canRedo).toBe(true);
+    h.transact(() => {
+      h.push(entry());
+      h.push(entry());
+    });
+    expect(h.canRedo).toBe(false);
+    expect(h.bytes).toBe(2);
+  });
+});

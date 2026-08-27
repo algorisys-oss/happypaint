@@ -69,6 +69,25 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Layers panel',
+    rows: [
+      ['Search button (header)', 'Search & filter the layer list — by name, kind or attribute'],
+      ['Filter ▼ (funnel)', 'Kind: paint / text / vector path / adjustment / group / has-a-mask. Attribute: locked, hidden, clipped, alpha-locked, masked, blend ≠ Normal, selected'],
+      ['Esc (in the search box)', 'Clear the filter and close the bar'],
+      ['Click a row', 'Make it the active layer (clears any multi-selection)'],
+      ['Ctrl/⌘ + click a row', 'Add / remove that layer from a multi-selection'],
+      ['Shift + click a row', 'Select everything between it and the last row you clicked'],
+      ['Swipe a row right', 'Add / remove it from the multi-selection (touch)'],
+      ['Multi-select bar', 'Group · Merge · Duplicate · Lock · Hide · Delete the whole set — one undo step'],
+      ['Drag a selected row’s grip', 'Reorder every selected layer together'],
+      ['V with rows selected', 'Move / Transform acts on every selected layer at once (hidden and locked ones sit it out)'],
+      ['Swipe a row left', 'Quick actions: Lock · Duplicate · Delete'],
+      ['Ctrl/⌘ + click a thumbnail', 'Select the layer’s opaque pixels (+Shift add, +Alt subtract)'],
+      ['Double-click the name', 'Rename the layer'],
+      ['Right-click / ⋯', 'Full layer menu (clip, mask, convert, flatten, …)'],
+    ],
+  },
+  {
     title: 'Selection & transform',
     rows: [
       ['Shift + drag', 'Add to selection'],

@@ -201,11 +201,12 @@ export class HeightRenderer {
   private dabBuffer!: WebGLBuffer;
   /** One height field per layer id (doc-sized; lazily allocated). */
   private fields = new Map<string, Field>();
-  /** Transform-preview scratch: the pre-transform snapshot of the field being
-   *  moved, kept stable so each preview frame can re-draw the live field from
-   *  it. Non-null only between beginFieldTransform and endFieldTransform. */
-  private xform: {
-    id: string;
+  /** Transform-preview scratch, keyed by layer id: the pre-transform snapshot of
+   *  each field being moved, kept stable so every preview frame can re-draw the
+   *  live field from it. Non-empty only between beginFieldTransform and
+   *  endFieldTransform. Several entries at once ⇒ a multi-layer transform; they
+   *  all move through the SAME cells, since one gesture drives them all. */
+  private xforms = new Map<string, {
     /** Full pre-transform field — restores the layer on cancel. */
     snapshot: Field;
     /** The part that travels with the transform (= snapshot × selection mask, or
@@ -214,7 +215,7 @@ export class HeightRenderer {
     /** The stationary remainder under a selection (= snapshot × (1 − mask)); null
      *  for a whole-layer move. */
     rest: Field | null;
-  } | null = null;
+  }>();
   /** Bumped whenever a field's contents change (stamp/merge/copy). Lets the
    *  save layer cache an encoded height PNG and skip re-encoding when nothing
    *  moved since the last save. */
@@ -611,7 +612,7 @@ export class HeightRenderer {
    */
   beginFieldTransform(layerId: string, mask?: WebGLTexture | null): boolean {
     const live = this.fields.get(layerId);
-    if (!live || this.xform) return false;
+    if (!live || this.xforms.has(layerId)) return false;
     const snapshot = this.allocField();
     if (!snapshot) return false;
     this.straightCopy(live.tex, snapshot.fbo);
@@ -631,7 +632,7 @@ export class HeightRenderer {
         if (rs) this.freeField(rs);
       }
     }
-    this.xform = { id: layerId, snapshot, moving, rest };
+    this.xforms.set(layerId, { snapshot, moving, rest });
     return true;
   }
 
@@ -644,9 +645,15 @@ export class HeightRenderer {
    * exactly like the transformed pixels' transparency.
    */
   redrawFieldTransform(cells: { matrix: Float32Array; uvRect: readonly [number, number, number, number] }[]): void {
-    const x = this.xform;
-    if (!x) return;
-    const live = this.fields.get(x.id);
+    for (const [id, x] of this.xforms) this.redrawOneField(id, x, cells);
+  }
+
+  private redrawOneField(
+    id: string,
+    x: { snapshot: Field; moving: Field; rest: Field | null },
+    cells: { matrix: Float32Array; uvRect: readonly [number, number, number, number] }[],
+  ): void {
+    const live = this.fields.get(id);
     if (!live) return;
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, live.fbo);
@@ -678,7 +685,7 @@ export class HeightRenderer {
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.bump(x.id);
+    this.bump(id);
   }
 
   /**
@@ -687,15 +694,17 @@ export class HeightRenderer {
    * snapshot. Frees the scratch fields either way.
    */
   endFieldTransform(commit: boolean): void {
-    const x = this.xform;
-    if (!x) return;
-    this.xform = null;
-    const live = this.fields.get(x.id);
-    if (!commit && live) this.straightCopy(x.snapshot.tex, live.fbo);
-    this.freeField(x.snapshot);
-    if (x.moving !== x.snapshot) this.freeField(x.moving);
-    if (x.rest) this.freeField(x.rest);
-    if (commit) this.bump(x.id);
+    if (this.xforms.size === 0) return;
+    const entries = [...this.xforms];
+    this.xforms.clear();
+    for (const [id, x] of entries) {
+      const live = this.fields.get(id);
+      if (!commit && live) this.straightCopy(x.snapshot.tex, live.fbo);
+      this.freeField(x.snapshot);
+      if (x.moving !== x.snapshot) this.freeField(x.moving);
+      if (x.rest) this.freeField(x.rest);
+      if (commit) this.bump(id);
+    }
   }
 
   private freeField(f: Field): void {

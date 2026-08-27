@@ -55,10 +55,17 @@ render(
   () => (
     <HashRouter root={App}>
       <Route path="/" component={Gallery} />
+      {/* The gallery IS the home route, but `#/gallery` is what everyone types
+          (and what the landing page linked to) — it used to render a blank
+          page. Aliased rather than redirected so the URL keeps working. */}
+      <Route path="/gallery" component={Gallery} />
       <Route path="/editor/:id?" component={Editor} />
       <Route path="/docs" component={Docs} />
       <Route path="/privacy" component={Privacy} />
       <Route path="/terms" component={Terms} />
+      {/* Anything unmatched lands on the gallery. A mistyped or stale hash used
+          to render nothing at all, which reads as "the app is broken". */}
+      <Route path="*" component={Gallery} />
     </HashRouter>
   ),
   root,

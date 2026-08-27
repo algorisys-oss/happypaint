@@ -36,6 +36,9 @@ export class History {
   private redoStack: HistoryEntry[] = [];
   private totalBytes = 0;
   private maxEntries: number;
+  /** Depth of nested `transact` calls; entries collect in `pending` above 0. */
+  private txDepth = 0;
+  private pending: HistoryEntry[] = [];
 
   constructor(
     private readonly onChange?: () => void,
@@ -70,6 +73,10 @@ export class History {
   }
 
   push(entry: HistoryEntry): void {
+    if (this.txDepth > 0) {
+      this.pending.push(entry);
+      return;
+    }
     this.undoStack.push(entry);
     this.totalBytes += entry.bytes;
     // A new edit invalidates the redo branch.
@@ -77,6 +84,32 @@ export class History {
     this.redoStack = [];
     this.evict();
     this.onChange?.();
+  }
+
+  /**
+   * Run `fn`, collapsing every entry it pushes into ONE undo step.
+   *
+   * Multi-layer operations are N engine calls but a single thing the artist
+   * did: deleting five selected layers must come back with one undo, not five.
+   * Children unwind newest-first (a merge undone in push order would restore
+   * the wrong pixels). Nested transactions fold into the outermost one, so an
+   * op that is itself batched stays safe to call from inside a batch. If `fn`
+   * throws, whatever it already pushed is still committed — the document has
+   * changed either way, and unreachable changes are worse than a partial step.
+   */
+  transact(fn: () => void): void {
+    this.txDepth += 1;
+    try {
+      fn();
+    } finally {
+      this.txDepth -= 1;
+      if (this.txDepth === 0) {
+        const children = this.pending;
+        this.pending = [];
+        if (children.length === 1) this.push(children[0]);
+        else if (children.length > 1) this.push(compoundEntry(children));
+      }
+    }
   }
 
   /** Drop oldest entries beyond the byte/step budget (always keep the latest). */
@@ -109,9 +142,24 @@ export class History {
   clear(): void {
     this.undoStack = [];
     this.redoStack = [];
+    this.pending = [];
+    this.txDepth = 0;
     this.totalBytes = 0;
     this.onChange?.();
   }
+}
+
+/** Several entries as one step: undo newest-first, redo in push order. */
+function compoundEntry(children: HistoryEntry[]): HistoryEntry {
+  return {
+    bytes: children.reduce((n, e) => n + e.bytes, 0),
+    undo: () => {
+      for (let i = children.length - 1; i >= 0; i -= 1) children[i].undo();
+    },
+    redo: () => {
+      for (const e of children) e.redo();
+    },
+  };
 }
 
 export interface Rect {

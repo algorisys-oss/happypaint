@@ -33,6 +33,14 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.168.1](0.168.1.md) — Beta badge on the landing page
+- [0.168.0](0.168.0.md) — Move several layers as one
+- [0.167.2](0.167.2.md) — `#/gallery` is no longer a blank page
+- [0.167.1](0.167.1.md) — Footer credit; external links open in a new tab
+- [0.167.0](0.167.0.md) — Search and filter the layer list
+- [0.166.2](0.166.2.md) — Landing page: GitHub links removed
+- [0.166.1](0.166.1.md) — Landing page: real artwork, readable text
+- [0.166.0](0.166.0.md) — Work on several layers at once
 - [0.165.3](0.165.3.md) — The manual is readable on a phone
 - [0.165.2](0.165.2.md) — The Eyedropper is a tool now, not just a shortcut
 - [0.165.1](0.165.1.md) — Pigment blends smoothly; the manual gets a real URL

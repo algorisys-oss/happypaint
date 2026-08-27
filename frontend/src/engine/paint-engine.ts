@@ -342,6 +342,42 @@ const WET_CONTAM_RATE = 0.18; // per-dab reservoir→canvas colour drift (× wet
 const WET_DRAG_FRAC = 0.6;
 const WET_DRAG_MAX = 10; // px per batch
 
+/**
+ * One layer inside a transform session. The gesture is shared (see
+ * `transformState`); everything that is per-layer — the lifted pixels, the
+ * pre-transform snapshot, the impasto field — lives here, so moving several
+ * layers at once is the same code path run over a longer list.
+ */
+/** Smallest rect covering them all; null for an empty list. */
+function unionRect(rects: Rect[]): Rect | null {
+  if (!rects.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of rects) {
+    x0 = Math.min(x0, r.x);
+    y0 = Math.min(y0, r.y);
+    x1 = Math.max(x1, r.x + r.width);
+    y1 = Math.max(y1, r.y + r.height);
+  }
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+interface TransformTarget {
+  layer: Layer;
+  before: Uint8Array | Float32Array;
+  /** Content being transformed (whole layer, or just the selected pixels). */
+  contentTexture: WebGLTexture;
+  contentFramebuffer: WebGLFramebuffer;
+  /** Unselected remainder that stays put (null when no selection). */
+  restTexture: WebGLTexture | null;
+  restFramebuffer: WebGLFramebuffer | null;
+  /** True when this layer's impasto height field is moving in lock-step with
+   *  the pixels (so relief stays glued to the paint). */
+  heightContent: boolean;
+  /** The impasto height (R channel) before the transform, so the commit can make
+   *  the field move undoable. Null = no field / readback unsupported. */
+  heightBefore: Float32Array | null;
+}
+
 export class PaintEngine {
   readonly canvas: HTMLCanvasElement;
   doc: PaintDocument;
@@ -1577,17 +1613,14 @@ export class PaintEngine {
   // ── Transform tool (translate / scale / rotate the active layer or selection) ──
 
   private transformState: {
-    layer: Layer;
-    before: Uint8Array | Float32Array;
-    /** Content being transformed (whole layer, or just the selected pixels). */
-    contentTexture: WebGLTexture;
-    contentFramebuffer: WebGLFramebuffer;
-    /** Unselected remainder that stays put (null when no selection). */
-    restTexture: WebGLTexture | null;
-    restFramebuffer: WebGLFramebuffer | null;
+    /** Every layer the gesture is moving — one for the ordinary case, several
+     *  for a multi-layer selection. They share one transform, so the box, the
+     *  matrix and the distort/warp lattices below are session-wide. */
+    targets: TransformTarget[];
     /** Selection mask saved so cancel can restore it. */
     savedSelection: Uint8Array | null;
-    /** Bounding box (doc px) of the content being transformed — for the UI box. */
+    /** Bounding box (doc px) of the content being transformed — for the UI box.
+     *  The union across targets, so the handles enclose everything that moves. */
     bounds: Rect;
     t: DocTransform;
     /** Free 4-corner distort destination (doc px, order TL,TR,BR,BL). Null =
@@ -1596,13 +1629,6 @@ export class PaintEngine {
     /** Mesh-warp control lattice: 4×4 points (row-major), doc px. Null = not in
      *  warp mode. Mutually exclusive with `quad`. */
     warp: { x: number; y: number }[] | null;
-    /** True when the layer's impasto height field is being moved in lock-step
-     *  with the pixels (so relief stays glued to the paint). False when the layer
-     *  carries no impasto. */
-    heightContent: boolean;
-    /** The layer's impasto height (R channel) before the transform, so the commit
-     *  can make the field move undoable. Null = no field / readback unsupported. */
-    heightBefore: Float32Array | null;
   } | null = null;
 
   get moveActive(): boolean {
@@ -1733,26 +1759,56 @@ export class PaintEngine {
   /**
    * Start a transform session. With a selection, only the selected pixels
    * are lifted (the selection itself is consumed — restored on cancel).
+   *
+   * `ids` moves several layers under one gesture (the Layers panel's
+   * multi-selection). They are lifted independently and share the transform, so
+   * the layers stay layers — nothing is flattened into a composite. Ids that
+   * can't be moved (missing, hidden, locked, a group) are dropped; with none
+   * left, or no `ids` at all, this falls back to the active layer.
    */
-  beginTransform(): void {
+  beginTransform(ids?: string[]): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
     this.dryWet(); // transforms must not race the settle writes
-    const layer = this.activeLayer();
-    if (!layer || !layer.visible || layer.locked) return;
-    const gl = this.gl;
-    const before = this.readLayerRegion(layer, this.fullRect());
+
+    const movable = (l: Layer | null | undefined): l is Layer =>
+      !!l && l.visible && !l.locked;
+    const picked = (ids ?? [])
+      .map((id) => this.paintLayerById(id))
+      .filter(movable);
+    const layers = picked.length ? picked : [this.activeLayer()].filter(movable);
+    if (!layers.length) return;
+
     const mask = this.activeSelectionTexture();
-    // Box bounds: the selection bbox if selecting, else the layer's content bbox.
+    const savedSelection = mask ? this.selectionBase : null;
+    const targets = layers.map((layer) => this.liftTransformTarget(layer, mask));
+    // The handle box encloses everything that moves: the selection bbox when
+    // selecting (shared by every layer), else the union of their content bboxes.
     const bounds = this.selectionBase
       ? this.maskBoundsRect(this.selectionBase)
-      : this.nonEmptyBounds(before);
+      : unionRect(targets.map((t) => this.nonEmptyBounds(t.before))) ?? this.fullRect();
+
+    if (mask) this.clearSelection(); // the lifted pixels carry the selection with them
+
+    this.transformState = {
+      targets,
+      savedSelection,
+      bounds,
+      t: { dx: 0, dy: 0, scale: 1, rotation: 0 },
+      quad: null,
+      warp: null,
+    };
+  }
+
+  /** Lift one layer into a transform target: snapshot, content, rest, relief. */
+  private liftTransformTarget(layer: Layer, mask: WebGLTexture | null): TransformTarget {
+    const gl = this.gl;
+    const before = this.readLayerRegion(layer, this.fullRect());
 
     // Dedicated targets — scratch is shared with autosave/eyedropper.
     const contentTexture = createTexture(gl, this.doc.width, this.doc.height);
     const contentFramebuffer = createFramebuffer(gl, contentTexture);
     let restTexture: WebGLTexture | null = null;
     let restFramebuffer: WebGLFramebuffer | null = null;
-    let savedSelection: Uint8Array | null = null;
 
     if (mask) {
       // Split: content = layer × mask, rest = layer × (1 − mask).
@@ -1760,7 +1816,6 @@ export class PaintEngine {
       restTexture = createTexture(gl, this.doc.width, this.doc.height);
       restFramebuffer = createFramebuffer(gl, restTexture);
       this.compositor.drawTextureMasked(restFramebuffer, layer.texture, this.doc, mask, false);
-      savedSelection = this.selectionBase;
     } else {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.framebuffer);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, contentFramebuffer);
@@ -1780,20 +1835,13 @@ export class PaintEngine {
     const heightBefore = hasHeight ? this.heightRenderer.readField(layer.id) : null;
     const heightContent = hasHeight && this.heightRenderer.beginFieldTransform(layer.id, mask);
 
-    if (mask) this.clearSelection(); // the lifted pixels carry the selection with them
-
-    this.transformState = {
+    return {
       layer,
       before,
       contentTexture,
       contentFramebuffer,
       restTexture,
       restFramebuffer,
-      savedSelection,
-      bounds,
-      t: { dx: 0, dy: 0, scale: 1, rotation: 0 },
-      quad: null,
-      warp: null,
       heightContent,
       heightBefore,
     };
@@ -1842,26 +1890,26 @@ export class PaintEngine {
     const pureTranslate =
       t.scale === 1 && t.rotation === 0 && (t.scaleY === undefined || t.scaleY === 1);
     s.t = pureTranslate ? { ...t, dx: Math.round(t.dx), dy: Math.round(t.dy) } : { ...t };
-    // Text layers preview crisply: re-rasterize the transformed specs each frame
-    // (resolution-independent) instead of stretching the lifted pixels — but only
-    // for a uniform scale with no selection split (else fall back to pixels).
-    const uniform = s.t.scaleY === undefined || Math.abs(s.t.scaleY - s.t.scale) <= 1e-4;
-    // A mirrored transform is a negative scale, and a negative scale is not a
-    // font size — flipped text must go down the pixel path or `transformSpec`
-    // would hand the rasterizer `fontSizePx: -48`.
-    if (isTextLayer(s.layer) && uniform && !isMirrored(s.t) && !s.restTexture) {
-      this.previewTextTransform(s);
-    } else {
-      this.redrawTransformed();
-    }
+    this.redrawTransformed();
     this.options.onNeedsRender?.();
   }
 
   /** Re-rasterize a text layer's transformed specs into its texture (live, crisp). */
-  private previewTextTransform(s: NonNullable<typeof this.transformState>): void {
-    const transformed = (s.layer.texts ?? []).map((spec) => this.transformSpec(spec, s.t));
+  private previewTextTransform(target: TransformTarget, t: DocTransform): void {
+    const transformed = (target.layer.texts ?? []).map((spec) => this.transformSpec(spec, t));
     const { canvas } = rasterizeTexts(transformed, this.doc.width, this.doc.height);
-    this.uploadCanvasToLayer(s.layer, canvas);
+    this.uploadCanvasToLayer(target.layer, canvas);
+  }
+
+  /**
+   * Can this target preview as crisp re-rasterized text rather than as stretched
+   * pixels? Only for a uniform, unmirrored scale with no selection split — a
+   * mirror is a negative scale, and a negative scale is not a font size, so
+   * `transformSpec` would hand the rasterizer `fontSizePx: -48`.
+   */
+  private textPreviewable(target: TransformTarget, t: DocTransform): boolean {
+    const uniform = t.scaleY === undefined || Math.abs(t.scaleY - t.scale) <= 1e-4;
+    return isTextLayer(target.layer) && uniform && !isMirrored(t) && !target.restTexture;
   }
 
   /** Commit the transform (history entry covers the whole layer). */
@@ -1912,37 +1960,26 @@ export class PaintEngine {
       const warpMoved = !!s.warp && this.warpMovedFrom(s.bounds, s.warp);
       const affineMoved =
         dx !== 0 || dy !== 0 || scale !== 1 || rotation !== 0 || (scaleY !== undefined && scaleY !== 1);
+      // One gesture ⇒ one undo step, however many layers moved.
       if (quadMoved || warpMoved) {
         // Distort/warp always bake to pixels (no resolution-independent text path).
         this.record(warpMoved ? 'warp' : 'distort', warpMoved ? { points: s.warp } : { corners: s.quad });
-        const after = this.readLayerRegion(s.layer, this.fullRect());
-        if (isTextLayer(s.layer) || isPathLayer(s.layer)) {
-          this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
-        } else {
-          const base = this.buildRegionEntry(s.layer, this.fullRect(), s.before, after);
-          this.history.push(
-            s.heightContent ? this.withHeightHistory(base, s.layer.id, s.heightBefore) : base,
-          );
-        }
+        this.history.transact(() => {
+          for (const target of s.targets) this.commitTransformedPixels(target);
+        });
       } else if (affineMoved) {
         this.record('transform', { t: s.t });
-        if (isTextLayer(s.layer) && !nonUniform) {
-          // Text stays resolution-independent: bake the transform into the specs
-          // and re-rasterize crisply (rather than keeping the stretched preview).
-          this.commitTextTransform(s);
-        } else {
-          const after = this.readLayerRegion(s.layer, this.fullRect());
-          if (isTextLayer(s.layer) || isPathLayer(s.layer)) {
-            // A non-uniform text stretch can't be a font size, and path layers
-            // don't (yet) transform their specs → bake to pixels.
-            this.pushRasterizingEntry(s.layer, this.fullRect(), s.before, after);
-          } else {
-            const base = this.buildRegionEntry(s.layer, this.fullRect(), s.before, after);
-            this.history.push(
-              s.heightContent ? this.withHeightHistory(base, s.layer.id, s.heightBefore) : base,
-            );
+        this.history.transact(() => {
+          for (const target of s.targets) {
+            if (isTextLayer(target.layer) && !nonUniform) {
+              // Text stays resolution-independent: bake the transform into the
+              // specs and re-rasterize crisply (not the stretched preview).
+              this.commitTextTransform(target, s.t);
+            } else {
+              this.commitTransformedPixels(target);
+            }
           }
-        }
+        });
       }
       this.disposeTransformTargets(s);
     }
@@ -1953,19 +1990,41 @@ export class PaintEngine {
   }
 
   /**
+   * Bake one target's transformed pixels into its layer and push the matching
+   * history entry. Text/path layers rasterize (their objects can't express the
+   * transform); everything else is a region entry, wrapped to carry the impasto
+   * field when the layer has relief.
+   */
+  private commitTransformedPixels(target: TransformTarget): void {
+    const after = this.readLayerRegion(target.layer, this.fullRect());
+    if (isTextLayer(target.layer) || isPathLayer(target.layer)) {
+      // A non-uniform text stretch can't be a font size, and path layers don't
+      // (yet) transform their specs → bake to pixels.
+      this.pushRasterizingEntry(target.layer, this.fullRect(), target.before, after);
+      return;
+    }
+    const base = this.buildRegionEntry(target.layer, this.fullRect(), target.before, after);
+    this.history.push(
+      target.heightContent
+        ? this.withHeightHistory(base, target.layer.id, target.heightBefore)
+        : base,
+    );
+  }
+
+  /**
    * Apply a (uniform-scale) DocTransform to each text object and re-rasterize, so
    * a moved/scaled/rotated text layer stays crisp and editable. One undo entry
    * restores both the pixels and the pre-transform specs.
    */
-  private commitTextTransform(s: NonNullable<typeof this.transformState>): void {
-    const layer = s.layer;
+  private commitTextTransform(target: TransformTarget, t: DocTransform): void {
+    const layer = target.layer;
     const prevTexts = layer.texts!;
-    const newTexts = prevTexts.map((spec) => this.transformSpec(spec, s.t));
+    const newTexts = prevTexts.map((spec) => this.transformSpec(spec, t));
     layer.texts = newTexts;
     layer.name = this.textLayerName(newTexts);
     this.renderTextLayer(layer);
     const after = this.readLayerRegion(layer, this.fullRect());
-    const entry = this.buildRegionEntry(layer, this.fullRect(), s.before, after);
+    const entry = this.buildRegionEntry(layer, this.fullRect(), target.before, after);
     this.history.push({
       bytes: entry.bytes,
       undo: () => {
@@ -2016,7 +2075,7 @@ export class PaintEngine {
     if (!s) return;
     this.transformState = null;
     if (!this.contextLost) {
-      this.writeLayerRegion(s.layer, this.fullRect(), s.before);
+      for (const t of s.targets) this.writeLayerRegion(t.layer, this.fullRect(), t.before);
       if (s.savedSelection) {
         this.selectionBase = s.savedSelection;
         this.uploadSelectionMask(s.savedSelection);
@@ -2029,23 +2088,41 @@ export class PaintEngine {
   }
 
   private disposeTransformTargets(s: NonNullable<typeof this.transformState>): void {
-    this.gl.deleteFramebuffer(s.contentFramebuffer);
-    this.gl.deleteTexture(s.contentTexture);
-    if (s.restFramebuffer) this.gl.deleteFramebuffer(s.restFramebuffer);
-    if (s.restTexture) this.gl.deleteTexture(s.restTexture);
+    for (const t of s.targets) {
+      this.gl.deleteFramebuffer(t.contentFramebuffer);
+      this.gl.deleteTexture(t.contentTexture);
+      if (t.restFramebuffer) this.gl.deleteFramebuffer(t.restFramebuffer);
+      if (t.restTexture) this.gl.deleteTexture(t.restTexture);
+    }
   }
 
   private redrawTransformed(): void {
     const s = this.transformState;
     if (!s) return;
+    for (const target of s.targets) {
+      if (this.textPreviewable(target, s.t)) this.previewTextTransform(target, s.t);
+      else this.redrawTransformedTarget(target);
+    }
+    // Move the impasto height fields in step, so relief stays glued to the paint.
+    // Their own dedicated shader (not the colour compositor) transforms the R
+    // channel raw — mirroring the pixel geometry above. Every target moves
+    // through the same cells, because one gesture drives them all.
+    if (s.targets.some((t) => t.heightContent)) {
+      this.heightRenderer.redrawFieldTransform(this.heightTransformCells());
+    }
+  }
+
+  private redrawTransformedTarget(target: TransformTarget): void {
+    const s = this.transformState;
+    if (!s) return;
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, s.layer.framebuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.layer.framebuffer);
     gl.viewport(0, 0, this.doc.width, this.doc.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (s.restTexture) {
-      this.compositor.drawTextureOnto(s.layer.framebuffer, s.restTexture, this.doc, 1, 'normal');
+    if (target.restTexture) {
+      this.compositor.drawTextureOnto(target.layer.framebuffer, target.restTexture, this.doc, 1, 'normal');
     }
     const { width: w, height: h } = this.doc;
     const b = s.bounds;
@@ -2067,21 +2144,16 @@ export class PaintEngine {
             toClip(this.sampleWarp(pts, u0, v0)), toClip(this.sampleWarp(pts, u1, v0)),
             toClip(this.sampleWarp(pts, u1, v1)), toClip(this.sampleWarp(pts, u0, v1)),
           ];
-          this.compositor.drawTextureDistorted(s.layer.framebuffer, s.contentTexture, this.doc, uvRect, clip);
+          this.compositor.drawTextureDistorted(target.layer.framebuffer, target.contentTexture, this.doc, uvRect, clip);
         }
       }
     } else if (s.quad) {
       const uvRect: [number, number, number, number] = [b.x / w, b.y / h, b.width / w, b.height / h];
       const clip = s.quad.map(toClip);
-      this.compositor.drawTextureDistorted(s.layer.framebuffer, s.contentTexture, this.doc, uvRect, clip);
+      this.compositor.drawTextureDistorted(target.layer.framebuffer, target.contentTexture, this.doc, uvRect, clip);
     } else {
-      this.compositor.drawTextureTransformed(s.layer.framebuffer, s.contentTexture, this.doc, s.t);
+      this.compositor.drawTextureTransformed(target.layer.framebuffer, target.contentTexture, this.doc, s.t);
     }
-
-    // Move the impasto height field in step, so relief stays glued to the paint.
-    // Its own dedicated shader (not the colour compositor) transforms the R
-    // channel raw — mirroring the pixel geometry above.
-    if (s.heightContent) this.heightRenderer.redrawFieldTransform(this.heightTransformCells());
   }
 
   /** The current transform expressed as HeightRenderer cells (unit-square→clip
@@ -2982,6 +3054,7 @@ export class PaintEngine {
       case 'duplicateLayer': this.duplicateLayer(a.id as string, a.newId as string); break;
       case 'moveLayer': this.moveLayer(a.id as string, a.delta as 1 | -1); break;
       case 'moveNodeTo': this.moveNodeTo(a.id as string, a.parentId as string | null, a.index as number); break;
+      case 'moveNodesTo': this.moveNodesTo(a.ids as string[], a.parentId as string | null, a.index as number); break;
       case 'groupLayer': this.groupLayer(a.id as string, a.groupId as string); break;
       case 'groupLayers': this.groupLayers(a.ids as string[], a.groupId as string); break;
       case 'ungroupLayer': this.ungroupLayer(a.id as string); break;
@@ -4630,6 +4703,15 @@ export class PaintEngine {
     this.layersChanged();
   }
 
+  /**
+   * Run several layer operations as ONE undo step (multi-layer select →
+   * duplicate / merge / lock / delete). The ops record themselves for replay
+   * as usual; only the history entries collapse.
+   */
+  batchHistory(fn: () => void): void {
+    this.history.transact(fn);
+  }
+
   duplicateLayer(id: string, newId?: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
@@ -4743,6 +4825,56 @@ export class PaintEngine {
       undo: () => this.restoreStructure(before),
       redo: () => this.restoreStructure(after),
     });
+  }
+
+  /**
+   * Move several nodes into `parentId` at engine `index` as one block, keeping
+   * their relative stacking — the multi-select drag-reorder. `ids` arrive in
+   * DISPLAY order (top-first, as the panel lists them); a scattered selection
+   * therefore lands contiguous at the drop point, like Photoshop.
+   *
+   * Done as one splice rather than N single moves: each removal shifts the
+   * indices the drop was measured against, and composing the single-node
+   * primitive silently reverses the run when it travels upward.
+   */
+  moveNodesTo(ids: string[], parentId: string | null, index: number): void {
+    if (this.contextLost || this.activeStroke) return;
+    const dest = this.containerOf(parentId);
+    if (!dest) return;
+    if (parentId !== null && ids.includes(parentId)) return; // a group can't hold itself
+    const wanted = new Set(ids);
+    const picks = ids
+      .map((id) => this.findNode(id))
+      .filter((loc): loc is NonNullable<ReturnType<PaintEngine['findNode']>> => !!loc)
+      .filter((loc) => !(isGroup(loc.node) && parentId !== null)) // groups stay single-level
+      // A child of a group that is itself moving travels inside it — selecting
+      // a group and its contents must not empty the group onto the top level.
+      .filter((loc) => !(loc.parent && wanted.has(loc.parent.id)));
+    if (picks.length === 0) return;
+    if (picks.length === 1) {
+      this.moveNodeTo(picks[0].node.id, parentId, index);
+      return;
+    }
+
+    const before = this.captureStructure();
+    const moving = new Set(picks.map((p) => p.node.id));
+    // Nodes pulled out from below the insert point shift it down by that many.
+    const shift = dest.slice(0, index).filter((n) => moving.has(n.id)).length;
+    for (const p of picks) {
+      const loc = this.findNode(p.node.id);
+      if (loc) loc.container.splice(loc.index, 1);
+    }
+    const block = picks.map((p) => p.node).reverse(); // top-first display → bottom-to-top engine
+    dest.splice(Math.max(0, Math.min(index - shift, dest.length)), 0, ...block);
+    this.record('moveNodesTo', { ids, parentId, index });
+    this.activeLayerId = picks[0].node.id;
+    const after = this.captureStructure();
+    this.history.push({
+      bytes: 64,
+      undo: () => this.restoreStructure(before),
+      redo: () => this.restoreStructure(after),
+    });
+    this.layersChanged();
   }
 
   private applyMoveTo(id: string, parentId: string | null, index: number): boolean {

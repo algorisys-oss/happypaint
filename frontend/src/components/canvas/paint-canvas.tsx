@@ -17,6 +17,7 @@ import {
 } from '../../state/guides-store';
 import { applyTransform, buildSymmetryTransforms } from '../../engine/brush/symmetry';
 import { registerClipboardHandler } from '../../state/clipboard-store';
+import { selectedTransformableIds } from '../../state/layer-selection';
 import {
   applyDocTransform,
   boundsCorners,
@@ -1475,9 +1476,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       commitLayerProps: (id, before, after) => engine.commitLayerProps(id, before, after),
       addLayer: () => engine.addLayer(),
       deleteLayer: (id) => engine.deleteLayer(id),
+      batchHistory: (fn) => engine.batchHistory(fn),
       duplicateLayer: (id) => engine.duplicateLayer(id),
       moveLayer: (id, delta) => engine.moveLayer(id, delta),
       moveNodeTo: (id, parentId, index) => engine.moveNodeTo(id, parentId, index),
+      moveNodesTo: (ids, parentId, index) => engine.moveNodesTo(ids, parentId, index),
       mergeDown: (id) => engine.mergeDown(id),
       clearLayer: (id) => {
         finalizeMoveSession?.(); // else an armed Move session blocks the clear
@@ -2443,7 +2446,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     const ensureXform = (): DocTransform | null => {
       if (!xform) {
-        engine.beginTransform();
+        // The Layers panel's multi-selection moves as one; an empty or
+        // all-ineligible selection falls back to the active layer.
+        engine.beginTransform(selectedTransformableIds());
         if (!engine.moveActive) return null; // e.g. hidden layer
         xform = { dx: 0, dy: 0, scale: 1, rotation: 0 };
         setTransformPending(true);

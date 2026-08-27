@@ -29,6 +29,8 @@ import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Type from 'lucide-solid/icons/type';
 import Spline from 'lucide-solid/icons/spline';
+import Search from 'lucide-solid/icons/search';
+import Filter from 'lucide-solid/icons/filter';
 import X from 'lucide-solid/icons/x';
 import type { BlendMode } from '../../engine/layer';
 import type { LayerMeta } from '../../state/document-store';
@@ -44,6 +46,8 @@ import {
   layerThumbnail,
   mergeDown,
   moveNodeTo,
+  moveNodesTo,
+  batchHistory,
   rasterizePathLayer,
   rasterizeTextLayer,
   selectLayerOpaque,
@@ -73,6 +77,24 @@ import {
   commitAdjustmentParams,
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
+import {
+  clearLayerSelection as clearSelection,
+  selectedLayerIds as selectedIds,
+  selectionAnchor as anchorId,
+  setSelectedLayerIds as setSelectedIds,
+  setSelectionAnchor as setAnchorId,
+  toggleLayerSelected as toggleSelected,
+} from '../../state/layer-selection';
+import {
+  ATTR_LABELS,
+  EMPTY_FILTER,
+  KIND_LABELS,
+  filterActive,
+  filterTree,
+  type LayerFilter,
+  type LayerFilterAttr,
+  type LayerFilterKind,
+} from '../../state/layer-filter';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
 import { dockInsertIndex, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -97,8 +119,13 @@ const fromHex = (hex: string): [number, number, number] => {
  * Metadata only; pixels stay in the engine. Rows expose their actions through
  * a Procreate-style context menu (⋯ button / right-click), reorder via a
  * pointer-drag grip handle, and Procreate-style swipe gestures: swipe a row
- * LEFT for Lock / Duplicate / Delete, swipe RIGHT to multi-select (the header
- * bar then offers Group / Delete). Works with mouse, pen, and touch.
+ * LEFT for Lock / Duplicate / Delete. Works with mouse, pen, and touch.
+ *
+ * Several rows can be selected at once — swipe RIGHT (touch), or Ctrl/⌘-click
+ * to toggle and Shift-click to extend a range (desktop). The bar above the
+ * list then acts on the whole set: group, merge, duplicate, lock, hide,
+ * delete; dragging any selected row's grip reorders them together. Each of
+ * those is ONE undo step, not one per layer (`batchHistory`).
  */
 
 const THUMB_W = 44;
@@ -481,14 +508,20 @@ function flatRows(): Array<{
   engIndex: number;
 }> {
   const out: ReturnType<typeof flatRows> = [];
-  const top = documentState.layers; // bottom-to-top
-  for (let i = top.length - 1; i >= 0; i--) {
-    const n = top[i];
-    out.push({ id: n.id, node: n, depth: 0, parentId: null, engIndex: i });
+  const real = documentState.layers; // bottom-to-top, the engine's own order
+  const shown = visibleLayers(); // the same tree with filtered-out rows removed
+  // `engIndex` has to stay an index into the REAL container — it's what a drop
+  // is converted into — so it's looked up by id rather than taken from the
+  // filtered array's position. Identical arrays when no filter is active.
+  const indexIn = (id: string, siblings: LayerMeta[]) => siblings.findIndex((n) => n.id === id);
+  for (let i = shown.length - 1; i >= 0; i--) {
+    const n = shown[i];
+    out.push({ id: n.id, node: n, depth: 0, parentId: null, engIndex: indexIn(n.id, real) });
     if (n.children) {
+      const realKids = real.find((x) => x.id === n.id)?.children ?? [];
       for (let j = n.children.length - 1; j >= 0; j--) {
         const c = n.children[j];
-        out.push({ id: c.id, node: c, depth: 1, parentId: n.id, engIndex: j });
+        out.push({ id: c.id, node: c, depth: 1, parentId: n.id, engIndex: indexIn(c.id, realKids) });
       }
     }
   }
@@ -530,7 +563,15 @@ function onDragMove(e: PointerEvent): void {
 function onDragEnd(): void {
   const t = dropTarget();
   const id = dragId();
-  if (id && t) moveNodeTo(id, t.parentId, t.index);
+  if (id && t) {
+    // Dragging a row that's part of the selection carries the whole set, so
+    // several layers reorder in one gesture (and one undo step). Grabbing a row
+    // outside it moves that row alone — without dropping the set, which would
+    // retract the action bar and shift every row mid-drag.
+    const ids = selectedIds().has(id) ? selectedRows().map((r) => r.id) : [id];
+    if (ids.length > 1) moveNodesTo(ids, t.parentId, t.index);
+    else moveNodeTo(id, t.parentId, t.index);
+  }
   setDragId(null);
   setDropTarget(null);
   window.removeEventListener('pointermove', onDragMove);
@@ -539,6 +580,9 @@ function onDragEnd(): void {
 }
 
 function startDrag(id: string, e: PointerEvent): void {
+  // A drop position is meaningless in a filtered list — the row above may not
+  // be the layer above. Photoshop disables reorder while filtering too.
+  if (isFiltering()) return;
   e.preventDefault();
   e.stopPropagation();
   setActiveLayer(id);
@@ -556,7 +600,44 @@ function startDrag(id: string, e: PointerEvent): void {
 // detection only claims the gesture once it's clearly horizontal.
 const ACTIONS_W = 140; // px revealed by a left swipe
 const SWIPE_THRESHOLD = 48;
-const [selectedIds, setSelectedIds] = createSignal<Set<string>>(new Set());
+
+// ── Search & filter (Photoshop's layer filter bar) ──
+// The rules live in state/layer-filter.ts; the panel only holds the state and
+// draws the controls. Everything downstream — the rendered list, `flatRows`,
+// range selection, drop targets, the multi-select bar — reads the FILTERED
+// tree, so nothing can act on a layer the artist can't see.
+const [filterBar, setFilterBar] = createSignal(false);
+const [filterQuery, setFilterQuery] = createSignal('');
+const [filterKinds, setFilterKinds] = createSignal<LayerFilterKind[]>([]);
+const [filterAttrs, setFilterAttrs] = createSignal<LayerFilterAttr[]>([]);
+const [filterMenu, setFilterMenu] = createSignal(false);
+
+const layerFilter = (): LayerFilter => ({
+  query: filterQuery(),
+  kinds: filterKinds(),
+  attrs: filterAttrs(),
+});
+const isFiltering = () => filterActive(layerFilter());
+const filterCount = () => filterKinds().length + filterAttrs().length;
+
+/** The tree as the panel shows it — filtered, or the real one when it isn't. */
+const visibleLayers = (): LayerMeta[] =>
+  filterTree(documentState.layers, layerFilter(), selectedIds());
+
+function clearFilter(): void {
+  setFilterQuery(EMPTY_FILTER.query);
+  setFilterKinds([]);
+  setFilterAttrs([]);
+  setFilterMenu(false);
+}
+
+function toggleKind(k: LayerFilterKind): void {
+  setFilterKinds((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]));
+}
+
+function toggleAttr(a: LayerFilterAttr): void {
+  setFilterAttrs((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]));
+}
 const [revealedId, setRevealedId] = createSignal<string | null>(null);
 const [swipe, setSwipe] = createSignal<{ id: string; dx: number } | null>(null);
 let swipeStart: {
@@ -568,17 +649,121 @@ let swipeStart: {
 } | null = null;
 let justSwiped = false;
 
-function toggleSelected(id: string): void {
-  setSelectedIds((prev) => {
-    const next = new Set(prev);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
-  });
+
+/**
+ * Click selection (desktop): a plain click replaces the set, Ctrl/⌘-click
+ * toggles one row, Shift-click extends from the anchor — the last row picked
+ * without Shift. Ranges run over the DISPLAYED order, so a range across a
+ * group takes the group and its children, exactly as it looks.
+ *
+ * Ctrl/⌘-click on the *thumbnail* still selects the layer's pixels; that
+ * handler stops the event before it reaches the row.
+ */
+function selectRangeTo(id: string): void {
+  const rows = flatRows();
+  const from = anchorId() ?? documentState.activeLayerId ?? id;
+  const a = rows.findIndex((r) => r.id === from);
+  const b = rows.findIndex((r) => r.id === id);
+  if (a < 0 || b < 0) {
+    toggleSelected(id);
+    return;
+  }
+  const [lo, hi] = a <= b ? [a, b] : [b, a];
+  setSelectedIds(new Set(rows.slice(lo, hi + 1).map((r) => r.id)));
 }
 
-function clearSelection(): void {
-  setSelectedIds(new Set<string>());
+function onRowClick(id: string, e: MouseEvent): void {
+  if (e.shiftKey) {
+    selectRangeTo(id);
+  } else if (e.ctrlKey || e.metaKey) {
+    // The active row already reads as "current", so the FIRST Ctrl-click
+    // extends from it — otherwise clicking A then Ctrl-clicking B leaves a set
+    // holding B alone, which is not what either app or artist means by it.
+    const active = documentState.activeLayerId;
+    if (selectedIds().size === 0 && active && active !== id) setSelectedIds(new Set([active, id]));
+    else toggleSelected(id);
+    setAnchorId(id);
+  } else {
+    clearSelection();
+    setAnchorId(id);
+  }
+  setActiveLayer(id);
+}
+
+// ── Multi-selection actions (the bar above the list) ──
+// Every one of these is several engine calls but a single thing the artist
+// did, so they run inside `batchHistory` — one undo brings it all back.
+
+/** Selected rows in display order (top-first); ids that vanished drop out. */
+function selectedRows(): ReturnType<typeof flatRows> {
+  const ids = selectedIds();
+  return flatRows().filter((r) => ids.has(r.id));
+}
+
+/** Just the paint layers of the selection — groups can't be duplicated/locked. */
+function selectedLayerRows(): ReturnType<typeof flatRows> {
+  return selectedRows().filter((r) => r.node.kind === 'layer');
+}
+
+/**
+ * The selection as a mergeable run, top-first, or null. Merging folds each
+ * layer into the one below it, so the set has to be ≥2 paint layers, in one
+ * container, adjacent in the stack — and every row below the top one must
+ * have pixels to receive (an adjustment layer has none).
+ */
+function mergeableRun(): ReturnType<typeof flatRows> | null {
+  const rows = flatRows();
+  const picked = rows.filter((r) => selectedIds().has(r.id));
+  if (picked.length < 2) return null;
+  if (picked.some((r) => r.node.kind !== 'layer')) return null;
+  if (picked.some((r) => r.parentId !== picked[0].parentId)) return null;
+  const first = rows.indexOf(picked[0]);
+  for (let i = 0; i < picked.length; i += 1) if (rows[first + i] !== picked[i]) return null;
+  if (picked.slice(1).some((r) => r.node.adjustmentKind)) return null;
+  return picked;
+}
+
+const allSelectedLocked = () => {
+  const rows = selectedLayerRows();
+  return rows.length > 0 && rows.every((r) => r.node.locked);
+};
+
+const allSelectedHidden = () => {
+  const rows = selectedRows();
+  return rows.length > 0 && rows.every((r) => !r.node.visible);
+};
+
+function duplicateSelected(): void {
+  const rows = selectedLayerRows();
+  if (!rows.length) return;
+  batchHistory(() => {
+    for (const r of rows) duplicateLayer(r.id);
+  });
+  clearSelection();
+}
+
+function mergeSelected(): void {
+  const run = mergeableRun();
+  if (!run) return;
+  batchHistory(() => {
+    // Each call folds a row into the next one down, which is the next selected
+    // row — so the whole run collapses into the bottom-most layer.
+    for (let i = 0; i < run.length - 1; i += 1) mergeDown(run[i].id);
+  });
+  clearSelection();
+}
+
+/** Lock or unlock the whole selection (lock isn't an undo step, as elsewhere). */
+function setSelectedLocked(locked: boolean): void {
+  for (const r of selectedLayerRows()) if (!!r.node.locked !== locked) toggleLocked(r.id);
+}
+
+function setSelectedVisible(visible: boolean): void {
+  const rows = selectedRows().filter((r) => !!r.node.visible !== visible);
+  if (!rows.length) return;
+  batchHistory(() => {
+    for (const r of rows) commitLayerProps(r.id, { visible: r.node.visible }, { visible });
+  });
 }
 
 function onSwipeMove(e: PointerEvent): void {
@@ -635,6 +820,9 @@ function endSwipeTracking(): void {
 function startSwipe(id: string, e: PointerEvent): void {
   if (e.button !== 0 && e.pointerType === 'mouse') return;
   if ((e.target as HTMLElement).closest('button, input, select')) return;
+  // A Shift-click extends the selection; without this the browser also drags a
+  // text range across the layer names it passes over.
+  if (e.shiftKey) e.preventDefault();
   swipeStart = { id, x: e.clientX, y: e.clientY, axis: null, revealed0: revealedId() === id };
   window.addEventListener('pointermove', onSwipeMove, { passive: false });
   window.addEventListener('pointerup', onSwipeUp);
@@ -647,7 +835,10 @@ function groupSelected(): void {
 }
 
 function deleteSelected(): void {
-  for (const id of selectedIds()) deleteLayer(id);
+  const ids = [...selectedIds()];
+  batchHistory(() => {
+    for (const id of ids) deleteLayer(id);
+  });
   clearSelection();
 }
 
@@ -780,7 +971,7 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
           transform: `translateX(${tx()}px)`,
         }}
         onPointerDown={(e) => startSwipe(node().id, e)}
-        onClick={() => {
+        onClick={(e) => {
           if (justSwiped) {
             justSwiped = false;
             return;
@@ -790,7 +981,7 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
             return;
           }
           setRevealedId(null);
-          setActiveLayer(node().id);
+          onRowClick(node().id, e);
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -800,7 +991,8 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
       >
         <button
           class="button button--icon button--bare layer-row__grip"
-          data-tip="Drag to reorder"
+          disabled={isFiltering()}
+          data-tip={isFiltering() ? 'Clear the filter to reorder' : 'Drag to reorder'}
           aria-label="Drag to reorder"
           onPointerDown={(e) => startDrag(node().id, e)}
           onClick={(e) => e.stopPropagation()}
@@ -1198,8 +1390,8 @@ const LayerPanel: Component = () => {
   // Opacity the slider held when the current drag began — committed as one undo
   // step on release (onChange), while onInput updates live without history.
   let opacityBaseline: number | null = null;
-  // Top first at every level.
-  const reversedTop = () => [...documentState.layers].reverse();
+  // Top first at every level, and only what the filter lets through.
+  const reversedTop = () => [...visibleLayers()].reverse();
   const [adjMenu, setAdjMenu] = createSignal(false);
 
   // Dockable: drag the header to tear the panel off into a floating window;
@@ -1275,6 +1467,20 @@ const LayerPanel: Component = () => {
           </div>
           <button
             class="button button--icon"
+            classList={{ 'is-active': filterBar() || isFiltering() }}
+            data-tip="Search & filter layers"
+            aria-label="Search and filter layers"
+            aria-pressed={filterBar()}
+            onClick={() => {
+              const open = !filterBar();
+              setFilterBar(open);
+              if (!open) clearFilter(); // closing the bar shouldn't leave rows hidden
+            }}
+          >
+            <Search size={ICON} />
+          </button>
+          <button
+            class="button button--icon"
             data-tip="Merge visible to new layer"
             aria-label="Merge visible to new layer"
             onClick={() => stampVisible()}
@@ -1295,9 +1501,82 @@ const LayerPanel: Component = () => {
         </div>
       </header>
 
-      <Show when={selectedIds().size > 0}>
+      <Show when={filterBar()}>
+        <div class="layer-panel__filter">
+          <input
+            class="layer-panel__filter-input"
+            type="search"
+            placeholder="Search layers…"
+            aria-label="Search layers by name"
+            value={filterQuery()}
+            ref={(el) => queueMicrotask(() => el.focus())}
+            onInput={(e) => setFilterQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation(); // the editor's single-key shortcuts must not fire here
+              if (e.key === 'Escape') {
+                clearFilter();
+                setFilterBar(false);
+              }
+            }}
+          />
+          <div class="layer-panel__filter-menu-wrap">
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': filterMenu() || filterCount() > 0 }}
+              data-tip="Filter by kind or attribute"
+              aria-label="Filter by kind or attribute"
+              aria-pressed={filterMenu()}
+              onClick={() => setFilterMenu((v) => !v)}
+            >
+              <Filter size={ICON} />
+              <Show when={filterCount() > 0}>
+                <span class="layer-panel__filter-count">{filterCount()}</span>
+              </Show>
+            </button>
+            <Show when={filterMenu()}>
+              <div class="layer-panel__filter-menu" role="group" aria-label="Layer filters">
+                <p class="layer-panel__filter-heading">Kind</p>
+                <For each={KIND_LABELS}>
+                  {(k) => (
+                    <label class="layer-panel__filter-item">
+                      <input
+                        type="checkbox"
+                        checked={filterKinds().includes(k.id)}
+                        onChange={() => toggleKind(k.id)}
+                      />
+                      {k.label}
+                    </label>
+                  )}
+                </For>
+                <p class="layer-panel__filter-heading">Attribute</p>
+                <For each={ATTR_LABELS}>
+                  {(a) => (
+                    <label class="layer-panel__filter-item">
+                      <input
+                        type="checkbox"
+                        checked={filterAttrs().includes(a.id)}
+                        onChange={() => toggleAttr(a.id)}
+                      />
+                      {a.label}
+                    </label>
+                  )}
+                </For>
+                <button
+                  class="button button--small button--ghost layer-panel__filter-clear"
+                  disabled={!isFiltering()}
+                  onClick={() => clearFilter()}
+                >
+                  Clear filter
+                </button>
+              </div>
+            </Show>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={selectedRows().length > 0}>
         <div class="layer-panel__multibar">
-          <span class="layer-panel__multibar-count">{selectedIds().size} selected</span>
+          <span class="layer-panel__multibar-count">{selectedRows().length} selected</span>
           <button
             class="button button--small"
             disabled={selectedIds().size < 2}
@@ -1306,6 +1585,45 @@ const LayerPanel: Component = () => {
           >
             <FolderPlus size={ICON} />
             Group
+          </button>
+          <button
+            class="button button--small"
+            disabled={!mergeableRun()}
+            data-tip={
+              mergeableRun()
+                ? 'Merge selected layers into one'
+                : 'Merge needs two or more stacked paint layers, next to each other'
+            }
+            onClick={() => mergeSelected()}
+          >
+            <Merge size={ICON} />
+            Merge
+          </button>
+          <button
+            class="button button--small"
+            disabled={selectedLayerRows().length === 0}
+            data-tip="Duplicate selected layers"
+            onClick={() => duplicateSelected()}
+          >
+            <Copy size={ICON} />
+            Duplicate
+          </button>
+          <button
+            class="button button--small"
+            disabled={selectedLayerRows().length === 0}
+            data-tip={allSelectedLocked() ? 'Unlock selected layers' : 'Lock selected layers'}
+            onClick={() => setSelectedLocked(!allSelectedLocked())}
+          >
+            {allSelectedLocked() ? <LockOpen size={ICON} /> : <Lock size={ICON} />}
+            {allSelectedLocked() ? 'Unlock' : 'Lock'}
+          </button>
+          <button
+            class="button button--small"
+            data-tip={allSelectedHidden() ? 'Show selected layers' : 'Hide selected layers'}
+            onClick={() => setSelectedVisible(allSelectedHidden())}
+          >
+            {allSelectedHidden() ? <Eye size={ICON} /> : <EyeOff size={ICON} />}
+            {allSelectedHidden() ? 'Show' : 'Hide'}
           </button>
           <button
             class="button button--small button--danger"
@@ -1334,6 +1652,14 @@ const LayerPanel: Component = () => {
             </>
           )}
         </For>
+        <Show when={isFiltering() && reversedTop().length === 0}>
+          <p class="layer-panel__filter-empty">
+            No layers match.{' '}
+            <button class="layer-panel__filter-reset" onClick={() => clearFilter()}>
+              Clear filter
+            </button>
+          </p>
+        </Show>
       </div>
 
       <Show when={active()}>

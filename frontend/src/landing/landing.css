@@ -15,6 +15,11 @@
   --fg: #f2f2f2;
   --fg-muted: #a0a0a0;
   --accent: #4c8dff;
+  /* The link/brand accent has to stay light enough to read as text on the dark
+     page (5.4:1 on --bg). White text ON it is only 3.2:1, so a filled button
+     needs its own, deeper blue — 5.2:1 with white, 4.6:1 while hovered. One
+     value for both themes: it reads as the brand blue against either page. */
+  --accent-btn: #2a68d8;
   --border: #333;
   --radius: 8px;
   --on-accent: #fff;
@@ -35,7 +40,9 @@
   --fg: #1d1d1f;
   --fg-muted: #5c5c62; /* darkened from the app's #6e6e73: this sits on --bg at
                           body size and needs 4.5:1, which #6e6e73 misses. */
-  --accent: #2f74e8;
+  --accent: #2461cc; /* #2f74e8 was only 3.93:1 on --bg at body size — link text
+                        has to clear 4.5:1. This reads as the same blue: 5.1:1
+                        on --bg, 5.7:1 on --bg-elevated. */
   --border: #d9d9de;
   color-scheme: light;
 }
@@ -47,7 +54,7 @@
     --bg-elevated: #ffffff;
     --fg: #1d1d1f;
     --fg-muted: #5c5c62;
-    --accent: #2f74e8;
+    --accent: #2461cc; /* see the note in :root[data-theme='light'] */
     --border: #d9d9de;
     color-scheme: light;
   }
@@ -110,19 +117,45 @@ a { color: var(--accent); }
 .brand img { width: 30px; height: 30px; }
 .brand b { color: var(--accent); }
 
+/* Matches the badge in the app's gallery header. The app's version shimmers
+   between --accent and #8b5cf6; both are too light to carry white at 0.72rem
+   (3.2:1 and 4.2:1), so the landing page uses the same blue→violet sweep a
+   couple of stops deeper — 5.2:1 at its lightest. The reduced-motion rule at
+   the end of this file stops the shimmer. */
+.beta-tag {
+  display: inline-block;
+  padding: 0.16em 0.55em;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fff;
+  background: linear-gradient(120deg, var(--accent-btn), #6435c9, var(--accent-btn));
+  background-size: 200% 100%;
+  box-shadow: 0 1px 6px rgba(42, 104, 216, 0.45);
+  animation: beta-tag-shimmer 6s linear infinite;
+}
+
+@keyframes beta-tag-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
 .site-nav {
   display: flex;
   align-items: center;
   gap: var(--s2);
 }
 
-.site-nav a {
+.site-nav a:not(.btn) {
   color: var(--fg-muted);
   text-decoration: none;
   padding: 0.4rem 0.2rem;
 }
 
-.site-nav a:hover { color: var(--fg); }
+.site-nav a:not(.btn):hover { color: var(--fg); }
 
 @media (max-width: 560px) {
   .site-nav .nav-hide { display: none; }
@@ -144,8 +177,11 @@ a { color: var(--accent); }
   white-space: nowrap;
 }
 
+/* `.site-nav a` outranks `.btn--primary` on specificity, so a button inside the
+   nav used to be painted with the nav's muted grey — 1.2:1 against the accent,
+   all but unreadable. Hence the `:not(.btn)` on the rule above. */
 .btn--primary {
-  background: var(--accent);
+  background: var(--accent-btn);
   color: var(--on-accent);
 }
 
@@ -249,6 +285,16 @@ a { color: var(--accent); }
   border: 1px solid var(--border);
 }
 
+.feature__figure {
+  margin: 0;
+}
+
+.feature__figure figcaption {
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
 /* ── Everything-else grid ───────────────────────────────────────────── */
 
 .more {
@@ -335,6 +381,12 @@ a { color: var(--accent); }
   justify-content: space-between;
   color: var(--fg-muted);
   font-size: 0.92rem;
+}
+
+.site-foot__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
 }
 
 .site-foot nav {

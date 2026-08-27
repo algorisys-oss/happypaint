@@ -1,0 +1,90 @@
+import { describe, expect, test } from 'bun:test';
+import type { LayerMeta } from '../engine/paint-engine';
+import { transformableIds } from './layer-selection';
+
+/**
+ * `transformableIds` decides what the Move tool is allowed to pick up. Getting
+ * it wrong either drops a layer the artist selected (a transform that silently
+ * leaves part of the drawing behind) or grabs one they locked on purpose.
+ *
+ * Run with `bun run test` (from `frontend/`).
+ */
+
+let n = 0;
+function layer(name: string, extra: Partial<LayerMeta> = {}): LayerMeta {
+  return {
+    id: name,
+    name,
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    kind: 'layer',
+    clipped: false,
+    locked: false,
+    alphaLock: false,
+    inheritAlpha: false,
+    hasMask: false,
+    maskActive: false,
+    maskEnabled: true,
+    ...extra,
+  };
+}
+const group = (name: string, children: LayerMeta[], extra: Partial<LayerMeta> = {}): LayerMeta =>
+  layer(name, { kind: 'group', children, ...extra });
+
+const tree = (): LayerMeta[] => [
+  layer('bg'),
+  group('folder', [layer('inner1'), layer('inner2')]),
+  layer('locked', { locked: true }),
+  layer('hidden', { visible: false }),
+  layer('top'),
+];
+
+describe('transformableIds', () => {
+  test('an empty selection transforms nothing', () => {
+    expect(transformableIds(tree(), new Set())).toEqual([]);
+  });
+
+  test('picks the selected paint layers, in engine order', () => {
+    expect(transformableIds(tree(), new Set(['top', 'bg']))).toEqual(['bg', 'top']);
+  });
+
+  test('a locked layer is never picked up', () => {
+    expect(transformableIds(tree(), new Set(['locked', 'bg']))).toEqual(['bg']);
+  });
+
+  test('a hidden layer is never picked up', () => {
+    expect(transformableIds(tree(), new Set(['hidden', 'bg']))).toEqual(['bg']);
+  });
+
+  test('selecting a group transforms its children, not the group itself', () => {
+    expect(transformableIds(tree(), new Set(['folder']))).toEqual(['inner1', 'inner2']);
+  });
+
+  test('a child of a selected group comes through only once', () => {
+    expect(transformableIds(tree(), new Set(['folder', 'inner1']))).toEqual(['inner1', 'inner2']);
+  });
+
+  test('a child selected without its group comes on its own', () => {
+    expect(transformableIds(tree(), new Set(['inner2']))).toEqual(['inner2']);
+  });
+
+  test('a locked child inside a selected group still drops out', () => {
+    const t = [group('folder', [layer('a'), layer('b', { locked: true })])];
+    expect(transformableIds(t, new Set(['folder']))).toEqual(['a']);
+  });
+
+  test('a hidden group takes its children with it only if they are eligible', () => {
+    const t = [group('folder', [layer('a'), layer('b', { visible: false })], { visible: false })];
+    expect(transformableIds(t, new Set(['folder']))).toEqual(['a']);
+  });
+
+  test('ids that no longer exist are simply absent', () => {
+    expect(transformableIds(tree(), new Set(['ghost', 'top']))).toEqual(['top']);
+  });
+
+  test('selecting everything yields every eligible layer, once each', () => {
+    const all = new Set(['bg', 'folder', 'inner1', 'inner2', 'locked', 'hidden', 'top']);
+    expect(transformableIds(tree(), all)).toEqual(['bg', 'inner1', 'inner2', 'top']);
+  });
+});
