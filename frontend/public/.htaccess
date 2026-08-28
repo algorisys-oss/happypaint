@@ -36,6 +36,16 @@
   <FilesMatch "\.webmanifest$">
     Header set Cache-Control "no-cache"
   </FilesMatch>
+
+  # A 301 with no Cache-Control is cached by browsers INDEFINITELY, and reused
+  # without ever asking the server again. That is how the apex redirect became
+  # unfixable: browsers that had cached `301 /sw.js → www` kept short-circuiting
+  # to it even after the exception below started serving the file, so the stale
+  # worker could not be retired no matter what we deployed (v0.170.7; measured —
+  # `/sw.js` redirected while `/sw.js?cachebust=1` served the file correctly).
+  # An hour keeps the redirect cheap while making any future mistake in it
+  # self-correcting instead of permanent.
+  Header always set Cache-Control "max-age=3600" env=APEXREDIR
 </IfModule>
 
 # `/app` → `/app/`. The app is a second HTML entry in the subdirectory (the
@@ -64,8 +74,10 @@
   RewriteCond %{HTTP_HOST} ^happypaint\.art$ [NC]
   RewriteRule ^sw\.js$ - [L]
 
+  # E=APEXREDIR:1 tags the response so the header block above can stop it being
+  # cached forever — see the note there.
   RewriteCond %{HTTP_HOST} ^happypaint\.art$ [NC]
-  RewriteRule ^(.*)$ https://www.happypaint.art/$1 [R=301,L]
+  RewriteRule ^(.*)$ https://www.happypaint.art/$1 [R=301,L,E=APEXREDIR:1]
 
   RewriteRule ^app$ /app/ [R=301,L]
 </IfModule>
