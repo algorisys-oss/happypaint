@@ -43,6 +43,10 @@
       content="Natural-media brushes, real pigment mixing, layers, animation and pressure/tilt support. Free, open source, nothing to install."
     />
     <meta property="og:url" content="https://www.happypaint.art/" />
+    <!-- og:image must be an absolute, STABLE URL — social scrapers cache it and
+         a content-hashed filename would change every time the image is touched.
+         So this one file stays in public/landing/ (unhashed, verbatim) while the
+         page below uses the hashed copies under src/assets/landing/. -->
     <meta property="og:image" content="https://www.happypaint.art/landing/hero.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="687" />
@@ -96,9 +100,9 @@
 
           <figure class="hero-art">
             <picture>
-              <source srcset="landing/hero.webp" type="image/webp" />
+              <source srcset="./src/assets/landing/hero.webp" type="image/webp" />
               <img
-                src="landing/hero.jpg"
+                src="./src/assets/landing/hero.jpg"
                 width="1200"
                 height="687"
                 alt="Three ornate fantasy character designs — two in ink linework, one fully rendered in red, gold and grey — drawn in HappyPaint."
@@ -132,9 +136,9 @@
           <div class="feature__media">
             <figure class="feature__figure">
               <picture>
-                <source srcset="landing/editor.webp" type="image/webp" />
+                <source srcset="./src/assets/landing/editor.webp" type="image/webp" />
                 <img
-                  src="landing/editor.jpg"
+                  src="./src/assets/landing/editor.jpg"
                   width="1600"
                   height="831"
                   loading="lazy"
@@ -168,9 +172,9 @@
           </div>
           <div class="feature__media">
             <picture>
-              <source srcset="landing/pigment.webp" type="image/webp" />
+              <source srcset="./src/assets/landing/pigment.webp" type="image/webp" />
               <img
-                src="landing/pigment.jpg"
+                src="./src/assets/landing/pigment.jpg"
                 width="1200"
                 height="466"
                 loading="lazy"
@@ -197,9 +201,9 @@
           </div>
           <div class="feature__media">
             <picture>
-              <source srcset="landing/grading.webp" type="image/webp" />
+              <source srcset="./src/assets/landing/grading.webp" type="image/webp" />
               <img
-                src="landing/grading.jpg"
+                src="./src/assets/landing/grading.jpg"
                 width="1600"
                 height="1000"
                 loading="lazy"
