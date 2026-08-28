@@ -41,11 +41,33 @@ export default defineConfig({
       base: '/',
       filename: 'app/sw.js',
       scope: '/app/',
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       workbox: {
-        // woff alongside woff2: @fontsource emits both, and a fallback that
-        // isn't precached is a fallback that 404s offline on older browsers.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff,woff2}'],
+        // The precache manifest must use ABSOLUTE urls. The worker is emitted at
+        // /app/sw.js, and Workbox resolves a relative precache url against the
+        // worker's own directory — so `assets/app-x.js` became /app/assets/
+        // app-x.js and `app/index.html` became /app/app/index.html. Every entry
+        // 404'd, precaching threw `bad-precaching-response`, install failed, and
+        // the PWA silently did not exist from v0.165.0 (when the app moved to
+        // /app/) until v0.170.4. Cost of the '/' prefix: a subpath deploy would
+        // need its own base — production is a root deploy and `bun run deploy`
+        // is disabled (CLAUDE.md), so this is the right trade.
+        modifyURLPrefix: { '': '/' },
+        // Precache the APP, not the site. A worker scoped to /app/ has no
+        // business holding the landing page, the legal pages, the OAuth
+        // callback, or the 153KB prerendered manual + its screenshots — those
+        // are separate documents it must never answer for, and they added ~1.4MB
+        // of dead weight. woff alongside woff2: @fontsource emits both, and a
+        // fallback that isn't precached is a fallback that 404s offline on
+        // older browsers.
+        globPatterns: [
+          'app/**/*.html',
+          'assets/**/*.{js,css,woff,woff2}',
+          'favicon.svg',
+          'apple-touch-icon.png',
+          'icon-*.png',
+          'icon-*.svg',
+          'manifest.webmanifest',
+        ],
         // Google Fonts added via the Text panel (a fonts.googleapis.com
         // stylesheet URL) are network-loaded; cache them at runtime so a font
         // used once keeps rendering offline. Stylesheet: stale-while-revalidate
@@ -103,31 +125,21 @@ export default defineConfig({
         // file. The allowlist pattern is deliberately un-anchored so it still
         // matches when the site is served from a subpath (GitHub Pages project
         // site), where the path is /<repo>/app/….
-        navigateFallback: 'app/index.html',
+        // Absolute, to match the precache urls that `modifyURLPrefix` now writes.
+        navigateFallback: '/app/index.html',
         navigateFallbackAllowlist: [/\/app\//],
       },
-      // Hash router + relative base (GitHub Pages friendly).
-      // `start_url`/`scope` are 'app/' — RELATIVE, and resolved against the
-      // manifest's own URL (Vite emits manifest.webmanifest at the build root).
-      // So they land on /app/ at a root deploy and /<repo>/app/ from a subpath,
-      // keeping the "works from any host path" property. They must NOT stay '.'
-      // now that the root document is the landing page: an installed PWA would
-      // open the marketing page instead of the app.
-      manifest: {
-        name: 'HappyPaint',
-        short_name: 'HappyPaint',
-        description: 'A browser-based raster painting app for artists.',
-        start_url: 'app/',
-        scope: 'app/',
-        display: 'standalone',
-        background_color: '#1a1a1a',
-        theme_color: '#1a1a1a',
-        icons: [
-          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-        ],
-      },
+      // The webmanifest is a STATIC file (public/manifest.webmanifest), not
+      // generated. vite-plugin-pwa injects its own webmanifest — and its icons —
+      // into the precache with RELATIVE urls that `modifyURLPrefix` does not
+      // reach, and a worker at /app/sw.js resolves those against /app/, so each
+      // one 404'd and took the whole precache down with it. Owning the file
+      // means every precache entry comes from the globs, absolute.
+      // `start_url`/`scope` are '/app/': the root document is the landing page,
+      // so an installed PWA must open the app, not the marketing page. Absolute
+      // rather than relative — a subpath deploy would need its own values, and
+      // production is a root deploy (CLAUDE.md).
+      manifest: false,
       devOptions: { enabled: false },
     }),
   ],

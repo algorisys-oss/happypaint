@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.170.4](0.170.4.md) — The app is installable and works offline again
 - [0.170.3](0.170.3.md) — A new landing image actually shows up
 - [0.170.2](0.170.2.md) — The manual is reachable again
 - [0.170.1](0.170.1.md) — Shortcuts & gestures fits a phone
