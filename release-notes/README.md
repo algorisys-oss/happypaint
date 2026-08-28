@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.171.1](0.171.1.md) — Touch input, guarded
 - [0.171.0](0.171.0.md) — Rulers, guides and measure
 - [0.170.8](0.170.8.md) — Tabs on by default
 - [0.170.7](0.170.7.md) — Stop a bad redirect from being permanent

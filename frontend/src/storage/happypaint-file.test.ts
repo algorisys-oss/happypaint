@@ -122,6 +122,38 @@ describe('happypaint file round trip', () => {
     expect(out.meta.animation).toMatchObject({ enabled: true, fps: 24, loop: 'pingpong' });
   });
 
+  test('drawing guides ride along in the document meta', async () => {
+    const blob = await encodeHappyPaint(
+      {
+        ...meta(),
+        guides: {
+          lines: [{ id: 'g1', x: 100, y: 250, angle: Math.PI / 4 }],
+          rulers: true,
+          units: 'cm',
+          snapGuides: true,
+          grid: { enabled: true, size: 32, subdivisions: 2, snap: true, color: '#808080' },
+        },
+      },
+      [leaf('a')],
+      null,
+      '0.0.0-test',
+    );
+    const out = await decodeHappyPaint(blob);
+    expect(out.meta.guides?.lines).toHaveLength(1);
+    expect(out.meta.guides?.lines?.[0]).toMatchObject({ x: 100, y: 250 });
+    expect(out.meta.guides?.lines?.[0].angle).toBeCloseTo(Math.PI / 4);
+    expect(out.meta.guides?.rulers).toBe(true);
+    expect(out.meta.guides?.units).toBe('cm');
+    expect(out.meta.guides?.grid?.size).toBe(32);
+  });
+
+  test('a document with no guides carries no guides key', async () => {
+    const out = await decodeHappyPaint(
+      await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'),
+    );
+    expect(out.meta.guides).toBeUndefined();
+  });
+
   test('a file that isn’t ours is rejected rather than misread', async () => {
     await expect(decodeHappyPaint(new Blob([new Uint8Array(64)]))).rejects.toThrow('Not a .happypaint file');
   });

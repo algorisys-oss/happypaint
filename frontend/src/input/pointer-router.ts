@@ -393,7 +393,15 @@ export function createPointerRouter(
         debug?.log(`  touch ${e.pointerId} → palm-ignored`);
         return;
       }
-      canvas.setPointerCapture(e.pointerId);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Pointer already retired (ultra-fast tap) — same guard `beginDirect`
+        // has carried for pen/mouse. Unguarded, the throw propagated BEFORE
+        // `recognizer.down` ran, so the recognizer never saw the finger land
+        // and then got an `up` for a finger it had no record of. Capture is an
+        // optimisation here; the gesture still works without it.
+      }
       recognizer.down(e);
     }
     e.preventDefault();
