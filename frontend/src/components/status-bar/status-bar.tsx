@@ -279,6 +279,19 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         <span>Y {pointerReadout.over ? pointerReadout.y : '–'}</span>
       </div>
 
+      {/* Ruler measurement — shown only while there is one, and NOT hidden on
+          small screens: it is the whole output of the measure drag, so hiding
+          it there would make the tool useless on the device most likely to be
+          used for a quick proportion check. */}
+      <Show when={pointerReadout.measure}>
+        {(m) => (
+          <div class="statusbar__section statusbar__coords" data-tip="Measured distance and angle (Escape clears)">
+            <span class="statusbar__num">{m().length}</span>
+            <span class="statusbar__muted">{m().angleDeg.toFixed(1)}°</span>
+          </div>
+        )}
+      </Show>
+
       <div class="statusbar__spacer" />
 
       {/* Document size + print resolution + depth — opens full properties */}

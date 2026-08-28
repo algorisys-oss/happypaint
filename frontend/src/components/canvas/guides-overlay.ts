@@ -1,6 +1,7 @@
 import { documentToScreen } from '../../utils/coords';
 import type { Size, ViewportState } from '../../utils/coords';
 import { guidesState } from '../../state/guides-store';
+import { guideDirection, rulerTicks } from '../../state/guide-lines';
 
 /**
  * guides-overlay — draws the non-destructive drawing guides (grid; symmetry &
@@ -15,6 +16,14 @@ type Ctx = CanvasRenderingContext2D;
 
 const SYM_AXIS = 'rgba(0, 168, 168, 0.7)';
 const SNAP_HV_LINE = 'rgba(80, 150, 255, 0.55)';
+const GUIDE_LINE = 'rgba(0, 140, 255, 0.9)';
+const GUIDE_LOCKED = 'rgba(120, 140, 160, 0.85)';
+const MEASURE_LINE = 'rgba(255, 90, 40, 0.95)';
+const RULER_BG = 'rgba(24, 26, 30, 0.86)';
+const RULER_FG = 'rgba(226, 232, 240, 0.9)';
+
+/** Ruler bar thickness, screen px. */
+export const RULER_PX = 18;
 
 /** `#rrggbb` + alpha → `rgba(...)`. Falls back to grey on a bad hex. */
 function withAlpha(hex: string, a: number): string {
@@ -313,13 +322,158 @@ function drawSnapHV(ctx: Ctx, vp: ViewportState, view: Size, doc: Size): void {
   ctx.restore();
 }
 
+/**
+ * User-placed guide lines.
+ *
+ * Each is an infinite line, so it is drawn across the whole document diagonal
+ * from its anchor — long enough to leave the canvas in both directions at any
+ * pan/zoom without computing an intersection with the view rect.
+ */
+function drawGuideLines(ctx: Ctx, vp: ViewportState, view: Size, doc: Size): void {
+  const lines = guidesState.lines;
+  if (!lines.length) return;
+  const toS = (x: number, y: number) => documentToScreen({ x, y }, vp, view, doc);
+  // The view can be much larger than the document when zoomed out; reach far
+  // enough to cross it either way.
+  const reach = (Math.hypot(doc.width, doc.height) + Math.hypot(view.width, view.height) / vp.scale) * 2;
+  ctx.save();
+  for (const g of lines) {
+    const d = guideDirection(g.angle);
+    const a = toS(g.x - d.x * reach, g.y - d.y * reach);
+    const b = toS(g.x + d.x * reach, g.y + d.y * reach);
+    ctx.beginPath();
+    ctx.strokeStyle = g.locked ? GUIDE_LOCKED : GUIDE_LINE;
+    ctx.lineWidth = 1;
+    if (g.locked) ctx.setLineDash([4, 4]);
+    else ctx.setLineDash([]);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Ruler bars, drawn as a band hugging the **outside** of the document's top and
+ * left edges.
+ *
+ * Outside is the whole trick. It rotates with the artwork (so the ticks always
+ * measure a real document axis, which a screen-pinned ruler cannot do once the
+ * canvas is turned), and it sits where painting cannot happen — so dragging a
+ * guide out of it never has to steal a brush stroke.
+ */
+function drawRulers(ctx: Ctx, vp: ViewportState, view: Size, doc: Size, dpi: number): void {
+  if (!guidesState.rulers) return;
+  const units = guidesState.units;
+  const toS = (x: number, y: number) => documentToScreen({ x, y }, vp, view, doc);
+  const w = RULER_PX / vp.scale; // band thickness in doc px = constant on screen
+
+  const band = (pts: { x: number; y: number }[]) => {
+    ctx.beginPath();
+    const s0 = toS(pts[0].x, pts[0].y);
+    ctx.moveTo(s0.x, s0.y);
+    for (let i = 1; i < pts.length; i++) {
+      const s = toS(pts[i].x, pts[i].y);
+      ctx.lineTo(s.x, s.y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  ctx.save();
+  ctx.fillStyle = RULER_BG;
+  // Top band, then left, then the little corner square between them.
+  band([{ x: 0, y: -w }, { x: doc.width, y: -w }, { x: doc.width, y: 0 }, { x: 0, y: 0 }]);
+  band([{ x: -w, y: 0 }, { x: 0, y: 0 }, { x: 0, y: doc.height }, { x: -w, y: doc.height }]);
+  band([{ x: -w, y: -w }, { x: 0, y: -w }, { x: 0, y: 0 }, { x: -w, y: 0 }]);
+
+  ctx.strokeStyle = RULER_FG;
+  ctx.lineWidth = 1;
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.fillStyle = RULER_FG;
+  ctx.textBaseline = 'middle';
+
+  // Labels are the one place screen space leaks in: they rotate with the band
+  // so they sit along it, but flip 180° past the quarter-turns so they are
+  // never read upside down.
+  const labelAngle = () => {
+    const a = vp.rotation;
+    const norm = Math.atan2(Math.sin(a), Math.cos(a));
+    return Math.abs(norm) > Math.PI / 2 ? norm + Math.PI : norm;
+  };
+
+  const drawAxis = (horizontal: boolean) => {
+    const length = horizontal ? doc.width : doc.height;
+    const ticks = rulerTicks(length, vp.scale, units, dpi);
+    ctx.beginPath();
+    for (const t of ticks) {
+      const inner = t.major ? w : w * 0.45;
+      const a = horizontal ? toS(t.pos, -inner) : toS(-inner, t.pos);
+      const b = horizontal ? toS(t.pos, 0) : toS(0, t.pos);
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    for (const t of ticks) {
+      if (!t.label) continue;
+      const at = horizontal ? toS(t.pos, -w) : toS(-w, t.pos);
+      ctx.save();
+      ctx.translate(at.x, at.y);
+      ctx.rotate(labelAngle());
+      ctx.textAlign = 'left';
+      ctx.fillText(t.label, 3, horizontal ? 6 : -6);
+      ctx.restore();
+    }
+  };
+  drawAxis(true);
+  drawAxis(false);
+  ctx.restore();
+}
+
+/** The live measure drag: the line, its end caps, and the readout follows in
+ *  the status bar (`pointer-readout`), not here. */
+function drawMeasure(
+  ctx: Ctx,
+  vp: ViewportState,
+  view: Size,
+  doc: Size,
+  m: { ax: number; ay: number; bx: number; by: number } | null,
+): void {
+  if (!m) return;
+  const a = documentToScreen({ x: m.ax, y: m.ay }, vp, view, doc);
+  const b = documentToScreen({ x: m.bx, y: m.by }, vp, view, doc);
+  ctx.save();
+  ctx.strokeStyle = MEASURE_LINE;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+  for (const p of [a, b]) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = MEASURE_LINE;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 /** Redraw all enabled guides. `view` is the canvas size in CSS px. */
-export function drawGuides(ctx: Ctx, view: Size, vp: ViewportState, doc: Size): void {
+export function drawGuides(
+  ctx: Ctx,
+  view: Size,
+  vp: ViewportState,
+  doc: Size,
+  opts?: { dpi?: number; measure?: { ax: number; ay: number; bx: number; by: number } | null },
+): void {
   ctx.clearRect(0, 0, view.width, view.height);
   drawGrid(ctx, vp, view, doc);
   drawSymmetry(ctx, vp, view, doc);
   drawPerspective(ctx, vp, view, doc);
   drawSnapHV(ctx, vp, view, doc);
+  drawGuideLines(ctx, vp, view, doc);
+  drawRulers(ctx, vp, view, doc, opts?.dpi ?? 300);
+  drawMeasure(ctx, vp, view, doc, opts?.measure ?? null);
 }
 
 /** Whether any guide currently needs the overlay drawn (cheap visibility gate). */
@@ -328,6 +482,9 @@ export function guidesActive(): boolean {
     guidesState.grid.enabled ||
     guidesState.symmetry.mode !== 'off' ||
     guidesState.perspective.enabled ||
-    guidesState.snapHV
+    guidesState.snapHV ||
+    guidesState.lines.length > 0 ||
+    guidesState.rulers ||
+    guidesState.measuring
   );
 }

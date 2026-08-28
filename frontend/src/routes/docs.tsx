@@ -53,7 +53,7 @@ const TOC = [
   ['generate', 'Procedural FX (Generate)'],
   ['text', 'Text'],
   ['shapes', 'Shapes & QuickShape'],
-  ['guides', 'Guides & symmetry'],
+  ['guides', 'Rulers, guides & symmetry'],
   ['images', 'Images, camera & reference'],
   ['recording', 'Recording & time-lapse'],
   ['animation', 'Animation (flipbook)'],
@@ -849,13 +849,38 @@ const Docs: Component = () => {
         </section>
 
         <section id="guides">
-          <h2>Guides &amp; symmetry</h2>
+          <h2>Rulers, guides &amp; symmetry</h2>
           <p>
             Non-destructive overlays drawn above the canvas to help you align and
             construct — never part of the artwork or export. Open the{' '}
             <strong>Guides</strong> popover from the header (it’s a movable,
-            maximizable window).
+            maximizable window). Everything here is saved with the drawing, so
+            your setup is still there when you come back to it.
           </p>
+          <h3>Rulers and guides</h3>
+          <p>
+            <strong>Shift + R</strong> puts tick bars along the top and left
+            edges of the drawing. <strong>Drag from a bar onto the canvas to pull
+            out a guide</strong> — from the top bar a horizontal one, from the
+            left bar a vertical one. The bars sit just outside the artwork and
+            turn with it, so the numbers always measure the drawing rather than
+            the screen: rotate the canvas 30° and the ruler still reads along the
+            edge of your paper.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Units', v: 'px, cm or inches, cycled in the Guides panel. cm and inches come from the drawing’s DPI, so set that in Document properties first if you are working to a print size.' },
+              { k: 'Edit guides', v: 'Shift+G (or “Edit guides” in the panel) turns on the mode where guides are draggable. Painting is suspended while it is on, so a stroke is never eaten by a guide lying across your artwork. Escape leaves the mode.' },
+              { k: 'Move a guide', v: 'In Edit guides, drag it.' },
+              { k: 'Any angle', v: 'In Edit guides, drag on empty canvas to draw a guide along the drag — press where you want it anchored and pull in the direction you want it to run. Alt+drag an existing guide to swing it about its anchor. Hold Shift either way to lock to 15° steps, and the status bar shows the angle live as you set it.' },
+              { k: 'Delete a guide', v: 'Drag it off the drawing while moving guides — the universal gesture. “Clear” in the panel removes them all at once.' },
+              { k: 'Lock', v: '“Lock all” makes guides un-draggable while they keep snapping — useful once a layout is settled and you are painting over it.' },
+              { k: 'Snap to guides', v: 'On by default. A stroke started near a guide begins on it and runs along it, and the Pen tool drops anchors on it. Turn it off in the panel to keep the guides purely visual.' },
+              { k: 'Add without a ruler', v: '“Add H” / “Add V” in the panel drop a guide down the middle of the drawing — the way in when you are zoomed too far in to see the edges.' },
+              { k: 'Measure', v: 'Shift+D, then drag: the status bar reads the distance (in your chosen units) and the angle, and the line stays on screen until you take another or press Escape. Painting is suspended while measure is on.' },
+            ]}
+          />
+          <h3>Grid, symmetry and perspective</h3>
           <PropTable
             rows={[
               { k: 'Grid', v: 'A reference grid (cell size 4–512 px + subdivisions) that pans/zooms/rotates with the canvas. Optional snap-to-grid. Assignable colour.' },
@@ -1016,6 +1041,7 @@ const Docs: Component = () => {
                   { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own brush, size and opacity.' },
                   { k: 'F', v: 'Fill mode (silhouette) on/off.' },
                   { k: 'Y / Shift+Y', v: 'Symmetry on/off · move symmetry axis.' },
+                  { k: 'Shift+R / Shift+G / Shift+D', v: 'Rulers on/off · edit guides (draw / move / angle) · measure.' },
                   { k: 'Ctrl+Z / Ctrl+Shift+Z', v: 'Undo / Redo.' },
                   { k: 'Ctrl+C / X / V', v: 'Copy / Cut / Paste (selection or layer).' },
                   { k: 'Ctrl+A / Ctrl+D / Ctrl+Shift+I', v: 'Select all / Deselect / Invert.' },

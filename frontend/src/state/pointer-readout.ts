@@ -11,6 +11,10 @@ import { createStore } from 'solid-js/store';
 interface CanvasReadout {
   x: number;
   y: number;
+  /** Live ruler measurement (length already formatted in the chosen units, and
+   *  the angle in degrees), or null when nothing has been measured. Sits here
+   *  because the status bar is already the place canvas numbers are read. */
+  measure: { length: string; angleDeg: number } | null;
   /** Pointer is currently over the canvas. */
   over: boolean;
   /** Canvas element size in CSS px. */
@@ -21,6 +25,7 @@ interface CanvasReadout {
 const [state, setState] = createStore<CanvasReadout>({
   x: 0,
   y: 0,
+  measure: null,
   over: false,
   viewWidth: 0,
   viewHeight: 0,
@@ -43,4 +48,9 @@ export function clearPointerReadout(): void {
 export function setViewSize(width: number, height: number): void {
   if (state.viewWidth === width && state.viewHeight === height) return;
   setState({ viewWidth: width, viewHeight: height });
+}
+
+/** Publish (or clear) the ruler measurement shown in the status bar. */
+export function setMeasureReadout(m: { length: string; angleDeg: number } | null): void {
+  setState('measure', m);
 }

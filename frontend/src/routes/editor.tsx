@@ -79,7 +79,7 @@ import { replayState, setReplayListOpen } from '../state/replay-store';
 import RecordingsDialog from '../components/recordings/recordings-dialog';
 import ReplayBar from '../components/recordings/replay-bar';
 import { viewportState } from '../state/viewport-store';
-import { resetGuides } from '../state/guides-store';
+import { applyStoredGuides } from '../state/guides-store';
 import { setTool, toolState } from '../state/tool-store';
 import type { Tool } from '../state/tool-store';
 import { applyBrush, brushState, restoreToolMemory, setOpacity, setSize, setStabilizer } from '../state/brush-store';
@@ -132,6 +132,8 @@ interface LoadedDoc {
   background?: string;
   /** Animation Assist settings (absent = never used). */
   animation?: import('../storage/document-db').StoredAnimation;
+  /** Drawing guides (absent = never set up). */
+  guides?: import('../storage/document-db').StoredGuides;
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -240,6 +242,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     paper: stored.meta.paper,
     background: stored.meta.background,
     animation: stored.meta.animation,
+    guides: stored.meta.guides,
     layers,
     workspace: stored.meta.workspace,
   };
@@ -403,12 +406,12 @@ const Editor: Component = () => {
     const doc = loaded();
     if (doc) {
       setOpenDocument(doc.id, doc.name);
-      // Guides are global UI state, not saved per-document, so start every
-      // opened document with a clean slate — no grid/symmetry/perspective
-      // inherited from the previously open document. (This also clears the
-      // edit modes, which otherwise suspend painting — every canvas tap is
-      // consumed — leaving the pen looking dead on a touch device.)
-      resetGuides();
+      // Restore this document's guides, replacing the previous document's.
+      // `applyStoredGuides` resets first, so a document that never set any up
+      // starts clean rather than inheriting the last one's — and the transient
+      // edit modes are always cleared, since those suspend painting and would
+      // leave the pen looking dead (every tap consumed) on a touch device.
+      applyStoredGuides(doc.guides);
     }
   });
 
@@ -1044,7 +1047,7 @@ const Editor: Component = () => {
                 </div>
               </header>
 
-              <Toolbar headerTools={headerToolsEl} />
+              <Toolbar headerTools={headerToolsEl} docWidth={docW()} docHeight={docH()} />
               {/* headerToolsEl accessor passed to the Toolbar for its Portal */}
             </Show>
 

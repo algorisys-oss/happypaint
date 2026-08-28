@@ -1,6 +1,6 @@
 {
   "name": "happypaint",
-  "version": "0.170.8",
+  "version": "0.171.0",
   "license": "AGPL-3.0-only",
   "scripts": {
     "build": "npm --prefix frontend install && npm --prefix frontend run build && rm -rf dist && cp -r frontend/dist dist",

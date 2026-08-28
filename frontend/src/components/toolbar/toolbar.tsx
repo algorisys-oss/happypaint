@@ -29,6 +29,9 @@ import Waypoints from 'lucide-solid/icons/waypoints';
 import PenTool from 'lucide-solid/icons/pen-tool';
 import Hand from 'lucide-solid/icons/hand';
 import Magnet from 'lucide-solid/icons/magnet';
+import Ruler from 'lucide-solid/icons/ruler';
+import MoveHorizontal from 'lucide-solid/icons/move-horizontal';
+import MoveVertical from 'lucide-solid/icons/move-vertical';
 import Check from 'lucide-solid/icons/check';
 import CircleDashed from 'lucide-solid/icons/circle-dashed';
 import Fingerprint from 'lucide-solid/icons/fingerprint-pattern';
@@ -198,7 +201,15 @@ import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-sto
 import { dockInsertIndex, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
+  addGuide,
+  clearGuides,
+  cycleGuideUnits,
   guidesState,
+  setAllGuidesLocked,
+  toggleGuidesEditing,
+  toggleMeasuring,
+  toggleRulers,
+  toggleSnapGuides,
   setGridSize,
   setGridSubdivisions,
   toggleGridSnap,
@@ -1405,7 +1416,12 @@ export const BrushPanelBody: Component = () => (
   </>
 );
 
-const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (props) => {
+const Toolbar: Component<{
+  headerTools?: () => HTMLElement | undefined;
+  /** Document size, so the guides panel can drop a guide down the middle. */
+  docWidth?: number;
+  docHeight?: number;
+}> = (props) => {
   // Brush panel open-state lives in the ui-store (single source of truth) so the
   // View menu and recording replay can drive it too; `maximized` stays local
   // (purely a toolbar-internal display concern).
@@ -2283,7 +2299,9 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
               guidesState.grid.enabled ||
               guidesState.snapHV ||
               guidesState.perspective.enabled ||
-              guidesState.symmetry.mode !== 'off',
+              guidesState.symmetry.mode !== 'off' ||
+              guidesState.rulers ||
+              guidesState.lines.length > 0,
           }}
           data-tip="Guides (grid, symmetry, perspective, H/V snap)"
           aria-label="Drawing guides"
@@ -2338,6 +2356,100 @@ const Toolbar: Component<{ headerTools?: () => HTMLElement | undefined }> = (pro
               <Eye size={16} />
               <span class="brush-panel__toggle-label">Show guides</span>
               <span class="brush-panel__toggle-state">{guidesState.visible ? 'On' : 'Off'}</span>
+            </button>
+            <div class="brush-panel__name">Rulers &amp; guides</div>
+            <button
+              class="brush-panel__toggle"
+              classList={{ 'is-active': guidesState.rulers }}
+              aria-pressed={guidesState.rulers}
+              data-tip="Tick bars along the top and left edges of the drawing. Drag from a bar onto the canvas to pull out a guide."
+              onClick={() => toggleRulers()}
+            >
+              <Ruler size={16} />
+              <span class="brush-panel__toggle-label">Rulers</span>
+              <span class="brush-panel__toggle-state">{guidesState.rulers ? 'On' : 'Off'}</span>
+            </button>
+            <button
+              class="brush-panel__toggle"
+              data-tip="Units for the rulers and the measure readout. cm and inches use the drawing's DPI."
+              onClick={() => cycleGuideUnits()}
+            >
+              <Ruler size={16} />
+              <span class="brush-panel__toggle-label">Units</span>
+              <span class="brush-panel__toggle-state">{guidesState.units}</span>
+            </button>
+            <div class="brush-panel__tips" role="group" aria-label="Add a guide">
+              <button
+                class="brush-panel__tip"
+                data-tip="Add a horizontal guide down the middle of the drawing"
+                onClick={() => addGuide((props.docWidth ?? 0) / 2, (props.docHeight ?? 0) / 2, 0)}
+              >
+                <MoveHorizontal size={14} /> Add H
+              </button>
+              <button
+                class="brush-panel__tip"
+                data-tip="Add a vertical guide down the middle of the drawing"
+                onClick={() =>
+                  addGuide((props.docWidth ?? 0) / 2, (props.docHeight ?? 0) / 2, Math.PI / 2)
+                }
+              >
+                <MoveVertical size={14} /> Add V
+              </button>
+            </div>
+            <button
+              class="brush-panel__toggle"
+              classList={{ 'is-active': guidesState.linesEditing }}
+              aria-pressed={guidesState.linesEditing}
+              data-tip="Drag on empty canvas to draw a guide at any angle; drag a guide to move it; Alt-drag to swing it; Shift locks to 15° steps. Drag one off the drawing to delete it. Painting is suspended while this is on."
+              onClick={() => toggleGuidesEditing()}
+            >
+              <Move size={16} />
+              <span class="brush-panel__toggle-label">Edit guides</span>
+              <span class="brush-panel__toggle-state">
+                {guidesState.linesEditing ? 'On' : 'Off'}
+              </span>
+            </button>
+            <Show when={guidesState.lines.length > 0}>
+              <button
+                class="brush-panel__toggle"
+                classList={{ 'is-active': guidesState.snapGuides }}
+                aria-pressed={guidesState.snapGuides}
+                data-tip="Snap strokes, shapes and pen anchors to the guides"
+                onClick={() => toggleSnapGuides()}
+              >
+                <Magnet size={16} />
+                <span class="brush-panel__toggle-label">Snap to guides</span>
+                <span class="brush-panel__toggle-state">
+                  {guidesState.snapGuides ? 'On' : 'Off'}
+                </span>
+              </button>
+              <div class="brush-panel__tips" role="group" aria-label="Guide actions">
+                <button
+                  class="brush-panel__tip"
+                  data-tip="Lock every guide so it cannot be dragged (they still snap)"
+                  onClick={() => setAllGuidesLocked(!guidesState.lines.every((l) => l.locked))}
+                >
+                  {guidesState.lines.every((l) => l.locked) ? 'Unlock all' : 'Lock all'}
+                </button>
+                <button
+                  class="brush-panel__tip"
+                  data-tip="Delete every guide"
+                  onClick={() => clearGuides()}
+                >
+                  <Trash2 size={14} /> Clear ({guidesState.lines.length})
+                </button>
+              </div>
+            </Show>
+            <button
+              class="brush-panel__toggle"
+              classList={{ 'is-active': guidesState.measuring }}
+              aria-pressed={guidesState.measuring}
+              data-tip="Measure: drag on the canvas to read a distance and an angle in the status bar. Painting is suspended while it is on."
+              onClick={() => toggleMeasuring()}
+            >
+              <Crosshair size={16} />
+              <span class="brush-panel__toggle-label">Measure</span>
+              <span class="brush-panel__toggle-state">{guidesState.measuring ? 'On' : 'Off'}</span>
             </button>
             <button
               class="brush-panel__toggle"

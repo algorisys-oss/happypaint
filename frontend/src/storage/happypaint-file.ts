@@ -4,7 +4,7 @@ import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
-import { DEFAULT_DPI, type StoredAnimation } from './document-db';
+import { DEFAULT_DPI, type StoredAnimation, type StoredGuides } from './document-db';
 
 /**
  * happypaint-file — the native `.happypaint` document format.
@@ -60,6 +60,9 @@ export interface HappyPaintMeta {
   /** Animation Assist settings (docs/animation-spec.md); absent = never used.
    *  Additive JSON — older readers ignore it (no format version bump). */
   animation?: StoredAnimation;
+  /** Drawing guides (docs/rulers-guides-spec.md); absent = never set up.
+   *  Additive JSON — older readers ignore it (no format version bump). */
+  guides?: StoredGuides;
   createdAt?: number;
   updatedAt: number;
 }
@@ -124,6 +127,9 @@ interface Manifest {
     depth?: ColorDepth;
     paper?: { grainId: string; scale?: number; strength: number };
     animation?: StoredAnimation;
+    /** Drawing guides (docs/rulers-guides-spec.md); additive JSON, no version
+     *  bump — an older reader simply ignores the key. */
+    guides?: StoredGuides;
     createdAt: number;
     updatedAt: number;
   };
@@ -251,7 +257,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, animation: meta.animation,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, animation: meta.animation, guides: meta.guides,
       createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
     },
     thumbnail: thumb,
@@ -317,7 +323,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, animation: d.animation,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, animation: d.animation, guides: d.guides,
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
       createdAt: d.createdAt, updatedAt: d.updatedAt,
     },

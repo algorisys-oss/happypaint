@@ -1,4 +1,12 @@
 import { createStore } from 'solid-js/store';
+import type { StoredGuides } from '../storage/document-db';
+import {
+  type GuideLine,
+  type GuideUnits,
+  guideIntersectsDoc,
+  makeGuide,
+  normalizeGuideAngle,
+} from './guide-lines';
 
 /**
  * guides-store — non-destructive drawing guides (metadata only; the overlay is
@@ -6,6 +14,7 @@ import { createStore } from 'solid-js/store';
  *   - grid:        a rectangular grid over the document.
  *   - symmetry:    mirror painting across axes (Procreate-style).
  *   - perspective: 1–5 vanishing points (Krita assistant-style).
+ *   - lines:       user-placed guides + the ruler bars (docs/rulers-guides-spec.md).
  *
  * Phase 1 implements the grid overlay; symmetry painting and perspective
  * placement/snapping build on this same store.
@@ -92,6 +101,24 @@ interface GuidesState {
    *  (snapping/symmetry keep working) — just not drawn. Lets you sketch *in*
    *  perspective with no lines visible (clean demos / final strokes). */
   visible: boolean;
+  /** User-placed guide lines, in document space (docs/rulers-guides-spec.md). */
+  lines: GuideLine[];
+  /** Tick bars along the document edges. They are also where a guide is dragged
+   *  from, so turning them off costs the primary way to make one — the panel
+   *  keeps buttons for that. */
+  rulers: boolean;
+  /** Ruler + measure units. cm/in derive from the document's dpi. */
+  units: GuideUnits;
+  /** Snap strokes, shapes and pen anchors to the guide lines. */
+  snapGuides: boolean;
+  /** Edit mode: canvas drags move/create guides instead of painting — the same
+   *  pattern as symmetry's "move axis" and perspective's "edit points". This is
+   *  what makes guides reachable when the document edges (and so the rulers)
+   *  are off screen because you are zoomed in. Never persisted. */
+  linesEditing: boolean;
+  /** Measure mode: a canvas drag reports length + angle instead of painting.
+   *  Transient, like the edit modes. */
+  measuring: boolean;
 }
 
 /** A pristine guides configuration (all guides off). The single source of the
@@ -112,6 +139,12 @@ function defaultGuidesState(): GuidesState {
     },
     snapHV: false,
     visible: true,
+    lines: [],
+    rulers: false,
+    units: 'px',
+    snapGuides: true,
+    linesEditing: false,
+    measuring: false,
   };
 }
 
@@ -208,13 +241,14 @@ export function setPerspectiveEditing(v: boolean): void {
   setState('perspective', 'editing', v);
 }
 
-/** Reset ALL drawing guides (grid, symmetry, perspective, H/V snap, visibility)
- *  to their defaults. Guides are global UI state, not saved per-document, so a
- *  document open calls this — otherwise the previous document's perspective /
- *  symmetry / grid leaks into the next one. This also clears the transient guide
- *  *edit* modes (VP / symmetry-axis dragging), which suspend painting while
- *  active — they must never carry into a freshly opened document or the canvas
- *  looks "dead" (every tap consumed), with no P-shortcut to escape on touch. */
+/** Reset ALL drawing guides (grid, symmetry, perspective, guide lines, rulers,
+ *  H/V snap, visibility) to their defaults. A document open calls this before
+ *  restoring that document's own saved guides — otherwise the previous
+ *  document's setup leaks into the next one. This also clears the transient
+ *  guide *edit* modes (VP / symmetry-axis / guide dragging, measuring), which
+ *  suspend painting while active — they must never carry into a freshly opened
+ *  document or the canvas looks "dead" (every tap consumed), with no P-shortcut
+ *  to escape on touch. */
 export function resetGuides(): void {
   setState(defaultGuidesState());
 }
@@ -259,4 +293,216 @@ export function toggleSnapHV(): void {
 }
 export function setSnapHV(v: boolean): void {
   setState('snapHV', v);
+}
+
+// ── Guide lines (docs/rulers-guides-spec.md) ──────────────────────────────
+
+/** Add a guide through (x, y) at `angle` radians; returns its id. */
+export function addGuide(x: number, y: number, angle: number): string {
+  const g = makeGuide(x, y, angle);
+  setState('lines', (ls) => [...ls, g]);
+  return g.id;
+}
+
+/** Move a guide so it passes through (x, y); its angle is unchanged. */
+export function moveGuide(id: string, x: number, y: number): void {
+  setState('lines', (l) => l.id === id, { x, y });
+}
+
+/** Rotate a guide about its own anchor point. Angles are canonicalised to
+ *  `[0, π)` here, so the store never holds two names for the same line. */
+export function setGuideAngle(id: string, angle: number): void {
+  setState('lines', (l) => l.id === id, { angle: normalizeGuideAngle(angle) });
+}
+
+export function removeGuide(id: string): void {
+  setState('lines', (ls) => ls.filter((l) => l.id !== id));
+}
+
+export function clearGuides(): void {
+  setState('lines', []);
+}
+
+export function toggleGuideLocked(id: string): void {
+  setState('lines', (l) => l.id === id, 'locked', (v) => !v);
+}
+
+/** Lock or unlock every guide at once (the panel's one button). */
+export function setAllGuidesLocked(locked: boolean): void {
+  setState('lines', (ls) => ls.map((l) => ({ ...l, locked })));
+}
+
+/**
+ * Drop any guide whose line no longer crosses the document.
+ *
+ * Called after a resize/crop, and after a drag ends: dragging a guide off the
+ * canvas is how every app with rulers deletes one, and doing it here rather
+ * than in the drag handler means a guide orphaned by a document resize is
+ * cleaned up by the same rule.
+ */
+export function pruneGuidesOutside(width: number, height: number): void {
+  setState('lines', (ls) => {
+    const kept = ls.filter((l) => guideIntersectsDoc(l, width, height));
+    return kept.length === ls.length ? ls : kept;
+  });
+}
+
+// ── Rulers, units, guide snapping ──
+export function setRulers(v: boolean): void {
+  setState('rulers', v);
+}
+export function toggleRulers(): void {
+  setState('rulers', (v) => !v);
+}
+export function setGuideUnits(u: GuideUnits): void {
+  setState('units', u);
+}
+/** Cycle px → cm → in → px (the panel button and any shortcut). */
+export function cycleGuideUnits(): void {
+  const next: Record<GuideUnits, GuideUnits> = { px: 'cm', cm: 'in', in: 'px' };
+  setState('units', (u) => next[u]);
+}
+export function setSnapGuides(v: boolean): void {
+  setState('snapGuides', v);
+}
+export function toggleSnapGuides(): void {
+  setState('snapGuides', (v) => !v);
+}
+export function setGuidesEditing(v: boolean): void {
+  setState('linesEditing', v);
+  if (v) setState('measuring', false);
+}
+export function toggleGuidesEditing(): void {
+  setGuidesEditing(!state.linesEditing);
+}
+export function setMeasuring(v: boolean): void {
+  setState('measuring', v);
+  if (v) setState('linesEditing', false);
+}
+export function toggleMeasuring(): void {
+  setMeasuring(!state.measuring);
+}
+
+// ── Persistence (docs/rulers-guides-spec.md §4) ───────────────────────────
+
+/** True once anything has been set up worth saving. Keeps a document that
+ *  never touched guides from carrying a `guides` blob for no reason — the same
+ *  rule `animationMetaForSave` uses. */
+function guidesConfigured(): boolean {
+  return (
+    state.lines.length > 0 ||
+    state.rulers ||
+    state.units !== 'px' ||
+    state.grid.enabled ||
+    state.symmetry.mode !== 'off' ||
+    state.perspective.enabled ||
+    state.snapHV ||
+    !state.visible
+  );
+}
+
+/** The guides half of the document's saved metadata; undefined when untouched. */
+export function guidesForSave(): StoredGuides | undefined {
+  if (!guidesConfigured()) return undefined;
+  return {
+    grid: { ...state.grid },
+    symmetry: {
+      mode: state.symmetry.mode,
+      cx: state.symmetry.cx,
+      cy: state.symmetry.cy,
+      radialCount: state.symmetry.radialCount,
+      angle: state.symmetry.angle,
+    },
+    perspective: {
+      enabled: state.perspective.enabled,
+      points: state.perspective.points.map((p) => ({ x: p.x, y: p.y })),
+      snap: state.perspective.snap,
+      curved: state.perspective.curved,
+      density: state.perspective.density,
+      color: state.perspective.color,
+    },
+    snapHV: state.snapHV,
+    visible: state.visible,
+    lines: state.lines.map((l) => ({ ...l })),
+    rulers: state.rulers,
+    units: state.units,
+    snapGuides: state.snapGuides,
+  };
+}
+
+const UNITS: GuideUnits[] = ['px', 'cm', 'in'];
+const SYM_MODES: SymmetryMode[] = ['off', 'vertical', 'horizontal', 'both', 'radial'];
+const SNAPS: PerspectiveSnap[] = ['off', 'soft', 'hard'];
+
+/**
+ * Restore a document's guides, replacing whatever the previous document left.
+ *
+ * Always starts from `resetGuides()`, so opening a document with no saved
+ * guides clears the last one's rather than inheriting it — and every field is
+ * coerced, because this data comes off disk (or out of a `.happypaint` file
+ * someone else wrote) and a bad `points` array would otherwise reach the
+ * overlay's draw loop.
+ */
+export function applyStoredGuides(stored: StoredGuides | undefined): void {
+  resetGuides();
+  if (!stored || typeof stored !== 'object') return;
+  const g = stored.grid;
+  if (g) {
+    setState('grid', {
+      enabled: !!g.enabled,
+      size: Math.min(512, Math.max(4, Math.round(Number(g.size) || 64))),
+      subdivisions: Math.min(8, Math.max(1, Math.round(Number(g.subdivisions) || 1))),
+      snap: !!g.snap,
+      color: typeof g.color === 'string' ? g.color : '#808080',
+    });
+  }
+  const sym = stored.symmetry;
+  if (sym) {
+    const mode = SYM_MODES.includes(sym.mode as SymmetryMode) ? (sym.mode as SymmetryMode) : 'off';
+    setState('symmetry', {
+      mode,
+      cx: Math.min(1, Math.max(0, Number(sym.cx) || 0.5)),
+      cy: Math.min(1, Math.max(0, Number(sym.cy) || 0.5)),
+      radialCount: Math.min(24, Math.max(2, Math.round(Number(sym.radialCount) || 6))),
+      angle: Number(sym.angle) || 0,
+    });
+  }
+  const persp = stored.perspective;
+  if (persp) {
+    const pts = Array.isArray(persp.points)
+      ? persp.points
+          .filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+          .slice(0, 5)
+          .map((p) => ({ x: Number(p.x), y: Number(p.y) }))
+      : [];
+    setState('perspective', {
+      enabled: !!persp.enabled,
+      // An empty/garbage list would make the fan and the fish-eye destructure
+      // undefined poles, so fall back to the preset rather than trusting it.
+      points: pts.length ? pts : PERSPECTIVE_PRESETS[2].map((p) => ({ ...p })),
+      snap: SNAPS.includes(persp.snap as PerspectiveSnap) ? (persp.snap as PerspectiveSnap) : 'hard',
+      curved: !!persp.curved && pts.length >= 5,
+      density: Math.min(32, Math.max(2, Math.round(Number(persp.density) || 6))),
+      color: typeof persp.color === 'string' ? persp.color : '#e87828',
+    });
+  }
+  if (typeof stored.snapHV === 'boolean') setState('snapHV', stored.snapHV);
+  if (typeof stored.visible === 'boolean') setState('visible', stored.visible);
+  if (Array.isArray(stored.lines)) {
+    setState(
+      'lines',
+      stored.lines
+        .filter((l) => l && Number.isFinite(Number(l.x)) && Number.isFinite(Number(l.y)) && Number.isFinite(Number(l.angle)))
+        .map((l) => ({
+          id: typeof l.id === 'string' && l.id ? l.id : crypto.randomUUID(),
+          x: Number(l.x),
+          y: Number(l.y),
+          angle: normalizeGuideAngle(Number(l.angle)),
+          locked: !!l.locked,
+        })),
+    );
+  }
+  if (typeof stored.rulers === 'boolean') setState('rulers', stored.rulers);
+  if (UNITS.includes(stored.units as GuideUnits)) setState('units', stored.units as GuideUnits);
+  if (typeof stored.snapGuides === 'boolean') setState('snapGuides', stored.snapGuides);
 }

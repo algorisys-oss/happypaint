@@ -120,6 +120,41 @@ export interface StoredAnimation {
   markOut?: number | null;
 }
 
+/**
+ * Drawing guides saved with the document (additive; old builds ignore it).
+ *
+ * Guides are part of how a drawing is *constructed*, not of how you happened to
+ * be looking at it, so they live here rather than in `StoredWorkspace` — and
+ * they travel with an exported `.happypaint` file. Before v0.171.0 nothing was
+ * saved at all and every open reset them, which was tolerable for a grid you
+ * re-enable in a second and useless for guides placed against a specific
+ * drawing. Transient edit modes are deliberately absent.
+ */
+export interface StoredGuides {
+  grid?: { enabled: boolean; size: number; subdivisions: number; snap: boolean; color: string };
+  symmetry?: {
+    mode: string;
+    cx: number;
+    cy: number;
+    radialCount: number;
+    angle: number;
+  };
+  perspective?: {
+    enabled: boolean;
+    points: { x: number; y: number }[];
+    snap: string;
+    curved: boolean;
+    density: number;
+    color: string;
+  };
+  snapHV?: boolean;
+  visible?: boolean;
+  lines?: { id: string; x: number; y: number; angle: number; locked?: boolean }[];
+  rulers?: boolean;
+  units?: string;
+  snapGuides?: boolean;
+}
+
 export interface StoredDocMeta {
   id: string;
   name: string;
@@ -140,6 +175,8 @@ export interface StoredDocMeta {
   background?: string;
   /** Animation Assist settings (docs/animation-spec.md); absent = never used. */
   animation?: StoredAnimation;
+  /** Drawing guides (docs/rulers-guides-spec.md); absent = never set up. */
+  guides?: StoredGuides;
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */

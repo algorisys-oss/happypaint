@@ -36,6 +36,9 @@ export type ActionId =
   | 'toggle-symmetry'
   | 'toggle-symmetry-move-axis'
   | 'toggle-perspective-edit'
+  | 'toggle-rulers'
+  | 'toggle-guides-edit'
+  | 'toggle-measure'
   | 'zoom-in'
   | 'zoom-out'
   | 'zoom-fit'
@@ -115,6 +118,9 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'toggle-symmetry', label: 'Symmetry on/off', category: 'View', defaults: ['y'] },
   { id: 'toggle-symmetry-move-axis', label: 'Move symmetry axis', category: 'View', defaults: ['shift+y'] },
   { id: 'toggle-perspective-edit', label: 'Edit perspective points', category: 'View', defaults: ['shift+p'] },
+  { id: 'toggle-rulers', label: 'Rulers on/off', category: 'View', defaults: ['shift+r'] },
+  { id: 'toggle-guides-edit', label: 'Edit guides (draw / move / angle)', category: 'View', defaults: ['shift+g'] },
+  { id: 'toggle-measure', label: 'Measure (distance & angle)', category: 'View', defaults: ['shift+d'] },
   { id: 'rotate-reset', label: 'Reset canvas rotation', category: 'View', defaults: ['5'] },
   { id: 'toggle-layers-panel', label: 'Layers panel', category: 'View', defaults: ['alt+l'] },
   { id: 'toggle-brush-panel', label: 'Brush settings panel', category: 'View', defaults: ['alt+b'] },

@@ -23,6 +23,19 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.171.0',
+    date: '2026-08-28',
+    title: 'Rulers, guides and measure',
+    items: [
+      'Shift+R puts rulers along the top and left edges of your drawing — in pixels, centimetres or inches.',
+      'Drag from a ruler onto the canvas to pull out a guide. Strokes and pen anchors snap to it, so lining things up stops being a matter of squinting.',
+      'Guides go at any angle, not just across and down: Shift+G, then draw one along your drag, or Alt+drag one already there to swing it. Hold Shift for 15° steps and watch the angle in the status bar.',
+      'Shift+G also moves guides around; drag one off the drawing to throw it away. Shift+D measures: drag, and the status bar gives you the distance and the angle.',
+      'The rulers turn with the canvas, so after you rotate the paper they still measure the paper — not the screen.',
+      'All of it is saved with the drawing. So is your grid, symmetry and perspective setup, which used to vanish every time you closed a drawing.',
+    ],
+  },
+  {
     version: '0.170.8',
     date: '2026-08-28',
     title: 'Tabs are on by default',

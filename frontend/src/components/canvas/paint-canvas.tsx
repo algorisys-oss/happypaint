@@ -6,15 +6,36 @@ import type { TextSpec } from '../../engine/text/text-renderer';
 import type { DocTransform, InitialNode } from '../../engine/paint-engine';
 import { PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
-import { circleThrough, drawGuides, guidesActive, VP_HANDLE_RADIUS } from './guides-overlay';
+import { circleThrough, drawGuides, guidesActive, RULER_PX, VP_HANDLE_RADIUS } from './guides-overlay';
 import {
+  addGuide,
+  guidesForSave,
+  setGuidesEditing,
+  setMeasuring,
+  toggleGuidesEditing,
+  toggleMeasuring,
+  toggleRulers,
   guidesState,
+  moveGuide,
   moveVanishingPoint,
+  pruneGuidesOutside,
+  setGuideAngle,
   setPerspectiveEditing,
   setSymmetryCenter,
   toggleSymmetry,
   toggleSymmetryEditing,
 } from '../../state/guides-store';
+import {
+  GUIDE_HIT_PX,
+  angleThrough,
+  formatLength,
+  guideAngleDeg,
+  guideSnapCandidates,
+  snapGuideAngle,
+  measureBetween,
+  nearestGuide,
+  snapPointToGuides,
+} from '../../state/guide-lines';
 import { applyTransform, buildSymmetryTransforms } from '../../engine/brush/symmetry';
 import {
   clipboardRegion,
@@ -140,6 +161,7 @@ import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
   pointerReadout,
+  setMeasureReadout,
   setPointerReadout,
   setViewSize,
 } from '../../state/pointer-readout';
@@ -363,6 +385,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     saveSelection(); // keep live-updating while the picker drags
   };
   const docSize = () => ({ width: props.docWidth, height: props.docHeight });
+  /** Screen px the ruler bars need kept clear when fitting the view. */
+  const rulerReserve = () => (guidesState.rulers ? RULER_PX : 0);
   const viewSz = () => ({ width: pointerReadout.viewWidth, height: pointerReadout.viewHeight });
 
   /** Open the editor: edits the text object hit at `at` if any, else a new one there. */
@@ -627,6 +651,29 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const overlayCtx = overlayRef?.getContext('2d') ?? null;
 
     let dirty = true;
+    // Guide/measure drag state (docs/rulers-guides-spec.md). Declared up here
+    // with the other render-loop state, NOT beside the handlers that use them:
+    // `frame()` reads `measureDrag` on the first animation frame, which can fire
+    // before the rest of this function body has run, and a `let` declared later
+    // is still in its temporal dead zone then — a crash that only shows up when
+    // the rAF wins the race.
+    /**
+     * The guide gesture in flight.
+     *   move   — slide the guide, angle untouched (a ruler drag, or a plain grab)
+     *   rotate — swing it about its own anchor (Alt-grab, or the tail of a
+     *            free-angle creation, which becomes a rotation once the guide
+     *            exists)
+     */
+    let guideDrag: { kind: 'move' | 'rotate'; id: string } | null = null;
+    /**
+     * A free-angle creation that has not produced a guide yet: the press point,
+     * held until the drag is long enough to mean a direction. Nothing is added
+     * to the store before then, so a tap on empty canvas in guides-edit mode
+     * leaves no phantom guide to undo.
+     */
+    let guidePending: { x: number; y: number } | null = null;
+    /** Live measure drag in doc space; drawn by the overlay, read by the status bar. */
+    let measureDrag: { ax: number; ay: number; bx: number; by: number } | null = null;
     let rafId = 0;
     const markDirty = () => {
       dirty = true;
@@ -688,7 +735,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Bubble the new dimensions up so the editor reflows its size props
         // (status bar, overlays, save meta), then re-fit the reframed canvas.
         props.onDocResized?.(w, h);
-        fitToView(viewSize(), { width: w, height: h });
+        fitToView(viewSize(), { width: w, height: h }, rulerReserve());
       },
     });
     registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo() });
@@ -1614,6 +1661,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             colorSpace: props.colorSpace,
             paper: props.paper,
             animation: animationMetaForSave(),
+            guides: guidesForSave(),
             updatedAt: Date.now(),
           },
           nodes,
@@ -1743,6 +1791,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             updatedAt: Date.now(),
             thumbnail,
             animation: animationMetaForSave(),
+            guides: guidesForSave(),
             workspace: captureWorkspace(),
           },
           { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
@@ -1933,7 +1982,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (overlayCtx) {
           const v = viewSize();
           overlayCtx.clearRect(0, 0, v.width, v.height);
-          if (guidesActive() && guidesState.visible) drawGuides(overlayCtx, v, viewportState, docSize());
+          if (guidesActive() && guidesState.visible) {
+            drawGuides(overlayCtx, v, viewportState, docSize(), {
+              dpi: props.dpi,
+              measure: measureDrag,
+            });
+          }
           if (documentState.transformPending && xform) {
             if (engine.warpActive) {
               drawWarpBox(overlayCtx);
@@ -1992,6 +2046,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       void guidesState.perspective.color;
       void guidesState.snapHV;
       void guidesState.visible;
+      void guidesState.rulers;
+      void guidesState.units;
+      void guidesState.linesEditing;
+      void guidesState.measuring;
+      // Reading `.length` alone would miss a guide being *moved*, which changes
+      // no count — touch each line's fields so a drag repaints too.
+      for (const l of guidesState.lines) {
+        void l.x;
+        void l.y;
+        void l.angle;
+        void l.locked;
+      }
       markDirty();
     });
 
@@ -2076,6 +2142,30 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       on(
         () => JSON.stringify(animationMetaForSave() ?? null),
         () => scheduleSave(),
+        { defer: true },
+      ),
+    );
+
+    // Guides live in their own store, not in layer content — same deal as the
+    // animation settings above: persist them by scheduling a save when the
+    // saved payload changes, deferred so restoring a document's guides on open
+    // does not immediately mark it dirty.
+    createEffect(
+      on(
+        () => JSON.stringify(guidesForSave() ?? null),
+        () => scheduleSave(),
+        { defer: true },
+      ),
+    );
+
+    // Leaving measure mode clears the measurement — a stale line and a stale
+    // number in the status bar are worse than none.
+    createEffect(
+      on(
+        () => guidesState.measuring,
+        (on_) => {
+          if (!on_) clearMeasure();
+        },
         { defer: true },
       ),
     );
@@ -2196,7 +2286,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(canvas);
     resize();
-    fitToView(viewSize(), docSize());
+    fitToView(viewSize(), docSize(), rulerReserve());
     // Workspace restore: reopen the document exactly as it was left — the
     // saved view wins over the default fit, and the active layer comes back
     // (only if it still exists; imports/deletes can invalidate the id).
@@ -3576,6 +3666,157 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       return true;
     };
 
+    /** Guide grab radius in doc px — constant on screen at any zoom. */
+    const guideHitDoc = () => GUIDE_HIT_PX / viewportState.scale;
+
+    /**
+     * Which ruler band, if any, a doc-space point falls in.
+     *
+     * The bands hug the OUTSIDE of the document's top and left edges, so a
+     * press here can never be a brush stroke — which is what lets the
+     * drag-out-a-guide gesture work without an explicit mode. The corner square
+     * belongs to neither band (Photoshop puts the origin control there; we just
+     * ignore it rather than guessing which axis was meant).
+     */
+    const rulerBandAt = (p: { x: number; y: number }): 'top' | 'left' | null => {
+      if (!guidesState.rulers) return null;
+      const w = RULER_PX / viewportState.scale;
+      const { width: dw, height: dh } = docSize();
+      if (p.y >= -w && p.y <= 0 && p.x >= 0 && p.x <= dw) return 'top';
+      if (p.x >= -w && p.x <= 0 && p.y >= 0 && p.y <= dh) return 'left';
+      return null;
+    };
+
+    /**
+     * Start a guide interaction on pointerdown; true if it consumed the event.
+     *
+     * Two ways in, deliberately: dragging out of a ruler band (always available,
+     * because the band is off-document), and grabbing an existing guide while
+     * the guides edit mode is on. Edit mode is what makes guides reachable when
+     * you are zoomed in far enough that the document edges — and so the rulers —
+     * are off screen.
+     */
+    const tryGuideInteraction = (e: PointerEvent): boolean => {
+      const p = toDocRaw(e.clientX, e.clientY);
+      const band = rulerBandAt(p);
+      if (band) {
+        // A guide is created immediately and then dragged, so it follows the
+        // pointer out of the ruler the way every app with rulers behaves.
+        const id = band === 'top' ? addGuide(p.x, p.y, 0) : addGuide(p.x, p.y, Math.PI / 2);
+        guideDrag = { kind: 'move', id };
+        markDirty();
+        return true;
+      }
+      if (guidesState.linesEditing) {
+        const hit = nearestGuide(guidesState.lines, p, guideHitDoc());
+        if (hit) {
+          // Alt swings the guide about its anchor instead of sliding it — the
+          // only way to reach an angle other than the two the rulers make.
+          guideDrag = { kind: e.altKey ? 'rotate' : 'move', id: hit.id };
+        } else {
+          // A drag on empty canvas draws a new guide along the drag: press where
+          // you want it anchored, pull in the direction you want it to run.
+          guidePending = { x: p.x, y: p.y };
+        }
+        markDirty();
+        return true; // edit mode consumes the event even on a miss (never paints)
+      }
+      return false;
+    };
+
+    /** Minimum drag before a press on empty canvas means a direction, screen px. */
+    const GUIDE_CREATE_PX = 10;
+
+    /** Live angle feedback while swinging a guide, in the status bar's readout —
+     *  setting an angle you cannot see the value of is guesswork. */
+    const showGuideAngle = (from: { x: number; y: number }, to: { x: number; y: number }, angle: number) => {
+      setMeasureReadout({
+        length: formatLength(Math.hypot(to.x - from.x, to.y - from.y), guidesState.units, props.dpi),
+        angleDeg: guideAngleDeg(angle),
+      });
+    };
+
+    const dragGuide = (e: PointerEvent): void => {
+      const p = toDocRaw(e.clientX, e.clientY);
+      // Shift locks to 15° steps, so "exactly 30°" is reachable by hand.
+      const aim = (from: { x: number; y: number }) => {
+        const raw = angleThrough(from, p);
+        return e.shiftKey ? snapGuideAngle(raw) : raw;
+      };
+
+      // A pending creation becomes a real guide once the drag says a direction.
+      if (guidePending) {
+        const start = guidePending;
+        const moved = Math.hypot(p.x - start.x, p.y - start.y) * viewportState.scale;
+        if (moved < GUIDE_CREATE_PX) return;
+        const angle = aim(start);
+        guideDrag = { kind: 'rotate', id: addGuide(start.x, start.y, angle) };
+        guidePending = null;
+        showGuideAngle(start, p, angle);
+        markDirty();
+        return;
+      }
+      if (!guideDrag) return;
+      if (guideDrag.kind === 'rotate') {
+        const g = guidesState.lines.find((l) => l.id === guideDrag!.id);
+        if (!g) return;
+        const angle = aim(g);
+        setGuideAngle(g.id, angle);
+        showGuideAngle(g, p, angle);
+      } else {
+        moveGuide(guideDrag.id, p.x, p.y);
+      }
+      markDirty();
+    };
+
+    /**
+     * Finish a guide drag. Dropping one clear of the canvas deletes it — the
+     * universal gesture — and `pruneGuidesOutside` is the single rule that does
+     * it, so a guide orphaned by a document resize goes the same way.
+     */
+    const endGuideDrag = (): void => {
+      if (!guideDrag && !guidePending) return;
+      guideDrag = null;
+      guidePending = null; // a press too short to be a direction simply does nothing
+      setMeasureReadout(null);
+      const { width: dw, height: dh } = docSize();
+      pruneGuidesOutside(dw, dh);
+      markDirty();
+    };
+
+    const beginMeasure = (e: PointerEvent): void => {
+      const p = toDocRaw(e.clientX, e.clientY);
+      measureDrag = { ax: p.x, ay: p.y, bx: p.x, by: p.y };
+      setMeasureReadout(null);
+      markDirty();
+    };
+
+    const extendMeasure = (e: PointerEvent): void => {
+      if (!measureDrag) return;
+      const p = toDocRaw(e.clientX, e.clientY);
+      measureDrag = { ...measureDrag, bx: p.x, by: p.y };
+      const m = measureBetween(
+        { x: measureDrag.ax, y: measureDrag.ay },
+        { x: p.x, y: p.y },
+        guidesState.units,
+        props.dpi,
+      );
+      setMeasureReadout({ length: m.length, angleDeg: m.angleDeg });
+      markDirty();
+    };
+
+    /** The measurement stays on screen after release — you took it to read it. */
+    const endMeasure = (): void => {
+      markDirty();
+    };
+
+    /** Clear a finished measurement (Escape, or leaving measure mode). */
+    const clearMeasure = (): void => {
+      measureDrag = null;
+      setMeasureReadout(null);
+      markDirty();
+    };
+
     /** Pick the VP most collinear with the initial stroke direction, set the snap line. */
     // Direction-read thresholds (doc px). Read the axis once the stroke has
     // moved a little, but keep *re-choosing* it until the stroke is clearly
@@ -3610,6 +3851,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         cands.push({ dx: 1, dy: 0 });
         cands.push({ dx: 0, dy: 1 });
       }
+      // A guide contributes its own direction, so a stroke can run parallel to
+      // an angled guide — the reason guides carry an angle rather than an axis.
+      if (guideSnapOn()) cands.push(...guideSnapCandidates(guidesState.lines));
       return cands;
     };
     const pickAxis = (cands: { dx: number; dy: number }[], dx: number, dy: number) => {
@@ -3678,6 +3922,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       return { x: Math.round(p.x / step) * step, y: Math.round(p.y / step) * step };
     };
     const gridSnapOn = () => guidesState.grid.enabled && guidesState.grid.snap;
+    const guideSnapOn = () => guidesState.snapGuides && guidesState.lines.length > 0;
+    /** Pull a doc point onto a nearby guide (the *position* half of guide
+     *  snapping; `buildSnapCandidates` supplies the *direction* half). */
+    const snapToGuide = (p: { x: number; y: number }) =>
+      guideSnapOn() ? snapPointToGuides(guidesState.lines, p, GUIDE_HIT_PX / viewportState.scale) : p;
 
     /** Snap a doc point for the Pen tool (gated by `toolState.penSnap`): pull to
      *  the nearest grid intersection (when a grid is shown), align H/V with the
@@ -3687,6 +3936,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!toolState.penSnap) return p;
       let out = { x: p.x, y: p.y };
       if (guidesState.grid.enabled) out = snapToGridNode(out);
+      out = snapToGuide(out);
       // H/V align to the previous build anchor (axis-lock when within tolerance).
       const prev = penAnchors[penAnchors.length - 1];
       if (guidesState.snapHV && prev) {
@@ -3723,8 +3973,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     /** How far a SOFT-snapped point is pulled toward the line (0 = freehand, 1 = hard). */
     const SOFT_SNAP_STRENGTH = 0.7;
     const armSnap = (o: { x: number; y: number }) => {
-      if (softPerspActive() || guidesState.snapHV || gridSnapOn()) {
-        snapOrigin = gridSnapOn() ? snapToGridNode(o) : { x: o.x, y: o.y };
+      if (softPerspActive() || guidesState.snapHV || gridSnapOn() || guideSnapOn()) {
+        // Grid first, then guides: a guide is placed deliberately against this
+        // drawing, so it should win over the lattice when both are in reach.
+        snapOrigin = snapToGuide(gridSnapOn() ? snapToGridNode(o) : { x: o.x, y: o.y });
         snapLine = null;
         snapCurve = null;
       }
@@ -4054,6 +4306,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           commitShapeEdit();
           return;
         }
+        // Measuring suspends painting: the drag is a measurement, not a mark.
+        if (guidesState.measuring) {
+          beginMeasure(e);
+          return;
+        }
+        // Guides: drag one out of a ruler band, or grab one in edit mode. Checked
+        // before the other guide modes because the ruler bands sit outside the
+        // document, where nothing else wants the event anyway.
+        if (tryGuideInteraction(e)) return;
         // Editing a guide suspends painting (drag the axis / VP handles instead).
         if (guidesState.symmetry.editing && guidesState.symmetry.mode !== 'off') {
           symAxisDragging = true;
@@ -4362,6 +4623,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           return;
         }
+        if (measureDrag && guidesState.measuring) {
+          extendMeasure(e);
+          return;
+        }
+        if (guideDrag || guidePending) {
+          dragGuide(e);
+          return;
+        }
+        if (guidesState.linesEditing) return; // edit mode suspends painting
         // Drag the symmetry axis while editing.
         if (symAxisDragging) {
           dragSymmetryAxis(e);
@@ -4545,6 +4815,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
+        if (measureDrag && guidesState.measuring) {
+          endMeasure();
+          return;
+        }
+        if (guideDrag || guidePending) {
+          endGuideDrag();
+          return;
+        }
         if (symAxisDragging) {
           symAxisDragging = false;
           return;
@@ -4626,6 +4904,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // stops any handle drag) — don't discard it.
         if (shapeEdit) {
           shapeDragHandle = null;
+          return;
+        }
+        if (measureDrag && guidesState.measuring) {
+          endMeasure();
+          return;
+        }
+        if (guideDrag || guidePending) {
+          endGuideDrag();
           return;
         }
         if (symAxisDragging) {
@@ -4735,7 +5021,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       quickPinchIn: () => {
         gestureRawRotation = null;
-        if (toolState.tool !== 'move') fitToView(viewSize(), docSize());
+        if (toolState.tool !== 'move') fitToView(viewSize(), docSize(), rulerReserve());
       },
       twoFingerTap: () => undo(),
       threeFingerTap: () => redo(),
@@ -5034,6 +5320,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           toggleHelp(false);
           return;
         }
+        // A finished measurement stays on screen so you can read it; Escape is
+        // how it goes away. Before the guide edit mode, so one press clears the
+        // measurement and a second leaves the mode.
+        if (measureDrag) {
+          clearMeasure();
+          e.preventDefault();
+          return;
+        }
+        if (guidesState.measuring || guidesState.linesEditing) {
+          setMeasuring(false);
+          setGuidesEditing(false);
+          e.preventDefault();
+          return;
+        }
         if (shapeEdit) {
           cancelShapeEdit();
           e.preventDefault();
@@ -5143,6 +5443,27 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             );
           }
           break;
+        case 'toggle-rulers':
+          toggleRulers();
+          flashNotice(
+            guidesState.rulers ? 'Rulers on — drag from a bar to add a guide' : 'Rulers off',
+          );
+          break;
+        case 'toggle-guides-edit':
+          // Never gated on already having guides: this mode is also how a
+          // free-angle guide is drawn, so refusing it when the list is empty
+          // would lock the only way to make one.
+          toggleGuidesEditing();
+          flashNotice(
+            guidesState.linesEditing
+              ? 'Edit guides: drag to draw one, drag a guide to move it, Alt-drag to angle it'
+              : 'Edit guides off',
+          );
+          break;
+        case 'toggle-measure':
+          toggleMeasuring();
+          flashNotice(guidesState.measuring ? 'Measure: drag on the canvas' : 'Measure off');
+          break;
         case 'brush-size-down':
           if (!brushy) return;
           setSize(brushState.size / 1.2);
@@ -5158,7 +5479,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           zoomAt(center, 0.8, viewSize());
           break;
         case 'zoom-fit':
-          fitToView(viewSize(), docSize());
+          fitToView(viewSize(), docSize(), rulerReserve());
           break;
         case 'zoom-100':
           resetViewport();

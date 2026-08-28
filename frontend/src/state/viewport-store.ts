@@ -113,11 +113,22 @@ export function resetRotation(view: Size): void {
   setRotation(0, view);
 }
 
-/** Center the document and scale it to fit the view with a small margin. */
-export function fitToView(view: Size, doc: Size): void {
+/**
+ * Center the document and scale it to fit the view with a small margin.
+ *
+ * `reserve` is screen px to keep clear on every side, for chrome drawn *outside*
+ * the document — the ruler bars. The 8% margin alone is a fraction of the
+ * fitted dimension, so on a short view it comes to fewer pixels than a ruler is
+ * thick and the bars land off-canvas, which is fatal: dragging a guide out of a
+ * bar is the whole gesture. Passed in rather than read from the guides store so
+ * this module stays a leaf.
+ */
+export function fitToView(view: Size, doc: Size, reserve = 0): void {
   const margin = 0.92;
+  const w = Math.max(1, view.width - reserve * 2);
+  const h = Math.max(1, view.height - reserve * 2);
   const scale = clamp(
-    Math.min(view.width / doc.width, view.height / doc.height) * margin,
+    Math.min(w / doc.width, h / doc.height) * margin,
     MIN_SCALE,
     MAX_SCALE,
   );

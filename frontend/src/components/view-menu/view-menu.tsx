@@ -21,7 +21,10 @@ import { clearPressProfile, loadPressProfileFile, pressProfile } from '../../sta
 import { toggleFillShapeMode, toolState } from '../../state/tool-store';
 import {
   guidesState,
+  toggleGuidesEditing,
   toggleGuidesVisible,
+  toggleMeasuring,
+  toggleRulers,
   toggleSymmetryAxis,
   toggleSymmetryEditing,
 } from '../../state/guides-store';
@@ -78,7 +81,12 @@ const ViewMenu: Component = () => {
   const symOn = () => guidesState.symmetry.mode !== 'off';
 
   const guideOn = () =>
-    guidesState.grid.enabled || guidesState.perspective.enabled || symOn() || guidesState.snapHV;
+    guidesState.grid.enabled ||
+    guidesState.perspective.enabled ||
+    symOn() ||
+    guidesState.snapHV ||
+    guidesState.rulers ||
+    guidesState.lines.length > 0;
 
   /** Any view mode active → light up the button so the state is visible. */
   const anyActive = () =>
@@ -131,6 +139,22 @@ const ViewMenu: Component = () => {
       active: guidesState.visible,
       disabled: !guideOn(),
       onClick: () => toggleGuidesVisible(),
+    },
+    {
+      label: 'Rulers',
+      active: guidesState.rulers,
+      shortcut: shortcutFor('toggle-rulers'),
+      onClick: () => toggleRulers(),
+    },
+    {
+      label: 'Edit guides (draw / move / angle)',
+      active: guidesState.linesEditing,
+      onClick: () => toggleGuidesEditing(),
+    },
+    {
+      label: 'Measure',
+      active: guidesState.measuring,
+      onClick: () => toggleMeasuring(),
     },
     { label: 'Symmetry — vertical', active: symVert(), onClick: () => toggleSymmetryAxis('vertical') },
     { label: 'Symmetry — horizontal', active: symHoriz(), onClick: () => toggleSymmetryAxis('horizontal') },
