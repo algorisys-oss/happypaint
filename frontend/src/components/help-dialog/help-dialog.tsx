@@ -311,7 +311,13 @@ const HelpDialog: Component = () => {
                       <For each={section.rows}>
                         {([key, desc]) => (
                           <tr>
-                            <td class="help__key">{key}</td>
+                            {/* Short combos stay on one line; long phrase-y
+                                keys ("Ctrl/⌘ + C, then switch, then ⌘ + V")
+                                must wrap or they set the table's min-content
+                                width and the dialog scrolls sideways. */}
+                            <td class="help__key" classList={{ 'help__key--wrap': key.length > 18 }}>
+                              {key}
+                            </td>
                             <td>{desc}</td>
                           </tr>
                         )}

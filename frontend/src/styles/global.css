@@ -2703,6 +2703,40 @@ body {
   color: var(--accent);
 }
 
+/* Long keys are prose, not a combo — let them wrap so the auto-layout table
+ * can't push past its grid track (the dialog overflowed 45px at desktop once
+ * the Documents rows landed in v0.170.0). */
+.help__key--wrap {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* Phones: same fix the manual needed at v0.165.3. A `nowrap` key cell whose
+ * text is longer than the dialog ("Ctrl/⌘ + C, then switch, then Ctrl/⌘ + V")
+ * sets the table's min-content width, so the auto-layout table grew past the
+ * dialog's content box (412px inside 350px) and the dialog scrolled sideways —
+ * with the description column crushed to ~76px, i.e. ~10 characters a line. */
+@media (max-width: 720px) {
+  .dialog--help {
+    padding: 0.9rem;
+  }
+  .help__columns {
+    grid-template-columns: 1fr;
+  }
+  .help__key {
+    white-space: normal;
+    width: 38%;
+  }
+  .help__section td {
+    overflow-wrap: break-word;
+  }
+  /* iOS Safari zooms the page in when a focused input is under 16px, which
+   * left the dialog scrolled and half off-screen after a search tap. */
+  .help__search {
+    font-size: 16px;
+  }
+}
+
 .editor__name {
   background: transparent;
   color: var(--fg);

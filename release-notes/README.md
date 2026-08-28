@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.170.2](0.170.2.md) — The manual is reachable again
+- [0.170.1](0.170.1.md) — Shortcuts & gestures fits a phone
 - [0.170.0](0.170.0.md) — Copy between drawings
 - [0.169.0](0.169.0.md) — Keep several drawings open (tabs)
 - [0.168.2](0.168.2.md) — Switching documents no longer overwrites the one you switch to
