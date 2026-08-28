@@ -617,11 +617,12 @@ const Docs: Component = () => {
         <section id="documents">
           <h2>Working on several drawings</h2>
           <p>
-            Turn on <strong>Settings → Documents → Open documents in tabs</strong>
-            and a strip appears above the canvas listing everything you have
-            open. Click a tab to switch, ✕ to close, + to go back to the gallery.
-            On a tablet the strip becomes a switcher button, because a row of
-            tabs is the wrong shape next to a toolbar.
+            The strip above the canvas lists everything you have open. Click a
+            tab to switch, ✕ to close, + to go back to the gallery. On a tablet
+            the strip becomes a switcher button, because a row of tabs is the
+            wrong shape next to a toolbar. If you would rather not have it,
+            <strong>Settings → Documents → Open documents in tabs</strong> turns
+            it off.
           </p>
           <PropTable
             rows={[

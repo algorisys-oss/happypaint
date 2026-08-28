@@ -45,7 +45,7 @@ interface SettingsState {
    * numeric field / `setSize` clamp to it. */
   maxBrushSize: number;
   /** Show the open-documents tab strip (docs/multi-document-spec.md).
-   *  Off by default while the feature is new. */
+   *  On by default since v0.170.8 — see `documentTabsFrom`. */
   documentTabs: boolean;
   /** How many documents may stay open at once. Each open tab is a document
    *  whose name and thumbnail are restored at boot, so this is a real cost —
@@ -133,6 +133,35 @@ function clampThickness(v: unknown): number {
   return Number.isFinite(n) ? Math.min(4, Math.max(1, n)) : 1;
 }
 
+/**
+ * Stored-settings schema version, written by `persist()`.
+ *
+ * v0 (≤ v0.170.7) — no `version` key. The tab strip shipped **off** (v0.168.2)
+ *   and stayed invisible: a field-test artist asked for "move a layer between
+ *   artwork files" three days after copy-between-drawings shipped, because
+ *   nothing on screen said the feature existed.
+ * v1 (v0.170.8) — the strip is on by default.
+ */
+export const SETTINGS_VERSION = 1;
+
+/**
+ * Resolve `documentTabs` out of a stored settings blob.
+ *
+ * The awkward part is that `persist()` writes the *whole* state, so every
+ * existing user has `documentTabs: false` on disk — written by the old default,
+ * not chosen by them. Reading it back as a preference would make the new
+ * default reach nobody but a fresh install.
+ *
+ * So the version is what separates a decision from an inherited default: a
+ * pre-v1 blob had no way to express "off, and I mean it", so its `false` is
+ * discarded; from v1 on the stored value is a real choice and is obeyed.
+ */
+export function documentTabsFrom(parsed: unknown): boolean {
+  const o = parsed as { version?: unknown; documentTabs?: unknown } | null;
+  if (!o || typeof o !== 'object') return true;
+  return Number(o.version) >= 1 ? !!o.documentTabs : true;
+}
+
 function load(): SettingsState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -142,7 +171,7 @@ function load(): SettingsState {
         return {
           keybindings: parsed.keybindings,
           maxBrushSize: clampMaxBrushSize(parsed.maxBrushSize ?? DEFAULT_MAX_BRUSH_SIZE),
-          documentTabs: !!parsed.documentTabs,
+          documentTabs: documentTabsFrom(parsed),
           maxOpenTabs: clampOpenTabs(parsed.maxOpenTabs ?? DEFAULT_MAX_OPEN_TABS),
           brushSizeScaling: coerceScaling(parsed.brushSizeScaling),
           forceSizePressure: !!parsed.forceSizePressure,
@@ -162,7 +191,7 @@ function load(): SettingsState {
   return {
     keybindings: {},
     maxBrushSize: DEFAULT_MAX_BRUSH_SIZE,
-    documentTabs: false,
+    documentTabs: true,
     maxOpenTabs: DEFAULT_MAX_OPEN_TABS,
     brushSizeScaling: DEFAULT_BRUSH_SIZE_SCALING,
     forceSizePressure: false,
@@ -182,7 +211,7 @@ export const settingsState = state;
 
 function persist(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, version: SETTINGS_VERSION }));
   } catch {
     /* non-fatal */
   }

@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.170.8',
+    date: '2026-08-28',
+    title: 'Tabs are on by default',
+    items: [
+      'The strip of open drawings above the canvas is on for everyone now — it was there since v0.169.0, but behind a setting nobody had reason to find.',
+      'Which means copying a layer from one drawing into another is a couple of keystrokes away by default: Ctrl/⌘+C, click the other tab, Ctrl/⌘+V.',
+      'Not for you? Settings → Documents → "Open documents in tabs" turns the strip off, and it stays off.',
+    ],
+  },
+  {
     version: '0.170.0',
     date: '2026-08-28',
     title: 'Several drawings open at once',

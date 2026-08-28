@@ -71,7 +71,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Documents',
     rows: [
-      ['Settings → Documents', 'Turn on "Open documents in tabs" — off by default'],
+      ['Tabs', 'On by default; turn the strip off in Settings → Documents'],
       ['Tab strip', 'Click a tab to switch drawings; ✕ closes, + opens the gallery'],
       ['Ctrl + Alt + ← / →', 'Previous / next open drawing'],
       ['On a tablet', 'A switcher button above the canvas replaces the strip'],
