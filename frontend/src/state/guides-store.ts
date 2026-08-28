@@ -506,3 +506,77 @@ export function applyStoredGuides(stored: StoredGuides | undefined): void {
   if (UNITS.includes(stored.units as GuideUnits)) setState('units', stored.units as GuideUnits);
   if (typeof stored.snapGuides === 'boolean') setState('snapGuides', stored.snapGuides);
 }
+
+// ── Undo/redo (docs/rulers-guides-spec.md) ────────────────────────────────
+
+/**
+ * Undo seam. Guides live in this store, not in the engine, so the store cannot
+ * reach `History` directly — the canvas registers the pusher on mount, exactly
+ * as it does for the clipboard. Absent (gallery, tests) the calls below are
+ * no-ops and guides simply aren't undoable there, which is correct: there is no
+ * document open to undo *into*.
+ */
+export interface GuideHistoryEntry {
+  bytes: number;
+  undo(): void;
+  redo(): void;
+}
+
+let pushHistory: ((e: GuideHistoryEntry) => void) | null = null;
+
+export function registerGuideHistory(fn: ((e: GuideHistoryEntry) => void) | null): void {
+  pushHistory = fn;
+}
+
+/** Deep copy of the guide list — snapshots must not alias the store. */
+const snapshotLines = (): GuideLine[] => state.lines.map((l) => ({ ...l }));
+
+/**
+ * Push one undo step covering the difference between two guide-list snapshots.
+ *
+ * The whole list is snapshotted rather than a per-operation delta. Guides are a
+ * handful of small objects, so the copy is free, and it makes "clear all",
+ * "delete one", "add one" and "drag one" the same code path — which is what
+ * makes a *drag* recordable at all: the intermediate positions from every
+ * pointermove must collapse into a single step.
+ */
+function pushGuideStep(before: GuideLine[], after: GuideLine[]): void {
+  if (!pushHistory) return;
+  if (JSON.stringify(before) === JSON.stringify(after)) return; // nothing moved
+  pushHistory({
+    bytes: (before.length + after.length) * 64,
+    undo: () => setState('lines', before.map((l) => ({ ...l }))),
+    redo: () => setState('lines', after.map((l) => ({ ...l }))),
+  });
+}
+
+/** Record an atomic guide change (a panel button) as one undo step. */
+export function withGuideHistory(fn: () => void): void {
+  const before = snapshotLines();
+  fn();
+  pushGuideStep(before, snapshotLines());
+}
+
+/**
+ * Drag transactions: `beginGuideEdit` at pointerdown, `commitGuideEdit` when it
+ * ends. Everything in between — every pointermove, the guide's creation, the
+ * prune that deletes one dragged off the canvas — collapses into one step, so
+ * undo puts back what the drag started from rather than replaying it backwards.
+ */
+let dragBefore: GuideLine[] | null = null;
+
+export function beginGuideEdit(): void {
+  dragBefore = snapshotLines();
+}
+
+export function commitGuideEdit(): void {
+  if (!dragBefore) return;
+  const before = dragBefore;
+  dragBefore = null;
+  pushGuideStep(before, snapshotLines());
+}
+
+/** Abandon an in-flight drag transaction without recording it. */
+export function abortGuideEdit(): void {
+  dragBefore = null;
+}

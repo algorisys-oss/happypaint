@@ -18,7 +18,10 @@ import {
   guidesState,
   moveGuide,
   moveVanishingPoint,
+  beginGuideEdit,
+  commitGuideEdit,
   pruneGuidesOutside,
+  registerGuideHistory,
   setGuideAngle,
   setPerspectiveEditing,
   setSymmetryCenter,
@@ -910,6 +913,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     };
     registerFrameRenderer((p) => engine.renderAnimationFrame(p.soloIds, p.alwaysIds, p.sheets));
+    // Guides are undoable through the same stack as everything else (see
+    // PaintEngine.pushExternalHistory) — an accidental nudge should answer to
+    // Ctrl+Z like any other edit.
+    registerGuideHistory((entry) => engine.pushExternalHistory(entry));
     registerClipboardHandler({
       insertImageFile: pickImageFile,
       insertImageBlob: insertImageFromBlob,
@@ -3702,6 +3709,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (band) {
         // A guide is created immediately and then dragged, so it follows the
         // pointer out of the ruler the way every app with rulers behaves.
+        beginGuideEdit();
         const id = band === 'top' ? addGuide(p.x, p.y, 0) : addGuide(p.x, p.y, Math.PI / 2);
         guideDrag = { kind: 'move', id };
         markDirty();
@@ -3709,6 +3717,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       if (guidesState.linesEditing) {
         const hit = nearestGuide(guidesState.lines, p, guideHitDoc());
+        beginGuideEdit();
         if (hit) {
           // Alt swings the guide about its anchor instead of sliding it — the
           // only way to reach an angle other than the two the rulers make.
@@ -3780,7 +3789,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       guidePending = null; // a press too short to be a direction simply does nothing
       setMeasureReadout(null);
       const { width: dw, height: dh } = docSize();
-      pruneGuidesOutside(dw, dh);
+      pruneGuidesOutside(dw, dh); // inside the transaction: a guide dragged off
+      commitGuideEdit();          // the canvas undoes back into place
       markDirty();
     };
 

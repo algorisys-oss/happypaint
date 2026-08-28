@@ -64,6 +64,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Alt + drag a guide', 'Swing it about its anchor to any angle (in Edit guides)'],
       ['Shift while dragging', 'Lock the guide angle to 15° steps'],
       ['Drag a guide off the drawing', 'Deletes it'],
+      ['Ctrl/⌘ + Z', 'Undoes guide changes too — a whole drag is one step'],
       ['Shift + D', 'Measure — drag to read a distance and an angle in the status bar (Escape clears)'],
       ['Guides panel', 'Units (px / cm / in), add a guide down the middle, snap to guides, lock all, clear all'],
       ['Ctrl + Y', 'Grayscale value-check view (non-destructive; status-bar toggle too)'],

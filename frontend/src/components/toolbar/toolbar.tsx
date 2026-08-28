@@ -203,6 +203,7 @@ import { createFloatDrag } from '../../utils/float-drag';
 import {
   addGuide,
   clearGuides,
+  withGuideHistory,
   cycleGuideUnits,
   guidesState,
   setAllGuidesLocked,
@@ -2382,7 +2383,11 @@ const Toolbar: Component<{
               <button
                 class="brush-panel__tip"
                 data-tip="Add a horizontal guide down the middle of the drawing"
-                onClick={() => addGuide((props.docWidth ?? 0) / 2, (props.docHeight ?? 0) / 2, 0)}
+                onClick={() =>
+                  withGuideHistory(() =>
+                    addGuide((props.docWidth ?? 0) / 2, (props.docHeight ?? 0) / 2, 0),
+                  )
+                }
               >
                 <MoveHorizontal size={14} /> Add H
               </button>
@@ -2390,7 +2395,9 @@ const Toolbar: Component<{
                 class="brush-panel__tip"
                 data-tip="Add a vertical guide down the middle of the drawing"
                 onClick={() =>
-                  addGuide((props.docWidth ?? 0) / 2, (props.docHeight ?? 0) / 2, Math.PI / 2)
+                  withGuideHistory(() =>
+                    addGuide((props.docWidth ?? 0) / 2, (props.docHeight ?? 0) / 2, Math.PI / 2),
+                  )
                 }
               >
                 <MoveVertical size={14} /> Add V
@@ -2427,14 +2434,18 @@ const Toolbar: Component<{
                 <button
                   class="brush-panel__tip"
                   data-tip="Lock every guide so it cannot be dragged (they still snap)"
-                  onClick={() => setAllGuidesLocked(!guidesState.lines.every((l) => l.locked))}
+                  onClick={() =>
+                    withGuideHistory(() =>
+                      setAllGuidesLocked(!guidesState.lines.every((l) => l.locked)),
+                    )
+                  }
                 >
                   {guidesState.lines.every((l) => l.locked) ? 'Unlock all' : 'Lock all'}
                 </button>
                 <button
                   class="brush-panel__tip"
                   data-tip="Delete every guide"
-                  onClick={() => clearGuides()}
+                  onClick={() => withGuideHistory(() => clearGuides())}
                 >
                   <Trash2 size={14} /> Clear ({guidesState.lines.length})
                 </button>

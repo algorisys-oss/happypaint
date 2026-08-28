@@ -874,6 +874,7 @@ const Docs: Component = () => {
               { k: 'Move a guide', v: 'In Edit guides, drag it.' },
               { k: 'Any angle', v: 'In Edit guides, drag on empty canvas to draw a guide along the drag — press where you want it anchored and pull in the direction you want it to run. Alt+drag an existing guide to swing it about its anchor. Hold Shift either way to lock to 15° steps, and the status bar shows the angle live as you set it.' },
               { k: 'Delete a guide', v: 'Drag it off the drawing while moving guides — the universal gesture. “Clear” in the panel removes them all at once.' },
+              { k: 'Undo', v: 'Guides are on the same undo stack as your painting, so Ctrl/⌘+Z takes back an accidental nudge or a Clear. A whole drag counts as one step, not one per pixel moved.' },
               { k: 'Lock', v: '“Lock all” makes guides un-draggable while they keep snapping — useful once a layout is settled and you are painting over it.' },
               { k: 'Snap to guides', v: 'On by default. A stroke started near a guide begins on it and runs along it, and the Pen tool drops anchors on it. Turn it off in the panel to keep the guides purely visual.' },
               { k: 'Add without a ruler', v: '“Add H” / “Add V” in the panel drop a guide down the middle of the drawing — the way in when you are zoomed too far in to see the edges.' },

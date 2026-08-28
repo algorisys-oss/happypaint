@@ -4784,6 +4784,20 @@ export class PaintEngine {
     this.history.transact(fn);
   }
 
+  /**
+   * Push an undo step that owns no pixels — drawing guides, today.
+   *
+   * Guides live in a Solid store rather than in the engine, but they belong on
+   * the same undo stack as everything else: an artist who nudges a guide by
+   * accident reaches for Ctrl+Z, and a separate stack for them would be a
+   * surprise. `History` already takes any `{bytes, undo, redo}`, so this is
+   * just the door in.
+   */
+  pushExternalHistory(entry: { bytes: number; undo(): void; redo(): void }): void {
+    if (this.contextLost) return;
+    this.history.push(entry);
+  }
+
   duplicateLayer(id: string, newId?: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);

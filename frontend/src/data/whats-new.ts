@@ -33,6 +33,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       'Shift+G also moves guides around; drag one off the drawing to throw it away. Shift+D measures: drag, and the status bar gives you the distance and the angle.',
       'The rulers turn with the canvas, so after you rotate the paper they still measure the paper — not the screen.',
       'All of it is saved with the drawing. So is your grid, symmetry and perspective setup, which used to vanish every time you closed a drawing.',
+      'Ctrl/⌘+Z undoes guide changes too — a nudge, a delete, a Clear — and a whole drag counts as one step.',
     ],
   },
   {
