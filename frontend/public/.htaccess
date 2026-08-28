@@ -52,6 +52,18 @@
   # hint — this is the part that actually resolves it. Scoped to the bare apex,
   # so www requests never match and cannot loop. HTTPS is assumed (the host
   # already redirects http→https).
+  # EXCEPTION, and it must come first: never redirect the service-worker script.
+  # A SW update request is made with `redirect: "error"`, so a 301 does not fail
+  # over to the target — it fails the update outright and LEAVES THE OLD WORKER
+  # INSTALLED. Everyone who visited the apex before this redirect existed still
+  # has a root-scoped worker there, serving its cached v0.164.x shell and
+  # intercepting navigations before the redirect can ever run. Serving the
+  # tombstone (public/sw.js) directly on the apex is the only way to retire them:
+  # it installs, unregisters itself, and the next navigation follows the 301
+  # below like anyone else's. Removing this exception re-strands them (v0.170.6).
+  RewriteCond %{HTTP_HOST} ^happypaint\.art$ [NC]
+  RewriteRule ^sw\.js$ - [L]
+
   RewriteCond %{HTTP_HOST} ^happypaint\.art$ [NC]
   RewriteRule ^(.*)$ https://www.happypaint.art/$1 [R=301,L]
 
