@@ -422,9 +422,10 @@ const Docs: Component = () => {
             <strong>Impasto</strong> and <strong>Oil Paint</strong> lay{' '}
             <strong>thick paint</strong>: strokes build up real height and
             catch the light along their ridges, like oil straight from the
-            tube (the relief is a live lighting effect — it isn't saved into
-            exported images yet). Erasing takes the relief with the paint, so
-            an area you clear goes properly flat before you paint it again.
+            tube — and the relief is baked into PNG and JPEG exports along with
+            the paper's tooth, so the file looks the way the canvas does.
+            Erasing takes the relief with the paint, so an area you clear goes
+            properly flat before you paint it again.
           </p>
 
           <h3>Output &amp; coverage</h3>
