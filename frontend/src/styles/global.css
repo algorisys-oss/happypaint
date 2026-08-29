@@ -3886,13 +3886,21 @@ body {
 .layer-panel__adjust-add {
   position: relative;
 }
+/* Portalled to the body (see layer-panel.tsx): anchored in the header it spilled
+   past the panel's left edge, where `.dock__section`'s `overflow: hidden` sliced
+   the start off every name. Fixed + JS-clamped to the viewport instead, and
+   scrolling so the 20-item list still reaches its end on a short window. */
+.layer-panel__adjust-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+}
 .layer-panel__adjust-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 30;
+  position: fixed;
+  z-index: 201;
   min-width: 168px;
-  margin-top: 4px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 4px;
   display: flex;
   flex-direction: column;
@@ -3902,6 +3910,8 @@ body {
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
 }
 .layer-panel__adjust-menu-item {
+  flex: 0 0 auto; /* a scrolling column must not squash its rows */
+  white-space: nowrap;
   text-align: left;
   padding: 0.4rem 0.55rem;
   border: 0;

@@ -4,7 +4,7 @@ import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
 import type { DocTransform, InitialNode } from '../../engine/paint-engine';
-import { PaintEngine } from '../../engine/paint-engine';
+import { EnginePixelsUnavailableError, PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { circleThrough, drawGuides, guidesActive, RULER_PX, VP_HANDLE_RADIUS } from './guides-overlay';
 import {
@@ -168,6 +168,7 @@ import {
   setPointerReadout,
   setViewSize,
 } from '../../state/pointer-readout';
+import { createSaveQueue } from '../../state/save-queue';
 import { actionForEvent, docBrushSize, settingsState } from '../../state/settings-store';
 import {
   fitToView,
@@ -688,6 +689,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // the pointer effect once its transform helpers exist.
     let finalizeMoveSession: (() => void) | null = null;
 
+    /**
+     * True between a GPU context restore and the artwork being read back in.
+     * The engine rebuilds itself **blank** on restore and asks us to reload the
+     * pixels from IndexedDB; a save landing in that window would write the
+     * blank over the very copy the reload is reading. Stays true if the reload
+     * fails, deliberately: never saving again is recoverable ("reopen from the
+     * gallery"), overwriting the last good copy is not.
+     */
+    let restoringPixels = false;
+
     const engine = new PaintEngine(canvas, {
       // Read ONCE, at construction — this engine belongs to this document for
       // its whole life, and every save addresses `engine.documentId`. See the
@@ -718,11 +729,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // recovery is typically complete.
         if (replayActive || replayState.exporting) return;
         flashNotice('Graphics were reset — restoring your drawing…', 4000);
+        // Bar autosave until the pixels are actually back. The engine rebuilt
+        // itself blank; a save firing here would write that blank over the
+        // stored copy we are in the middle of reading.
+        restoringPixels = true;
         void (async () => {
           try {
             const layers = await props.onRequestReloadLayers?.();
             if (layers && layers.length > 0) {
               engine.loadLayers(layers, documentState.activeLayerId);
+              restoringPixels = false;
               markDirty();
               flashNotice('Drawing restored from your last save', 3000);
             } else {
@@ -1723,6 +1739,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let saving = false;
     let saveFailures = 0;
     let savedOnce = false;
+    /** Set once cleanup starts — no new save may be scheduled after this. */
+    let disposing = false;
+    /**
+     * Is a save allowed to *write* right now? A read from a lost or disposed GL
+     * context comes back transparent rather than failing, so persisting one
+     * silently empties the document — the "artwork gets cleared when switching
+     * files" report (artist feedback round 7, fixed v0.171.3).
+     */
+    const pixelsTrustworthy = () => engine.pixelsReadable && !restoringPixels;
 
     /**
      * Working state saved with the document ("pick up where you left off").
@@ -1761,10 +1786,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
     };
 
-    const doSave = async () => {
+    const runSave = async () => {
       if (saving) return;
-      if (engine.interactionActive) {
+      if (!pixelsTrustworthy()) {
+        // Context lost / restoring / disposed: whatever we read now is blank.
+        // Leave the document dirty and let the restore (or the next edit)
+        // re-arm the save — never write an unreadable engine to storage.
+        setSaveStatus('dirty');
+        return;
+      }
+      if (engine.interactionActive && !disposing) {
         // Mid-stroke/move: layer pixels are in flux — try again shortly.
+        // Not during teardown: there is no "shortly" left, and a mid-stroke
+        // layer still holds real paint — writing it beats writing nothing.
         scheduleSave();
         return;
       }
@@ -1784,6 +1818,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           tc.height = Math.max(1, Math.round(composite.height * scale));
           tc.getContext('2d')?.drawImage(composite, 0, 0, tc.width, tc.height);
           thumbnail = await new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
+        }
+        // Re-check after the awaits: serializing a big document takes hundreds
+        // of ms, and a document switch (or a context loss) inside that window
+        // would have left `layers` full of transparent tiles.
+        if (!pixelsTrustworthy()) {
+          console.warn('[save] engine went unreadable mid-save — discarding this snapshot');
+          setSaveStatus('dirty');
+          return;
         }
         await putDocument(
           {
@@ -1806,6 +1848,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         setSaveStatus('saved');
         saveFailures = 0;
       } catch (err) {
+        // The engine refusing to serialize is not a save failure — it is the
+        // engine telling us the pixels are gone. Retrying would only produce
+        // the same blank read, so leave the document dirty and stop.
+        if (err instanceof EnginePixelsUnavailableError) {
+          console.warn('[save] skipped:', err.message);
+          setSaveStatus('dirty');
+          return;
+        }
         // Never swallow the cause — "Save failed" was undiagnosable in the
         // field. Log it, call out the one user-fixable case (storage quota),
         // and retry a bounded number of times so a transient failure doesn't
@@ -1816,7 +1866,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           flashNotice('Save failed — browser storage is full. Delete old documents or free disk space.');
         }
         setSaveStatus('error');
-        if (++saveFailures <= 3 && saveTimer === null) {
+        if (++saveFailures <= 3 && saveTimer === null && !disposing) {
           saveTimer = setTimeout(() => {
             saveTimer = null;
             void doSave();
@@ -1827,8 +1877,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
     };
 
+    /**
+     * One save at a time, with a request that lands mid-save remembered rather
+     * than dropped, and `settled()` for teardown to wait on before disposing
+     * the textures the running save is reading. See `state/save-queue.ts`.
+     */
+    const saveQueue = createSaveQueue({ save: runSave, rearm: () => scheduleSave() });
+    const doSave = () => saveQueue.request();
+
     const scheduleSave = () => {
       setSaveStatus('dirty');
+      if (disposing) return; // teardown owns the last write from here on
       if (saveTimer !== null) clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         saveTimer = null;
@@ -2056,6 +2115,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       void guidesState.rulers;
       void guidesState.units;
       void guidesState.linesEditing;
+      void guidesState.lineColor;
       void guidesState.measuring;
       // Reading `.length` alone would miss a guide being *moved*, which changes
       // no count — touch each line's fields so a drag repaints too.
@@ -5652,14 +5712,29 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Persist pending edits, then dispose — disposing first would delete the
       // textures mid-serialization. Never persist a replay/export state: the
       // stored document is still the user's (autosave is suspended during those).
-      const hadPending = saveTimer !== null;
+      //
+      // v0.171.3: this used to look only for a *scheduled* save, so a save
+      // already **in flight** — the ordinary case when you switch documents a
+      // couple of seconds after painting — was not waited for. `dispose()` then
+      // deleted the textures while that save was still reading them, and a read
+      // from a deleted framebuffer comes back transparent, not failed. The
+      // switched-away document was written back empty. Wait for the running
+      // save first, then write whatever is still pending, and only then dispose.
+      const hadPending = saveTimer !== null || saveQueue.takePending();
       if (saveTimer !== null) clearTimeout(saveTimer);
       saveTimer = null;
-      if (hadPending && !replayActive && !replayState.exporting) {
-        void doSave().finally(() => engine.dispose());
-      } else {
-        engine.dispose();
-      }
+      disposing = true;
+      const replaying = replayActive || replayState.exporting;
+      void (async () => {
+        try {
+          await saveQueue.settled();
+          if (hadPending && !replaying) await doSave();
+        } catch (err) {
+          console.error('[save] final save on teardown failed:', err);
+        } finally {
+          engine.dispose();
+        }
+      })();
     });
   });
 

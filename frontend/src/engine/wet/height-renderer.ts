@@ -144,6 +144,20 @@ void main() {
   outColor = vec4(m);
 }`;
 
+// Carve relief the eraser lifted: read the flattened erase stroke's ALPHA (its
+// coverage — the stroke buffer is premultiplied, so alpha is how much paint the
+// stroke took off) scaled by the stroke opacity, and let the same
+// blendFunc(ZERO, ONE_MINUS_SRC_COLOR) multiply the field by (1 − coverage).
+const ERASE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform float u_amount;   // stroke opacity
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  outColor = vec4(clamp(texture(u_src, v_uv).a * u_amount, 0.0, 1.0));
+}`;
+
 // Split the field by a selection for a masked transform: field × mask (the part
 // that travels) or field × (1 − mask) (the stationary remainder).
 const MASKMUL_FRAG = `#version 300 es
@@ -157,6 +171,14 @@ void main() {
   float m = texture(u_mask, v_uv).r;
   outColor = texture(u_src, v_uv) * (u_invert > 0.5 ? (1.0 - m) : m);
 }`;
+
+/** A region of the field, in document pixels (matches the engine's `Rect`). */
+export interface FieldRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface HeightDab {
   x: number;
@@ -193,6 +215,8 @@ export class HeightRenderer {
   private uXformMatrix: WebGLUniformLocation | null = null;
   private uXformUvRect: WebGLUniformLocation | null = null;
   private maskClearProgram!: WebGLProgram;
+  private eraseProgram!: WebGLProgram;
+  private uEraseAmount: WebGLUniformLocation | null = null;
   private maskMulProgram!: WebGLProgram;
   private uMaskMulInvert: WebGLUniformLocation | null = null;
   private vao!: WebGLVertexArrayObject;
@@ -238,6 +262,8 @@ export class HeightRenderer {
     this.uXformMatrix = gl.getUniformLocation(this.xformProgram, 'u_matrix');
     this.uXformUvRect = gl.getUniformLocation(this.xformProgram, 'u_uvRect');
     this.maskClearProgram = createProgram(gl, COPY_VERT, MASKCLEAR_FRAG);
+    this.eraseProgram = createProgram(gl, COPY_VERT, ERASE_FRAG);
+    this.uEraseAmount = gl.getUniformLocation(this.eraseProgram, 'u_amount');
     this.maskMulProgram = createProgram(gl, COPY_VERT, MASKMUL_FRAG);
     this.uMaskMulInvert = gl.getUniformLocation(this.maskMulProgram, 'u_invert');
     gl.useProgram(this.maskMulProgram);
@@ -735,6 +761,76 @@ export class HeightRenderer {
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bump(layerId);
+  }
+
+  /**
+   * Carve the layer's relief where an eraser stroke lifted paint: multiply the
+   * field by (1 − strokeAlpha × opacity), so paint and the relief it carries go
+   * together. `coverage` is the flattened stroke buffer (premultiplied RGBA —
+   * its alpha is the erase coverage, selection mask already applied).
+   *
+   * Without this the field outlives the pixels, and because the compositor gates
+   * relief by the layer's own alpha it stays invisible only until something is
+   * painted there again — at which point strokes erased long ago emboss the new
+   * paint (the "ghost strokes" report). `clearLayer` has always done the same
+   * thing via {@link maskClear} / {@link release}; the eraser did not.
+   */
+  eraseCoverage(layerId: string, coverage: WebGLTexture, opacity: number): void {
+    const f = this.fields.get(layerId);
+    if (!f || opacity <= 0) return;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.eraseProgram);
+    gl.uniform1f(this.uEraseAmount, Math.min(1, opacity));
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_COLOR); // dst *= (1 − coverage)
+    gl.bindVertexArray(this.copyVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, coverage);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bump(layerId);
+  }
+
+  /**
+   * Read back just `rect` of a layer's field (R channel, row-major, length
+   * w·h), or null when the layer has no field / float readback is unsupported.
+   * The region form is what makes per-stroke height history affordable — the
+   * whole-field {@link readField} is doc-sized and only fits occasional ops.
+   */
+  readFieldRegion(layerId: string, rect: FieldRect): Float32Array | null {
+    const f = this.fields.get(layerId);
+    if (!f || rect.width <= 0 || rect.height <= 0) return null;
+    if (rect.x < 0 || rect.y < 0 || rect.x + rect.width > this.width || rect.y + rect.height > this.height)
+      return null;
+    const gl = this.gl;
+    const rgba = new Float32Array(rect.width * rect.height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
+    gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, rgba);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (gl.getError() !== gl.NO_ERROR) return null; // float readback unsupported
+    const out = new Float32Array(rect.width * rect.height);
+    for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4];
+    return out;
+  }
+
+  /** Write a region read by {@link readFieldRegion} back into the layer's field. */
+  uploadFieldRegion(layerId: string, rect: FieldRect, r: Float32Array): void {
+    const f = this.fields.get(layerId);
+    if (!f || r.length < rect.width * rect.height) return;
+    if (rect.x < 0 || rect.y < 0 || rect.x + rect.width > this.width || rect.y + rect.height > this.height)
+      return;
+    const gl = this.gl;
+    const rgba = new Float32Array(rect.width * rect.height * 4);
+    for (let i = 0; i < rect.width * rect.height; i++) rgba[i * 4] = r[i];
+    gl.bindTexture(gl.TEXTURE_2D, f.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, rgba);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     this.bump(layerId);
   }
 

@@ -16,8 +16,11 @@ type Ctx = CanvasRenderingContext2D;
 
 const SYM_AXIS = 'rgba(0, 168, 168, 0.7)';
 const SNAP_HV_LINE = 'rgba(80, 150, 255, 0.55)';
-const GUIDE_LINE = 'rgba(0, 140, 255, 0.9)';
-const GUIDE_LOCKED = 'rgba(120, 140, 160, 0.85)';
+/** Guide-line colours, derived from the user's chosen hue (guides-store).
+ *  Locked guides keep the colour and lose some alpha — the dashes already say
+ *  "locked", and recolouring them would undo the point of choosing a colour
+ *  that stands out against the artwork. */
+const guideStroke = (locked: boolean | undefined) => withAlpha(guidesState.lineColor, locked ? 0.55 : 0.9);
 const MEASURE_LINE = 'rgba(255, 90, 40, 0.95)';
 const RULER_BG = 'rgba(24, 26, 30, 0.86)';
 const RULER_FG = 'rgba(226, 232, 240, 0.9)';
@@ -342,7 +345,7 @@ function drawGuideLines(ctx: Ctx, vp: ViewportState, view: Size, doc: Size): voi
     const a = toS(g.x - d.x * reach, g.y - d.y * reach);
     const b = toS(g.x + d.x * reach, g.y + d.y * reach);
     ctx.beginPath();
-    ctx.strokeStyle = g.locked ? GUIDE_LOCKED : GUIDE_LINE;
+    ctx.strokeStyle = guideStroke(g.locked);
     ctx.lineWidth = 1;
     if (g.locked) ctx.setLineDash([4, 4]);
     else ctx.setLineDash([]);

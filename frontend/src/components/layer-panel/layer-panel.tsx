@@ -1392,7 +1392,22 @@ const LayerPanel: Component = () => {
   let opacityBaseline: number | null = null;
   // Top first at every level, and only what the filter lets through.
   const reversedTop = () => [...visibleLayers()].reverse();
+  // The adjustment-layer menu is wider than the button it hangs off, so anchored
+  // in place it spills past the panel's left edge — where `.dock__section`'s
+  // `overflow: hidden` cut the first few characters off every name (and, on a
+  // short window, the bottom of the list off entirely). It is portalled to the
+  // body and positioned from the button's rect, clamped to the viewport, so
+  // nothing clips it.
   const [adjMenu, setAdjMenu] = createSignal(false);
+  let adjBtn: HTMLButtonElement | undefined;
+  createEffect(() => {
+    if (!adjMenu()) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAdjMenu(false);
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  });
 
   // Dockable: drag the header to tear the panel off into a floating window;
   // drop it in an edge band to dock to that side (left or right), or hit the
@@ -1439,6 +1454,7 @@ const LayerPanel: Component = () => {
           </Show>
           <div class="layer-panel__adjust-add">
             <button
+              ref={adjBtn}
               class="button button--icon"
               classList={{ 'is-active': adjMenu() }}
               data-tip="Add adjustment layer"
@@ -1448,21 +1464,46 @@ const LayerPanel: Component = () => {
               <SlidersHorizontal size={ICON} />
             </button>
             <Show when={adjMenu()}>
-              <div class="layer-panel__adjust-menu" onPointerLeave={() => setAdjMenu(false)}>
-                <For each={ADJUSTMENT_LAYERS}>
-                  {(a) => (
-                    <button
-                      class="layer-panel__adjust-menu-item"
-                      onClick={() => {
-                        createAdjustmentLayer(a.kind);
-                        setAdjMenu(false);
-                      }}
-                    >
-                      {a.label}
-                    </button>
-                  )}
-                </For>
-              </div>
+              <Portal>
+                <div class="layer-panel__adjust-backdrop" onClick={() => setAdjMenu(false)}>
+                  <div
+                    class="layer-panel__adjust-menu"
+                    ref={(el) => {
+                      // Position after mount, from the button's live rect, with the
+                      // menu's measured size — so it hangs under the button but
+                      // never leaves the viewport on a narrow or short window.
+                      const place = () => {
+                        const r = adjBtn?.getBoundingClientRect();
+                        if (!r) return;
+                        const w = el.offsetWidth;
+                        const h = el.offsetHeight;
+                        el.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+                        el.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8))}px`;
+                      };
+                      createEffect(place);
+                      // The panel can move under it (dock resize, rotate, keyboard
+                      // on a tablet) while the menu is open — re-anchor, don't drift.
+                      window.addEventListener('resize', place);
+                      onCleanup(() => window.removeEventListener('resize', place));
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <For each={ADJUSTMENT_LAYERS}>
+                      {(a) => (
+                        <button
+                          class="layer-panel__adjust-menu-item"
+                          onClick={() => {
+                            createAdjustmentLayer(a.kind);
+                            setAdjMenu(false);
+                          }}
+                        >
+                          {a.label}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Portal>
             </Show>
           </div>
           <button

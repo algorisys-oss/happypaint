@@ -3,6 +3,7 @@ import type { BlendMode } from '../engine/layer';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
+import { createWriteBarrier } from './write-barrier';
 
 /**
  * document-db — IndexedDB persistence for documents.
@@ -150,6 +151,8 @@ export interface StoredGuides {
   snapHV?: boolean;
   visible?: boolean;
   lines?: { id: string; x: number; y: number; angle: number; locked?: boolean }[];
+  /** Guide-line colour, `#rrggbb`. Absent on documents saved before v0.171.3. */
+  lineColor?: string;
   rulers?: boolean;
   units?: string;
   snapGuides?: boolean;
@@ -236,9 +239,17 @@ export async function listDocuments(): Promise<StoredDocMeta[]> {
   return metas.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/**
+ * Writes still in the air, per document id — so a read cannot overtake the
+ * write that would have given it the newer pixels. See `write-barrier.ts` for
+ * the switch-away-and-straight-back race this closes.
+ */
+const writes = createWriteBarrier();
+
 export async function getDocument(
   id: string,
 ): Promise<{ meta: StoredDocMeta; data: StoredDocData } | null> {
+  await writes.drain(id);
   const db = await openDb();
   const tx = db.transaction([META, DATA], 'readonly');
   const [meta, data] = await Promise.all([
@@ -249,7 +260,11 @@ export async function getDocument(
   return { meta, data: data ?? { id, layers: [] } };
 }
 
-export async function putDocument(meta: StoredDocMeta, data: StoredDocData): Promise<void> {
+export function putDocument(meta: StoredDocMeta, data: StoredDocData): Promise<void> {
+  return writes.track(meta.id, writeDocument(meta, data));
+}
+
+async function writeDocument(meta: StoredDocMeta, data: StoredDocData): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([META, DATA], 'readwrite');
   tx.objectStore(META).put(meta);

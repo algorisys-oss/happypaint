@@ -382,6 +382,23 @@ interface TransformTarget {
   heightBefore: Float32Array | null;
 }
 
+/**
+ * Thrown by a serialization path when the engine can no longer supply real
+ * pixels — the GL context is lost, or the engine has been disposed.
+ *
+ * It exists because the failure it replaces is silent: `readPixels` against a
+ * deleted or lost framebuffer returns transparent black rather than erroring,
+ * so a save taken in that state writes an **empty document** over the user's
+ * artwork. Throwing turns a silent wipe into a caller decision, and the only
+ * correct decision is to not write.
+ */
+export class EnginePixelsUnavailableError extends Error {
+  constructor(op: string) {
+    super(`${op}: the paint engine cannot read pixels (GL context lost or engine disposed)`);
+    this.name = 'EnginePixelsUnavailableError';
+  }
+}
+
 export class PaintEngine {
   readonly canvas: HTMLCanvasElement;
   doc: PaintDocument;
@@ -477,6 +494,8 @@ export class PaintEngine {
   /** The colour space actually in use (after any browser/GPU downgrade to sRGB). */
   private activeColorSpace: ColorSpace = DEFAULT_COLOR_SPACE;
   private contextLost = false;
+  /** Set by dispose(). Every GL object is gone; pixel reads return nothing real. */
+  private isDisposed = false;
   private readonly handleContextLost: (e: Event) => void;
   private readonly handleContextRestored: () => void;
 
@@ -767,7 +786,14 @@ export class PaintEngine {
       );
       flattenSource = this.scratchTexture;
     }
-    const flatten = () =>
+    // Impasto relief goes with the paint the eraser lifts. Skipped unless this
+    // layer actually carries a height field, so the extra readbacks cost nothing
+    // on the ordinary (flat) layer — see HeightRenderer.eraseCoverage.
+    const carveId =
+      erase && !maskTarget && this.heightRenderer.get(layerId) ? layerId : null;
+    const heightBefore = carveId ? this.heightRenderer.readFieldRegion(carveId, rect) : null;
+
+    const flatten = () => {
       this.compositor.drawTextureOnto(
         target,
         flattenSource,
@@ -778,7 +804,10 @@ export class PaintEngine {
         0,
         maskTarget ? false : layer.alphaLock,
       );
+      if (carveId) this.heightRenderer.eraseCoverage(carveId, flattenSource, opacity);
+    };
 
+    let entry: HistoryEntry;
     if (tileRects.length > 0 && tileArea < rect.width * rect.height * 0.75) {
       const befores = tileRects.map((r) => this.readLayerRegion(layer, r, maskTarget));
       flatten();
@@ -787,17 +816,18 @@ export class PaintEngine {
         before: befores[i],
         after: this.readLayerRegion(layer, r, maskTarget),
       }));
-      this.history.push(
-        createTileSnapshotEntry(this.gl, layer, tiles, () => this.contentChanged(), maskTarget),
-      );
+      entry = createTileSnapshotEntry(this.gl, layer, tiles, () => this.contentChanged(), maskTarget);
     } else {
       const before = this.readLayerRegion(layer, rect, maskTarget);
       flatten();
       const after = this.readLayerRegion(layer, rect, maskTarget);
-      this.history.push(
-        createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged(), maskTarget),
+      entry = createLayerRegionEntry(
+        this.gl, layer, rect, before, after, () => this.contentChanged(), maskTarget,
       );
     }
+    this.history.push(
+      carveId ? this.withHeightRegionHistory(entry, carveId, rect, heightBefore) : entry,
+    );
     this.contentChanged();
   }
 
@@ -1951,6 +1981,43 @@ export class PaintEngine {
     };
     return {
       bytes: base.bytes + ((heightBefore?.length ?? 0) + (heightAfter?.length ?? 0)) * 4,
+      undo: () => {
+        base.undo();
+        restore(heightBefore);
+        this.contentChanged();
+      },
+      redo: () => {
+        base.redo();
+        restore(heightAfter);
+        this.contentChanged();
+      },
+    };
+  }
+
+  /**
+   * The per-stroke sibling of {@link withHeightHistory}: wrap a stroke's pixel
+   * entry so undo/redo also restore the relief the eraser carved out of `rect`.
+   * Region-scoped on purpose — a whole-field snapshot is doc-sized, far too much
+   * to retain per stroke, while the rect is the one the stroke already snapshots
+   * pixels for (and one float channel, so a quarter of that read).
+   *
+   * A null snapshot on either side (no field, or float readback unsupported)
+   * leaves the pixel entry untouched: the carve still happened, it just isn't
+   * undoable — which is the pre-existing contract for brush-stamped relief.
+   */
+  private withHeightRegionHistory(
+    base: HistoryEntry,
+    layerId: string,
+    rect: Rect,
+    heightBefore: Float32Array | null,
+  ): HistoryEntry {
+    const heightAfter = heightBefore ? this.heightRenderer.readFieldRegion(layerId, rect) : null;
+    if (!heightBefore || !heightAfter) return base;
+    const restore = (r: Float32Array): void => {
+      this.heightRenderer.uploadFieldRegion(layerId, rect, r);
+    };
+    return {
+      bytes: base.bytes + (heightBefore.length + heightAfter.length) * 4,
       undo: () => {
         base.undo();
         restore(heightBefore);
@@ -5280,6 +5347,7 @@ export class PaintEngine {
    * storage. Masks stay full-canvas PNGs.
    */
   async serializeLayers(): Promise<SerializedNode[]> {
+    if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayers');
     this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
     this.pruneTileSaveCache();
     const out: SerializedNode[] = [];
@@ -5309,6 +5377,7 @@ export class PaintEngine {
    * serializeLayers(), which stores a full-canvas PNG per layer.
    */
   async serializeLayersForFile(): Promise<FileLayerData[]> {
+    if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayersForFile');
     const { width: w, height: h } = this.doc;
     const walk = async (node: LayerNode): Promise<FileLayerData> => {
       if (isGroup(node)) {
@@ -5378,6 +5447,7 @@ export class PaintEngine {
    * serializeLayersForFile.)
    */
   async serializeLayersTiled(): Promise<FileLayerData[]> {
+    if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayersTiled');
     this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
     this.pruneTileSaveCache();
     const walk = async (node: LayerNode): Promise<FileLayerData> => {
@@ -5706,6 +5776,25 @@ export class PaintEngine {
 
   get strokeActive(): boolean {
     return this.activeStroke !== null;
+  }
+
+  /**
+   * Can layer pixels be read back for real?
+   *
+   * False once the GL context is lost (the textures are gone until a restore
+   * repopulates them) or once dispose() has deleted them. **Every persistence
+   * path must check this**, because `readPixels` against a deleted or lost
+   * framebuffer does not fail — it hands back transparent black, which a save
+   * would then write over the artwork. That is exactly how a document comes
+   * back empty after switching away from it (v0.171.3).
+   */
+  get pixelsReadable(): boolean {
+    return !this.contextLost && !this.isDisposed;
+  }
+
+  /** True once dispose() has run. */
+  get disposed(): boolean {
+    return this.isDisposed;
   }
 
   /** True while any pointer interaction owns layer pixels (blocks autosave). */
@@ -6269,6 +6358,8 @@ export class PaintEngine {
   }
 
   dispose(): void {
+    if (this.isDisposed) return; // idempotent: a double-dispose would double-delete
+    this.isDisposed = true;
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     if (!this.contextLost) {

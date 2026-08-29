@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.171.3](0.171.3.md) — Don't write a document you cannot read
 - [0.171.2](0.171.2.md) — Undo works on guides
 - [0.171.1](0.171.1.md) — Touch input, guarded
 - [0.171.0](0.171.0.md) — Rulers, guides and measure

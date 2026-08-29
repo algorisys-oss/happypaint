@@ -152,13 +152,15 @@ import {
 import { historyState, redo, undo } from '../../state/history-store';
 import {
   clearSelection,
-  growSelection,
+  contractSelection,
+  expandSelection,
   invertSelection,
   selectAll,
-  SELECTION_REFINE_STEP,
+  SELECTION_REFINE_MAX,
   selectionState,
   setSelectionFeather,
-  smoothSelection,
+  setSelectionRefineAmount,
+  smoothSelectionByAmount,
 } from '../../state/selection-store';
 import {
   isSelectTool,
@@ -207,6 +209,7 @@ import {
   cycleGuideUnits,
   guidesState,
   setAllGuidesLocked,
+  setGuideLineColor,
   toggleGuidesEditing,
   toggleMeasuring,
   toggleRulers,
@@ -2082,28 +2085,28 @@ const Toolbar: Component<{
           </button>
           <button
             class="button button--icon"
-            data-tip={`Expand selection ${SELECTION_REFINE_STEP}px`}
+            data-tip={`Expand selection by ${selectionState.refineAmount}px`}
             aria-label="Expand selection"
             disabled={!selectionState.active}
-            onClick={() => growSelection(SELECTION_REFINE_STEP)}
+            onClick={() => expandSelection()}
           >
             <Expand size={ICON_SIZE} />
           </button>
           <button
             class="button button--icon"
-            data-tip={`Contract selection ${SELECTION_REFINE_STEP}px`}
+            data-tip={`Contract selection by ${selectionState.refineAmount}px`}
             aria-label="Contract selection"
             disabled={!selectionState.active}
-            onClick={() => growSelection(-SELECTION_REFINE_STEP)}
+            onClick={() => contractSelection()}
           >
             <Shrink size={ICON_SIZE} />
           </button>
           <button
             class="button button--icon"
-            data-tip={`Smooth selection ${SELECTION_REFINE_STEP}px`}
+            data-tip={`Smooth selection by ${selectionState.refineAmount}px`}
             aria-label="Smooth selection"
             disabled={!selectionState.active}
-            onClick={() => smoothSelection(SELECTION_REFINE_STEP)}
+            onClick={() => smoothSelectionByAmount()}
           >
             <Waves size={ICON_SIZE} />
           </button>
@@ -2117,6 +2120,25 @@ const Toolbar: Component<{
             <X size={ICON_SIZE} />
           </button>
         </div>
+        {/* How far one Expand / Contract / Smooth click moves the edge.
+            Photoshop asks for the number in a modal; a field sitting next to
+            the buttons lets you set 20 once and then click, which is what was
+            actually asked for. */}
+        <label class="toolbar__control" data-tip="How far Expand / Contract / Smooth move the selection edge">
+          Amount
+          <input
+            class="toolbar__value toolbar__value--edit"
+            type="number"
+            min="1"
+            max={SELECTION_REFINE_MAX}
+            step="1"
+            value={selectionState.refineAmount}
+            disabled={!selectionState.active}
+            aria-label="Selection expand and contract amount, in pixels"
+            onInput={(e) => setSelectionRefineAmount(Number(e.currentTarget.value))}
+          />
+          <span class="toolbar__value">px</span>
+        </label>
         <label class="toolbar__control" data-tip="Feather — soft selection edge">
           Feather
           <input
@@ -2379,6 +2401,19 @@ const Toolbar: Component<{
               <span class="brush-panel__toggle-label">Units</span>
               <span class="brush-panel__toggle-state">{guidesState.units}</span>
             </button>
+            <label
+              class="brush-panel__row"
+              data-tip="Guide-line colour. Pick one that stands out against what you're painting — the default blue vanishes on blue artwork."
+            >
+              <span class="brush-panel__name">Guide colour</span>
+              <input
+                type="color"
+                class="brush-panel__color"
+                value={guidesState.lineColor}
+                aria-label="Guide line colour"
+                onInput={(e) => setGuideLineColor(e.currentTarget.value)}
+              />
+            </label>
             <div class="brush-panel__tips" role="group" aria-label="Add a guide">
               <button
                 class="brush-panel__tip"

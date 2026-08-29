@@ -20,6 +20,9 @@ import {
  * placement/snapping build on this same store.
  */
 
+/** The guide-line blue, as `#rrggbb`. Drawn with alpha by the overlay. */
+export const DEFAULT_GUIDE_COLOR = '#008cff';
+
 export type SymmetryMode = 'off' | 'vertical' | 'horizontal' | 'both' | 'radial';
 
 /**
@@ -103,6 +106,15 @@ interface GuidesState {
   visible: boolean;
   /** User-placed guide lines, in document space (docs/rulers-guides-spec.md). */
   lines: GuideLine[];
+  /**
+   * Colour of the guide lines and the ruler's drag-out feedback.
+   *
+   * The default blue disappears against blue-heavy artwork, which is exactly
+   * when guides matter (artist feedback round 7). Grid and perspective already
+   * carry their own colour; this gives the guide lines the same. Per-document,
+   * saved alongside the guides themselves.
+   */
+  lineColor: string;
   /** Tick bars along the document edges. They are also where a guide is dragged
    *  from, so turning them off costs the primary way to make one — the panel
    *  keeps buttons for that. */
@@ -140,6 +152,7 @@ function defaultGuidesState(): GuidesState {
     snapHV: false,
     visible: true,
     lines: [],
+    lineColor: DEFAULT_GUIDE_COLOR,
     rulers: false,
     units: 'px',
     snapGuides: true,
@@ -319,6 +332,12 @@ export function removeGuide(id: string): void {
   setState('lines', (ls) => ls.filter((l) => l.id !== id));
 }
 
+/** Guide-line colour (`#rrggbb`). Ignores anything that isn't one. */
+export function setGuideLineColor(hex: string): void {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
+  setState('lineColor', hex.toLowerCase());
+}
+
 export function clearGuides(): void {
   setState('lines', []);
 }
@@ -397,7 +416,8 @@ function guidesConfigured(): boolean {
     state.symmetry.mode !== 'off' ||
     state.perspective.enabled ||
     state.snapHV ||
-    !state.visible
+    !state.visible ||
+    state.lineColor !== DEFAULT_GUIDE_COLOR
   );
 }
 
@@ -424,6 +444,7 @@ export function guidesForSave(): StoredGuides | undefined {
     snapHV: state.snapHV,
     visible: state.visible,
     lines: state.lines.map((l) => ({ ...l })),
+    lineColor: state.lineColor,
     rulers: state.rulers,
     units: state.units,
     snapGuides: state.snapGuides,
@@ -502,6 +523,7 @@ export function applyStoredGuides(stored: StoredGuides | undefined): void {
         })),
     );
   }
+  if (typeof stored.lineColor === 'string') setGuideLineColor(stored.lineColor);
   if (typeof stored.rulers === 'boolean') setState('rulers', stored.rulers);
   if (UNITS.includes(stored.units as GuideUnits)) setState('units', stored.units as GuideUnits);
   if (typeof stored.snapGuides === 'boolean') setState('snapGuides', stored.snapGuides);

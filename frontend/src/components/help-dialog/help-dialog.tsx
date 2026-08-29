@@ -66,7 +66,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Drag a guide off the drawing', 'Deletes it'],
       ['Ctrl/⌘ + Z', 'Undoes guide changes too — a whole drag is one step'],
       ['Shift + D', 'Measure — drag to read a distance and an angle in the status bar (Escape clears)'],
-      ['Guides panel', 'Units (px / cm / in), add a guide down the middle, snap to guides, lock all, clear all'],
+      ['Guides panel', 'Units (px / cm / in), guide colour, add a guide down the middle, snap to guides, lock all, clear all'],
       ['Ctrl + Y', 'Grayscale value-check view (non-destructive; status-bar toggle too)'],
       ['View menu', 'Print preview (CMYK proof) — see the artwork as the press prints it, non-destructive'],
       ['View menu', 'Non-printable colours — flag in red what the press cannot reach (ΔE 5, then 2, then off)'],

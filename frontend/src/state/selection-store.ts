@@ -18,7 +18,24 @@ export interface SelectionHandler {
   clear(): void;
 }
 
-const [state, setState] = createStore({ active: false, feather: 0 });
+/** Default Expand/Contract/Smooth amount, doc px. */
+export const SELECTION_REFINE_STEP = 2;
+/** The engine caps a single grow/shrink pass here (see PaintEngine.growSelection). */
+export const SELECTION_REFINE_MAX = 200;
+
+const [state, setState] = createStore({
+  active: false,
+  feather: 0,
+  /**
+   * How far Expand / Contract / Smooth move the edge, in document pixels.
+   *
+   * It used to be the fixed `SELECTION_REFINE_STEP`, which meant trimming 20px
+   * off a lasso was ten clicks — the artist asked for "expand or contract the
+   * selected area by a specific amount" (round 7). Photoshop and Krita both put
+   * a number on it; so do we.
+   */
+  refineAmount: SELECTION_REFINE_STEP,
+});
 
 export const selectionState = state;
 
@@ -47,15 +64,33 @@ export function setSelectionFeather(radiusPx: number): void {
   handler?.feather(px);
 }
 
-/** Step size (doc px) for one Expand/Contract/Smooth click. */
-export const SELECTION_REFINE_STEP = 2;
+export function setSelectionRefineAmount(px: number): void {
+  const n = Math.round(px);
+  if (!Number.isFinite(n)) return;
+  setState('refineAmount', Math.min(SELECTION_REFINE_MAX, Math.max(1, n)));
+}
 
 export function growSelection(deltaPx: number): void {
   handler?.grow(deltaPx);
 }
 
+/** Expand the selection by the current amount. */
+export function expandSelection(): void {
+  handler?.grow(state.refineAmount);
+}
+
+/** Contract the selection by the current amount. */
+export function contractSelection(): void {
+  handler?.grow(-state.refineAmount);
+}
+
 export function smoothSelection(px: number): void {
   handler?.smooth(px);
+}
+
+/** Round jagged edges by the current amount. */
+export function smoothSelectionByAmount(): void {
+  handler?.smooth(state.refineAmount);
 }
 
 export function clearSelection(): void {

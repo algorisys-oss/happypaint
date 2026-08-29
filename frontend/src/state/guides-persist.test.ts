@@ -3,11 +3,13 @@ import {
   addGuide,
   applyStoredGuides,
   clearGuides,
+  DEFAULT_GUIDE_COLOR,
   guidesForSave,
   guidesState,
   pruneGuidesOutside,
   resetGuides,
   setGridEnabled,
+  setGuideLineColor,
   setGuideUnits,
   setGuidesEditing,
   setRulers,
@@ -176,5 +178,53 @@ describe('pruneGuidesOutside', () => {
     const before = guidesState.lines;
     pruneGuidesOutside(800, 600);
     expect(guidesState.lines).toBe(before);
+  });
+});
+
+describe('guide-line colour', () => {
+  test('defaults to the guide blue', () => {
+    expect(guidesState.lineColor).toBe(DEFAULT_GUIDE_COLOR);
+  });
+
+  test('a colour on its own is worth saving — nothing else need be set', () => {
+    setGuideLineColor('#ff0066');
+    expect(guidesForSave()?.lineColor).toBe('#ff0066');
+  });
+
+  test('the default colour alone does not make an untouched document worth saving', () => {
+    setGuideLineColor(DEFAULT_GUIDE_COLOR);
+    expect(guidesForSave()).toBeUndefined();
+  });
+
+  test('round-trips through a stored document', () => {
+    setGuideLineColor('#12ab34');
+    const stored = guidesForSave();
+    resetGuides();
+    expect(guidesState.lineColor).toBe(DEFAULT_GUIDE_COLOR);
+    applyStoredGuides(stored);
+    expect(guidesState.lineColor).toBe('#12ab34');
+  });
+
+  test('opening a document with no saved colour resets to the default', () => {
+    setGuideLineColor('#12ab34');
+    applyStoredGuides({ rulers: true });
+    expect(guidesState.lineColor).toBe(DEFAULT_GUIDE_COLOR);
+  });
+
+  test('normalizes case', () => {
+    setGuideLineColor('#AABBCC');
+    expect(guidesState.lineColor).toBe('#aabbcc');
+  });
+
+  test('junk off disk is ignored rather than reaching the overlay', () => {
+    for (const bad of ['red', '#fff', '', 'rgb(1,2,3)', '#12345g', '#1234567']) {
+      setGuideLineColor(bad);
+      expect(guidesState.lineColor).toBe(DEFAULT_GUIDE_COLOR);
+    }
+  });
+
+  test('a bad stored colour leaves the default standing', () => {
+    applyStoredGuides({ rulers: true, lineColor: 'chartreuse' });
+    expect(guidesState.lineColor).toBe(DEFAULT_GUIDE_COLOR);
   });
 });

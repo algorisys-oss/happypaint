@@ -637,14 +637,31 @@ const Editor: Component = () => {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
 
+  // The engine refuses to serialize when its GL context is lost, rather than
+  // handing back transparent pixels — so a failed export is a real "we could
+  // not read your artwork", and must say so instead of writing an empty file
+  // over the one the user picked in the save dialog.
+  const exportFailed = (err: unknown) => {
+    console.error('[export] failed:', err);
+    flashNotice("Couldn't read the artwork to export — try again in a moment.", 5000);
+  };
+
   const saveHappyPaint = async () => {
-    const blob = await exportHappyPaint();
-    if (blob) await saveBlob(blob, HAPPYPAINT_EXT, 'HappyPaint document', HAPPYPAINT_MIME);
+    try {
+      const blob = await exportHappyPaint();
+      if (blob) await saveBlob(blob, HAPPYPAINT_EXT, 'HappyPaint document', HAPPYPAINT_MIME);
+    } catch (err) {
+      exportFailed(err);
+    }
   };
 
   const savePsd = async () => {
-    const blob = await exportPsd();
-    if (blob) await saveBlob(blob, PSD_EXT, 'Photoshop document', PSD_MIME);
+    try {
+      const blob = await exportPsd();
+      if (blob) await saveBlob(blob, PSD_EXT, 'Photoshop document', PSD_MIME);
+    } catch (err) {
+      exportFailed(err);
+    }
   };
 
   return (
@@ -1346,9 +1363,14 @@ const Editor: Component = () => {
                 initialMode={cloudMode()}
                 onClose={() => setCloudOpen(false)}
                 getDocumentBlob={async () => {
-                  const blob = await exportHappyPaint();
-                  if (!blob) return null;
-                  return { blob, name: documentState.documentName || 'drawing' };
+                  try {
+                    const blob = await exportHappyPaint();
+                    if (!blob) return null;
+                    return { blob, name: documentState.documentName || 'drawing' };
+                  } catch (err) {
+                    exportFailed(err);
+                    return null;
+                  }
                 }}
                 onOpenBlob={async (blob, name) => {
                   const id = await importHappyPaintBlob(blob, name);

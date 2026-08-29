@@ -423,7 +423,8 @@ const Docs: Component = () => {
             <strong>thick paint</strong>: strokes build up real height and
             catch the light along their ridges, like oil straight from the
             tube (the relief is a live lighting effect — it isn't saved into
-            exported images yet).
+            exported images yet). Erasing takes the relief with the paint, so
+            an area you clear goes properly flat before you paint it again.
           </p>
 
           <h3>Output &amp; coverage</h3>
@@ -737,7 +738,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'Make', v: 'Rect (M) / ellipse / lasso (L) / polygon / magic wand (W, tap a colour). Shift = add, Alt = subtract, Shift+Alt = intersect. Hold Shift while dragging a rect/ellipse to constrain to a square/circle; with the polygon lasso, Shift constrains a segment to 45°.' },
               { k: 'Magic wand', v: 'Selects a colour region — Contiguous (connected) or global (all matching), with a Tolerance slider.' },
-              { k: 'Refine', v: 'Grow / Shrink / Smooth the selection, and Feather for a soft edge.' },
+              { k: 'Refine', v: 'Expand / Contract / Smooth the selection by a set Amount in pixels — type it in the toolbar field (1–200) and click, so trimming 20px off a lasso is one click rather than ten. Feather gives the edge a soft falloff.' },
               { k: 'Commands', v: 'Select all (Ctrl+A), invert (Ctrl+Shift+I), deselect (Ctrl+D).' },
               { k: 'Selection ↔ mask', v: 'Turn a selection into a layer mask, or load a mask back as a selection (layer ⋯ menu).' },
               { k: 'Transform (Move tool)', v: 'Move/scale/rotate the layer or just the selected pixels. Enter commits, Esc cancels.' },
@@ -875,7 +876,8 @@ const Docs: Component = () => {
               { k: 'Any angle', v: 'In Edit guides, drag on empty canvas to draw a guide along the drag — press where you want it anchored and pull in the direction you want it to run. Alt+drag an existing guide to swing it about its anchor. Hold Shift either way to lock to 15° steps, and the status bar shows the angle live as you set it.' },
               { k: 'Delete a guide', v: 'Drag it off the drawing while moving guides — the universal gesture. “Clear” in the panel removes them all at once.' },
               { k: 'Undo', v: 'Guides are on the same undo stack as your painting, so Ctrl/⌘+Z takes back an accidental nudge or a Clear. A whole drag counts as one step, not one per pixel moved.' },
-              { k: 'Lock', v: '“Lock all” makes guides un-draggable while they keep snapping — useful once a layout is settled and you are painting over it.' },
+              { k: 'Lock', v: '“Lock all” makes guides un-draggable while they keep snapping — useful once a layout is settled and you are painting over it. Locked guides draw dashed, in the same colour.' },
+              { k: 'Guide colour', v: 'Pick one in the Guides panel. The default blue disappears over blue-heavy artwork, which is exactly when you need to see the guide — set it to something that contrasts with what you are painting. Saved per drawing, like the guides themselves.' },
               { k: 'Snap to guides', v: 'On by default. A stroke started near a guide begins on it and runs along it, and the Pen tool drops anchors on it. Turn it off in the panel to keep the guides purely visual.' },
               { k: 'Add without a ruler', v: '“Add H” / “Add V” in the panel drop a guide down the middle of the drawing — the way in when you are zoomed too far in to see the edges.' },
               { k: 'Measure', v: 'Shift+D, then drag: the status bar reads the distance (in your chosen units) and the angle, and the line stays on screen until you take another or press Escape. Painting is suspended while measure is on.' },

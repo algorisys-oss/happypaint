@@ -1,0 +1,104 @@
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/**
+ * "Never persist pixels you cannot read" — pinned as a source-level test, the
+ * same way `document-identity.test.ts` pins its invariant.
+ *
+ * The bug (artist feedback round 7, 2026-08-29; fixed v0.171.3): switching
+ * between open documents sometimes brought the first one back **empty**, losing
+ * everything since the last manual save to disk.
+ *
+ * The mechanism is that a WebGL read-back does not fail when the thing it reads
+ * is gone. `gl.readPixels` against a framebuffer whose texture has been deleted
+ * — or against a lost context — returns **transparent black**. Autosave then
+ * dutifully wrote that transparent black over the document. Three ways in:
+ *
+ *   1. Teardown disposed the engine while a save was still serializing it. The
+ *      old check looked only for a *scheduled* save (`saveTimer !== null`), so a
+ *      save already in flight — the ordinary case when you switch documents a
+ *      second or two after painting — raced `dispose()` and lost.
+ *   2. A lost GPU context left every serialize path happily reading nothing.
+ *   3. On context *restore* the engine rebuilds itself blank and asks the host
+ *      to reload from IndexedDB; a save firing inside that window overwrote the
+ *      very copy the reload was reading.
+ *
+ * A behavioural test of this needs WebGL and IndexedDB. What regressed is a
+ * rule about the code, so that is what this asserts. The *ordering* half —
+ * "wait for the running save before freeing what it reads" — is tested for real
+ * in `state/save-queue.test.ts`.
+ */
+
+const root = join(import.meta.dir, '..');
+const engineSrc = readFileSync(join(root, 'engine/paint-engine.ts'), 'utf8');
+const canvasSrc = readFileSync(join(root, 'components/canvas/paint-canvas.tsx'), 'utf8');
+
+describe('save safety — the engine', () => {
+  test('exposes whether its pixels can be read at all', () => {
+    expect(engineSrc).toContain('get pixelsReadable(): boolean {');
+    expect(engineSrc).toContain('return !this.contextLost && !this.isDisposed;');
+  });
+
+  test('dispose is idempotent and records itself', () => {
+    expect(engineSrc).toContain('if (this.isDisposed) return;');
+    expect(engineSrc).toContain('this.isDisposed = true;');
+  });
+
+  test('every serialize entry point refuses rather than returning blank pixels', () => {
+    for (const op of ['serializeLayers', 'serializeLayersForFile', 'serializeLayersTiled']) {
+      expect(engineSrc).toContain(
+        `if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('${op}');`,
+      );
+    }
+  });
+
+  test('the refusal is a distinguishable error type', () => {
+    expect(engineSrc).toContain('export class EnginePixelsUnavailableError extends Error');
+  });
+});
+
+describe('save safety — the canvas', () => {
+  test('a save checks the engine is readable before writing', () => {
+    expect(canvasSrc).toContain('const pixelsTrustworthy = () =>');
+    // Once on the way in, and once again after the awaits — serializing a big
+    // document takes long enough for a switch to land in the middle of it.
+    const checks = canvasSrc.match(/if \(!pixelsTrustworthy\(\)\)/g) ?? [];
+    expect(checks.length).toBeGreaterThanOrEqual(2);
+  });
+
+  test('the second check sits between serialization and the write', () => {
+    const save = canvasSrc.indexOf('const runSave = async () => {');
+    const serialize = canvasSrc.indexOf('const layers = await engine.serializeLayers();', save);
+    const guard = canvasSrc.indexOf('if (!pixelsTrustworthy()) {', serialize);
+    const write = canvasSrc.indexOf('await putDocument(', serialize);
+    expect(save).toBeGreaterThan(-1);
+    expect(serialize).toBeGreaterThan(save);
+    expect(guard).toBeGreaterThan(serialize);
+    expect(write).toBeGreaterThan(guard);
+  });
+
+  test('teardown waits for the running save before disposing', () => {
+    const settled = canvasSrc.indexOf('await saveQueue.settled();');
+    const dispose = canvasSrc.indexOf('engine.dispose();', settled);
+    expect(settled).toBeGreaterThan(-1);
+    expect(dispose).toBeGreaterThan(settled);
+    // …and the only dispose call is the one inside that sequence.
+    expect((canvasSrc.match(/engine\.dispose\(\)/g) ?? []).length).toBe(1);
+  });
+
+  test('teardown stops new saves being scheduled behind it', () => {
+    expect(canvasSrc).toContain('disposing = true;');
+    expect(canvasSrc).toContain('if (disposing) return; // teardown owns the last write from here on');
+  });
+
+  test('autosave is barred while a context restore is reloading the pixels', () => {
+    expect(canvasSrc).toContain('restoringPixels = true;');
+    expect(canvasSrc).toContain('restoringPixels = false;');
+    expect(canvasSrc).toContain('!restoringPixels');
+  });
+
+  test('an unreadable engine is not treated as a retryable save failure', () => {
+    expect(canvasSrc).toContain('err instanceof EnginePixelsUnavailableError');
+  });
+});
