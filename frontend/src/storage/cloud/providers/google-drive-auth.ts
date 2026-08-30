@@ -91,13 +91,19 @@ function base64urlEncode(buffer: Uint8Array): string {
 
 // ── Popup Management ───────────────────────────────────────
 
-function resolveRedirectUri(): string {
-  // Works for dev (localhost:5173) and GitHub Pages subpath alike: take the
-  // directory portion of the current path and point at oauth-callback.html.
-  // (HashRouter keeps the route after '#', so location.pathname is the base.)
-  const base = window.location.origin + window.location.pathname;
-  const rootPath = base.endsWith('/') ? base : base.substring(0, base.lastIndexOf('/') + 1);
-  return `${rootPath}oauth-callback.html`;
+export function resolveRedirectUri(): string {
+  // ORIGIN-ROOT, never derived from the current path. `oauth-callback.html` is
+  // a `public/` file, so it ships at the site root and only there — while the
+  // app shell moved to /app/ in v0.165.0 (docs/landing-page-spec.md). Deriving
+  // the URI from `location.pathname` therefore sent Google
+  // `<origin>/app/oauth-callback.html`, which is neither registered on the
+  // OAuth client (redirect_uri_mismatch, the popup's only symptom) nor a real
+  // file (404) — Drive sign-in was broken from v0.165.0 until v0.171.4.
+  // Root-relative also keeps ONE registered URI per origin, matching
+  // docs/google-oauth-setup.md §2. Cost: a subpath deploy would need its own
+  // value — production is a root deploy and `bun run deploy` is disabled
+  // (CLAUDE.md), the same trade vite.config.ts already makes for the SW.
+  return `${window.location.origin}/oauth-callback.html`;
 }
 
 function openAuthPopup(url: string): Window {

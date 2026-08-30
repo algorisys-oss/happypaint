@@ -31,7 +31,7 @@ const [state, setState] = createStore({
    *
    * It used to be the fixed `SELECTION_REFINE_STEP`, which meant trimming 20px
    * off a lasso was ten clicks — the artist asked for "expand or contract the
-   * selected area by a specific amount" (round 7). Photoshop and Krita both put
+   * selected area by a specific amount" (round 8). Photoshop and Krita both put
    * a number on it; so do we.
    */
   refineAmount: SELECTION_REFINE_STEP,

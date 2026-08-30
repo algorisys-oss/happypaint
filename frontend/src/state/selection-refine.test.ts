@@ -7,7 +7,7 @@ import {
 } from './selection-store';
 
 /**
- * Expand / Contract by a *specific* amount (artist feedback round 7). The
+ * Expand / Contract by a *specific* amount (artist feedback round 8). The
  * buttons used to move the edge a hard-coded 2px, so trimming 20px off a lasso
  * was ten clicks. The clamp matters because the engine caps one grow/shrink
  * pass at 200px (`PaintEngine.growSelection`) — a field that let you ask for

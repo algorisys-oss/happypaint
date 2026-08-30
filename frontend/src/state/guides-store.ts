@@ -110,7 +110,7 @@ interface GuidesState {
    * Colour of the guide lines and the ruler's drag-out feedback.
    *
    * The default blue disappears against blue-heavy artwork, which is exactly
-   * when guides matter (artist feedback round 7). Grid and perspective already
+   * when guides matter (artist feedback round 8). Grid and perspective already
    * carry their own colour; this gives the guide lines the same. Per-document,
    * saved alongside the guides themselves.
    */

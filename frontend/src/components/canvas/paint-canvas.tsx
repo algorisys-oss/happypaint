@@ -1745,7 +1745,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      * Is a save allowed to *write* right now? A read from a lost or disposed GL
      * context comes back transparent rather than failing, so persisting one
      * silently empties the document — the "artwork gets cleared when switching
-     * files" report (artist feedback round 7, fixed v0.171.3).
+     * files" report (artist feedback round 8, fixed v0.171.3).
      */
     const pixelsTrustworthy = () => engine.pixelsReadable && !restoringPixels;
 

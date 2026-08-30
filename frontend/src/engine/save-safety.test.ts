@@ -6,7 +6,7 @@ import { join } from 'node:path';
  * "Never persist pixels you cannot read" — pinned as a source-level test, the
  * same way `document-identity.test.ts` pins its invariant.
  *
- * The bug (artist feedback round 7, 2026-08-29; fixed v0.171.3): switching
+ * The bug (artist feedback round 8, 2026-08-29; fixed v0.171.3): switching
  * between open documents sometimes brought the first one back **empty**, losing
  * everything since the last manual save to disk.
  *
