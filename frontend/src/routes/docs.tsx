@@ -886,6 +886,7 @@ const Docs: Component = () => {
               { k: 'Move it', v: 'Drag the shape itself — anywhere inside it, or on the line for a line — and it slides, handles and all. The cursor turns into the move arrows when you are over it. A tap without a drag commits instead, so tapping anywhere still finishes the shape.' },
               { k: 'Handles', v: 'The shape stays editable after you lift: drag a bbox corner to resize, the round knob to rotate, or a polygon vertex to move just that one corner. Polygons rotate from the knob as well — it sits just past the first vertex and points the way the shape faces. Hold Shift while rotating to snap to 15°.' },
               { k: 'Commit', v: 'Enter, or tap anywhere off the shape. Switching tools commits it too.' },
+              { k: 'Drawing the next one', v: 'You do not have to commit first — starting a drag anywhere off the current shape commits it and draws the new one in the same gesture. Starting the drag ON the shape moves it instead, so leave a gap if you want a fresh one.' },
               { k: 'Cancel', v: 'Esc throws it away.' },
               { k: 'With guides', v: 'Combine with Perspective/Symmetry for on-grid straight edges and mirrored shapes; grid snapping pulls the drag to grid nodes.' },
             ]}

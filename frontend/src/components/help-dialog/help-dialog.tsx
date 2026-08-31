@@ -168,6 +168,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['After the drag', 'Handles stay live: a corner resizes, the round knob rotates (polygons too), a vertex reshapes'],
       ['Drag the shape itself', 'Moves it — grab anywhere inside (or on a line) and slide. A tap instead of a drag commits'],
       ['Shift while rotating', 'Snaps the rotation to 15° steps'],
+      ['Draw another', 'Just start the next drag — it commits the one on screen and draws the new one'],
       ['Enter / tap off', 'Commit · Esc cancels · switching tool commits too'],
       ['Shift / hold 2nd finger', 'Constrain, keyboard-free on a tablet'],
       ['Uses your brush', 'The outline is stroked with the current brush, colour and size'],

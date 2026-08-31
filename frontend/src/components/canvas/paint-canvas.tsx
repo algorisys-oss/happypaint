@@ -3044,6 +3044,35 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       return null;
     };
+    /** Begin a Shape-tool drag at this press. Called for a fresh press, and again
+     *  by the press that commits a previous shape — see `begin`. */
+    const startShapeDrag = (e: PointerEvent) => {
+      const hex = currentHex();
+      // Bake the brush at press, exactly like a freehand stroke: nudging a
+      // slider mid-drag must not change what commits.
+      const eb0 = effectiveBrush();
+      const ebSize = docBrushSize(eb0.size, viewportState.scale);
+      const eb = ebSize === eb0.size ? eb0 : { ...eb0, size: ebSize };
+      const origin = toDocRaw(e.clientX, e.clientY);
+      if (gridSnapOn()) {
+        const n = snapToGridNode(origin);
+        origin.x = n.x;
+        origin.y = n.y;
+      }
+      const color = hexToRgb01(hex);
+      resetShapeState();
+      shapeCtx = { kind: 'brush', eb, color, erase: false, sym: strokeSymmetry() };
+      shapeDrag = {
+        origin,
+        last: { ...origin },
+        constrain: e.shiftKey || touchConstrain,
+        fromCenter: e.altKey,
+        shape: null,
+        fill: toolState.shapeFill ? { color, opacity: brushState.opacity } : null,
+      };
+      markDirty();
+    };
+
     const commitShapeEdit = () => {
       if (!shapeEdit) return;
       const { shape, ctx, fill } = shapeEdit;
@@ -4501,6 +4530,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             return;
           }
           commitShapeEdit();
+          // With the Shape tool, the press that commits must ALSO start the next
+          // shape — otherwise every other drag is eaten by the shape still on
+          // screen, and you have to tap once to clear it before each new one.
+          // (Same one-gesture rule the Text tool uses to commit-and-start.) A
+          // tap that never travels still just commits, because a zero-length
+          // drag makes no shape.
+          if (toolState.tool === 'shape') startShapeDrag(e);
           return;
         }
         // Measuring suspends painting: the drag is a measurement, not a mark.
@@ -4562,30 +4598,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Nothing is stroked on press — the shape has no extent yet, so a tap
         // that never moves leaves the canvas untouched.
         if (tool === 'shape') {
-          const hex = currentHex();
-          // Bake the brush at press, exactly like a freehand stroke: nudging a
-          // slider mid-drag must not change what commits.
-          const eb0 = effectiveBrush();
-          const ebSize = docBrushSize(eb0.size, viewportState.scale);
-          const eb = ebSize === eb0.size ? eb0 : { ...eb0, size: ebSize };
-          const origin = toDocRaw(e.clientX, e.clientY);
-          if (gridSnapOn()) {
-            const n = snapToGridNode(origin);
-            origin.x = n.x;
-            origin.y = n.y;
-          }
-          const color = hexToRgb01(hex);
-          resetShapeState();
-          shapeCtx = { kind: 'brush', eb, color, erase: false, sym: strokeSymmetry() };
-          shapeDrag = {
-            origin,
-            last: { ...origin },
-            constrain: e.shiftKey || touchConstrain,
-            fromCenter: e.altKey,
-            shape: null,
-            fill: toolState.shapeFill ? { color, opacity: brushState.opacity } : null,
-          };
-          markDirty();
+          startShapeDrag(e);
           return;
         }
         if (tool === 'fill') {
