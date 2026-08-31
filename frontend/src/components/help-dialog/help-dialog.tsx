@@ -166,6 +166,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Polygon', 'Drag out from the centre · the drag angle spins it · Shift snaps that to 15° · Sides 3–12'],
       ['Fill', 'Toolbar toggle — fills the shape with the current colour, under the outline'],
       ['After the drag', 'Handles stay live: a corner resizes, the round knob rotates (polygons too), a vertex reshapes'],
+      ['Drag the shape itself', 'Moves it — grab anywhere inside (or on a line) and slide. A tap instead of a drag commits'],
       ['Shift while rotating', 'Snaps the rotation to 15° steps'],
       ['Enter / tap off', 'Commit · Esc cancels · switching tool commits too'],
       ['Shift / hold 2nd finger', 'Constrain, keyboard-free on a tablet'],

@@ -211,6 +211,63 @@ export function samplePath(shape: QuickShape, step = 2): Pt[] {
 
 // ── Editing ──
 
+/** Even-odd ray cast: is `p` inside the polygon `pts`? */
+function pointInPoly(p: Pt, pts: Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i];
+    const b = pts[j];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * Is `p` on or inside `shape`? `tol` is the grab slack in document px.
+ *
+ * Used to decide whether a press lands ON the editable shape (drag to move) or
+ * off it (commit). A line has no interior, so it's the stroke plus the slack;
+ * everything else counts its whole inside, filled or not — an outline is a thin
+ * target and the shape is the only thing on screen competing for the press.
+ */
+export function shapeContains(shape: QuickShape, p: Pt, tol = 0): boolean {
+  if (shape.kind === 'line') return segDist(p, shape.a, shape.b) <= tol;
+  if (shape.kind === 'polygon') {
+    if (pointInPoly(p, shape.pts)) return true;
+    for (let i = 0; i < shape.pts.length; i++) {
+      if (segDist(p, shape.pts[i], shape.pts[(i + 1) % shape.pts.length]) <= tol) return true;
+    }
+    return false;
+  }
+  const b = box(shape)!;
+  // Work in the box's own frame, so rotation is handled once.
+  const l = rotatePt(p, { x: b.cx, y: b.cy }, -b.rot);
+  const dx = l.x - b.cx;
+  const dy = l.y - b.cy;
+  if (shape.kind === 'rect') return Math.abs(dx) <= b.hw + tol && Math.abs(dy) <= b.hh + tol;
+  const rx = b.hw + tol;
+  const ry = b.hh + tol;
+  return (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1;
+}
+
+/** Slide the whole shape by (dx, dy) document px. */
+export function translateShape(shape: QuickShape, dx: number, dy: number): QuickShape {
+  if (shape.kind === 'line') {
+    return {
+      kind: 'line',
+      a: { x: shape.a.x + dx, y: shape.a.y + dy },
+      b: { x: shape.b.x + dx, y: shape.b.y + dy },
+    };
+  }
+  if (shape.kind === 'polygon') {
+    return { kind: 'polygon', pts: shape.pts.map((v) => ({ x: v.x + dx, y: v.y + dy })) };
+  }
+  if (shape.kind === 'ellipse') return { ...shape, cx: shape.cx + dx, cy: shape.cy + dy };
+  return { ...shape, cx: shape.cx + dx, cy: shape.cy + dy };
+}
+
 /** Centroid of a polygon's vertices — its rotation pivot. */
 function polyCenter(pts: Pt[]): Pt {
   let x = 0;

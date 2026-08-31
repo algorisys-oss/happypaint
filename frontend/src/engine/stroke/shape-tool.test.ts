@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { dragShape, SHAPE_KINDS, clampSides } from './shape-tool';
-import { moveHandle, samplePath, shapeHandles } from './quick-shape';
+import { moveHandle, samplePath, shapeContains, shapeHandles, translateShape } from './quick-shape';
 
 /**
  * Shape tool geometry — the drag → ideal-shape mapping behind the Shape tool
@@ -278,5 +278,93 @@ describe('rotate knob', () => {
   test('a line has no rotate knob — its two ends already set the angle', () => {
     const line = dragShape('line', A, { x: 200, y: 160 }, OPTS)!;
     expect(shapeHandles(line, 28).some((h) => h.id === 'rot')).toBe(false);
+  });
+});
+
+describe('moving a shape', () => {
+  const rect = () => dragShape('rect', A, { x: 300, y: 200 }, OPTS)!; // cx200 cy150 hw100 hh50
+  const hex = () => dragShape('polygon', A, { x: 200, y: 100 }, { ...OPTS, sides: 6 })!;
+  const line = () => dragShape('line', A, { x: 300, y: 100 }, OPTS)!;
+
+  test('a press inside counts as on the shape, outside does not', () => {
+    expect(shapeContains(rect(), { x: 200, y: 150 }, 0)).toBe(true);
+    expect(shapeContains(rect(), { x: 400, y: 150 }, 0)).toBe(false);
+  });
+
+  test('an unfilled shape is still grabbable by its whole inside', () => {
+    // The outline is a thin target; the interior is what a user aims at.
+    expect(shapeContains(hex(), { x: 100, y: 100 }, 0)).toBe(true);
+    expect(shapeContains(dragShape('ellipse', A, { x: 300, y: 200 }, OPTS)!, { x: 200, y: 150 }, 0)).toBe(true);
+  });
+
+  test('slack widens the target but does not swallow the canvas', () => {
+    expect(shapeContains(rect(), { x: 308, y: 150 }, 0)).toBe(false);
+    expect(shapeContains(rect(), { x: 308, y: 150 }, 13)).toBe(true);
+    expect(shapeContains(rect(), { x: 340, y: 150 }, 13)).toBe(false);
+  });
+
+  test('a line has no interior — you grab the line itself', () => {
+    expect(shapeContains(line(), { x: 200, y: 100 }, 2)).toBe(true);
+    expect(shapeContains(line(), { x: 200, y: 140 }, 2)).toBe(false);
+    expect(shapeContains(line(), { x: 200, y: 140 }, 50)).toBe(true);
+  });
+
+  test('a rotated rectangle is tested in its own frame, not its bbox', () => {
+    // The knob starts straight above the box, so dragging it to the RIGHT of
+    // the centre is the 90° turn (straight up would be a no-op).
+    const turned = moveHandle(rect(), 'rot', { x: 300, y: 150 }, false);
+    if (turned.kind !== 'rect') throw new Error('expected a rect');
+    // Now 100 tall by 200 wide about (200,150): a point 80 ABOVE centre is in,
+    // 80 to the SIDE is out — the reverse of the unrotated box.
+    expect(shapeContains(turned, { x: 200, y: 70 }, 0)).toBe(true);
+    expect(shapeContains(turned, { x: 280, y: 150 }, 0)).toBe(false);
+  });
+
+  test('translate slides every kind by the same offset', () => {
+    const r = translateShape(rect(), 40, -25);
+    if (r.kind !== 'rect') throw new Error('expected a rect');
+    expect({ cx: r.cx, cy: r.cy, hw: r.hw, hh: r.hh }).toEqual({ cx: 240, cy: 125, hw: 100, hh: 50 });
+
+    const before = hex();
+    const h = translateShape(before, 40, -25);
+    if (h.kind !== 'polygon' || before.kind !== 'polygon') throw new Error('expected polygons');
+    h.pts.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(before.pts[i].x + 40, 6);
+      expect(p.y).toBeCloseTo(before.pts[i].y - 25, 6);
+    });
+
+    expect(translateShape(line(), 40, -25)).toEqual({
+      kind: 'line',
+      a: { x: 140, y: 75 },
+      b: { x: 340, y: 75 },
+    });
+  });
+
+  test('translate is rigid — size, angle and vertex count all survive', () => {
+    const turned = moveHandle(rect(), 'rot', { x: 260, y: 60 }, false);
+    if (turned.kind !== 'rect') throw new Error('expected a rect');
+    const moved = translateShape(turned, 130, 70);
+    if (moved.kind !== 'rect') throw new Error('expected a rect');
+    expect(moved.hw).toBe(turned.hw);
+    expect(moved.hh).toBe(turned.hh);
+    expect(moved.rot).toBe(turned.rot);
+  });
+
+  test('moving then moving again composes (the drag rebuilds from the press)', () => {
+    const once = translateShape(rect(), 10, 10);
+    const twice = translateShape(once, 5, -5);
+    if (twice.kind !== 'rect') throw new Error('expected a rect');
+    expect({ cx: twice.cx, cy: twice.cy }).toEqual({ cx: 215, cy: 155 });
+  });
+
+  test('a moved shape carries its handles with it', () => {
+    const moved = translateShape(hex(), 50, 50);
+    const before = shapeHandles(hex(), 28);
+    const after = shapeHandles(moved, 28);
+    after.forEach((h, i) => {
+      expect(h.id).toBe(before[i].id);
+      expect(h.x).toBeCloseTo(before[i].x + 50, 6);
+      expect(h.y).toBeCloseTo(before[i].y + 50, 6);
+    });
   });
 });

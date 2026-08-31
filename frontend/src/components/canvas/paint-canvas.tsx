@@ -186,6 +186,7 @@ import {
 import { documentToScreen, screenToDocument } from '../../utils/coords';
 import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
 import { dragShape } from '../../engine/stroke/shape-tool';
+import { shapeContains, translateShape } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
 import {
   catmullRomAnchors,
@@ -529,6 +530,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   let prevCursorPos: { x: number; y: number } | null = null;
   let hoverAngle: number | null = null;
   const MOVE_EPS = 1.5; // px — ignore sub-pixel jitter so the angle stays stable
+  // True while the pointer is over the editable shape — drives the move cursor,
+  // which is the only hint that the shape can be dragged at all.
+  const [overShape, setOverShape] = createSignal(false);
   const cursorTool = () =>
     (toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge') &&
     !panMode();
@@ -2929,6 +2933,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       fill: { color: ReturnType<typeof hexToRgb01>; opacity: number } | null;
     } | null = null;
     let shapeDragHandle: string | null = null;
+    // Dragging the shape itself (not a handle) slides it. `base` is the shape as
+    // it was at press, so the move is always an absolute offset from there and
+    // can't drift; `moved` keeps a tap distinct from a drag.
+    let shapeMove: { from: { x: number; y: number }; base: QuickShape; moved: boolean } | null = null;
 
     const clearShapeHold = () => {
       if (shapeHoldTimer !== null) {
@@ -3026,9 +3034,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      *  — a doc-px offset put it under the vertex handle at low zoom. */
     const editHandles = () =>
       shapeEdit ? shapeHandles(shapeEdit.shape, ROT_OFFSET_PX / viewportState.scale) : [];
+    /** Grab slack for handles and for the shape's own outline, in doc px. */
+    const grabSlack = () => 13 / viewportState.scale;
     const hitShapeHandle = (p: { x: number; y: number }): string | null => {
       if (!shapeEdit) return null;
-      const r = 13 / viewportState.scale;
+      const r = grabSlack();
       for (const h of editHandles()) {
         if (Math.hypot(p.x - h.x, p.y - h.y) < r) return h.id;
       }
@@ -3039,6 +3049,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const { shape, ctx, fill } = shapeEdit;
       shapeEdit = null;
       shapeDragHandle = null;
+      shapeMove = null;
+      setOverShape(false);
       resetShapeState();
       if (ctx.kind !== 'brush') {
         engine.endSmudge();
@@ -3064,6 +3076,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const kind = shapeEdit.ctx.kind;
       shapeEdit = null;
       shapeDragHandle = null;
+      shapeMove = null;
+      setOverShape(false);
       resetShapeState();
       if (kind === 'brush') engine.cancelStroke();
       else engine.cancelSmudge();
@@ -4471,11 +4485,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           return;
         }
-        // Editing a snapped QuickShape: grab a handle, or commit by tapping off.
+        // Editing a shape: grab a handle, drag the shape itself to move it, or
+        // commit by tapping off it.
         if (shapeEdit) {
-          const h = hitShapeHandle(toDocRaw(e.clientX, e.clientY));
+          const at = toDocRaw(e.clientX, e.clientY);
+          const h = hitShapeHandle(at);
           if (h) {
             shapeDragHandle = h;
+            return;
+          }
+          // On the shape: a drag slides it, a tap still commits (handled in
+          // `end`) — so "tap to commit" keeps working anywhere on the canvas.
+          if (shapeContains(shapeEdit.shape, at, grabSlack())) {
+            shapeMove = { from: at, base: shapeEdit.shape, moved: false };
             return;
           }
           commitShapeEdit();
@@ -4563,7 +4585,6 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             shape: null,
             fill: toolState.shapeFill ? { color, opacity: brushState.opacity } : null,
           };
-          pushRecent(hex);
           markDirty();
           return;
         }
@@ -4834,8 +4855,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
-        // QuickShape edit: drag a handle to reshape; otherwise frozen.
+        // QuickShape edit: drag the shape to move it, a handle to reshape it.
         if (shapeEdit) {
+          if (shapeMove) {
+            const at = toDocRaw(e.clientX, e.clientY);
+            const dx = at.x - shapeMove.from.x;
+            const dy = at.y - shapeMove.from.y;
+            // A few px of slack before it counts as a move, so a tap meant as
+            // "commit" is never turned into a one-pixel nudge.
+            if (!shapeMove.moved && Math.hypot(dx, dy) * viewportState.scale < 4) return;
+            shapeMove.moved = true;
+            const shape = translateShape(shapeMove.base, dx, dy);
+            shapeEdit = { ...shapeEdit, shape };
+            restrokeShape(shape, shapeEdit.ctx);
+            markDirty();
+            return;
+          }
           if (shapeDragHandle) {
             const shape = moveHandle(
               shapeEdit.shape,
@@ -5043,6 +5078,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           shapeDrag = null;
           if (drag.shape && shapeCtx && engine.strokeActive) {
             shapeEdit = { shape: drag.shape, ctx: shapeCtx, fill: drag.fill };
+            // File the colour under Recents only once a mark actually exists —
+            // the brush gates this on `strokeActive` for the same reason, and a
+            // press that never became a shape shouldn't touch the strip.
+            pushRecent(currentHex());
           } else {
             engine.cancelStroke();
             resetShapeState();
@@ -5054,6 +5093,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // handle drag. Commit happens on tap-off / Enter / tool switch.
         if (shapeEdit) {
           shapeDragHandle = null;
+          if (shapeMove) {
+            const moved = shapeMove.moved;
+            shapeMove = null;
+            // A press on the shape that never travelled was a tap, not a drag —
+            // commit it, the same as tapping anywhere else.
+            if (!moved) {
+              commitShapeEdit();
+              return;
+            }
+          }
           markDirty();
           return;
         }
@@ -5151,9 +5200,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         // A gesture takeover during a QuickShape edit keeps the shape (just
-        // stops any handle drag) — don't discard it.
+        // stops any handle drag) — don't discard it. An interrupted MOVE reverts
+        // to where the shape was at press, so a stray second finger can't leave
+        // it halfway.
         if (shapeEdit) {
           shapeDragHandle = null;
+          if (shapeMove) {
+            const base = shapeMove.base;
+            shapeMove = null;
+            shapeEdit = { ...shapeEdit, shape: base };
+            restrokeShape(base, shapeEdit.ctx);
+            markDirty();
+          }
           return;
         }
         if (measureDrag && guidesState.measuring) {
@@ -5421,6 +5479,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         docSize(),
       );
       setPointerReadout(p.x, p.y);
+      setOverShape(!!shapeEdit && !hitShapeHandle(p) && shapeContains(shapeEdit.shape, p, grabSlack()));
       // Track the cursor for the polygon-select rubber-band edge. Holding Shift
       // constrains the edge to 45° increments from the last vertex.
       if (toolState.tool === 'select-poly' && polyPoints.length > 0) {
@@ -5934,13 +5993,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ref={canvasRef}
         class="paint-canvas"
         classList={{
-          'paint-canvas--move': toolState.tool === 'move',
+          'paint-canvas--move': toolState.tool === 'move' || overShape(),
           'paint-canvas--sampling': adjustmentsState.sampling || toolState.tool === 'eyedropper',
           'paint-canvas--pan': panMode() && !panning(),
           'paint-canvas--panning': panning(),
         }}
         onPointerMove={updateCursor}
         onPointerLeave={() => {
+          setOverShape(false);
           setCursor(null);
           prevCursorPos = null;
           hoverAngle = null;
