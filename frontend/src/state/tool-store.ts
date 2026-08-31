@@ -1,5 +1,7 @@
 import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
+import { clampSides } from '../engine/stroke/shape-tool';
+import type { ShapeKind } from '../engine/stroke/shape-tool';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
 
@@ -21,6 +23,7 @@ export type Tool =
   | 'liquify'
   | 'text'
   | 'pen'
+  | 'shape'
   | 'select-rect'
   | 'select-ellipse'
   | 'select-lasso'
@@ -28,6 +31,7 @@ export type Tool =
   | 'select-wand';
 
 export type { LiquifyMode };
+export type { ShapeKind };
 
 export function isSelectTool(tool: Tool): boolean {
   return tool.startsWith('select-');
@@ -71,6 +75,13 @@ const [state, setState] = createStore<{
   /** Pen tool: snap newly-placed anchors to the grid / H-V guides when guides
    *  are enabled (mirrors the brush-stroke grid snap). */
   penSnap: boolean;
+  /** Shape tool: which shape a drag lays down. */
+  shapeKind: ShapeKind;
+  /** Shape tool: vertex count for the regular polygon (3..12). */
+  shapeSides: number;
+  /** Shape tool: fill the shape with the current colour, under the outline.
+   *  Open shapes (a line) have nothing to fill, so it only affects the rest. */
+  shapeFill: boolean;
   /** Pen tool: keyboard-free edit mode for tablets. 'normal' = drag to reshape;
    *  'insert' = tap a segment to add an anchor; 'delete' = tap an anchor to remove
    *  it. Desktop Alt/Cmd modifiers still work regardless. */
@@ -95,6 +106,11 @@ const [state, setState] = createStore<{
   penFill: false,
   penSnap: false,
   penEditMode: 'normal',
+  // Line first: it is the shape an artist reaches for most (construction lines,
+  // panel borders, straight inking) and the one the tool is discovered through.
+  shapeKind: 'line',
+  shapeSides: 6,
+  shapeFill: false,
 });
 
 export const toolState = state;
@@ -156,6 +172,21 @@ export function togglePenFill(on?: boolean): void {
 /** Toggle snapping Pen anchors to the grid / H-V guides. */
 export function togglePenSnap(on?: boolean): void {
   setState('penSnap', (current) => on ?? !current);
+}
+
+/** Set the shape the Shape tool draws. */
+export function setShapeKind(kind: ShapeKind): void {
+  setState('shapeKind', kind);
+}
+
+/** Set the regular polygon's vertex count (clamped to 3..12). */
+export function setShapeSides(n: number): void {
+  setState('shapeSides', clampSides(n));
+}
+
+/** Toggle filling the drawn shape with the current colour. */
+export function toggleShapeFill(on?: boolean): void {
+  setState('shapeFill', (current) => on ?? !current);
 }
 
 /** Set the Pen tablet edit mode (normal / insert / delete / convert). */

@@ -24,7 +24,10 @@ export interface Handle {
 
 const MIN_POINTS = 8;
 const MIN_DIAG = 24; // px — ignore tiny scribbles
-const ROT_MARGIN = 22; // doc px above the box for the rotate handle
+const ROT_MARGIN = 22; // doc px beyond the shape for the rotate handle (fallback)
+
+/** Rotation snap under Shift, in radians (15°) — shared with the Shape tool. */
+export const ANGLE_STEP = Math.PI / 12;
 
 function dist(a: Pt, b: Pt): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -72,7 +75,7 @@ function rdp(pts: Pt[], eps: number): Pt[] {
   return [a, b];
 }
 
-function snap45(a: Pt, b: Pt): Pt {
+export function snap45(a: Pt, b: Pt): Pt {
   const len = dist(a, b);
   const step = Math.PI / 4;
   const snapped = Math.round(Math.atan2(b.y - a.y, b.x - a.x) / step) * step;
@@ -208,6 +211,17 @@ export function samplePath(shape: QuickShape, step = 2): Pt[] {
 
 // ── Editing ──
 
+/** Centroid of a polygon's vertices — its rotation pivot. */
+function polyCenter(pts: Pt[]): Pt {
+  let x = 0;
+  let y = 0;
+  for (const p of pts) {
+    x += p.x;
+    y += p.y;
+  }
+  return { x: x / pts.length, y: y / pts.length };
+}
+
 /** Box (ellipse/rect) center + half-extents + rotation. */
 function box(shape: QuickShape): { cx: number; cy: number; hw: number; hh: number; rot: number } | null {
   if (shape.kind === 'ellipse') return { cx: shape.cx, cy: shape.cy, hw: shape.rx, hh: shape.ry, rot: shape.rot };
@@ -215,7 +229,15 @@ function box(shape: QuickShape): { cx: number; cy: number; hw: number; hh: numbe
   return null;
 }
 
-export function shapeHandles(shape: QuickShape): Handle[] {
+/**
+ * Editable handles for a shape, in document space.
+ *
+ * `rotMargin` is how far the rotate knob sits beyond the shape, in DOCUMENT px
+ * — pass `ROT_OFFSET_PX / scale` to keep it a constant distance on screen (what
+ * the transform and text boxes do). The default keeps the pre-v0.172.0
+ * behaviour for any caller that doesn't care.
+ */
+export function shapeHandles(shape: QuickShape, rotMargin = ROT_MARGIN): Handle[] {
   if (shape.kind === 'line') {
     return [
       { id: 'a', x: shape.a.x, y: shape.a.y },
@@ -223,7 +245,18 @@ export function shapeHandles(shape: QuickShape): Handle[] {
     ];
   }
   if (shape.kind === 'polygon') {
-    return shape.pts.map((p, i) => ({ id: `v${i}`, x: p.x, y: p.y }));
+    const hs = shape.pts.map((p, i) => ({ id: `v${i}`, x: p.x, y: p.y }));
+    // The knob sits beyond the first vertex, along the direction that vertex
+    // points from the centroid. For a Shape-tool polygon that IS the direction
+    // you dragged, so the knob shows the current orientation as well as setting
+    // it — and a polygon needs no stored angle, because its own vertex 0 is the
+    // reference `moveHandle` rotates from.
+    const c = polyCenter(shape.pts);
+    const a = Math.atan2(shape.pts[0].y - c.y, shape.pts[0].x - c.x);
+    let r = 0;
+    for (const p of shape.pts) r = Math.max(r, dist(p, c));
+    hs.push({ id: 'rot', x: c.x + Math.cos(a) * (r + rotMargin), y: c.y + Math.sin(a) * (r + rotMargin) });
+    return hs;
   }
   const b = box(shape)!;
   const c = { x: b.cx, y: b.cy };
@@ -232,7 +265,7 @@ export function shapeHandles(shape: QuickShape): Handle[] {
   const ne = corner(1, -1);
   const se = corner(1, 1);
   const sw = corner(-1, 1);
-  const rotH = rotatePt({ x: b.cx, y: b.cy - b.hh - ROT_MARGIN }, c, b.rot);
+  const rotH = rotatePt({ x: b.cx, y: b.cy - b.hh - rotMargin }, c, b.rot);
   return [
     { id: 'nw', x: nw.x, y: nw.y },
     { id: 'ne', x: ne.x, y: ne.y },
@@ -242,17 +275,35 @@ export function shapeHandles(shape: QuickShape): Handle[] {
   ];
 }
 
-export function moveHandle(shape: QuickShape, id: string, p: Pt): QuickShape {
+/**
+ * Drag one handle to a new document-space point.
+ *
+ * `constrain` (Shift) snaps a rotation to 15° steps, matching what the Shape
+ * tool's polygon drag does — so the knob and the drag agree.
+ */
+export function moveHandle(shape: QuickShape, id: string, p: Pt, constrain = false): QuickShape {
   if (shape.kind === 'line') return id === 'a' ? { ...shape, a: p } : { ...shape, b: p };
   if (shape.kind === 'polygon') {
+    if (id === 'rot') {
+      // No stored angle: rotate every vertex rigidly by the change in vertex 0's
+      // bearing, so a regular polygon stays regular and an irregular one (from a
+      // QuickShape snap) keeps its shape too.
+      const c = polyCenter(shape.pts);
+      const from = Math.atan2(shape.pts[0].y - c.y, shape.pts[0].x - c.x);
+      let to = Math.atan2(p.y - c.y, p.x - c.x);
+      if (constrain) to = Math.round(to / ANGLE_STEP) * ANGLE_STEP;
+      const d = to - from;
+      return { kind: 'polygon', pts: shape.pts.map((v) => rotatePt(v, c, d)) };
+    }
     const i = Number(id.slice(1));
     return { kind: 'polygon', pts: shape.pts.map((v, j) => (j === i ? p : v)) };
   }
   const b = box(shape)!;
   const c = { x: b.cx, y: b.cy };
   if (id === 'rot') {
-    const rot = Math.atan2(p.y - b.cy, p.x - b.cx) + Math.PI / 2;
-    return shape.kind === 'ellipse' ? { ...shape, rot } : { ...shape, rot };
+    let rot = Math.atan2(p.y - b.cy, p.x - b.cx) + Math.PI / 2;
+    if (constrain) rot = Math.round(rot / ANGLE_STEP) * ANGLE_STEP;
+    return { ...shape, rot };
   }
   // Corner resize: keep the opposite corner fixed, work in the rotated frame.
   const sign: Record<string, [number, number]> = { nw: [-1, -1], ne: [1, -1], se: [1, 1], sw: [-1, 1] };

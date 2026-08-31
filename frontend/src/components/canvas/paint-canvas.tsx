@@ -185,6 +185,7 @@ import {
 } from '../../state/viewport-store';
 import { documentToScreen, screenToDocument } from '../../utils/coords';
 import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
+import { dragShape } from '../../engine/stroke/shape-tool';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
 import {
   catmullRomAnchors,
@@ -497,7 +498,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   // Tools that lay down pixels on the active layer — blocked on text layers.
   const isPaintTool = (tool: string) =>
     tool === 'brush' || tool === 'eraser' || tool === 'smudge' ||
-    tool === 'fill' || tool === 'gradient';
+    tool === 'fill' || tool === 'gradient' || tool === 'shape';
   const activeIsTextLayer = () => {
     const id = documentState.activeLayerId;
     return !!id && !!findLayerMeta(id)?.texts?.length;
@@ -2071,6 +2072,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           drawPolyDraft(overlayCtx);
           drawFillDraft(overlayCtx);
+          drawShapeFillDraft(overlayCtx);
           drawPenDraft(overlayCtx);
           drawPenEdit(overlayCtx);
           drawShapeHandles(overlayCtx);
@@ -2280,6 +2282,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       on(
         () => toolState.tool,
         () => {
+          if (shapeDrag) {
+            engine.cancelStroke();
+            resetShapeState();
+          }
           if (shapeEdit) commitShapeEdit();
           if (penEditDrag) {
             cancelPathEdit(penEditActiveId());
@@ -2902,8 +2908,26 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let shapeLastClient: { x: number; y: number } | null = null;
     const SHAPE_MOVE_EPS = 3; // CSS px dead-zone for pen jitter
     let shapeCtx: ShapeCtx | null = null;
-    // After a snap + lift, the shape stays editable until committed.
-    let shapeEdit: { shape: QuickShape; ctx: ShapeCtx } | null = null;
+    // Shape tool: the live drag — press point, latest cursor, the shape those
+    // two currently make, and the fill baked at press. Null under every other
+    // tool; QuickShape never sets it.
+    let shapeDrag: {
+      origin: { x: number; y: number };
+      last: { x: number; y: number };
+      constrain: boolean;
+      fromCenter: boolean;
+      shape: QuickShape | null;
+      fill: { color: ReturnType<typeof hexToRgb01>; opacity: number } | null;
+    } | null = null;
+    // After a snap + lift, the shape stays editable until committed. `fill` is
+    // baked at drag start (like the brush) and carried here rather than re-read
+    // from the store at commit, because the commit can happen after the tool has
+    // already changed — a tool switch is one of the things that commits.
+    let shapeEdit: {
+      shape: QuickShape;
+      ctx: ShapeCtx;
+      fill: { color: ReturnType<typeof hexToRgb01>; opacity: number } | null;
+    } | null = null;
     let shapeDragHandle: string | null = null;
 
     const clearShapeHold = () => {
@@ -2917,6 +2941,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       shapePts = [];
       shapeCtx = null;
       shapeLastClient = null;
+      shapeDrag = null;
     };
     const armShapeHold = () => {
       clearShapeHold();
@@ -2957,6 +2982,35 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const restrokeShape = (shape: QuickShape, ctx: ShapeCtx) => {
       restrokePath(samplePath(shape, 2), ctx);
     };
+    /** Shape tool: rebuild the ideal shape from the current drag and re-stroke it.
+     *  Called on every move, and again whenever a modifier changes under a
+     *  stationary pointer (a second finger landing, on a tablet). */
+    const rebuildShapeDrag = () => {
+      if (!shapeDrag || !shapeCtx) return;
+      const shape = dragShape(toolState.shapeKind, shapeDrag.origin, shapeDrag.last, {
+        constrain: shapeDrag.constrain,
+        fromCenter: shapeDrag.fromCenter,
+        sides: toolState.shapeSides,
+      });
+      shapeDrag.shape = shape;
+      // Below the minimum drag there is no shape yet — drop the preview stroke
+      // rather than leaving the last one frozen on screen.
+      if (shape) restrokeShape(shape, shapeCtx);
+      else engine.cancelStroke();
+      markDirty();
+    };
+    /** The shape + fill awaiting commit (mid-drag, or lifted and still editable),
+     *  or null when nothing is pending a fill. Lines enclose no area. */
+    const pendingShapeFill = () => {
+      const from = shapeEdit
+        ? { shape: shapeEdit.shape, fill: shapeEdit.fill, ctx: shapeEdit.ctx }
+        : shapeDrag?.shape
+          ? { shape: shapeDrag.shape, fill: shapeDrag.fill, ctx: shapeCtx }
+          : null;
+      if (!from || !from.fill || !from.ctx || from.ctx.kind !== 'brush') return null;
+      if (from.shape.kind === 'line') return null;
+      return { shape: from.shape, fill: from.fill, sym: from.ctx.sym };
+    };
     const shapeStrokeActive = () => engine.strokeActive || engine.smudgeActive;
     function fireQuickShape(): void {
       shapeHoldTimer = null;
@@ -2964,25 +3018,45 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const shape = recognizeShape(shapePts, lastShift);
       if (!shape) return;
       restrokeShape(shape, shapeCtx);
-      shapeEdit = { shape, ctx: shapeCtx }; // becomes editable after lift
+      shapeEdit = { shape, ctx: shapeCtx, fill: null }; // becomes editable after lift
       markDirty();
     }
+    /** Handles for the editable shape. The rotate knob is offset in SCREEN px
+     *  (like the transform + text boxes), so it stays reachable when zoomed out
+     *  — a doc-px offset put it under the vertex handle at low zoom. */
+    const editHandles = () =>
+      shapeEdit ? shapeHandles(shapeEdit.shape, ROT_OFFSET_PX / viewportState.scale) : [];
     const hitShapeHandle = (p: { x: number; y: number }): string | null => {
       if (!shapeEdit) return null;
       const r = 13 / viewportState.scale;
-      for (const h of shapeHandles(shapeEdit.shape)) {
+      for (const h of editHandles()) {
         if (Math.hypot(p.x - h.x, p.y - h.y) < r) return h.id;
       }
       return null;
     };
     const commitShapeEdit = () => {
       if (!shapeEdit) return;
-      const kind = shapeEdit.ctx.kind;
+      const { shape, ctx, fill } = shapeEdit;
       shapeEdit = null;
       shapeDragHandle = null;
       resetShapeState();
-      if (kind === 'brush') engine.endStroke();
-      else engine.endSmudge();
+      if (ctx.kind !== 'brush') {
+        engine.endSmudge();
+      } else if (fill && shape.kind !== 'line') {
+        // The fill has to land UNDER the outline, and `fillShape` refuses to run
+        // while a stroke is live — so drop the preview stroke, fill, then lay the
+        // outline back on top. `batchHistory` folds the two into one undo step,
+        // because a filled shape is one thing the artist drew.
+        const contour = samplePath(shape, 2);
+        engine.batchHistory(() => {
+          engine.cancelStroke();
+          engine.fillShape(contour, fill.color, ctx.sym, fill.opacity);
+          restrokeShape(shape, ctx);
+          engine.endStroke();
+        });
+      } else {
+        engine.endStroke();
+      }
       markDirty();
     };
     const cancelShapeEdit = () => {
@@ -3505,13 +3579,44 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.restore();
     };
 
+    /** Shape tool: live preview of the fill. The outline is a real GL stroke, but
+     *  the fill only exists once committed, so it is drawn here. Like fill mode's
+     *  draft it lands ABOVE the outline on the overlay where the committed fill
+     *  goes below it — the same colour by default, so the difference only shows
+     *  at the brush's soft edge. */
+    const drawShapeFillDraft = (ctx: CanvasRenderingContext2D) => {
+      const pending = pendingShapeFill();
+      if (!pending) return;
+      const v = viewSize();
+      const doc = docSize();
+      const [r, g, b] = pending.fill.color;
+      const contour = samplePath(pending.shape, 2);
+      // Mirror the contour through the active symmetry transforms so the preview
+      // matches what commits; no symmetry = one copy.
+      const copies =
+        pending.sym && pending.sym.length > 0
+          ? pending.sym.map((tf) => contour.map((p) => applyTransform(tf, p.x, p.y)))
+          : [contour];
+      ctx.save();
+      ctx.fillStyle = `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${pending.fill.opacity})`;
+      for (const copy of copies) {
+        const pts = copy.map((p) => documentToScreen(p, viewportState, v, doc));
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.closePath();
+        ctx.fill('evenodd');
+      }
+      ctx.restore();
+    };
+
     /** QuickShape edit handles (drawn while a snapped shape is editable). */
     const drawShapeHandles = (ctx: CanvasRenderingContext2D) => {
       if (!shapeEdit) return;
       const v = viewSize();
       const doc = docSize();
       ctx.save();
-      for (const h of shapeHandles(shapeEdit.shape)) {
+      for (const h of editHandles()) {
         const s = documentToScreen({ x: h.x, y: h.y }, viewportState, v, doc);
         ctx.beginPath();
         if (h.id === 'rot') {
@@ -4431,6 +4536,37 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             return;
           }
         }
+        // Shape tool: drag out an ideal line / ellipse / rect / regular polygon.
+        // Nothing is stroked on press — the shape has no extent yet, so a tap
+        // that never moves leaves the canvas untouched.
+        if (tool === 'shape') {
+          const hex = currentHex();
+          // Bake the brush at press, exactly like a freehand stroke: nudging a
+          // slider mid-drag must not change what commits.
+          const eb0 = effectiveBrush();
+          const ebSize = docBrushSize(eb0.size, viewportState.scale);
+          const eb = ebSize === eb0.size ? eb0 : { ...eb0, size: ebSize };
+          const origin = toDocRaw(e.clientX, e.clientY);
+          if (gridSnapOn()) {
+            const n = snapToGridNode(origin);
+            origin.x = n.x;
+            origin.y = n.y;
+          }
+          const color = hexToRgb01(hex);
+          resetShapeState();
+          shapeCtx = { kind: 'brush', eb, color, erase: false, sym: strokeSymmetry() };
+          shapeDrag = {
+            origin,
+            last: { ...origin },
+            constrain: e.shiftKey || touchConstrain,
+            fromCenter: e.altKey,
+            shape: null,
+            fill: toolState.shapeFill ? { color, opacity: brushState.opacity } : null,
+          };
+          pushRecent(hex);
+          markDirty();
+          return;
+        }
         if (tool === 'fill') {
           const hex = currentHex();
           engine.floodFill(toDocRaw(e.clientX, e.clientY), hexToRgb01(hex), toolState.fillTolerance, toolState.fillGrow);
@@ -4656,6 +4792,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           penDrag(e);
           return;
         }
+        // Shape tool: the shape is a function of press + cursor, so every move
+        // just rebuilds it. No point accumulation, no coalesced events needed.
+        if (shapeDrag) {
+          const cur = toDocRaw(e.clientX, e.clientY);
+          if (gridSnapOn()) {
+            const n = snapToGridNode(cur);
+            cur.x = n.x;
+            cur.y = n.y;
+          }
+          shapeDrag.last = cur;
+          shapeDrag.constrain = e.shiftKey || touchConstrain;
+          shapeDrag.fromCenter = e.altKey;
+          rebuildShapeDrag();
+          return;
+        }
         // Fill mode: accumulate the path (coalesced for fidelity); the overlay
         // redraws the live silhouette each frame.
         if (fillStroke) {
@@ -4686,8 +4837,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // QuickShape edit: drag a handle to reshape; otherwise frozen.
         if (shapeEdit) {
           if (shapeDragHandle) {
-            const shape = moveHandle(shapeEdit.shape, shapeDragHandle, toDocRaw(e.clientX, e.clientY));
-            shapeEdit = { shape, ctx: shapeEdit.ctx };
+            const shape = moveHandle(
+              shapeEdit.shape,
+              shapeDragHandle,
+              toDocRaw(e.clientX, e.clientY),
+              e.shiftKey || touchConstrain,
+            );
+            shapeEdit = { ...shapeEdit, shape };
             restrokeShape(shape, shapeEdit.ctx);
             markDirty();
           }
@@ -4878,6 +5034,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
+        // Shape tool: lifting hands the shape to the same editable state a snapped
+        // QuickShape lands in — handles live, commit on tap-off / Enter / tool
+        // switch. A drag too short to make a shape (or one the engine refused to
+        // stroke, e.g. a locked layer) just goes away.
+        if (shapeDrag) {
+          const drag = shapeDrag;
+          shapeDrag = null;
+          if (drag.shape && shapeCtx && engine.strokeActive) {
+            shapeEdit = { shape: drag.shape, ctx: shapeCtx, fill: drag.fill };
+          } else {
+            engine.cancelStroke();
+            resetShapeState();
+          }
+          markDirty();
+          return;
+        }
         // QuickShape stays editable after lift — don't commit; just end any
         // handle drag. Commit happens on tap-off / Enter / tool switch.
         if (shapeEdit) {
@@ -4970,6 +5142,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
+        // Gesture takeover mid shape-drag: discard it. Unlike a lifted shape there
+        // is nothing to keep — the artist never finished placing it.
+        if (shapeDrag) {
+          engine.cancelStroke();
+          resetShapeState();
+          markDirty();
+          return;
+        }
         // A gesture takeover during a QuickShape edit keeps the shape (just
         // stops any handle drag) — don't discard it.
         if (shapeEdit) {
@@ -5034,6 +5214,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (selDragStart && selLastDoc) {
           pushMarquee(selLastDoc);
           markDirty();
+        }
+        // Shape tool: the same keyboard-free constrain. The pointer is usually
+        // stationary when the second finger lands, so redraw from here — no move
+        // event is coming to do it.
+        if (shapeDrag) {
+          shapeDrag.constrain = active;
+          rebuildShapeDrag();
         }
       },
     };
@@ -5477,6 +5664,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-pen':
           setTool('pen');
+          break;
+        case 'tool-shape':
+          setTool('shape');
           break;
         case 'tool-select-rect':
           setTool('select-rect');

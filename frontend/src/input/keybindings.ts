@@ -27,6 +27,7 @@ export type ActionId =
   | 'tool-smudge'
   | 'tool-text'
   | 'tool-pen'
+  | 'tool-shape'
   | 'tool-select-rect'
   | 'tool-select-lasso'
   | 'tool-select-wand'
@@ -89,6 +90,8 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-smudge', label: 'Smudge', category: 'Tools', defaults: ['s'] },
   { id: 'tool-text', label: 'Text', category: 'Tools', defaults: ['t'] },
   { id: 'tool-pen', label: 'Pen (vector path)', category: 'Tools', defaults: ['p'] },
+  // 'u' is Photoshop's shape-tool key, and it was free.
+  { id: 'tool-shape', label: 'Shape (line / ellipse / rect / polygon)', category: 'Tools', defaults: ['u'] },
   { id: 'tool-select-rect', label: 'Rectangle select', category: 'Tools', defaults: ['m'] },
   { id: 'tool-select-lasso', label: 'Lasso select', category: 'Tools', defaults: ['l'] },
   { id: 'tool-select-wand', label: 'Magic wand select', category: 'Tools', defaults: ['w'] },

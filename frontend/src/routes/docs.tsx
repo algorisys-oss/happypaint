@@ -52,7 +52,7 @@ const TOC = [
   ['adjustments', 'Adjustments & filters'],
   ['generate', 'Procedural FX (Generate)'],
   ['text', 'Text'],
-  ['shapes', 'Shapes & QuickShape'],
+  ['shapes', 'Shapes: the Shape tool & QuickShape'],
   ['guides', 'Rulers, guides & symmetry'],
   ['images', 'Images, camera & reference'],
   ['recording', 'Recording & time-lapse'],
@@ -304,6 +304,7 @@ const Docs: Component = () => {
               { k: 'Liquify', v: 'Warps existing pixels like wet paint — Push shoves them along the drag, Twirl swirls, Pinch/Expand pull in or push out, Reconstruct eases them back. Size sets the radius; Strength the intensity.' },
               { k: 'Text (T)', v: 'Editable, resolution-independent text layers (see the Text section).' },
               { k: 'Pen (P)', v: 'Draws editable vector paths (a path layer, re-strokeable with any brush). Two modes (the Anchor | Curve pill in the options row): Anchor — click to drop corner points, click-drag for smooth Bézier curves; Curvature — just tap a series of points and a smooth curve is fitted through them. Finish the path the same way in both modes: click back on the first point to close it, double-tap (or press Enter) to finish it open, Backspace removes the last point, Esc cancels. Options: Fill the closed path, Snap anchors to the grid/guides, Constrain handles to 45° (the keyboard-free stand-in for Shift), and a tablet edit mode (move / add / delete / corner⇄smooth points). Convert to paint layer to bake it to pixels.' },
+              { k: 'Shape (U)', v: 'Drags out a clean line, ellipse, rectangle or regular polygon (3–12 sides), stroked with your current brush — so the shape keeps the nib’s texture. Shift constrains (45° line, circle, square, 15° polygon steps), Alt draws from the centre, and the bucket toggle fills the shape underneath the outline. The shape stays editable after you lift — resize, rotate or drag a vertex — until Enter or a tap off it commits. See Shapes for the full rundown, and for QuickShape, the freehand gesture that does the same job.' },
               { k: 'Selections', v: 'Rectangle (M), ellipse, lasso (L), polygon, and magic wand (W). Everything outside the selection is protected.' },
               { k: 'Eyedropper (I)', v: 'Samples the colour under the cursor exactly as you see it \u2014 impasto relief and paper tooth included \u2014 with a Procreate-style loupe showing old/new. Three ways in: the toolbar pipette (or I) latches it as a tool, so a press-and-drag on the canvas samples with no modifier at all (the tablet-friendly route); Alt+drag (mouse/pen) or touch-and-hold (finger) samples without leaving the tool you\u2019re painting with. Drag to hunt for the exact pixel \u2014 the colour updates live and lands in Recents when you lift.' },
             ]}
@@ -832,20 +833,59 @@ const Docs: Component = () => {
         </section>
 
         <section id="shapes">
-          <h2>Shapes &amp; QuickShape</h2>
+          <h2>Shapes: the Shape tool &amp; QuickShape</h2>
+          <p>
+            Two ways to get a clean shape, and they produce the same thing. The{' '}
+            <strong>Shape tool</strong> (<kbd>U</kbd>) is the deliberate one: pick
+            the shape, then drag it out. <strong>QuickShape</strong> is the
+            gesture: draw it freehand and hold still, and the stroke snaps.
+          </p>
+
+          <h3>The Shape tool (U)</h3>
+          <p>
+            Pick <strong>Line</strong>, <strong>Ellipse</strong>,{' '}
+            <strong>Rectangle</strong> or <strong>Polygon</strong> in the toolbar
+            and drag on the canvas. The shape previews live from the first pixel
+            and is stroked with your <strong>current brush, colour and size</strong>,
+            so a textured nib stays textured — this is a real brush stroke, not a
+            flat vector line.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Line', v: 'Drags end to end. Shift snaps to the nearest 45°, keeping the length you dragged. Alt grows the line both ways from the press point, so the press is the midpoint.' },
+              { k: 'Ellipse / Rectangle', v: 'Drags out a bounding box, corner to corner. Shift gives a perfect circle or square; Alt draws from the centre instead of a corner.' },
+              { k: 'Polygon', v: 'A regular polygon of 3–12 sides — set the count in the toolbar. It draws from the centre out: the drag length is the radius and the drag angle spins it, so you can place a rotated hexagon in one gesture. Shift snaps that angle to 15° steps.' },
+              { k: 'Fill', v: 'The bucket toggle fills the shape with the current colour, at the brush’s opacity, underneath the outline. A line encloses nothing, so it ignores the setting. Fill and outline undo together, in one step.' },
+              { k: 'Rotating', v: 'Rectangles drag out square-on: turn one with the rotate knob before you commit. Polygons can be spun by the drag angle as you draw and re-angled from the knob afterwards.' },
+              { k: 'On a tablet', v: 'Hold a second finger down while dragging instead of Shift — same constrain, no keyboard.' },
+            ]}
+          />
+
+          <h3>QuickShape (draw &amp; hold)</h3>
           <p>
             Draw a freehand stroke with the brush or eraser and <strong>hold
             still</strong> at the end (~0.6s): the stroke snaps to a clean{' '}
             <strong>line, ellipse, rectangle or polygon</strong> (it detects
-            corners). After it snaps it stays editable — drag the endpoints, bbox
-            corners or polygon vertices to adjust. <kbd>Enter</kbd> or tapping away
-            commits; <kbd>Esc</kbd> cancels.
+            corners). Hold <kbd>Shift</kbd> once it has snapped to lock to 45°, a
+            perfect circle, or a square.
           </p>
+          <p>
+            It has to recognise what you drew, so it has limits the Shape tool
+            doesn’t: anything but a line must be <strong>closed</strong> (end near
+            where you started) and a line must be near-straight, or nothing
+            happens at all. The polygon it gives you traces the corners you
+            actually drew — for an exact hexagon, use the Shape tool. QuickShape
+            also stays out of the way of wet and fluid brushes, and of hard
+            perspective snapping, where the hold means something else.
+          </p>
+
+          <h3>Editing, either way</h3>
           <PropTable
             rows={[
-              { k: 'Constrain', v: 'Hold Shift while it’s snapped to lock to 45° lines, a perfect circle, or a square.' },
-              { k: 'Edit', v: 'Drag handles to reshape before committing; the shape uses your current brush, colour and size.' },
-              { k: 'With guides', v: 'Combine with Perspective/Symmetry for on-grid straight edges and mirrored shapes.' },
+              { k: 'Handles', v: 'The shape stays editable after you lift: drag a bbox corner to resize, the round knob to rotate, or a polygon vertex to move just that one corner. Polygons rotate from the knob as well — it sits just past the first vertex and points the way the shape faces. Hold Shift while rotating to snap to 15°.' },
+              { k: 'Commit', v: 'Enter, or tap anywhere off the shape. Switching tools commits it too.' },
+              { k: 'Cancel', v: 'Esc throws it away.' },
+              { k: 'With guides', v: 'Combine with Perspective/Symmetry for on-grid straight edges and mirrored shapes; grid snapping pulls the drag to grid nodes.' },
             ]}
           />
         </section>
@@ -1042,6 +1082,7 @@ const Docs: Component = () => {
                   { k: 'T', v: 'Text.' },
                   { k: 'I · Alt+drag', v: 'Eyedropper tool (latched) \u00b7 transient eyedropper from any tool.' },
                   { k: 'M / L / W', v: 'Rect select / Lasso / Magic wand.' },
+                  { k: 'P / U', v: 'Pen (vector path) / Shape (line, ellipse, rectangle, polygon).' },
                   { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own brush, size and opacity.' },
                   { k: 'F', v: 'Fill mode (silhouette) on/off.' },
                   { k: 'Y / Shift+Y', v: 'Symmetry on/off · move symmetry axis.' },

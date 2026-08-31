@@ -1152,6 +1152,12 @@ body {
    row (two 34px segments). */
 .toolbar__seg {
   display: inline-flex;
+  /* The Shape tool's four kinds are wider than a narrow tool rail (the default
+     is two icon columns), and an inline-flex row would hang off both edges of
+     the dock into its `overflow: hidden` — the same clip that ate the
+     adjustment-layer menu in v0.171.3. Let it reflow into rows instead. */
+  flex-wrap: wrap;
+  max-width: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;

@@ -47,6 +47,11 @@ import ZoomOut from 'lucide-solid/icons/zoom-out';
 import Layers from 'lucide-solid/icons/layers';
 import Move from 'lucide-solid/icons/move';
 import Pentagon from 'lucide-solid/icons/pentagon';
+import Shapes from 'lucide-solid/icons/shapes';
+import Slash from 'lucide-solid/icons/slash';
+import Circle from 'lucide-solid/icons/circle';
+import Square from 'lucide-solid/icons/square';
+import Hexagon from 'lucide-solid/icons/hexagon';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
 import WandSparkles from 'lucide-solid/icons/wand-sparkles';
 import Workflow from 'lucide-solid/icons/workflow';
@@ -172,7 +177,10 @@ import {
   setPenMode,
   setPenEditMode,
   setTextPanelOpen,
+  setShapeKind,
+  setShapeSides,
   setTool,
+  toggleShapeFill,
   toggleFillShapeMode,
   togglePenConstrain,
   togglePenFill,
@@ -181,6 +189,7 @@ import {
   toolState,
 } from '../../state/tool-store';
 import type { LiquifyMode } from '../../state/tool-store';
+import { MAX_SIDES, MIN_SIDES } from '../../engine/stroke/shape-tool';
 import {
   settingsState,
   toggleForceSizePressure,
@@ -1755,6 +1764,15 @@ const Toolbar: Component<{
         </button>
         <button
           class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'shape' }}
+          data-tip="Shape (U) — drag to draw a line, ellipse, rectangle or regular polygon. Shift constrains, Alt draws from the centre; drag the handles to adjust, Enter commits, Esc cancels"
+          aria-label="Shape"
+          onClick={() => setTool('shape')}
+        >
+          <Shapes size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'pan' }}
           data-tip="Pan (H) — drag to move the canvas. Hold Space with any tool, or drag with the middle mouse button"
           aria-label="Pan"
@@ -1763,6 +1781,83 @@ const Toolbar: Component<{
           <Hand size={ICON_SIZE} />
         </button>
       </div>
+
+      <Show when={toolState.tool === 'shape'}>
+        <div class="toolbar__group" role="group" aria-label="Shape options">
+          {/* One of four shapes is always chosen, so this is a segmented radio
+              group like the Pen's mode switch — not four independent toggles. */}
+          <div class="toolbar__seg" role="radiogroup" aria-label="Shape">
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': toolState.shapeKind === 'line' }}
+              role="radio"
+              aria-checked={toolState.shapeKind === 'line'}
+              data-tip="Line — drag end to end; Shift snaps to 45°, Alt grows it both ways from the press"
+              aria-label="Line"
+              onClick={() => setShapeKind('line')}
+            >
+              <Slash size={ICON_SIZE} />
+            </button>
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': toolState.shapeKind === 'ellipse' }}
+              role="radio"
+              aria-checked={toolState.shapeKind === 'ellipse'}
+              data-tip="Ellipse — drag out its box; Shift makes a circle, Alt draws from the centre"
+              aria-label="Ellipse"
+              onClick={() => setShapeKind('ellipse')}
+            >
+              <Circle size={ICON_SIZE} />
+            </button>
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': toolState.shapeKind === 'rect' }}
+              role="radio"
+              aria-checked={toolState.shapeKind === 'rect'}
+              data-tip="Rectangle — drag out its box; Shift makes a square, Alt draws from the centre. Turn it with the rotate handle after"
+              aria-label="Rectangle"
+              onClick={() => setShapeKind('rect')}
+            >
+              <Square size={ICON_SIZE} />
+            </button>
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': toolState.shapeKind === 'polygon' }}
+              role="radio"
+              aria-checked={toolState.shapeKind === 'polygon'}
+              data-tip="Regular polygon — drag out from the centre; the drag angle spins it, Shift snaps that to 15°"
+              aria-label="Regular polygon"
+              onClick={() => setShapeKind('polygon')}
+            >
+              <Hexagon size={ICON_SIZE} />
+            </button>
+          </div>
+          <Show when={toolState.shapeKind === 'polygon'}>
+            <label class="toolbar__control" data-tip="How many sides the polygon has (3–12)">
+              Sides
+              <input
+                class="toolbar__value toolbar__value--edit"
+                type="number"
+                min={MIN_SIDES}
+                max={MAX_SIDES}
+                step="1"
+                value={toolState.shapeSides}
+                aria-label="Polygon sides"
+                onInput={(e) => setShapeSides(Number(e.currentTarget.value))}
+              />
+            </label>
+          </Show>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.shapeFill }}
+            data-tip="Fill — fill the shape with the current colour, under the outline (a line encloses nothing, so it is unaffected)"
+            aria-label="Fill the shape"
+            onClick={() => toggleShapeFill()}
+          >
+            <PaintBucket size={ICON_SIZE} />
+          </button>
+        </div>
+      </Show>
 
       <Show when={toolState.tool === 'pen'}>
         <div class="toolbar__group" role="group" aria-label="Pen options">

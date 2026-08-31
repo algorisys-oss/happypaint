@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import X from 'lucide-solid/icons/x';
 import Sparkles from 'lucide-solid/icons/sparkles';
 import RotateCw from 'lucide-solid/icons/rotate-cw';
@@ -61,7 +61,16 @@ export function hasUnseenWhatsNew(currentVersion: string): boolean {
 }
 
 const WhatsNewDialog: Component = () => {
-  onMount(() => onCleanup(pushEscape(() => closeWhatsNew())));
+  // Claim Escape ONLY while the popup is actually showing. Unlike every other
+  // dialog, this one is mounted for the whole app lifetime (app.tsx) and gates
+  // only its markup on `open()` — so registering here unconditionally parked a
+  // closer on the escape stack forever. The stack is LIFO and consumes the key,
+  // so that one dead closer swallowed Escape app-wide: cancelling a shape, a
+  // pen path, a selection draft, a transform or a measurement all silently
+  // stopped working (found 2026-08-31).
+  createEffect(() => {
+    if (open()) onCleanup(pushEscape(() => closeWhatsNew()));
+  });
   // Opening the popup means you've seen the current build's notes.
   createEffect(() => {
     if (open()) markWhatsNewSeen(__APP_VERSION__);
