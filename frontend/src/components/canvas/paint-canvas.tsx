@@ -5685,8 +5685,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!action) return;
       const center = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
       // [ / ] only resize the brush while a brush-like tool is active.
+      // Shape included: [ and ] set the weight of the line a shape is drawn with.
       const brushy =
-        toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';
+        toolState.tool === 'brush' ||
+        toolState.tool === 'eraser' ||
+        toolState.tool === 'smudge' ||
+        toolState.tool === 'shape';
       switch (action) {
         case 'tool-brush':
           setTool('brush');

@@ -171,6 +171,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Enter / tap off', 'Commit · Esc cancels · switching tool commits too'],
       ['Shift / hold 2nd finger', 'Constrain, keyboard-free on a tablet'],
       ['Uses your brush', 'The outline is stroked with the current brush, colour and size'],
+      ['Size / Opacity', 'The top strip drives shapes too, and [ / ] resize while the tool is active'],
     ],
   },
   {

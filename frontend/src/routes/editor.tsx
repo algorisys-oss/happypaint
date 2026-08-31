@@ -743,11 +743,16 @@ const Editor: Component = () => {
                     onChange={(e) => setDocumentName(e.currentTarget.value.trim() || 'Untitled')}
                   />
                 </Show>
+                {/* The Shape tool belongs here too: a shape is stroked through the
+                    brush engine at exactly this size and opacity, so hiding the
+                    strip left no way to set a shape's line weight without
+                    switching back to the Brush first. */}
                 <Show
                   when={
                     toolState.tool === 'brush' ||
                     toolState.tool === 'eraser' ||
-                    toolState.tool === 'smudge'
+                    toolState.tool === 'smudge' ||
+                    toolState.tool === 'shape'
                   }
                 >
                   <div class="editor__brushstrip">

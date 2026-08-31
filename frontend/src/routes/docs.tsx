@@ -882,6 +882,7 @@ const Docs: Component = () => {
           <h3>Editing, either way</h3>
           <PropTable
             rows={[
+              { k: 'Line weight', v: 'Set by the brush: the Size and Opacity sliders in the top strip apply to shapes exactly as they do to a stroke, and [ / ] resize while the tool is active. The brush library button beside them picks which brush the shape is drawn with.' },
               { k: 'Move it', v: 'Drag the shape itself — anywhere inside it, or on the line for a line — and it slides, handles and all. The cursor turns into the move arrows when you are over it. A tap without a drag commits instead, so tapping anywhere still finishes the shape.' },
               { k: 'Handles', v: 'The shape stays editable after you lift: drag a bbox corner to resize, the round knob to rotate, or a polygon vertex to move just that one corner. Polygons rotate from the knob as well — it sits just past the first vertex and points the way the shape faces. Hold Shift while rotating to snap to 15°.' },
               { k: 'Commit', v: 'Enter, or tap anywhere off the shape. Switching tools commits it too.' },
