@@ -36,6 +36,8 @@ export type ActionId =
   | 'toggle-fill-shape'
   | 'color-swap'
   | 'color-reset'
+  | 'fill-foreground'
+  | 'fill-background'
   | 'toggle-symmetry'
   | 'toggle-symmetry-move-axis'
   | 'toggle-perspective-edit'
@@ -118,6 +120,10 @@ export const KEY_ACTIONS: KeyAction[] = [
   // were free (only ctrl+x / ctrl+d were taken, by cut and deselect).
   { id: 'color-swap', label: 'Swap foreground / background colour', category: 'Brush', defaults: ['x'] },
   { id: 'color-reset', label: 'Reset colours to black & white', category: 'Brush', defaults: ['d'] },
+  // Photoshop's Edit ▸ Fill shortcuts. They fill the selection, or the whole
+  // layer when there isn't one, at full opacity.
+  { id: 'fill-foreground', label: 'Fill with the foreground colour', category: 'Brush', defaults: ['alt+backspace'] },
+  { id: 'fill-background', label: 'Fill with the background colour', category: 'Brush', defaults: ['ctrl+backspace'] },
   { id: 'zoom-in', label: 'Zoom in', category: 'View', defaults: ['=', '+'] },
   { id: 'zoom-out', label: 'Zoom out', category: 'View', defaults: ['-'] },
   { id: 'zoom-fit', label: 'Fit to screen', category: 'View', defaults: ['0'] },

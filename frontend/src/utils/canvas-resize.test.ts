@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { CANVAS_MIN_SIZE, dragCanvasRect, canvasHandlePoints, type CanvasRect } from './canvas-resize';
+import {
+  CANVAS_MIN_SIZE,
+  canvasHandlePoints,
+  dragCanvasRect,
+  resolveExtendColor,
+  type CanvasRect,
+} from './canvas-resize';
 
 /**
  * Canvas-resize geometry (v0.173.0) — dragging the canvas edges to expand or
@@ -72,5 +78,36 @@ describe('canvasHandlePoints', () => {
     );
     expect(byId.nw).toEqual({ id: 'nw', x: -20, y: -10 });
     expect(byId.se).toEqual({ id: 'se', x: 120, y: 90 });
+  });
+});
+
+/**
+ * Canvas extension colour (v0.173.2) — what fills the area a grown canvas
+ * exposes. Photoshop's Canvas Size calls this "Canvas extension color"; ours
+ * defaults to Transparent, which is what the canvas did before the option
+ * existed.
+ */
+describe('resolveExtendColor', () => {
+  const FG = '#ff8800';
+  const BG = '#0044cc';
+
+  test('transparent is null — the caller skips the fill entirely', () => {
+    expect(resolveExtendColor('transparent', FG, BG)).toBeNull();
+  });
+
+  test('foreground and background read the live colours', () => {
+    expect(resolveExtendColor('foreground', FG, BG)).toEqual([1, 0x88 / 255, 0, 1]);
+    expect(resolveExtendColor('background', FG, BG)).toEqual([0, 0x44 / 255, 0xcc / 255, 1]);
+  });
+
+  test('white and black ignore the current colours', () => {
+    expect(resolveExtendColor('white', FG, BG)).toEqual([1, 1, 1, 1]);
+    expect(resolveExtendColor('black', FG, BG)).toEqual([0, 0, 0, 1]);
+  });
+
+  test('every choice that fills is fully opaque', () => {
+    for (const c of ['background', 'foreground', 'white', 'black'] as const) {
+      expect(resolveExtendColor(c, FG, BG)![3]).toBe(1);
+    }
   });
 });

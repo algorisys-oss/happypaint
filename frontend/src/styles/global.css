@@ -1150,6 +1150,23 @@ body {
    two icon buttons joined into one pill so an always-on radio selection reads as
    "pick one of N modes" rather than a stuck toggle. The pair occupies one grid
    row (two 34px segments). */
+/* The canvas-resize "new area" picker. The tool rail is 86px wide and the dock
+   clips its overflow (the same trap the Shape tool's segmented control hit in
+   v0.171.3), so the select is pinned inside the column and truncates rather than
+   hanging over the canvas — its tooltip and the Document-properties dialog carry
+   the full labels. */
+/* `select.` out-specifies `.brush-panel__select`, which supplies the look and is
+   declared later in this file — a bare `.toolbar__fill-select` loses the tie and
+   the picker collapses to 34px. Same source-order trap as [data-tip] above. */
+select.toolbar__fill-select {
+  /* A full row of the rail: sharing one with the ✓ button left it 3 characters
+     wide, which reads as "For" rather than "Foreground". */
+  flex: 1 0 100%;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 0.72rem;
+}
+
 .toolbar__seg {
   display: inline-flex;
   /* The Shape tool's four kinds are wider than a narrow tool rail (the default

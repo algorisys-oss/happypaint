@@ -3019,7 +3019,10 @@ export class PaintEngine {
         break;
       case 'continueStroke': this.continueStroke(a.points as StampPoint[]); break;
       case 'resizeCanvas':
-        this.resizeCanvas(a.newWidth as number, a.newHeight as number, a.dx as number, a.dy as number);
+        this.resizeCanvas(
+          a.newWidth as number, a.newHeight as number, a.dx as number, a.dy as number,
+          (a.extend as [number, number, number, number] | null) ?? null,
+        );
         break;
       case 'scaleImage':
         this.scaleImage(a.newWidth as number, a.newHeight as number);
@@ -4519,7 +4522,16 @@ export class PaintEngine {
    * a later re-rasterize stays put. One undoable operation; the selection is
    * cleared (a mask sized to the old canvas can't be trusted after a reframe).
    */
-  resizeCanvas(newWidth: number, newHeight: number, dxTopLeft: number, dyTopLeft: number): void {
+  resizeCanvas(
+    newWidth: number,
+    newHeight: number,
+    dxTopLeft: number,
+    dyTopLeft: number,
+    /** Photoshop's "Canvas extension color": fills the area a grown canvas
+     *  exposes, on the BOTTOM paint layer only (the one standing in for
+     *  Photoshop's Background). Null/undefined leaves it transparent. */
+    extendColor?: [number, number, number, number] | null,
+  ): void {
     if (this.contextLost || this.interactionActive || this.activeStroke) return;
     this.dryWet(); // the sim textures are document-sized
     const gl = this.gl;
@@ -4531,7 +4543,19 @@ export class PaintEngine {
     const dx = Math.round(dxTopLeft);
     const dy = Math.round(dyTopLeft);
     if (nw === ow && nh === oh && dx === 0 && dy === 0) return;
-    this.record('resizeCanvas', { newWidth: nw, newHeight: nh, dx, dy });
+    this.record('resizeCanvas', { newWidth: nw, newHeight: nh, dx, dy, extend: extendColor ?? null });
+    // Scene-linear (float) documents store linear-light pixels, so an sRGB
+    // choice has to be converted exactly as a brush colour is (see beginStroke).
+    const extend = extendColor
+      ? ((isFloatColor(this.gl)
+          ? [...rgbToLinear([extendColor[0], extendColor[1], extendColor[2]]), extendColor[3]]
+          : extendColor) as [number, number, number, number])
+      : null;
+    // Only the bottom paint layer gets the fill — Photoshop extends the
+    // Background and leaves every layer above it transparent.
+    const bottomFillId = extend
+      ? (flattenPaintLayers(this.doc.layers).find((l) => !l.adjustmentKind)?.id ?? null)
+      : null;
 
     // Snapshot every layer's pixels (+mask) and text specs at the OLD size. This
     // is the source of truth for the forward op AND undo (redo recomputes from it
@@ -4548,10 +4572,16 @@ export class PaintEngine {
 
     // Reframe to (tw,th): place each layer's old pixels at top-left offset
     // (offX, offTop); `tdx/tdy` shift text specs the same way.
-    const apply = (tw: number, th: number, offX: number, offTop: number, tdx: number, tdy: number) => {
+    const apply = (
+      tw: number, th: number, offX: number, offTop: number, tdx: number, tdy: number,
+      fill: [number, number, number, number] | null = null,
+    ) => {
       const offBottom = th - oh - offTop; // readPixels/texSubImage use a bottom-left origin
       for (const s of snaps) {
-        this.placeLayerPixels(s.layer, false, s.color, ow, oh, tw, th, offX, offBottom);
+        this.placeLayerPixels(
+          s.layer, false, s.color, ow, oh, tw, th, offX, offBottom,
+          fill && s.layer.id === bottomFillId ? fill : undefined,
+        );
         if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, tw, th, offX, offBottom);
         if (s.texts) {
           s.layer.texts = s.texts.map((t) => ({ ...t, x: t.x + tdx, y: t.y + tdy }));
@@ -4564,7 +4594,9 @@ export class PaintEngine {
       this.clearSelectionState();
     };
 
-    const forward = () => apply(nw, nh, dx, dy, dx, dy);
+    // The extension colour belongs to the forward op only: undo reframes back to
+    // the original bounds, where there is no exposed area to fill.
+    const forward = () => apply(nw, nh, dx, dy, dx, dy, extend);
     const backward = () => apply(ow, oh, 0, 0, 0, 0);
 
     forward();
@@ -4788,12 +4820,16 @@ export class PaintEngine {
     th: number,
     offX: number,
     offBottom: number,
+    /** Colour for the area the old pixels don't cover (the canvas extension).
+     *  Undefined = transparent, which is what a reframe has always done. */
+    clearColor?: [number, number, number, number],
   ): void {
     const gl = this.gl;
     const tex = createTexture(gl, tw, th);
     const fbo = createFramebuffer(gl, tex);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     if (isMask) gl.clearColor(1, 1, 1, 1); // mask: uncovered area reveals
+    else if (clearColor) gl.clearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
     else gl.clearColor(0, 0, 0, 0); // colour: uncovered area transparent
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

@@ -215,7 +215,9 @@ import {
   applyCanvasResize,
   cancelCanvasResize,
   canvasResizeState,
+  setCanvasExtendColor,
 } from '../../state/canvas-resize-store';
+import { CANVAS_EXTEND_CHOICES, type CanvasExtendColor } from '../../utils/canvas-resize';
 import {
   flashNotice,
   isCompact,
@@ -2044,6 +2046,18 @@ const Toolbar: Component<{
               {Math.round(canvasResizeState.rect.width)} × {Math.round(canvasResizeState.rect.height)}
             </span>
           </span>
+          {/* The extension colour has to be reachable HERE, not only in the
+              dialog the session was started from — otherwise the only way to
+              change it is to cancel the drag and start again. */}
+          <select
+            class="brush-panel__select toolbar__fill-select"
+            aria-label="Colour for the newly exposed canvas area"
+            data-tip="What fills the area a grown canvas exposes (bottom layer only)"
+            value={canvasResizeState.extendColor}
+            onChange={(e) => setCanvasExtendColor(e.currentTarget.value as CanvasExtendColor)}
+          >
+            <For each={CANVAS_EXTEND_CHOICES}>{(c) => <option value={c.id}>{c.label}</option>}</For>
+          </select>
           <button
             class="button button--icon"
             data-tip="Apply the new canvas size (Enter)"

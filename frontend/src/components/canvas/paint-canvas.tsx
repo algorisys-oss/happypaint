@@ -76,7 +76,7 @@ import { brushState, effectiveBrush, setSize, toolBrushes, toolOpacities, toolSi
 import { getTip } from '../../engine/brush/brush-tips';
 import { tipOutlinePath } from '../../engine/brush/tip-outline';
 import { pigmentBody } from '../../engine/brush/paint-medium';
-import { currentHex, pushRecent, resetColors, setHex, swapColors } from '../../state/color-store';
+import { backgroundHex, currentHex, pushRecent, resetColors, setHex, swapColors } from '../../state/color-store';
 import {
   applyCanvasResize,
   cancelCanvasResize,
@@ -1768,7 +1768,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       transformApply: () => applyXform(),
       transformCancel: () => cancelXform(),
-      resizeCanvas: (w, h, dx, dy) => engine.resizeCanvas(w, h, dx, dy),
+      resizeCanvas: (w, h, dx, dy, extend) => engine.resizeCanvas(w, h, dx, dy, extend),
       trimToArtwork: () => engine.trimToArtwork(),
       artworkBounds: () => engine.artworkBounds(),
       scaleImage: (w, h) => engine.scaleImage(w, h),
@@ -3765,6 +3765,26 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       });
     };
 
+    /**
+     * Fill the selection — or the whole layer when nothing is selected — with a
+     * flat colour (Photoshop's Alt/Ctrl+Backspace). Routed through `fillShape`
+     * over the canvas rectangle, so it inherits that path's rules for free:
+     * clipped to the selection, obeys alpha lock, one undo step, recorded for
+     * replay. Blocked layers get the same explanation the clear key gives them
+     * rather than a silent no-op.
+     */
+    const fillActiveLayer = (hex: string) => {
+      const block = activeLayerClearBlock();
+      if (block) {
+        flashNotice(block);
+        return;
+      }
+      const { width, height } = docSize();
+      engine.fillShape(rectPolygon({ x: 0, y: 0 }, { x: width, y: height }), hexToRgb01(hex));
+      pushRecent(hex);
+      markDirty();
+    };
+
     // The toolbar's sticky mode, with Shift/Alt still overriding it per-gesture
     // (see `resolveSelMode`). A pen-only tablet has no modifiers, which is why
     // the sticky mode exists at all.
@@ -5731,7 +5751,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         e.preventDefault();
         return;
       }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      // A MODIFIED Backspace is a fill (Alt = foreground, Ctrl/⌘ = background),
+      // handled by the shortcut registry below; only the bare key clears.
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         const block = activeLayerClearBlock();
         if (block) {
@@ -5858,6 +5880,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-select-wand':
           setTool('select-wand');
+          break;
+        case 'fill-foreground':
+          fillActiveLayer(currentHex());
+          break;
+        case 'fill-background':
+          fillActiveLayer(backgroundHex());
           break;
         case 'color-swap':
           swapColors();

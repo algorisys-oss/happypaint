@@ -130,8 +130,12 @@ export interface DocumentHandler {
   transformFlip(axis: 'x' | 'y'): void;
   transformApply(): void;
   transformCancel(): void;
-  /** Crop/extend the canvas (not a resample); content offset by (dx,dy) top-left. */
-  resizeCanvas(width: number, height: number, dx: number, dy: number): void;
+  /** Crop/extend the canvas (not a resample); content offset by (dx,dy) top-left.
+   *  `extend` fills the newly exposed area on the bottom layer (null = transparent). */
+  resizeCanvas(
+    width: number, height: number, dx: number, dy: number,
+    extend?: [number, number, number, number] | null,
+  ): void;
   /** Resample the whole image (all layers) to new pixel dimensions. */
   scaleImage(width: number, height: number): void;
   /** Crop the canvas to the visible artwork. False = nothing to trim. */
@@ -308,8 +312,10 @@ export const exportHappyPaint = (): Promise<Blob | null> =>
 
 export const exportPsd = (): Promise<Blob | null> =>
   handler?.exportPsd() ?? Promise.resolve(null);
-export const resizeCanvas = (width: number, height: number, dx: number, dy: number): void =>
-  handler?.resizeCanvas(width, height, dx, dy);
+export const resizeCanvas = (
+  width: number, height: number, dx: number, dy: number,
+  extend?: [number, number, number, number] | null,
+): void => handler?.resizeCanvas(width, height, dx, dy, extend);
 export const scaleImage = (width: number, height: number): void =>
   handler?.scaleImage(width, height);
 export const trimToArtwork = (): boolean => handler?.trimToArtwork() ?? false;

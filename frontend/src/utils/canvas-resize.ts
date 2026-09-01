@@ -9,6 +9,49 @@
  * content's offset as `(-x, -y)`.
  */
 
+import { hexToRgb01 } from '../engine/color/color';
+
+/**
+ * What fills the area a grown canvas exposes — Photoshop's "Canvas extension
+ * color". `transparent` is the default and the historical behaviour.
+ */
+export type CanvasExtendColor = 'transparent' | 'background' | 'foreground' | 'white' | 'black';
+
+/** Human labels for the picker, in the order they are offered. One-word each:
+ *  the picker also lives in the 86px tool rail, where "Background colour"
+ *  truncates to nonsense. */
+export const CANVAS_EXTEND_CHOICES: { id: CanvasExtendColor; label: string }[] = [
+  { id: 'transparent', label: 'Transparent' },
+  { id: 'background', label: 'Background' },
+  { id: 'foreground', label: 'Foreground' },
+  { id: 'white', label: 'White' },
+  { id: 'black', label: 'Black' },
+];
+
+/**
+ * Resolve a choice to an RGBA fill (0..1, opaque), or null for "leave it
+ * transparent". The two live colours are passed in rather than read from the
+ * colour store so this stays pure — and so the engine never imports UI state.
+ */
+export function resolveExtendColor(
+  choice: CanvasExtendColor,
+  foregroundHex: string,
+  backgroundHex: string,
+): [number, number, number, number] | null {
+  switch (choice) {
+    case 'transparent':
+      return null;
+    case 'white':
+      return [1, 1, 1, 1];
+    case 'black':
+      return [0, 0, 0, 1];
+    case 'foreground':
+      return [...hexToRgb01(foregroundHex), 1];
+    case 'background':
+      return [...hexToRgb01(backgroundHex), 1];
+  }
+}
+
 /** Smallest canvas an edge drag can leave behind. */
 export const CANVAS_MIN_SIZE = 1;
 

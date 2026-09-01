@@ -2,7 +2,13 @@ import { type Component, createSignal, For, onCleanup, onMount, Show } from 'sol
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { PAPER_PRESETS, PAPER_SCALE_MAX, PAPER_SCALE_MIN, paperPresetId } from '../../utils/paper-presets';
 import { documentState, resizeCanvas, scaleImage, trimToArtwork } from '../../state/document-store';
-import { beginCanvasResize } from '../../state/canvas-resize-store';
+import {
+  beginCanvasResize,
+  canvasExtendFill,
+  canvasResizeState,
+  setCanvasExtendColor,
+} from '../../state/canvas-resize-store';
+import { CANVAS_EXTEND_CHOICES, type CanvasExtendColor } from '../../utils/canvas-resize';
 import { flashNotice } from '../../state/ui-store';
 import type { LayerMeta } from '../../state/document-store';
 import { getDocumentSize } from '../../storage/document-db';
@@ -86,7 +92,7 @@ const DocumentProperties: Component<{
     // Top-left offset of the old content within the new canvas, from the anchor.
     const dx = anchorCol() === 0 ? 0 : anchorCol() === 2 ? nw - props.width : Math.round((nw - props.width) / 2);
     const dy = anchorRow() === 0 ? 0 : anchorRow() === 2 ? nh - props.height : Math.round((nh - props.height) / 2);
-    resizeCanvas(nw, nh, dx, dy);
+    resizeCanvas(nw, nh, dx, dy, canvasExtendFill());
     props.onClose();
   };
 
@@ -323,6 +329,27 @@ const DocumentProperties: Component<{
             >
               Resize
             </button>
+          </div>
+          {/* Photoshop's "Canvas extension color" — what fills the area a
+              GROWN canvas exposes. Shared with the edge-drag session, so the
+              choice holds whichever way you resize. */}
+          <div class="docprops__resize-row">
+            <label class="docprops__field">
+              New area
+              <select
+                aria-label="Colour for the newly exposed canvas area"
+                value={canvasResizeState.extendColor}
+                onChange={(e) => setCanvasExtendColor(e.currentTarget.value as CanvasExtendColor)}
+              >
+                <For each={CANVAS_EXTEND_CHOICES}>
+                  {(c) => <option value={c.id}>{c.label}</option>}
+                </For>
+              </select>
+            </label>
+            <span class="dialog__hint">
+              Only applies where the canvas grows, and only to the bottom layer —
+              everything above it stays transparent there.
+            </span>
           </div>
           {/* The two keyboard-free routes to the same operation (v0.173.0):
               drag the edges where the artwork is, or let the artwork itself

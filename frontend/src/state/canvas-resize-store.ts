@@ -1,6 +1,7 @@
 import { createStore } from 'solid-js/store';
 import { resizeCanvas } from './document-store';
-import type { CanvasRect } from '../utils/canvas-resize';
+import { backgroundHex, currentHex } from './color-store';
+import { resolveExtendColor, type CanvasExtendColor, type CanvasRect } from '../utils/canvas-resize';
 
 /**
  * canvas-resize-store — the live "drag the canvas edges" session (v0.173.0).
@@ -20,10 +21,15 @@ const [state, setState] = createStore<{
   rect: CanvasRect;
   /** The document size the session started from — what `rect` is relative to. */
   base: { width: number; height: number };
+  /** What fills the area a grown canvas exposes (Photoshop's "Canvas extension
+   *  color"). Shared by the edge-drag session and the numeric Resize button, so
+   *  the choice means the same thing whichever way you resize. */
+  extendColor: CanvasExtendColor;
 }>({
   active: false,
   rect: { x: 0, y: 0, width: 0, height: 0 },
   base: { width: 0, height: 0 },
+  extendColor: 'transparent',
 });
 
 export const canvasResizeState = state;
@@ -35,6 +41,16 @@ export function beginCanvasResize(width: number, height: number): void {
     rect: { x: 0, y: 0, width, height },
     base: { width, height },
   });
+}
+
+/** Choose what fills a grown canvas's new area. */
+export function setCanvasExtendColor(choice: CanvasExtendColor): void {
+  setState('extendColor', choice);
+}
+
+/** The current choice resolved against the live foreground/background colours. */
+export function canvasExtendFill(): [number, number, number, number] | null {
+  return resolveExtendColor(state.extendColor, currentHex(), backgroundHex());
 }
 
 /** Replace the pending rect (from a handle drag). */
@@ -60,5 +76,5 @@ export function applyCanvasResize(): void {
   const { width: bw, height: bh } = state.base;
   setState('active', false);
   if (x === 0 && y === 0 && width === bw && height === bh) return;
-  resizeCanvas(width, height, -x, -y);
+  resizeCanvas(width, height, -x, -y, canvasExtendFill());
 }

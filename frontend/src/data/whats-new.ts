@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.173.2',
+    date: '2026-09-01',
+    title: 'Fill with a colour',
+    items: [
+      'Alt+Backspace fills your selection with the foreground colour, Ctrl/\u2318+Backspace with the background \u2014 the whole layer if nothing is selected.',
+      'Growing the canvas no longer has to expose transparency: pick Background, Foreground, White or Black under "New area" when you resize.',
+    ],
+  },
+  {
     version: '0.173.0',
     date: '2026-09-01',
     title: 'Canvas size, selection modes, foreground & background',
