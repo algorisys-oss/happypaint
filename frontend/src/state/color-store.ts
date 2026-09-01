@@ -8,6 +8,13 @@ import { hexToHsv, hsvToHex } from '../engine/color/color';
  * swatch palettes (persisted to localStorage). Palettes are Procreate-style:
  * any number of named palettes, one active at a time; swatches live in the
  * active palette.
+ *
+ * Foreground / background (v0.173.0): a second colour parked beside the
+ * painting one, swapped with `X` (Photoshop/Krita) and reset to black/white
+ * with `D`. Only the foreground paints — the background is a holder, so the
+ * picker always edits the foreground and swapping is how you get at the other
+ * one. Stored as HSV like the foreground so a swap round-trips exactly (a hex
+ * round-trip would drop the hue of a grey).
  */
 
 const SWATCHES_KEY = 'happypaint-swatches'; // legacy (pre-0.138.0) flat list
@@ -134,6 +141,8 @@ const [state, setState] = createStore<{
   h: number;
   s: number;
   v: number;
+  /** The parked background colour (never paints; `X` swaps it with the fg). */
+  bg: Hsv;
   recent: string[];
   palettes: Palette[];
   activePaletteId: string;
@@ -145,6 +154,7 @@ const [state, setState] = createStore<{
   pickerPos: PickerPos | null;
 }>({
   ...initial,
+  bg: hexToHsv('#ffffff'),
   recent: loadList(RECENT_KEY, []),
   palettes: initialPalettes.palettes,
   activePaletteId: initialPalettes.activeId,
@@ -158,6 +168,32 @@ export const colorState = state;
 
 export function currentHex(): string {
   return hsvToHex(state.h, state.s, state.v);
+}
+
+/** The parked background colour as hex. */
+export function backgroundHex(): string {
+  return hsvToHex(state.bg.h, state.bg.s, state.bg.v);
+}
+
+/** Set the background colour from a hex string. */
+export function setBackgroundHex(hex: string): void {
+  setState('bg', hexToHsv(hex));
+}
+
+/**
+ * Swap foreground and background (`X`). Exact HSV round-trip in both
+ * directions, so swapping twice always lands back where you started.
+ */
+export function swapColors(): void {
+  const fg: Hsv = { h: state.h, s: state.s, v: state.v };
+  const bg = state.bg;
+  setState({ h: bg.h, s: bg.s, v: bg.v, bg: fg });
+}
+
+/** Reset to the default black foreground / white background (`D`). */
+export function resetColors(): void {
+  const black = hexToHsv('#000000');
+  setState({ h: black.h, s: black.s, v: black.v, bg: hexToHsv('#ffffff') });
 }
 
 export function setHsv(partial: Partial<Hsv>): void {

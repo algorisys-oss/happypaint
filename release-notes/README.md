@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.173.0](0.173.0.md) — Canvas size, selection modes, foreground & background
 - [0.172.3](0.172.3.md) — Draw shapes back to back
 - [0.172.2](0.172.2.md) — Brush size and opacity are back with the Shape tool
 - [0.172.1](0.172.1.md) — Move a shape before you commit it

@@ -12,6 +12,19 @@ export interface SelPoint {
 /** Boolean combination mode for a new selection against the committed one. */
 export type SelMode = 'replace' | 'add' | 'subtract' | 'intersect';
 
+/**
+ * The mode a selection gesture actually commits with: the sticky toolbar mode,
+ * unless Shift/Alt are held — those keep their Photoshop meaning and win, so
+ * the modifier muscle memory still works whatever the toolbar is set to.
+ * (The toolbar modes exist because a pen-only tablet has no modifiers at all.)
+ */
+export function resolveSelMode(sticky: SelMode, shift: boolean, alt: boolean): SelMode {
+  if (shift && alt) return 'intersect';
+  if (alt) return 'subtract';
+  if (shift) return 'add';
+  return sticky;
+}
+
 /** Rasterize a closed polygon into `mask`, writing `value` (1=add, 0=subtract). */
 export function rasterizePolygon(
   mask: Uint8Array,

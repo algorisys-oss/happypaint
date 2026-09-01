@@ -2,6 +2,7 @@ import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
 import { clampSides } from '../engine/stroke/shape-tool';
 import type { ShapeKind } from '../engine/stroke/shape-tool';
+import type { SelMode } from '../engine/selection/selection';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
 
@@ -57,6 +58,10 @@ const [state, setState] = createStore<{
   /** Magic wand: flood the connected region (true) vs every matching pixel in
    *  the layer (false). */
   selectContiguous: boolean;
+  /** Sticky boolean mode every selection tool commits with (v0.173.0). Shift/Alt
+   *  still override it per-gesture (`resolveSelMode`); this is what a pen-only
+   *  tablet, which has no modifiers, sets instead. */
+  selectMode: SelMode;
   /** The text object currently showing the per-object transform box (Text tool).
    *  Null = none selected. Cleared when leaving the Text tool. */
   activeText: { layerId: string; objIndex: number } | null;
@@ -96,6 +101,7 @@ const [state, setState] = createStore<{
   fillShapeMode: false,
   selectTolerance: 0.15,
   selectContiguous: true,
+  selectMode: 'replace',
   activeText: null,
   // Opened by an explicit Text-tool gesture (toolbar/hotkey), NOT by
   // programmatic tool restore — otherwise reopening a document whose last tool
@@ -140,6 +146,11 @@ export function setTextPanelOpen(open: boolean): void {
 /** Select (or clear) the text object that shows the per-object transform box. */
 export function setActiveText(sel: { layerId: string; objIndex: number } | null): void {
   setState('activeText', sel);
+}
+
+/** Set the sticky selection boolean mode (New / Add / Subtract / Intersect). */
+export function setSelectMode(mode: SelMode): void {
+  setState('selectMode', mode);
 }
 
 export function setFillTolerance(tolerance: number): void {

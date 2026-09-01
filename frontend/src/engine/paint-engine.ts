@@ -4583,6 +4583,64 @@ export class PaintEngine {
   }
 
   /**
+   * Tight document-space bounds of the visible artwork — the union of every
+   * visible paint layer's non-transparent pixels. Null when the document is
+   * empty (nothing visible, or everything transparent).
+   *
+   * Masks are deliberately ignored: a mask only *hides* pixels, and cropping
+   * away content a mask could later reveal would be lossy. Adjustment layers
+   * carry no pixels and are skipped.
+   */
+  artworkBounds(): Rect | null {
+    if (!this.pixelsReadable) return null;
+    const { width: w, height: h } = this.doc;
+    const full = { x: 0, y: 0, width: w, height: h };
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (const layer of this.visiblePaintLayers()) {
+      const b = contentBounds(this.readLayerRegion(layer, full), w, h);
+      if (!b) continue;
+      // `contentBounds` measures in readPixels' BOTTOM-left origin; flip y into
+      // document space (top-left) before unioning.
+      const top = h - (b.y + b.height);
+      if (b.x < minX) minX = b.x;
+      if (b.x + b.width > maxX) maxX = b.x + b.width;
+      if (top < minY) minY = top;
+      if (top + b.height > maxY) maxY = top + b.height;
+    }
+    if (maxX < 0) return null;
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }
+
+  /**
+   * Crop the canvas to the visible artwork (Photoshop's Image ▸ Trim). One
+   * undoable op — it goes through {@link resizeCanvas}. Returns false when
+   * there's nothing to do: an empty document, or artwork that already fills
+   * the canvas exactly.
+   */
+  trimToArtwork(): boolean {
+    const b = this.artworkBounds();
+    if (!b || b.width < 1 || b.height < 1) return false;
+    if (b.x === 0 && b.y === 0 && b.width === this.doc.width && b.height === this.doc.height) return false;
+    this.resizeCanvas(b.width, b.height, -b.x, -b.y);
+    return true;
+  }
+
+  /** Paint layers that actually composite: visible, inside a visible group, and
+   *  carrying pixels (adjustment layers don't). */
+  private visiblePaintLayers(): Layer[] {
+    const out: Layer[] = [];
+    const walk = (nodes: LayerNode[]): void => {
+      for (const node of nodes) {
+        if (!node.visible) continue;
+        if (isGroup(node)) walk(node.children);
+        else if (!node.adjustmentKind) out.push(node);
+      }
+    };
+    walk(this.doc.layers);
+    return out;
+  }
+
+  /**
    * Scale the image — **resample** every layer to new pixel dimensions (unlike
    * resizeCanvas, which reframes at 1:1). Layer/mask textures are GPU-stretched
    * (bilinear) into new-size textures; text objects scale their position + size

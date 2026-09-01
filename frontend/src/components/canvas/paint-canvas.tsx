@@ -55,9 +55,10 @@ import {
   HANDLE_HIT_PX,
   ROT_OFFSET_PX,
   transformGeometry,
+  drawCanvasResizeBox,
 } from './transform-overlay';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
-import { ellipsePolygon, rectPolygon } from '../../engine/selection/selection';
+import { ellipsePolygon, rectPolygon, resolveSelMode } from '../../engine/selection/selection';
 import { putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
 import { saveLastUsed } from '../../state/last-used';
 import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from '../../state/press-profile-store';
@@ -75,7 +76,14 @@ import { brushState, effectiveBrush, setSize, toolBrushes, toolOpacities, toolSi
 import { getTip } from '../../engine/brush/brush-tips';
 import { tipOutlinePath } from '../../engine/brush/tip-outline';
 import { pigmentBody } from '../../engine/brush/paint-medium';
-import { currentHex, pushRecent, setHex } from '../../state/color-store';
+import { currentHex, pushRecent, resetColors, setHex, swapColors } from '../../state/color-store';
+import {
+  applyCanvasResize,
+  cancelCanvasResize,
+  canvasResizeState,
+  setCanvasResizeRect,
+} from '../../state/canvas-resize-store';
+import { canvasHandlePoints, dragCanvasRect, type CanvasHandle, type CanvasRect } from '../../utils/canvas-resize';
 import {
   activeLayerClearBlock,
   addPathObject,
@@ -683,6 +691,31 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let guidePending: { x: number; y: number } | null = null;
     /** Live measure drag in doc space; drawn by the overlay, read by the status bar. */
     let measureDrag: { ax: number; ay: number; bx: number; by: number } | null = null;
+    // Canvas-resize session: which edge/corner is being dragged, the rect it
+    // started from, and where the press landed (doc space).
+    let canvasResizeDrag: { handle: CanvasHandle; from: SelPoint; base: CanvasRect } | null = null;
+
+    /** The resize handle under a screen point, if any (screen-space hit radius,
+     *  so a handle stays grabbable at every zoom level). */
+    const hitCanvasResizeHandle = (clientX: number, clientY: number): CanvasHandle | null => {
+      if (!canvasResizeState.active) return null;
+      const rect = canvas.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const v = viewSize();
+      const doc = docSize();
+      let best: CanvasHandle | null = null;
+      let bestDist = HANDLE_HIT_PX;
+      for (const h of canvasHandlePoints(canvasResizeState.rect)) {
+        const p = documentToScreen(h, viewportState, v, doc);
+        const d = Math.hypot(p.x - sx, p.y - sy);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = h.id;
+        }
+      }
+      return best;
+    };
     let rafId = 0;
     const markDirty = () => {
       dirty = true;
@@ -1736,6 +1769,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       transformApply: () => applyXform(),
       transformCancel: () => cancelXform(),
       resizeCanvas: (w, h, dx, dy) => engine.resizeCanvas(w, h, dx, dy),
+      trimToArtwork: () => engine.trimToArtwork(),
+      artworkBounds: () => engine.artworkBounds(),
       scaleImage: (w, h) => engine.scaleImage(w, h),
     });
 
@@ -2081,6 +2116,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           drawPenEdit(overlayCtx);
           drawShapeHandles(overlayCtx);
           drawTextTransformBox(overlayCtx);
+          if (canvasResizeState.active) {
+            drawCanvasResizeBox(overlayCtx, canvasResizeState.rect, viewportState, v, docSize());
+          }
           drawEyedropperLoupe(overlayCtx);
           drawReplayCursor(overlayCtx);
         }
@@ -2137,6 +2175,29 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // Entering/leaving a transform session toggles the box → repaint the overlay.
     createEffect(() => {
       void documentState.transformPending;
+      markDirty();
+    });
+
+    // The canvas-resize overlay is driven from the store (the toolbar and the
+    // Document-properties dialog both start/stop the session), so redraw on
+    // every change to it — not just on the drags this component handles.
+    // A pending rect is measured against the document size it started from, so
+    // if the document changes underneath it (an undo, a scale, switching tabs)
+    // the session is stale — drop it rather than apply a rect for a canvas that
+    // no longer exists.
+    createEffect(() => {
+      void canvasResizeState.rect.x;
+      void canvasResizeState.rect.y;
+      void canvasResizeState.rect.width;
+      void canvasResizeState.rect.height;
+      const doc = docSize();
+      if (
+        canvasResizeState.active &&
+        (canvasResizeState.base.width !== doc.width || canvasResizeState.base.height !== doc.height)
+      ) {
+        canvasResizeDrag = null;
+        cancelCanvasResize();
+      }
       markDirty();
     });
 
@@ -3704,14 +3765,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       });
     };
 
+    // The toolbar's sticky mode, with Shift/Alt still overriding it per-gesture
+    // (see `resolveSelMode`). A pen-only tablet has no modifiers, which is why
+    // the sticky mode exists at all.
     const selModeFrom = (e: PointerEvent): SelMode =>
-      e.shiftKey && e.altKey
-        ? 'intersect'
-        : e.altKey
-          ? 'subtract'
-          : e.shiftKey
-            ? 'add'
-            : 'replace';
+      resolveSelMode(toolState.selectMode, e.shiftKey, e.altKey);
 
     /** Snap `to` onto a 45° ray from `from` (Photoshop polygonal-lasso Shift). */
     const constrainTo45 = (from: SelPoint, to: SelPoint): SelPoint => {
@@ -4472,6 +4530,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           beginPan(e.clientX, e.clientY);
           return;
         }
+        // Resizing the canvas by its edges: the session owns every press on the
+        // canvas — a handle starts a drag, anywhere else is simply inert. Same
+        // rule as a pending transform: nothing paints until it's applied.
+        if (canvasResizeState.active) {
+          const h = hitCanvasResizeHandle(e.clientX, e.clientY);
+          if (h) {
+            canvasResizeDrag = {
+              handle: h,
+              from: toDocRaw(e.clientX, e.clientY),
+              base: { ...canvasResizeState.rect },
+            };
+          }
+          return;
+        }
         // Out of pegs: this drag slides the selected onion GHOST around, not
         // the drawing. Claim it before every tool branch — the point of the
         // mode is that nothing paints while it's on.
@@ -4803,6 +4875,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePan(e.clientX, e.clientY);
           return;
         }
+        // Canvas-resize handle drag: the rect is a pure function of the press
+        // point and the cursor, so recompute it from the drag's own base.
+        if (canvasResizeDrag) {
+          const at = toDocRaw(e.clientX, e.clientY);
+          setCanvasResizeRect(
+            dragCanvasRect(
+              canvasResizeDrag.base,
+              canvasResizeDrag.handle,
+              at.x - canvasResizeDrag.from.x,
+              at.y - canvasResizeDrag.from.y,
+            ),
+          );
+          markDirty();
+          return;
+        }
+        if (canvasResizeState.active) return; // inert press: nothing to extend
         // Out of pegs: slide the ghost by the drag delta, in document px, so it
         // keeps up with the pointer at any zoom or canvas rotation.
         if (pegDrag) {
@@ -5019,6 +5107,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPan();
           return;
         }
+        if (canvasResizeDrag) {
+          canvasResizeDrag = null;
+          return;
+        }
+        if (canvasResizeState.active) return;
         if (pegDrag) {
           pegDrag = null;
           return;
@@ -5591,6 +5684,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       if (e.key === 'Enter') {
+        if (canvasResizeState.active) {
+          applyCanvasResize();
+          markDirty();
+          e.preventDefault();
+          return;
+        }
         if (shapeEdit) {
           commitShapeEdit();
           e.preventDefault();
@@ -5647,6 +5746,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (e.key === 'Escape') {
         if (uiState.helpOpen) {
           toggleHelp(false);
+          return;
+        }
+        if (canvasResizeState.active) {
+          canvasResizeDrag = null;
+          cancelCanvasResize();
+          markDirty();
+          e.preventDefault();
           return;
         }
         // A finished measurement stays on screen so you can read it; Escape is
@@ -5752,6 +5858,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-select-wand':
           setTool('select-wand');
+          break;
+        case 'color-swap':
+          swapColors();
+          flashNotice(`Foreground ${currentHex()}`);
+          break;
+        case 'color-reset':
+          resetColors();
+          flashNotice('Colours reset — black on white');
           break;
         case 'toggle-fill-shape':
           toggleFillShapeMode();

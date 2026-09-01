@@ -134,6 +134,10 @@ export interface DocumentHandler {
   resizeCanvas(width: number, height: number, dx: number, dy: number): void;
   /** Resample the whole image (all layers) to new pixel dimensions. */
   scaleImage(width: number, height: number): void;
+  /** Crop the canvas to the visible artwork. False = nothing to trim. */
+  trimToArtwork(): boolean;
+  /** Tight document-space bounds of the visible artwork (null = empty doc). */
+  artworkBounds(): { x: number; y: number; width: number; height: number } | null;
 }
 
 export type SaveStatus = 'saved' | 'saving' | 'dirty' | 'error';
@@ -308,6 +312,9 @@ export const resizeCanvas = (width: number, height: number, dx: number, dy: numb
   handler?.resizeCanvas(width, height, dx, dy);
 export const scaleImage = (width: number, height: number): void =>
   handler?.scaleImage(width, height);
+export const trimToArtwork = (): boolean => handler?.trimToArtwork() ?? false;
+export const artworkBounds = (): { x: number; y: number; width: number; height: number } | null =>
+  handler?.artworkBounds() ?? null;
 export const createTextLayer = (spec: TextSpec): string | null =>
   handler?.createTextLayer(spec) ?? null;
 export const addTextObject = (id: string, spec: TextSpec): void =>

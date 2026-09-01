@@ -585,6 +585,22 @@ const Docs: Component = () => {
             dragged out of the way (it then stays open while you paint). Several
             ways to choose, all editing the same color:
           </p>
+          <h3>Foreground &amp; background</h3>
+          <p>
+            The header shows two swatches, Photoshop-style: the{' '}
+            <strong>foreground</strong> in front — the colour you actually paint
+            with — and a <strong>background</strong> parked behind it. The
+            background never paints; it is a place to keep the second colour you
+            keep coming back to, so flipping between (say) a skin tone and its
+            shadow is one keystroke instead of a trip to the picker.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Swap (X)', v: 'Exchange the two colours. Clicking the background swatch does the same thing — that is how it comes to the front where the picker can edit it.' },
+              { k: 'Reset (D)', v: 'Back to the default pair: black foreground, white background. The mini black-and-white square next to the swatches is the same action.' },
+              { k: 'Which one the picker edits', v: 'Always the foreground. Swap first if you want to change the background.' },
+            ]}
+          />
           <PropTable
             rows={[
               { k: 'Square + hue', v: 'Hue on the strip, then drag inside the square for saturation (left→right) and brightness (top→bottom).' },
@@ -738,7 +754,8 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Make', v: 'Rect (M) / ellipse / lasso (L) / polygon / magic wand (W, tap a colour). Shift = add, Alt = subtract, Shift+Alt = intersect. Hold Shift while dragging a rect/ellipse to constrain to a square/circle; with the polygon lasso, Shift constrains a segment to 45°.' },
+              { k: 'Make', v: 'Rect (M) / ellipse / lasso (L) / polygon / magic wand (W, tap a colour). Hold Shift while dragging a rect/ellipse to constrain to a square/circle; with the polygon lasso, Shift constrains a segment to 45°.' },
+              { k: 'Selection modes', v: 'Four buttons in the options row — New, Add, Subtract, Intersect — shared by every selection tool. The mode sticks until you change it, so building a selection out of several pieces needs no keyboard at all (the reason it exists: a pen-only tablet has no modifier keys). Shift = add, Alt = subtract, Shift+Alt = intersect still work and override the button for that one gesture. Subtracting everything away simply clears the selection.' },
               { k: 'Magic wand', v: 'Selects a colour region — Contiguous (connected) or global (all matching), with a Tolerance slider.' },
               { k: 'Refine', v: 'Expand / Contract / Smooth the selection by a set Amount in pixels — type it in the toolbar field (1–200) and click, so trimming 20px off a lasso is one click rather than ten. Feather gives the edge a soft falloff.' },
               { k: 'Commands', v: 'Select all (Ctrl+A), invert (Ctrl+Shift+I), deselect (Ctrl+D).' },
@@ -1042,7 +1059,8 @@ const Docs: Component = () => {
               { k: 'Bit depth', v: '8-bit (standard), 16-bit float (smoother gradients — recommended), or 32-bit float (HDR/pro). Float docs composite in scene-linear light for correct edges and glow.' },
               { k: 'Colour mode', v: 'Documents are always RGB — painting, layers and blending all composite in RGB (like Procreate, and Krita’s default). There is no CMYK working mode; the print path is instead View → Print preview (CMYK proof) to see the ink shift on screen, and Export → TIFF (CMYK) to separate for the press, optionally through your own .icc profile. The New-drawing dialog and Document properties both state the mode so it never has to be inferred.' },
               { k: 'Colour space', v: 'Documents are sRGB. (Wide-gamut Display-P3 support is built into the display pipeline but the selector is hidden until the wide-gamut painting/import side lands — it’d look identical to sRGB until then.)' },
-              { k: 'Document properties', v: 'Click the size/DPI in the status bar to view colour mode/depth/colour space, change the paper (the canvas surface updates immediately and wet media re-simulates on the new texture; dried paint keeps the paper it was painted on), size its tooth with Texture scale (the slider unlocks as soon as the paper is not Smooth), and Resize the canvas (crop/extend with a 3×3 anchor) or Scale the image (resample all layers).' },
+              { k: 'Document properties', v: 'Open it from File ▸ Canvas size, or by clicking the size/DPI in the status bar. It shows colour mode/depth/colour space, changes the paper (the canvas surface updates immediately and wet media re-simulates on the new texture; dried paint keeps the paper it was painted on), sizes its tooth with Texture scale (the slider unlocks as soon as the paper is not Smooth), and holds the two document-size operations: Resize the canvas (crop/extend with a 3×3 anchor) and Scale the image (resample all layers).' },
+              { k: 'Canvas size', v: 'Three ways to change the artboard without starting a new document, all one undo step and none of them resample the artwork. Type it: width, height and a 3×3 anchor deciding where the existing content sits in the new canvas. Drag it: “Drag the edges on canvas” puts handles on the canvas bounds — pull any edge or corner in to crop or out to add space, watch the live pixel readout, then Enter (or ✓) applies and Esc (or ✕) cancels. Or let the artwork decide: “Trim to artwork” crops the canvas to the visible artwork’s bounds, Photoshop’s Image ▸ Trim. Trim looks at every visible layer, ignores layer masks (they only hide pixels — cropping what a mask could later reveal would be lossy), and says so rather than doing nothing when the artwork already fills the canvas.' },
               { k: 'Autosave', v: 'Every change saves to the browser (IndexedDB), debounced and flushed when you hide the tab. Offline-capable (PWA) — installable, works without a connection.' },
               { k: '.happypaint', v: 'The portable document file: all layers, masks, groups, editable text, depth/DPI in one file. Save from the header, reopen from the gallery — the only format that preserves everything.' },
               { k: 'PSD', v: 'Export to Photoshop .psd (layers, groups, opacity, blend modes, clipping, masks) and open .psd files from the gallery (round-trips with Krita/Photoshop).' },
@@ -1088,6 +1106,7 @@ const Docs: Component = () => {
                   { k: 'P / U', v: 'Pen (vector path) / Shape (line, ellipse, rectangle, polygon).' },
                   { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own brush, size and opacity.' },
                   { k: 'F', v: 'Fill mode (silhouette) on/off.' },
+                  { k: 'X / D', v: 'Swap foreground and background colour \u00b7 reset them to black on white.' },
                   { k: 'Y / Shift+Y', v: 'Symmetry on/off · move symmetry axis.' },
                   { k: 'Shift+R / Shift+G / Shift+D', v: 'Rulers on/off · edit guides (draw / move / angle) · measure.' },
                   { k: 'Ctrl+Z / Ctrl+Shift+Z', v: 'Undo / Redo.' },

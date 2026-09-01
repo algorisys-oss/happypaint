@@ -20,7 +20,7 @@ import { pointerReadout } from '../../state/pointer-readout';
 import { setFillGrow, setFillTolerance, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { beginColorDropDrag } from '../../state/color-drop';
 import { guidesState, setPerspectiveEditing, toggleSymmetryAxis, toggleSymmetryEditing } from '../../state/guides-store';
-import { toggleGrayscale, uiState } from '../../state/ui-store';
+import { toggleDocProps, toggleGrayscale, uiState } from '../../state/ui-store';
 import { hasUnseenWhatsNew, openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
 import {
   MAX_SCALE,
@@ -153,7 +153,6 @@ const RotationDial: Component = () => {
 };
 
 const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; depth: ColorDepth; colorSpace: ColorSpace; paper?: { grainId: string; scale?: number; strength: number }; onChangePaper?: (paper: { grainId: string; scale?: number; strength: number } | undefined) => void; onChangeDpi?: (dpi: number) => void }> = (props) => {
-  const [propsOpen, setPropsOpen] = createSignal(false);
   // "New updates" dot on the version button — true when this build is newer than
   // the last What's-New the user opened.
   const [hasNews, setHasNews] = createSignal(hasUnseenWhatsNew(__APP_VERSION__));
@@ -299,7 +298,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         class="statusbar__section statusbar__doc-btn statusbar__hide-sm"
         data-tip="Document properties"
         aria-label="Document properties"
-        onClick={() => setPropsOpen(true)}
+        onClick={() => toggleDocProps(true)}
       >
         <span class="statusbar__num">
           {props.docWidth} × {props.docHeight}
@@ -310,7 +309,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
           <span class="statusbar__muted">P3</span>
         </Show>
       </button>
-      <Show when={propsOpen()}>
+      <Show when={uiState.docPropsOpen}>
         <DocumentProperties
           width={props.docWidth}
           height={props.docHeight}
@@ -320,7 +319,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
           paper={props.paper}
           onChangePaper={props.onChangePaper}
           onChangeDpi={props.onChangeDpi}
-          onClose={() => setPropsOpen(false)}
+          onClose={() => toggleDocProps(false)}
         />
       </Show>
 
@@ -511,7 +510,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
               class="statusbar__overflow-row statusbar__overflow-btn"
               onClick={() => {
                 setMoreOpen(false);
-                setPropsOpen(true);
+                toggleDocProps(true);
               }}
             >
               <span class="statusbar__muted">Document</span>

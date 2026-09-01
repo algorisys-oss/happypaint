@@ -34,6 +34,8 @@ export type ActionId =
   | 'brush-size-down'
   | 'brush-size-up'
   | 'toggle-fill-shape'
+  | 'color-swap'
+  | 'color-reset'
   | 'toggle-symmetry'
   | 'toggle-symmetry-move-axis'
   | 'toggle-perspective-edit'
@@ -112,6 +114,10 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'brush-size-down', label: 'Brush size down', category: 'Brush', defaults: ['['] },
   { id: 'brush-size-up', label: 'Brush size up', category: 'Brush', defaults: [']'] },
   { id: 'toggle-fill-shape', label: 'Fill mode (silhouette)', category: 'Brush', defaults: ['f'] },
+  // Photoshop/Krita: X swaps the pair, D resets it to black-on-white. Both keys
+  // were free (only ctrl+x / ctrl+d were taken, by cut and deselect).
+  { id: 'color-swap', label: 'Swap foreground / background colour', category: 'Brush', defaults: ['x'] },
+  { id: 'color-reset', label: 'Reset colours to black & white', category: 'Brush', defaults: ['d'] },
   { id: 'zoom-in', label: 'Zoom in', category: 'View', defaults: ['=', '+'] },
   { id: 'zoom-out', label: 'Zoom out', category: 'View', defaults: ['-'] },
   { id: 'zoom-fit', label: 'Fit to screen', category: 'View', defaults: ['0'] },

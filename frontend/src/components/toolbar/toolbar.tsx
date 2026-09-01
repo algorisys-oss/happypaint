@@ -1,4 +1,4 @@
-import type { Component } from 'solid-js';
+import type { Component, JSX } from 'solid-js';
 import { createEffect, createSignal, For, onCleanup, onMount } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import Brush from 'lucide-solid/icons/brush';
@@ -53,6 +53,10 @@ import Circle from 'lucide-solid/icons/circle';
 import Square from 'lucide-solid/icons/square';
 import Hexagon from 'lucide-solid/icons/hexagon';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
+import CopyPlus from 'lucide-solid/icons/copy-plus';
+import CopyMinus from 'lucide-solid/icons/copy-minus';
+import Blend from 'lucide-solid/icons/blend';
+import ArrowUpDown from 'lucide-solid/icons/arrow-up-down';
 import WandSparkles from 'lucide-solid/icons/wand-sparkles';
 import Workflow from 'lucide-solid/icons/workflow';
 import Grid2x2 from 'lucide-solid/icons/grid-2x2';
@@ -139,7 +143,15 @@ import { BrushPreview } from '../brush-panel/brush-preview';
 import { BrushTryCanvas } from '../brush-panel/brush-try';
 import CurveEditor from '../brush-panel/curve-editor';
 import type { StampPoint } from '../../engine/stroke/stroke';
-import { colorState, currentHex, setPickerPos, togglePicker } from '../../state/color-store';
+import {
+  backgroundHex,
+  colorState,
+  currentHex,
+  resetColors,
+  setPickerPos,
+  swapColors,
+  togglePicker,
+} from '../../state/color-store';
 import { pushEscape } from '../../utils/escape-stack';
 import { hexToRgb01 } from '../../engine/color/color';
 import {
@@ -172,6 +184,7 @@ import {
   setFillTolerance,
   setLiquifyMode,
   setLiquifyStrength,
+  setSelectMode,
   setSelectTolerance,
   setSmudgeStrength,
   setPenMode,
@@ -191,11 +204,18 @@ import {
 import type { LiquifyMode } from '../../state/tool-store';
 import { MAX_SIDES, MIN_SIDES } from '../../engine/stroke/shape-tool';
 import {
+  combosFor,
   settingsState,
   toggleForceSizePressure,
   toggleForceOpacityPressure,
   setBrushSizeScaling,
 } from '../../state/settings-store';
+import { formatCombo } from '../../input/keybindings';
+import {
+  applyCanvasResize,
+  cancelCanvasResize,
+  canvasResizeState,
+} from '../../state/canvas-resize-store';
 import {
   flashNotice,
   isCompact,
@@ -243,6 +263,7 @@ import {
   toggleGuidesVisible,
 } from '../../state/guides-store';
 import type { SymmetryMode } from '../../state/guides-store';
+import type { SelMode } from '../../engine/selection/selection';
 
 /**
  * Toolbar — icon buttons with tooltips (lucide-solid, yappy's icon set).
@@ -251,6 +272,42 @@ import type { SymmetryMode } from '../../state/guides-store';
  */
 
 const ICON_SIZE = 18;
+
+/** The chord currently bound to the fg/bg colour actions, for tooltips — reads
+ *  the registry so a rebind in Settings ▸ Brush shows up here too. */
+const swapCombo = (): string => formatCombo(combosFor('color-swap')[0] ?? '');
+const resetCombo = (): string => formatCombo(combosFor('color-reset')[0] ?? '');
+
+/** The four selection boolean modes, in Photoshop's options-bar order. */
+const SELECT_MODES: { id: SelMode; label: string; tip: string; icon: () => JSX.Element }[] = [
+  {
+    id: 'replace',
+    label: 'New selection',
+    tip: 'New selection — replaces what is selected',
+    // A SINGLE square against the overlapping pairs below: the dashed square is
+    // already the marquee TOOL's icon, and two of them side by side read as the
+    // same button twice.
+    icon: () => <Square size={ICON_SIZE} />,
+  },
+  {
+    id: 'add',
+    label: 'Add to selection',
+    tip: 'Add to selection (or hold Shift)',
+    icon: () => <CopyPlus size={ICON_SIZE} />,
+  },
+  {
+    id: 'subtract',
+    label: 'Subtract from selection',
+    tip: 'Subtract from selection (or hold Alt)',
+    icon: () => <CopyMinus size={ICON_SIZE} />,
+  },
+  {
+    id: 'intersect',
+    label: 'Intersect with selection',
+    tip: 'Intersect with selection — keep only the overlap (or hold Shift+Alt)',
+    icon: () => <Blend size={ICON_SIZE} />,
+  },
+];
 
 // Pressure response is stored as an exponent (~0.33..3); the slider works in a
 // symmetric "firmness" space 0..100 where 50 = linear (exponent 1).
@@ -1976,6 +2033,36 @@ const Toolbar: Component<{
         </div>
       </Show>
 
+      {/* Canvas-resize session (v0.173.0): drag the edges on the canvas, read
+          the pending size here, apply or cancel. Shown for every tool — it is a
+          document operation, not a tool. */}
+      <Show when={canvasResizeState.active}>
+        <div class="toolbar__group" role="group" aria-label="Resize canvas">
+          <span class="toolbar__control" data-tip="Drag the handles on the canvas to expand or contract it">
+            Canvas
+            <span class="toolbar__value">
+              {Math.round(canvasResizeState.rect.width)} × {Math.round(canvasResizeState.rect.height)}
+            </span>
+          </span>
+          <button
+            class="button button--icon"
+            data-tip="Apply the new canvas size (Enter)"
+            aria-label="Apply canvas resize"
+            onClick={() => applyCanvasResize()}
+          >
+            <Check size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Cancel — leave the canvas as it was (Esc)"
+            aria-label="Cancel canvas resize"
+            onClick={() => cancelCanvasResize()}
+          >
+            <X size={ICON_SIZE} />
+          </button>
+        </div>
+      </Show>
+
       <Show when={toolState.tool === 'move'}>
         <div class="toolbar__group" role="group" aria-label="Transform">
           <button
@@ -2116,6 +2203,28 @@ const Toolbar: Component<{
           <WandSparkles size={ICON_SIZE} />
         </button>
       </div>
+
+      {/* Boolean mode every selection tool commits with. Shift/Alt still
+          override it per-gesture; these buttons exist because a pen-only
+          tablet has no modifiers to hold (artist feedback round 10). */}
+      <Show when={isSelectTool(toolState.tool)}>
+        <div class="toolbar__group" role="group" aria-label="Selection mode">
+          <For each={SELECT_MODES}>
+            {(m) => (
+              <button
+                class="button button--icon"
+                classList={{ 'is-active': toolState.selectMode === m.id }}
+                data-tip={m.tip}
+                aria-label={m.label}
+                aria-pressed={toolState.selectMode === m.id}
+                onClick={() => setSelectMode(m.id)}
+              >
+                {m.icon()}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
 
       <Show when={toolState.tool === 'select-wand'}>
         <label class="toolbar__control" data-tip="Magic-wand colour tolerance">
@@ -2302,13 +2411,39 @@ const Toolbar: Component<{
           <Portal mount={headerEl()}>
             <div class="editor__tools-inner">
       <div class="toolbar__color">
-        <button
-          class="toolbar__color-button"
-          style={{ background: currentHex() }}
-          data-tip="Brush color (touch-and-hold or Alt+click canvas = eyedropper)"
-          aria-label="Brush color"
-          onClick={() => togglePicker()}
-        />
+        {/* Photoshop's stacked pair: the foreground paints, the background is
+            parked behind it. Only the foreground has a picker — clicking the
+            background swaps it to the front, which is also what X does. */}
+        <div class="toolbar__fgbg">
+          <button
+            class="toolbar__color-button toolbar__color-button--fg"
+            style={{ background: currentHex() }}
+            data-tip={`Foreground — the colour you paint with, ${currentHex()} (touch-and-hold or Alt+click canvas = eyedropper)`}
+            aria-label="Foreground color"
+            onClick={() => togglePicker()}
+          />
+          <button
+            class="toolbar__color-button toolbar__color-button--bg"
+            style={{ background: backgroundHex() }}
+            data-tip={`Background — ${backgroundHex()} · click to swap it to the front (${swapCombo()})`}
+            aria-label="Background color — click to swap"
+            onClick={() => swapColors()}
+          />
+          <button
+            class="toolbar__fgbg-swap"
+            data-tip={`Swap foreground and background (${swapCombo()})`}
+            aria-label="Swap foreground and background colors"
+            onClick={() => swapColors()}
+          >
+            <ArrowUpDown size={11} />
+          </button>
+          <button
+            class="toolbar__fgbg-reset"
+            data-tip={`Reset to black and white (${resetCombo()})`}
+            aria-label="Reset foreground and background to black and white"
+            onClick={() => resetColors()}
+          />
+        </div>
         <Show when={colorState.pickerOpen && (placement('color').kind !== 'dock' || isCompact())}>
           <div
             ref={setColorPanelEl}

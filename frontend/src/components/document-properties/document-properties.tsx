@@ -1,7 +1,9 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { PAPER_PRESETS, PAPER_SCALE_MAX, PAPER_SCALE_MIN, paperPresetId } from '../../utils/paper-presets';
-import { documentState, resizeCanvas, scaleImage } from '../../state/document-store';
+import { documentState, resizeCanvas, scaleImage, trimToArtwork } from '../../state/document-store';
+import { beginCanvasResize } from '../../state/canvas-resize-store';
+import { flashNotice } from '../../state/ui-store';
 import type { LayerMeta } from '../../state/document-store';
 import { getDocumentSize } from '../../storage/document-db';
 import { pushEscape } from '../../utils/escape-stack';
@@ -270,7 +272,8 @@ const DocumentProperties: Component<{
           <h3 class="docprops__section-title">Resize canvas</h3>
           <p class="dialog__hint">
             Crops or extends the canvas — layers keep their size (not scaled). New
-            area is transparent.
+            area is transparent. Type the size here, drag the edges on the canvas,
+            or trim it to fit the artwork.
           </p>
           <div class="docprops__resize-row">
             <label class="docprops__field">
@@ -319,6 +322,35 @@ const DocumentProperties: Component<{
               onClick={() => applyResize()}
             >
               Resize
+            </button>
+          </div>
+          {/* The two keyboard-free routes to the same operation (v0.173.0):
+              drag the edges where the artwork is, or let the artwork itself
+              decide the size. */}
+          <div class="docprops__resize-row">
+            <button
+              class="button"
+              onClick={() => {
+                beginCanvasResize(props.width, props.height);
+                props.onClose();
+                flashNotice('Drag the canvas edges — Enter applies, Esc cancels', 3500);
+              }}
+            >
+              Drag the edges on canvas
+            </button>
+            <button
+              class="button"
+              onClick={() => {
+                const trimmed = trimToArtwork();
+                props.onClose();
+                flashNotice(
+                  trimmed
+                    ? 'Canvas trimmed to the artwork'
+                    : 'Nothing to trim — the artwork already fills the canvas',
+                );
+              }}
+            >
+              Trim to artwork
             </button>
           </div>
         </section>

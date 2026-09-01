@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.173.0',
+    date: '2026-09-01',
+    title: 'Canvas size, selection modes, foreground & background',
+    items: [
+      'Resize the canvas without starting over: File \u25b8 Canvas size lets you type a size, drag the canvas edges on screen, or trim the canvas to fit your artwork \u2014 one undo step, nothing resampled.',
+      'Every selection tool now has New \u00b7 Add \u00b7 Subtract \u00b7 Intersect buttons, so you can build a selection out of pieces with a pen alone. Shift and Alt still work.',
+      'Foreground and background colours are back where you expect them: X swaps the pair, D resets it to black on white, and the little swatches do the same by tap.',
+    ],
+  },
+  {
     version: '0.171.0',
     date: '2026-08-28',
     title: 'Rulers, guides and measure',

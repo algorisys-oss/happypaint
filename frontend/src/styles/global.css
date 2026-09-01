@@ -1325,6 +1325,81 @@ body {
   padding: 0;
 }
 
+/* Foreground / background pair (v0.173.0) — Photoshop's stacked swatches: the
+   foreground sits in front and is the only one that paints; the background is
+   parked behind it. Swap (X) and reset (D) ride in the right-hand column so the
+   whole block stays inside the 40px topbar. */
+.toolbar__fgbg {
+  position: relative;
+  width: 3.05rem;
+  height: 2.15rem;
+  flex: none;
+}
+
+.toolbar__fgbg .toolbar__color-button {
+  position: absolute;
+  width: 1.45rem;
+  height: 1.45rem;
+}
+
+.toolbar__color-button--fg {
+  left: 0;
+  top: 0;
+  z-index: 2;
+}
+
+.toolbar__color-button--bg {
+  left: 0.6rem;
+  top: 0.6rem;
+  z-index: 1;
+}
+
+/* Scoped to .toolbar__fgbg so it beats the tooltip rule
+   [data-tip]{position:relative} — same trick as .toolbar .toolbar__resize. */
+.toolbar__fgbg .toolbar__fgbg-swap,
+.toolbar__fgbg .toolbar__fgbg-reset {
+  position: absolute;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.95rem;
+  height: 0.95rem;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.toolbar__fgbg .toolbar__fgbg-swap:hover,
+.toolbar__fgbg .toolbar__fgbg-reset:hover {
+  color: var(--fg);
+  background: var(--bg-hover, rgba(127, 127, 127, 0.18));
+}
+
+.toolbar__fgbg .toolbar__fgbg-swap {
+  top: 0;
+  /* The icon is a vertical double arrow; 45° makes it read as the diagonal
+     swap arrow everyone knows from Photoshop's swatch corner. */
+  transform: rotate(45deg);
+}
+
+.toolbar__fgbg .toolbar__fgbg-reset {
+  bottom: 0;
+}
+
+/* The reset affordance IS its result: a mini black-over-white pair. */
+.toolbar__fgbg .toolbar__fgbg-reset::before {
+  content: '';
+  width: 0.72rem;
+  height: 0.72rem;
+  border-radius: 2px;
+  background: linear-gradient(135deg, #000 0 50%, #fff 50% 100%);
+  box-shadow: 0 0 0 1px var(--fg-muted);
+}
+
 .toolbar__color-popover {
   position: absolute;
   top: calc(100% + 8px);

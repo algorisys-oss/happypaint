@@ -8,6 +8,7 @@ import Film from 'lucide-solid/icons/film';
 import MonitorPlay from 'lucide-solid/icons/monitor-play';
 import Square from 'lucide-solid/icons/square';
 import ImageDown from 'lucide-solid/icons/image-down';
+import Scaling from 'lucide-solid/icons/scaling';
 import Image from 'lucide-solid/icons/image';
 import PanelsTopLeft from 'lucide-solid/icons/panels-top-left';
 import Pin from 'lucide-solid/icons/pin';
@@ -70,7 +71,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
-import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleDocProps, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
 import { dockPreview, dockWidth, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen } from '../components/brush-panel/brush-library';
 import DockZone from '../components/dock/dock-zone';
@@ -467,6 +468,11 @@ const Editor: Component = () => {
         ]
       : []),
     { label: 'Export… (PNG · JPEG · TIFF · PSD)', icon: () => <ImageDown size={18} />, onClick: () => setExportOpen(true) },
+    {
+      label: 'Canvas size — resize, trim or scale the artboard',
+      icon: () => <Scaling size={18} />,
+      onClick: () => toggleDocProps(true),
+    },
     ...(isCameraAvailable()
       ? [
           {
@@ -942,6 +948,12 @@ const Editor: Component = () => {
                           label: 'Export… (PNG · JPEG · TIFF · PSD)',
                           icon: () => <ImageDown size={16} />,
                           onClick: () => setExportOpen(true),
+                        },
+                        { divider: true },
+                        {
+                          label: 'Canvas size — resize, trim or scale the artboard',
+                          icon: () => <Scaling size={16} />,
+                          onClick: () => toggleDocProps(true),
                         },
                         ...(isCameraAvailable()
                           ? [

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { rasterizePolygon, rasterizePolygonCoverage, type SelPoint } from './selection';
+import { rasterizePolygon, rasterizePolygonCoverage, resolveSelMode, type SelPoint } from './selection';
 
 /**
  * Polygon rasterization. `rasterizePolygon` is the binary selection fill;
@@ -147,5 +147,34 @@ describe('rasterizePolygonCoverage — degenerate input', () => {
     const cov = new Uint8Array(W * H);
     rasterizePolygonCoverage(cov, W, H, box(3, 3, 3, 3));
     expect(Array.from(cov).every((v) => v === 0)).toBe(true);
+  });
+});
+
+/**
+ * `resolveSelMode` — the sticky toolbar mode combined with the live Shift/Alt
+ * modifiers (v0.173.0). Before the toolbar modes existed the modifiers were the
+ * ONLY way to reach add/subtract/intersect, which left a pen-only tablet with
+ * no way to reach them at all. Modifiers keep winning so the old muscle memory
+ * still works on top of whatever the toolbar says.
+ */
+describe('resolveSelMode', () => {
+  test('no modifiers → the sticky toolbar mode, whatever it is', () => {
+    expect(resolveSelMode('replace', false, false)).toBe('replace');
+    expect(resolveSelMode('add', false, false)).toBe('add');
+    expect(resolveSelMode('subtract', false, false)).toBe('subtract');
+    expect(resolveSelMode('intersect', false, false)).toBe('intersect');
+  });
+
+  test('modifiers override the sticky mode (Photoshop rules)', () => {
+    expect(resolveSelMode('replace', true, false)).toBe('add');
+    expect(resolveSelMode('replace', false, true)).toBe('subtract');
+    expect(resolveSelMode('replace', true, true)).toBe('intersect');
+  });
+
+  test('a modifier overrides a non-replace sticky mode too', () => {
+    expect(resolveSelMode('add', false, true)).toBe('subtract');
+    expect(resolveSelMode('subtract', true, false)).toBe('add');
+    expect(resolveSelMode('intersect', true, false)).toBe('add');
+    expect(resolveSelMode('add', true, true)).toBe('intersect');
   });
 });

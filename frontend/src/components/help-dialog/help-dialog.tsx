@@ -88,6 +88,9 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Ctrl + Alt + ← / →', 'Previous / next open drawing'],
       ['On a tablet', 'A switcher button above the canvas replaces the strip'],
       ['Ctrl/⌘ + C, then switch, then Ctrl/⌘ + V', 'Copy a layer or selection into another drawing'],
+      ['File menu → Canvas size', 'Resize / scale the artboard, drag its edges, or trim it to the artwork'],
+      ['Drag the edges on canvas', 'Handles on the canvas bounds — Enter applies, Esc cancels (one undo step)'],
+      ['Trim to artwork', 'Crops the canvas to the visible artwork, Photoshop\u2019s Image ▸ Trim'],
       ['Note', 'Switching reloads the drawing: the view, tool and brush come back, the undo history does not'],
     ],
   },
@@ -113,9 +116,10 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Selection & transform',
     rows: [
-      ['Shift + drag', 'Add to selection'],
-      ['Alt + drag', 'Subtract from selection'],
-      ['Shift + Alt + drag', 'Intersect with selection'],
+      ['Mode buttons (options row)', 'New · Add · Subtract · Intersect — sticks until you change it, so no key is needed'],
+      ['Shift + drag', 'Add to selection (overrides the mode button)'],
+      ['Alt + drag', 'Subtract from selection (overrides the mode button)'],
+      ['Shift + Alt + drag', 'Intersect with selection (overrides the mode button)'],
       ['Shift while dragging (rect / ellipse)', 'Constrain to a square / circle'],
       ['Second finger while dragging (touch)', 'Constrain to a square / circle'],
       ['Shift (polygon lasso)', 'Constrain segment to 45°'],
@@ -238,7 +242,11 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Colour & palettes',
     rows: [
-      ['Header swatch', 'Open the colour picker · drag its title bar to float/dock it'],
+      ['Header swatch (front)', 'The foreground — the colour you paint with. Click to open the picker; drag its title bar to float/dock it'],
+      ['Swatch behind it', 'The background — a second colour parked for later. Click it to swap it to the front'],
+      ['X', 'Swap foreground and background'],
+      ['D', 'Reset them to black on white'],
+      ['Mini black/white square', 'The same reset, next to the swatches'],
       ['Harmony tab', 'Complementary / split / analogous / triadic / tetradic companions · + saves the whole scheme'],
       ['+ (next to hex)', 'Save the current colour into the active palette'],
       ['Palette dropdown', 'Switch palettes right in the picker'],

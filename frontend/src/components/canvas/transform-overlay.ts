@@ -177,3 +177,78 @@ export function drawHandleBox(
   }
   ctx.restore();
 }
+
+/**
+ * Draw the pending canvas bounds while the artboard is being resized by its
+ * edges (v0.173.0). `rect` is in the ORIGINAL document's space, so it can sit
+ * outside the old canvas on any side; the old bounds stay drawn as a faint
+ * dashed frame so it's obvious which way the edge moved, and everything the
+ * new canvas would cut off is shaded.
+ */
+export function drawCanvasResizeBox(
+  ctx: CanvasRenderingContext2D,
+  rect: RectLike,
+  vp: ViewportState,
+  view: Size,
+  doc: Size,
+): void {
+  const toS = (p: Point) => documentToScreen(p, vp, view, doc);
+  const pending = boundsCorners(rect).map(toS);
+  const old = boundsCorners({ x: 0, y: 0, width: doc.width, height: doc.height }).map(toS);
+
+  ctx.save();
+  // Shade what the pending canvas would crop away: the old canvas, minus the
+  // pending rect (even-odd, so the kept part stays clear).
+  ctx.beginPath();
+  ctx.moveTo(old[0].x, old[0].y);
+  for (let i = 1; i < old.length; i++) ctx.lineTo(old[i].x, old[i].y);
+  ctx.closePath();
+  ctx.moveTo(pending[0].x, pending[0].y);
+  for (let i = 1; i < pending.length; i++) ctx.lineTo(pending[i].x, pending[i].y);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.fill('evenodd');
+
+  // The old bounds, dashed — the reference the drag is measured against.
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.beginPath();
+  ctx.moveTo(old[0].x, old[0].y);
+  for (let i = 1; i < old.length; i++) ctx.lineTo(old[i].x, old[i].y);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // The pending bounds + its eight handles.
+  ctx.strokeStyle = 'rgba(60, 140, 250, 0.95)';
+  ctx.fillStyle = '#fff';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(pending[0].x, pending[0].y);
+  for (let i = 1; i < pending.length; i++) ctx.lineTo(pending[i].x, pending[i].y);
+  ctx.closePath();
+  ctx.stroke();
+  for (const p of [...pending, ...boundsEdgeMids(rect).map(toS)]) {
+    ctx.beginPath();
+    ctx.rect(p.x - HANDLE, p.y - HANDLE, HANDLE * 2, HANDLE * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Live size readout, parked above the top-left corner (or below it when the
+  // corner is near the top of the viewport).
+  const label = `${Math.round(rect.width)} × ${Math.round(rect.height)} px`;
+  ctx.font = '600 12px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  const w = ctx.measureText(label).width + 12;
+  const tl = pending[0];
+  const y = tl.y > 26 ? tl.y - 14 : tl.y + 16;
+  ctx.fillStyle = 'rgba(20, 20, 24, 0.85)';
+  ctx.beginPath();
+  ctx.rect(tl.x, y - 10, w, 20);
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillText(label, tl.x + 6, y);
+  ctx.restore();
+}

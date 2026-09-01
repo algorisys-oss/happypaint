@@ -127,6 +127,10 @@ interface UiState {
   proofGamutWarn: number;
   helpOpen: boolean;
   settingsOpen: boolean;
+  /** Document properties dialog (also the canvas size / scale / trim panel).
+   *  In the store rather than local to the status bar because the File menu
+   *  opens it too (v0.173.0). */
+  docPropsOpen: boolean;
   /** Floating reference-image window (import + pan/zoom + colour-pick). */
   referenceOpen: boolean;
   /** Palette management panel (cards, import/export, from-image). */
@@ -155,6 +159,7 @@ const [state, setState] = createStore<UiState>({
   proofGamutWarn: 0,
   helpOpen: false,
   settingsOpen: false,
+  docPropsOpen: false,
   referenceOpen: false,
   palettesOpen: false,
   copyPasteOpen: false,
@@ -244,6 +249,11 @@ export function cycleProofGamutWarn(): void {
 
 export function toggleHelp(open?: boolean): void {
   setState('helpOpen', (current) => open ?? !current);
+}
+
+/** Open/close the Document properties dialog (canvas size, scale, trim). */
+export function toggleDocProps(open?: boolean): void {
+  setState('docPropsOpen', (current) => open ?? !current);
 }
 
 export function toggleSettings(open?: boolean): void {
