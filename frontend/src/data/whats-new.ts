@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.173.3',
+    date: '2026-09-01',
+    title: 'Gradients between your two colours',
+    items: [
+      'The Gradient tool can now ramp from the foreground colour to the background one, not just fade a single colour out \u2014 and X flips the ramp.',
+      'A Reverse button paints the gradient the other way round without re-dragging it.',
+    ],
+  },
+  {
     version: '0.173.2',
     date: '2026-09-01',
     title: 'Fill with a colour',

@@ -3,6 +3,7 @@ import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
 import { clampSides } from '../engine/stroke/shape-tool';
 import type { ShapeKind } from '../engine/stroke/shape-tool';
 import type { SelMode } from '../engine/selection/selection';
+import type { GradientMode } from '../utils/gradient';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
 
@@ -58,6 +59,11 @@ const [state, setState] = createStore<{
   /** Magic wand: flood the connected region (true) vs every matching pixel in
    *  the layer (false). */
   selectContiguous: boolean;
+  /** Gradient preset (v0.173.3): fade the colour out, or ramp foreground →
+   *  background. Photoshop's two stock gradients. */
+  gradientMode: GradientMode;
+  /** Paint the gradient the other way round (Photoshop's Reverse checkbox). */
+  gradientReverse: boolean;
   /** Sticky boolean mode every selection tool commits with (v0.173.0). Shift/Alt
    *  still override it per-gesture (`resolveSelMode`); this is what a pen-only
    *  tablet, which has no modifiers, sets instead. */
@@ -102,6 +108,8 @@ const [state, setState] = createStore<{
   selectTolerance: 0.15,
   selectContiguous: true,
   selectMode: 'replace',
+  gradientMode: 'to-transparent',
+  gradientReverse: false,
   activeText: null,
   // Opened by an explicit Text-tool gesture (toolbar/hotkey), NOT by
   // programmatic tool restore — otherwise reopening a document whose last tool
@@ -146,6 +154,16 @@ export function setTextPanelOpen(open: boolean): void {
 /** Select (or clear) the text object that shows the per-object transform box. */
 export function setActiveText(sel: { layerId: string; objIndex: number } | null): void {
   setState('activeText', sel);
+}
+
+/** Set the gradient preset (fade out vs foreground → background). */
+export function setGradientMode(mode: GradientMode): void {
+  setState('gradientMode', mode);
+}
+
+/** Flip the gradient's direction. */
+export function toggleGradientReverse(on?: boolean): void {
+  setState('gradientReverse', (current) => on ?? !current);
 }
 
 /** Set the sticky selection boolean mode (New / Add / Subtract / Intersect). */

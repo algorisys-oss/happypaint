@@ -237,7 +237,9 @@ const GRADIENT_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 uniform vec2 u_a;             // gradient start, doc px
 uniform vec2 u_b;             // gradient end, doc px
-uniform vec3 u_color;         // already linearized JS-side for scene-linear docs
+uniform vec3 u_color;         // first stop; already linearized JS-side for scene-linear docs
+uniform vec3 u_color2;         // second stop (equals u_color when fading out)
+uniform float u_endAlpha;      // 0 = fade to transparent, 1 = fade to u_color2
 uniform vec2 u_docSize;
 uniform sampler2D u_tex;      // selection mask
 uniform float u_useMask;
@@ -247,8 +249,11 @@ void main() {
   vec2 pos = v_uv * u_docSize;
   vec2 ab = u_b - u_a;
   float t = clamp(dot(pos - u_a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
-  float a = (1.0 - t) * mix(1.0, texture(u_tex, v_uv).r, u_useMask);
-  outColor = vec4(u_color, 1.0) * a; // premultiplied
+  // One path for both presets: foreground→transparent is u_endAlpha 0 with the
+  // second stop equal to the first, so the hue mix is a no-op and only alpha
+  // ramps — byte-identical to the single-colour shader this replaced.
+  float a = mix(1.0, u_endAlpha, t) * mix(1.0, texture(u_tex, v_uv).r, u_useMask);
+  outColor = vec4(mix(u_color, u_color2, t), 1.0) * a; // premultiplied
 }`;
 
 const ANTS_FRAGMENT_SRC = `#version 300 es
@@ -702,6 +707,8 @@ export class Compositor {
   private readonly uGradA: WebGLUniformLocation | null;
   private readonly uGradB: WebGLUniformLocation | null;
   private readonly uGradColor: WebGLUniformLocation | null;
+  private readonly uGradColor2: WebGLUniformLocation | null;
+  private readonly uGradEndAlpha: WebGLUniformLocation | null;
   private readonly uGradDocSize: WebGLUniformLocation | null;
   private readonly uGradUseMask: WebGLUniformLocation | null;
   private readonly checkerProgram: WebGLProgram;
@@ -794,6 +801,8 @@ export class Compositor {
     this.uGradA = gl.getUniformLocation(this.gradientProgram, 'u_a');
     this.uGradB = gl.getUniformLocation(this.gradientProgram, 'u_b');
     this.uGradColor = gl.getUniformLocation(this.gradientProgram, 'u_color');
+    this.uGradColor2 = gl.getUniformLocation(this.gradientProgram, 'u_color2');
+    this.uGradEndAlpha = gl.getUniformLocation(this.gradientProgram, 'u_endAlpha');
     this.uGradDocSize = gl.getUniformLocation(this.gradientProgram, 'u_docSize');
     this.uGradUseMask = gl.getUniformLocation(this.gradientProgram, 'u_useMask');
 
@@ -1948,6 +1957,9 @@ export class Compositor {
     b: { x: number; y: number },
     color: [number, number, number],
     mask: WebGLTexture | null,
+    /** Second stop. Null = fade `color` out to transparent (the original
+     *  behaviour, and Photoshop's "Foreground to Transparent"). */
+    color2: [number, number, number] | null = null,
   ): void {
     const gl = this.gl;
     gl.useProgram(this.gradientProgram);
@@ -1961,6 +1973,9 @@ export class Compositor {
     // Scene-linear docs store linear-light; the gradient colour arrives sRGB.
     const gc = isFloatColor(gl) ? rgbToLinear(color) : color;
     gl.uniform3f(this.uGradColor, gc[0], gc[1], gc[2]);
+    const gc2 = color2 ? (isFloatColor(gl) ? rgbToLinear(color2) : color2) : gc;
+    gl.uniform3f(this.uGradColor2, gc2[0], gc2[1], gc2[2]);
+    gl.uniform1f(this.uGradEndAlpha, color2 ? 1 : 0);
     gl.uniform2f(this.uGradDocSize, doc.width, doc.height);
     gl.uniform1f(this.uGradUseMask, mask ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0);

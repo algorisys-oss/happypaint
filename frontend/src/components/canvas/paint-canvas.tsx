@@ -84,6 +84,7 @@ import {
   setCanvasResizeRect,
 } from '../../state/canvas-resize-store';
 import { canvasHandlePoints, dragCanvasRect, type CanvasHandle, type CanvasRect } from '../../utils/canvas-resize';
+import { gradientColors, gradientEndpoints } from '../../utils/gradient';
 import {
   activeLayerClearBlock,
   addPathObject,
@@ -3766,6 +3767,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     /**
+     * Push the live gradient to the engine, resolving the toolbar's preset and
+     * Reverse toggle. Reverse simply swaps the endpoints — the shader's ramp
+     * inverts on its own (see `utils/gradient.ts`).
+     */
+    const paintGradient = (from: SelPoint, to: SelPoint) => {
+      const { color, color2 } = gradientColors(toolState.gradientMode, currentHex(), backgroundHex());
+      const [a, b] = gradientEndpoints(from, to, toolState.gradientReverse);
+      engine.updateGradient(a, b, color, color2);
+    };
+
+    /**
      * Fill the selection — or the whole layer when nothing is selected — with a
      * flat colour (Photoshop's Alt/Ctrl+Backspace). Routed through `fillShape`
      * over the canvas rectangle, so it inherits that path's rules for free:
@@ -4759,7 +4771,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           gradStart = toDocRaw(e.clientX, e.clientY);
           const hex = currentHex();
           engine.beginGradient(brushState.opacity);
-          engine.updateGradient(gradStart, gradStart, hexToRgb01(hex));
+          paintGradient(gradStart, gradStart);
           pushRecent(hex);
           markDirty();
           return;
@@ -5082,7 +5094,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (tool === 'gradient' && gradStart) {
-          engine.updateGradient(gradStart, toDocRaw(e.clientX, e.clientY), hexToRgb01(currentHex()));
+          paintGradient(gradStart, toDocRaw(e.clientX, e.clientY));
           markDirty();
           return;
         }

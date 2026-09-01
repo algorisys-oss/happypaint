@@ -250,6 +250,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Mini black/white square', 'The same reset, next to the swatches'],
       ['Alt + Backspace', 'Fill the selection (or the whole layer) with the foreground colour'],
       ['Ctrl/⌘ + Backspace', 'Fill it with the background colour instead'],
+      ['Gradient tool', 'Two presets — foreground → transparent, or foreground → background — plus Reverse'],
       ['Harmony tab', 'Complementary / split / analogous / triadic / tetradic companions · + saves the whole scheme'],
       ['+ (next to hex)', 'Save the current colour into the active palette'],
       ['Palette dropdown', 'Switch palettes right in the picker'],

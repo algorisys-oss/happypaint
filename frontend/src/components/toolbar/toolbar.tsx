@@ -57,6 +57,7 @@ import CopyPlus from 'lucide-solid/icons/copy-plus';
 import CopyMinus from 'lucide-solid/icons/copy-minus';
 import Blend from 'lucide-solid/icons/blend';
 import ArrowUpDown from 'lucide-solid/icons/arrow-up-down';
+import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right';
 import WandSparkles from 'lucide-solid/icons/wand-sparkles';
 import Workflow from 'lucide-solid/icons/workflow';
 import Grid2x2 from 'lucide-solid/icons/grid-2x2';
@@ -184,6 +185,7 @@ import {
   setFillTolerance,
   setLiquifyMode,
   setLiquifyStrength,
+  setGradientMode,
   setSelectMode,
   setSelectTolerance,
   setSmudgeStrength,
@@ -198,6 +200,7 @@ import {
   togglePenConstrain,
   togglePenFill,
   togglePenSnap,
+  toggleGradientReverse,
   toggleSelectContiguous,
   toolState,
 } from '../../state/tool-store';
@@ -2266,6 +2269,44 @@ const Toolbar: Component<{
         >
           {toolState.selectContiguous ? <Workflow size={ICON_SIZE} /> : <Grid2x2 size={ICON_SIZE} />}
         </button>
+      </Show>
+
+      {/* Gradient presets — Photoshop's two stock gradients, plus its Reverse
+          checkbox. The second stop is the parked background colour, so this is
+          the payoff for the foreground/background pair (v0.173.3). */}
+      <Show when={toolState.tool === 'gradient'}>
+        <div class="toolbar__group" role="group" aria-label="Gradient">
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.gradientMode === 'to-transparent' }}
+            data-tip="Foreground → transparent — the colour fades out"
+            aria-label="Gradient: foreground to transparent"
+            aria-pressed={toolState.gradientMode === 'to-transparent'}
+            onClick={() => setGradientMode('to-transparent')}
+          >
+            <GradientIcon size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.gradientMode === 'to-background' }}
+            data-tip="Foreground → background — ramps between the two header swatches (X swaps them)"
+            aria-label="Gradient: foreground to background"
+            aria-pressed={toolState.gradientMode === 'to-background'}
+            onClick={() => setGradientMode('to-background')}
+          >
+            <Blend size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.gradientReverse }}
+            data-tip="Reverse — paint the gradient the other way round"
+            aria-label="Reverse the gradient"
+            aria-pressed={toolState.gradientReverse}
+            onClick={() => toggleGradientReverse()}
+          >
+            <ArrowLeftRight size={ICON_SIZE} />
+          </button>
+        </div>
       </Show>
 
       <Show when={toolState.tool === 'fill'}>

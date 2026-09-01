@@ -2910,7 +2910,16 @@ export class PaintEngine {
 
   private gradientActive = false;
   /** Last gradient params, recorded as one command on commit. */
-  private gradientParams: { opacity: number; a: { x: number; y: number }; b: { x: number; y: number }; color: Rgb } | null = null;
+  private gradientParams: {
+    opacity: number;
+    a: { x: number; y: number };
+    b: { x: number; y: number };
+    color: Rgb;
+    /** Second stop, or null for the fade-to-transparent preset. Optional in the
+     *  recorded params so replays made before v0.173.3 still read as they were
+     *  painted. */
+    color2?: Rgb | null;
+  } | null = null;
 
   beginGradient(opacity: number): void {
     if (this.contextLost || this.interactionActive) return;
@@ -2920,14 +2929,20 @@ export class PaintEngine {
     // Reuses the active-stroke overlay for live preview + flatten.
     this.activeStroke = { opacity, erase: false, layerId: layer.id, blendMode: 'normal' };
     this.gradientActive = true;
-    this.gradientParams = { opacity, a: { x: 0, y: 0 }, b: { x: 0, y: 0 }, color: [0, 0, 0] };
+    this.gradientParams = { opacity, a: { x: 0, y: 0 }, b: { x: 0, y: 0 }, color: [0, 0, 0], color2: null };
   }
 
-  updateGradient(a: { x: number; y: number }, b: { x: number; y: number }, color: Rgb): void {
+  updateGradient(
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    color: Rgb,
+    /** Second stop; null fades `color` out instead (the original behaviour). */
+    color2: Rgb | null = null,
+  ): void {
     if (!this.gradientActive || this.contextLost) return;
-    if (this.gradientParams) this.gradientParams = { opacity: this.gradientParams.opacity, a, b, color };
+    if (this.gradientParams) this.gradientParams = { opacity: this.gradientParams.opacity, a, b, color, color2 };
     this.compositor.renderGradientInto(
-      this.strokeFramebuffer, this.doc, a, b, color, this.activeSelectionTexture(),
+      this.strokeFramebuffer, this.doc, a, b, color, this.activeSelectionTexture(), color2,
     );
     this.options.onNeedsRender?.();
   }
@@ -3080,7 +3095,11 @@ export class PaintEngine {
       // Gradient (begin → update → commit, from the recorded final params)
       case 'gradient':
         this.beginGradient(a.opacity as number);
-        this.updateGradient(a.a as { x: number; y: number }, a.b as { x: number; y: number }, a.color as Rgb);
+        this.updateGradient(
+          a.a as { x: number; y: number }, a.b as { x: number; y: number }, a.color as Rgb,
+          // Absent in recordings made before v0.173.3 → the fade-out preset.
+          (a.color2 as Rgb | null | undefined) ?? null,
+        );
         this.endGradient();
         break;
 
