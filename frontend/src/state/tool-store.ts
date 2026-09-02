@@ -45,6 +45,11 @@ const [state, setState] = createStore<{
   /** Grow the fill outward by N px so it tucks under anti-aliased edges (closes
    *  the 1px halo at a brushed outline). Applies to Fill + ColorDrop. */
   fillGrow: number;
+  /** Fill deposits a SCREENTONE layer instead of colour (docs/manga-spec.md P2).
+   *  The tone bucket is the most-used manga action, and it is a bucket fill in
+   *  every way that matters — same click, same tolerance, same grow — so it
+   *  rides the Fill tool rather than becoming a tool of its own. */
+  fillTone: boolean;
   liquifyMode: LiquifyMode;
   liquifyStrength: number;
   /** Smudge-tool smear strength (0..1). Decoupled from brush opacity so the
@@ -101,6 +106,7 @@ const [state, setState] = createStore<{
   tool: 'brush',
   fillTolerance: 0.15,
   fillGrow: 1,
+  fillTone: false,
   liquifyMode: 'push',
   liquifyStrength: 0.5,
   smudgeStrength: 0.4,
@@ -177,6 +183,10 @@ export function setFillTolerance(tolerance: number): void {
 
 export function setFillGrow(px: number): void {
   setState('fillGrow', Math.min(8, Math.max(0, Math.round(px))));
+}
+
+export function toggleFillTone(on?: boolean): void {
+  setState('fillTone', on ?? !state.fillTone);
 }
 
 export function toggleFillShapeMode(on?: boolean): void {

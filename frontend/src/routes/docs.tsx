@@ -408,7 +408,21 @@ const Docs: Component = () => {
             than a shimmering grid — that is a preview convenience only, and
             exports always contain real dots. Add a mask to the tone layer and
             erase on it to scrape highlights back out, using the{' '}
-            <strong>Tone Scraper</strong> and <strong>Tone Fade</strong> brushes.
+            <strong>Tone Scraper</strong> and <strong>Tone Fade</strong> brushes —
+            a new tone arrives with its mask already active, so you can scrape
+            straight away. Successive tones are given different angles
+            automatically so they don't interfere.
+            <br />
+            <strong>The fastest way to tone a panel</strong> is the{' '}
+            <strong>Tone</strong> checkbox on the Fill tool: click inside a
+            closed shape in your line art and it drops a screentone layer masked
+            to exactly that region, in one undo step. It uses Fill's own
+            Tolerance, and expands slightly so the tone tucks under your
+            anti-aliased lines instead of leaving a pale halo along them.
+            <br />
+            Set <strong>Density from</strong> to <strong>Gradient</strong> to
+            fade a tone off across the page — Density is the near end, Gradient
+            to is the far end, and Gradient angle points the ramp.
             The Effects category
             includes Glow, Fire, Sparkle, Embers, plus Clouds, Fog, Smoke, Nebula,
             Starfield and Lightning. Watercolor washes (Watercolor Wash, Dry

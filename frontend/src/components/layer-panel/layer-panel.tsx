@@ -274,9 +274,14 @@ const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField
         label: 'Density from',
         options: [
           { value: 'flat', label: 'Flat level' },
+          { value: 'gradient', label: 'Gradient' },
           { value: 'luminance', label: 'Art below' },
         ],
       },
+      // Gradient only: Density above is the near end, these the far end and the
+      // ramp direction. Fading a tone off is what the mode is mostly for.
+      { key: 'toneLevelEnd', label: 'Gradient to', min: 0, max: 100, scale: 0.01 },
+      { key: 'toneGradientAngle', label: 'Gradient angle', min: 0, max: 360, scale: 1 },
       { type: 'check', key: 'hardDots', label: '1-bit dots' },
     ],
   },

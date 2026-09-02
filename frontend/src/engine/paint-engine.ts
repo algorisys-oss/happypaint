@@ -3681,6 +3681,77 @@ export class PaintEngine {
     return layer.id;
   }
 
+  /**
+   * The screen angle a new tone should take, so successive tones do not
+   * interfere. Two overlapping dot grids at similar angles beat into a moiré
+   * pattern; the classic print offsets are 45/15/75/0, and 45 comes first
+   * because a single tone at 45° is the least visually obtrusive.
+   *
+   * Derived from how many tones the document already has rather than a counter,
+   * so it survives a reload and never depends on session state.
+   */
+  private nextToneAngle(): number {
+    const OFFSETS = [45, 15, 75, 0];
+    const n = flattenPaintLayers(this.doc.layers).filter((l) => l.adjustmentKind === 'tone').length;
+    return OFFSETS[n % OFFSETS.length];
+  }
+
+  /**
+   * Create a screentone layer, masked and ready to scrape.
+   *
+   * A tone is almost always wanted *somewhere* rather than everywhere, and the
+   * way you take it away again is an eraser stroke on its mask — which
+   * `beginStroke`'s adjustment guard already permits. So the layer arrives with
+   * an opaque-white mask and `maskActive`, and the next eraser stroke scrapes
+   * highlights out of it with no setup at all. One undo entry for both halves.
+   */
+  createToneLayer(params?: AdjustmentParams): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    let id: string | null = null;
+    this.history.transact(() => {
+      id = this.createAdjustmentLayer('tone', undefined, {
+        ...defaultParams('tone'),
+        angle: this.nextToneAngle(),
+        ...params,
+      });
+      if (id) this.addMask(id);
+    });
+    return id;
+  }
+
+  /**
+   * Tone bucket — the most-used action in manga inking: click inside a closed
+   * shape and fill it with tone. Four operations that all already existed,
+   * composed into one undo entry:
+   *
+   *   selectByColor (contiguous, on the ink layer) → grow → createToneLayer →
+   *   maskFromSelection
+   *
+   * The grow is the part that is easy to leave out and looks wrong without: ink
+   * lines are anti-aliased, so a colour selection stops at the *outside* of the
+   * soft edge and leaves a pale halo between the tone and the line. Expanding a
+   * couple of pixels tucks the tone under the ink.
+   */
+  toneBucket(
+    point: { x: number; y: number },
+    tolerance = 0.15,
+    params?: AdjustmentParams,
+    growPx = 2,
+  ): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    let id: string | null = null;
+    this.history.transact(() => {
+      // Select on whatever layer is active — the line art the artist clicked in.
+      if (!this.selectByColor(point, tolerance, 'replace', true)) return;
+      if (growPx > 0) this.growSelection(growPx);
+      id = this.createToneLayer(params);
+      // Moves the selection into the tone's mask and clears it, leaving the
+      // mask active so the next eraser stroke scrapes.
+      if (id) this.maskFromSelection(id);
+    });
+    return id;
+  }
+
   /** Live param update during a slider drag — recomposites, no history/record. */
   previewAdjustmentParams(id: string, params: AdjustmentParams): void {
     const layer = this.paintLayerById(id);

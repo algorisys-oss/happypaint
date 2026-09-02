@@ -4711,6 +4711,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (tool === 'fill') {
+          // Tone mode: deposit a screentone layer masked to the region rather
+          // than paint. Same click, tolerance and grow — it is a bucket fill in
+          // every way that matters, so it rides the Fill tool.
+          if (toolState.fillTone) {
+            engine.toneBucket(toDocRaw(e.clientX, e.clientY), toolState.fillTolerance, undefined, toolState.fillGrow);
+            markDirty();
+            return;
+          }
           const hex = currentHex();
           engine.floodFill(toDocRaw(e.clientX, e.clientY), hexToRgb01(hex), toolState.fillTolerance, toolState.fillGrow);
           pushRecent(hex);

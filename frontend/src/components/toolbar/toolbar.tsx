@@ -183,6 +183,7 @@ import {
 import {
   isSelectTool,
   setFillTolerance,
+  toggleFillTone,
   setLiquifyMode,
   setLiquifyStrength,
   setGradientMode,
@@ -2320,6 +2321,14 @@ const Toolbar: Component<{
             onInput={(e) => setFillTolerance(Number(e.currentTarget.value) / 100)}
           />
           <span class="toolbar__value">{Math.round(toolState.fillTolerance * 100)}</span>
+        </label>
+        <label class="toolbar__control" data-tip="Fill with a screentone layer instead of colour">
+          <input
+            type="checkbox"
+            checked={toolState.fillTone}
+            onChange={(e) => toggleFillTone(e.currentTarget.checked)}
+          />
+          Tone
         </label>
       </Show>
 

@@ -119,3 +119,71 @@ describe('DPI defaults agree across the engine/storage boundary', () => {
     expect(ENGINE_DEFAULT_DPI).toBe(DEFAULT_DPI);
   });
 });
+
+describe('tone density modes', () => {
+  test('a gradient tone lays down nothing only when BOTH ends are zero', () => {
+    // The trap: reusing the flat rule would treat a 0 → 80% fade as a no-op and
+    // skip rendering it entirely.
+    expect(isIdentity('tone', { toneDensity: 'gradient', toneLevel: 0, toneLevelEnd: 0 })).toBe(true);
+    expect(isIdentity('tone', { toneDensity: 'gradient', toneLevel: 0, toneLevelEnd: 0.8 })).toBe(false);
+    expect(isIdentity('tone', { toneDensity: 'gradient', toneLevel: 0.8, toneLevelEnd: 0 })).toBe(false);
+  });
+
+  test('a gradient is still pure pattern — no backdrop blit', () => {
+    // It ramps over document coordinates, not over what is underneath.
+    expect(readsBackdrop('tone', { toneDensity: 'gradient' })).toBe(false);
+  });
+
+  test('the shader branches on all three density modes', () => {
+    const renderer = read('engine/adjustments/adjustment-renderer.ts');
+    const tone = renderer.slice(renderer.indexOf('const TONE_SRC'), renderer.indexOf('// Glitch —'));
+    expect(tone).toMatch(/u_density > 1\.5/); // luminance
+    expect(tone).toMatch(/u_density > 0\.5/); // gradient
+    expect(tone).toMatch(/u_levelEnd/);
+  });
+});
+
+/**
+ * The tone bucket is the most-used action in manga inking, and it is four
+ * operations that already existed. What makes it one *action* rather than four
+ * is that it is a single undo entry — an artist tone-bucketing fifty panels
+ * cannot be undoing four steps each time.
+ */
+describe('tone bucket composition', () => {
+  const engine = read('engine/paint-engine.ts');
+  const body = engine.slice(engine.indexOf('  toneBucket('), engine.indexOf('  toneBucket(') + 1600);
+
+  test('it is one undo entry', () => {
+    expect(body).toMatch(/this\.history\.transact\(/);
+  });
+
+  test('it composes the four shipped calls, in order', () => {
+    const order = ['selectByColor', 'growSelection', 'createToneLayer', 'maskFromSelection'];
+    const positions = order.map((n) => body.indexOf(n));
+    expect(positions.every((p) => p > -1)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
+  test('it grows the selection before filling', () => {
+    // Ink is anti-aliased, so a colour selection stops outside the soft edge.
+    // Without the grow the tone leaves a pale halo along every line.
+    // Assert the CALL, not the parameter — the parameter survives in the
+    // signature even when the call is deleted, which is how this test first
+    // passed against a build with the grow removed.
+    expect(body).toMatch(/this\.growSelection\(growPx\)/);
+  });
+
+  test('a new tone layer arrives masked and ready to scrape', () => {
+    const create = engine.slice(engine.indexOf('  createToneLayer('), engine.indexOf('  createToneLayer(') + 900);
+    expect(create).toMatch(/this\.history\.transact\(/);
+    expect(create).toMatch(/this\.addMask\(id\)/);
+  });
+
+  test('successive tones get different screen angles', () => {
+    // Two dot grids at the same angle beat into a moiré; 45/15/75/0 are the
+    // print offsets. Derived from the document, so it survives a reload.
+    const angle = engine.slice(engine.indexOf('  private nextToneAngle('), engine.indexOf('  private nextToneAngle(') + 500);
+    expect(angle).toMatch(/\[45, 15, 75, 0\]/);
+    expect(angle).toMatch(/adjustmentKind === 'tone'/);
+  });
+});

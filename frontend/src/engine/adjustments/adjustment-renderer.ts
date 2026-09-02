@@ -50,8 +50,8 @@ export type AdjustmentKind =
 
 /** Screentone dot shape. `sand` is the stochastic one (no grid, so no moiré). */
 export type ToneShape = 'dot' | 'line' | 'cross' | 'sand';
-/** Where a tone's density comes from: a flat level, or the art underneath. */
-export type ToneDensity = 'flat' | 'luminance';
+/** Where a tone's density comes from: a flat level, a ramp, or the art underneath. */
+export type ToneDensity = 'flat' | 'gradient' | 'luminance';
 
 /** Shape name → the `u_shape` branch index in TONE_SRC. */
 const TONE_SHAPE_INDEX: Record<ToneShape, number> = { dot: 0, line: 1, cross: 2, sand: 3 };
@@ -76,7 +76,8 @@ export function readsBackdrop(kind: AdjustmentKind, params: AdjustmentParams): b
     case 'lightning':
       return false; // generated from noise; the params comment already says "no source read"
     case 'tone':
-      // A flat tone is pure pattern. "Tonalize" reads the art's luminance.
+      // Flat and gradient tones are pure pattern — only "tonalize" reads the
+      // art's luminance, so only it needs the backdrop blit.
       return (params.toneDensity ?? 'flat') === 'luminance';
     default:
       return true;
@@ -127,6 +128,10 @@ export interface AdjustmentParams {
   toneDensity?: ToneDensity;
   /** Flat-density level 0..1 (used when `toneDensity` is 'flat'). */
   toneLevel?: number;
+  /** Gradient density: the level at the far end of the ramp (start is `toneLevel`). */
+  toneLevelEnd?: number;
+  /** Gradient density: ramp direction in degrees (0 = top→bottom). */
+  toneGradientAngle?: number;
   /** 1-bit output: no anti-aliasing on the dot edge, for bilevel export. */
   hardDots?: boolean;
   // color-to-alpha · replace-color
@@ -352,9 +357,13 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return (p.amount ?? 0) <= 0;
     case 'halftone':
       return false; // always screens
-    case 'tone':
-      // A flat tone at zero density lays down nothing; every other setting marks.
-      return (p.toneDensity ?? 'flat') === 'flat' && (p.toneLevel ?? 0.5) <= 0;
+    case 'tone': {
+      // A tone lays down nothing only when every level it can reach is zero.
+      const d = p.toneDensity ?? 'flat';
+      if (d === 'luminance') return false; // reads the art, so it always can mark
+      const start = p.toneLevel ?? 0.5;
+      return d === 'flat' ? start <= 0 : start <= 0 && (p.toneLevelEnd ?? 0) <= 0;
+    }
     case 'line-art':
       return false; // always extracts edges
   }
@@ -821,7 +830,9 @@ uniform vec2 u_size;     // doc px
 uniform float u_cell;    // cell size in doc px (= dpi / lpi)
 uniform float u_angle;   // screen rotation, radians
 uniform float u_shape;   // 0 dot, 1 line, 2 cross, 3 sand
-uniform float u_density; // 0 flat, 1 luminance
+uniform float u_density;   // 0 flat, 1 gradient, 2 luminance
+uniform float u_levelEnd;  // gradient: level at the far end
+uniform float u_gradAngle; // gradient: ramp direction, radians
 uniform float u_level;   // flat density 0..1
 uniform float u_hard;    // 1 = no AA (1-bit output)
 uniform float u_viewScale; // screen px per doc px; 0 = never flatten (export)
@@ -833,12 +844,20 @@ void main() {
   vec4 s = texture(u_src, v_uv);
   vec2 px = v_uv * u_size;
 
-  // Density: a flat level, or the luminance of the art underneath ("tonalize").
+  // Density: a flat level, a linear ramp, or the luminance of the art underneath
+  // ("tonalize"). 0 flat / 1 gradient / 2 luminance.
   float level = u_level;
-  if (u_density > 0.5) {
+  if (u_density > 1.5) {
     vec3 rgb = s.a > 0.0 ? s.rgb / s.a : s.rgb;
     level = 1.0 - clamp(dot(clamp(toWork(rgb), 0.0, 1.0), vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
     level *= s.a; // empty canvas carries no tone
+  } else if (u_density > 0.5) {
+    // Project onto the ramp direction and normalise over the document's extent
+    // along it, so the ramp always spans the page whatever the angle.
+    float gc = cos(u_gradAngle), gs = sin(u_gradAngle);
+    vec2 dir = vec2(gs, gc); // 0 rad = top→bottom
+    float t = dot(px, dir) / max(dot(abs(dir), u_size), 1.0);
+    level = mix(u_level, u_levelEnd, clamp(t, 0.0, 1.0));
   }
 
   float cell = max(u_cell, 1.0);
@@ -1244,8 +1263,11 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_cell'), Math.max(1, dpi / lpi));
       gl.uniform1f(u('u_angle'), ((params.angle ?? 15) * Math.PI) / 180);
       gl.uniform1f(u('u_shape'), TONE_SHAPE_INDEX[params.toneShape ?? 'dot']);
-      gl.uniform1f(u('u_density'), (params.toneDensity ?? 'flat') === 'luminance' ? 1 : 0);
+      const density = params.toneDensity ?? 'flat';
+      gl.uniform1f(u('u_density'), density === 'luminance' ? 2 : density === 'gradient' ? 1 : 0);
       gl.uniform1f(u('u_level'), Math.max(0, Math.min(1, params.toneLevel ?? 0.5)));
+      gl.uniform1f(u('u_levelEnd'), Math.max(0, Math.min(1, params.toneLevelEnd ?? 0)));
+      gl.uniform1f(u('u_gradAngle'), ((params.toneGradientAngle ?? 0) * Math.PI) / 180);
       gl.uniform1f(u('u_hard'), params.hardDots ? 1 : 0);
       gl.uniform1f(u('u_viewScale'), Math.max(0, ctx?.viewScale ?? 0));
       const ink = params.target ?? [0, 0, 0];
