@@ -98,6 +98,7 @@ export interface DocumentHandler {
   rasterizeTextLayer(id: string): void;
   /** Create a new vector path (object) layer with one path; returns its id. */
   createPathLayer(spec: PathSpec): string | null;
+  createPanelGrid(rows: number, cols: number, gutter?: number): string[];
   /** Append a path object to an existing path layer. */
   addPathObject(id: string, spec: PathSpec): void;
   /** Replace one path object on a layer and re-rasterize. */
@@ -344,6 +345,9 @@ export const textLayerAt = (p: { x: number; y: number }) => handler?.textLayerAt
 export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLayer(id);
 export const createPathLayer = (spec: PathSpec): string | null =>
   handler?.createPathLayer(spec) ?? null;
+/** Lay out a grid of panel groups over the page (docs/manga-spec.md P6). */
+export const createPanelGrid = (rows: number, cols: number, gutter?: number): string[] =>
+  handler?.createPanelGrid(rows, cols, gutter) ?? [];
 export const addPathObject = (id: string, spec: PathSpec): void =>
   handler?.addPathObject(id, spec);
 export const updatePathObject = (id: string, index: number, spec: PathSpec): void =>

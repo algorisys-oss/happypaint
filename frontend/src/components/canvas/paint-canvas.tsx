@@ -1676,6 +1676,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       textLayerAt: (p) => engine.textLayerAt(p),
       rasterizeTextLayer: (id) => engine.rasterizeTextLayer(id),
       createPathLayer: (spec) => engine.createPathLayer(spec),
+      createPanelGrid: (rows, cols, gutter) => {
+        const ids = engine.createPanelGrid(rows, cols, gutter);
+        markDirty();
+        return ids;
+      },
       addPathObject: (id, spec) => engine.addPathObject(id, spec),
       updatePathObject: (id, index, spec) => engine.updatePathObject(id, index, spec),
       removePathObject: (id, index) => engine.removePathObject(id, index),

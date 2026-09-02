@@ -73,6 +73,8 @@ import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
 import type { PathSpec } from './stroke/bezier-path';
 import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
+import { PanelRenderer } from './panel/panel-renderer';
+import { rectOutline } from './panel/panel-geometry';
 import { flattenSubpath } from './stroke/bezier-path';
 import type { Size, ViewportState } from '../utils/coords';
 
@@ -442,6 +444,8 @@ export class PaintEngine {
   private settleRenderer: SettleRenderer;
   private wetRenderer: WetRenderer;
   private heightRenderer: HeightRenderer;
+  /** Panel clip masks, derived from each panel group's outline. */
+  private panelRenderer: PanelRenderer;
   private adjustRenderer: AdjustmentRenderer;
   private liquifyRenderer: LiquifyRenderer;
   private liquifyState: {
@@ -575,6 +579,7 @@ export class PaintEngine {
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
     this.heightRenderer = new HeightRenderer(gl);
+    this.panelRenderer = new PanelRenderer(gl);
     this.doc = createDocument(gl, options.docWidth, options.docHeight, options.background);
     this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
     if (options.initialLayers && options.initialLayers.length > 0) {
@@ -5075,6 +5080,9 @@ export class PaintEngine {
       destroyLayer(this.gl, l);
       this.heightRenderer.release(l.id); // impasto relief dies with the layer
     }
+    // A deleted group takes its derived panel mask with it; nothing else holds
+    // a reference, so leaving it cached would just leak a doc-sized texture.
+    if (isGroup(loc.node)) this.panelRenderer.release(loc.node.id);
     loc.container.splice(loc.index, 1);
     this.fixActiveLayer();
     const after = this.captureStructure();
@@ -5326,6 +5334,63 @@ export class PaintEngine {
     this.activeLayerId = loc.node.id;
     this.layersChanged();
     return true;
+  }
+
+  /**
+   * Lay out a grid of panels over the page (docs/manga-spec.md P6).
+   *
+   * Each panel is a GROUP carrying a `PanelSpec`, with one empty paint layer
+   * inside to draw on — so the artist gets the page structure and somewhere to
+   * work in one action. The group's contents are clipped to its frame by the
+   * derived mask, which means art can overrun a panel's edge freely and simply
+   * stops at the border, the way it does on paper.
+   *
+   * The gutter is the gap *between* frames, so each panel's outline is inset by
+   * half of it at render time — the cell rectangles here tile the page exactly,
+   * edge to edge, and the gap appears from the inset.
+   *
+   * One undo entry for the whole layout: an artist reaching for a 3×2 page and
+   * getting six undos would not thank us.
+   */
+  createPanelGrid(rows: number, cols: number, gutter = 24, margin = 40): string[] {
+    if (this.contextLost || this.activeStroke) return [];
+    const r = Math.max(1, Math.min(12, Math.floor(rows)));
+    const c = Math.max(1, Math.min(12, Math.floor(cols)));
+    const { width: W, height: H } = this.doc;
+    const innerW = W - margin * 2;
+    const innerH = H - margin * 2;
+    if (innerW <= 0 || innerH <= 0) return [];
+    const cellW = innerW / c;
+    const cellH = innerH / r;
+
+    const ids: string[] = [];
+    const before = this.captureStructure();
+    this.history.transact(() => {
+      for (let y = 0; y < r; y++) {
+        for (let x = 0; x < c; x++) {
+          const x0 = margin + x * cellW;
+          const y0 = margin + y * cellH;
+          const outline = rectOutline({ x: x0, y: y0 }, { x: x0 + cellW, y: y0 + cellH });
+          const group = createGroup(`Panel ${y * c + x + 1}`);
+          group.panel = { outline, gutter, border: 4, borderColor: '#000000' };
+          group.children = [
+            createLayer(this.gl, W, H, 'Art'),
+          ];
+          this.doc.layers.push(group);
+          ids.push(group.id);
+        }
+      }
+      this.record('createPanelGrid', { rows: r, cols: c, gutter, margin });
+      const after = this.captureStructure();
+      this.history.push({
+        bytes: 64,
+        undo: () => this.restoreStructure(before),
+        redo: () => this.restoreStructure(after),
+      });
+    });
+    this.activeLayerId = ids[0] ?? this.activeLayerId;
+    this.layersChanged();
+    return ids;
   }
 
   /** Wrap a top-level paint layer in a new group. */
@@ -6606,9 +6671,17 @@ export class PaintEngine {
     // Impasto relief, shaded per owning layer while compositing (display only).
     // Drop stale fields first if the document was resized since they were built.
     this.heightRenderer.prune(this.doc.width, this.doc.height);
+    this.panelRenderer.prune(this.doc.width, this.doc.height);
     this.compositor.heights = this.heightRenderer.active
       ? (layerId) => this.heightRenderer.get(layerId)
       : null;
+    // Panel clip masks, derived from each group's outline. Built on demand and
+    // cached until the outline, gutter or document size changes.
+    this.compositor.panels = (groupId) => {
+      const node = this.findNode(groupId)?.node;
+      if (!node || !isGroup(node)) return null;
+      return this.panelRenderer.get(groupId, node.panel, this.doc.width, this.doc.height);
+    };
     // Screentone context. `toneViewScale` is raised HERE and nowhere else: the
     // export/flatten paths keep the compositor's 0 default, which the tone
     // shader reads as "real output" and screens true dots for.
@@ -6702,6 +6775,7 @@ export class PaintEngine {
       this.settleRenderer.dispose();
       this.wetRenderer.dispose();
       this.heightRenderer.dispose();
+      this.panelRenderer.dispose();
       this.gl.deleteFramebuffer(this.strokeFramebuffer);
       this.gl.deleteTexture(this.strokeTexture);
       this.gl.deleteFramebuffer(this.scratchFramebuffer);
@@ -6834,6 +6908,9 @@ export class PaintEngine {
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
     this.heightRenderer = new HeightRenderer(gl);
+    // Panel masks are derived, so a lost context needs no recovery — just a
+    // fresh cache. They rebuild from each group's outline on the next frame.
+    this.panelRenderer = new PanelRenderer(gl);
     this.doc = createDocument(gl, this.options.docWidth, this.options.docHeight, this.options.background);
     this.strokeTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);

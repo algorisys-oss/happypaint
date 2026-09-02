@@ -168,3 +168,31 @@ export function splitPolygonByLine(pts: Pt[], a: Pt, b: Pt): { left: Pt[]; right
     right: right.length >= 3 ? right : [],
   };
 }
+
+/**
+ * Coverage map for a panel's interior: the outline pulled in by half the
+ * gutter, rasterised with anti-aliased edges.
+ *
+ * Half the gutter, because a gutter is the gap *between* two panels — each of
+ * the pair gives up half of it. Getting that wrong doubles every gap on the
+ * page.
+ *
+ * Pure: numbers in, a coverage buffer out. The GPU side only has to upload it,
+ * which keeps the part that decides what a panel looks like testable without a
+ * context. Returns null when the panel has no interior left — a frame thinner
+ * than its own gutter.
+ */
+export function panelMaskCoverage(
+  outline: Pt[],
+  gutter: number,
+  width: number,
+  height: number,
+  rasterize: (cov: Uint8Array, w: number, h: number, contours: Pt[][]) => void,
+): Uint8Array | null {
+  if (outline.length < 3 || width <= 0 || height <= 0) return null;
+  const inner = gutter > 0 ? insetPolygon(outline, gutter / 2) : outline;
+  if (inner.length < 3) return null;
+  const cov = new Uint8Array(width * height);
+  rasterize(cov, width, height, [inner]);
+  return cov;
+}

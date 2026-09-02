@@ -576,6 +576,12 @@ export class Compositor {
    *  compositing, so it can never light content on the layers below — and
    *  undo/erase/hide of the paint hides the relief with it (alpha gates it). */
   heights: ((layerId: string) => { texture: WebGLTexture; width: number; height: number } | null) | null = null;
+  /**
+   * A panel group's clip mask, by group id — derived from its outline, never
+   * stored. Set by `PaintEngine` exactly the way `heights` is; null when the
+   * group is not a panel, which reads as "do not clip".
+   */
+  panels: ((groupId: string) => WebGLTexture | null) | null = null;
   /** Document print resolution, for DPI-relative adjustments (screentone LPI). */
   adjustDpi = ENGINE_DEFAULT_DPI;
   /**
@@ -1309,7 +1315,12 @@ export class Compositor {
           continue;
         }
         const tex = this.buildGroup(node, doc, stroke);
-        this.compositeResult(tex, node.blendMode, node.opacity, target, doc);
+        // A panel group is clipped to its frame. `applyMaskTex` is the same
+        // coverage multiply a layer mask uses, so a panel needs no shader of
+        // its own — only a mask to hand it.
+        const panelTex = this.panels?.(node.id) ?? null;
+        const framed = panelTex ? this.applyMaskTex(tex, panelTex, doc) : tex;
+        this.compositeResult(framed, node.blendMode, node.opacity, target, doc);
         continue;
       }
       // Non-destructive adjustment layer: filter the composite-so-far below it.

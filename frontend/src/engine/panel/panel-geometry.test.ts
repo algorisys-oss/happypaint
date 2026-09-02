@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   insetPolygon,
+  panelMaskCoverage,
   pointInPolygon,
   polygonArea,
   rectOutline,
@@ -178,5 +179,63 @@ describe('splitPolygonByLine', () => {
         else expect(s).toBe(sign);
       }
     }
+  });
+});
+
+/**
+ * The coverage map is where "what does a panel look like" is decided, so it is
+ * deliberately pure — the GPU side only uploads the buffer. The rasteriser is
+ * injected so this needs nothing from the engine.
+ */
+describe('panelMaskCoverage', () => {
+  // Stand-in for rasterizeContoursCoverage: fills the polygon's bounding box,
+  // which is exact for the axis-aligned rectangles used here.
+  const fillBox = (cov: Uint8Array, w: number, h: number, contours: Pt[][]) => {
+    for (const poly of contours) {
+      const x0 = Math.round(Math.min(...poly.map((p) => p.x)));
+      const x1 = Math.round(Math.max(...poly.map((p) => p.x)));
+      const y0 = Math.round(Math.min(...poly.map((p) => p.y)));
+      const y1 = Math.round(Math.max(...poly.map((p) => p.y)));
+      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) cov[y * w + x] = 255;
+      }
+    }
+  };
+  const at = (cov: Uint8Array, x: number, y: number, w = 200) => cov[y * w + x];
+
+  test('a panel with no gutter covers its whole outline', () => {
+    const cov = panelMaskCoverage(rectOutline({ x: 20, y: 20 }, { x: 120, y: 100 }), 0, 200, 150, fillBox)!;
+    expect(at(cov, 60, 60)).toBe(255);
+    expect(at(cov, 5, 5)).toBe(0);
+  });
+
+  /** A gutter is the gap BETWEEN panels, so each gives up half of it. */
+  test('the gutter is halved — each of a pair gives up half the gap', () => {
+    const cov = panelMaskCoverage(rectOutline({ x: 20, y: 20 }, { x: 120, y: 100 }), 20, 200, 150, fillBox)!;
+    expect(at(cov, 25, 60)).toBe(0);   // inside the outline, inside the half-gutter
+    expect(at(cov, 35, 60)).toBe(255); // past it
+  });
+
+  test('two neighbouring panels leave exactly one gutter between them', () => {
+    // The property that makes a page read correctly: split a frame, inset both
+    // halves by half the gutter, and the gap between them is the gutter itself.
+    const whole = rectOutline({ x: 0, y: 0 }, { x: 200, y: 100 });
+    const { left, right } = splitPolygonByLine(whole, { x: 100, y: -10 }, { x: 100, y: 110 });
+    const g = 20;
+    const li = insetPolygon(left, g / 2);
+    const ri = insetPolygon(right, g / 2);
+    const leftEdge = Math.max(...li.map((p) => p.x));
+    const rightEdge = Math.min(...ri.map((p) => p.x));
+    expect(rightEdge - leftEdge).toBeCloseTo(g, 6);
+  });
+
+  test('a frame thinner than its own gutter has no interior', () => {
+    expect(panelMaskCoverage(rectOutline({ x: 0, y: 0 }, { x: 100, y: 30 }), 80, 200, 150, fillBox)).toBeNull();
+  });
+
+  test('degenerate input returns null rather than throwing', () => {
+    expect(panelMaskCoverage([], 0, 200, 150, fillBox)).toBeNull();
+    expect(panelMaskCoverage(R, 0, 0, 150, fillBox)).toBeNull();
+    expect(panelMaskCoverage(R, 0, 200, 0, fillBox)).toBeNull();
   });
 });

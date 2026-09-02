@@ -89,3 +89,50 @@ describe('the loader restores what the writers store', () => {
     expect(read('engine/paint-engine.ts')).toMatch(/panel: isGroup\(n\) \? n\.panel : undefined/);
   });
 });
+
+/**
+ * The derived mask's lifecycle. It is never stored, so it must be rebuilt at
+ * every point the thing it derives from can change — and each of those is a
+ * silent failure if missed: a stale mask clips to the wrong frame, a leaked one
+ * holds a document-sized texture per deleted group.
+ *
+ * Pinned at source because it needs GL to exercise, and this repo has no
+ * headless WebGL.
+ */
+describe('the derived panel mask is rebuilt and released', () => {
+  const engine = read('engine/paint-engine.ts');
+  const compositor = read('engine/compositor.ts');
+
+  test('the compositor is handed a panels callback, like heights', () => {
+    expect(compositor).toMatch(/panels: \(\(groupId: string\) => WebGLTexture \| null\) \| null = null;/);
+    expect(engine).toMatch(/this\.compositor\.panels = /);
+  });
+
+  test('a group composite is clipped by its panel mask', () => {
+    // Reuses the same coverage multiply a layer mask uses — a panel needs no
+    // shader of its own, only a mask to hand it.
+    expect(compositor).toMatch(/this\.panels\?\.\(node\.id\)/);
+    expect(compositor).toMatch(/applyMaskTex\(tex, panelTex, doc\)/);
+  });
+
+  test('document resize prunes masks built at the old size', () => {
+    expect(engine).toMatch(/this\.panelRenderer\.prune\(/);
+  });
+
+  test('a lost context gets a fresh cache — the textures went with it', () => {
+    expect(engine.match(/new PanelRenderer\(gl\)/g)?.length).toBe(2); // constructor + restore
+  });
+
+  test('deleting a group releases its mask, and dispose frees them all', () => {
+    expect(engine).toMatch(/this\.panelRenderer\.release\(/);
+    expect(engine).toMatch(/this\.panelRenderer\.dispose\(\)/);
+  });
+
+  test('the mask is derived from the outline, never read from storage', () => {
+    // The contract that keeps group-mask persistence, history and UI out of
+    // scope: only the recipe travels.
+    const renderer = read('engine/panel/panel-renderer.ts');
+    expect(renderer).toMatch(/panelMaskCoverage\(/);
+    expect(renderer).not.toMatch(/maskTiles|maskPng/);
+  });
+});

@@ -75,6 +75,7 @@ import {
   flattenImage,
   previewAdjustmentParams,
   commitAdjustmentParams,
+  createPanelGrid,
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import {
@@ -1585,6 +1586,30 @@ const LayerPanel: Component = () => {
           >
             <CopyPlus size={ICON} />
           </button>
+          {/* Manga page layout (docs/manga-spec.md P6). A panel is a GROUP whose
+              contents are clipped to its frame, so art can overrun an edge and
+              simply stops there — the way it does on paper. */}
+          <select
+            class="layer-panel__panel-grid"
+            data-tip="Lay out a grid of manga panels over the page"
+            aria-label="Add panel grid"
+            value=""
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              e.currentTarget.value = '';
+              if (!v) return;
+              const [r, c] = v.split('x').map(Number);
+              createPanelGrid(r, c);
+            }}
+          >
+            <option value="">Panels…</option>
+            <option value="1x2">1 × 2</option>
+            <option value="2x1">2 × 1</option>
+            <option value="2x2">2 × 2</option>
+            <option value="3x1">3 × 1</option>
+            <option value="3x2">3 × 2</option>
+            <option value="4x2">4 × 2</option>
+          </select>
           <button class="button button--icon" data-tip="Add layer" aria-label="Add layer" onClick={() => addLayer()}>
             <Plus size={ICON} />
           </button>
