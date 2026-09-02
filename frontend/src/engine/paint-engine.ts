@@ -4927,6 +4927,9 @@ export class PaintEngine {
     const snaps = doomed.map((l) => ({
       layer: l,
       pixels: this.readLayerRegion(l, this.fullRect()),
+      // Destroying a layer frees its mask too, so undo needs those pixels or the
+      // layer comes back masked to nothing.
+      mask: this.snapshotLayerMask(l),
     }));
     for (const l of doomed) {
       destroyLayer(this.gl, l);
@@ -4936,9 +4939,9 @@ export class PaintEngine {
     this.fixActiveLayer();
     const after = this.captureStructure();
     this.history.push({
-      bytes: snaps.reduce((n, s) => n + s.pixels.byteLength, 64),
+      bytes: snaps.reduce((n, s) => n + s.pixels.byteLength + (s.mask?.byteLength ?? 0), 64),
       undo: () => {
-        for (const s of snaps) this.reviveLayer(s.layer, s.pixels);
+        for (const s of snaps) this.reviveLayer(s.layer, s.pixels, s.mask);
         this.restoreStructure(before);
       },
       redo: () => {
@@ -5018,21 +5021,14 @@ export class PaintEngine {
     );
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     // A non-destructive mask is part of how the layer looks, so it duplicates
-    // too. Snapshotted to the CPU rather than only blitted: undo destroys the
-    // copy's GL resources, so redo has to rebuild the mask from somewhere, and
-    // `reviveLayer` restores colour only.
-    const maskPixels = source.maskTexture ? this.readLayerRegion(source, this.fullRect(), true) : null;
-    // Captured now — a redo must reproduce the duplicate as it was made, not as
-    // the source happens to be by then.
-    const maskActive = source.maskActive;
-    const maskEnabled = source.maskEnabled;
-    const restoreMask = () => {
-      if (!maskPixels) return;
+    // too. Snapshotted to the CPU rather than only blitted, because undo
+    // destroys the copy's GL resources and redo rebuilds from this.
+    const maskPixels = this.snapshotLayerMask(source);
+    if (maskPixels) {
       this.materializeMask(copy, maskPixels);
-      copy.maskActive = maskActive;
-      copy.maskEnabled = maskEnabled;
-    };
-    restoreMask();
+      copy.maskActive = source.maskActive;
+      copy.maskEnabled = source.maskEnabled;
+    }
     this.heightRenderer.copy(source.id, copy.id); // impasto relief duplicates too
     const index = loc.index + 1;
     loc.container.splice(index, 0, copy);
@@ -5041,15 +5037,11 @@ export class PaintEngine {
     this.history.push({
       bytes: pixels.byteLength + (maskPixels?.byteLength ?? 0),
       undo: () => {
-        // Mask first: `destroyNodeMask` clears the fields as well as freeing
-        // them, so `destroyLayer` then has nothing stale to free twice.
-        this.destroyNodeMask(copy);
         destroyLayer(this.gl, copy);
         this.removeNode(copy.id);
       },
       redo: () => {
-        this.reviveLayer(copy, pixels);
-        restoreMask();
+        this.reviveLayer(copy, pixels, maskPixels);
         this.containerOf(parentId)?.splice(index, 0, copy);
         this.activeLayerId = copy.id;
         this.layersChanged();
@@ -5288,6 +5280,8 @@ export class PaintEngine {
     const index = loc.index;
     const lowerBefore = this.readLayerRegion(lower, this.fullRect());
     const upperPixels = this.readLayerRegion(upper, this.fullRect());
+    // `upper` is destroyed below, mask and all, so undo needs its mask pixels.
+    const upperMask = this.snapshotLayerMask(upper);
 
     const blend = () => {
       if (!(upper.visible && upper.opacity > 0)) return;
@@ -5325,11 +5319,11 @@ export class PaintEngine {
     loc.container.splice(loc.index, 1);
     this.activeLayerId = lower.id;
     this.history.push({
-      bytes: lowerBefore.byteLength + upperPixels.byteLength,
+      bytes: lowerBefore.byteLength + upperPixels.byteLength + (upperMask?.byteLength ?? 0),
       undo: () => {
         this.writeLayerRegion(lower, this.fullRect(), lowerBefore);
         setObjectSpecs(lower, lowerSpecs);
-        this.reviveLayer(upper, upperPixels);
+        this.reviveLayer(upper, upperPixels, upperMask);
         this.containerOf(parentId)?.splice(index, 0, upper);
         this.activeLayerId = upper.id;
         this.layersChanged();
@@ -5855,11 +5849,33 @@ export class PaintEngine {
    * Give a (previously destroyed) layer fresh GPU resources — into the SAME
    * object so older history entries holding it stay valid.
    */
-  private reviveLayer(layer: Layer, pixels: Uint8Array | Float32Array | null): void {
+  private reviveLayer(
+    layer: Layer,
+    pixels: Uint8Array | Float32Array | null,
+    maskPixels: Uint8Array | Float32Array | null = null,
+  ): void {
     const fresh = createLayer(this.gl, this.doc.width, this.doc.height, layer.name);
     layer.texture = fresh.texture;
     layer.framebuffer = fresh.framebuffer;
     if (pixels) this.writeLayerRegion(layer, this.fullRect(), pixels);
+    // `destroyLayer` frees the mask as well but leaves the handles on the node,
+    // so a revived layer was pointing at a *deleted* texture: WebGL logs
+    // INVALID_OPERATION on every bind and samples it as black, i.e. a mask that
+    // hides everything, so the layer came back invisible. Clear the handles
+    // unconditionally — a caller with no snapshot then gets a layer with no
+    // mask, which is wrong but harmless, rather than a dangling one — and
+    // rebuild for real when the caller kept the pixels. `maskActive` /
+    // `maskEnabled` are plain fields and survive on their own.
+    layer.maskTexture = undefined;
+    layer.maskFramebuffer = undefined;
+    if (maskPixels) this.materializeMask(layer, maskPixels);
+  }
+
+  /** Mask pixels of a layer that is about to be destroyed, or null if it has no
+   *  mask — the companion snapshot to `reviveLayer`'s third argument. (Distinct
+   *  from `snapshotMask`, which snapshots the *selection* mask.) */
+  private snapshotLayerMask(layer: Layer): Uint8Array | Float32Array | null {
+    return layer.maskTexture ? this.readLayerRegion(layer, this.fullRect(), true) : null;
   }
 
   /** Shallow snapshot of the tree shape (node refs, not pixels). */
