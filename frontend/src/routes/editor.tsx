@@ -1,5 +1,6 @@
 import { A, Navigate, useNavigate, useParams } from '@solidjs/router';
 import { animMetaOf } from '../engine/animation-meta';
+import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { Component, JSX } from 'solid-js';
 import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
 import Circle from 'lucide-solid/icons/circle';
@@ -183,6 +184,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       metallic: n.metallic,
       inheritAlpha: n.inheritAlpha ?? false,
       ...animMetaOf(n),
+      ...panelMetaOf(n),
       // Back-compat: old docs stored a single `text`; lift into `texts`.
       texts: n.texts ?? (n.text ? [n.text] : undefined),
       paths: n.paths,

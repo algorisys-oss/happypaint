@@ -54,6 +54,48 @@ async function roundTrip(nodes: FileLayerData[]) {
  * Absent means enabled (the compositor tests `maskEnabled !== false`), so the
  * "stays absent" case below is what keeps existing files byte-identical.
  */
+/**
+ * Panels ride on GROUPS, and a group branch that forgets a field is this
+ * project's most-repeated bug — `.happypaint` alone has dropped animation
+ * fields at five points. So the native format gets a real round trip rather
+ * than only a source-level pin.
+ */
+describe('panels survive the file', () => {
+  const panel = {
+    outline: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 80 }, { x: 0, y: 80 }],
+    gutter: 16,
+    border: 4,
+    borderColor: '#000000',
+  };
+
+  test('a panel group keeps its outline, gutter and border', async () => {
+    const out = await roundTrip([group('p1', [leaf('art')], { panel })]);
+    expect(out.nodes[0].panel).toEqual(panel);
+  });
+
+  test('the outline survives point for point', async () => {
+    // A polygon is an array of objects — the shape a shallow copy quietly
+    // shares and a lossy serializer quietly truncates.
+    const out = await roundTrip([group('p1', [leaf('art')], { panel })]);
+    expect(out.nodes[0].panel?.outline).toHaveLength(4);
+    expect(out.nodes[0].panel?.outline[2]).toEqual({ x: 100, y: 80 });
+  });
+
+  test('a plain group gains no panel key', async () => {
+    const out = await roundTrip([group('g', [leaf('a')])]);
+    expect(out.nodes[0].panel).toBeUndefined();
+  });
+
+  test('panels and animation metadata coexist on the same group', async () => {
+    // A TRACK is a group too, so both one-place spreads land on the same branch
+    // — the place where one of them is most likely to be dropped.
+    const out = await roundTrip([group('p1', [leaf('a')], { panel, animTrack: true, holdFrames: 3 })]);
+    expect(out.nodes[0].panel?.gutter).toBe(16);
+    expect(out.nodes[0].animTrack).toBe(true);
+    expect(out.nodes[0].holdFrames).toBe(3);
+  });
+});
+
 describe('mask enable/disable survives the file', () => {
   test('a disabled mask comes back disabled', async () => {
     const out = await roundTrip([leaf('a', { maskEnabled: false })]);

@@ -72,6 +72,7 @@ import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
 import type { PathSpec } from './stroke/bezier-path';
+import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
 import { flattenSubpath } from './stroke/bezier-path';
 import type { Size, ViewportState } from '../utils/coords';
 
@@ -135,6 +136,9 @@ export interface InitialNode {
   /** Present ⇒ rebuild as a non-destructive adjustment layer. */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
+   *  DERIVED from the outline and never stored — only the recipe travels. */
+  panel?: PanelSpec;
   children?: InitialNode[];
 }
 
@@ -236,6 +240,9 @@ export interface LayerMeta {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
+   *  DERIVED from the outline and never stored — only the recipe travels. */
+  panel?: PanelSpec;
   children?: LayerMeta[];
   /** Present & non-empty ⇒ a text (vector/object) layer; the editable objects. */
   texts?: TextSpec[];
@@ -290,6 +297,9 @@ export interface SerializedNode {
   /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
+   *  DERIVED from the outline and never stored — only the recipe travels. */
+  panel?: PanelSpec;
   children?: SerializedNode[];
 }
 
@@ -342,6 +352,9 @@ export interface FileLayerData {
   /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
+   *  DERIVED from the outline and never stored — only the recipe travels. */
+  panel?: PanelSpec;
   children?: FileLayerData[];
 }
 
@@ -3275,6 +3288,7 @@ export class PaintEngine {
       animStart: n.animStart,
       animRole: n.animRole,
       children: isGroup(n) ? n.children.map(meta) : undefined,
+      panel: isGroup(n) ? n.panel : undefined,
       texts: isGroup(n) ? undefined : n.texts,
       paths: isGroup(n) ? undefined : n.paths,
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
@@ -5632,6 +5646,7 @@ export class PaintEngine {
           opacity: node.opacity,
           blendMode: node.blendMode,
           ...animMetaOf(node),
+          ...panelMetaOf(node),
           children,
         });
       } else {
@@ -5657,8 +5672,9 @@ export class PaintEngine {
           id: node.id, name: node.name, visible: node.visible,
           opacity: node.opacity, blendMode: node.blendMode,
           // A TRACK is a group, so the animation fields ride on groups too —
-          // without them a saved exposure sheet reopens as a flipbook.
-          ...animMetaOf(node), children,
+          // without them a saved exposure sheet reopens as a flipbook. Panels
+          // are group-only for the same structural reason.
+          ...animMetaOf(node), ...panelMetaOf(node), children,
         };
       }
       const maskPng = await this.maskToBlob(node);
@@ -5730,8 +5746,9 @@ export class PaintEngine {
           id: node.id, name: node.name, visible: node.visible,
           opacity: node.opacity, blendMode: node.blendMode,
           // Same as above: the track group carries the row's identity, so it
-          // has to survive the file or the timeline reopens flattened.
-          ...animMetaOf(node), children,
+          // has to survive the file or the timeline reopens flattened. Panels
+          // ride the same branch.
+          ...animMetaOf(node), ...panelMetaOf(node), children,
         };
       }
       const maskTiles = node.maskTexture ? await this.layerTiles(node, true) : undefined;
@@ -5899,6 +5916,7 @@ export class PaintEngine {
       group.animTrack = s.animTrack;
       group.animStart = s.animStart;
       group.animRole = s.animRole;
+      group.panel = s.panel;
       group.children = s.children.map(buildLayer);
       return group;
     });

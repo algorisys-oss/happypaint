@@ -1,5 +1,6 @@
 import type { FileLayerData, InitialNode } from '../engine/paint-engine';
 import { animMetaOf } from '../engine/animation-meta';
+import { panelMetaOf } from '../engine/panel/panel-meta';
 import { decodeHeightField } from '../engine/wet/height-codec';
 import type { RecCommand } from '../engine/recording/recorder';
 
@@ -38,7 +39,7 @@ export async function fileLayersToInitial(
       for (const c of n.children) children.push(await conv(c));
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), children,
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), children,
       };
     }
     const node: InitialNode = {

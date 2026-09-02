@@ -91,6 +91,7 @@ describe('object-spec carriers', () => {
       // out of scope by construction.
       animTrack: /isGroup\(loc\.node\)\) return/,
       children: /isGroup\(loc\.node\)\) return/,
+      panel: /isGroup\(loc\.node\)\) return/,
     };
 
     // The list `layerMeta` publishes — everything the rest of the app is told a
@@ -158,6 +159,7 @@ describe('serializeLayer persists every field that defines a layer', () => {
     maskActive: 'transient editing state (which of layer/mask you are painting), reset on open',
     animTrack: 'groups only — this is the layer branch; the group branch spreads animMetaOf',
     children: 'groups only, by definition',
+    panel: 'groups only — the group branches spread panelMetaOf (see panel-carriers.test.ts)',
   };
 
   test('every published field is written, or exempt with a reason', () => {

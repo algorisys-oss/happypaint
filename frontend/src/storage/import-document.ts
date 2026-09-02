@@ -5,6 +5,7 @@
  */
 
 import { animMetaOf } from '../engine/animation-meta';
+import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { StoredNode } from './document-db';
 import { putDocument } from './document-db';
 import { decodeHappyPaint } from './happypaint-file';
@@ -22,7 +23,7 @@ export async function decodedToStored(
     if (n.children) {
       out.push({
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n),
         children: await decodedToStored(n.children, width, height),
       });
       continue;

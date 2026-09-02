@@ -1,4 +1,5 @@
 import { animMetaOf } from '../engine/animation-meta';
+import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { RecCommand, RecInteraction, Recording } from '../engine/recording/recorder';
 
@@ -48,6 +49,8 @@ interface ManifestNode {
   adjustmentParams?: FileLayerData['adjustmentParams'];
   bbox?: FileLayerData['bbox'];
   chunk?: ChunkRef;
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. */
+  panel?: FileLayerData['panel'];
   children?: ManifestNode[];
 }
 
@@ -86,7 +89,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), children: n.children.map(toNode),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), children: n.children.map(toNode),
       };
     }
     const m: ManifestNode = {
@@ -153,7 +156,7 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
     n.children
       ? {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-          blendMode: n.blendMode, ...animMetaOf(n), children: n.children.map(toLayer),
+          blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), children: n.children.map(toLayer),
         }
       : {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,

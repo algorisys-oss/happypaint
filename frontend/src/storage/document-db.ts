@@ -3,6 +3,7 @@ import type { BlendMode } from '../engine/layer';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
+import type { PanelSpec } from '../engine/panel/panel-meta';
 import { createWriteBarrier } from './write-barrier';
 
 /**
@@ -68,6 +69,9 @@ export interface StoredNode {
   /** Present ⇒ a non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
+   *  DERIVED from the outline and never stored — only the recipe travels. */
+  panel?: PanelSpec;
   /** Present ⇒ this node is a group (single-level). */
   children?: StoredNode[];
 }

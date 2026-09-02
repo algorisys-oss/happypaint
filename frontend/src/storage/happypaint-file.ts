@@ -4,6 +4,8 @@ import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
+import { animMetaOf } from '../engine/animation-meta';
+import { panelMetaOf, type PanelSpec } from '../engine/panel/panel-meta';
 import { DEFAULT_DPI, type StoredAnimation, type StoredGuides } from './document-db';
 
 /**
@@ -114,6 +116,9 @@ interface ManifestNode {
   /** Present ⇒ non-destructive adjustment layer (carries no pixel chunk) (v5+). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
+   *  DERIVED from the outline and never stored — only the recipe travels. */
+  panel?: PanelSpec;
   children?: ManifestNode[];
 }
 
@@ -179,6 +184,9 @@ export interface DecodedNode {
   /** Present ⇒ non-destructive adjustment layer. */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
+   *  DERIVED from the outline and never stored — only the recipe travels. */
+  panel?: PanelSpec;
   children?: DecodedNode[];
 }
 
@@ -235,14 +243,13 @@ export async function encodeHappyPaint(
         blendMode: n.blendMode,
         // The decoder reads these off groups (a TRACK is a group); writing them
         // is what makes an exposure sheet survive a save (docs/animation-tracks-spec.md).
-        holdFrames: n.holdFrames, animTrack: n.animTrack, animStart: n.animStart,
-        animRole: n.animRole, children: n.children.map(toManifestNode),
+        ...animMetaOf(n), ...panelMetaOf(n), children: n.children.map(toManifestNode),
       };
     }
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, holdFrames: n.holdFrames, animStart: n.animStart, animRole: n.animRole, texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
       maskEnabled: n.maskEnabled,
     };
@@ -307,7 +314,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, holdFrames: n.holdFrames, animTrack: n.animTrack, animStart: n.animStart, animRole: n.animRole, children: n.children.map(toDecoded),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), children: n.children.map(toDecoded),
       };
     }
     const png = slice(n.chunk, 'image/png');
@@ -321,7 +328,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
-      holdFrames: n.holdFrames, animTrack: n.animTrack, animStart: n.animStart, animRole: n.animRole,
+      ...animMetaOf(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,

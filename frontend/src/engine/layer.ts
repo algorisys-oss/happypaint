@@ -2,6 +2,7 @@ import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-
 import { createFramebuffer, createTexture } from './renderer/gl-utils';
 import type { TextSpec } from './text/text-renderer';
 import type { PathSpec } from './stroke/bezier-path';
+import type { PanelSpec } from './panel/panel-meta';
 
 /**
  * Layer — a single paintable bitmap, stored as a GPU texture with a
@@ -147,6 +148,9 @@ export interface LayerGroup {
   opacity: number;
   blendMode: BlendMode;
   /** Bottom-to-top. */
+  /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
+   *  DERIVED from `outline` and never stored — only the recipe travels. */
+  panel?: PanelSpec;
   children: Layer[];
 }
 
