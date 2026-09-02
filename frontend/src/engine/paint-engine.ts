@@ -67,7 +67,7 @@ import {
   type ColorSpace,
 } from './renderer/gl-utils';
 import type { SelMode, SelPoint } from './selection/selection';
-import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, rasterizePolygonCoverage, rasterizeContoursEvenOdd, smoothMask } from './selection/selection';
+import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, rasterizePolygonCoverage, rasterizeContoursCoverage, smoothMask } from './selection/selection';
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
@@ -4105,17 +4105,21 @@ export class PaintEngine {
     }
     if (contours.length === 0) return;
 
-    const mask = new Uint8Array(w * h);
-    rasterizeContoursEvenOdd(mask, w, h, contours);
+    // Coverage, not a binary mask: a path fill sits next to brush strokes that
+    // are already antialiased, so a hard-edged fill reads as the odd one out.
+    // The contours share one even-odd tally, so a nested subpath is a hole.
+    const cov = new Uint8Array(w * h);
+    rasterizeContoursCoverage(cov, w, h, contours);
 
-    // Bounds of the filled region (skip the readback/write if empty).
+    // Bounds of the filled region (skip the readback/write if empty). Any
+    // non-zero coverage counts — the soft edge is part of the fill.
     let minX = w;
     let minY = h;
     let maxX = -1;
     let maxY = -1;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        if (!mask[y * w + x]) continue;
+        if (!cov[y * w + x]) continue;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -4130,21 +4134,22 @@ export class PaintEngine {
     const FULL = float ? 1 : 255;
     const enc = (v: number) => (float ? v : Math.round(v));
     const c = float ? rgbToLinear(f.color) : f.color; // scene-linear docs store linear-light
-    const fa = Math.max(0, Math.min(1, f.opacity));
-    const inv = 1 - fa;
-    // Premultiplied source-over: out = fillPremult + dst·(1 − fillAlpha).
-    const fr = c[0] * FULL * fa;
-    const fg = c[1] * FULL * fa;
-    const fb = c[2] * FULL * fa;
-    const faFull = FULL * fa;
+    const fillOpacity = Math.max(0, Math.min(1, f.opacity));
+    // Premultiplied source-over: out = fillPremult + dst·(1 − alpha), where the
+    // alpha is the fill's opacity scaled by that pixel's coverage — so an edge
+    // pixel blends in proportion to how much of it the path actually covers.
     for (let y = 0; y < rect.height; y++) {
       for (let x = 0; x < rect.width; x++) {
-        if (!mask[(rect.y + y) * w + (rect.x + x)]) continue;
+        const coverage = cov[(rect.y + y) * w + (rect.x + x)];
+        if (!coverage) continue;
+        const a = fillOpacity * (coverage / 255);
+        const inv = 1 - a;
+        const aFull = FULL * a;
         const i = (y * rect.width + x) * 4;
-        pixels[i] = enc(fr + pixels[i] * inv);
-        pixels[i + 1] = enc(fg + pixels[i + 1] * inv);
-        pixels[i + 2] = enc(fb + pixels[i + 2] * inv);
-        pixels[i + 3] = enc(faFull + pixels[i + 3] * inv);
+        pixels[i] = enc(c[0] * aFull + pixels[i] * inv);
+        pixels[i + 1] = enc(c[1] * aFull + pixels[i + 1] * inv);
+        pixels[i + 2] = enc(c[2] * aFull + pixels[i + 2] * inv);
+        pixels[i + 3] = enc(aFull + pixels[i + 3] * inv);
       }
     }
     this.writeLayerRegion(layer, rect, pixels);

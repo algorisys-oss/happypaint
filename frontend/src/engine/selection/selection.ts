@@ -189,6 +189,96 @@ export function rasterizeContoursEvenOdd(
   }
 }
 
+/**
+ * Anti-aliased sibling of `rasterizeContoursEvenOdd`: even-odd fill across
+ * *multiple* closed contours into a 0..255 coverage map. This is what a vector
+ * path fill needs, and neither neighbour above provides it:
+ *
+ *  - `rasterizeContoursEvenOdd` shares one scanline tally across every contour,
+ *    so a nested subpath cancels to a hole — but it writes a hard 0/1 mask, so
+ *    a closed Pen fill gets stair-stepped edges beside the brush's smooth ones.
+ *  - `rasterizePolygonCoverage` is antialiased but per-polygon, and merges with
+ *    max, so calling it once per contour *unions* them and a hole fills solid.
+ *
+ * So crossings from every contour go into one tally (the even-odd half) and
+ * spans accumulate their exact x overlap over 4 sub-scanlines (the coverage
+ * half). Like `rasterizePolygonCoverage` the result merges into `cov` with
+ * **max**, so a second call unions rather than double-darkening a soft edge.
+ */
+export function rasterizeContoursCoverage(
+  cov: Uint8Array,
+  width: number,
+  height: number,
+  contours: SelPoint[][],
+): void {
+  // A contour needs three points to bound any area. (Skipping them is only
+  // tidiness: a two-point contour contributes a pair of crossings at the same x,
+  // which pairs into a zero-width span and adds nothing either way.)
+  const closed = contours.filter((c) => c.length >= 3);
+  if (closed.length === 0) return;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const c of closed) {
+    for (const p of c) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+  }
+  const x0 = Math.max(0, Math.floor(minX));
+  const x1 = Math.min(width - 1, Math.ceil(maxX));
+  const y0 = Math.max(0, Math.floor(minY));
+  const y1 = Math.min(height - 1, Math.ceil(maxY));
+  if (x1 < x0 || y1 < y0) return; // entirely off-canvas
+
+  const row = new Float32Array(x1 - x0 + 1);
+  const share = 1 / COVERAGE_SUBSAMPLES;
+  const xs: number[] = [];
+
+  for (let y = y0; y <= y1; y++) {
+    row.fill(0);
+    for (let s = 0; s < COVERAGE_SUBSAMPLES; s++) {
+      const cy = y + (s + 0.5) * share;
+      xs.length = 0;
+      // One tally for every contour — this is what makes a nested subpath a
+      // hole rather than a second filled island.
+      for (const pts of closed) {
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const a = pts[j];
+          const b = pts[i];
+          if (a.y <= cy === b.y <= cy) continue; // edge doesn't cross this sub-scanline
+          xs.push(a.x + ((cy - a.y) / (b.y - a.y)) * (b.x - a.x));
+        }
+      }
+      if (xs.length < 2) continue;
+      xs.sort((p, q) => p - q);
+      // Even-odd pairing gives disjoint spans, so a span may be accumulated
+      // without worrying about double-counting within this sub-scanline.
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const sx = Math.max(x0, xs[k]);
+        const ex = Math.min(x1 + 1, xs[k + 1]);
+        if (ex <= sx) continue;
+        const pxEnd = Math.ceil(ex) - 1;
+        for (let px = Math.floor(sx); px <= pxEnd; px++) {
+          const overlap = Math.min(px + 1, ex) - Math.max(px, sx);
+          if (overlap > 0) row[px - x0] += overlap * share;
+        }
+      }
+    }
+    const base = y * width;
+    for (let x = x0; x <= x1; x++) {
+      const v = row[x - x0];
+      if (v <= 0) continue;
+      const a = v >= 1 ? 255 : Math.round(v * 255);
+      if (a > cov[base + x]) cov[base + x] = a;
+    }
+  }
+}
+
 export function rectPolygon(a: SelPoint, b: SelPoint): SelPoint[] {
   return [
     { x: a.x, y: a.y },
