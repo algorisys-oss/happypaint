@@ -192,3 +192,61 @@ describe('serializeLayer persists every field that defines a layer', () => {
     expect(engine).toMatch(/layer\.maskEnabled = s\.maskEnabled/);
   });
 });
+
+/**
+ * Two more carriers from the same audit, both fixed in v0.173.9.
+ *
+ * The document-open path built its layers without `id`, so every layer was
+ * minted a fresh UUID on open even though ids are stable in storage and
+ * `InitialNode.id` documents itself as "preserved on load when present". The
+ * visible cost was that the saved workspace's `activeLayerId` could never match
+ * again, so that restore silently never fired.
+ *
+ * The recording container carried a hand-written subset of `FileLayerData` and
+ * dropped masks, `metallic`, impasto relief and every animation field — so a
+ * replay of a session that began from a masked or metallic document rendered
+ * nothing like it. Its *group* branch dropped the animation fields too, the
+ * exact bug `animation-meta.ts` was written to prevent.
+ */
+describe('document open preserves layer ids', () => {
+  test('decodeNode carries the stored id through to the engine', () => {
+    const editor = read('routes/editor.tsx');
+    const common = editor.slice(editor.indexOf('const common = {'), editor.indexOf('if (n.children)'));
+    expect(common).toMatch(/\bid: n\.id\b/);
+  });
+});
+
+describe('the recording container round-trips a whole layer', () => {
+  const recFile = read('storage/recording-file.ts');
+  const writer = recFile.slice(recFile.indexOf('export async function encodeRecording'), recFile.indexOf('export async function decodeRecording'));
+  const reader = recFile.slice(recFile.indexOf('export async function decodeRecording'));
+
+  /** Fields whose absence changes how a replayed layer LOOKS. */
+  const mustRoundTrip = ['metallic', 'maskEnabled', 'mask', 'height'];
+
+  for (const field of mustRoundTrip) {
+    test(`${field} is both written and read back`, () => {
+      // A field in the writer but not the reader round-trips to nothing, which
+      // is exactly how this class of bug hides.
+      expect(writer).toMatch(new RegExp(`\\b${field}\\b`));
+      expect(reader).toMatch(new RegExp(`\\b${field}\\b`));
+    });
+  }
+
+  test('animation metadata rides the one-place spread on BOTH node kinds', () => {
+    // Four call sites: group + layer, in the writer and in the reader. A group
+    // is what a TRACK is, so hand-copying the layer branch alone loses the
+    // exposure sheet — the original animation-meta bug, one container over.
+    expect(recFile.match(/animMetaOf\(n\)/g)?.length).toBe(4);
+    expect(writer.match(/animMetaOf\(n\)/g)?.length).toBe(2);
+    expect(reader.match(/animMetaOf\(n\)/g)?.length).toBe(2);
+  });
+
+  test('the replay bridge carries them into the engine too', () => {
+    // The container can be perfect and still lose everything at the last hop.
+    const replay = read('storage/recording-replay.ts');
+    expect(replay).toMatch(/metallic: n\.metallic/);
+    expect(replay).toMatch(/maskEnabled: n\.maskEnabled/);
+    expect(replay.match(/animMetaOf\(n\)/g)?.length).toBe(2);
+  });
+});

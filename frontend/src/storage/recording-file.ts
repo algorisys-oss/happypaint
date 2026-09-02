@@ -1,3 +1,4 @@
+import { animMetaOf } from '../engine/animation-meta';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { RecCommand, RecInteraction, Recording } from '../engine/recording/recorder';
 
@@ -30,6 +31,17 @@ interface ManifestNode {
   locked?: boolean;
   alphaLock?: boolean;
   inheritAlpha?: boolean;
+  metallic?: FileLayerData['metallic'];
+  /** Animation metadata — on groups too (a TRACK is a group). */
+  holdFrames?: FileLayerData['holdFrames'];
+  animTrack?: FileLayerData['animTrack'];
+  animStart?: FileLayerData['animStart'];
+  animRole?: FileLayerData['animRole'];
+  /** Mask coverage, full-canvas PNG; `maskEnabled` false ⇒ the artist bypassed it. */
+  mask?: ChunkRef;
+  maskEnabled?: FileLayerData['maskEnabled'];
+  /** Impasto relief height field, full-canvas PNG (R packed 16-bit). */
+  height?: ChunkRef;
   texts?: FileLayerData['texts'];
   paths?: FileLayerData['paths'];
   adjustmentKind?: FileLayerData['adjustmentKind'];
@@ -74,7 +86,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, children: n.children.map(toNode),
+        blendMode: n.blendMode, ...animMetaOf(n), children: n.children.map(toNode),
       };
     }
     const m: ManifestNode = {
@@ -82,11 +94,17 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n),
     };
     if (n.png && n.bbox) {
       m.bbox = n.bbox;
       m.chunk = push(n.png);
     }
+    // A replay starts from these layers, so anything that changes how they look
+    // has to travel with them — a masked or impasto layer replayed without its
+    // mask or relief renders nothing like the session being replayed.
+    if (n.maskPng) m.mask = push(n.maskPng);
+    if (n.heightPng) m.height = push(n.heightPng);
     return m;
   };
 
@@ -135,14 +153,16 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
     n.children
       ? {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-          blendMode: n.blendMode, children: n.children.map(toLayer),
+          blendMode: n.blendMode, ...animMetaOf(n), children: n.children.map(toLayer),
         }
       : {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
           blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
           alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
-      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+          adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+          metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n),
           bbox: n.bbox, png: slice(n.chunk),
+          maskPng: slice(n.mask), heightPng: slice(n.height),
         };
 
   return {

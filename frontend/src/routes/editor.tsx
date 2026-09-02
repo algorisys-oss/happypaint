@@ -169,6 +169,10 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
 
   const decodeNode = async (n: (typeof stored.data.layers)[number]): Promise<InitialNode | null> => {
     const common = {
+      // Keep the stored id: `InitialNode.id` is "preserved on load when
+      // present", and without it every layer is minted a fresh UUID on open,
+      // so the workspace's remembered `activeLayerId` can never match again.
+      id: n.id,
       name: n.name,
       visible: n.visible,
       opacity: n.opacity,

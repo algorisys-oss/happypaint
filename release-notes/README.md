@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.173.9](0.173.9.md) — Recordings replay faithfully, and your layer selection sticks
 - [0.173.8](0.173.8.md) — A disabled mask stays disabled
 - [0.173.7](0.173.7.md) — Pen fills get smooth edges
 - [0.173.6](0.173.6.md) — Undo brings masked layers back properly

@@ -1,4 +1,5 @@
 import type { FileLayerData, InitialNode } from '../engine/paint-engine';
+import { animMetaOf } from '../engine/animation-meta';
 import { decodeHeightField } from '../engine/wet/height-codec';
 import type { RecCommand } from '../engine/recording/recorder';
 
@@ -37,7 +38,7 @@ export async function fileLayersToInitial(
       for (const c of n.children) children.push(await conv(c));
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, children,
+        blendMode: n.blendMode, ...animMetaOf(n), children,
       };
     }
     const node: InitialNode = {
@@ -45,6 +46,7 @@ export async function fileLayersToInitial(
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n),
     };
     // Place the bbox-cropped PNG back onto a full-document canvas → a bitmap the
     // engine uploads as the layer's starting pixels.
