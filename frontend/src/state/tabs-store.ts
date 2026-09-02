@@ -5,6 +5,7 @@ import {
   closeTab,
   cycleTab,
   openTab,
+  replaceTab,
   pruneTabs,
   type TabsState,
 } from './tabs';
@@ -71,6 +72,18 @@ function commit(next: TabsState): void {
 export function openDocumentTab(id: string, name?: string): void {
   if (name) rememberTabName(id, name);
   commit(openTab(current(), id, untrack(() => settingsState.maxOpenTabs)));
+}
+
+/**
+ * Turn a page: swap one document for another IN PLACE, keeping the tab's
+ * position and recency (docs/manga-spec.md P5).
+ *
+ * A book must occupy ONE tab for its life. Close-then-open would put each page
+ * at the far right, shuffle the strip under the pointer on every turn, and — at
+ * the 6/12 cap — evict every other document you had open after six page turns.
+ */
+export function turnDocumentTab(from: string, to: string): void {
+  commit(replaceTab(current(), from, to));
 }
 
 export function activateDocumentTab(id: string): void {

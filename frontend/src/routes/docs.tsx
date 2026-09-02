@@ -441,6 +441,27 @@ const Docs: Component = () => {
             adjust individual lines with the Pen tool. Run them again for a new
             random arrangement.
             <br />
+            <strong>Books.</strong> A manga chapter is more than one page, so
+            the gallery has <strong>New book</strong> beside New drawing: pick a
+            size the way you would for a drawing and you get a multi-page
+            project with its first page ready. A <strong>page bar</strong>
+            appears under the tabs — arrows to turn, numbered pages to jump
+            straight to one, and <strong>+</strong> to add a page at the end.
+            Every page you add is made from the book's own spec, so a page added
+            in chapter three matches page one in size, resolution, depth and
+            paper. A book keeps <strong>one tab</strong> however far you flip,
+            so opening a chapter never pushes your other drawings out of the
+            strip. <strong>File → Save book</strong> writes the whole thing as a{' '}
+            <strong>.happypaint-book</strong>, and Open file takes it back —
+            that file is an ordinary zip, so you can unzip it anywhere and find
+            one <em>.happypaint</em> per page, numbered in reading order. Pages
+            are ordinary drawings, which is what makes every other feature in
+            this manual work on them; they show up in the gallery too. One thing
+            to know: <strong>undo does not carry across a page turn</strong> —
+            each page is its own canvas with its own history, exactly as tabs
+            already work. Your artwork is never at risk, because the page you
+            are leaving is saved before the turn.
+            <br />
             <strong>Panels.</strong> The <strong>Panel</strong> tool in the tool
             dock draws them: drag anywhere on the page for a new frame, and drag{' '}
             <em>across an existing frame</em> to cut it in two — where the drag

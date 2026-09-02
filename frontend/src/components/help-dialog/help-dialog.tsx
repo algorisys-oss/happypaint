@@ -181,6 +181,18 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Books (multi-page)',
+    rows: [
+      ['New book (gallery)', 'A multi-page project — pick a size and you get a book with page one'],
+      ['Page bar', 'Under the tabs: ‹ › to turn, numbered pages to jump, + to add one at the end'],
+      ['One tab per book', 'Turning pages never opens more tabs, so your other drawings stay open'],
+      ['File → Save book', 'Writes a .happypaint-book with every page — an ordinary zip of .happypaint files'],
+      ['Open file', 'Takes a .happypaint-book straight back, pages and order intact'],
+      ['Pages are drawings', 'Every per-drawing feature works per-page; a page also shows in the gallery'],
+      ['Undo and page turns', "Each page has its own history, like tabs — turning a page starts fresh (your work is saved first)"],
+    ],
+  },
+  {
     title: 'Panel (manga)',
     rows: [
       ['Drag on bare page', 'Draws a panel — a group with an empty Art layer inside, plus its border'],

@@ -1083,7 +1083,7 @@ body {
   /* …and below the open-documents strip when it's shown. The strip is layout;
      this dock is an overlay anchored to the top, so its origin has to move down
      by the strip's height or it lands on top of the first tab. */
-  top: calc(var(--topbar-h, 52px) + var(--doc-tabs-h, 0px) + 4px);
+  top: calc(var(--topbar-h, 52px) + var(--doc-tabs-h, 0px) + var(--page-bar-h, 0px) + 4px);
   /* Default spot shifts right when a left dock zone is open (the editor root
      sets --left-dock-w) so the tool dock never covers a docked panel; a
      user-dragged position applies inline and overrides this. */
@@ -3155,7 +3155,7 @@ select.toolbar__fill-select {
    floating dock (no re-mount — drags stay alive); the editor reserves stage
    space via --rail-left/right so nothing is covered. */
 .toolbar--rail {
-  top: calc(var(--topbar-h, 52px) + var(--doc-tabs-h, 0px));
+  top: calc(var(--topbar-h, 52px) + var(--doc-tabs-h, 0px) + var(--page-bar-h, 0px));
   bottom: 40px;
   border-radius: 0;
   overflow-y: auto;
@@ -4815,4 +4815,49 @@ select.toolbar__fill-select {
   padding: 0.15rem 0.3rem;
   font: inherit;
   font-variant-numeric: tabular-nums;
+}
+
+/* Books (docs/manga-spec.md P5) — a row above the drawings grid. */
+.gallery__section-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+.gallery__books {
+  margin-bottom: 20px;
+}
+
+.gallery__book-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.book-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.15));
+  border-radius: 8px;
+  background: var(--panel-bg, rgba(0, 0, 0, 0.02));
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.book-card:hover {
+  background: var(--hover-bg, rgba(0, 0, 0, 0.06));
+}
+
+.book-card__name {
+  font-weight: 600;
+}
+
+.book-card__pages {
+  font-size: 12px;
+  opacity: 0.7;
 }

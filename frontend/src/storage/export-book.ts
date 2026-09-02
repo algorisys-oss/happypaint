@@ -1,0 +1,76 @@
+import { getDocument, getProject, type StoredProject } from './document-db';
+import { encodeHappyPaint } from './happypaint-file';
+import { encodeBook, pageFileName } from './happypaint-book';
+import { storedNodeToFile } from './stored-to-file';
+
+/**
+ * export-book — pack an open book into one `.happypaint-book`
+ * (docs/manga-spec.md P5).
+ *
+ * Every page is encoded **straight from storage**, not from an engine: only one
+ * page is resident in GPU memory at a time, and building an engine per page to
+ * save a chapter would cost seconds per page and gigabytes of texture. The
+ * stored tiles are already exactly what the file format writes.
+ *
+ * A missing page is skipped rather than fatal — a book whose page was deleted
+ * in another tab should still save the pages that remain, and the manifest then
+ * describes what the file actually contains.
+ */
+export async function exportBook(
+  projectId: string,
+  appVersion: string,
+): Promise<{ blob: Blob; name: string; pages: number; missing: number } | null> {
+  const project = await getProject(projectId);
+  if (!project) return null;
+
+  const blobs: Blob[] = [];
+  const entries: { file: string; name: string }[] = [];
+  let missing = 0;
+
+  for (let i = 0; i < project.pageIds.length; i++) {
+    const stored = await getDocument(project.pageIds[i]);
+    if (!stored) {
+      missing++;
+      continue;
+    }
+    const { meta, data } = stored;
+    const nodes = data.layers.map((n) => storedNodeToFile(n, meta.width, meta.height));
+    const page = await encodeHappyPaint(
+      {
+        id: meta.id,
+        name: meta.name,
+        width: meta.width,
+        height: meta.height,
+        dpi: meta.dpi,
+        depth: meta.depth,
+        colorSpace: meta.colorSpace,
+        paper: meta.paper,
+        animation: meta.animation,
+        guides: meta.guides,
+        updatedAt: meta.updatedAt,
+      },
+      nodes,
+      meta.thumbnail,
+      appVersion,
+    );
+    // The index is the position IN THE FILE, so skipping a missing page leaves
+    // no gap in the numbering of what was actually written.
+    entries.push({ file: pageFileName(entries.length, meta.name), name: meta.name });
+    blobs.push(page);
+  }
+
+  const blob = await encodeBook(
+    {
+      name: project.name,
+      layout: project.layout,
+      readingDirection: project.readingDirection,
+      startsOn: project.startsOn,
+      pages: entries,
+      appVersion,
+    },
+    blobs,
+  );
+  return { blob, name: `${project.name || 'book'}.happypaint-book`, pages: blobs.length, missing };
+}
+
+export type { StoredProject };

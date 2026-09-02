@@ -82,6 +82,7 @@ export interface DocumentHandler {
   captureBrushTip(invert: boolean): { size: number; data: Uint8Array } | null;
   /** Encode the live document to a native .happypaint Blob. */
   exportHappyPaint(): Promise<Blob | null>;
+  flushSaves(): Promise<void>;
   /** Encode the live document to a .psd Blob (layers, groups, blend modes, masks). */
   exportPsd(): Promise<Blob | null>;
   /** Create a new text (vector/object) layer with one object; returns its id. */
@@ -321,6 +322,16 @@ export const compositeToCanvas = (opts?: { surface?: boolean }) =>
 export const captureBrushTip = (invert: boolean) => handler?.captureBrushTip(invert) ?? null;
 export const exportHappyPaint = (): Promise<Blob | null> =>
   handler?.exportHappyPaint() ?? Promise.resolve(null);
+
+/**
+ * Write the open document's pending changes to storage and wait for them.
+ *
+ * Needed by anything that reads a document back OUT of storage while it is
+ * open — saving a book encodes every page from IndexedDB, so an unflushed
+ * stroke on the current page would simply be absent from the file, with nothing
+ * to say so.
+ */
+export const flushSaves = (): Promise<void> => handler?.flushSaves() ?? Promise.resolve();
 
 export const exportPsd = (): Promise<Blob | null> =>
   handler?.exportPsd() ?? Promise.resolve(null);

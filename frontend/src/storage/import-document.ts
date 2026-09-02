@@ -7,7 +7,8 @@
 import { animMetaOf } from '../engine/animation-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { StoredNode } from './document-db';
-import { putDocument } from './document-db';
+import { getDocument, putDocument, saveProject, setDocumentProject } from './document-db';
+import { decodeBook } from './happypaint-book';
 import { decodeHappyPaint } from './happypaint-file';
 import type { DecodedNode } from './happypaint-file';
 import { blobToBitmap } from './decode-image';
@@ -89,4 +90,49 @@ export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'
     { id, layers },
   );
   return id;
+}
+
+/**
+ * Import a `.happypaint-book`: every page becomes an ordinary document under a
+ * fresh id, and a project is created that orders them
+ * (docs/manga-spec.md P5).
+ *
+ * Fresh ids throughout, for the same reason a single import gets one — opening
+ * the same book twice must give you two books, not silently overwrite the pages
+ * of the first. Returns the new project and its first page so the caller can
+ * navigate straight into it.
+ */
+export async function importBookBlob(
+  blob: Blob,
+  fallbackName = 'Imported book',
+): Promise<{ projectId: string; firstPageId: string }> {
+  const { manifest, pages } = await decodeBook(blob);
+  const ids: string[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    ids.push(await importHappyPaintBlob(pages[i], manifest.pages[i]?.name || `Page ${i + 1}`));
+  }
+  const projectId = crypto.randomUUID();
+  // The page spec follows page one: every page in a book shares it, and reading
+  // it back off the imported document avoids trusting a manifest field that
+  // could disagree with the pixels actually stored.
+  const first = ids[0] ? await getDocument(ids[0]) : null;
+  await saveProject({
+    id: projectId,
+    name: manifest.name || fallbackName,
+    layout: manifest.layout ?? 'pages',
+    pageIds: ids,
+    pageSpec: {
+      width: first?.meta.width ?? 1600,
+      height: first?.meta.height ?? 1200,
+      dpi: first?.meta.dpi,
+      depth: first?.meta.depth,
+      colorSpace: first?.meta.colorSpace,
+      paper: first?.meta.paper,
+    },
+    readingDirection: manifest.readingDirection,
+    startsOn: manifest.startsOn,
+    updatedAt: Date.now(),
+  });
+  for (const id of ids) await setDocumentProject(id, projectId);
+  return { projectId, firstPageId: ids[0] ?? '' };
 }

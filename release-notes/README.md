@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.176.0](0.176.0.md) — books: multi-page projects, a page bar, and `.happypaint-book`
 - [0.175.1](0.175.1.md) — panel handles: reshape a corner, drag the frame line to move it
 - [0.175.0](0.175.0.md) — the Panel tool: drag to create a frame, drag across to split one
 - [0.174.10](0.174.10.md) — Panels actually clip now

@@ -1,0 +1,54 @@
+/* PageBar — the book's page strip, under the document tabs. */
+.page-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  background: var(--panel-bg, rgba(0, 0, 0, 0.02));
+  font-size: 12px;
+}
+
+/* The page numbers scroll rather than squeezing: a 200-page chapter must not
+   shrink each button to an unhittable sliver. */
+.page-bar__pages {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  flex: 1;
+  scrollbar-width: thin;
+}
+
+.page-bar__page {
+  flex: 0 0 auto;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.15));
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.page-bar__page:hover:not(:disabled) {
+  background: var(--hover-bg, rgba(0, 0, 0, 0.06));
+}
+
+.page-bar__page.is-active {
+  background: var(--accent, #4a90d9);
+  border-color: var(--accent, #4a90d9);
+  color: #fff;
+}
+
+.page-bar__page:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.page-bar__count {
+  flex: 0 0 auto;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}

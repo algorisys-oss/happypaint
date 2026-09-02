@@ -1723,6 +1723,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.commitAdjustmentParams(id, before, after);
         markDirty();
       },
+      flushSaves: async () => {
+        // Same order as teardown: let a save already in flight finish before
+        // starting another, or the second reads textures the first is using.
+        if (saveTimer !== null) {
+          clearTimeout(saveTimer);
+          saveTimer = null;
+        }
+        await saveQueue.settled();
+        await doSave();
+      },
       exportHappyPaint: async () => {
         const nodes = await engine.serializeLayersTiled();
         const composite = engine.compositeToCanvas();
@@ -1738,7 +1748,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return encodeHappyPaint(
           {
             id: engine.documentId,
-            name: documentState.documentName,
+            name: ownName,
             width: props.docWidth,
             height: props.docHeight,
             dpi: props.dpi,
@@ -1894,7 +1904,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         await putDocument(
           {
             id: engine.documentId,
-            name: documentState.documentName,
+            name: ownName,
             width: props.docWidth,
             height: props.docHeight,
             dpi: props.dpi,
@@ -1958,6 +1968,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         void doSave();
       }, AUTOSAVE_DELAY_MS);
     };
+
+    /**
+     * This document's name, as of the last moment the global store was still
+     * describing THIS document.
+     *
+     * The store is global and switches to the incoming document as soon as it
+     * loads, while the outgoing canvas is still finishing its teardown save —
+     * so reading `documentState.documentName` there stamped the page you just
+     * left with the name of the page you just opened. In a book that renamed
+     * page 1 to "Page 2" the first time you turned (v0.176.0); with tabs it was
+     * the same bug, just rarer and harder to notice.
+     */
+    let ownName = documentState.documentName;
+    createEffect(() => {
+      const n = documentState.documentName;
+      if (documentState.documentId === engine.documentId) ownName = n;
+    });
 
     createEffect(() => {
       void documentState.contentVersion;

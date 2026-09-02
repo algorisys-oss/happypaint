@@ -15,9 +15,16 @@ import { createWriteBarrier } from './write-barrier';
  */
 
 const DB_NAME = 'happypaint';
-const DB_VERSION = 1;
+/**
+ * v2 (v0.176.0) adds the `projects` store for multi-page books
+ * (docs/manga-spec.md P5). Additive only: `meta` and `data` are untouched, so
+ * every existing document opens unchanged and a v1 database upgrades in place
+ * with no migration pass.
+ */
+const DB_VERSION = 2;
 const META = 'meta';
 const DATA = 'data';
+const PROJECTS = 'projects';
 
 /** Print resolution for new documents (Krita/Photoshop print default). */
 export const DEFAULT_DPI = 300;
@@ -192,6 +199,14 @@ export interface StoredDocMeta {
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */
   workspace?: StoredWorkspace;
+  /**
+   * The book this page belongs to, if any (v0.176.0) — a DENORMALISED HINT, not
+   * the truth. `StoredProject.pageIds` is authoritative and holds the order;
+   * this exists so the gallery can group and filter pages without loading every
+   * project, and so an orphaned page can be recognised. When the two disagree,
+   * `pageIds` wins and `repairProject` reconciles.
+   */
+  projectId?: string | null;
 }
 
 /** A reference image saved with the document (companion, not a layer). */
@@ -234,6 +249,7 @@ function openDb(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(DATA)) db.createObjectStore(DATA, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS, { keyPath: 'id' });
     };
     /**
      * Another tab is holding the previous version open, so the upgrade cannot
@@ -311,7 +327,31 @@ export function putDocument(meta: StoredDocMeta, data: StoredDocData): Promise<v
 async function writeDocument(meta: StoredDocMeta, data: StoredDocData): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([META, DATA], 'readwrite');
-  tx.objectStore(META).put(meta);
+  const metaStore = tx.objectStore(META);
+  /**
+   * Carry `projectId` forward when the writer did not supply one.
+   *
+   * A meta record is REPLACED, not merged, and the autosave path builds its
+   * meta by hand from the canvas's props — which have no idea the document is a
+   * page of a book. Without this, the first autosave after a stroke silently
+   * un-books the page: the bar vanishes, the project loses a page, and nothing
+   * errors. (Found in the browser, v0.176.0 — the page turned fine until you
+   * drew on it.)
+   *
+   * Fixing it HERE rather than at the call site is the point: `projectId` is
+   * owned by the project layer, so no save path should have to remember it, and
+   * a future save path cannot reintroduce the bug. A writer that genuinely
+   * means to clear the hint passes `projectId: null`.
+   */
+  if (meta.projectId === undefined) {
+    const prev = await requestAsPromise(
+      metaStore.get(meta.id) as IDBRequest<StoredDocMeta | undefined>,
+    );
+    if (prev?.projectId) meta = { ...meta, projectId: prev.projectId };
+  } else if (meta.projectId === null) {
+    meta = { ...meta, projectId: undefined };
+  }
+  metaStore.put(meta);
   tx.objectStore(DATA).put(data);
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
@@ -411,5 +451,117 @@ export async function deleteDocument(id: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'));
+  });
+}
+
+/* ------------------------------------------------------------------------- *
+ * Projects (books) — docs/manga-spec.md P5
+ * ------------------------------------------------------------------------- */
+
+/**
+ * A book: an ordered list of page document ids, plus how they read.
+ *
+ * **Order lives here, on the project** — not as a sort key on each page.
+ * Reordering 200 pages has to be one small write, and a per-page index would be
+ * 200 writes that can half-fail and leave the book in an order no one chose.
+ *
+ * Pages are ordinary documents. Everything per-document already works per-page
+ * (workspace restore, tiled autosave, thumbnails, undo, `/editor/:id`); pages
+ * as layers would inherit none of it.
+ */
+export interface StoredProject {
+  id: string;
+  name: string;
+  /** 'pages' spread-paired like a book; 'strip' a continuous webtoon scroll. */
+  layout: 'pages' | 'strip';
+  /** Authoritative page order. */
+  pageIds: string[];
+  /**
+   * The document spec every new page is created from — the whole spec, not just
+   * the size. A page added on chapter three has to match page one in depth,
+   * colour space and paper as well, or the book composites differently halfway
+   * through and nothing says why.
+   */
+  pageSpec: {
+    width: number;
+    height: number;
+    dpi?: number;
+    depth?: ColorDepth;
+    colorSpace?: ColorSpace;
+    paper?: { grainId: string; scale?: number; strength: number };
+    background?: string;
+  };
+  /** Reading direction — mirrors spreads without changing which pages pair. */
+  readingDirection?: 'ltr' | 'rtl';
+  /** Whether page one is a recto standing alone (so pairing begins at page 2). */
+  startsOn?: 'left' | 'right';
+  updatedAt: number;
+}
+
+export async function listProjects(): Promise<StoredProject[]> {
+  const db = await openDb();
+  const all = await requestAsPromise(
+    db.transaction(PROJECTS, 'readonly').objectStore(PROJECTS).getAll() as IDBRequest<
+      StoredProject[]
+    >,
+  );
+  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function getProject(id: string): Promise<StoredProject | null> {
+  const db = await openDb();
+  const p = await requestAsPromise(
+    db.transaction(PROJECTS, 'readonly').objectStore(PROJECTS).get(id) as IDBRequest<
+      StoredProject | undefined
+    >,
+  );
+  return p ?? null;
+}
+
+export async function saveProject(project: StoredProject): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(PROJECTS, 'readwrite');
+  tx.objectStore(PROJECTS).put({ ...project, updatedAt: Date.now() });
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB project write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB project write aborted'));
+  });
+}
+
+/**
+ * Delete a book. `withPages` also deletes its pages — which is destructive in a
+ * way deleting a project alone is not, so it is never the default: without it
+ * the pages survive as ordinary documents in the gallery, which is what you
+ * want if you only meant to un-book them.
+ */
+export async function deleteProject(id: string, withPages = false): Promise<void> {
+  const project = withPages ? await getProject(id) : null;
+  const db = await openDb();
+  const tx = db.transaction([PROJECTS, META, DATA], 'readwrite');
+  tx.objectStore(PROJECTS).delete(id);
+  for (const pageId of project?.pageIds ?? []) {
+    tx.objectStore(META).delete(pageId);
+    tx.objectStore(DATA).delete(pageId);
+  }
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB project delete failed'));
+  });
+}
+
+/** Stamp the denormalised book hint onto a page's meta. */
+export async function setDocumentProject(id: string, projectId: string | undefined): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const store = tx.objectStore(META);
+  const meta = await requestAsPromise(store.get(id) as IDBRequest<StoredDocMeta | undefined>);
+  // Writes the meta directly (not through putDocument), so `undefined` here
+  // really does clear the hint rather than meaning "leave it alone".
+  if (meta) store.put({ ...meta, projectId });
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB project hint write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB project hint write aborted'));
   });
 }

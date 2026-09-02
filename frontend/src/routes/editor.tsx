@@ -52,16 +52,13 @@ import {
 import StatusBar from '../components/status-bar/status-bar';
 import Toolbar from '../components/toolbar/toolbar';
 import type { InitialNode } from '../engine/paint-engine';
-import {
-  compositeToCanvas,
-  documentState,
-  exportHappyPaint,
-  exportPsd,
-  setDocumentName,
-  setOpenDocument,
-} from '../state/document-store';
+import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, flushSaves, setDocumentName, setOpenDocument } from '../state/document-store';
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
+import { BOOK_EXT } from '../storage/happypaint-book';
+import { exportBook } from '../storage/export-book';
 import { openDocumentTab, rememberTabName } from '../state/tabs-store';
+import { closeProject, openProject, projectState } from '../state/project-store';
+import PageBar from '../components/page-bar/page-bar';
 import { importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
 import { PSD_EXT, PSD_MIME } from '../storage/psd-file';
@@ -139,6 +136,8 @@ interface LoadedDoc {
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
+  /** The book this page belongs to (v0.176.0); absent = a plain drawing. */
+  projectId?: string;
 }
 
 async function loadDoc(id: string): Promise<LoadedDoc | null> {
@@ -253,6 +252,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
     guides: stored.meta.guides,
     layers,
     workspace: stored.meta.workspace,
+    projectId: stored.meta.projectId ?? undefined,
   };
 }
 
@@ -273,6 +273,21 @@ const Editor: Component = () => {
   createEffect(() => {
     const doc = loaded();
     if (doc) openDocumentTab(doc.id, doc.name);
+  });
+  /**
+   * Opening a page loads its book; opening a plain drawing closes whatever book
+   * was open. Keyed on the id rather than done once, because turning a page IS
+   * a document load — and the book only needs re-reading when you arrive from
+   * somewhere else, so a turn within the same book skips the storage round trip.
+   */
+  createEffect(() => {
+    const doc = loaded();
+    if (!doc) return;
+    if (!doc.projectId) {
+      if (projectState.id) closeProject();
+      return;
+    }
+    if (projectState.id !== doc.projectId) void openProject(doc.projectId);
   });
   // …and the label follows a rename, so the strip never shows a stale title.
   createEffect(() => {
@@ -462,6 +477,9 @@ const Editor: Component = () => {
     },
     { label: 'Replays — play back / download recordings', icon: () => <Film size={18} />, onClick: () => setReplayListOpen(true) },
     { label: 'Save .happypaint (full document — layers, blend modes)', icon: () => <Save size={18} />, onClick: () => void saveHappyPaint() },
+    ...(projectState.id
+      ? [{ label: 'Save book (.happypaint-book — every page)', icon: () => <Save size={18} />, onClick: () => void saveBook() }]
+      : []),
     ...(isCloudStorageAvailable()
       ? [
           {
@@ -624,7 +642,18 @@ const Editor: Component = () => {
   /** Save a Blob via the File System Access picker, falling back to a download. */
   const saveBlob = async (blob: Blob, ext: string, description: string, mime: string) => {
     const safe = (documentState.documentName || 'drawing').replace(/[\\/:*?"<>|]/g, '_');
-    const filename = `${safe}${ext}`;
+    return saveBlobNamed(blob, `${safe}${ext}`, description, mime, ext);
+  };
+
+  /** As `saveBlob`, but for a file whose name is not the document's — a book is
+   *  named after the project, not after whichever page happens to be open. */
+  const saveBlobNamed = async (
+    blob: Blob,
+    filename: string,
+    description: string,
+    mime: string,
+    ext = filename.slice(filename.lastIndexOf('.')),
+  ) => {
     const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> })
       .showSaveFilePicker;
     if (picker) {
@@ -657,6 +686,32 @@ const Editor: Component = () => {
   const exportFailed = (err: unknown) => {
     console.error('[export] failed:', err);
     flashNotice("Couldn't read the artwork to export — try again in a moment.", 5000);
+  };
+
+  /**
+   * Save the whole book as one `.happypaint-book`.
+   *
+   * The open page is flushed first: pages are encoded from STORAGE, so a stroke
+   * that has not reached IndexedDB yet would simply not be in the file, with
+   * nothing to say so.
+   */
+  const saveBook = async () => {
+    const projectId = projectState.id;
+    if (!projectId) return;
+    try {
+      await flushSaves();
+      const out = await exportBook(projectId, __APP_VERSION__);
+      if (!out) return;
+      const safe = (projectState.name || 'book').replace(/[\\/:*?"<>|]/g, '_');
+      await saveBlobNamed(out.blob, `${safe}${BOOK_EXT}`, 'HappyPaint book', 'application/zip');
+      if (out.missing > 0)
+        flashNotice(
+          `Saved ${out.pages} pages. ${out.missing} could not be found and were left out.`,
+          6000,
+        );
+    } catch (err) {
+      exportFailed(err);
+    }
   };
 
   const saveHappyPaint = async () => {
@@ -939,6 +994,19 @@ const Editor: Component = () => {
                           icon: () => <Save size={16} />,
                           onClick: () => void saveHappyPaint(),
                         },
+                        // Shown only for a page of a book. The cramped topbar
+                        // builds the same entry from `secondaryActions()`; both
+                        // lists have to carry it or the action exists at one
+                        // window width and not the other.
+                        ...(projectState.id
+                          ? [
+                              {
+                                label: 'Save book (.happypaint-book — every page)',
+                                icon: () => <Save size={16} />,
+                                onClick: () => void saveBook(),
+                              },
+                            ]
+                          : []),
                         ...(isCloudStorageAvailable()
                           ? [
                               {
@@ -1093,6 +1161,7 @@ const Editor: Component = () => {
             </Show>
 
             <DocumentTabs />
+            <PageBar />
 
             <div class="editor__main">
               <Show when={!uiState.chromeHidden && !isCompact()}>

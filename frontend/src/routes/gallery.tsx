@@ -16,12 +16,15 @@ import type { StoredDocMeta } from '../storage/document-db';
 import { deleteDocument, getDocument, listDocuments, putDocument, renameDocument } from '../storage/document-db';
 import { pruneDocumentTabs, tabs, tabsEnabled } from '../state/tabs-store';
 import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
-import { importHappyPaintBlob } from '../storage/import-document';
+import { BOOK_EXT } from '../storage/happypaint-book';
+import { importBookBlob, importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
 import { psdToStored, PSD_EXT } from '../storage/psd-file';
 import { isNetpbmName, netpbmToPngBlob, NETPBM_EXTS } from '../storage/netpbm';
 import { resetTextStyle } from '../state/text-store';
 import { createDocumentFromImage } from '../storage/image-document';
+import { listProjects, type StoredProject } from '../storage/document-db';
+import { createBook } from '../storage/project-pages';
 import { isCameraAvailable } from '../utils/camera';
 import { hasUnseenWhatsNew, openWhatsNew } from '../components/whats-new-dialog/whats-new-dialog';
 
@@ -68,7 +71,39 @@ const Gallery: Component = () => {
     return url;
   };
 
+  const [newBook, setNewBook] = createSignal(false);
+  const [projects, { refetch: refetchProjects }] = createResource(listProjects);
+
+  /** Open a book at its first page — the page's own meta carries the book id,
+   *  so the editor picks the project up from there. */
+  const openBook = (p: StoredProject) => {
+    const first = p.pageIds[0];
+    if (first) navigate(`/editor/${first}`);
+  };
+
   const create = async (spec: NewDocumentSpec) => {
+    /**
+     * The New-document dialog doubles as the New-book dialog: a book's pages
+     * are ordinary documents, so the spec you pick IS the page spec, and every
+     * page the book creates later is made from it. One dialog rather than two
+     * that would have to be kept in step.
+     */
+    if (newBook()) {
+      setNewBook(false);
+      const { firstPageId } = await createBook(spec.name || 'Untitled book', {
+        width: spec.width,
+        height: spec.height,
+        dpi: spec.dpi,
+        depth: spec.depth,
+        colorSpace: spec.colorSpace,
+        paper: spec.paper,
+        background: spec.background,
+      });
+      resetTextStyle();
+      refetchProjects();
+      navigate(`/editor/${firstPageId}`);
+      return;
+    }
     const id = crypto.randomUUID();
     await putDocument(
       {
@@ -166,6 +201,18 @@ const Gallery: Component = () => {
         await importNetpbm(file);
         return;
       }
+      // Checked before `.happypaint`, because ".happypaint-book" also ends in
+      // a string that a looser test would match.
+      if (file.name.toLowerCase().endsWith(BOOK_EXT)) {
+        const { firstPageId } = await importBookBlob(
+          file,
+          file.name.replace(/\.happypaint-book$/i, '') || 'Imported book',
+        );
+        refetchProjects();
+        if (firstPageId) navigate(`/editor/${firstPageId}`);
+        else alert("That book has no pages.");
+        return;
+      }
       const id = await importHappyPaintBlob(file); // fresh id — never clobbers
       navigate(`/editor/${id}`);
     } catch (e) {
@@ -199,6 +246,15 @@ const Gallery: Component = () => {
         <button class="button button--primary" onClick={() => setDialogOpen(true)}>
           <Plus size={16} /> New drawing
         </button>
+        <button
+          class="button"
+          onClick={() => {
+            setNewBook(true);
+            setDialogOpen(true);
+          }}
+        >
+          <Plus size={16} /> New book
+        </button>
         <button class="button" onClick={() => fileInput?.click()}>
           <FolderOpen size={16} /> Open file
         </button>
@@ -218,7 +274,7 @@ const Gallery: Component = () => {
         <input
           ref={fileInput}
           type="file"
-          accept={`${HAPPYPAINT_EXT},${PSD_EXT},${NETPBM_EXTS.join(',')}`}
+          accept={`${HAPPYPAINT_EXT},${BOOK_EXT},${PSD_EXT},${NETPBM_EXTS.join(',')}`}
           style={{ display: 'none' }}
           onChange={(e) => {
             const f = e.currentTarget.files?.[0];
@@ -251,6 +307,27 @@ const Gallery: Component = () => {
           </section>
         </Match>
         <Match when={(docs() ?? []).length > 0}>
+      <Show when={(projects() ?? []).length > 0}>
+        {/* Books first: a chapter is the thing you came back for, and its
+            pages also appear below as ordinary drawings — they ARE ordinary
+            drawings, which is what makes every per-document feature work
+            per-page (docs/manga-spec.md P5). */}
+        <section class="gallery__books">
+          <h2 class="gallery__section-title">Books</h2>
+          <div class="gallery__book-row">
+            <For each={projects() ?? []}>
+              {(p) => (
+                <button class="book-card" onClick={() => openBook(p)}>
+                  <span class="book-card__name">{p.name}</span>
+                  <span class="book-card__pages">
+                    {p.pageIds.length} {p.pageIds.length === 1 ? 'page' : 'pages'}
+                  </span>
+                </button>
+              )}
+            </For>
+          </div>
+        </section>
+      </Show>
       <section class="gallery__grid">
         <For each={docs() ?? []}>
           {(doc) => (
