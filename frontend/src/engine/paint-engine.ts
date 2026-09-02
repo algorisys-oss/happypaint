@@ -4165,18 +4165,7 @@ export class PaintEngine {
       stabilizer: undefined,
     };
     const color: Rgb = s.color;
-    for (const sub of spec.subpaths) {
-      const poly = flattenSubpath(sub, 2);
-      if (poly.length < 2) continue;
-      this.clearStrokeBuffer();
-      this.brushEngine.begin(
-        brush,
-        color,
-        { framebuffer: this.strokeFramebuffer, width: this.doc.width, height: this.doc.height, mask: null },
-        { x: poly[0].x, y: poly[0].y, pressure: 1 },
-      );
-      this.brushEngine.add(poly.slice(1).map((p) => ({ x: p.x, y: p.y, pressure: 1 })));
-      this.brushEngine.end();
+    const compositeStroke = () =>
       this.compositor.drawTextureOnto(
         layer.framebuffer,
         this.strokeTexture,
@@ -4187,7 +4176,37 @@ export class PaintEngine {
         0,
         false,
       );
+
+    /**
+     * A path with many subpaths — speed lines emit hundreds — used to cost a
+     * `clearStrokeBuffer` **and** a full-document composite *each*, so 300 lines
+     * meant ~600 whole-canvas passes.
+     *
+     * When the stroke is fully opaque we can draw every subpath into the stroke
+     * buffer and composite once, and the result is **identical**, not merely
+     * similar: source-over at alpha 1 is idempotent, so whether two overlapping
+     * lines merge in the buffer and then composite, or composite one after the
+     * other, the layer ends up the same. Below full opacity they genuinely
+     * differ — each subpath would composite separately and overlaps would
+     * darken — so that case keeps the original path exactly.
+     */
+    const batched = s.opacity >= 1 && spec.subpaths.length > 1;
+    if (batched) this.clearStrokeBuffer();
+    for (const sub of spec.subpaths) {
+      const poly = flattenSubpath(sub, 2);
+      if (poly.length < 2) continue;
+      if (!batched) this.clearStrokeBuffer();
+      this.brushEngine.begin(
+        brush,
+        color,
+        { framebuffer: this.strokeFramebuffer, width: this.doc.width, height: this.doc.height, mask: null },
+        { x: poly[0].x, y: poly[0].y, pressure: 1 },
+      );
+      this.brushEngine.add(poly.slice(1).map((p) => ({ x: p.x, y: p.y, pressure: 1 })));
+      this.brushEngine.end();
+      if (!batched) compositeStroke();
     }
+    if (batched) compositeStroke();
   }
 
   /** Fill the closed subpaths of a PathSpec into `layer.framebuffer` (source-over,

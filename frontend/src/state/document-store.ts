@@ -154,6 +154,10 @@ const [state, setState] = createStore<{
   /** Current open document (session). */
   documentId: string | null;
   documentName: string;
+  /** Document size in doc px. Needed by anything that generates geometry to fit
+   *  the page (manga effect lines) from outside the canvas component. */
+  docWidth: number;
+  docHeight: number;
   saveStatus: SaveStatus;
   /** A transform session (move tool) has uncommitted changes. */
   transformPending: boolean;
@@ -170,6 +174,8 @@ const [state, setState] = createStore<{
   contentVersion: 0,
   documentId: null,
   documentName: 'Untitled',
+  docWidth: 0,
+  docHeight: 0,
   saveStatus: 'saved',
   transformPending: false,
   distortMode: false,
@@ -200,8 +206,13 @@ export function bumpContentVersion(): void {
   setState('contentVersion', (v) => v + 1);
 }
 
-export function setOpenDocument(id: string | null, name: string): void {
-  setState({ documentId: id, documentName: name, saveStatus: 'saved' });
+export function setOpenDocument(id: string | null, name: string, width = 0, height = 0): void {
+  setState({ documentId: id, documentName: name, docWidth: width, docHeight: height, saveStatus: 'saved' });
+}
+
+/** Document resize keeps the stored size in step (canvas size / image size). */
+export function setDocumentSize(width: number, height: number): void {
+  setState({ docWidth: width, docHeight: height });
 }
 
 export function setDocumentName(name: string): void {

@@ -423,6 +423,14 @@ const Docs: Component = () => {
             Set <strong>Density from</strong> to <strong>Gradient</strong> to
             fade a tone off across the page — Density is the near end, Gradient
             to is the far end, and Gradient angle points the ramp.
+            <strong>Focus Lines</strong> and <strong>Speed Lines</strong> live at
+            the bottom of the same menu — the manga effect lines. Focus lines
+            burst from the middle of the page for impact; speed lines sweep
+            across it for motion. Both are drawn with your <em>current brush</em>,
+            so a burst made with the G-pen tapers like one, and both arrive as
+            editable path layers — move, scale or rotate them into place, or
+            adjust individual lines with the Pen tool. Run them again for a new
+            random arrangement.
             The Effects category
             includes Glow, Fire, Sparkle, Embers, plus Clouds, Fog, Smoke, Nebula,
             Starfield and Lightning. Watercolor washes (Watercolor Wash, Dry

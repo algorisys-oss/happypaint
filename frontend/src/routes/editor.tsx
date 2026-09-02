@@ -411,7 +411,7 @@ const Editor: Component = () => {
   createEffect(() => {
     const doc = loaded();
     if (doc) {
-      setOpenDocument(doc.id, doc.name);
+      setOpenDocument(doc.id, doc.name, doc.width, doc.height);
       // Restore this document's guides, replacing the previous document's.
       // `applyStoredGuides` resets first, so a document that never set any up
       // starts clean rather than inheriting the last one's — and the transient

@@ -109,6 +109,7 @@ import {
   setSaveStatus,
   setTransformPending,
   updateTextObject,
+  setDocumentSize,
 } from '../../state/document-store';
 import { allFonts, ensureFontReady, setTextStyle, textState } from '../../state/text-store';
 import { htmlToRuns, plainToHtml, runsToHtml } from '../../utils/rich-text-html';
@@ -793,6 +794,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       onDocSizeChanged: (w, h) => {
         // Bubble the new dimensions up so the editor reflows its size props
         // (status bar, overlays, save meta), then re-fit the reframed canvas.
+        setDocumentSize(w, h); // keep the store's copy in step for page-fitting features
         props.onDocResized?.(w, h);
         fitToView(viewSize(), { width: w, height: h }, rulerReserve());
       },

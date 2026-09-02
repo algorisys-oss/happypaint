@@ -21,7 +21,11 @@ import {
   startAdjustment,
   toggleAdjustmentsMenu,
 } from '../../state/adjustments-store';
-import { compositeToCanvas } from '../../state/document-store';
+import { compositeToCanvas, createPathLayer, documentState } from '../../state/document-store';
+import { focusLines, speedLines } from '../../engine/stroke/speed-lines';
+import { brushState, effectiveBrush } from '../../state/brush-store';
+import { currentHex } from '../../state/color-store';
+import { hexToRgb01 } from '../../engine/color/color';
 import { pushEscape } from '../../utils/escape-stack';
 import './adjustments.css';
 
@@ -616,6 +620,45 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
   );
 };
 
+const EFFECT_LINES = [
+  { kind: 'focus' as const, label: 'Focus Lines' },
+  { kind: 'speed' as const, label: 'Speed Lines' },
+];
+
+/**
+ * Build a fan of effect lines and commit it as a path layer, using the current
+ * brush and colour exactly as the Pen tool does when it commits a path — so the
+ * lines are stroked through the real nib rather than as flat vectors.
+ *
+ * Defaults are chosen to be immediately useful and then adjusted by eye: a
+ * burst centred on the page, or a horizontal sweep across it. The result is an
+ * ordinary path layer, so it can be moved, transformed and handle-edited after.
+ */
+function makeEffectLines(kind: 'focus' | 'speed'): void {
+  const w = documentState.docWidth;
+  const h = documentState.docHeight;
+  if (!(w > 0) || !(h > 0)) return;
+  const eb = effectiveBrush();
+  const rgb = hexToRgb01(currentHex());
+  const stroke = { brushId: brushState.presetId, size: eb.size, color: rgb, opacity: 1 };
+  const seed = (Math.random() * 0xffffffff) >>> 0;
+  const subpaths =
+    kind === 'focus'
+      ? focusLines({
+          center: { x: w / 2, y: h / 2 },
+          count: 90,
+          // Leave the middle third clear — that gap is what makes the subject
+          // readable inside a burst.
+          innerRadius: Math.min(w, h) * 0.18,
+          outerRadius: Math.hypot(w, h) / 2,
+          jitter: 0.35,
+          angleJitter: 0.7,
+          seed,
+        })
+      : speedLines({ angle: 0, count: 60, width: w, height: h, jitter: 0.35, spacingJitter: 0.6, seed });
+  if (subpaths.length > 0) createPathLayer({ subpaths, stroke });
+}
+
 const Adjustments: Component = () => {
   // Draggable panel position (null = default centred-bottom). Kept across
   // sessions while the app is open.
@@ -698,6 +741,27 @@ const Adjustments: Component = () => {
                     {ADJUSTMENT_LABELS[kind]}
                   </button>
                 </>
+              )}
+            </For>
+            {/* Manga effect lines (docs/manga-spec.md P4). They belong beside the
+                generators — "generates onto a new layer" — but they are vector
+                PATHS, not an adjustment kind, so they get their own section and
+                go straight to createPathLayer. Being paths is the point: they
+                stroke through the real brush engine (so a burst inherits the
+                G-pen's taper) and stay editable with the Pen tool afterwards. */}
+            <div class="adjustments__divider" />
+            <For each={EFFECT_LINES}>
+              {(fx) => (
+                <button
+                  class="adjustments__item"
+                  role="menuitem"
+                  onClick={() => {
+                    makeEffectLines(fx.kind);
+                    toggleAdjustmentsMenu(false);
+                  }}
+                >
+                  {fx.label}
+                </button>
               )}
             </For>
           </div>
