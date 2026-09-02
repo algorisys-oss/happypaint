@@ -136,3 +136,39 @@ describe('the derived panel mask is rebuilt and released', () => {
     expect(renderer).not.toMatch(/maskTiles|maskPng/);
   });
 });
+
+/**
+ * Panel borders. Stroked through the brush engine with the Millipen, which is
+ * the preset shipped in v0.173.10 for exactly this — a frame wants a real nib,
+ * and the Millipen is the one that is deliberately uniform (no taper, no
+ * pressure response), because a border that thinned under a light hand would
+ * not read as a frame.
+ */
+describe('panel borders', () => {
+  const engine = read('engine/paint-engine.ts');
+  const body = engine.slice(engine.indexOf('  createPanelGrid('), engine.indexOf('  createPanelGrid(') + 3500);
+
+  test('borders are stroked with the Millipen', () => {
+    expect(body).toMatch(/brushId: 'manga-millipen'/);
+  });
+
+  test('one path layer for the whole page, not one per panel', () => {
+    // rasterizePathSpec batches subpaths into a single composite when the
+    // stroke is opaque (v0.174.2), so a page of frames costs one pass.
+    expect(body.match(/createPathLayer\(/g)?.length).toBe(1);
+    expect(body).toMatch(/subpaths: borders/);
+  });
+
+  test('the border layer is NOT inside the panel group', () => {
+    // A group is clipped to its own frame, so a border drawn inside it would
+    // have its outer half cut away by the very frame it draws.
+    const idx = body.indexOf('createPathLayer(');
+    const groupPush = body.indexOf('this.doc.layers.push(group)');
+    expect(groupPush).toBeGreaterThan(-1);
+    expect(idx).toBeGreaterThan(groupPush); // added after the groups, at top level
+  });
+
+  test('a zero-width border draws nothing', () => {
+    expect(body).toMatch(/border > 0/);
+  });
+});

@@ -196,3 +196,20 @@ export function panelMaskCoverage(
   rasterize(cov, width, height, [inner]);
   return cov;
 }
+
+/**
+ * The closed outline a panel's border ink is stroked along: the frame pulled in
+ * by half its gutter, i.e. exactly the edge the clip mask cuts at.
+ *
+ * The border therefore straddles the clip boundary — half the stroke over the
+ * art, half over the gutter. That is what a drawn frame does on paper, and it
+ * is why the border cannot live *inside* the panel group: the group is clipped,
+ * so the outer half of its own frame would be cut away.
+ *
+ * Null when the panel has no interior to frame.
+ */
+export function panelBorderOutline(outline: Pt[], gutter: number): Pt[] | null {
+  if (outline.length < 3) return null;
+  const ring = gutter > 0 ? insetPolygon(outline, gutter / 2) : outline;
+  return ring.length >= 3 ? ring : null;
+}

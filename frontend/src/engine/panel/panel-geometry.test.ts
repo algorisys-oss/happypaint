@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   insetPolygon,
+  panelBorderOutline,
   panelMaskCoverage,
   pointInPolygon,
   polygonArea,
@@ -237,5 +238,24 @@ describe('panelMaskCoverage', () => {
     expect(panelMaskCoverage([], 0, 200, 150, fillBox)).toBeNull();
     expect(panelMaskCoverage(R, 0, 0, 150, fillBox)).toBeNull();
     expect(panelMaskCoverage(R, 0, 200, 0, fillBox)).toBeNull();
+  });
+});
+
+describe('panelBorderOutline', () => {
+  test('follows the clip edge, so the ink sits on the frame', () => {
+    // Same ring the mask cuts at — the stroke then straddles it, half over the
+    // art and half over the gutter, which is what a drawn frame does on paper.
+    const border = panelBorderOutline(R, 20)!;
+    const inset = insetPolygon(R, 10);
+    expect(border).toEqual(inset);
+  });
+
+  test('no gutter means the border sits on the outline itself', () => {
+    expect(panelBorderOutline(R, 0)).toEqual(R);
+  });
+
+  test('a frame with no interior has nothing to outline', () => {
+    expect(panelBorderOutline(rectOutline({ x: 0, y: 0 }, { x: 100, y: 30 }), 80)).toBeNull();
+    expect(panelBorderOutline([{ x: 0, y: 0 }, { x: 1, y: 1 }], 0)).toBeNull();
   });
 });

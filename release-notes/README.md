@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.174.7](0.174.7.md) — Panel borders
 - [0.174.6](0.174.6.md) — Panels
 - [0.174.5](0.174.5.md) — Panels persist
 - [0.174.4](0.174.4.md) — Panel groundwork

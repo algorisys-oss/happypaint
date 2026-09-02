@@ -20,7 +20,7 @@ import { Compositor, docTransformMatrix, quadHomography } from './compositor';
 import type { PaintDocument } from './document';
 import { createDocument, destroyDocument, ENGINE_DEFAULT_DPI, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
-import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
+import { hexToRgb01, linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
 import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
@@ -71,10 +71,10 @@ import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, r
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
-import type { PathSpec } from './stroke/bezier-path';
+import type { PathSpec, Subpath } from './stroke/bezier-path';
 import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
 import { PanelRenderer } from './panel/panel-renderer';
-import { rectOutline } from './panel/panel-geometry';
+import { panelBorderOutline, rectOutline } from './panel/panel-geometry';
 import { flattenSubpath } from './stroke/bezier-path';
 import type { Size, ViewportState } from '../utils/coords';
 
@@ -5352,7 +5352,14 @@ export class PaintEngine {
    * One undo entry for the whole layout: an artist reaching for a 3×2 page and
    * getting six undos would not thank us.
    */
-  createPanelGrid(rows: number, cols: number, gutter = 24, margin = 40): string[] {
+  createPanelGrid(
+    rows: number,
+    cols: number,
+    gutter = 24,
+    margin = 40,
+    border = 4,
+    borderColor = '#000000',
+  ): string[] {
     if (this.contextLost || this.activeStroke) return [];
     const r = Math.max(1, Math.min(12, Math.floor(rows)));
     const c = Math.max(1, Math.min(12, Math.floor(cols)));
@@ -5364,6 +5371,7 @@ export class PaintEngine {
     const cellH = innerH / r;
 
     const ids: string[] = [];
+    const borders: Subpath[] = [];
     const before = this.captureStructure();
     this.history.transact(() => {
       for (let y = 0; y < r; y++) {
@@ -5372,13 +5380,30 @@ export class PaintEngine {
           const y0 = margin + y * cellH;
           const outline = rectOutline({ x: x0, y: y0 }, { x: x0 + cellW, y: y0 + cellH });
           const group = createGroup(`Panel ${y * c + x + 1}`);
-          group.panel = { outline, gutter, border: 4, borderColor: '#000000' };
+          group.panel = { outline, gutter, border, borderColor };
           group.children = [
             createLayer(this.gl, W, H, 'Art'),
           ];
           this.doc.layers.push(group);
           ids.push(group.id);
+          const ring = panelBorderOutline(outline, gutter);
+          if (border > 0 && ring) borders.push({ anchors: ring.map((p) => ({ ...p, kind: 'corner' as const })), closed: true });
         }
+      }
+      // Borders are ONE path layer above every panel, not one per panel and not
+      // inside them. Not inside, because a group is clipped to its own frame and
+      // would cut away the outer half of its own border; and one layer because
+      // `rasterizePathSpec` batches subpaths into a single composite when the
+      // stroke is opaque, so a whole page of frames costs one pass.
+      //
+      // Stroked through the brush engine with the Millipen — the preset shipped
+      // in v0.173.10 for exactly this — so the frame carries a real nib rather
+      // than a flat vector line.
+      if (borders.length > 0) {
+        this.createPathLayer({
+          subpaths: borders,
+          stroke: { brushId: 'manga-millipen', size: border, color: hexToRgb01(borderColor), opacity: 1 },
+        });
       }
       this.record('createPanelGrid', { rows: r, cols: c, gutter, margin });
       const after = this.captureStructure();
