@@ -127,6 +127,19 @@ export async function moveProjectPage(docId: string, to: number): Promise<void> 
   await persist();
 }
 
+/**
+ * Reorder without writing.
+ *
+ * A drag crosses several pages on its way, and each crossing reorders the strip
+ * so it follows your finger. Persisting every one of those would be a storage
+ * write per page you slide past, for orders nobody asked to keep — so the drag
+ * moves in memory and `persist()` runs once, on release.
+ */
+export function reorderPageLive(docId: string, to: number): void {
+  if (!state.id) return;
+  setState('project', (p) => movePage(p, docId, to));
+}
+
 /** 1-based page number of a document in the open book, or null. */
 export function currentPageNumber(docId: string): number | null {
   return pageNumber(state.project, docId);

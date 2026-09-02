@@ -1,12 +1,18 @@
 import type { Component } from 'solid-js';
-import { createMemo, For, onCleanup, Show } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { useNavigate } from '@solidjs/router';
 import ChevronLeft from 'lucide-solid/icons/chevron-left';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
 import Plus from 'lucide-solid/icons/plus';
+import BookOpen from 'lucide-solid/icons/book-open';
+import { spreadIndexOf } from '../../state/project';
 import { documentState } from '../../state/document-store';
 import {
   addProjectPage,
+  persist,
+  reorderPageLive,
+  setReadingDirection,
+  setStartsOn,
   currentPageNumber,
   neighbourPage,
   pageCount,
@@ -36,6 +42,7 @@ const PageBar: Component = () => {
   const number = createMemo(() => (docId() ? currentPageNumber(docId()!) : null));
   const total = createMemo(() => pageCount());
   const rtl = () => projectState.project.readingDirection === 'rtl';
+  const [menuOpen, setMenuOpen] = createSignal(false);
 
   const go = async (id: string | null) => {
     if (!id || !docId() || id === docId()) return;
@@ -69,6 +76,86 @@ const PageBar: Component = () => {
     await addProjectPage(id);
     await go(id);
   };
+
+  /**
+   * Drag a page number sideways to reorder it.
+   *
+   * Same shape as the palette's swatch reorder: press, a 6px threshold so a tap
+   * still turns the page, pointer capture so the gesture survives leaving the
+   * button, and a live swap as you cross a neighbour — the strip follows your
+   * finger rather than showing an insertion caret. The order is moved in memory
+   * on each crossing and written once on release.
+   */
+  let strip: HTMLDivElement | undefined;
+  let fromId: string | null = null;
+  let startX = 0;
+  let dragging = false;
+  const [dragId, setDragId] = createSignal<string | null>(null);
+
+  const onPageDown = (id: string, e: PointerEvent & { currentTarget: HTMLElement }) => {
+    if (busy()) return;
+    fromId = id;
+    startX = e.clientX;
+    dragging = false;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onPageMove = (e: PointerEvent) => {
+    if (!fromId) return;
+    if (!dragging) {
+      if (Math.abs(e.clientX - startX) <= 6) return;
+      dragging = true;
+      setDragId(fromId);
+    }
+    if (!strip) return;
+    for (const el of strip.querySelectorAll<HTMLElement>('[data-page-id]')) {
+      const r = el.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right) continue;
+      const over = el.dataset.pageId;
+      if (!over || over === fromId) break;
+      const to = projectState.project.pageIds.filter((x) => x !== fromId).indexOf(over);
+      if (to >= 0) reorderPageLive(fromId, to);
+      break;
+    }
+  };
+
+  const onPageUp = (id: string) => {
+    const wasDragging = dragging;
+    fromId = null;
+    dragging = false;
+    setDragId(null);
+    // A press that never became a drag is a tap: turn to that page.
+    if (!wasDragging) void go(id);
+    else void persist();
+  };
+
+  const endPageDrag = () => {
+    fromId = null;
+    dragging = false;
+    setDragId(null);
+  };
+
+  /**
+   * Where each facing pair begins, so the strip can show the book's spreads.
+   *
+   * Grouping the numbers is as far as spreads go for now — editing two pages
+   * side by side needs two live engines and is deliberately out of scope
+   * (docs/manga-spec.md §Deferred). But the pairing is what `startsOn` and
+   * `readingDirection` actually control, and those are precisely the two
+   * settings that look right page-by-page and are wrong at every scene break,
+   * so seeing the grouping change as you toggle them is the point.
+   */
+  const spreadStarts = createMemo(() => {
+    const p = projectState.project;
+    const starts = new Set<string>();
+    let prev: number | null = null;
+    for (const id of p.pageIds) {
+      const at = spreadIndexOf(p, id);
+      if (at !== null && at !== prev) starts.add(id);
+      prev = at;
+    }
+    return starts;
+  });
 
   const busy = () => switchingTo() !== null && switchingTo() !== docId();
 
@@ -110,16 +197,25 @@ const PageBar: Component = () => {
           {rtl() ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
         </button>
 
-        <div class="page-bar__pages">
+        <div class="page-bar__pages" ref={strip}>
           <For each={projectState.project.pageIds}>
             {(id, i) => (
               <button
                 class="page-bar__page"
-                classList={{ 'is-active': id === docId() }}
+                classList={{
+                  'is-active': id === docId(),
+                  'is-dragging': id === dragId(),
+                  'is-spread-start': i() > 0 && spreadStarts().has(id),
+                }}
+                data-page-id={id}
                 aria-label={`Page ${i() + 1}`}
                 aria-current={id === docId() ? 'page' : undefined}
+                data-tip="Tap to turn to this page · drag to reorder"
                 disabled={busy()}
-                onClick={() => void go(id)}
+                onPointerDown={(e) => onPageDown(id, e)}
+                onPointerMove={onPageMove}
+                onPointerUp={() => onPageUp(id)}
+                onPointerCancel={endPageDrag}
               >
                 {i() + 1}
               </button>
@@ -150,6 +246,47 @@ const PageBar: Component = () => {
         >
           <Plus size={16} />
         </button>
+
+        <div class="page-bar__menu-wrap">
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': menuOpen() }}
+            aria-label="Book settings"
+            aria-expanded={menuOpen()}
+            data-tip="Book settings — reading direction and how spreads pair"
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            <BookOpen size={16} />
+          </button>
+          <Show when={menuOpen()}>
+            <div class="page-bar__menu" role="menu">
+              <div class="page-bar__menu-title">{projectState.name || 'Untitled book'}</div>
+              <label class="page-bar__menu-row">
+                <span>Reads</span>
+                <select
+                  value={projectState.project.readingDirection}
+                  onChange={(e) => void setReadingDirection(e.currentTarget.value as 'ltr' | 'rtl')}
+                >
+                  <option value="ltr">Left to right</option>
+                  <option value="rtl">Right to left (manga)</option>
+                </select>
+              </label>
+              <label class="page-bar__menu-row">
+                <span>Page 1 is</span>
+                <select
+                  value={projectState.project.startsOn}
+                  onChange={(e) => void setStartsOn(e.currentTarget.value as 'left' | 'right')}
+                >
+                  <option value="right">A right-hand page (stands alone)</option>
+                  <option value="left">A left-hand page (pairs from page 1)</option>
+                </select>
+              </label>
+              <p class="page-bar__menu-note">
+                The gaps in the strip show which pages face each other.
+              </p>
+            </div>
+          </Show>
+        </div>
       </div>
     </Show>
   );

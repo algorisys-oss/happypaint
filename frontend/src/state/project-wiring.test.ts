@@ -22,6 +22,7 @@ const DB = read('storage/document-db.ts');
 const CANVAS = read('components/canvas/paint-canvas.tsx');
 const PAGE_BAR = read('components/page-bar/page-bar.tsx');
 const EDITOR = read('routes/editor.tsx');
+const PROJECT_STORE = read('state/project-store.ts');
 
 describe('the book hint survives every save path', () => {
   test('putDocument carries projectId forward when the writer omits it', () => {
@@ -88,5 +89,64 @@ describe('the page bar does not hide under the tool dock', () => {
     // dock lands on the Previous-page button, which is exactly what it did.
     expect(PAGE_BAR).toContain('--page-bar-h');
     expect(read('styles/global.css')).toMatch(/var\(--page-bar-h, 0px\)/);
+  });
+});
+
+/**
+ * Reordering pages by dragging, and the spread grouping the strip shows
+ * (v0.176.1). Both are pure-model rules underneath — `movePage` and `spreads`
+ * are already tested in project.test.ts — so what is pinned here is the wiring
+ * that would silently misuse them.
+ */
+describe('drag to reorder pages', () => {
+  test('a drag reorders in memory and persists once, on release', () => {
+    // Persisting per crossing would be a storage write for every page you slide
+    // past, recording orders nobody asked to keep.
+    expect(PROJECT_STORE).toContain('export function reorderPageLive');
+    const live = PROJECT_STORE.slice(
+      PROJECT_STORE.indexOf('export function reorderPageLive'),
+      PROJECT_STORE.length,
+    ).slice(0, 400);
+    expect(live).not.toContain('persist(');
+    expect(PAGE_BAR).toContain('reorderPageLive(');
+    expect(PAGE_BAR).toContain('void persist()');
+  });
+
+  test('the drop index is computed against the list WITHOUT the dragged page', () => {
+    // What `movePage` documents it wants. Measured against the original list,
+    // every rightward move lands one short.
+    expect(PAGE_BAR).toMatch(/pageIds\.filter\(\(x\) => x !== fromId\)\.indexOf\(over\)/);
+  });
+
+  test('a tap still turns the page; only a real drag reorders', () => {
+    expect(PAGE_BAR).toMatch(/Math\.abs\(e\.clientX - startX\) <= 6/);
+    expect(PAGE_BAR).toMatch(/if \(!wasDragging\) void go\(id\)/);
+  });
+
+  test('the page buttons claim the touch gesture', () => {
+    // Without this a touch drag scrolls the strip instead of reordering, which
+    // is the one gesture the numbers exist for.
+    expect(read('components/page-bar/page-bar.css')).toMatch(
+      /\.page-bar__page \{[^}]*touch-action: none/,
+    );
+  });
+});
+
+describe('the strip shows the book\'s spreads', () => {
+  test('grouping comes from the model, not from counting by twos', () => {
+    // `startsOn: 'right'` makes page one stand alone, so pairs start at page 2 —
+    // an every-other-page rule would group the whole book off by one.
+    expect(PAGE_BAR).toContain('spreadIndexOf(');
+    expect(PAGE_BAR).not.toMatch(/i\(\) % 2/);
+  });
+
+  test('both settings that change the pairing are reachable', () => {
+    expect(PAGE_BAR).toContain('setReadingDirection(');
+    expect(PAGE_BAR).toContain('setStartsOn(');
+  });
+
+  test('the first page never gets a spread gap', () => {
+    // It always starts a spread; a gap before it would just be a stray indent.
+    expect(PAGE_BAR).toMatch(/i\(\) > 0 && spreadStarts\(\)\.has\(id\)/);
   });
 });

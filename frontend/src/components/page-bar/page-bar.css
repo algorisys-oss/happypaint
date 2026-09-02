@@ -21,6 +21,10 @@
 
 .page-bar__page {
   flex: 0 0 auto;
+  /* The gesture is ours: without this a touch drag scrolls the strip instead of
+     reordering, and reorder is the reason to drag a page number at all. The
+     strip still scrolls from its gaps and its scrollbar. */
+  touch-action: none;
   min-width: 26px;
   height: 24px;
   padding: 0 6px;
@@ -51,4 +55,59 @@
   flex: 0 0 auto;
   opacity: 0.7;
   font-variant-numeric: tabular-nums;
+}
+
+/* The page being dragged: lifted, so the strip visibly follows your finger. */
+.page-bar__page.is-dragging {
+  opacity: 0.55;
+  transform: translateY(-2px);
+}
+
+/* Facing pages are grouped: a wider gap where the next spread begins. This is
+   the visible consequence of `reading direction` and `page 1 is`, which are
+   otherwise invisible until the book is printed and every spread is off by one. */
+.page-bar__page.is-spread-start {
+  margin-left: 14px;
+}
+
+.page-bar__menu-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.page-bar__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 260px;
+  padding: 10px;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.15));
+  border-radius: 8px;
+  background: var(--panel-solid-bg, #fff);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.page-bar__menu-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.page-bar__menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.page-bar__menu-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.page-bar__menu-note {
+  margin: 6px 0 0;
+  opacity: 0.7;
+  font-size: 11px;
 }

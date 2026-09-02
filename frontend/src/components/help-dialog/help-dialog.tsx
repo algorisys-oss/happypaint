@@ -185,6 +185,9 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['New book (gallery)', 'A multi-page project — pick a size and you get a book with page one'],
       ['Page bar', 'Under the tabs: ‹ › to turn, numbered pages to jump, + to add one at the end'],
+      ['Drag a page number', 'Reorders the book — a tap still turns to that page'],
+      ['Gaps in the strip', 'Mark where each facing pair begins, so you can see the spreads'],
+      ['Book settings (book icon)', 'Reading direction (right-to-left for manga) and whether page 1 stands alone'],
       ['One tab per book', 'Turning pages never opens more tabs, so your other drawings stay open'],
       ['File → Save book', 'Writes a .happypaint-book with every page — an ordinary zip of .happypaint files'],
       ['Open file', 'Takes a .happypaint-book straight back, pages and order intact'],

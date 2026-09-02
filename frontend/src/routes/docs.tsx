@@ -454,7 +454,18 @@ const Docs: Component = () => {
             strip. <strong>File → Save book</strong> writes the whole thing as a{' '}
             <strong>.happypaint-book</strong>, and Open file takes it back —
             that file is an ordinary zip, so you can unzip it anywhere and find
-            one <em>.happypaint</em> per page, numbered in reading order. Pages
+            one <em>.happypaint</em> per page, numbered in reading order. <strong>Drag a page
+            number</strong> sideways to reorder the book — a tap still turns to
+            that page — and the wider gaps in the strip show where each facing
+            pair begins, so you can see how the book will be bound. The{' '}
+            <strong>book icon</strong> beside the strip holds the two settings
+            that decide that pairing: whether the book{' '}
+            <strong>reads left-to-right or right-to-left</strong> (manga), and
+            whether <strong>page 1 stands alone</strong> as a right-hand page —
+            the book default, so pages two and three are the first pair that
+            actually face each other. Both look right page-by-page and wrong at
+            every scene break if you get them backwards, which is why the gaps
+            move as you change them. Pages
             are ordinary drawings, which is what makes every other feature in
             this manual work on them; they show up in the gallery too. One thing
             to know: <strong>undo does not carry across a page turn</strong> —
