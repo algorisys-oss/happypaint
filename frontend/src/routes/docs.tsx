@@ -377,9 +377,24 @@ const Docs: Component = () => {
             and the notice will say so.
           </p>
           <p class="docs__note">
-            Presets are organised into categories — Sketching, Ink, Marker, Paint,
-            Watercolor, Airbrush, Charcoal &amp; Chalk, Texture &amp; FX, Effects —
-            each tuned for a different natural-media feel. The Effects category
+            Presets are organised into categories — Sketching, Ink, Manga, Marker,
+            Paint, Watercolor, Airbrush, Charcoal &amp; Chalk, Texture &amp; FX,
+            Effects — each tuned for a different natural-media feel. The{' '}
+            <strong>Manga</strong> category is the Clip Studio nib lineup:{' '}
+            <strong>G-pen</strong> (the workhorse — whips from hairline to bold,
+            and opens up under a light touch), <strong>Maru Pen</strong> (the
+            finest nib, for hair and hatching; firm, so you must press for
+            width), <strong>Kabura Pen</strong> (an even, dependable contour),{' '}
+            <strong>School Pen</strong> (fine and firm, for backgrounds and
+            effect lines) and <strong>Millipen</strong> (a technical fineliner:
+            dead uniform, no taper, stabilised for ruling long straight edges).
+            What separates them is pressure <em>behaviour</em> rather than size,
+            so try them at the same size to feel the difference. None of the pens
+            build up on themselves — crossing your own line stays solid black,
+            the way ink does. <strong>Tone Scraper</strong> and{' '}
+            <strong>Tone Fade</strong> are for working screentone back out again:
+            a scrape is all-or-nothing, a fade is felt out over several passes.
+            The Effects category
             includes Glow, Fire, Sparkle, Embers, plus Clouds, Fog, Smoke, Nebula,
             Starfield and Lightning. Watercolor washes (Watercolor Wash, Dry
             Brush) <strong>dry with a darker edge</strong> — as each stroke

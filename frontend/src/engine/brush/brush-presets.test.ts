@@ -1,0 +1,144 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  BRUSH_CATEGORIES,
+  BRUSH_FAVORITES,
+  BRUSH_PRESETS,
+  DEFAULT_ERASER_PRESET,
+  type BrushCategory,
+} from './brush-presets';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { BRUSH_TIPS } from './brush-tips';
+
+/**
+ * Library invariants for the preset table.
+ *
+ * Presets are plain data, which is exactly why nothing checks them: a duplicate
+ * id, a category that isn't in the display order, or a `tipId` that doesn't
+ * exist all load without complaint and simply misbehave — a preset in an
+ * unlisted category never appears in the library at all, and an unknown tip
+ * silently falls back to a different dab shape. These are pure-data checks,
+ * so they need no GL context.
+ *
+ * Run with `bun run test` (from `frontend/`).
+ */
+
+const ids = BRUSH_PRESETS.map((p) => p.id);
+
+/**
+ * The tip universe is the built-in generated tips PLUS the imported Procreate
+ * assets, which `procreate-presets.ts` registers with `registerImageTip`. The
+ * asset ids are read out of the generated file as *text* rather than imported —
+ * that module is ~1 MB of base64, and this test only needs its ids.
+ */
+const assetTipIds = [
+  ...readFileSync(join(import.meta.dir, 'presets-procreate.generated.ts'), 'utf8').matchAll(/"id":"([^"]+)"/g),
+].map((m) => m[1]);
+const tipIds = new Set([...BRUSH_TIPS.map((t) => t.id), ...assetTipIds]);
+
+describe('preset table invariants', () => {
+  test('ids are unique', () => {
+    const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
+    expect(dupes).toEqual([]);
+  });
+
+  test('names are unique — the library lists them by name', () => {
+    const names = BRUSH_PRESETS.map((p) => p.name);
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
+  });
+
+  test('every preset sits in a category the library actually renders', () => {
+    // brush-library.tsx walks BRUSH_CATEGORIES; a preset in a category missing
+    // from that list is unreachable in the UI while looking perfectly fine here.
+    const known = new Set<BrushCategory>(BRUSH_CATEGORIES);
+    expect(BRUSH_PRESETS.filter((p) => !known.has(p.category)).map((p) => p.id)).toEqual([]);
+  });
+
+  test('every listed category has at least one preset', () => {
+    expect(BRUSH_CATEGORIES.filter((c) => !BRUSH_PRESETS.some((p) => p.category === c))).toEqual([]);
+  });
+
+  test('every tipId names a real tip', () => {
+    // An unknown tip does not throw — the stamp falls back to a different dab
+    // shape, so the brush simply draws wrong.
+    expect(assetTipIds.length).toBeGreaterThan(0); // guard: the regex still matches
+    expect(BRUSH_PRESETS.filter((p) => !tipIds.has(p.tipId)).map((p) => `${p.id}:${p.tipId}`)).toEqual([]);
+  });
+
+  test('favorites and the default eraser point at presets that exist', () => {
+    const known = new Set(ids);
+    expect(BRUSH_FAVORITES.filter((f) => !known.has(f))).toEqual([]);
+    expect(known.has(DEFAULT_ERASER_PRESET)).toBe(true);
+  });
+
+  test('core numeric ranges are sane', () => {
+    const bad = BRUSH_PRESETS.filter(
+      (p) =>
+        !(p.size > 0) ||
+        !(p.spacing > 0) ||
+        p.hardness < 0 || p.hardness > 1 ||
+        p.flow <= 0 || p.flow > 1 ||
+        p.opacity <= 0 || p.opacity > 1 ||
+        p.sizePressure < 0 || p.sizePressure > 1 ||
+        p.flowPressure < 0 || p.flowPressure > 1 ||
+        p.pressureCurve < 0.3 || p.pressureCurve > 3,
+    );
+    expect(bad.map((p) => p.id)).toEqual([]);
+  });
+});
+
+/**
+ * The Clip Studio nib lineup (docs/manga-spec.md P1). What separates these is
+ * pressure *behaviour*, not size, so the ordering asserted below is the actual
+ * design — soft-and-dramatic through firm-and-fine to entirely unresponsive.
+ */
+describe('manga pens', () => {
+  const byId = (id: string) => BRUSH_PRESETS.find((p) => p.id === id)!;
+  const manga = BRUSH_PRESETS.filter((p) => p.category === 'Manga');
+
+  test('the lineup is present', () => {
+    expect(manga.map((p) => p.name).sort()).toEqual([
+      'G-pen', 'Kabura Pen', 'Maru Pen', 'Millipen', 'School Pen', 'Tone Fade', 'Tone Scraper',
+    ]);
+  });
+
+  test('the pens do not build up on themselves', () => {
+    // Ink is opaque: crossing your own line must stay solid, not darken.
+    for (const id of ['manga-g-pen', 'manga-maru-pen', 'manga-kabura-pen', 'manga-school-pen', 'manga-millipen']) {
+      expect(byId(id).wash).toBe(false);
+    }
+  });
+
+  test('pressure response runs soft → firm across the nibs', () => {
+    // The G-pen opens up under a light touch (curve < 1); Maru makes you press
+    // for it (curve > 1). If these ever converge the set stops being a set.
+    expect(byId('manga-g-pen').pressureCurve).toBeLessThan(1);
+    expect(byId('manga-maru-pen').pressureCurve).toBeGreaterThan(1);
+    expect(byId('manga-g-pen').sizePressure).toBeGreaterThan(byId('manga-maru-pen').sizePressure);
+    expect(byId('manga-maru-pen').size).toBeLessThan(byId('manga-kabura-pen').size);
+    expect(byId('manga-kabura-pen').size).toBeLessThan(byId('manga-g-pen').size);
+  });
+
+  /**
+   * Load-bearing, not stylistic: manga-spec P6 strokes panel borders through
+   * this preset. A border that tapered at its ends, or thinned under a light
+   * hand, would not read as a frame.
+   */
+  test('the Millipen is perfectly uniform', () => {
+    const mp = byId('manga-millipen');
+    expect(mp.sizePressure).toBe(0);
+    expect(mp.flowPressure).toBe(0);
+    expect(mp.taper).toBeUndefined();
+    expect(mp.speedSize ?? 0).toBe(0);
+    expect(mp.hardness).toBe(1);
+  });
+
+  test('a scrape is all-or-nothing, a fade builds', () => {
+    // Going back over a scrape must not deepen it; a fade is felt out in passes.
+    expect(byId('manga-tone-scraper').wash).toBe(true);
+    expect(byId('manga-tone-scraper').sizePressure).toBe(0);
+    expect(byId('manga-tone-fade').wash).toBe(false);
+    expect(byId('manga-tone-fade').flowPressure).toBeGreaterThan(0.5);
+    expect(byId('manga-tone-fade').hardness).toBeLessThan(0.5);
+  });
+});

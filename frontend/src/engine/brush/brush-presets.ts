@@ -243,12 +243,14 @@ export type BrushCategory =
   | 'Nature'
   | 'Effects'
   | 'Nature Outline'
-  | 'Portrait';
+  | 'Portrait'
+  | 'Manga';
 
 /** Display order for category groups in the brush library. */
 export const BRUSH_CATEGORIES: BrushCategory[] = [
   'Sketching',
   'Ink',
+  'Manga',
   'Marker',
   'Paint',
   'Watercolor',
@@ -298,6 +300,175 @@ export const BRUSH_FAVORITES: string[] = [
 ];
 
 export const BRUSH_PRESETS: BrushPreset[] = [
+  // ── Manga pens (docs/manga-spec.md P1) ────────────────────────────────────
+  // The Clip Studio nib lineup, which is what a manga inker reaches for by
+  // name. Every mechanism these need already shipped — `taper`, `stabilizer`,
+  // `pressureCurve`, `wash` — so this is preset data and nothing else.
+  //
+  // They are deliberately separated by *pressure behaviour*, not just size: a
+  // real nib's character is how hard you must press before it opens up. So the
+  // set runs from soft-and-dramatic (G-pen) through firm-and-fine (Maru) to
+  // completely unresponsive (Millipen), and `pressureCurve` carries most of
+  // that difference. `wash: false` throughout the pens, so crossing your own
+  // line stays solid black rather than darkening — which is what ink does.
+  {
+    // Gペン — the workhorse. Whips from hairline to bold, and a soft pressure
+    // curve means a light touch already registers, which is what makes it feel
+    // alive under the hand. The long exit taper is the signature whip-out.
+    // (`comic-inker` in Ink is a tamer version of the same idea; this one has
+    // the wider range and the softer response.)
+    id: 'manga-g-pen',
+    name: 'G-pen',
+    category: 'Manga',
+    size: 14,
+    spacing: 0.05,
+    hardness: 0.98,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.95,
+    flowPressure: 0,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0.15,
+    pressureCurve: 0.8,
+    tipId: 'round',
+    paperResponse: 0,
+    taper: { entry: 18, exit: 34 },
+  },
+  {
+    // 丸ペン (maru/mapping pen) — the finest nib: hair, eyelashes, hatching.
+    // Firm curve on purpose (you must press for width), so fine detail stays
+    // fine even when your hand leans in.
+    id: 'manga-maru-pen',
+    name: 'Maru Pen',
+    category: 'Manga',
+    size: 4,
+    spacing: 0.04,
+    hardness: 1,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.45,
+    flowPressure: 0,
+    smoothing: 0.35,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.5,
+    tipId: 'round',
+    paperResponse: 0,
+    taper: { entry: 6, exit: 10 },
+  },
+  {
+    // カブラペン (kabura/turnip pen) — between G and Maru. An even, dependable
+    // contour line: enough variance to look drawn, not enough to surprise you.
+    id: 'manga-kabura-pen',
+    name: 'Kabura Pen',
+    category: 'Manga',
+    size: 9,
+    spacing: 0.05,
+    hardness: 0.98,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.6,
+    flowPressure: 0,
+    smoothing: 0.4,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1,
+    tipId: 'round',
+    paperResponse: 0,
+    taper: { entry: 10, exit: 16 },
+  },
+  {
+    // スクールペン — fine and firm, for backgrounds and effect lines where you
+    // want a lot of strokes to sit together without any one of them shouting.
+    id: 'manga-school-pen',
+    name: 'School Pen',
+    category: 'Manga',
+    size: 6,
+    spacing: 0.05,
+    hardness: 0.99,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.5,
+    flowPressure: 0,
+    smoothing: 0.45,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.25,
+    tipId: 'round',
+    paperResponse: 0,
+    taper: { entry: 8, exit: 12 },
+  },
+  {
+    // ミリペン — a technical fineliner: dead uniform width, no taper, no
+    // pressure response at all. The stabilizer is on because this is the pen
+    // you rule long straight edges with.
+    //
+    // The uniformity is load-bearing, not stylistic: manga-spec P6 strokes
+    // panel borders through this preset, and a border that tapered at its ends
+    // or thinned under a light hand would not read as a frame.
+    id: 'manga-millipen',
+    name: 'Millipen',
+    category: 'Manga',
+    size: 5,
+    spacing: 0.04,
+    hardness: 1,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0,
+    flowPressure: 0,
+    smoothing: 0.5,
+    stabilizer: { enabled: true, strength: 0.45 },
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1,
+    tipId: 'round',
+    paperResponse: 0,
+  },
+  {
+    // トーン削り — scraping highlights back out of a screentone. Painted on the
+    // tone layer's MASK (`beginStroke` already allows that), so "scraping" is
+    // just an eraser stroke there. `wash: true` because a scrape is all-or-
+    // nothing: going back over a spot must not deepen it.
+    id: 'manga-tone-scraper',
+    name: 'Tone Scraper',
+    category: 'Manga',
+    size: 14,
+    spacing: 0.05,
+    hardness: 0.9,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0,
+    flowPressure: 0,
+    smoothing: 0.3,
+    wash: true,
+    tiltStrength: 0,
+    pressureCurve: 1,
+    tipId: 'round',
+    paperResponse: 0,
+  },
+  {
+    // トーンぼかし — fading a tone off into nothing, again on the tone's mask.
+    // Soft and buildup (`wash: false`), so repeated passes deepen the fade
+    // gradually and you can feel your way to the gradient instead of stamping
+    // it in one go.
+    id: 'manga-tone-fade',
+    name: 'Tone Fade',
+    category: 'Manga',
+    size: 40,
+    spacing: 0.06,
+    hardness: 0.15,
+    flow: 0.3,
+    opacity: 1,
+    sizePressure: 0.2,
+    flowPressure: 0.8,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 0.75,
+    tipId: 'round',
+    paperResponse: 0,
+  },
   {
     id: 'hard-round',
     name: 'Hard Round',
