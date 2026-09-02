@@ -1,0 +1,170 @@
+/**
+ * panel-geometry — the polygon maths behind manga panels (docs/manga-spec.md
+ * P6), as pure functions.
+ *
+ * A panel is a closed polygon in document space. Everything an artist does to
+ * one is a polygon operation: draw a frame (`rectOutline`), slice it in two
+ * (`splitPolygonByLine`), and pull the edges in to leave a gutter between
+ * neighbours (`insetPolygon`). None of it needs GL, a document or a layer, so
+ * it lives here and is exhaustively testable — the same split that made the
+ * speed-line generator provable.
+ *
+ * **Convexity is an assumption, and a fair one.** Panels start as rectangles
+ * and are made by cutting existing panels with straight lines, and a straight
+ * cut through a convex polygon yields two convex polygons. `insetPolygon` and
+ * `splitPolygonByLine` both rely on that; irregular concave frames would need
+ * a real offsetting library, and the model deliberately does not have them yet.
+ */
+
+export interface Pt {
+  x: number;
+  y: number;
+}
+
+/** A rectangle from two opposite corners, clockwise from the top-left. */
+export function rectOutline(a: Pt, b: Pt): Pt[] {
+  const x0 = Math.min(a.x, b.x);
+  const x1 = Math.max(a.x, b.x);
+  const y0 = Math.min(a.y, b.y);
+  const y1 = Math.max(a.y, b.y);
+  return [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+  ];
+}
+
+/**
+ * Signed area (shoelace). Positive for a counter-clockwise ring in maths
+ * convention — which is **clockwise on screen**, because document y grows
+ * downward. Callers mostly want `Math.abs`; the sign is here because winding
+ * decides which way "inward" is for the inset.
+ */
+export function polygonArea(pts: Pt[]): number {
+  if (pts.length < 3) return 0;
+  let a = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    a += (pts[j].x + pts[i].x) * (pts[j].y - pts[i].y);
+  }
+  return a / 2;
+}
+
+/**
+ * Even-odd ray cast. Points exactly on an edge are not guaranteed either way —
+ * a panel hit-test does not need that decided, and pretending otherwise invites
+ * a caller to rely on it.
+ */
+export function pointInPolygon(p: Pt, pts: Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[j];
+    const b = pts[i];
+    if (a.y > p.y === b.y > p.y) continue;
+    const x = a.x + ((p.y - a.y) / (b.y - a.y)) * (b.x - a.x);
+    if (p.x < x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Intersection of the infinite lines p+t·r and q+u·s, or null when parallel. */
+function lineIntersect(p: Pt, r: Pt, q: Pt, s: Pt): Pt | null {
+  const denom = r.x * s.y - r.y * s.x;
+  if (Math.abs(denom) < 1e-9) return null;
+  const t = ((q.x - p.x) * s.y - (q.y - p.y) * s.x) / denom;
+  return { x: p.x + t * r.x, y: p.y + t * r.y };
+}
+
+/**
+ * Pull every edge inward by `d` — this is where gutter width lives, since the
+ * gutter between two panels is each of them inset by half of it.
+ *
+ * Each edge is moved along its inward normal and consecutive offset lines are
+ * re-intersected, so corners stay sharp instead of being rounded or clipped.
+ * Returns the polygon unchanged for `d <= 0`, and `[]` when the inset consumes
+ * it — a panel thinner than its own gutter has no interior, and returning a
+ * self-intersecting husk would be worse than returning nothing.
+ */
+export function insetPolygon(pts: Pt[], d: number): Pt[] {
+  if (pts.length < 3 || d <= 0) return pts.slice();
+  // Winding decides which side "inward" is; normalise so the maths below is
+  // written once rather than twice with a flipped sign.
+  const ring = polygonArea(pts) > 0 ? pts.slice() : pts.slice().reverse();
+  const n = ring.length;
+  const out: Pt[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = ring[(i - 1 + n) % n];
+    const cur = ring[i];
+    const next = ring[(i + 1) % n];
+    const off = (a: Pt, b: Pt): [Pt, Pt] => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = (dy / len) * d;
+      const ny = (-dx / len) * d;
+      return [
+        { x: a.x + nx, y: a.y + ny },
+        { x: b.x + nx, y: b.y + ny },
+      ];
+    };
+    const [a1, a2] = off(prev, cur);
+    const [b1, b2] = off(cur, next);
+    const hit = lineIntersect(a1, { x: a2.x - a1.x, y: a2.y - a1.y }, b1, { x: b2.x - b1.x, y: b2.y - b1.y });
+    out.push(hit ?? a2); // parallel edges (a straight join) keep the offset point
+  }
+  // Collapsed: the inset ate the polygon and the offset lines crossed over,
+  // leaving a folded husk. Neither area sign nor "is it inside the original"
+  // detects this reliably — over-shooting on BOTH axes flips the winding twice,
+  // so the sign is unchanged, and the husk still sits geometrically inside.
+  //
+  // The exact tell is that a folded edge runs BACKWARDS relative to the edge it
+  // came from: offsetting can move an edge, never reverse it. So compare each
+  // offset edge's direction against its original.
+  if (out.length < 3 || Math.abs(polygonArea(out)) < 1e-9) return [];
+  for (let i = 0; i < n; i++) {
+    const oa = ring[i];
+    const ob = ring[(i + 1) % n];
+    const na = out[i];
+    const nb = out[(i + 1) % n];
+    if ((ob.x - oa.x) * (nb.x - na.x) + (ob.y - oa.y) * (nb.y - na.y) < 0) return [];
+  }
+  return polygonArea(pts) > 0 ? out : out.reverse();
+}
+
+/**
+ * Cut a convex polygon with the infinite line through `a`→`b`.
+ *
+ * Returns the two halves, `left` being the side the line's normal points away
+ * from. A cut that misses the polygon returns the whole thing on one side and
+ * `[]` on the other, rather than throwing — a stray drag across empty canvas is
+ * a normal thing for a user to do.
+ */
+export function splitPolygonByLine(pts: Pt[], a: Pt, b: Pt): { left: Pt[]; right: Pt[] } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  if (pts.length < 3 || (dx === 0 && dy === 0)) return { left: pts.slice(), right: [] };
+  const side = (p: Pt) => (p.x - a.x) * dy - (p.y - a.y) * dx;
+
+  const left: Pt[] = [];
+  const right: Pt[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const cur = pts[i];
+    const next = pts[(i + 1) % pts.length];
+    const sc = side(cur);
+    const sn = side(next);
+    if (sc <= 0) left.push(cur);
+    if (sc >= 0) right.push(cur);
+    // Strictly crossing: add the intersection to both halves so the cut edge is
+    // shared exactly, leaving no sliver of gap between the two panels.
+    if ((sc < 0 && sn > 0) || (sc > 0 && sn < 0)) {
+      const t = sc / (sc - sn);
+      const p = { x: cur.x + (next.x - cur.x) * t, y: cur.y + (next.y - cur.y) * t };
+      left.push(p);
+      right.push(p);
+    }
+  }
+  return {
+    left: left.length >= 3 ? left : [],
+    right: right.length >= 3 ? right : [],
+  };
+}

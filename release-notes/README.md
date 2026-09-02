@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.174.4](0.174.4.md) — Panel groundwork
 - [0.174.3](0.174.3.md) — Speech balloons
 - [0.174.2](0.174.2.md) — Focus lines and speed lines
 - [0.174.1](0.174.1.md) — The tone bucket
