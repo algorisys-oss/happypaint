@@ -42,6 +42,56 @@ async function roundTrip(nodes: FileLayerData[]) {
   return decodeHappyPaint(blob);
 }
 
+/**
+ * A mask the artist switched OFF has to come back off. `maskEnabled` was the
+ * field the whole persistence chain forgot: the layer panel offers "Disable
+ * mask", the toggle is undoable and the compositor honours it at four sites,
+ * but it appeared in none of the five storage types, none of the three
+ * serializers and not the loader. So disabling a mask and reopening the
+ * document silently re-enabled it — every pixel intact, the document rendering
+ * differently from how it was saved. Fixed v0.173.8.
+ *
+ * Absent means enabled (the compositor tests `maskEnabled !== false`), so the
+ * "stays absent" case below is what keeps existing files byte-identical.
+ */
+describe('mask enable/disable survives the file', () => {
+  test('a disabled mask comes back disabled', async () => {
+    const out = await roundTrip([leaf('a', { maskEnabled: false })]);
+    expect(out.nodes[0].maskEnabled).toBe(false);
+  });
+
+  test('a layer that never touched the toggle gains no key', async () => {
+    // The convention the compositor already relies on: absent = enabled. If a
+    // writer started emitting `true` here, every existing document would grow
+    // the field on its next save for no behavioural gain.
+    const out = await roundTrip([leaf('a')]);
+    expect(out.nodes[0].maskEnabled).toBeUndefined();
+  });
+
+  test('an explicitly re-enabled mask round-trips as enabled', async () => {
+    const out = await roundTrip([leaf('a', { maskEnabled: true })]);
+    expect(out.nodes[0].maskEnabled).not.toBe(false);
+  });
+
+  test('siblings keep their own setting', async () => {
+    const out = await roundTrip([
+      leaf('off', { maskEnabled: false }),
+      leaf('on'),
+    ]);
+    expect(out.nodes.map((n) => [n.id, n.maskEnabled ?? true])).toEqual([
+      ['off', false],
+      ['on', true],
+    ]);
+  });
+
+  test('a disabled mask inside a group survives too', async () => {
+    // Groups and layers are written by two different branches — the exact shape
+    // of the bug these tests were originally written for.
+    const out = await roundTrip([group('g', [leaf('child', { maskEnabled: false })])]);
+    expect(out.nodes[0].children?.[0].maskEnabled).toBe(false);
+  });
+});
+
 describe('happypaint file round trip', () => {
   test('the document meta survives', async () => {
     const out = await roundTrip([leaf('a')]);

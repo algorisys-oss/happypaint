@@ -99,6 +99,10 @@ interface ManifestNode {
   mask?: ManifestChunk;
   /** Tiled mask coverage (v8+); `mask` absent then. Deduped like `tiles`. */
   maskTiles?: Array<{ key: number; hash?: string; chunk: ManifestChunk }>;
+  /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
+   *  compositor's `maskEnabled !== false`, so only a deliberately disabled mask
+   *  needs storing. Additive — an older reader ignores the key. */
+  maskEnabled?: boolean;
   /** Impasto relief height field (v9+): full-canvas PNG, R packed 16-bit. */
   height?: ManifestChunk;
   /** Present ⇒ text (vector/object) layer (v4+). */
@@ -160,6 +164,10 @@ export interface DecodedNode {
   tiles?: Array<{ key: number; hash?: string; png: Blob }>;
   /** Tiled mask coverage (v8+ files). */
   maskTiles?: Array<{ key: number; hash?: string; png: Blob }>;
+  /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
+   *  compositor's `maskEnabled !== false`, so only a deliberately disabled mask
+   *  needs storing. Additive — an older reader ignores the key. */
+  maskEnabled?: boolean;
   /** Non-destructive mask (full-canvas grayscale PNG); absent = none. */
   maskPng?: Blob;
   /** Impasto relief height field (v9+ files): full-canvas PNG, R packed 16-bit. */
@@ -236,6 +244,7 @@ export async function encodeHappyPaint(
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, holdFrames: n.holdFrames, animStart: n.animStart, animRole: n.animRole, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      maskEnabled: n.maskEnabled,
     };
     if (n.tiles) {
       m.tiles = n.tiles.map((t) => ({ key: t.key, hash: t.hash, chunk: pushTile(t.hash, t.png) }));
@@ -316,6 +325,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      maskEnabled: n.maskEnabled,
     };
   };
 

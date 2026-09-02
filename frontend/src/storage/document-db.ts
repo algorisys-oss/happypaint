@@ -52,6 +52,10 @@ export interface StoredNode {
   maskPng?: Blob;
   /** Mask coverage as 256² tiles (v0.134.5+; all tiles present). */
   maskTiles?: { key: number; hash?: string; png: Blob }[];
+  /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
+   *  compositor's `maskEnabled !== false`, so only a deliberately disabled mask
+   *  needs storing. Additive — an older reader ignores the key. */
+  maskEnabled?: boolean;
   /** Impasto relief height field (v0.143.0+): R channel packed 16-bit into a
    *  full-canvas PNG; absent = no thick-paint relief. */
   heightPng?: Blob;

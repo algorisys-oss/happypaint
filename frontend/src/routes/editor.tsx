@@ -184,6 +184,7 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
       paths: n.paths,
       adjustmentKind: n.adjustmentKind,
       adjustmentParams: n.adjustmentParams,
+      maskEnabled: n.maskEnabled,
     };
     if (n.children) {
       const children: InitialNode[] = [];

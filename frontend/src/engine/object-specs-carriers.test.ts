@@ -136,3 +136,59 @@ describe('recording-file carries every object-spec field', () => {
     expect(rec.match(/texts: n\.texts, paths: n\.paths,/g)?.length).toBe(2);
   });
 });
+
+/**
+ * The other half of the same rule: a field that *defines* a layer must also be
+ * **persisted**. `maskEnabled` is the one that got away — the layer panel has a
+ * "Disable mask" toggle, it is undoable, the compositor honours it at four
+ * sites and `layerMeta` publishes it, yet it appeared in none of the five
+ * storage types, none of the three serializers and not the loader. Disabling a
+ * mask and reopening the document silently re-enabled it (fixed v0.173.8).
+ *
+ * `layerMeta` is the same canonical list used above, for the same reason: it is
+ * what the app is told a layer has, so a genuinely new layer property lands
+ * there and immediately fails this test until it is stored.
+ */
+describe('serializeLayer persists every field that defines a layer', () => {
+  const engine = read('engine/paint-engine.ts');
+
+  /** Published fields that deliberately are NOT stored, each with its reason. */
+  const exempt: Record<string, string> = {
+    hasMask: 'derived from maskTexture; persisted as the presence of maskTiles/maskPng',
+    maskActive: 'transient editing state (which of layer/mask you are painting), reset on open',
+    animTrack: 'groups only — this is the layer branch; the group branch spreads animMetaOf',
+    children: 'groups only, by definition',
+  };
+
+  test('every published field is written, or exempt with a reason', () => {
+    const body = methodBody(engine, 'serializeLayer');
+    const metaBody = engine.slice(engine.indexOf('const meta = '), engine.indexOf('return this.doc.layers.map(meta)'));
+    const fields = [...metaBody.matchAll(/^\s{6}(\w+):/gm)]
+      .map((m) => m[1])
+      .filter((f) => f !== 'id' && f !== 'name' && f !== 'kind');
+
+    expect(fields.length).toBeGreaterThan(10);
+    const missing = fields.filter((f) => {
+      if (exempt[f]) return false;
+      // Written directly, or carried by the animation-meta spread.
+      if (new RegExp(`\\b${f}\\b`).test(body)) return false;
+      return !['holdFrames', 'animStart', 'animRole'].includes(f) || !/animMetaOf\(layer\)/.test(body);
+    });
+    expect(missing).toEqual([]);
+  });
+
+  test('the exemption list only names fields that actually exist', () => {
+    // Stops an exemption outliving the field it excused, which would silently
+    // widen the hole this test exists to close.
+    const metaBody = engine.slice(engine.indexOf('const meta = '), engine.indexOf('return this.doc.layers.map(meta)'));
+    const fields = new Set([...metaBody.matchAll(/^\s{6}(\w+):/gm)].map((m) => m[1]));
+    for (const name of Object.keys(exempt)) expect(fields.has(name)).toBe(true);
+  });
+
+  test('a disabled mask is stored, and the loader reads it back', () => {
+    // Both ends: a writer without a reader round-trips to nothing, which is
+    // exactly how this class of bug hides.
+    expect(methodBody(engine, 'serializeLayer')).toMatch(/maskEnabled: layer\.maskEnabled/);
+    expect(engine).toMatch(/layer\.maskEnabled = s\.maskEnabled/);
+  });
+});

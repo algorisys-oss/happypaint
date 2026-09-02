@@ -33,6 +33,7 @@ export async function decodedToStored(
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       ...animMetaOf(n),
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      maskEnabled: n.maskEnabled,
     };
     if (n.tiles) {
       // v7 tiled layer: the tiles ARE the store form — straight pass-through,

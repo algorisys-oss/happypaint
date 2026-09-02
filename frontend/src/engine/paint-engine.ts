@@ -119,6 +119,10 @@ export interface InitialNode {
   maskTilePrime?: TilePng[];
   /** Non-destructive mask bitmap (grayscale coverage); rebuilt into the mask FBO. */
   maskBitmap?: ImageBitmap;
+  /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
+   *  compositor's `maskEnabled !== false`, so only a deliberately disabled mask
+   *  needs storing. Additive — an older reader ignores the key. */
+  maskEnabled?: boolean;
   /** Impasto relief height field, decoded to its R channel (length w·h); rebuilt
    *  into the HeightRenderer so thick-paint lighting survives reload. */
   heightField?: Float32Array;
@@ -264,6 +268,10 @@ export interface SerializedNode {
   tiles?: TilePng[];
   /** @deprecated pre-v0.134.5 full-canvas mask PNG; new saves write maskTiles. */
   maskPng?: Blob;
+  /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
+   *  compositor's `maskEnabled !== false`, so only a deliberately disabled mask
+   *  needs storing. Additive — an older reader ignores the key. */
+  maskEnabled?: boolean;
   /** Mask coverage as 256² tiles (v0.134.5+; ALL tiles present — see layerTiles). */
   maskTiles?: TilePng[];
   /** Impasto relief height field (v0.143.0+): the R channel packed 16-bit into a
@@ -312,6 +320,10 @@ export interface FileLayerData {
   tiles?: TilePng[];
   /** Tiled mask coverage (v8+, serializeLayersTiled); maskPng absent then. */
   maskTiles?: TilePng[];
+  /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
+   *  compositor's `maskEnabled !== false`, so only a deliberately disabled mask
+   *  needs storing. Additive — an older reader ignores the key. */
+  maskEnabled?: boolean;
   /** Non-destructive mask as a full-canvas PNG (grayscale); absent = none. */
   maskPng?: Blob;
   /** Impasto relief height field (file v9+): R channel packed 16-bit into a
@@ -5547,6 +5559,7 @@ export class PaintEngine {
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         ...animMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
+        maskEnabled: node.maskEnabled,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
@@ -5584,6 +5597,7 @@ export class PaintEngine {
       adjustmentParams: layer.adjustmentParams,
       tiles,
       maskTiles,
+      maskEnabled: layer.maskEnabled,
       heightPng,
     };
   }
@@ -5618,6 +5632,7 @@ export class PaintEngine {
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         ...animMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskTiles,
+        maskEnabled: node.maskEnabled,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
@@ -5756,6 +5771,8 @@ export class PaintEngine {
         gl.bindTexture(gl.TEXTURE_2D, null);
         layer.maskTexture = tex;
         layer.maskFramebuffer = fbo;
+        // A mask the artist switched OFF must come back off; absent = on.
+        layer.maskEnabled = s.maskEnabled;
       }
       if (s.heightField && s.heightField.length >= this.doc.width * this.doc.height) {
         // Restore the impasto relief so thick-paint lighting survives reload.
