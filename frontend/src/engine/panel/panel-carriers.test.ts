@@ -172,3 +172,36 @@ describe('panel borders', () => {
     expect(body).toMatch(/border > 0/);
   });
 });
+
+/**
+ * The mask upload's type must match the TEXTURE's format, not the source data.
+ *
+ * `createTexture` builds in the *document's* colour format, so a 16-bit float
+ * document — which is the DEFAULT for a new drawing — gets RGBA16F, and an
+ * UNSIGNED_BYTE upload into that is an invalid combination. WebGL does not
+ * throw: it logs GL_INVALID_OPERATION and leaves the texture empty, so the
+ * panel silently fails to clip and everything still "works" until you look.
+ *
+ * That shipped in v0.174.6 and was only caught by running the app (v0.174.10) —
+ * no unit test or source pin written before it would have found it, because the
+ * code reads perfectly. This pin is the cheap part of the lesson.
+ */
+describe('the panel mask uploads in the document\'s colour format', () => {
+  const renderer = read('engine/panel/panel-renderer.ts');
+
+  test('the upload branches on the document being float', () => {
+    expect(renderer).toMatch(/isFloatColor\(gl\)/);
+    expect(renderer).toMatch(/float \? gl\.FLOAT : gl\.UNSIGNED_BYTE/);
+  });
+
+  test('the buffer type matches the upload type', () => {
+    // A Float32Array uploaded as UNSIGNED_BYTE fails exactly as silently.
+    expect(renderer).toMatch(/float \? new Float32Array\(/);
+  });
+
+  test('coverage is scaled to the range the format expects', () => {
+    // 0..255 bytes vs 0..1 floats — uploading byte values into a float texture
+    // would clamp every non-zero coverage to fully opaque.
+    expect(renderer).toMatch(/cov\[i\] \/ 255/);
+  });
+});
