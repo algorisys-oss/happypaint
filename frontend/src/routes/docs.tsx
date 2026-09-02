@@ -394,6 +394,21 @@ const Docs: Component = () => {
             the way ink does. <strong>Tone Scraper</strong> and{' '}
             <strong>Tone Fade</strong> are for working screentone back out again:
             a scrape is all-or-nothing, a fade is felt out over several passes.
+            <strong>Screentone</strong> is an adjustment <em>layer</em> (Layers
+            panel → Add adjustment layer), because a tone is a recipe rather
+            than pixels: it re-screens at whatever resolution you output, so it
+            never goes mushy when you resize or export. Set it by{' '}
+            <strong>LPI</strong> — lines per inch, the way tone sheets are sold —
+            with <strong>Density</strong> for how dark, <strong>Angle</strong>{' '}
+            to stop two tones interfering, and a shape of Dot, Line, Cross or{' '}
+            <strong>Sand</strong> (random rather than a grid, so it never
+            moirés). <strong>Density from</strong> can take the level from the
+            art underneath instead of a fixed number, which turns a grey
+            painting into tone. Zoomed out, tone is shown as flat grey rather
+            than a shimmering grid — that is a preview convenience only, and
+            exports always contain real dots. Add a mask to the tone layer and
+            erase on it to scrape highlights back out, using the{' '}
+            <strong>Tone Scraper</strong> and <strong>Tone Fade</strong> brushes.
             The Effects category
             includes Glow, Fire, Sparkle, Embers, plus Clouds, Fog, Smoke, Nebula,
             Starfield and Lightning. Watercolor washes (Watercolor Wash, Dry

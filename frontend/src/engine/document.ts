@@ -2,6 +2,16 @@ import type { Layer, LayerNode } from './layer';
 import { createLayer, destroyLayer, isGroup } from './layer';
 
 /**
+ * Fallback print resolution when a caller supplies none. The engine imports
+ * nothing from `storage/` (CLAUDE.md decision #1), so this mirrors
+ * `storage/document-db.ts`'s `DEFAULT_DPI` rather than importing it — and a
+ * test pins the two together so they cannot drift apart. It lives here, not in
+ * `paint-engine.ts`, because the adjustment renderer needs it too and
+ * `paint-engine → adjustment-renderer` already runs the other way.
+ */
+export const ENGINE_DEFAULT_DPI = 300;
+
+/**
  * PaintDocument — the document model: dimensions plus an ordered node tree
  * (index 0 = bottom). Nodes are paint layers or single-level groups.
  * Pixels live in each paint layer's GPU texture.

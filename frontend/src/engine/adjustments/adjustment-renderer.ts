@@ -4,6 +4,7 @@ import { evalCurve } from '../brush/dynamics';
 import { rgb01ToHsv, SRGB_GLSL } from '../color/color';
 import { MAX_COLOR_SAMPLES, SELECTIVE_COLOR_GLSL, type ColorSample } from './selective-color';
 import type { Size } from '../../utils/coords';
+import { ENGINE_DEFAULT_DPI } from '../document';
 
 /**
  * AdjustmentRenderer — GPU shader passes for layer adjustments. Each runs over a
@@ -37,6 +38,7 @@ export type AdjustmentKind =
   | 'bloom'
   | 'chromatic-aberration'
   | 'halftone'
+  | 'tone'
   | 'glitch'
   | 'line-art'
   | 'clouds'
@@ -45,6 +47,41 @@ export type AdjustmentKind =
   | 'nebula'
   | 'starfield'
   | 'lightning';
+
+/** Screentone dot shape. `sand` is the stochastic one (no grid, so no moiré). */
+export type ToneShape = 'dot' | 'line' | 'cross' | 'sand';
+/** Where a tone's density comes from: a flat level, or the art underneath. */
+export type ToneDensity = 'flat' | 'luminance';
+
+/** Shape name → the `u_shape` branch index in TONE_SRC. */
+const TONE_SHAPE_INDEX: Record<ToneShape, number> = { dot: 0, line: 1, cross: 2, sand: 3 };
+
+/**
+ * Does this adjustment actually READ the composite beneath it?
+ *
+ * `Compositor.applyAdjustmentLayer` blits the whole document into a scratch
+ * texture before running the filter — once per adjustment layer, per frame. A
+ * manga page carries 5–15 tone layers, so that is 5–15 full-document blits a
+ * frame for filters that, at a flat density, never look at the backdrop at all.
+ * The procedural generators (clouds, fog, smoke, nebula, starfield, lightning)
+ * are in the same position and have been paying it since they shipped.
+ */
+export function readsBackdrop(kind: AdjustmentKind, params: AdjustmentParams): boolean {
+  switch (kind) {
+    case 'clouds':
+    case 'fog':
+    case 'smoke':
+    case 'nebula':
+    case 'starfield':
+    case 'lightning':
+      return false; // generated from noise; the params comment already says "no source read"
+    case 'tone':
+      // A flat tone is pure pattern. "Tonalize" reads the art's luminance.
+      return (params.toneDensity ?? 'flat') === 'luminance';
+    default:
+      return true;
+  }
+}
 
 /** A gradient-map colour stop: `pos` 0..1 along the tonal axis, straight RGB 0..1. */
 export interface GradientStop {
@@ -78,6 +115,20 @@ export interface AdjustmentParams {
   gradientStops?: GradientStop[];
   shadow?: [number, number, number];
   highlight?: [number, number, number];
+  // screentone (docs/manga-spec.md P2). Tone is a RECIPE, never stored pixels:
+  // it rasterises to dots at OUTPUT resolution, so no resample ever beats
+  // against the dot grid. LPI (lines per inch) is the artist-facing control
+  // because that is what a tone sheet is sold as; the cell is `dpi / lpi`.
+  /** Tone frequency in lines per inch (e.g. 60 LPI, the manga staple). */
+  lpi?: number;
+  /** Dot shape. */
+  toneShape?: ToneShape;
+  /** Where the tone's density comes from. */
+  toneDensity?: ToneDensity;
+  /** Flat-density level 0..1 (used when `toneDensity` is 'flat'). */
+  toneLevel?: number;
+  /** 1-bit output: no anti-aliasing on the dot edge, for bilevel export. */
+  hardDots?: boolean;
   // color-to-alpha · replace-color
   target?: [number, number, number]; // colour to knock out / replace (straight RGB 0..1)
   threshold?: number; // 0..1 tolerance — higher removes/affects more near the target
@@ -204,6 +255,9 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { amount: 0.3 };
     case 'halftone':
       return { cellSize: 6, angle: 15, mono: true };
+    case 'tone':
+      // 60 LPI / 15 degrees is the manga staple; 50% is a mid grey.
+      return { lpi: 60, angle: 15, toneShape: 'dot', toneDensity: 'flat', toneLevel: 0.5, hardDots: false };
     case 'glitch':
       return { amount: 0.5 };
     case 'line-art':
@@ -298,6 +352,9 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return (p.amount ?? 0) <= 0;
     case 'halftone':
       return false; // always screens
+    case 'tone':
+      // A flat tone at zero density lays down nothing; every other setting marks.
+      return (p.toneDensity ?? 'flat') === 'flat' && (p.toneLevel ?? 0.5) <= 0;
     case 'line-art':
       return false; // always extracts edges
   }
@@ -741,6 +798,96 @@ void main() {
   outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
+/**
+ * Screentone (docs/manga-spec.md P2) — a sibling of HALFTONE_SRC, reusing its
+ * rotate-into-tone-space and cell-centre maths, and differing in the two ways
+ * that made it a separate kind rather than an extra mode:
+ *
+ *  1. `halftone` writes WHITE in the gaps (`mix(vec3(1.0), dotColor, ink)`) —
+ *     it is a *conversion* of what is beneath. A tone is an *overlay*: the gaps
+ *     must be transparent so the art below shows through, so this emits
+ *     premultiplied `vec4(ink * cov, cov)`.
+ *  2. AA comes from `fwidth`, not halftone's fixed ±1 doc px. That constant is
+ *     wrong at both ends of the range this has to cover: at 600 dpi a 1 px
+ *     feather is invisible, and at 72 dpi it is mush.
+ *
+ * `u_flatten` is the moiré measure. A dot grid finer than the screen can
+ * resolve aliases into plaid, so — as Clip Studio does — the *preview* lerps
+ * coverage toward a flat grey as the viewport zooms out. It is a lie about the
+ * pixels, told only on screen: EXPORT MUST NEVER FLATTEN, which a test pins.
+ */
+const TONE_SRC = `${HEAD}
+uniform vec2 u_size;     // doc px
+uniform float u_cell;    // cell size in doc px (= dpi / lpi)
+uniform float u_angle;   // screen rotation, radians
+uniform float u_shape;   // 0 dot, 1 line, 2 cross, 3 sand
+uniform float u_density; // 0 flat, 1 luminance
+uniform float u_level;   // flat density 0..1
+uniform float u_hard;    // 1 = no AA (1-bit output)
+uniform float u_viewScale; // screen px per doc px; 0 = never flatten (export)
+uniform vec3 u_ink;      // ink colour, straight RGB
+
+float rand(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 px = v_uv * u_size;
+
+  // Density: a flat level, or the luminance of the art underneath ("tonalize").
+  float level = u_level;
+  if (u_density > 0.5) {
+    vec3 rgb = s.a > 0.0 ? s.rgb / s.a : s.rgb;
+    level = 1.0 - clamp(dot(clamp(toWork(rgb), 0.0, 1.0), vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+    level *= s.a; // empty canvas carries no tone
+  }
+
+  float cell = max(u_cell, 1.0);
+  float c = cos(u_angle), sn = sin(u_angle);
+  vec2 rp = vec2(c * px.x - sn * px.y, sn * px.x + c * px.y);
+  vec2 cc = (floor(rp / cell) + 0.5) * cell;
+  vec2 d = rp - cc;
+
+  // Signed distance to the shape's edge, in doc px: negative inside.
+  float dist;
+  if (u_shape < 0.5) {
+    dist = length(d) - level * cell * 0.72;          // dot
+  } else if (u_shape < 1.5) {
+    dist = abs(d.y) - level * cell * 0.5;            // line
+  } else if (u_shape < 2.5) {
+    dist = min(abs(d.x), abs(d.y)) - level * cell * 0.35; // cross
+  } else {
+    // sand — stochastic, so it has no grid to beat against the pixel raster
+    // and therefore no moiré at any zoom. Threshold a hash per sub-cell.
+    float g = max(cell * 0.25, 1.0);
+    dist = rand(floor(rp / g)) - level;
+  }
+
+  float cov;
+  if (u_hard > 0.5) {
+    cov = dist <= 0.0 ? 1.0 : 0.0;                   // 1-bit: no feather
+  } else {
+    // fwidth gives the edge one *screen* pixel of softness whatever the zoom
+    // or document resolution, which is the whole point of not hard-coding it.
+    float w = max(fwidth(dist), 1e-5);
+    cov = 1.0 - smoothstep(-w, w, dist);
+  }
+  // Zero density must lay down nothing at all ("sand" hashes near 0 otherwise).
+  cov *= step(0.0005, level);
+
+  // Preview-only moiré relief. Once a cell covers less than a few SCREEN pixels
+  // the dot grid cannot be resolved and aliases into plaid, so fade it toward
+  // its own average — which is exactly the grey the dots represent. Decided per
+  // tone layer, because each carries its own LPI. u_viewScale == 0 means "this
+  // is real output, not a preview": export never flattens.
+  if (u_viewScale > 0.0) {
+    float cellScreen = cell * u_viewScale;
+    cov = mix(cov, level, 1.0 - smoothstep(1.5, 3.5, cellScreen));
+  }
+
+  vec3 ink = clamp(toWork(u_ink), 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(ink) * cov, cov), keepAt());
+}`;
+
 // Glitch — horizontal band tears + RGB channel split, like a corrupt signal.
 // Deterministic (fixed seed) so replays match.
 const GLITCH_SRC = `${HEAD}
@@ -914,6 +1061,7 @@ export class AdjustmentRenderer {
       levels: createProgram(gl, VERTEX_SRC, LEVELS_SRC),
       'chromatic-aberration': createProgram(gl, VERTEX_SRC, CHROMATIC_SRC),
       halftone: createProgram(gl, VERTEX_SRC, HALFTONE_SRC),
+      tone: createProgram(gl, VERTEX_SRC, TONE_SRC),
       glitch: createProgram(gl, VERTEX_SRC, GLITCH_SRC),
       'bloom-bright': createProgram(gl, VERTEX_SRC, BLOOM_BRIGHT_SRC),
       'bloom-combine': createProgram(gl, VERTEX_SRC, BLOOM_COMBINE_SRC),
@@ -938,6 +1086,14 @@ export class AdjustmentRenderer {
     dstFbo: WebGLFramebuffer,
     doc: Size,
     mask: WebGLTexture | null,
+    /**
+     * Extra context only DPI-relative kinds need. `dpi` sizes a screentone cell
+     * (`dpi / lpi`). `viewScale` is screen px per doc px, which lets a tone
+     * decide whether its dots are still resolvable; **0 means "real output"**
+     * and disables the preview's moiré flattening, because that deliberately
+     * misreports the dots as flat grey. Export must always leave it 0.
+     */
+    ctx?: { dpi?: number; viewScale?: number },
   ): void {
     const gl = this.gl;
     gl.bindVertexArray(this.vao);
@@ -984,7 +1140,7 @@ export class AdjustmentRenderer {
         this.runClouds(dstFbo, doc, params, mask, 1);
         break;
       default:
-        this.runColor(kind, params, src, dstFbo, doc, mask);
+        this.runColor(kind, params, src, dstFbo, doc, mask, ctx);
     }
 
     gl.bindVertexArray(null);
@@ -999,6 +1155,7 @@ export class AdjustmentRenderer {
     dstFbo: WebGLFramebuffer,
     doc: Size,
     mask: WebGLTexture | null,
+    ctx?: { dpi?: number; viewScale?: number },
   ): void {
     const gl = this.gl;
     const program = this.programs[kind];
@@ -1078,6 +1235,21 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_scale'), Math.max(2, params.cellSize ?? 6));
       gl.uniform1f(u('u_angle'), ((params.angle ?? 15) * Math.PI) / 180);
       gl.uniform1f(u('u_color'), params.mono ? 0 : 1);
+    } else if (kind === 'tone') {
+      const dpi = ctx?.dpi && ctx.dpi > 0 ? ctx.dpi : ENGINE_DEFAULT_DPI;
+      const lpi = Math.max(5, params.lpi ?? 60);
+      gl.uniform2f(u('u_size'), doc.width, doc.height);
+      // The whole reason LPI is the control: a tone sheet is sold by frequency,
+      // and the cell that realises it depends on the document's resolution.
+      gl.uniform1f(u('u_cell'), Math.max(1, dpi / lpi));
+      gl.uniform1f(u('u_angle'), ((params.angle ?? 15) * Math.PI) / 180);
+      gl.uniform1f(u('u_shape'), TONE_SHAPE_INDEX[params.toneShape ?? 'dot']);
+      gl.uniform1f(u('u_density'), (params.toneDensity ?? 'flat') === 'luminance' ? 1 : 0);
+      gl.uniform1f(u('u_level'), Math.max(0, Math.min(1, params.toneLevel ?? 0.5)));
+      gl.uniform1f(u('u_hard'), params.hardDots ? 1 : 0);
+      gl.uniform1f(u('u_viewScale'), Math.max(0, ctx?.viewScale ?? 0));
+      const ink = params.target ?? [0, 0, 0];
+      gl.uniform3f(u('u_ink'), ink[0], ink[1], ink[2]);
     } else if (kind === 'glitch') {
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
       gl.uniform1f(u('u_seed'), 23.0);

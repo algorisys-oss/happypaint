@@ -37,6 +37,7 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   bloom: 'Bloom',
   'chromatic-aberration': 'Chromatic Aberration',
   halftone: 'Halftone',
+  tone: 'Screentone',
   glitch: 'Glitch',
   'line-art': 'Line Art (→ new layer)',
   clouds: 'Clouds (→ new layer)',

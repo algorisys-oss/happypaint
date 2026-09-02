@@ -747,6 +747,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       docHeight: props.docHeight,
       colorDepth: props.depth,
       colorSpace: props.colorSpace,
+      dpi: props.dpi,
       paper: props.paper,
       initialLayers: props.initialLayers,
       background:
@@ -1642,8 +1643,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       setDocumentDpi: (dpi) => {
-        // Metadata only (print size) — nothing engine-side changes; the
-        // editor's effectiveDpi() feeds autosave/exports/status bar.
+        // Mostly metadata (print size) — the editor's effectiveDpi() feeds
+        // autosave/exports/status bar. But the engine needs it too: a
+        // screentone's cell is `dpi / lpi` doc px, so changing DPI re-screens
+        // every tone rather than leaving them at the resolution they were made at.
+        engine.setDocDpi(dpi);
+        markDirty();
         void updateDocumentDpi(engine.documentId, dpi).catch(() => {});
       },
       setNodeAnimMeta: (id, meta) => {

@@ -142,7 +142,13 @@ const MENU_W = 184;
 type AdjField =
   | { type?: 'range'; key: keyof AdjustmentParams; label: string; min: number; max: number; scale: number }
   | { type: 'color'; key: keyof AdjustmentParams; label: string }
-  | { type: 'check'; key: keyof AdjustmentParams; label: string };
+  | { type: 'check'; key: keyof AdjustmentParams; label: string }
+  | {
+      type: 'select';
+      key: keyof AdjustmentParams;
+      label: string;
+      options: { value: string; label: string }[];
+    };
 const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField[] }[] = [
   {
     kind: 'brightness-contrast',
@@ -239,6 +245,39 @@ const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField
       { key: 'cellSize', label: 'Cell size', min: 2, max: 24, scale: 1 },
       { key: 'angle', label: 'Angle', min: 0, max: 90, scale: 1 },
       { type: 'check', key: 'mono', label: 'Black ink' },
+    ],
+  },
+  {
+    kind: 'tone',
+    label: 'Screentone',
+    fields: [
+      // LPI, not cell size: a tone sheet is sold by frequency, and the cell that
+      // realises it depends on the document's DPI (`cell = dpi / lpi`). 60 LPI
+      // is the manga staple; the range covers coarse gag tones up to fine print.
+      { key: 'lpi', label: 'LPI', min: 20, max: 120, scale: 1 },
+      { key: 'toneLevel', label: 'Density', min: 0, max: 100, scale: 0.01 },
+      { key: 'angle', label: 'Angle', min: 0, max: 90, scale: 1 },
+      {
+        type: 'select',
+        key: 'toneShape',
+        label: 'Shape',
+        options: [
+          { value: 'dot', label: 'Dot' },
+          { value: 'line', label: 'Line' },
+          { value: 'cross', label: 'Cross' },
+          { value: 'sand', label: 'Sand' },
+        ],
+      },
+      {
+        type: 'select',
+        key: 'toneDensity',
+        label: 'Density from',
+        options: [
+          { value: 'flat', label: 'Flat level' },
+          { value: 'luminance', label: 'Art below' },
+        ],
+      },
+      { type: 'check', key: 'hardDots', label: '1-bit dots' },
     ],
   },
   {
@@ -363,6 +402,19 @@ const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) => {
                   onChange={(e) => commitPatch({ [f.key]: e.currentTarget.checked })}
                 />
                 {f.label}
+              </label>
+            );
+          }
+          if (f.type === 'select') {
+            return (
+              <label class="layer-panel__control" data-tip={f.label}>
+                {f.label}
+                <select
+                  value={String(params()[f.key] ?? f.options[0].value)}
+                  onChange={(e) => commitPatch({ [f.key]: e.currentTarget.value })}
+                >
+                  <For each={f.options}>{(o) => <option value={o.value}>{o.label}</option>}</For>
+                </select>
               </label>
             );
           }

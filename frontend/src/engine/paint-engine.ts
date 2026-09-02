@@ -18,7 +18,7 @@ import { LiquifyRenderer } from './liquify/liquify-renderer';
 import type { ActiveStrokeState, DocTransform } from './compositor';
 import { Compositor, docTransformMatrix, quadHomography } from './compositor';
 import type { PaintDocument } from './document';
-import { createDocument, destroyDocument, flattenPaintLayers } from './document';
+import { createDocument, destroyDocument, ENGINE_DEFAULT_DPI, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
 import { linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
 import { blendCoverageFill } from './color/fill-blend';
@@ -168,6 +168,10 @@ export interface PaintEngineOptions {
   documentId?: string;
   docWidth: number;
   docHeight: number;
+  /** Print resolution (px per inch). The engine needs it for anything sized in
+   *  real-world units rather than pixels — screentone LPI, whose cell is
+   *  `dpi / lpi` doc px. Omitted ⇒ DEFAULT_DPI. */
+  dpi?: number;
   /** Document bit depth (Krita-style). Omitted ⇒ DEFAULT_COLOR_DEPTH. */
   colorDepth?: ColorDepth;
   /** Document display colour space. Omitted ⇒ DEFAULT_COLOR_SPACE (sRGB). */
@@ -502,6 +506,9 @@ export class PaintEngine {
    * makes that divergence unrepresentable rather than a thing to remember.
    */
   readonly documentId: string;
+  /** Print resolution, kept live so DPI-relative sizing (screentone LPI) follows
+   *  a change in Document Properties rather than sticking at the open value. */
+  private docDpi: number;
   /** The bit depth actually in use (after any GPU-capability downgrade). */
   private activeColorDepth: ColorDepth = DEFAULT_COLOR_DEPTH;
   /** The colour space actually in use (after any browser/GPU downgrade to sRGB). */
@@ -516,6 +523,7 @@ export class PaintEngine {
     this.canvas = canvas;
     this.options = options;
     this.documentId = options.documentId ?? '';
+    this.docDpi = options.dpi ?? ENGINE_DEFAULT_DPI;
 
     const gl = canvas.getContext('webgl2', {
       alpha: false,
@@ -3442,6 +3450,17 @@ export class PaintEngine {
     loc.node.inheritAlpha = !loc.node.inheritAlpha;
     if (loc.node.inheritAlpha) loc.node.clipped = false; // can't be both
     this.layersChanged();
+  }
+
+  /**
+   * Update the document's print resolution. Metadata for most of the app, but
+   * the engine needs it live: a screentone's cell is `dpi / lpi` doc px, so
+   * changing DPI in Document Properties re-screens every tone on the page.
+   */
+  setDocDpi(dpi: number): void {
+    if (!(dpi > 0) || dpi === this.docDpi) return;
+    this.docDpi = dpi;
+    this.contentChanged();
   }
 
   /** (Re)create `node`'s mask texture+fbo and fill it: `pixels` (RGBA in doc
@@ -6482,6 +6501,11 @@ export class PaintEngine {
     this.compositor.heights = this.heightRenderer.active
       ? (layerId) => this.heightRenderer.get(layerId)
       : null;
+    // Screentone context. `toneViewScale` is raised HERE and nowhere else: the
+    // export/flatten paths keep the compositor's 0 default, which the tone
+    // shader reads as "real output" and screens true dots for.
+    this.compositor.adjustDpi = this.docDpi;
+    this.compositor.toneViewScale = viewport.scale;
     const selTexture = this.activeSelectionTexture();
     this.compositor.render(
       this.doc,

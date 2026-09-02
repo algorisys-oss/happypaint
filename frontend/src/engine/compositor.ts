@@ -1,5 +1,7 @@
 import type { AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
+import { ENGINE_DEFAULT_DPI } from './document';
+import { readsBackdrop } from './adjustments/adjustment-renderer';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { isAdjustmentLayer, isGroup } from './layer';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
@@ -574,6 +576,20 @@ export class Compositor {
    *  compositing, so it can never light content on the layers below — and
    *  undo/erase/hide of the paint hides the relief with it (alpha gates it). */
   heights: ((layerId: string) => { texture: WebGLTexture; width: number; height: number } | null) | null = null;
+  /** Document print resolution, for DPI-relative adjustments (screentone LPI). */
+  adjustDpi = ENGINE_DEFAULT_DPI;
+  /**
+   * Screen px per doc px, for screentone moiré relief in the PREVIEW. A dot
+   * grid finer than the screen can resolve aliases into plaid, so on screen the
+   * dots fade toward flat grey as you zoom out — what Clip Studio does. Each
+   * tone decides for itself, since each carries its own LPI.
+   *
+   * **0 means "real output" and disables flattening entirely.** It defaults to
+   * 0 and only the screen-render path raises it, so export, flatten-to-pixels
+   * and thumbnails get true dots by construction rather than by remembering to
+   * reset it. A test pins that this is assigned in exactly one place.
+   */
+  toneViewScale = 0;
   /** Lazy doc-sized scratch the relief-shaded layer resolves into. */
   private reliefTexture: WebGLTexture | null = null;
   private reliefFramebuffer: WebGLFramebuffer | null = null;
@@ -1355,17 +1371,26 @@ export class Compositor {
     if (!this.adjust || !layer.adjustmentKind || !layer.visible || layer.opacity <= 0) return;
     if (!target.fbo) return; // can't read back the default framebuffer here
     const gl = this.gl;
-    // Snapshot the lower composite into the backdrop scratch.
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
-    gl.blitFramebuffer(
-      0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
-      gl.COLOR_BUFFER_BIT, gl.NEAREST,
-    );
+    const params = layer.adjustmentParams ?? {};
+    // Snapshot the lower composite into the backdrop scratch — but only for a
+    // filter that actually reads it. This blit is a FULL-DOCUMENT copy per
+    // adjustment layer per frame, and a manga page carries 5-15 tone layers; a
+    // flat tone and the six procedural generators never sample their source.
+    // (Safe because both call sites pass `mask: null`, so the shaders' `keepAt()`
+    // is 1 everywhere and the `mix(s, …)` base is unused.)
+    if (readsBackdrop(layer.adjustmentKind, params)) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+      gl.blitFramebuffer(
+        0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      );
+    }
     // Filter backdrop → content (the adjustment renderer uses its own scratch/VAO).
     this.adjust.apply(
-      layer.adjustmentKind, layer.adjustmentParams ?? {},
+      layer.adjustmentKind, params,
       this.backdropTexture!, this.contentFramebuffer!, doc, null,
+      { dpi: this.adjustDpi, viewScale: this.toneViewScale },
     );
     // Restore our quad VAO, mask the adjusted result (if the layer has a mask),
     // then composite it over the original.
@@ -1701,15 +1726,19 @@ export class Compositor {
       // base's alpha (clip-to-layer-below scope) instead of drawing pixels.
       if (isAdjustmentLayer(layer)) {
         if (this.adjust && layer.adjustmentKind && layer.visible && layer.opacity > 0) {
-          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.familyFramebuffer);
-          gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
-          gl.blitFramebuffer(
-            0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
-            gl.COLOR_BUFFER_BIT, gl.NEAREST,
-          );
+          const clipParams = layer.adjustmentParams ?? {};
+          if (readsBackdrop(layer.adjustmentKind, clipParams)) {
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.familyFramebuffer);
+            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+            gl.blitFramebuffer(
+              0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
+              gl.COLOR_BUFFER_BIT, gl.NEAREST,
+            );
+          }
           this.adjust.apply(
-            layer.adjustmentKind, layer.adjustmentParams ?? {},
+            layer.adjustmentKind, clipParams,
             this.backdropTexture!, this.contentFramebuffer!, doc, null,
+            { dpi: this.adjustDpi, viewScale: this.toneViewScale },
           );
           gl.bindVertexArray(this.vao);
           const masked = this.applyMask(this.contentTexture!, layer, doc);

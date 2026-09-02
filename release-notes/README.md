@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.174.0](0.174.0.md) — Screentones
 - [0.173.10](0.173.10.md) — Manga pens
 - [0.173.9](0.173.9.md) — Recordings replay faithfully, and your layer selection sticks
 - [0.173.8](0.173.8.md) — A disabled mask stays disabled
