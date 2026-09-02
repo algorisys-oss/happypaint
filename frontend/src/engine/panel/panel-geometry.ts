@@ -213,3 +213,59 @@ export function panelBorderOutline(outline: Pt[], gutter: number): Pt[] | null {
   const ring = gutter > 0 ? insetPolygon(outline, gutter / 2) : outline;
   return ring.length >= 3 ? ring : null;
 }
+
+/**
+ * The outline vertex nearest `p`, within `maxDist` — the panel tool's corner
+ * grab. Index rather than the point itself, because the caller has to write
+ * back into the same slot.
+ *
+ * Vertices win over edges in the tool's hit-test, so the threshold here is
+ * checked first and can afford to be the more generous of the two: a corner is
+ * also on two edges, and grabbing one to reshape is the commoner intent.
+ */
+export function nearestVertex(pts: Pt[], p: Pt, maxDist: number): number {
+  let best = -1;
+  let bestD = maxDist;
+  for (let i = 0; i < pts.length; i++) {
+    const d = Math.hypot(pts[i].x - p.x, pts[i].y - p.y);
+    if (d <= bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** Perpendicular distance from `p` to the segment a→b (not the infinite line). */
+export function distanceToSegment(p: Pt, a: Pt, b: Pt): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  // Clamp the projection to the segment so the ends measure to the endpoint,
+  // not to a point out along the infinite line.
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/**
+ * Distance from `p` to the nearest edge of the closed polygon — the tool's
+ * "grabbed the frame line" test, which is what moves a whole panel.
+ *
+ * Unsigned: inside and outside the frame read alike, so the band is symmetric
+ * about the line, the way the drawn border is.
+ */
+export function distanceToPolygonEdge(pts: Pt[], p: Pt): number {
+  if (pts.length < 2) return Infinity;
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const d = distanceToSegment(p, pts[i], pts[(i + 1) % pts.length]);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** Slide a whole outline by a delta — moving a frame without touching the art. */
+export function translateOutline(pts: Pt[], dx: number, dy: number): Pt[] {
+  return pts.map((q) => ({ x: q.x + dx, y: q.y + dy }));
+}

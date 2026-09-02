@@ -446,7 +446,13 @@ const Docs: Component = () => {
             <em>across an existing frame</em> to cut it in two — where the drag
             starts is what decides which of the two you get, so there is no
             modifier to remember. While you drag, a new frame previews as a
-            rectangle and a cut previews as a line straight across the panel. A
+            rectangle and a cut previews as a line straight across the panel. The
+            frame's <strong>corner handles</strong> show the whole time the tool
+            is active: drag one to reshape that corner, or grab the{' '}
+            <strong>frame line itself</strong> to slide the whole panel. Moving a
+            frame <em>doesn't move the art</em> — the panel is a window onto
+            layers that stay where they were, so sliding it is how you re-crop
+            something you have already drawn, and a whole drag is one undo step. A
             new panel arrives as a <strong>group with an empty Art layer
             inside</strong>, ready to draw on, and a split hands the original its
             artwork and one half while a fresh empty panel takes the other.

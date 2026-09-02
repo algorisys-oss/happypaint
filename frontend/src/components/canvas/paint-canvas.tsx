@@ -57,6 +57,11 @@ import {
   transformGeometry,
   drawCanvasResizeBox,
 } from './transform-overlay';
+import {
+  distanceToPolygonEdge,
+  nearestVertex,
+  translateOutline,
+} from '../../engine/panel/panel-geometry';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon, resolveSelMode } from '../../engine/selection/selection';
 import { putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
@@ -263,6 +268,12 @@ interface PaintCanvasProps {
 }
 
 const AUTOSAVE_DELAY_MS = 2000;
+
+/** Panel-tool handle grab radius, in SCREEN px — converted to document px at
+ *  the live zoom so a corner stays the same size to the finger at any scale. */
+const PANEL_GRAB_PX = 12;
+/** Below this (document px) a panel drag is a tap: it commits nothing. */
+const PANEL_MIN_DRAG = 4;
 
 /** True only for controls you TYPE into — text/number/search inputs,
  *  textareas, contenteditable. Range sliders, checkboxes, colour swatches and
@@ -1681,17 +1692,6 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return ids;
       },
-      createPanel: (a, b) => {
-        const id = engine.createPanel(a, b);
-        markDirty();
-        return id;
-      },
-      splitPanel: (groupId, a, b) => {
-        const id = engine.splitPanel(groupId, a, b);
-        markDirty();
-        return id;
-      },
-      panelAt: (p) => engine.panelAt(p),
       addPathObject: (id, spec) => engine.addPathObject(id, spec),
       updatePathObject: (id, index, spec) => engine.updatePathObject(id, index, spec),
       removePathObject: (id, index) => engine.removePathObject(id, index),
@@ -3133,29 +3133,72 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     /** Begin a Shape-tool drag at this press. Called for a fresh press, and again
      *  by the press that commits a previous shape — see `begin`. */
     /**
-     * Panel tool (docs/manga-spec.md P6). One drag, two meanings, decided by
-     * where it STARTS — which is how Clip Studio does it and why no modifier is
-     * needed:
+     * Panel tool (docs/manga-spec.md P6). One tool, four gestures, all decided
+     * by **what you grabbed** rather than by a modifier — which is what lets a
+     * frame be drawn, reshaped, moved and cut without leaving the tool:
      *
-     *  - starting inside an existing frame **splits** it along the drag,
-     *  - starting on bare page **creates** a frame from the drag's rectangle.
+     *  - a corner handle  → reshape that corner,
+     *  - the frame line   → move the whole frame,
+     *  - inside a frame   → cut it in two along the drag,
+     *  - bare page        → draw a new frame from the drag's rectangle.
      *
-     * Both are committed on release, so a drag can be abandoned by returning to
-     * where it began (a zero-area rect and a cut that misses are both no-ops).
+     * Corners are tested before edges because a corner lies on two edges and
+     * reshaping is the commoner intent there; edges before the interior for the
+     * same reason. Create and split commit on release; reshape and move apply
+     * live and push ONE undo entry for the gesture.
      */
+    type PanelMode =
+      | { kind: 'create' }
+      | { kind: 'split'; id: string }
+      | { kind: 'vertex'; id: string; index: number; before: { x: number; y: number }[] }
+      | { kind: 'move'; id: string; before: { x: number; y: number }[] };
+
     const [panelDrag, setPanelDrag] = createSignal<
-      { from: { x: number; y: number }; to: { x: number; y: number }; splitting: string | null } | null
+      { from: { x: number; y: number }; to: { x: number; y: number }; mode: PanelMode } | null
     >(null);
+
+    /** Grab radius in DOCUMENT px, so a handle stays the same size on screen
+     *  however far you are zoomed in or out. */
+    const panelGrab = () => PANEL_GRAB_PX / Math.max(viewportState.scale, 0.01);
 
     const startPanelDrag = (e: PointerEvent) => {
       const at = toDocRaw(e.clientX, e.clientY);
-      setPanelDrag({ from: at, to: at, splitting: engine.panelAt(at) });
+      const grab = panelGrab();
+      const frames = engine.panelFrames();
+      let mode: PanelMode | null = null;
+      // Topmost first, matching panelAt: the frame you see on top is the one
+      // you grab.
+      for (let i = frames.length - 1; i >= 0 && !mode; i--) {
+        const idx = nearestVertex(frames[i].outline, at, grab);
+        if (idx >= 0) mode = { kind: 'vertex', id: frames[i].id, index: idx, before: frames[i].outline };
+      }
+      for (let i = frames.length - 1; i >= 0 && !mode; i--) {
+        if (distanceToPolygonEdge(frames[i].outline, at) <= grab)
+          mode = { kind: 'move', id: frames[i].id, before: frames[i].outline };
+      }
+      if (!mode) {
+        const id = engine.panelAt(at);
+        mode = id ? { kind: 'split', id } : { kind: 'create' };
+      }
+      setPanelDrag({ from: at, to: at, mode });
     };
 
     const movePanelDrag = (e: PointerEvent) => {
       const d = panelDrag();
       if (!d) return;
-      setPanelDrag({ ...d, to: toDocRaw(e.clientX, e.clientY) });
+      const at = toDocRaw(e.clientX, e.clientY);
+      setPanelDrag({ ...d, to: at });
+      // Bind the mode once: a discriminated union narrows on a const, not on a
+      // property read through the signal's value.
+      const m = d.mode;
+      if (m.kind === 'vertex') {
+        engine.setPanelOutline(
+          m.id,
+          m.before.map((q, i) => (i === m.index ? { ...at } : { ...q })),
+        );
+      } else if (m.kind === 'move') {
+        engine.setPanelOutline(m.id, translateOutline(m.before, at.x - d.from.x, at.y - d.from.y));
+      }
       markDirty();
     };
 
@@ -3164,9 +3207,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       setPanelDrag(null);
       if (!d) return;
       const moved = Math.hypot(d.to.x - d.from.x, d.to.y - d.from.y);
-      if (moved < 4) return; // a tap, or a drag returned to its start
-      if (d.splitting) engine.splitPanel(d.splitting, d.from, d.to);
-      else engine.createPanel(d.from, d.to);
+      if (d.mode.kind === 'vertex' || d.mode.kind === 'move') {
+        // A tap on a handle changed nothing, so there is nothing to undo — but
+        // the live outline may still hold a sub-threshold nudge, so put the
+        // original back rather than leaving it slightly off.
+        if (moved < PANEL_MIN_DRAG) engine.setPanelOutline(d.mode.id, d.mode.before);
+        else {
+          const m = d.mode;
+          const after =
+            m.kind === 'vertex'
+              ? m.before.map((q, i) => (i === m.index ? { ...d.to } : { ...q }))
+              : translateOutline(m.before, d.to.x - d.from.x, d.to.y - d.from.y);
+          engine.commitPanelOutline(m.id, m.before, after);
+        }
+      } else if (moved >= PANEL_MIN_DRAG) {
+        if (d.mode.kind === 'split') engine.splitPanel(d.mode.id, d.from, d.to);
+        else engine.createPanel(d.from, d.to);
+      }
       markDirty();
     };
 
@@ -3588,37 +3645,58 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     /**
-     * Panel tool preview. The two meanings of the drag have to look different
-     * before you release, or you cannot tell a frame you are about to draw from
-     * a cut you are about to make: a create shows its rectangle, a split shows
-     * the cut line extended across the frame it will divide.
+     * Panel tool overlay: the frames' corner handles, plus the drag in flight.
+     *
+     * The handles are drawn whenever the tool is active, unconditionally. A
+     * resize you cannot see is a resize nobody finds — which is exactly how the
+     * panel-layouts control shipped invisible in v0.174.7 — and a panel border
+     * is drawn ink, so without them there is nothing on screen to say the frame
+     * is draggable at all.
+     *
+     * The drag itself has to distinguish its two *committing* gestures before
+     * they commit, or you cannot tell a frame you are about to draw from a cut
+     * you are about to make. Reshape and move need no preview: they apply live.
      */
     const drawPanelDraft = (ctx: CanvasRenderingContext2D) => {
-      const d = panelDrag();
-      if (!d) return;
+      if (toolState.tool !== 'panel') return;
       const v = viewSize();
       const doc = docSize();
-      const a = documentToScreen(d.from, viewportState, v, doc);
-      const b = documentToScreen(d.to, viewportState, v, doc);
       ctx.save();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = 'rgba(80,160,255,0.95)';
-      ctx.setLineDash([6, 4]);
-      if (d.splitting) {
-        // Extend the cut well past the drag so it reads as a line through the
-        // panel rather than a stub between two points.
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const far = Math.max(v.width, v.height) * 2;
-        ctx.beginPath();
-        ctx.moveTo(a.x - (dx / len) * far, a.y - (dy / len) * far);
-        ctx.lineTo(a.x + (dx / len) * far, a.y + (dy / len) * far);
-        ctx.stroke();
-      } else {
-        ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      for (const f of engine.panelFrames()) {
+        for (const q of f.outline) {
+          const p = documentToScreen(q, viewportState, v, doc);
+          ctx.beginPath();
+          ctx.rect(p.x - 4, p.y - 4, 8, 8);
+          ctx.fillStyle = 'rgba(255,255,255,0.95)';
+          ctx.fill();
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+          ctx.stroke();
+        }
       }
-      ctx.setLineDash([]);
+      const d = panelDrag();
+      if (d && (d.mode.kind === 'create' || d.mode.kind === 'split')) {
+        const a = documentToScreen(d.from, viewportState, v, doc);
+        const b = documentToScreen(d.to, viewportState, v, doc);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+        ctx.setLineDash([6, 4]);
+        if (d.mode.kind === 'split') {
+          // Extend the cut well past the drag so it reads as a line through the
+          // panel rather than a stub between two points.
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const far = Math.max(v.width, v.height) * 2;
+          ctx.beginPath();
+          ctx.moveTo(a.x - (dx / len) * far, a.y - (dy / len) * far);
+          ctx.lineTo(a.x + (dx / len) * far, a.y + (dy / len) * far);
+          ctx.stroke();
+        } else {
+          ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+        }
+        ctx.setLineDash([]);
+      }
       ctx.restore();
     };
 

@@ -5555,6 +5555,72 @@ export class PaintEngine {
     return newId;
   }
 
+  /**
+   * Replace one panel's outline. **No history** — a handle drag is a continuous
+   * gesture, so the tool calls this on every pointer move and pushes a single
+   * entry on release with `commitPanelOutline`. Pushing per move would bury the
+   * undo stack under one entry per frame of a drag.
+   *
+   * The clip mask is derived from the outline, so changing it is all that is
+   * needed to re-clip: `PanelRenderer` keys its cache on the outline and
+   * rebuilds when this no longer matches.
+   *
+   * Moving or reshaping a frame **never moves the art**. That is deliberate and
+   * matches Clip Studio: the frame is a window onto layers that stay where they
+   * were, so dragging it is how you re-crop what you have already drawn.
+   */
+  setPanelOutline(groupId: string, outline: { x: number; y: number }[]): void {
+    if (this.contextLost) return;
+    if (outline.length < 3 || Math.abs(polygonArea(outline)) < 4) return;
+    const loc = this.findNode(groupId);
+    if (!loc || !isGroup(loc.node) || !loc.node.panel) return;
+    loc.node.panel = { ...loc.node.panel, outline: outline.map((q) => ({ ...q })) };
+    this.rebuildPanelBorders();
+    this.contentChanged();
+  }
+
+  /**
+   * Close a handle drag: one undo entry for the whole gesture, from the outline
+   * it started at to the one it ended at.
+   *
+   * Takes both ends rather than reading the current one, because by the time a
+   * drag releases the live outline IS the "after" — there is nothing left to
+   * diff against.
+   */
+  commitPanelOutline(
+    groupId: string,
+    before: { x: number; y: number }[],
+    after: { x: number; y: number }[],
+  ): void {
+    if (this.contextLost) return;
+    const loc = this.findNode(groupId);
+    if (!loc || !isGroup(loc.node) || !loc.node.panel) return;
+    const group = loc.node;
+    const from = before.map((q) => ({ ...q }));
+    const to = after.map((q) => ({ ...q }));
+    const set = (pts: { x: number; y: number }[]) => {
+      if (!group.panel) return;
+      group.panel = { ...group.panel, outline: pts.map((q) => ({ ...q })) };
+      this.rebuildPanelBorders();
+      this.contentChanged();
+    };
+    set(to);
+    this.record('setPanelOutline', { groupId, outline: to });
+    this.history.push({
+      bytes: 64,
+      undo: () => set(from),
+      redo: () => set(to),
+    });
+  }
+
+  /** Every panel's id and frame, for the tool's handle overlay and hit-tests. */
+  panelFrames(): { id: string; outline: { x: number; y: number }[] }[] {
+    return this.panelGroups().map((g) => ({
+      id: g.id,
+      outline: (g.panel?.outline ?? []).map((q) => ({ ...q })),
+    }));
+  }
+
   /** The topmost panel group whose frame contains a document point, if any. */
   panelAt(p: { x: number; y: number }): string | null {
     for (let i = this.doc.layers.length - 1; i >= 0; i--) {

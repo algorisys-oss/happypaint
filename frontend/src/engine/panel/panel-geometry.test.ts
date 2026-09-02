@@ -1,12 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  distanceToPolygonEdge,
+  distanceToSegment,
   insetPolygon,
+  nearestVertex,
   panelBorderOutline,
   panelMaskCoverage,
   pointInPolygon,
   polygonArea,
   rectOutline,
   splitPolygonByLine,
+  translateOutline,
   type Pt,
 } from './panel-geometry';
 
@@ -257,5 +261,116 @@ describe('panelBorderOutline', () => {
   test('a frame with no interior has nothing to outline', () => {
     expect(panelBorderOutline(rectOutline({ x: 0, y: 0 }, { x: 100, y: 30 }), 80)).toBeNull();
     expect(panelBorderOutline([{ x: 0, y: 0 }, { x: 1, y: 1 }], 0)).toBeNull();
+  });
+});
+
+/**
+ * The panel tool's hit-test (docs/manga-spec.md P6, handles v0.175.1).
+ *
+ * One tool has to tell four gestures apart from a single press — corner, frame
+ * line, interior, bare page — so the two distance tests below are what decides
+ * which of them you get. Getting the precedence wrong is not a crash; it is a
+ * tool that cuts a panel in half when you meant to move it.
+ */
+describe('nearestVertex', () => {
+  const square = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 100 },
+    { x: 0, y: 100 },
+  ];
+
+  test('finds the corner under the point', () => {
+    expect(nearestVertex(square, { x: 98, y: 3 }, 10)).toBe(1);
+  });
+
+  test('returns -1 when nothing is within reach', () => {
+    expect(nearestVertex(square, { x: 50, y: 50 }, 10)).toBe(-1);
+  });
+
+  test('the threshold is inclusive at exactly maxDist', () => {
+    expect(nearestVertex(square, { x: 0, y: 10 }, 10)).toBe(0);
+  });
+
+  test('picks the nearest when two corners are both in range', () => {
+    // A grab radius wide enough to touch two corners must not just take the
+    // first one it walks past.
+    expect(nearestVertex(square, { x: 60, y: 0 }, 60)).toBe(1);
+  });
+
+  test('an empty outline has no vertex', () => {
+    expect(nearestVertex([], { x: 0, y: 0 }, 10)).toBe(-1);
+  });
+});
+
+describe('distanceToSegment', () => {
+  const a = { x: 0, y: 0 };
+  const b = { x: 100, y: 0 };
+
+  test('measures perpendicular distance from alongside the segment', () => {
+    expect(distanceToSegment({ x: 50, y: 7 }, a, b)).toBeCloseTo(7);
+  });
+
+  test('past an end it measures to the ENDPOINT, not the infinite line', () => {
+    // The whole reason for the clamp: without it, a point far off the end of a
+    // frame edge would read as "on the frame".
+    expect(distanceToSegment({ x: 200, y: 0 }, a, b)).toBeCloseTo(100);
+  });
+
+  test('a zero-length segment measures to the point', () => {
+    expect(distanceToSegment({ x: 3, y: 4 }, a, a)).toBeCloseTo(5);
+  });
+});
+
+describe('distanceToPolygonEdge', () => {
+  const square = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 100 },
+    { x: 0, y: 100 },
+  ];
+
+  test('is near zero on an edge', () => {
+    expect(distanceToPolygonEdge(square, { x: 50, y: 0 })).toBeCloseTo(0);
+  });
+
+  test('is unsigned — just inside and just outside read alike', () => {
+    // The grab band has to straddle the line, the way the drawn border does.
+    expect(distanceToPolygonEdge(square, { x: 50, y: 3 })).toBeCloseTo(3);
+    expect(distanceToPolygonEdge(square, { x: 50, y: -3 })).toBeCloseTo(3);
+  });
+
+  test('the centre of a frame is far from every edge', () => {
+    expect(distanceToPolygonEdge(square, { x: 50, y: 50 })).toBeCloseTo(50);
+  });
+
+  test('closes the polygon — the last→first edge counts', () => {
+    expect(distanceToPolygonEdge(square, { x: 0, y: 50 })).toBeCloseTo(0);
+  });
+});
+
+describe('translateOutline', () => {
+  const tri = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+    { x: 0, y: 10 },
+  ];
+
+  test('slides every point by the delta', () => {
+    expect(translateOutline(tri, 5, -2)).toEqual([
+      { x: 5, y: -2 },
+      { x: 15, y: -2 },
+      { x: 5, y: 8 },
+    ]);
+  });
+
+  test('area is unchanged — a move is not a resize', () => {
+    expect(polygonArea(translateOutline(tri, 100, 100))).toBeCloseTo(polygonArea(tri));
+  });
+
+  test('copies rather than aliasing the input', () => {
+    const out = translateOutline(tri, 1, 1);
+    out[0].x = 999;
+    expect(tri[0].x).toBe(0);
   });
 });

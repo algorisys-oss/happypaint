@@ -184,6 +184,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     title: 'Panel (manga)',
     rows: [
       ['Drag on bare page', 'Draws a panel — a group with an empty Art layer inside, plus its border'],
+      ['Drag a corner handle', 'Reshapes that corner — the handles show whenever the tool is active'],
+      ['Drag the frame line', 'Moves the whole frame. The art stays put, so this re-crops what you drew'],
       ['Drag inside a panel', 'Cuts it in two along the line — the panel keeps its art and one half'],
       ['While dragging', 'A new frame previews as a rectangle · a cut previews as a line across the panel'],
       ['A very short drag', 'Does nothing — a stray tap never leaves a stray frame'],
