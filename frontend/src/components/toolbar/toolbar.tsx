@@ -48,6 +48,7 @@ import Layers from 'lucide-solid/icons/layers';
 import Move from 'lucide-solid/icons/move';
 import Pentagon from 'lucide-solid/icons/pentagon';
 import Shapes from 'lucide-solid/icons/shapes';
+import LayoutPanelTop from 'lucide-solid/icons/layout-panel-top';
 import Slash from 'lucide-solid/icons/slash';
 import Circle from 'lucide-solid/icons/circle';
 import Square from 'lucide-solid/icons/square';
@@ -1833,6 +1834,15 @@ const Toolbar: Component<{
           onClick={() => setTool('shape')}
         >
           <Shapes size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'panel' }}
+          data-tip="Panel (manga) — drag on the page to draw a frame; drag across an existing frame to cut it in two. Art on a panel's layers is clipped to its shape"
+          aria-label="Panel"
+          onClick={() => setTool('panel')}
+        >
+          <LayoutPanelTop size={ICON_SIZE} />
         </button>
         <button
           class="button button--icon"

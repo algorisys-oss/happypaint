@@ -26,6 +26,7 @@ export type Tool =
   | 'text'
   | 'pen'
   | 'shape'
+  | 'panel'
   | 'select-rect'
   | 'select-ellipse'
   | 'select-lasso'

@@ -40,3 +40,6 @@ pnpm-debug.log*
 .vite/
 *.tsbuildinfo
 coverage/
+
+# Playwright MCP scratch output (snapshots, screenshots)
+.playwright-mcp/

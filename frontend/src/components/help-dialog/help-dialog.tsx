@@ -181,6 +181,18 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Panel (manga)',
+    rows: [
+      ['Drag on bare page', 'Draws a panel — a group with an empty Art layer inside, plus its border'],
+      ['Drag inside a panel', 'Cuts it in two along the line — the panel keeps its art and one half'],
+      ['While dragging', 'A new frame previews as a rectangle · a cut previews as a line across the panel'],
+      ['A very short drag', 'Does nothing — a stray tap never leaves a stray frame'],
+      ['Art is clipped', "Anything painted on a panel's layers stops at its frame"],
+      ['Borders', 'One editable path layer for the page; it redraws whenever panels change'],
+      ['Layers panel → Panels', 'Ready-made grids (1×2 … 4×2) if you would rather not draw them'],
+    ],
+  },
+  {
     title: 'History',
     rows: [
       ['Ctrl + Z', 'Undo'],

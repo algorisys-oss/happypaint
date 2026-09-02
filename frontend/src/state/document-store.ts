@@ -99,6 +99,9 @@ export interface DocumentHandler {
   /** Create a new vector path (object) layer with one path; returns its id. */
   createPathLayer(spec: PathSpec): string | null;
   createPanelGrid(rows: number, cols: number, gutter?: number): string[];
+  createPanel(a: { x: number; y: number }, b: { x: number; y: number }): string | null;
+  splitPanel(groupId: string, a: { x: number; y: number }, b: { x: number; y: number }): string | null;
+  panelAt(p: { x: number; y: number }): string | null;
   /** Append a path object to an existing path layer. */
   addPathObject(id: string, spec: PathSpec): void;
   /** Replace one path object on a layer and re-rasterize. */
@@ -348,6 +351,17 @@ export const createPathLayer = (spec: PathSpec): string | null =>
 /** Lay out a grid of panel groups over the page (docs/manga-spec.md P6). */
 export const createPanelGrid = (rows: number, cols: number, gutter?: number): string[] =>
   handler?.createPanelGrid(rows, cols, gutter) ?? [];
+/** Panel tool: drag out a new frame. */
+export const createPanel = (a: { x: number; y: number }, b: { x: number; y: number }): string | null =>
+  handler?.createPanel(a, b) ?? null;
+/** Panel tool: cut an existing frame in two along a line. */
+export const splitPanel = (
+  groupId: string,
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+): string | null => handler?.splitPanel(groupId, a, b) ?? null;
+/** The topmost panel whose frame contains a document point. */
+export const panelAt = (p: { x: number; y: number }): string | null => handler?.panelAt(p) ?? null;
 export const addPathObject = (id: string, spec: PathSpec): void =>
   handler?.addPathObject(id, spec);
 export const updatePathObject = (id: string, index: number, spec: PathSpec): void =>

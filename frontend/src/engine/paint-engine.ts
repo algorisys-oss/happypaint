@@ -74,7 +74,10 @@ import { createStrokeSampler } from './stroke/stroke';
 import type { PathSpec, Subpath } from './stroke/bezier-path';
 import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
 import { PanelRenderer } from './panel/panel-renderer';
-import { panelBorderOutline, rectOutline } from './panel/panel-geometry';
+import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPolygonByLine } from './panel/panel-geometry';
+
+/** Name marking the derived border layer, so it can be found and rebuilt. */
+const PANEL_BORDER_LAYER = 'Panel borders';
 import { flattenSubpath } from './stroke/bezier-path';
 import type { Size, ViewportState } from '../utils/coords';
 
@@ -5416,6 +5419,149 @@ export class PaintEngine {
     this.activeLayerId = ids[0] ?? this.activeLayerId;
     this.layersChanged();
     return ids;
+  }
+
+  /** Every panel group in the document, in stack order. */
+  private panelGroups(): LayerGroup[] {
+    return this.doc.layers.filter((n): n is LayerGroup => isGroup(n) && !!n.panel);
+  }
+
+  /**
+   * Rebuild the page's border ink from the panels that currently exist.
+   *
+   * Regenerating rather than appending is what makes borders **follow edits** —
+   * create a panel, split one, and the frames redraw to match. v0.174.7 shipped
+   * borders as a write-once path layer, which was correct until anything could
+   * change an outline; the tool makes that possible, so the layer becomes
+   * derived-on-demand instead.
+   *
+   * One layer holding one PathSpec of many closed subpaths, because
+   * `rasterizePathSpec` batches subpaths into a single composite when the
+   * stroke is opaque — a whole page of frames costs one pass.
+   */
+  private rebuildPanelBorders(): void {
+    const subpaths: Subpath[] = [];
+    let size = 4;
+    let color = '#000000';
+    for (const g of this.panelGroups()) {
+      const p = g.panel!;
+      if (!(p.border && p.border > 0)) continue;
+      const ring = panelBorderOutline(p.outline, p.gutter ?? 0);
+      if (!ring) continue;
+      subpaths.push({ anchors: ring.map((q) => ({ ...q, kind: 'corner' as const })), closed: true });
+      size = p.border;
+      color = p.borderColor ?? color;
+    }
+    const existing = this.doc.layers.find(
+      (n): n is Layer => !isGroup(n) && n.name === PANEL_BORDER_LAYER,
+    );
+    if (subpaths.length === 0) {
+      if (existing) this.deleteLayer(existing.id);
+      return;
+    }
+    const spec: PathSpec = {
+      subpaths,
+      stroke: { brushId: 'manga-millipen', size, color: hexToRgb01(color), opacity: 1 },
+    };
+    if (existing) {
+      existing.paths = [spec];
+      this.renderPathLayer(existing);
+      this.layersChanged();
+      this.contentChanged();
+    } else {
+      const id = this.createPathLayer(spec);
+      const made = id ? this.paintLayerById(id) : null;
+      if (made) made.name = PANEL_BORDER_LAYER;
+    }
+  }
+
+  /**
+   * Create one panel from a drawn rectangle — the panel tool's drag-to-create.
+   * Arrives with an empty paint layer inside, so there is somewhere to draw the
+   * moment the frame exists.
+   */
+  createPanel(a: { x: number; y: number }, b: { x: number; y: number }, gutter = 24): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const outline = rectOutline(a, b);
+    if (Math.abs(polygonArea(outline)) < 4) return null; // a tap, not a frame
+    let id: string | null = null;
+    const before = this.captureStructure();
+    this.history.transact(() => {
+      const group = createGroup(`Panel ${this.panelGroups().length + 1}`);
+      group.panel = { outline, gutter, border: 4, borderColor: '#000000' };
+      group.children = [createLayer(this.gl, this.doc.width, this.doc.height, 'Art')];
+      this.doc.layers.push(group);
+      id = group.id;
+      this.record('createPanel', { a, b, gutter, id: group.id });
+      const after = this.captureStructure();
+      this.history.push({
+        bytes: 64,
+        undo: () => this.restoreStructure(before),
+        redo: () => this.restoreStructure(after),
+      });
+      this.rebuildPanelBorders();
+    });
+    this.activeLayerId = id ?? this.activeLayerId;
+    this.layersChanged();
+    return id;
+  }
+
+  /**
+   * Split a panel with a straight line — the tool's drag-across gesture.
+   *
+   * The original group keeps its artwork and takes one half; the other half is
+   * a fresh empty panel. Splitting is destructive to the *frame*, never to the
+   * art: whatever was drawn stays where it was, and the new frame simply clips
+   * a different part of it.
+   */
+  splitPanel(groupId: string, a: { x: number; y: number }, b: { x: number; y: number }): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const loc = this.findNode(groupId);
+    if (!loc || !isGroup(loc.node) || !loc.node.panel) return null;
+    const group = loc.node;
+    // Bind the spec once: TS cannot see that the guard above narrows a mutable
+    // optional property, and every use below wants the same object anyway.
+    const base = group.panel;
+    if (!base) return null;
+    const { left, right } = splitPolygonByLine(base.outline, a, b);
+    if (left.length < 3 || right.length < 3) return null; // the cut missed
+    let newId: string | null = null;
+    const before = this.captureStructure();
+    this.history.transact(() => {
+      group.panel = { ...base, outline: left };
+      const other = createGroup(`Panel ${this.panelGroups().length + 1}`);
+      other.panel = { ...base, outline: right };
+      other.children = [createLayer(this.gl, this.doc.width, this.doc.height, 'Art')];
+      this.doc.layers.splice(loc.index + 1, 0, other);
+      newId = other.id;
+      this.record('splitPanel', { groupId, a, b, id: other.id });
+      const after = this.captureStructure();
+      this.history.push({
+        bytes: 64,
+        undo: () => {
+          group.panel = base;
+          this.restoreStructure(before);
+          this.rebuildPanelBorders();
+        },
+        redo: () => {
+          group.panel = { ...base, outline: left };
+          this.restoreStructure(after);
+          this.rebuildPanelBorders();
+        },
+      });
+      this.rebuildPanelBorders();
+    });
+    this.layersChanged();
+    return newId;
+  }
+
+  /** The topmost panel group whose frame contains a document point, if any. */
+  panelAt(p: { x: number; y: number }): string | null {
+    for (let i = this.doc.layers.length - 1; i >= 0; i--) {
+      const n = this.doc.layers[i];
+      if (isGroup(n) && n.panel && pointInPolygon(p, n.panel.outline)) return n.id;
+    }
+    return null;
   }
 
   /** Wrap a top-level paint layer in a new group. */

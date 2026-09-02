@@ -440,6 +440,26 @@ const Docs: Component = () => {
             editable path layers — move, scale or rotate them into place, or
             adjust individual lines with the Pen tool. Run them again for a new
             random arrangement.
+            <br />
+            <strong>Panels.</strong> The <strong>Panel</strong> tool in the tool
+            dock draws them: drag anywhere on the page for a new frame, and drag{' '}
+            <em>across an existing frame</em> to cut it in two — where the drag
+            starts is what decides which of the two you get, so there is no
+            modifier to remember. While you drag, a new frame previews as a
+            rectangle and a cut previews as a line straight across the panel. A
+            new panel arrives as a <strong>group with an empty Art layer
+            inside</strong>, ready to draw on, and a split hands the original its
+            artwork and one half while a fresh empty panel takes the other.
+            Anything you paint on a panel's layers is{' '}
+            <strong>clipped to its frame</strong> — draw straight past the edge
+            and the overspill simply doesn't show, so you can be loose inside a
+            panel without cleaning up afterwards. The frame lines live on one
+            editable path layer above the page (stroked with the Millipen, so
+            they are Pen-editable like any other path) and are redrawn whenever
+            the panels change. If you would rather not draw them, the{' '}
+            <strong>Panels</strong> button in the Layers panel drops a ready-made
+            grid, 1×2 up to 4×2.
+            <br />
             The Effects category
             includes Glow, Fire, Sparkle, Embers, plus Clouds, Fog, Smoke, Nebula,
             Starfield and Lightning. Watercolor washes (Watercolor Wash, Dry

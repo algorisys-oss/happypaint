@@ -1681,6 +1681,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return ids;
       },
+      createPanel: (a, b) => {
+        const id = engine.createPanel(a, b);
+        markDirty();
+        return id;
+      },
+      splitPanel: (groupId, a, b) => {
+        const id = engine.splitPanel(groupId, a, b);
+        markDirty();
+        return id;
+      },
+      panelAt: (p) => engine.panelAt(p),
       addPathObject: (id, spec) => engine.addPathObject(id, spec),
       updatePathObject: (id, index, spec) => engine.updatePathObject(id, index, spec),
       removePathObject: (id, index) => engine.removePathObject(id, index),
@@ -2123,6 +2134,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             }
           }
           drawPolyDraft(overlayCtx);
+          drawPanelDraft(overlayCtx);
           drawFillDraft(overlayCtx);
           drawShapeFillDraft(overlayCtx);
           drawPenDraft(overlayCtx);
@@ -3120,6 +3132,44 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     /** Begin a Shape-tool drag at this press. Called for a fresh press, and again
      *  by the press that commits a previous shape — see `begin`. */
+    /**
+     * Panel tool (docs/manga-spec.md P6). One drag, two meanings, decided by
+     * where it STARTS — which is how Clip Studio does it and why no modifier is
+     * needed:
+     *
+     *  - starting inside an existing frame **splits** it along the drag,
+     *  - starting on bare page **creates** a frame from the drag's rectangle.
+     *
+     * Both are committed on release, so a drag can be abandoned by returning to
+     * where it began (a zero-area rect and a cut that misses are both no-ops).
+     */
+    const [panelDrag, setPanelDrag] = createSignal<
+      { from: { x: number; y: number }; to: { x: number; y: number }; splitting: string | null } | null
+    >(null);
+
+    const startPanelDrag = (e: PointerEvent) => {
+      const at = toDocRaw(e.clientX, e.clientY);
+      setPanelDrag({ from: at, to: at, splitting: engine.panelAt(at) });
+    };
+
+    const movePanelDrag = (e: PointerEvent) => {
+      const d = panelDrag();
+      if (!d) return;
+      setPanelDrag({ ...d, to: toDocRaw(e.clientX, e.clientY) });
+      markDirty();
+    };
+
+    const endPanelDrag = () => {
+      const d = panelDrag();
+      setPanelDrag(null);
+      if (!d) return;
+      const moved = Math.hypot(d.to.x - d.from.x, d.to.y - d.from.y);
+      if (moved < 4) return; // a tap, or a drag returned to its start
+      if (d.splitting) engine.splitPanel(d.splitting, d.from, d.to);
+      else engine.createPanel(d.from, d.to);
+      markDirty();
+    };
+
     const startShapeDrag = (e: PointerEvent) => {
       const hex = currentHex();
       // Bake the brush at press, exactly like a freehand stroke: nudging a
@@ -3534,6 +3584,41 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.closePath();
         ctx.fill('evenodd');
       }
+      ctx.restore();
+    };
+
+    /**
+     * Panel tool preview. The two meanings of the drag have to look different
+     * before you release, or you cannot tell a frame you are about to draw from
+     * a cut you are about to make: a create shows its rectangle, a split shows
+     * the cut line extended across the frame it will divide.
+     */
+    const drawPanelDraft = (ctx: CanvasRenderingContext2D) => {
+      const d = panelDrag();
+      if (!d) return;
+      const v = viewSize();
+      const doc = docSize();
+      const a = documentToScreen(d.from, viewportState, v, doc);
+      const b = documentToScreen(d.to, viewportState, v, doc);
+      ctx.save();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+      ctx.setLineDash([6, 4]);
+      if (d.splitting) {
+        // Extend the cut well past the drag so it reads as a line through the
+        // panel rather than a stub between two points.
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const far = Math.max(v.width, v.height) * 2;
+        ctx.beginPath();
+        ctx.moveTo(a.x - (dx / len) * far, a.y - (dy / len) * far);
+        ctx.lineTo(a.x + (dx / len) * far, a.y + (dy / len) * far);
+        ctx.stroke();
+      } else {
+        ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      }
+      ctx.setLineDash([]);
       ctx.restore();
     };
 
@@ -4717,6 +4802,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           startShapeDrag(e);
           return;
         }
+        if (tool === 'panel') {
+          startPanelDrag(e);
+          return;
+        }
         if (tool === 'fill') {
           // Tone mode: deposit a screentone layer masked to the region rather
           // than paint. Same click, tolerance and grow — it is a bucket fill in
@@ -4964,6 +5053,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Pen: dragging after placing an anchor curves it (out-handle follows).
         if (tool === 'pen') {
           penDrag(e);
+          return;
+        }
+        if (tool === 'panel') {
+          movePanelDrag(e);
           return;
         }
         // Shape tool: the shape is a function of press + cursor, so every move
@@ -5225,6 +5318,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             openTextEditor(drag.doc);
           }
           markDirty();
+          return;
+        }
+        if (panelDrag()) {
+          endPanelDrag();
           return;
         }
         // Shape tool: lifting hands the shape to the same editable state a snapped
