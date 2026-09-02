@@ -1,5 +1,5 @@
 import { createStore } from 'solid-js/store';
-import type { TextAlign, TextSpec } from '../engine/text/text-renderer';
+import type { BalloonSpec, TextAlign, TextSpec } from '../engine/text/text-renderer';
 import { DEFAULT_TEXT } from '../engine/text/text-renderer';
 import { deleteFontSrc, loadFontSrc, putFontSrc } from '../storage/font-db';
 
@@ -64,6 +64,7 @@ type TextStyle = Pick<
   | 'italic'
   | 'letterSpacing'
   | 'bgColor'
+  | 'balloon'
   | 'outlineWidth'
   | 'outlineColor'
   | 'underline'
@@ -127,6 +128,15 @@ export const setItalic = (b: boolean) => setTextStyle({ italic: b });
 export const setLetterSpacing = (v: number) => setTextStyle({ letterSpacing: Math.max(-20, Math.min(80, v)) });
 /** Set the text background fill (hex), or `undefined` for none (transparent). */
 export const setTextBgColor = (hex: string | undefined) => setTextStyle({ bgColor: hex });
+/**
+ * Set (or clear) the speech balloon around the text (docs/manga-spec.md P3).
+ * `undefined` removes it. A balloon is a generalisation of `bgColor`, so the
+ * two are mutually exclusive in the UI even though the format allows both.
+ */
+export const setTextBalloon = (b: BalloonSpec | undefined) => setTextStyle({ balloon: b });
+/** Change one field of the current balloon, creating a default one if needed. */
+export const patchTextBalloon = (patch: Partial<BalloonSpec>) =>
+  setTextStyle({ balloon: { shape: 'oval', fill: '#ffffff', stroke: '#000000', strokeWidth: 3, ...textState.style.balloon, ...patch } });
 export const setOutlineWidth = (v: number) => setTextStyle({ outlineWidth: Math.max(0, Math.min(40, v)) });
 export const setOutlineColor = (hex: string) => setTextStyle({ outlineColor: hex });
 export const setUnderline = (b: boolean) => setTextStyle({ underline: b });

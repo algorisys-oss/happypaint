@@ -29,6 +29,36 @@ export interface TextStyleRun {
   fontFamily?: string;
 }
 
+/**
+ * A speech balloon around a text object (docs/manga-spec.md P3).
+ *
+ * It rides on `TextSpec` rather than becoming a new layer kind, because it is a
+ * generalisation of the shipped `bgColor` — already a degenerate balloon (a
+ * padded rectangle behind the glyphs). That means **zero format work**:
+ * `texts[]` is serialized whole at every site, so a balloon persists, replays
+ * and round-trips through every carrier without touching one of them.
+ */
+export interface BalloonSpec {
+  /** Outline style. `burst` is the shouting one; `cloud` the thought bubble. */
+  shape: BalloonShape;
+  /** Interior fill (hex). */
+  fill: string;
+  /** Outline colour (hex); absent ⇒ no outline. */
+  stroke?: string;
+  /** Outline width in doc px. */
+  strokeWidth?: number;
+  /** Padding around the text block, as a multiple of the font size. */
+  pad?: number;
+  /**
+   * Tail tip, in the object's LOCAL block coordinates — so it rotates with the
+   * balloon through the same translate+rotate everything else uses, instead of
+   * needing its own transform. Absent ⇒ no tail.
+   */
+  tail?: { x: number; y: number; width?: number };
+}
+
+export type BalloonShape = 'oval' | 'rounded' | 'burst' | 'cloud';
+
 export interface TextSpec {
   /** The text content (may contain newlines). Always the plain mirror of
    *  `runs` when runs are present (the canonical fallback for old readers,
@@ -52,6 +82,9 @@ export interface TextSpec {
    * glyphs gives a label/badge look; the block rotates with the text.
    */
   bgColor?: string;
+  /** Speech balloon around the block (docs/manga-spec.md P3). Absent ⇒ none.
+   *  Takes precedence over `bgColor`, which is the same idea without a shape. */
+  balloon?: BalloonSpec;
   /** Outline (stroke) width in document px around the glyphs; 0/absent = none. */
   outlineWidth?: number;
   /** Outline colour as hex; defaults to black when an outline width is set. */
@@ -260,6 +293,7 @@ function drawSpecRuns(ctx: CanvasRenderingContext2D, spec: TextSpec): Aabb | nul
     ctx.fillStyle = spec.bgColor;
     ctx.fillRect(-pad, -pad, L.blockW + pad * 2, L.blockH + pad * 2);
   }
+  drawBalloon(ctx, spec, L.blockW, L.blockH);
   const ow = spec.outlineWidth ?? 0;
   let top = 0;
   for (const line of L.lines) {
@@ -374,7 +408,13 @@ function layoutSpec(ctx: CanvasRenderingContext2D, spec: TextSpec): Layout {
 
 /** The spec's block [0,blockW]×[0,blockH] (optionally padded for a background)
  *  mapped through translate+rotate → AABB. */
-function specAabb(spec: TextSpec, blockW: number, blockH: number, pad = 0): Aabb {
+export function specAabb(
+  spec: TextSpec,
+  blockW: number,
+  blockH: number,
+  pad = 0,
+  extraLocal: [number, number][] = [],
+): Aabb {
   const cos = Math.cos(spec.rotation);
   const sin = Math.sin(spec.rotation);
   let minX = Infinity;
@@ -386,6 +426,7 @@ function specAabb(spec: TextSpec, blockW: number, blockH: number, pad = 0): Aabb
     [blockW + pad, -pad],
     [-pad, blockH + pad],
     [blockW + pad, blockH + pad],
+    ...extraLocal,
   ]) {
     const x = spec.x + lx * cos - ly * sin;
     const y = spec.y + lx * sin + ly * cos;
@@ -397,18 +438,152 @@ function specAabb(spec: TextSpec, blockW: number, blockH: number, pad = 0): Aabb
   return { minX, minY, maxX, maxY };
 }
 
-/** Extra extent (doc px) the spec draws beyond the text block: bg pad / outline. */
-function specPad(spec: TextSpec): number {
-  const padSize = spec.runs?.length
+/** The largest font size the spec draws at — what padding scales against. */
+export function specFontSize(spec: TextSpec): number {
+  return spec.runs?.length
     ? Math.max(...spec.runs.map((r) => r.fontSizePx ?? spec.fontSizePx))
     : spec.fontSizePx;
+}
+
+/**
+ * Padding a balloon puts between the text block and its outline, in doc px.
+ * Pure — no canvas — so the bounds maths is testable headlessly.
+ */
+export function balloonPad(spec: TextSpec, fontSize: number): number {
+  const b = spec.balloon;
+  if (!b) return 0;
+  return fontSize * (b.pad ?? 0.55) + (b.stroke ? (b.strokeWidth ?? 2) / 2 : 0);
+}
+
+/**
+ * Local-space points a spec occupies BEYOND its padded block — currently just a
+ * balloon's tail tip, which can sit arbitrarily far from the text.
+ *
+ * This exists because the padded block is expressed as a single scalar `pad`,
+ * and a tail is directional: no amount of uniform padding describes it. Without
+ * it the bounds and the transform box hug the balloon and clip the tail, which
+ * is the gotcha `docs/manga-spec.md` P3 flags. Pure, and exported for tests.
+ */
+export function balloonExtraLocalPoints(spec: TextSpec): [number, number][] {
+  const t = spec.balloon?.tail;
+  if (!t) return [];
+  // The tip plus the tail's own half-width, so a wide tail is not clipped
+  // lengthwise at its base either.
+  const half = Math.max(0, (t.width ?? 24) / 2);
+  return [
+    [t.x, t.y],
+    [t.x - half, t.y],
+    [t.x + half, t.y],
+    [t.x, t.y - half],
+    [t.x, t.y + half],
+  ];
+}
+
+/** Extra extent (doc px) the spec draws beyond the text block: bg pad / outline. */
+function specPad(spec: TextSpec): number {
+  const padSize = specFontSize(spec);
   const bg = spec.bgColor ? padSize * 0.18 : 0;
-  return Math.max(bg, spec.outlineWidth ?? 0);
+  return Math.max(bg, spec.outlineWidth ?? 0, balloonPad(spec, padSize));
 }
 
 /** Left edge of a drawn line given the alignment anchor (matches ctx.textAlign). */
 function lineLeft(align: TextAlign, anchorDx: number, lineW: number): number {
   return align === 'center' ? anchorDx - lineW / 2 : align === 'right' ? anchorDx - lineW : anchorDx;
+}
+
+/**
+ * Draw the balloon behind a text block, in the object's local space (the caller
+ * has already applied translate+rotate).
+ *
+ * ONE function for both the plain and rich-text draw paths. Those two branches
+ * are exactly where this codebase has repeatedly lost a field — a thing added
+ * to one and not the other, with no error anywhere — so the balloon is written
+ * once and a test pins that both call it.
+ *
+ * The tail is drawn as part of the same path as the body, which is what makes
+ * the join seamless: filling one combined path leaves no seam where the tail
+ * meets the wall, and stroking it outlines the union rather than tracing an
+ * internal edge. It is also why joining several balloons later needs no polygon
+ * boolean — stroke them all, then fill them all, and the fills paint over
+ * exactly the stroke segments that fell inside a neighbour.
+ */
+function drawBalloon(
+  ctx: CanvasRenderingContext2D,
+  spec: TextSpec,
+  blockW: number,
+  blockH: number,
+): void {
+  const b = spec.balloon;
+  if (!b) return;
+  const pad = specFontSize(spec) * (b.pad ?? 0.55);
+  const x0 = -pad;
+  const y0 = -pad;
+  const w = blockW + pad * 2;
+  const h = blockH + pad * 2;
+  const cx = x0 + w / 2;
+  const cy = y0 + h / 2;
+
+  ctx.beginPath();
+  if (b.shape === 'rounded') {
+    const r = Math.min(w, h) * 0.28;
+    ctx.moveTo(x0 + r, y0);
+    ctx.arcTo(x0 + w, y0, x0 + w, y0 + h, r);
+    ctx.arcTo(x0 + w, y0 + h, x0, y0 + h, r);
+    ctx.arcTo(x0, y0 + h, x0, y0, r);
+    ctx.arcTo(x0, y0, x0 + w, y0, r);
+    ctx.closePath();
+  } else if (b.shape === 'burst') {
+    // Shouting: alternate long and short radii around the ellipse.
+    const spikes = 16;
+    for (let i = 0; i < spikes * 2; i++) {
+      const t = (i / (spikes * 2)) * Math.PI * 2;
+      const k = i % 2 === 0 ? 1.22 : 0.86;
+      const px = cx + Math.cos(t) * (w / 2) * k;
+      const py = cy + Math.sin(t) * (h / 2) * k;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  } else if (b.shape === 'cloud') {
+    // Thought bubble: overlapping arcs around the perimeter.
+    const lobes = 12;
+    const rr = Math.min(w, h) * 0.19;
+    for (let i = 0; i < lobes; i++) {
+      const t = (i / lobes) * Math.PI * 2;
+      ctx.moveTo(cx + Math.cos(t) * (w / 2) + rr, cy + Math.sin(t) * (h / 2));
+      ctx.arc(cx + Math.cos(t) * (w / 2), cy + Math.sin(t) * (h / 2), rr, 0, Math.PI * 2);
+    }
+    ctx.moveTo(cx + w / 2, cy);
+    ctx.ellipse(cx, cy, w / 2, h / 2, 0, 0, Math.PI * 2);
+  } else {
+    ctx.moveTo(cx + w / 2, cy);
+    ctx.ellipse(cx, cy, w / 2, h / 2, 0, 0, Math.PI * 2);
+  }
+
+  // Tail: a wedge from the balloon wall out to the tip, in the SAME path.
+  if (b.tail) {
+    const tw = Math.max(1, b.tail.width ?? 24) / 2;
+    const dx = b.tail.x - cx;
+    const dy = b.tail.y - cy;
+    const len = Math.hypot(dx, dy) || 1;
+    // Base points sit across the direction of travel, on the balloon centre, so
+    // the wedge always emerges from inside the body and never leaves a gap.
+    const px = (-dy / len) * tw;
+    const py = (dx / len) * tw;
+    ctx.moveTo(cx + px, cy + py);
+    ctx.lineTo(b.tail.x, b.tail.y);
+    ctx.lineTo(cx - px, cy - py);
+    ctx.closePath();
+  }
+
+  ctx.fillStyle = b.fill;
+  ctx.fill();
+  if (b.stroke) {
+    ctx.strokeStyle = b.stroke;
+    ctx.lineWidth = b.strokeWidth ?? 2;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
 }
 
 /** Draw one spec onto an existing ctx; returns its float AABB, or null if empty. */
@@ -426,6 +601,7 @@ function drawSpec(ctx: CanvasRenderingContext2D, spec: TextSpec): Aabb | null {
     ctx.fillStyle = spec.bgColor;
     ctx.fillRect(-pad, -pad, L.blockW + pad * 2, L.blockH + pad * 2);
   }
+  drawBalloon(ctx, spec, L.blockW, L.blockH);
   // Outline: stroke each line *under* the fill so the fill sits on top and only
   // the outer half of the stroke shows (a clean outline of width ≈ outlineWidth).
   const ow = spec.outlineWidth ?? 0;
@@ -480,7 +656,7 @@ export function textSpecBounds(spec: TextSpec): Rect | null {
   const ctx = measuringCtx();
   if (!ctx) return null;
   const L = blockMetrics(ctx, spec);
-  const a = specAabb(spec, L.blockW, L.blockH, specPad(spec));
+  const a = specAabb(spec, L.blockW, L.blockH, specPad(spec), balloonExtraLocalPoints(spec));
   return {
     x: Math.floor(a.minX),
     y: Math.floor(a.minY),
@@ -515,9 +691,32 @@ export function textObjectQuad(
     x: spec.x + lx * cos - ly * sin,
     y: spec.y + lx * sin + ly * cos,
   });
+  // A balloon draws well outside the glyphs, and its tail further still, so the
+  // quad has to cover them — otherwise the transform box and hit-test hug the
+  // text and you cannot grab your own balloon. Computed in LOCAL space and then
+  // rotated, so the box stays oriented with the object rather than becoming an
+  // axis-aligned bounding box of a rotated one.
+  //
+  // `bgColor` deliberately keeps its historical behaviour (box hugs the glyphs,
+  // ignoring its padding) — changing that would move the handles on every label
+  // already out there.
+  const extra = balloonExtraLocalPoints(spec);
+  if (!spec.balloon && extra.length === 0) {
+    return {
+      corners: [at(0, 0), at(L.blockW, 0), at(L.blockW, L.blockH), at(0, L.blockH)],
+      center: at(L.blockW / 2, L.blockH / 2),
+    };
+  }
+  const pad = balloonPad(spec, specFontSize(spec));
+  let lo = { x: -pad, y: -pad };
+  let hi = { x: L.blockW + pad, y: L.blockH + pad };
+  for (const [lx, ly] of extra) {
+    lo = { x: Math.min(lo.x, lx), y: Math.min(lo.y, ly) };
+    hi = { x: Math.max(hi.x, lx), y: Math.max(hi.y, ly) };
+  }
   return {
-    corners: [at(0, 0), at(L.blockW, 0), at(L.blockW, L.blockH), at(0, L.blockH)],
-    center: at(L.blockW / 2, L.blockH / 2),
+    corners: [at(lo.x, lo.y), at(hi.x, lo.y), at(hi.x, hi.y), at(lo.x, hi.y)],
+    center: at((lo.x + hi.x) / 2, (lo.y + hi.y) / 2),
   };
 }
 

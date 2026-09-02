@@ -1,4 +1,5 @@
 import { type Component, For, Show, createSignal } from 'solid-js';
+import type { BalloonShape } from '../../engine/text/text-renderer';
 import AlignCenter from 'lucide-solid/icons/align-center';
 import AlignLeft from 'lucide-solid/icons/align-left';
 import AlignRight from 'lucide-solid/icons/align-right';
@@ -24,6 +25,8 @@ import {
   setOutlineWidth,
   setTextAlign,
   setTextBgColor,
+  setTextBalloon,
+  patchTextBalloon,
   setUnderline,
   textState,
 } from '../../state/text-store';
@@ -72,6 +75,26 @@ const TextPanel: Component = () => {
   };
 
   const s = () => textState.style;
+  /**
+   * The tail is stored as a point in the object's local space, but "which way
+   * does it point" is the only thing an artist wants to set — so the control is
+   * an angle and the distance is fixed at a readable multiple of the font size.
+   * Dragging the tip directly is the natural next step (a handle beside the
+   * shipped 'width' one), which is why the format keeps a point, not an angle.
+   */
+  const TAIL_REACH = 2.2;
+  const tailAngle = () => {
+    const t = s().balloon?.tail;
+    if (!t) return 90;
+    return ((Math.atan2(t.y, t.x) * 180) / Math.PI + 360) % 360;
+  };
+  const setTailFromAngle = (deg: number) => {
+    const r = (deg * Math.PI) / 180;
+    const reach = s().fontSizePx * TAIL_REACH;
+    patchTextBalloon({
+      tail: { x: Math.cos(r) * reach, y: Math.sin(r) * reach, width: Math.max(8, s().fontSizePx * 0.5) },
+    });
+  };
 
   const pickFontFile = () => {
     const input = document.createElement('input');
@@ -258,6 +281,71 @@ const TextPanel: Component = () => {
           None
         </button>
       </div>
+
+      {/* Speech balloon (docs/manga-spec.md P3). Mutually exclusive with the
+          background block in the UI — a balloon IS a background block with a
+          shape — so picking one clears the other. */}
+      <div class="text-panel__row" data-tip="Speech balloon around the text">
+        <span class="text-panel__label">Balloon</span>
+        <select
+          value={s().balloon?.shape ?? 'none'}
+          aria-label="Balloon shape"
+          onChange={(e) => {
+            const v = e.currentTarget.value;
+            if (v === 'none') setTextBalloon(undefined);
+            else {
+              setTextBgColor(undefined);
+              patchTextBalloon({ shape: v as BalloonShape });
+            }
+          }}
+        >
+          <option value="none">None</option>
+          <option value="oval">Speech</option>
+          <option value="rounded">Rounded</option>
+          <option value="burst">Shout</option>
+          <option value="cloud">Thought</option>
+        </select>
+        <Show when={s().balloon}>
+          <input
+            type="color"
+            class="text-panel__color"
+            value={s().balloon?.fill ?? '#ffffff'}
+            onInput={(e) => patchTextBalloon({ fill: e.currentTarget.value })}
+            aria-label="Balloon fill colour"
+            data-tip="Balloon fill"
+          />
+          <input
+            type="color"
+            class="text-panel__color"
+            value={s().balloon?.stroke ?? '#000000'}
+            onInput={(e) => patchTextBalloon({ stroke: e.currentTarget.value })}
+            aria-label="Balloon outline colour"
+            data-tip="Balloon outline"
+          />
+        </Show>
+      </div>
+
+      <Show when={s().balloon}>
+        <label class="text-panel__row" data-tip="Tail direction — drag to point the balloon at whoever is speaking">
+          <span class="text-panel__label">Tail</span>
+          <input
+            type="range"
+            min="0"
+            max="360"
+            value={Math.round(tailAngle())}
+            onInput={(e) => setTailFromAngle(Number(e.currentTarget.value))}
+            aria-label="Balloon tail direction"
+          />
+          <button
+            class="button button--ghost"
+            classList={{ 'is-active': !s().balloon?.tail }}
+            aria-label="No balloon tail"
+            onClick={() => patchTextBalloon({ tail: undefined })}
+          >
+            None
+          </button>
+        </label>
+      </Show>
 
       <label class="text-panel__row" data-tip="Outline (stroke) around the glyphs — width in px; 0 = none">
         <span class="text-panel__label">Outline</span>

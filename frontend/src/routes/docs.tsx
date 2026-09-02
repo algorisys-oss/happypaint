@@ -423,6 +423,15 @@ const Docs: Component = () => {
             Set <strong>Density from</strong> to <strong>Gradient</strong> to
             fade a tone off across the page — Density is the near end, Gradient
             to is the far end, and Gradient angle points the ramp.
+            <strong>Speech balloons</strong> live in the Text panel: pick a
+            shape from the <strong>Balloon</strong> row — Speech, Rounded,{' '}
+            <strong>Shout</strong> (the spiky one) or <strong>Thought</strong>{' '}
+            (the cloud) — set its fill and outline colours, and point the{' '}
+            <strong>Tail</strong> at whoever is speaking. The balloon travels
+            with the text: retype it, restyle it or rotate it and the balloon
+            reflows and turns with it, because it is part of the text object
+            rather than a shape drawn behind it.
+            <br />
             <strong>Focus Lines</strong> and <strong>Speed Lines</strong> live at
             the bottom of the same menu — the manga effect lines. Focus lines
             burst from the middle of the page for impact; speed lines sweep
