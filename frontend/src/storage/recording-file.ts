@@ -31,6 +31,7 @@ interface ManifestNode {
   alphaLock?: boolean;
   inheritAlpha?: boolean;
   texts?: FileLayerData['texts'];
+  paths?: FileLayerData['paths'];
   adjustmentKind?: FileLayerData['adjustmentKind'];
   adjustmentParams?: FileLayerData['adjustmentParams'];
   bbox?: FileLayerData['bbox'];
@@ -79,7 +80,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
     };
     if (n.png && n.bbox) {
@@ -139,7 +140,7 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
       : {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
           blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-          alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts,
+          alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
           bbox: n.bbox, png: slice(n.chunk),
         };

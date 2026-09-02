@@ -28,6 +28,7 @@ import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tile
 import { getGrain, grainTile } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
+import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
 import { rasterizeTexts, textSpecBounds, runsPlainText, scaleRunSizes } from './text/text-renderer';
@@ -4576,7 +4577,7 @@ export class PaintEngine {
       ? (flattenPaintLayers(this.doc.layers).find((l) => !l.adjustmentKind)?.id ?? null)
       : null;
 
-    // Snapshot every layer's pixels (+mask) and text specs at the OLD size. This
+    // Snapshot every layer's pixels (+mask) and object specs at the OLD size. This
     // is the source of truth for the forward op AND undo (redo recomputes from it
     // — only one snapshot set is retained, so cropping isn't lossy for undo).
     const layers = flattenPaintLayers(this.doc.layers);
@@ -4586,11 +4587,11 @@ export class PaintEngine {
       mask: layer.maskTexture
         ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
         : null,
-      texts: layer.texts ? layer.texts.map((s) => ({ ...s })) : null,
+      specs: cloneObjectSpecs(layer),
     }));
 
     // Reframe to (tw,th): place each layer's old pixels at top-left offset
-    // (offX, offTop); `tdx/tdy` shift text specs the same way.
+    // (offX, offTop); `tdx/tdy` shift object specs the same way.
     const apply = (
       tw: number, th: number, offX: number, offTop: number, tdx: number, tdy: number,
       fill: [number, number, number, number] | null = null,
@@ -4602,8 +4603,8 @@ export class PaintEngine {
           fill && s.layer.id === bottomFillId ? fill : undefined,
         );
         if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, tw, th, offX, offBottom);
-        if (s.texts) {
-          s.layer.texts = s.texts.map((t) => ({ ...t, x: t.x + tdx, y: t.y + tdy }));
+        if (hasObjectSpecs(s.specs)) {
+          setObjectSpecs(s.layer, translateObjectSpecs(s.specs, tdx, tdy));
           s.layer.displayScale = undefined; // re-rasterize the supersampled text view
         }
       }
@@ -4719,7 +4720,7 @@ export class PaintEngine {
       mask: layer.maskTexture
         ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
         : null,
-      texts: layer.texts ? layer.texts.map((s) => ({ ...s })) : null,
+      specs: cloneObjectSpecs(layer),
     }));
 
     const finish = (tw: number, th: number) => {
@@ -4733,17 +4734,8 @@ export class PaintEngine {
       for (const s of snaps) {
         this.resampleLayerPixels(s.layer, false, s.color, ow, oh, nw, nh);
         if (s.mask) this.resampleLayerPixels(s.layer, true, s.mask, ow, oh, nw, nh);
-        if (s.texts) {
-          s.layer.texts = s.texts.map((t) => ({
-            ...t,
-            x: t.x * sx,
-            y: t.y * sy,
-            fontSizePx: t.fontSizePx * sy,
-            runs: scaleRunSizes(t.runs, sy),
-            letterSpacing: t.letterSpacing * sx,
-            outlineWidth: t.outlineWidth != null ? t.outlineWidth * sy : t.outlineWidth,
-            boxWidth: t.boxWidth != null ? t.boxWidth * sx : t.boxWidth,
-          }));
+        if (hasObjectSpecs(s.specs)) {
+          setObjectSpecs(s.layer, scaleObjectSpecs(s.specs, sx, sy));
           s.layer.displayScale = undefined;
         }
       }
@@ -4755,8 +4747,10 @@ export class PaintEngine {
         // Restore the original pixels 1:1 (identity placement at old size).
         this.placeLayerPixels(s.layer, false, s.color, ow, oh, ow, oh, 0, 0);
         if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, ow, oh, 0, 0);
-        if (s.texts) {
-          s.layer.texts = s.texts.map((t) => ({ ...t }));
+        if (hasObjectSpecs(s.specs)) {
+          // A fresh copy each time: undo/redo may run repeatedly and must never
+          // hand the document the snapshot the next undo will read.
+          setObjectSpecs(s.layer, cloneObjectSpecs(s.specs));
           s.layer.displayScale = undefined;
         }
       }
@@ -4991,9 +4985,30 @@ export class PaintEngine {
     copy.opacity = source.opacity;
     copy.blendMode = source.blendMode;
     copy.clipped = source.clipped;
+    copy.locked = source.locked;
     copy.alphaLock = source.alphaLock;
     copy.metallic = source.metallic;
     copy.inheritAlpha = source.inheritAlpha;
+    // Animation metadata rides on the node, and a duplicated sheet is a sheet:
+    // without this, `duplicateFrames` reset every copy's hold to 1 column and
+    // dropped its background/foreground role. One place, per `animation-meta.ts`.
+    Object.assign(copy, animMetaOf(source));
+    // Object specs decide the layer's *kind*, so the copy needs them or a
+    // duplicated text/path layer comes back as plain pixels with painting
+    // re-enabled. Deep-copied: the two layers must edit independently.
+    setObjectSpecs(copy, cloneObjectSpecs(source));
+    // An adjustment layer's recipe IS its content — it owns no pixels, so a copy
+    // without it is a blank normal layer. The params are deep-copied through JSON
+    // (they are plain data by construction, and carry nested arrays — curves,
+    // gradient stops, colour samples — that a spread would share between the two
+    // layers); JSON rather than `structuredClone` because a params object that
+    // reached the engine from the UI may be a Solid store proxy, which throws.
+    if (source.adjustmentKind) {
+      copy.adjustmentKind = source.adjustmentKind;
+      copy.adjustmentParams = source.adjustmentParams
+        ? (JSON.parse(JSON.stringify(source.adjustmentParams)) as AdjustmentParams)
+        : undefined;
+    }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.framebuffer);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, copy.framebuffer);
     gl.blitFramebuffer(
@@ -5002,19 +5017,39 @@ export class PaintEngine {
       gl.COLOR_BUFFER_BIT, gl.NEAREST,
     );
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // A non-destructive mask is part of how the layer looks, so it duplicates
+    // too. Snapshotted to the CPU rather than only blitted: undo destroys the
+    // copy's GL resources, so redo has to rebuild the mask from somewhere, and
+    // `reviveLayer` restores colour only.
+    const maskPixels = source.maskTexture ? this.readLayerRegion(source, this.fullRect(), true) : null;
+    // Captured now — a redo must reproduce the duplicate as it was made, not as
+    // the source happens to be by then.
+    const maskActive = source.maskActive;
+    const maskEnabled = source.maskEnabled;
+    const restoreMask = () => {
+      if (!maskPixels) return;
+      this.materializeMask(copy, maskPixels);
+      copy.maskActive = maskActive;
+      copy.maskEnabled = maskEnabled;
+    };
+    restoreMask();
     this.heightRenderer.copy(source.id, copy.id); // impasto relief duplicates too
     const index = loc.index + 1;
     loc.container.splice(index, 0, copy);
     this.activeLayerId = copy.id;
     const pixels = this.readLayerRegion(copy, this.fullRect());
     this.history.push({
-      bytes: pixels.byteLength,
+      bytes: pixels.byteLength + (maskPixels?.byteLength ?? 0),
       undo: () => {
+        // Mask first: `destroyNodeMask` clears the fields as well as freeing
+        // them, so `destroyLayer` then has nothing stale to free twice.
+        this.destroyNodeMask(copy);
         destroyLayer(this.gl, copy);
         this.removeNode(copy.id);
       },
       redo: () => {
         this.reviveLayer(copy, pixels);
+        restoreMask();
         this.containerOf(parentId)?.splice(index, 0, copy);
         this.activeLayerId = copy.id;
         this.layersChanged();
@@ -5276,10 +5311,12 @@ export class PaintEngine {
         lower.framebuffer, upper.texture, this.doc, upper.opacity, upper.blendMode,
       );
     };
-    // Merging into/over a text layer rasterizes it (the survivor becomes pixels).
-    const lowerTexts = lower.texts;
+    // Merging into/over an object layer rasterizes it (the survivor becomes
+    // pixels), so every spec kind goes — a `paths` left behind would re-render
+    // over the merged result the next time the layer is re-rasterized.
+    const lowerSpecs = objectSpecsOf(lower);
     blend();
-    if (lowerTexts) lower.texts = undefined;
+    clearObjectSpecs(lower);
     // Impasto relief follows the pixels: fold the upper layer's height into
     // the survivor (dropped when the upper was hidden, like its pixels).
     if (upper.visible && upper.opacity > 0) this.heightRenderer.merge(upper.id, lower.id);
@@ -5291,7 +5328,7 @@ export class PaintEngine {
       bytes: lowerBefore.byteLength + upperPixels.byteLength,
       undo: () => {
         this.writeLayerRegion(lower, this.fullRect(), lowerBefore);
-        if (lowerTexts) lower.texts = lowerTexts;
+        setObjectSpecs(lower, lowerSpecs);
         this.reviveLayer(upper, upperPixels);
         this.containerOf(parentId)?.splice(index, 0, upper);
         this.activeLayerId = upper.id;
@@ -5299,7 +5336,7 @@ export class PaintEngine {
       },
       redo: () => {
         blend();
-        if (lowerTexts) lower.texts = undefined;
+        clearObjectSpecs(lower);
         destroyLayer(this.gl, upper);
         this.removeNode(upper.id);
         this.activeLayerId = lower.id;
