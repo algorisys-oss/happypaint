@@ -23,6 +23,7 @@ import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
 import PanelRight from 'lucide-solid/icons/panel-right';
 import Pencil from 'lucide-solid/icons/pencil';
 import CopyPlus from 'lucide-solid/icons/copy-plus';
+import LayoutGrid from 'lucide-solid/icons/layout-grid';
 import Layers from 'lucide-solid/icons/layers';
 import Plus from 'lucide-solid/icons/plus';
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
@@ -150,6 +151,16 @@ type AdjField =
       label: string;
       options: { value: string; label: string }[];
     };
+/** Page layouts offered by the panel menu — rows × columns. */
+const PANEL_LAYOUTS = [
+  { rows: 1, cols: 2, label: '1 × 2  (two across)' },
+  { rows: 2, cols: 1, label: '2 × 1  (two down)' },
+  { rows: 2, cols: 2, label: '2 × 2  (four)' },
+  { rows: 3, cols: 1, label: '3 × 1  (three tiers)' },
+  { rows: 3, cols: 2, label: '3 × 2  (six)' },
+  { rows: 4, cols: 2, label: '4 × 2  (eight)' },
+];
+
 const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField[] }[] = [
   {
     kind: 'brightness-contrast',
@@ -1458,6 +1469,8 @@ const LayerPanel: Component = () => {
   // nothing clips it.
   const [adjMenu, setAdjMenu] = createSignal(false);
   let adjBtn: HTMLButtonElement | undefined;
+  const [panelMenu, setPanelMenu] = createSignal(false);
+  let panelBtn: HTMLButtonElement | undefined;
   createEffect(() => {
     if (!adjMenu()) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1588,28 +1601,62 @@ const LayerPanel: Component = () => {
           </button>
           {/* Manga page layout (docs/manga-spec.md P6). A panel is a GROUP whose
               contents are clipped to its frame, so art can overrun an edge and
-              simply stops there — the way it does on paper. */}
-          <select
-            class="layer-panel__panel-grid"
-            data-tip="Lay out a grid of manga panels over the page"
-            aria-label="Add panel grid"
-            value=""
-            onChange={(e) => {
-              const v = e.currentTarget.value;
-              e.currentTarget.value = '';
-              if (!v) return;
-              const [r, c] = v.split('x').map(Number);
-              createPanelGrid(r, c);
-            }}
-          >
-            <option value="">Panels…</option>
-            <option value="1x2">1 × 2</option>
-            <option value="2x1">2 × 1</option>
-            <option value="2x2">2 × 2</option>
-            <option value="3x1">3 × 1</option>
-            <option value="3x2">3 × 2</option>
-            <option value="4x2">4 × 2</option>
-          </select>
+              simply stops there — the way it does on paper.
+
+              Uses the portalled-menu pattern from `layer-panel__adjust-add`
+              above, not a bare <select>: this header sits inside
+              `.dock__section`'s `overflow: hidden`, which slices anything that
+              overflows it (the comment on `.layer-panel__adjust-backdrop`
+              records that being learned the hard way). */}
+          <div class="layer-panel__adjust-add">
+            <button
+              ref={panelBtn}
+              class="button button--icon"
+              classList={{ 'is-active': panelMenu() }}
+              data-tip="Lay out manga panels over the page"
+              aria-label="Add panel layout"
+              onClick={() => setPanelMenu((v) => !v)}
+            >
+              <LayoutGrid size={ICON} />
+            </button>
+            <Show when={panelMenu()}>
+              <Portal>
+                <div class="layer-panel__adjust-backdrop" onClick={() => setPanelMenu(false)}>
+                  <div
+                    class="layer-panel__adjust-menu"
+                    ref={(el) => {
+                      const place = () => {
+                        const r = panelBtn?.getBoundingClientRect();
+                        if (!r) return;
+                        const w = el.offsetWidth;
+                        const h = el.offsetHeight;
+                        el.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+                        el.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8))}px`;
+                      };
+                      createEffect(place);
+                      window.addEventListener('resize', place);
+                      onCleanup(() => window.removeEventListener('resize', place));
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <For each={PANEL_LAYOUTS}>
+                      {(l) => (
+                        <button
+                          class="layer-panel__adjust-menu-item"
+                          onClick={() => {
+                            createPanelGrid(l.rows, l.cols);
+                            setPanelMenu(false);
+                          }}
+                        >
+                          {l.label}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Portal>
+            </Show>
+          </div>
           <button class="button button--icon" data-tip="Add layer" aria-label="Add layer" onClick={() => addLayer()}>
             <Plus size={ICON} />
           </button>
