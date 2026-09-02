@@ -69,6 +69,29 @@ export function closeTab(s: TabsState, id: string): TabsState {
 }
 
 /**
+ * Swap one open document for another **in place** — same position, same
+ * recency, same tab.
+ *
+ * This is what makes a multi-page project affordable: turning a page is a
+ * document switch, but a chapter must occupy ONE tab for its life rather than
+ * opening a tab per page and evicting everything else at the cap
+ * (docs/manga-spec.md P5). Distinct from close-then-open, which would move the
+ * tab to the end of the row and disturb the recency order.
+ *
+ * No-op when `from` is not open. If `to` is already open elsewhere that other
+ * tab is removed first, so a page can never appear twice.
+ */
+export function replaceTab(s: TabsState, from: string, to: string): TabsState {
+  const at = s.ids.indexOf(from);
+  if (at < 0 || from === to) return s;
+  const ids = s.ids.filter((x) => x !== to);
+  ids[ids.indexOf(from)] = to;
+  const mru = s.mru.filter((x) => x !== from && x !== to);
+  const wasActive = s.activeId === from;
+  return { ids, activeId: wasActive ? to : s.activeId, mru: wasActive ? [to, ...mru] : mru };
+}
+
+/**
  * Drop tabs whose documents are gone (deleted from the gallery, or in another
  * browser tab). Ids only ever refer to documents; nothing here holds one.
  */

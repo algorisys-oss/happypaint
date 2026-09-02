@@ -6,6 +6,7 @@ import {
   cycleTab,
   openTab,
   pruneTabs,
+  replaceTab,
   type TabsState,
 } from './tabs';
 
@@ -225,5 +226,55 @@ describe('cross-document paste geometry', () => {
 
   test('an empty region yields nothing to paste', () => {
     expect(fit({ x: 0, y: 0, width: 0, height: 10 }, 800, 600)).toBeNull();
+  });
+});
+
+/**
+ * `replaceTab` is what makes a multi-page project affordable: turning a page is
+ * a document switch, but a chapter must occupy ONE tab for its life rather than
+ * opening a tab per page and evicting everything else at the cap
+ * (docs/manga-spec.md P5).
+ */
+describe('replaceTab', () => {
+  const three = (): TabsState => ({ ids: ['a', 'b', 'c'], activeId: 'b', mru: ['b', 'a', 'c'] });
+
+  test('swaps in place — position is kept, not moved to the end', () => {
+    // The whole point: close-then-open would put the new page at the far right
+    // and shuffle the row under the pointer on every page turn.
+    const s = replaceTab(three(), 'b', 'x');
+    expect(s.ids).toEqual(['a', 'x', 'c']);
+  });
+
+  test('the active tab follows the swap', () => {
+    expect(replaceTab(three(), 'b', 'x').activeId).toBe('x');
+  });
+
+  test('swapping an inactive tab leaves the active one alone', () => {
+    const s = replaceTab(three(), 'a', 'x');
+    expect(s.ids).toEqual(['x', 'b', 'c']);
+    expect(s.activeId).toBe('b');
+  });
+
+  test('a page never appears twice', () => {
+    // Turning to a page that happens to be open elsewhere must not duplicate it.
+    const s = replaceTab(three(), 'b', 'c');
+    expect(s.ids).toEqual(['a', 'c']);
+    expect(new Set(s.ids).size).toBe(s.ids.length);
+  });
+
+  test('unknown or self-swap is a no-op', () => {
+    const s = three();
+    expect(replaceTab(s, 'nope', 'x')).toBe(s);
+    expect(replaceTab(s, 'b', 'b')).toBe(s);
+  });
+
+  test('the tab count never grows — that is what protects the cap', () => {
+    expect(replaceTab(three(), 'b', 'x').ids).toHaveLength(3);
+  });
+
+  test('the replaced id is gone from recency', () => {
+    const s = replaceTab(three(), 'b', 'x');
+    expect(s.mru).not.toContain('b');
+    expect(s.mru[0]).toBe('x');
   });
 });

@@ -214,6 +214,18 @@ export interface StoredDocData {
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
+/**
+ * Thrown when another open tab is holding the old database version and blocking
+ * an upgrade. Distinct from a plain open failure because the fix is different:
+ * the user has to close their other tabs, and nothing the app does will help.
+ */
+export class IndexedDbBlockedError extends Error {
+  constructor() {
+    super('happypaint is open in another tab — close it to finish updating.');
+    this.name = 'IndexedDbBlockedError';
+  }
+}
+
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
@@ -223,7 +235,31 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(DATA)) db.createObjectStore(DATA, { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
+    /**
+     * Another tab is holding the previous version open, so the upgrade cannot
+     * run. Without this handler the promise NEVER SETTLES: no success, no
+     * error, and the app hangs at boot with nothing on screen and nothing in
+     * the console. It costs nothing while `DB_VERSION` never changes, and it is
+     * the difference between a clear message and a white screen the first time
+     * it does (docs/manga-spec.md P5 risk 1).
+     */
+    req.onblocked = () => {
+      dbPromise = null;
+      reject(new IndexedDbBlockedError());
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      /**
+       * A newer tab wants to upgrade and we are the one in its way. Close the
+       * connection so it can proceed — holding on would block *them* forever,
+       * the same hang seen from the other side.
+       */
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => {
       dbPromise = null;
       reject(req.error ?? new Error('IndexedDB open failed'));
