@@ -172,6 +172,16 @@ const Docs: Component = () => {
             appears when there are new changes you haven’t read yet.
           </p>
           <p>
+            <strong>“Still opening — reloading…”:</strong> HappyPaint updates
+            itself whenever a new build ships, and a tab you left open for days
+            can end up asking for app files that no longer exist. Rather than
+            sitting there looking frozen, it now <em>reloads itself once</em> to
+            pick up the new version, and lands on the screen you were heading
+            for. Nothing is lost — your drawings live in this browser and are
+            saved as you work. If the message comes back a second time,
+            reloading the tab by hand is the fix.
+          </p>
+          <p>
             <strong>About HappyPaint:</strong> the <em>About HappyPaint</em> link
             in the gallery footer — or <em>View menu ▸ App ▸ About
             HappyPaint</em> in the editor, or the <em>About</em> button in the{' '}
