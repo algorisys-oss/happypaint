@@ -1,0 +1,190 @@
+/* "About HappyPaint" — built on the shared .dialog-backdrop/.dialog shell in
+   global.css, so it inherits the app's theme tokens and light/dark flip. */
+
+.dialog--about {
+  width: min(420px, 92vw);
+  gap: 0.85rem;
+}
+
+.about__head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+/* Pin the icons: as flex items they are otherwise crushed to a sliver rather
+   than drawn small. */
+.about__head-icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.about__head .dialog__title {
+  flex: 1;
+  min-width: 0;
+}
+
+.about__close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.about__close:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.about__close svg {
+  flex: 0 0 auto;
+}
+
+.about__brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.about__wordmark {
+  /* One word: its own inline-flex box so the parent's gap never splits it. */
+  display: inline-flex;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  line-height: 1;
+}
+.about__wordmark-happy {
+  color: var(--fg);
+}
+.about__wordmark-paint {
+  color: var(--accent);
+}
+
+.about__version {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.about__version:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+.about__tagline {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--fg-muted);
+}
+
+.about__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 0.85rem;
+  margin: 0;
+  font-size: 0.82rem;
+}
+.about__facts dt {
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.about__facts dd {
+  margin: 0;
+  color: var(--fg);
+  font-weight: 600;
+}
+.about__facts dd a {
+  color: inherit;
+}
+
+.about__artists {
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+
+.about__section-title {
+  margin: 0 0 0.3rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.about__note {
+  margin: 0 0 0.55rem;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.about__artist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.about__artist-list a {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.12s ease;
+}
+.about__artist-list a:hover {
+  border-color: var(--accent);
+}
+
+.about__artist-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+.about__artist-handle {
+  font-size: 0.75rem;
+  color: var(--fg-muted);
+}
+
+.about__links {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border);
+}
+.about__links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  color: var(--accent);
+  text-decoration: none;
+}
+.about__links a:hover {
+  text-decoration: underline;
+}
+.about__links svg {
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.about__privacy {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}

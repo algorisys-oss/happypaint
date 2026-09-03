@@ -27,6 +27,7 @@ import { listProjects, type StoredProject } from '../storage/document-db';
 import { createBook } from '../storage/project-pages';
 import { isCameraAvailable } from '../utils/camera';
 import { hasUnseenWhatsNew, openWhatsNew } from '../components/whats-new-dialog/whats-new-dialog';
+import { openAbout } from '../components/about-dialog/about-dialog';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
@@ -452,7 +453,13 @@ const Gallery: Component = () => {
             `download`, a `target`, a foreign origin, or rel="external"
             (@solidjs/router handleAnchor). Without it, "/" would be swallowed
             and hash-routed straight back to this gallery. */}
-        <a href="/" rel="external">About HappyPaint</a> ·{' '}
+        <a href="/" rel="external">Home page</a> ·{' '}
+        {/* The dialog (version, authorship, licence, credits) — the landing
+            page above is the marketing site, this is the app's own about box. */}
+        <button type="button" class="gallery__about" onClick={() => openAbout()}>
+          About HappyPaint
+        </button>{' '}
+        ·{' '}
         <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a> ·{' '}
         <a href="/terms.html" target="_blank" rel="noopener noreferrer">Terms of Service</a>
       </footer>

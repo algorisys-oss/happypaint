@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.176.4',
+    date: '2026-09-03',
+    title: 'About HappyPaint',
+    items: [
+      'A proper About box \u2014 the version, who built HappyPaint, the licence, and the artists whose paintings put it through real work.',
+      'Open it from the gallery footer, the View menu, or the About button in Shortcuts & gestures.',
+    ],
+  },
+  {
     version: '0.173.3',
     date: '2026-09-01',
     title: 'Gradients between your two colours',

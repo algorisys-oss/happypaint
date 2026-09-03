@@ -29,6 +29,7 @@ import {
   toggleSymmetryEditing,
 } from '../../state/guides-store';
 import { combosFor } from '../../state/settings-store';
+import { isAboutOpen, openAbout } from '../about-dialog/about-dialog';
 import { type ActionId, formatCombo } from '../../input/keybindings';
 import './view-menu.css';
 
@@ -204,6 +205,9 @@ const ViewMenu: Component = () => {
       active: uiState.toolbar.orientation === 'horizontal',
       onClick: () => toggleToolbarOrientation(),
     },
+    { divider: true },
+    { header: 'App' },
+    { label: 'About HappyPaint', active: isAboutOpen(), onClick: () => openAbout() },
   ];
 
   return (

@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-j
 import { toggleHelp } from '../../state/ui-store';
 import { pushEscape } from '../../utils/escape-stack';
 import { startTour } from '../onboarding-tour/onboarding-tour';
+import { openAbout } from '../about-dialog/about-dialog';
 
 /**
  * HelpDialog — keyboard shortcut & touch gesture reference. Keep in sync
@@ -16,6 +17,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Take the tour', 'A quick guided walkthrough of the workspace (button below) — auto-runs on your first visit'],
       ['Tap the version (status bar)', '“What’s new” — the latest features & fixes, plus a check-for-updates button'],
       ['Version dot', 'A small dot on the version means there are new changes you haven’t read yet'],
+      ['About HappyPaint', 'Version, who built it, the licence and the artists who field-test it (button below; also View menu ▸ App, and the gallery footer)'],
     ],
   },
   {
@@ -79,6 +81,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Alt + B', 'Brush settings panel show/hide'],
       ['Alt + R', 'Reference window — import an image, pan/zoom, click to eyedrop its colours'],
       ['Ctrl + ,', 'Settings — shortcuts, brush ceiling, cursor, undo depth (gear in the header too)'],
+      ['View menu ▸ App', 'About HappyPaint — version, authorship, licence and credits'],
     ],
   },
   {
@@ -448,6 +451,15 @@ const HelpDialog: Component = () => {
             }}
           >
             Take the tour
+          </button>
+          <button
+            class="button"
+            onClick={() => {
+              toggleHelp(false);
+              openAbout();
+            }}
+          >
+            About
           </button>
           <button class="button button--primary" onClick={() => toggleHelp(false)}>
             Close

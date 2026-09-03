@@ -3,6 +3,7 @@ import { ErrorBoundary, Suspense } from 'solid-js';
 import PwaUpdate from './components/pwa-update/pwa-update';
 import Notice from './components/notice/notice';
 import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
+import AboutDialog from './components/about-dialog/about-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
 
 /**
@@ -43,6 +44,9 @@ const App: ParentComponent = (props) => {
           any route (gallery footer or editor status bar). Self-gated (renders
           nothing until opened). */}
       <WhatsNewDialog />
+      {/* About dialog: mounted once here for the same reason — the gallery
+          footer and the editor's View menu both open it. Self-gated. */}
+      <AboutDialog />
       <PwaUpdate />
     </div>
   );

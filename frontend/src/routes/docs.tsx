@@ -172,6 +172,17 @@ const Docs: Component = () => {
             appears when there are new changes you haven’t read yet.
           </p>
           <p>
+            <strong>About HappyPaint:</strong> the <em>About HappyPaint</em> link
+            in the gallery footer — or <em>View menu ▸ App ▸ About
+            HappyPaint</em> in the editor, or the <em>About</em> button in the{' '}
+            <em>?</em> Help dialog — opens a small panel with the running
+            version (tap it to jump to <em>What’s new</em>), who built
+            HappyPaint and who supports it, the AGPL-3.0-only licence, and
+            credits for the artists whose paintings field-test the app. It also
+            restates the privacy position: your paintings live in this browser
+            and are never uploaded.
+          </p>
+          <p>
             Coordinate spaces are explicit: <em>screen</em> pixels (what you
             touch) convert to <em>document</em> pixels (the canvas) through the
             viewport transform — so painting stays accurate at any zoom/rotation.
@@ -272,7 +283,7 @@ const Docs: Component = () => {
               { k: 'Print preview', v: 'View → Print preview (CMYK proof) shows your artwork as the press prints it: separated into C/M/Y/K inks with realistic (impure) ink colours and dot gain, then printed back. Colours the press can reach are left alone — a muted sky or a skin tone should barely move — and only genuinely unprintable ones shift, which is what makes the preview worth trusting. Saturated screen greens and blues are the ones that dull. Non-destructive: toggle it off and the screen is back to normal.' },
               { k: 'Proof options', v: 'Under Print preview, once it is on. Press names the press being simulated — the built-in generic coated model, or click to load your own .icc. Simulate paper white tints the whole preview with the stock’s own colour, and Simulate black ink shows ink black as the dark grey it really is instead of screen black. Both are off by default (as in other proofing apps): they make the preview look washed out, which reads as a broken preview rather than as information. Turn them on when you want the absolute rendering — what the printed sheet will look like next to your monitor.' },
               { k: 'Non-printable colours', v: 'View → Non-printable colours paints every pixel the press cannot reproduce in flat red — the gamut warning proofing apps show. Click again to tighten the threshold from ΔE 5 (visibly different) to ΔE 2 (strict), and once more to turn it off. It works with or without Print preview: the preview shows what a colour becomes, this shows where the press had to move it.' },
-              { k: 'View menu', v: 'The eye button in the header collects non-destructive toggles — Grayscale, Print preview (with its press and proof options), Non-printable colours, Fill mode, and Symmetry mirrors — for one-tap access on tablets (kept separate from Adjustments, which bakes pixels).' },
+              { k: 'View menu', v: 'The eye button in the header collects non-destructive toggles — Grayscale, Print preview (with its press and proof options), Non-printable colours, Fill mode, and Symmetry mirrors — for one-tap access on tablets (kept separate from Adjustments, which bakes pixels). Its Panels group shows/hides Layers, Brush settings, Reference, Settings and Shortcuts & gestures; the Workspace group holds Zen mode and the toolbar orientation; and the App group at the end opens About HappyPaint.' },
               { k: 'Transparency', v: 'Transparent areas show a checkerboard so you can see the canvas bounds.' },
             ]}
           />

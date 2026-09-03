@@ -208,6 +208,22 @@ body {
   color: var(--accent);
 }
 
+/* Footer "About HappyPaint": a button that has to read as one of the inline
+   links beside it, so it borrows .gallery__footer a's look. */
+.gallery__about {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--fg-muted);
+  text-decoration: underline;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.gallery__about:hover {
+  color: var(--accent);
+}
+
 /* Version reads as inline text but is a tap target (check for updates). */
 .gallery__version {
   position: relative;
