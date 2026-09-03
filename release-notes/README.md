@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.176.3](0.176.3.md) — Shift and Alt while you transform (and the tablet buttons for them)
 - [0.176.2](0.176.2.md) — the in-app help catches up on manga
 - [0.176.1](0.176.1.md) — reorder pages by dragging, and see your spreads
 - [0.176.0](0.176.0.md) — books: multi-page projects, a page bar, and `.happypaint-book`

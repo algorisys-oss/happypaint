@@ -65,6 +65,8 @@ import Grid2x2 from 'lucide-solid/icons/grid-2x2';
 import Expand from 'lucide-solid/icons/expand';
 import Shrink from 'lucide-solid/icons/shrink';
 import Frame from 'lucide-solid/icons/frame';
+import Proportions from 'lucide-solid/icons/proportions';
+import DotSquare from 'lucide-solid/icons/dot-square';
 import PaintBucket from 'lucide-solid/icons/paint-bucket';
 import Redo2 from 'lucide-solid/icons/redo-2';
 import Undo2 from 'lucide-solid/icons/undo-2';
@@ -204,6 +206,8 @@ import {
   togglePenSnap,
   toggleGradientReverse,
   toggleSelectContiguous,
+  toggleTransformFromCenter,
+  toggleTransformUniform,
   toolState,
 } from '../../state/tool-store';
 import type { LiquifyMode } from '../../state/tool-store';
@@ -2140,6 +2144,26 @@ const Toolbar: Component<{
             onClick={() => transformScale(1.1)}
           >
             <ZoomIn size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.transformUniform }}
+            data-tip="Uniform — side handles keep the aspect ratio (Shift inverts it)"
+            aria-label="Uniform scale"
+            aria-pressed={toolState.transformUniform}
+            onClick={() => toggleTransformUniform()}
+          >
+            <Proportions size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.transformFromCenter }}
+            data-tip="From centre — handles scale about the box centre (Alt inverts it)"
+            aria-label="Scale from centre"
+            aria-pressed={toolState.transformFromCenter}
+            onClick={() => toggleTransformFromCenter()}
+          >
+            <DotSquare size={ICON_SIZE} />
           </button>
           <button
             class="button button--icon"

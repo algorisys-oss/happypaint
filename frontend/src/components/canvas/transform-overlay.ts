@@ -20,6 +20,8 @@ export interface RectLike {
 }
 
 const HANDLE = 5; // half-size of a drawn handle (screen px)
+/** Length of an edge (side) handle bar, in screen px; its thickness is HANDLE. */
+const EDGE_BAR = 16;
 /** Distance of the rotate handle above the box, in screen px. */
 export const ROT_OFFSET_PX = 28;
 /** Hit radius for grabbing a handle, in screen px. */
@@ -160,13 +162,31 @@ export function drawHandleBox(
   ctx.arc(rot.x, rot.y, HANDLE, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  // Edge handles (smaller), then corner handles on top.
+  // Edge handles, then corner handles on top. A full box of four is drawn as
+  // bars lying along their edge — squares the size of the corner handles read
+  // as part of the frame, and artists miss that the sides scale at all. A
+  // single edge handle (the text box's wrap-width grip) stays a square.
   if (opts.edges) {
-    for (const m of es) {
+    for (let i = 0; i < es.length; i++) {
+      const m = es[i];
+      if (es.length !== 4) {
+        ctx.beginPath();
+        ctx.rect(m.x - HANDLE + 1, m.y - HANDLE + 1, (HANDLE - 1) * 2, (HANDLE - 1) * 2);
+        ctx.fill();
+        ctx.stroke();
+        continue;
+      }
+      // Edge i runs between corners i and i+1 (top, right, bottom, left).
+      const a = cs[i];
+      const c = cs[(i + 1) % 4];
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.rotate(Math.atan2(c.y - a.y, c.x - a.x));
       ctx.beginPath();
-      ctx.rect(m.x - HANDLE + 1, m.y - HANDLE + 1, (HANDLE - 1) * 2, (HANDLE - 1) * 2);
+      ctx.rect(-EDGE_BAR / 2, -HANDLE / 2, EDGE_BAR, HANDLE);
       ctx.fill();
       ctx.stroke();
+      ctx.restore();
     }
   }
   for (const c of cs) {

@@ -74,6 +74,14 @@ const [state, setState] = createStore<{
    *  still override it per-gesture (`resolveSelMode`); this is what a pen-only
    *  tablet, which has no modifiers, sets instead. */
   selectMode: SelMode;
+  /** Move tool: sticky "keep the aspect ratio" for the transform box's side
+   *  handles (corners are uniform regardless). Shift — or a second finger while
+   *  a pen drags — INVERTS it for that one gesture, so a tablet with no
+   *  modifiers can still reach both behaviours (v0.176.3). */
+  transformUniform: boolean;
+  /** Move tool: sticky "scale from the centre" — every handle pivots on the box
+   *  centre instead of the opposite side. Alt inverts it per-gesture. */
+  transformFromCenter: boolean;
   /** The text object currently showing the per-object transform box (Text tool).
    *  Null = none selected. Cleared when leaving the Text tool. */
   activeText: { layerId: string; objIndex: number } | null;
@@ -117,6 +125,8 @@ const [state, setState] = createStore<{
   selectMode: 'replace',
   gradientMode: 'to-transparent',
   gradientReverse: false,
+  transformUniform: false,
+  transformFromCenter: false,
   activeText: null,
   // Opened by an explicit Text-tool gesture (toolbar/hotkey), NOT by
   // programmatic tool restore — otherwise reopening a document whose last tool
@@ -192,6 +202,16 @@ export function toggleFillTone(on?: boolean): void {
 
 export function toggleFillShapeMode(on?: boolean): void {
   setState('fillShapeMode', (current) => on ?? !current);
+}
+
+/** Toggle the Move tool's sticky aspect-ratio lock for side handles. */
+export function toggleTransformUniform(on?: boolean): void {
+  setState('transformUniform', (current) => on ?? !current);
+}
+
+/** Toggle the Move tool's sticky "scale from the centre". */
+export function toggleTransformFromCenter(on?: boolean): void {
+  setState('transformFromCenter', (current) => on ?? !current);
 }
 
 /** Toggle the Pen tool's persistent 45° constrain ("clock method"). */

@@ -47,7 +47,6 @@ import {
 } from '../../state/clipboard-store';
 import { selectedTransformableIds } from '../../state/layer-selection';
 import {
-  applyDocTransform,
   boundsCorners,
   boundsEdgeMids,
   drawHandleBox,
@@ -57,6 +56,16 @@ import {
   transformGeometry,
   drawCanvasResizeBox,
 } from './transform-overlay';
+import {
+  applyM,
+  applyScaleDrag,
+  beginScaleDrag,
+  normT,
+  resolveScaleMods,
+  type ScaleDrag,
+  type ScaleKind,
+  type ScaleMods,
+} from './transform-drag';
 import {
   distanceToPolygonEdge,
   nearestVertex,
@@ -2526,83 +2535,81 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let dragBase: DocTransform | null = null;
     let moveStartDoc: { x: number; y: number } | null = null;
     // Active transform-handle drag. Corners scale uniformly (aspect-locked);
-    // edges stretch one axis; rotate spins about the centre. null = plain move.
+    // edges stretch one axis (Shift keeps the aspect); Alt pins the box centre
+    // instead of the opposite side; rotate spins about the centre. null = plain
+    // move. The math itself lives in `transform-drag.ts` (unit tested).
     type Pt = { x: number; y: number };
-    type HandleDrag =
-      | { kind: 'corner' | 'edgeX' | 'edgeY'; pivotBounds: Pt; qOpp: Pt; axis: Pt; grabLen: number; t0: Required<DocTransform> }
-      | { kind: 'rotate'; cb: Pt; pc: Pt; a0: number; t0: Required<DocTransform> };
+    type HandleDrag = ScaleDrag | { kind: 'rotate'; cb: Pt; pc: Pt; a0: number; t0: Required<DocTransform> };
     let handleDrag: HandleDrag | null = null;
-
-    /** Normalize the current xform so scaleY is explicit (uniform default). */
-    const normT = (t: DocTransform): Required<DocTransform> => ({
-      dx: t.dx, dy: t.dy, scale: t.scale, scaleY: t.scaleY ?? t.scale, rotation: t.rotation,
-    });
-    /** Apply M = R(rot)·diag(sx,sy) to a vector. */
-    const applyM = (sx: number, sy: number, rot: number, vx: number, vy: number): Pt => {
-      const cos = Math.cos(rot);
-      const sin = Math.sin(rot);
-      return { x: cos * sx * vx - sin * sy * vy, y: sin * sx * vx + cos * sy * vy };
+    /** Last pointer doc position of the live transform drag, so pressing or
+     *  releasing Shift/Alt mid-drag re-applies without waiting for a move. */
+    let lastDragDoc: Pt | null = null;
+    /** Physical Shift/Alt state, remembered because a second finger landing
+     *  brings no event of its own to read them from. */
+    let modShift = false;
+    let modAlt = false;
+    const noteMods = (shift: boolean, alt: boolean) => {
+      modShift = shift;
+      modAlt = alt;
     };
 
-    /** Hit-test the transform handles at doc point `p`; begin a scale/rotate drag. */
-    const grabTransformHandle = (p: Pt): boolean => {
-      if (!xform) return false;
+    /** Hit-test the transform handles at doc point `p` (no state change). */
+    const hitTransformHandle = (p: Pt): HandleDrag | null => {
+      if (!xform) return null;
       const b = engine.transformBounds;
-      if (!b) return false;
+      if (!b) return null;
       const doc = docSize();
       const hitR = HANDLE_HIT_PX / viewportState.scale;
       const geom = transformGeometry(b, xform, doc, ROT_OFFSET_PX / viewportState.scale);
-      const t0 = normT(xform);
       const near = (q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) <= hitR;
 
       if (near(geom.rotate)) {
-        handleDrag = {
+        return {
           kind: 'rotate',
           cb: geom.center,
           pc: { x: b.x + b.width / 2, y: b.y + b.height / 2 },
           a0: Math.atan2(p.y - geom.center.y, p.x - geom.center.x),
-          t0,
+          t0: normT(xform),
         };
-        return true;
       }
-      // A scale drag pins the opposite corner/edge and tracks the dragged one.
-      const scaleDrag = (kind: 'corner' | 'edgeX' | 'edgeY', pivotBounds: Pt, qOpp: Pt, qDragged: Pt) => {
-        const ax = qDragged.x - qOpp.x;
-        const ay = qDragged.y - qOpp.y;
-        const len = Math.max(1e-3, Math.hypot(ax, ay));
-        handleDrag = { kind, pivotBounds, qOpp, axis: { x: ax / len, y: ay / len }, grabLen: len, t0 };
-      };
+      // A scale drag pins the opposite corner/edge (or the centre) and tracks
+      // the dragged one.
       const bc = boundsCorners(b);
       for (let i = 0; i < 4; i++) {
         if (near(geom.corners[i])) {
-          const opp = (i + 2) % 4;
-          scaleDrag('corner', bc[opp], applyDocTransform(bc[opp], xform, doc), geom.corners[i]);
-          return true;
+          return beginScaleDrag('corner', b, xform, doc, bc[(i + 2) % 4], geom.corners[i]);
         }
       }
       const be = boundsEdgeMids(b); // top, right, bottom, left
       for (let i = 0; i < 4; i++) {
         if (near(geom.edges[i])) {
-          const opp = (i + 2) % 4;
-          scaleDrag(i % 2 === 0 ? 'edgeY' : 'edgeX', be[opp], applyDocTransform(be[opp], xform, doc), geom.edges[i]);
-          return true;
+          const kind: ScaleKind = i % 2 === 0 ? 'edgeY' : 'edgeX';
+          return beginScaleDrag(kind, b, xform, doc, be[(i + 2) % 4], geom.edges[i]);
         }
       }
-      return false;
+      return null;
     };
 
-    /** Clamp a scale away from zero **keeping its sign** — a negative axis scale
-     *  is a mirror (Flip H/V), and a plain `Math.max(0.02, …)` would silently
-     *  unflip the layer the moment a handle is dragged. */
-    const clampAxisScale = (v: number) => (v < 0 ? -1 : 1) * Math.max(0.02, Math.abs(v));
+    /** True if `p` is on a transform handle — used to keep Alt+press on a
+     *  handle (scale from centre) out of the Alt-eyedropper shortcut. */
+    const overTransformHandle = (p: Pt): boolean => hitTransformHandle(p) !== null;
+
+    /** Begin a scale/rotate drag if the pointer is on a handle. */
+    const grabTransformHandle = (p: Pt): boolean => {
+      handleDrag = hitTransformHandle(p);
+      if (!handleDrag) return false;
+      lastDragDoc = p;
+      return true;
+    };
 
     /** Apply the active handle drag for pointer doc position `p`. */
-    const dragTransformHandle = (p: Pt) => {
+    const dragTransformHandle = (p: Pt, mods: ScaleMods) => {
       if (!xform || !handleDrag) return;
       const doc = docSize();
-      const C = { x: doc.width / 2, y: doc.height / 2 };
       const d = handleDrag;
+      lastDragDoc = p;
       if (d.kind === 'rotate') {
+        const C = { x: doc.width / 2, y: doc.height / 2 };
         const { t0, cb, pc, a0 } = d;
         const newRot = t0.rotation + (Math.atan2(p.y - cb.y, p.x - cb.x) - a0);
         const m = applyM(t0.scale, t0.scaleY, newRot, pc.x - C.x, pc.y - C.y);
@@ -2610,25 +2617,39 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         pushXform();
         return;
       }
-      const { t0, qOpp, axis, grabLen, pivotBounds } = d;
-      const vx = p.x - qOpp.x;
-      const vy = p.y - qOpp.y;
-      let sx = t0.scale;
-      let sy = t0.scaleY;
-      if (d.kind === 'corner') {
-        const r = Math.hypot(vx, vy) / grabLen; // uniform: keep aspect
-        sx = clampAxisScale(t0.scale * r);
-        sy = clampAxisScale(t0.scaleY * r);
-      } else {
-        // The edge projection goes negative past the pivot, which mirrors the
-        // layer — the standard Photoshop/Krita drag-through-to-flip.
-        const r = (vx * axis.x + vy * axis.y) / grabLen;
-        if (d.kind === 'edgeX') sx = clampAxisScale(t0.scale * r);
-        else sy = clampAxisScale(t0.scaleY * r);
-      }
-      const m = applyM(sx, sy, t0.rotation, pivotBounds.x - C.x, pivotBounds.y - C.y);
-      xform = { scale: sx, scaleY: sy, rotation: t0.rotation, dx: qOpp.x - C.x - m.x, dy: qOpp.y - C.y - m.y };
+      xform = applyScaleDrag(d, p, mods, doc);
       pushXform();
+    };
+
+    /** Move the whole transform by the drag delta; Shift snaps the move to the
+     *  nearest 45° ray from where the drag started (Photoshop/Krita). */
+    const dragTransformBody = (p: Pt, shift: boolean) => {
+      if (!xform || !dragBase || !moveStartDoc) return;
+      lastDragDoc = p;
+      const q = shift ? constrainTo45(moveStartDoc, p) : p;
+      xform.dx = dragBase.dx + (q.x - moveStartDoc.x);
+      xform.dy = dragBase.dy + (q.y - moveStartDoc.y);
+      pushXform();
+    };
+
+    /** The scale modifiers in force: the Move tool's sticky toggles, inverted by
+     *  Shift/Alt (or by a second finger resting while a pen drags — the
+     *  keyboard-free stand-in for Shift the marquee already uses). */
+    const scaleModsNow = (shift: boolean, alt: boolean): ScaleMods => {
+      noteMods(shift, alt);
+      return resolveScaleMods(
+        { uniform: toolState.transformUniform, fromCenter: toolState.transformFromCenter },
+        { shift, alt, secondFinger: touchConstrain },
+      );
+    };
+
+    /** Re-apply the live transform drag when Shift/Alt is pressed or released
+     *  (or a second finger lands) while the pointer is standing still. */
+    const refreshTransformMods = (shift: boolean, alt: boolean) => {
+      noteMods(shift, alt);
+      if (!lastDragDoc) return;
+      if (handleDrag) dragTransformHandle(lastDragDoc, scaleModsNow(shift, alt));
+      else if (dragBase && moveStartDoc) dragTransformBody(lastDragDoc, shift || touchConstrain);
     };
 
     // ── Free 4-corner distort (Move tool → Distort) ──
@@ -4876,7 +4897,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // no modifier, so it works on a tablet) or Alt+drag from any tool, like
         // every desktop paint app. Sample on press and keep sampling live as the
         // pointer drags (loupe follows), commit on release.
-        if (e.altKey || tool === 'eyedropper') {
+        // Alt on a transform handle means "scale from the centre", so it must
+        // not be eaten by the eyedropper.
+        if (
+          (e.altKey && !(tool === 'move' && xform && overTransformHandle(toDocRaw(e.clientX, e.clientY)))) ||
+          tool === 'eyedropper'
+        ) {
           eyedropDrag = true;
           pickAt({ x: e.clientX, y: e.clientY });
           return;
@@ -4929,6 +4955,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (tool === 'move') {
           const t = ensureXform();
           if (!t) return;
+          noteMods(e.shiftKey, e.altKey);
           const p = toDocRaw(e.clientX, e.clientY);
           // Warp: drag the mesh control points.
           if (engine.warpActive) {
@@ -5271,14 +5298,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (tool === 'move' && handleDrag) {
-          dragTransformHandle(toDocRaw(e.clientX, e.clientY));
+          dragTransformHandle(toDocRaw(e.clientX, e.clientY), scaleModsNow(e.shiftKey, e.altKey));
           return;
         }
         if (tool === 'move' && xform && dragBase && moveStartDoc) {
-          const p = toDocRaw(e.clientX, e.clientY);
-          xform.dx = dragBase.dx + (p.x - moveStartDoc.x);
-          xform.dy = dragBase.dy + (p.y - moveStartDoc.y);
-          pushXform();
+          noteMods(e.shiftKey, e.altKey);
+          dragTransformBody(toDocRaw(e.clientX, e.clientY), e.shiftKey || touchConstrain);
           return;
         }
         if (engine.liquifyActive) {
@@ -5490,6 +5515,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           dragBase = null;
           moveStartDoc = null;
           handleDrag = null;
+          lastDragDoc = null;
           distortDrag = null;
           warpDrag = null;
         } else if (engine.liquifyActive) {
@@ -5605,6 +5631,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           dragBase = null;
           moveStartDoc = null;
           handleDrag = null;
+          lastDragDoc = null;
           distortDrag = null;
           warpDrag = null;
         } else if (engine.liquifyActive) {
@@ -5640,6 +5667,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           shapeDrag.constrain = active;
           rebuildShapeDrag();
         }
+        // Transform box: the same finger stands in for Shift — proportional on a
+        // side handle, snapped on a move. Re-solve from here for the same reason.
+        refreshTransformMods(modShift, modAlt);
       },
     };
 
@@ -5870,6 +5900,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // An open adjustment session owns Enter/Esc (Apply/Cancel) and shouldn't
       // let tool/nav shortcuts fire underneath its panel.
       if (adjustmentsState.activeKind) return;
+      // Shift/Alt pressed mid-transform-drag: re-apply straight away — the
+      // pointer is usually standing still, so no move event is coming to do it.
+      if (lastDragDoc && (e.key === 'Shift' || e.key === 'Alt')) {
+        refreshTransformMods(e.shiftKey, e.altKey);
+        return;
+      }
       // Space = temporary pan while held (any tool). preventDefault stops the
       // page from scrolling AND stops Space from "clicking" a focused toolbar
       // button — after tapping a tool the focus is still on it. Auto-repeat
@@ -6303,6 +6339,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.key === ' ') releaseSpacePan();
+      if (lastDragDoc && (e.key === 'Shift' || e.key === 'Alt')) refreshTransformMods(e.shiftKey, e.altKey);
       if (eraserHoldCode !== null && e.code === eraserHoldCode) {
         // Drew while holding ⇒ always a hold, however brief. Otherwise fall back
         // to the duration, so a quick tap still latches the eraser as before.
