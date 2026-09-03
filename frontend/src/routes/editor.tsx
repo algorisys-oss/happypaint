@@ -40,7 +40,7 @@ import { loadReference } from '../state/reference-store';
 import PaintCanvas from '../components/canvas/paint-canvas';
 import DocumentTabs from '../components/document-tabs/document-tabs';
 import HelpDialog from '../components/help-dialog/help-dialog';
-import OnboardingTour, { maybeAutoStartTour } from '../components/onboarding-tour/onboarding-tour';
+import OnboardingTour from '../components/onboarding-tour/onboarding-tour';
 import LayerPanel from '../components/layer-panel/layer-panel';
 import SettingsDialog from '../components/settings-dialog/settings-dialog';
 import {
@@ -336,9 +336,10 @@ const Editor: Component = () => {
   createEffect(() => savePanelOpen('reference', uiState.referenceOpen));
   createEffect(() => savePanelOpen('color', colorState.pickerOpen));
   createEffect(() => savePanelOpen('palettes', uiState.palettesOpen));
-  // First-run onboarding: auto-start the guided tour once (skippable; replayable
-  // from Help). No-ops if the user has already seen it.
-  onMount(() => maybeAutoStartTour());
+  // The guided tour is opt-in only (v0.176.5). It used to auto-start on the
+  // first editor visit, which meant every new canvas opened behind a dimmed
+  // overlay the artist had to dismiss before drawing — the one thing they came
+  // to do. It is still one tap away: Help (?) → "Take the tour".
   // The header's real height, published as --topbar-h so the tool strip (and
   // its docked rail) can start below it instead of at a fixed guess. It grows
   // a row on narrow windows, so it's measured rather than assumed.

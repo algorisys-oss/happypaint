@@ -1,5 +1,7 @@
 import type { ParentComponent } from 'solid-js';
-import { ErrorBoundary, Suspense } from 'solid-js';
+import { createEffect, ErrorBoundary, onCleanup, Suspense } from 'solid-js';
+import { useIsRouting } from '@solidjs/router';
+import { flashNotice } from './state/ui-store';
 import PwaUpdate from './components/pwa-update/pwa-update';
 import Notice from './components/notice/notice';
 import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
@@ -26,12 +28,60 @@ const RouteLoading: ParentComponent = () => (
 );
 
 /**
+ * Stuck-navigation watchdog. A route transition normally settles in well under
+ * a second; if one is still pending this long, it is never going to settle —
+ * the route's chunk or its initial resource has hung, and Solid's transition
+ * keeps the OLD route on screen while the URL already points at the new one.
+ * The tab looks alive and is completely unusable (artist report, 2026-09-03:
+ * "clicking the controls did nothing" on a new page; after a manual reload the
+ * page had in fact been created). Generous, because a big document on a slow
+ * tablet legitimately takes a few seconds to decode.
+ */
+const STUCK_ROUTE_MS = 12_000;
+const STUCK_RELOAD_KEY = 'happypaint-route-reload';
+
+function recoverStuckRoute(): void {
+  console.error('[route] navigation still pending after', STUCK_ROUTE_MS, 'ms');
+  let reloaded = false;
+  try {
+    reloaded = sessionStorage.getItem(STUCK_RELOAD_KEY) === '1';
+    sessionStorage.setItem(STUCK_RELOAD_KEY, '1');
+  } catch {
+    /* storage unavailable */
+  }
+  // Reload once per tab: the URL is already the destination, so the reload
+  // lands exactly where the artist was going (what they had to do by hand).
+  // A second time we only say so — a reload loop would be worse than a stall.
+  if (reloaded) {
+    flashNotice('Still opening — reload the tab to continue', 8000);
+    return;
+  }
+  flashNotice('Still opening — reloading…', 3000);
+  setTimeout(() => window.location.reload(), 500);
+}
+
+/**
  * App shell — the layout passed as `root` to <Router>. It wraps whatever route
  * is currently matched (`props.children`). The <ErrorBoundary> catches a throw
  * from any route's render and shows a recoverable screen instead of a blank
  * white page (PwaUpdate stays outside it so update prompts survive a crash).
  */
 const App: ParentComponent = (props) => {
+  const isRouting = useIsRouting();
+  createEffect(() => {
+    if (!isRouting()) {
+      try {
+        sessionStorage.removeItem(STUCK_RELOAD_KEY); // a route landed: re-arm
+      } catch {
+        /* storage unavailable */
+      }
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (isRouting()) recoverStuckRoute();
+    }, STUCK_ROUTE_MS);
+    onCleanup(() => clearTimeout(timer));
+  });
   return (
     <div class="app-shell">
       <ErrorBoundary fallback={(err, reset) => <ErrorFallback err={err} reset={reset} />}>

@@ -2485,6 +2485,7 @@ export class PaintEngine {
         s.layer.framebuffer, this.doc.width, this.doc.height, toX, toY, radius, strength,
         mask, s.mix, deposit, s.pigment, s.wetness,
         s.tip ? { ...s.tip, rotation: s.tipAngle } : null,
+        s.layer.alphaLock,
       );
       const r = radius + 1;
       s.bounds.minX = Math.min(s.bounds.minX, toX - r);

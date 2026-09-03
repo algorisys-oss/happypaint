@@ -39,11 +39,44 @@ window.addEventListener('error', (e) => {
   if (e.error) surfaceAsyncError(e.error);
 });
 
-const Gallery = lazy(() => import('./routes/gallery'));
-const Editor = lazy(() => import('./routes/editor'));
-const Docs = lazy(() => import('./routes/docs'));
-const Privacy = lazy(() => import('./routes/privacy'));
-const Terms = lazy(() => import('./routes/terms'));
+/**
+ * Route chunks that survive a deploy under an open tab. Every route is a lazy
+ * chunk with a hashed filename; production redeploys itself (Hostinger builds
+ * on every mirror push) and the old hashes stop existing. A tab left open
+ * across that then fails to import the route it navigates to — and a rejected
+ * lazy inside a router transition is *silent*: the URL changes, the previous
+ * route stays on screen, and every later attempt reuses the same rejected
+ * promise. That reads as a frozen tab, which is exactly what an artist
+ * reported (2026-09-03): clicking Create did nothing, yet after a manual
+ * reload the drawings had all been created.
+ *
+ * A reload is the only real recovery — a fresh index.html is what names the
+ * new chunks — so do it for them, once per tab (the guard is what keeps a
+ * genuinely broken build from reload-looping).
+ */
+const CHUNK_RELOAD_KEY = 'happypaint-chunk-reload';
+
+function routeChunk<T>(load: () => Promise<T>): () => Promise<T> {
+  return () =>
+    load().catch((err) => {
+      let reloaded = false;
+      try {
+        reloaded = sessionStorage.getItem(CHUNK_RELOAD_KEY) === '1';
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+      } catch {
+        /* storage unavailable — fall through and reload anyway */
+      }
+      console.error('[route] chunk failed to load', err);
+      if (!reloaded) window.location.reload();
+      throw err; // ErrorBoundary shows the recoverable screen if we don't reload
+    });
+}
+
+const Gallery = lazy(routeChunk(() => import('./routes/gallery')));
+const Editor = lazy(routeChunk(() => import('./routes/editor')));
+const Docs = lazy(routeChunk(() => import('./routes/docs')));
+const Privacy = lazy(routeChunk(() => import('./routes/privacy')));
+const Terms = lazy(routeChunk(() => import('./routes/terms')));
 
 const root = document.getElementById('root');
 

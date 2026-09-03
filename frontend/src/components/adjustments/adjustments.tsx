@@ -5,13 +5,11 @@ import Wand2 from 'lucide-solid/icons/wand-2';
 import type { AdjustmentKind } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
+import AdjustmentMenuItems from './adjustment-menu';
 import GradientStops, { gradientStopsOf } from './gradient-stops';
 import ColorSampleStack, { newColorSample } from './color-samples';
 import type { ColorSample } from '../../engine/adjustments/selective-color';
 import {
-  ADJUSTMENT_FILTER_START,
-  ADJUSTMENT_GEN_START,
-  ADJUSTMENT_KINDS,
   ADJUSTMENT_LABELS,
   adjustmentsState,
   applyAdjustment,
@@ -731,18 +729,11 @@ const Adjustments: Component = () => {
         <Show when={adjustmentsState.menuOpen}>
           <div class="adjustments__backdrop" onClick={() => toggleAdjustmentsMenu(false)} />
           <div class="adjustments__menu" role="menu">
-            <For each={ADJUSTMENT_KINDS}>
-              {(kind, i) => (
-                <>
-                  <Show when={i() === ADJUSTMENT_FILTER_START || i() === ADJUSTMENT_GEN_START}>
-                    <div class="adjustments__divider" />
-                  </Show>
-                  <button class="adjustments__item" role="menuitem" onClick={() => startAdjustment(kind)}>
-                    {ADJUSTMENT_LABELS[kind]}
-                  </button>
-                </>
-              )}
-            </For>
+            <AdjustmentMenuItems
+              itemClass="adjustments__item"
+              dividerClass="adjustments__divider"
+              onPick={startAdjustment}
+            />
             {/* Manga effect lines (docs/manga-spec.md P4). They belong beside the
                 generators — "generates onto a new layer" — but they are vector
                 PATHS, not an adjustment kind, so they get their own section and

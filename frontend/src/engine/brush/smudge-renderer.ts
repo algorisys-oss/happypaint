@@ -309,6 +309,11 @@ export class SmudgeRenderer {
    *
    * `tip` shapes the dab with the brush's tip mask (rotated by `tip.rotation`)
    * instead of a plain disc — a textured blender. Null = the classic smooth dab.
+   *
+   * `alphaLock`: the layer's transparency is locked, so the dab may recolour
+   * only what the layer already covers and may not add coverage of its own —
+   * without it a smudge/blender dab smeared paint straight out past the shape's
+   * edge, which is the one thing the lock exists to prevent.
    */
   drawStamp(
     layerFramebuffer: WebGLFramebuffer,
@@ -324,6 +329,7 @@ export class SmudgeRenderer {
     pigment = false,
     wet = 1,
     tip: { texture: WebGLTexture; rgba: boolean; rotation: number } | null = null,
+    alphaLock = false,
   ): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
@@ -331,7 +337,10 @@ export class SmudgeRenderer {
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    // Premultiplied source-over, or (locked) rgb = src·dstA + dst·(1−srcA)
+    // with a = dstA — the same recolour-in-place blend the brush uses.
+    if (alphaLock) gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.uniform2f(this.uCenter, cx, cy);
     gl.uniform1f(this.uRadius, radius);
     gl.uniform2f(this.uDocSize, docWidth, docHeight);
@@ -359,6 +368,7 @@ export class SmudgeRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
     gl.uniform1i(gl.getUniformLocation(this.program, 'u_pickup'), 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (alphaLock) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // restore default
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);

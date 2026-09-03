@@ -14,7 +14,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Getting started',
     rows: [
-      ['Take the tour', 'A quick guided walkthrough of the workspace (button below) — auto-runs on your first visit'],
+      ['Take the tour', 'A quick guided walkthrough of the workspace — start it with the button below, anytime'],
       ['Tap the version (status bar)', '“What’s new” — the latest features & fixes, plus a check-for-updates button'],
       ['Version dot', 'A small dot on the version means there are new changes you haven’t read yet'],
       ['About HappyPaint', 'Version, who built it, the licence and the artists who field-test it (button below; also View menu ▸ App, and the gallery footer)'],
@@ -103,6 +103,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     title: 'Layers panel',
     rows: [
       ['Search button (header)', 'Search & filter the layer list — by name, kind or attribute'],
+      ['Wand (header)', 'Adjustments applied to THIS layer\u2019s pixels — the same menu as the tool strip\u2019s wand, without leaving the panel'],
+      ['Sliders (header)', 'Add an adjustment LAYER above the active one \u2014 re-editable forever, nothing baked'],
       ['Filter ▼ (funnel)', 'Kind: paint / text / vector path / adjustment / group / has-a-mask. Attribute: locked, hidden, clipped, alpha-locked, masked, blend ≠ Normal, selected'],
       ['Esc (in the search box)', 'Clear the filter and close the bar'],
       ['Click a row', 'Make it the active layer (clears any multi-selection)'],

@@ -162,10 +162,10 @@ const Docs: Component = () => {
             opening a document.
           </p>
           <p>
-            <strong>Guided tour &amp; What’s new:</strong> the first time you
-            open the editor, a short <em>guided tour</em> spotlights the toolbar,
-            canvas, layers and status bar. You can skip it, and replay it anytime
-            from the <em>?</em> Help dialog (“Take the tour”). Tapping the{' '}
+            <strong>Guided tour &amp; What’s new:</strong> a short{' '}
+            <em>guided tour</em> spotlights the toolbar, canvas, layers and
+            status bar. It never interrupts you — start it (and re-run it) from
+            the <em>?</em> Help dialog, with “Take the tour”. Tapping the{' '}
             <em>version number</em> in the status bar (or the gallery footer)
             opens <em>What’s new</em> — a list of recent features and fixes with a
             button to check for the latest build. A small dot on the version
@@ -801,7 +801,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'Opacity', v: 'How strongly the whole layer shows over those below (0–100%) — fade a layer back without altering its pixels.' },
               { k: 'Visibility / Lock', v: 'The eye hides a layer from the composite (and export); the lock blocks any pixel edits.' },
-              { k: 'Alpha lock', v: 'Paint only recolours the layer’s existing pixels — its silhouette/transparency never changes (great for shading inside a shape).' },
+              { k: 'Alpha lock', v: 'Paint only recolours the layer’s existing pixels — its silhouette/transparency never changes (great for shading inside a shape). The brush’s blend mode still applies, so you can glaze with Multiply or Color Dodge strictly inside the silhouette; smudge and blender brushes stay inside it too.' },
               { k: 'Inherit alpha', v: 'Clip the layer to the composited alpha of everything below it in its container (a whole-stack clipping mask).' },
               { k: 'Groups', v: 'Bundle layers under one folder with its own opacity/blend, applied to the group as a whole. Single-level (no nested groups). Select several rows (below) and hit Group.' },
               { k: 'Search & filter', v: 'The magnifier in the panel header opens a search box: type to narrow the list by layer name. The funnel beside it filters by kind (paint, text, vector path, adjustment, group, has-a-mask) and by attribute (locked, hidden, clipped, alpha-locked, masked, blend ≠ Normal, selected). Kinds and attributes are OR-ed within each list and AND-ed across them, so "text or adjustment, locked" is one filter. A group comes through whenever it matches or any layer inside it does. Reordering is off while a filter is on — a drop position means nothing when the row above isn\'t the layer above.' },
@@ -912,6 +912,14 @@ const Docs: Component = () => {
             <strong>Apply</strong> or <strong>Cancel</strong>. With a selection,
             only those pixels change. Want it non-destructive and re-editable
             forever? Use an <a href="#adjustment-layers">adjustment layer</a> instead.
+          </p>
+          <p>
+            <strong>Two ways in:</strong> the <em>wand</em> in the tool strip, or
+            the <em>wand</em> at the top of the Layers panel — the same menu,
+            put where you are already working. It sits next to the sliders
+            button, which is the non-destructive twin: the wand bakes into this
+            layer, the sliders add an{' '}
+            <a href="#adjustment-layers">adjustment layer</a> above it.
           </p>
           <PropTable
             rows={[

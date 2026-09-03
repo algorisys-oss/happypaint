@@ -167,7 +167,7 @@ const physical = (px: number, dpi: number, unit: 'in' | 'cm'): number => {
 };
 
 const NewDocumentDialog: Component<{
-  onCreate(spec: NewDocumentSpec): void;
+  onCreate(spec: NewDocumentSpec): void | Promise<void>;
   onClose(): void;
 }> = (props) => {
   const [name, setName] = createSignal('Untitled');
@@ -247,9 +247,18 @@ const NewDocumentDialog: Component<{
     persistSaved(next);
   };
 
+  // Creating a document writes to IndexedDB and then navigates, which takes a
+  // moment on a big canvas — and the dialog only closes because the gallery
+  // unmounts under it. So it has to say it is working: an un-guarded Create
+  // button let an artist whose navigation had hung click it five more times,
+  // making five stray drawings they never asked for (report, 2026-09-03).
+  const [busy, setBusy] = createSignal(false);
+
   const create = () => {
+    if (busy()) return;
     const pp = PAPER_PRESETS.find((x) => x.id === paper());
-    props.onCreate({
+    setBusy(true);
+    const done = props.onCreate({
       name: name().trim() || 'Untitled',
       width: widthPx(),
       height: heightPx(),
@@ -259,6 +268,8 @@ const NewDocumentDialog: Component<{
       paper: pp?.paper,
       background: bgTransparent() ? 'transparent' : bgColor(),
     });
+    // If it failed, let them try again rather than stranding the dialog.
+    void Promise.resolve(done).catch(() => setBusy(false));
   };
 
   const depthHint = () => DEPTHS.find((d) => d.value === depth())?.hint ?? '';
@@ -503,8 +514,8 @@ const NewDocumentDialog: Component<{
           <button class="button" onClick={() => props.onClose()}>
             Cancel
           </button>
-          <button class="button button--primary" onClick={create}>
-            Create
+          <button class="button button--primary" onClick={create} disabled={busy()}>
+            {busy() ? 'Creating…' : 'Create'}
           </button>
         </div>
       </div>

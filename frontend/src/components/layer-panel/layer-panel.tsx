@@ -27,6 +27,7 @@ import LayoutGrid from 'lucide-solid/icons/layout-grid';
 import Layers from 'lucide-solid/icons/layers';
 import Plus from 'lucide-solid/icons/plus';
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
+import Wand2 from 'lucide-solid/icons/wand-2';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Type from 'lucide-solid/icons/type';
 import Spline from 'lucide-solid/icons/spline';
@@ -103,6 +104,8 @@ import { createFloatDrag } from '../../utils/float-drag';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
+import { adjustmentsState, startAdjustment } from '../../state/adjustments-store';
+import AdjustmentMenuItems from '../adjustments/adjustment-menu';
 import GradientStops, { gradientStopsOf } from '../adjustments/gradient-stops';
 import ColorSampleStack, { newColorSample } from '../adjustments/color-samples';
 
@@ -1471,10 +1474,24 @@ const LayerPanel: Component = () => {
   let adjBtn: HTMLButtonElement | undefined;
   const [panelMenu, setPanelMenu] = createSignal(false);
   let panelBtn: HTMLButtonElement | undefined;
+  // The destructive Adjustments menu — the same list as the tool strip's wand,
+  // reachable without leaving the Layers panel (v0.176.5). An artist working
+  // through a stack of layers forgot adjustments existed at all, because the
+  // only way in was a button in a different corner of the screen.
+  const [applyMenu, setApplyMenu] = createSignal(false);
+  let applyBtn: HTMLButtonElement | undefined;
   createEffect(() => {
     if (!adjMenu()) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setAdjMenu(false);
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  });
+  createEffect(() => {
+    if (!applyMenu()) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setApplyMenu(false);
     };
     window.addEventListener('keydown', onKey);
     onCleanup(() => window.removeEventListener('keydown', onKey));
@@ -1523,6 +1540,56 @@ const LayerPanel: Component = () => {
               <PanelRight size={ICON} />
             </button>
           </Show>
+          {/* Adjustments (applied to the layer's pixels) — the tool strip's wand
+              menu, mirrored here so the whole adjust-this-layer vocabulary sits
+              with the layer controls: this one bakes in, the next button over
+              adds a non-destructive adjustment layer. Same portalled-menu
+              pattern as its neighbours, for the same clipping reason. */}
+          <div class="layer-panel__adjust-add">
+            <button
+              ref={applyBtn}
+              class="button button--icon"
+              classList={{ 'is-active': applyMenu() || !!adjustmentsState.activeKind }}
+              data-tip="Adjustments — apply to this layer"
+              aria-label="Adjustments"
+              onClick={() => setApplyMenu((v) => !v)}
+            >
+              <Wand2 size={ICON} />
+            </button>
+            <Show when={applyMenu()}>
+              <Portal>
+                <div class="layer-panel__adjust-backdrop" onClick={() => setApplyMenu(false)}>
+                  <div
+                    class="layer-panel__adjust-menu"
+                    role="menu"
+                    ref={(el) => {
+                      const place = () => {
+                        const r = applyBtn?.getBoundingClientRect();
+                        if (!r) return;
+                        const w = el.offsetWidth;
+                        const h = el.offsetHeight;
+                        el.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+                        el.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8))}px`;
+                      };
+                      createEffect(place);
+                      window.addEventListener('resize', place);
+                      onCleanup(() => window.removeEventListener('resize', place));
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <AdjustmentMenuItems
+                      itemClass="layer-panel__adjust-menu-item"
+                      dividerClass="layer-panel__adjust-menu-divider"
+                      onPick={(kind) => {
+                        setApplyMenu(false);
+                        startAdjustment(kind);
+                      }}
+                    />
+                  </div>
+                </div>
+              </Portal>
+            </Show>
+          </div>
           <div class="layer-panel__adjust-add">
             <button
               ref={adjBtn}

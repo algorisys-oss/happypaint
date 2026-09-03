@@ -5,8 +5,9 @@ import './onboarding-tour.css';
 /**
  * OnboardingTour — a lightweight, dependency-free guided tour. A dimmed overlay
  * spotlights real UI landmarks (by CSS selector) one at a time, with a tooltip
- * card explaining each. Auto-starts once on the first editor visit (a single
- * localStorage "seen" flag), and is replayable anytime from the Help dialog.
+ * card explaining each. Opt-in only: it starts from the Help dialog ("Take the
+ * tour"), never on its own — a first-run overlay stood between the artist and
+ * the canvas they opened the app to draw on (v0.176.5).
  *
  * Borrowed from the sibling `yappy` app's onboarding overlay; restyled to
  * HappyPaint's theme variables and landmarks. No third-party tour library — just
@@ -71,44 +72,18 @@ const tourSteps: TourStep[] = [
   },
 ];
 
-const TOUR_KEY = 'happypaint-tour-seen';
-
 const [active, setActive] = createSignal(false);
 const [stepIndex, setStepIndex] = createSignal(0);
 /** Reactive: is the tour running? */
 export const isTourActive = active;
-
-export function hasSeenTour(): boolean {
-  try {
-    return localStorage.getItem(TOUR_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 export function startTour(): void {
   setStepIndex(0);
   setActive(true);
 }
 
-export function endTour(markSeen = true): void {
+export function endTour(): void {
   setActive(false);
-  if (markSeen) {
-    try {
-      localStorage.setItem(TOUR_KEY, '1');
-    } catch {
-      /* storage unavailable */
-    }
-  }
-}
-
-/** First-run trigger: start the tour once, after the editor has laid out. */
-export function maybeAutoStartTour(): void {
-  if (hasSeenTour()) return;
-  // Let the landmark components mount + lay out before we measure them.
-  setTimeout(() => {
-    if (!hasSeenTour() && !active()) startTour();
-  }, 900);
 }
 
 // Tooltip sizing used for viewport clamping (approximate; the card grows to fit).

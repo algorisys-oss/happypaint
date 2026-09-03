@@ -67,14 +67,24 @@ const PageBar: Component = () => {
   /** Step in READING order: −1 is always "back a page", whichever way it reads. */
   const step = (dir: 1 | -1) => void go(neighbourPage(docId()!, dir));
 
+  /** Adding is its own busy state: `busy()` only covers the page *turn* at the
+   *  end, so two taps during the write made two pages (artist report,
+   *  2026-09-03 — the UI looked frozen, and the taps had all landed). */
+  const [adding, setAdding] = createSignal(false);
+
   const addPage = async () => {
-    if (!projectState.id) return;
-    const id = await createProjectPage(
-      { id: projectState.id, pageSpec: projectState.pageSpec },
-      total() + 1,
-    );
-    await addProjectPage(id);
-    await go(id);
+    if (!projectState.id || adding()) return;
+    setAdding(true);
+    try {
+      const id = await createProjectPage(
+        { id: projectState.id, pageSpec: projectState.pageSpec },
+        total() + 1,
+      );
+      await addProjectPage(id);
+      await go(id);
+    } finally {
+      setAdding(false);
+    }
   };
 
   /**
@@ -241,7 +251,7 @@ const PageBar: Component = () => {
           class="button button--icon"
           aria-label="Add page"
           data-tip="Add a page to the end of the book"
-          disabled={busy()}
+          disabled={busy() || adding()}
           onClick={addPage}
         >
           <Plus size={16} />

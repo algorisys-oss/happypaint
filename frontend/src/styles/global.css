@@ -4023,6 +4023,14 @@ select.toolbar__fill-select {
   border-radius: 8px;
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
 }
+/* Group separator inside a portalled layer-panel menu (the Adjustments menu
+   splits colour · filters · generators, like the tool strip's copy). */
+.layer-panel__adjust-menu-divider {
+  flex: 0 0 auto;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
 .layer-panel__adjust-menu-item {
   flex: 0 0 auto; /* a scrolling column must not squash its rows */
   white-space: nowrap;

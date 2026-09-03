@@ -292,6 +292,7 @@ uniform sampler2D u_backdrop;
 uniform float u_opacity;
 uniform int u_mode;
 uniform float u_linear;       // 1 = scene-linear doc: wrap blend math in sRGB
+uniform float u_alphaLock;    // 1 = recolour inside the backdrop's own alpha
 in vec2 v_uv;
 out vec4 outColor;
 ${PIGMENT_GLSL}
@@ -360,6 +361,20 @@ void main() {
   vec3 Cs = as > 0.0 ? sp.rgb / as : vec3(0.0);
   vec3 Cb = ab > 0.0 ? bp.rgb / ab : vec3(0.0);
   vec3 B = blendColor(u_mode, Cb, Cs);
+  // Transparency (alpha) lock: the paint may only recolour pixels the layer
+  // already has, and may never change their alpha. So the blend runs as if the
+  // backdrop were opaque — Co = mix(Cb, B, as) — and the result is
+  // re-premultiplied by the backdrop's own alpha, which is also the output
+  // alpha. (Forcing ab = 1 in the formula below and multiplying through by ab
+  // gives exactly this, so a locked Multiply matches an unlocked one inside
+  // the shape.) Without it, a locked stroke had to fall back to the
+  // fixed-function recolour, which silently treated every brush blend mode as
+  // Normal — see docs/bugs/bug-fixes.md (v0.176.5).
+  if (u_alphaLock > 0.5) {
+    outColor = vec4((as * B + (1.0 - as) * Cb) * ab, ab);
+    if (u_linear > 0.5) outColor = premSrgb2Lin(outColor);
+    return;
+  }
   float ao = as + ab * (1.0 - as);
   vec3 outPremult = as * (1.0 - ab) * Cs + as * ab * B + (1.0 - as) * ab * Cb;
   outColor = vec4(outPremult, ao);
@@ -562,6 +577,7 @@ export class Compositor {
   private readonly uBlendOpacity: WebGLUniformLocation | null;
   private readonly uBlendMode: WebGLUniformLocation | null;
   private readonly uBlendLinear: WebGLUniformLocation | null;
+  private readonly uBlendAlphaLock: WebGLUniformLocation | null;
   private readonly uMatrix: WebGLUniformLocation | null;
   private readonly uOpacity: WebGLUniformLocation | null;
   private readonly uSelMask: WebGLUniformLocation | null;
@@ -846,8 +862,10 @@ export class Compositor {
     this.uBlendOpacity = gl.getUniformLocation(this.blendProgram, 'u_opacity');
     this.uBlendMode = gl.getUniformLocation(this.blendProgram, 'u_mode');
     this.uBlendLinear = gl.getUniformLocation(this.blendProgram, 'u_linear');
+    this.uBlendAlphaLock = gl.getUniformLocation(this.blendProgram, 'u_alphaLock');
     gl.useProgram(this.blendProgram);
     gl.uniform1f(this.uBlendLinear, 0);
+    gl.uniform1f(this.uBlendAlphaLock, 0);
     gl.uniform1i(gl.getUniformLocation(this.blendProgram, 'u_src'), 0);
     gl.uniform1i(gl.getUniformLocation(this.blendProgram, 'u_backdrop'), 1);
 
@@ -1046,6 +1064,12 @@ export class Compositor {
   private contentTexture: WebGLTexture | null = null;
   private contentFramebuffer: WebGLFramebuffer | null = null;
   private scratchSize: Size | null = null;
+  /** Backdrop for a shader blend whose target is NOT at the current render
+   *  resolution — i.e. stroke flatten, which is always doc-res. See
+   *  `backdropFor`. Allocated on first use and only while it is needed. */
+  private flatBackdropTexture: WebGLTexture | null = null;
+  private flatBackdropFramebuffer: WebGLFramebuffer | null = null;
+  private flatBackdropSize: Size | null = null;
 
   private ensureScratches(doc: Size): void {
     if (this.scratchSize?.width === doc.width && this.scratchSize.height === doc.height) return;
@@ -1076,6 +1100,37 @@ export class Compositor {
     [this.maskScratchTexture, this.maskScratchFramebuffer] = make();
     [this.maskPreviewTexture, this.maskPreviewFramebuffer] = make();
     this.scratchSize = { width: doc.width, height: doc.height };
+  }
+
+  /**
+   * The backdrop pair a shader blend at `size` must read.
+   *
+   * The shared `backdrop` scratch follows the **render** resolution, which is
+   * supersampled ss× at zoom > 1.25 (see `render`). Stroke flatten, though, is
+   * always at **doc** resolution: blitting a doc-sized layer into an ss×
+   * backdrop lands the copy in one 1/ss² corner, so sampling it across the
+   * whole quad read empty texels over the rest — and since the blend shader
+   * runs with GL blending off and writes the entire quad, that empty backdrop
+   * was written straight into the layer. Painting one stroke through an
+   * advanced brush blend mode (Color Dodge, Overlay, …) while zoomed in wiped
+   * everything outside that corner to transparent (found 2026-09-03, chasing an
+   * artist's Alpha-Lock + blend-mode report; the same trap swallowed the new
+   * alpha-locked path). So: use the shared scratch only when it is genuinely at
+   * `size`, else a dedicated doc-res buffer.
+   */
+  private backdropFor(size: Size): { tex: WebGLTexture | null; fbo: WebGLFramebuffer | null } {
+    if (this.scratchSize?.width === size.width && this.scratchSize.height === size.height) {
+      return { tex: this.backdropTexture, fbo: this.backdropFramebuffer };
+    }
+    const gl = this.gl;
+    if (this.flatBackdropSize?.width !== size.width || this.flatBackdropSize.height !== size.height) {
+      if (this.flatBackdropFramebuffer) gl.deleteFramebuffer(this.flatBackdropFramebuffer);
+      if (this.flatBackdropTexture) gl.deleteTexture(this.flatBackdropTexture);
+      this.flatBackdropTexture = createTexture(gl, size.width, size.height);
+      this.flatBackdropFramebuffer = createFramebuffer(gl, this.flatBackdropTexture);
+      this.flatBackdropSize = { width: size.width, height: size.height };
+    }
+    return { tex: this.flatBackdropTexture, fbo: this.flatBackdropFramebuffer };
   }
 
   /** Bind a composite target; null fbo = default framebuffer (screen). */
@@ -1545,6 +1600,7 @@ export class Compositor {
     gl.uniformMatrix3fv(this.uBlendMatrix, false, target.matrix);
     gl.uniform1f(this.uBlendOpacity, opacity);
     gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+    gl.uniform1f(this.uBlendAlphaLock, 0);
     gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode] ?? 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -1591,6 +1647,7 @@ export class Compositor {
       gl.uniformMatrix3fv(this.uBlendMatrix, false, DOC_SPACE_MATRIX);
       gl.uniform1f(this.uBlendOpacity, stroke.opacity);
       gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+      gl.uniform1f(this.uBlendAlphaLock, 0);
       gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[stroke.blendMode] ?? 0);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, stroke.texture);
@@ -1606,7 +1663,9 @@ export class Compositor {
 
   /** Layer + live stroke, with the stroke masked by the layer's own alpha
    * (preview twin of the alpha-locked flatten). dst here is the layer, so
-   * DST_ALPHA = the layer's alpha; the brush blend mode is treated as Normal. */
+   * DST_ALPHA = the layer's alpha. A brush blend mode goes through the blend
+   * shader (u_alphaLock) so the preview shows the mode the flatten will keep;
+   * plain Normal stays on the cheap fixed-function recolour. */
   private buildAlphaLockContent(
     layer: Layer,
     stroke: ActiveStrokeState,
@@ -1622,6 +1681,14 @@ export class Compositor {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.drawQuad(layerContent, DOC_SPACE_MATRIX, 1);
+    // A sub-rect stroke quad (the wet-sim preview) can't take the shader path —
+    // it samples the backdrop at the quad's own uv. Those strokes are always
+    // 'normal', so the fixed path below is the only one they need.
+    if (stroke.blendMode !== 'normal' && !stroke.rect) {
+      this.blendOnto(this.contentFramebuffer!, stroke.texture, doc, stroke.opacity, stroke.blendMode, true);
+      gl.useProgram(this.program); // restore for subsequent fixed-path draws
+      return this.contentTexture!;
+    }
     gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -1818,6 +1885,51 @@ export class Compositor {
   }
 
   /**
+   * Composite a doc-space `texture` over a framebuffer's own pixels through the
+   * blend shader: the framebuffer is copied to the backdrop, then overwritten
+   * with the shader's result. `alphaLock` keeps the framebuffer's alpha and
+   * confines the paint to it. Doc-aligned, full-quad only — the shader samples
+   * the backdrop at the quad's uv, so an offset or sub-rect quad would misalign.
+   * Leaves the quad VAO bound and `blendProgram` current, like the other
+   * shader-blend helpers; a caller that hands control back to the browser
+   * unbinds, one that keeps drawing (applyMask, compositeResult) does not.
+   */
+  private blendOnto(
+    framebuffer: WebGLFramebuffer,
+    texture: WebGLTexture,
+    target: Size,
+    opacity: number,
+    mode: BlendMode,
+    alphaLock: boolean,
+  ): void {
+    const gl = this.gl;
+    const backdrop = this.backdropFor(target);
+    gl.bindVertexArray(this.vao);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, backdrop.fbo);
+    gl.blitFramebuffer(
+      0, 0, target.width, target.height, 0, 0, target.width, target.height,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.useProgram(this.blendProgram);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix3fv(this.uBlendMatrix, false, DOC_SPACE_MATRIX);
+    gl.uniform1f(this.uBlendOpacity, opacity);
+    gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
+    gl.uniform1f(this.uBlendAlphaLock, alphaLock ? 1 : 0);
+    gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode] ?? 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, backdrop.tex);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.enable(gl.BLEND);
+  }
+
+  /**
    * Draw a document-oriented texture onto a framebuffer (stroke flatten,
    * merge-down, thumbnails, move preview). `target` is the framebuffer's
    * pixel size; 'erase' is dest-out; offset translates in target pixels.
@@ -1833,10 +1945,20 @@ export class Compositor {
     alphaLock = false,
   ): void {
     const gl = this.gl;
+    // Alpha (transparency) lock + a brush blend mode (Multiply, Color Dodge, …):
+    // the fixed-function recolour below can only lerp, so it used to flatten
+    // every locked stroke as Normal — the mode was silently dropped, which is
+    // exactly what an artist glazing inside a shape notices first. Take the
+    // shader path instead and let it do both (u_alphaLock).
+    if (alphaLock && mode !== 'erase' && mode !== 'normal' && offsetX === 0 && offsetY === 0) {
+      this.blendOnto(framebuffer, texture, target, opacity, mode, true);
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
     // Alpha (transparency) lock: recolour only where the layer already has
     // alpha and never change that alpha. Premultiplied:
     //   rgb = src·dstA + dst·(1−srcA),  a = dstA
-    // (the brush's own blend mode is treated as Normal for the recolour).
     if (alphaLock && mode !== 'erase') {
       gl.useProgram(this.program);
       gl.bindVertexArray(this.vao);
@@ -1862,28 +1984,7 @@ export class Compositor {
     // current pixels in a shader, reading a backdrop copy. Used by stroke flatten
     // when the brush paints through a mode like Color Dodge.
     if (mode !== 'erase' && !this.fixedMode(mode) && offsetX === 0 && offsetY === 0) {
-      gl.bindVertexArray(this.vao);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
-      gl.blitFramebuffer(
-        0, 0, target.width, target.height, 0, 0, target.width, target.height,
-        gl.COLOR_BUFFER_BIT, gl.NEAREST,
-      );
-      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-      gl.viewport(0, 0, target.width, target.height);
-      gl.useProgram(this.blendProgram);
-      gl.disable(gl.BLEND);
-      gl.uniformMatrix3fv(this.uBlendMatrix, false, DOC_SPACE_MATRIX);
-      gl.uniform1f(this.uBlendOpacity, opacity);
-      gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
-      gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode] ?? 0);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.backdropTexture);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.enable(gl.BLEND);
+      this.blendOnto(framebuffer, texture, target, opacity, mode, false);
       gl.bindVertexArray(null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return;
@@ -2044,6 +2145,7 @@ export class Compositor {
     free(this.groupTexture, this.groupFramebuffer);
     free(this.stageTexture, this.stageFramebuffer);
     free(this.backdropTexture, this.backdropFramebuffer);
+    free(this.flatBackdropTexture, this.flatBackdropFramebuffer);
     free(this.contentTexture, this.contentFramebuffer);
   }
 
