@@ -20,14 +20,9 @@ import LockOpen from 'lucide-solid/icons/lock-open';
 import Merge from 'lucide-solid/icons/merge';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
-import PanelRight from 'lucide-solid/icons/panel-right';
 import Pencil from 'lucide-solid/icons/pencil';
-import CopyPlus from 'lucide-solid/icons/copy-plus';
-import LayoutGrid from 'lucide-solid/icons/layout-grid';
 import Layers from 'lucide-solid/icons/layers';
 import Plus from 'lucide-solid/icons/plus';
-import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
-import Wand2 from 'lucide-solid/icons/wand-2';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Type from 'lucide-solid/icons/type';
 import Spline from 'lucide-solid/icons/spline';
@@ -77,7 +72,6 @@ import {
   flattenImage,
   previewAdjustmentParams,
   commitAdjustmentParams,
-  createPanelGrid,
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import {
@@ -154,16 +148,6 @@ type AdjField =
       label: string;
       options: { value: string; label: string }[];
     };
-/** Page layouts offered by the panel menu — rows × columns. */
-const PANEL_LAYOUTS = [
-  { rows: 1, cols: 2, label: '1 × 2  (two across)' },
-  { rows: 2, cols: 1, label: '2 × 1  (two down)' },
-  { rows: 2, cols: 2, label: '2 × 2  (four)' },
-  { rows: 3, cols: 1, label: '3 × 1  (three tiers)' },
-  { rows: 3, cols: 2, label: '3 × 2  (six)' },
-  { rows: 4, cols: 2, label: '4 × 2  (eight)' },
-];
-
 const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField[] }[] = [
   {
     kind: 'brightness-contrast',
@@ -1444,7 +1428,30 @@ function findMeta(nodes: LayerMeta[], id: string | null): LayerMeta | undefined 
 // host → floating host), so the drag state and the "current element" ref must
 // outlive any single component instance — each mount re-points panelEl.
 let panelEl: HTMLElement | undefined;
-const layersDrag = createFloatDrag(
+/**
+ * Ref callback for a portalled menu: hang it under `getBtn()`'s live rect,
+ * clamped inside the viewport. Portalled because the header sits inside
+ * `.dock__section`'s `overflow: hidden`, which would otherwise slice the menu
+ * off; re-anchored on resize because the panel moves under an open menu (dock
+ * resize, rotate, a tablet keyboard appearing).
+ */
+function anchorTo(getBtn: () => HTMLElement | undefined) {
+  return (el: HTMLElement): void => {
+    const place = () => {
+      const r = getBtn()?.getBoundingClientRect();
+      if (!r) return;
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      el.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+      el.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8))}px`;
+    };
+    createEffect(place);
+    window.addEventListener('resize', place);
+    onCleanup(() => window.removeEventListener('resize', place));
+  };
+}
+
+export const layersDrag = createFloatDrag(
   () => panelEl,
   (pos) => setPanelFloat('layers', pos),
   {
@@ -1471,15 +1478,13 @@ const LayerPanel: Component = () => {
   // body and positioned from the button's rect, clamped to the viewport, so
   // nothing clips it.
   const [adjMenu, setAdjMenu] = createSignal(false);
-  let adjBtn: HTMLButtonElement | undefined;
-  const [panelMenu, setPanelMenu] = createSignal(false);
-  let panelBtn: HTMLButtonElement | undefined;
+  const [moreMenu, setMoreMenu] = createSignal(false);
+  let moreBtn: HTMLButtonElement | undefined;
   // The destructive Adjustments menu — the same list as the tool strip's wand,
   // reachable without leaving the Layers panel (v0.176.5). An artist working
   // through a stack of layers forgot adjustments existed at all, because the
   // only way in was a button in a different corner of the screen.
   const [applyMenu, setApplyMenu] = createSignal(false);
-  let applyBtn: HTMLButtonElement | undefined;
   createEffect(() => {
     if (!adjMenu()) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1513,16 +1518,16 @@ const LayerPanel: Component = () => {
       aria-label="Layers"
     >
       <header
-        class="layer-panel__header layer-panel__header--drag"
+        class="layer-panel__header layer-panel__header--drag panel-title"
         onPointerDown={(e) => {
           if (!isCompact()) layersDrag.down(e);
         }}
       >
-        <span>Layers</span>
+        <span class="panel-title__name">Layers</span>
         <div class="layer-panel__header-actions">
           <Show when={!isCompact() && placement('layers').kind !== 'float'}>
             <button
-              class="button button--icon"
+              class="button button--icon panel-title__collapse"
               data-tip="Collapse to title (accordion)"
               aria-label="Collapse layers section"
               onClick={() => toggleDockCollapsed('layers')}
@@ -1530,53 +1535,97 @@ const LayerPanel: Component = () => {
               <ChevronDown size={ICON} />
             </button>
           </Show>
-          <Show when={floating()}>
-            <button
-              class="button button--icon layer-panel__dock-btn"
-              data-tip="Dock back to the right edge"
-              aria-label="Dock layers panel"
-              onClick={() => setPlacement('layers', { kind: 'home' })}
-            >
-              <PanelRight size={ICON} />
-            </button>
-          </Show>
-          {/* Adjustments (applied to the layer's pixels) — the tool strip's wand
-              menu, mirrored here so the whole adjust-this-layer vocabulary sits
-              with the layer controls: this one bakes in, the next button over
-              adds a non-destructive adjustment layer. Same portalled-menu
-              pattern as its neighbours, for the same clipping reason. */}
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': filterBar() || isFiltering() }}
+            data-tip="Search & filter layers"
+            aria-label="Search and filter layers"
+            aria-pressed={filterBar()}
+            onClick={() => {
+              const open = !filterBar();
+              setFilterBar(open);
+              if (!open) clearFilter(); // closing the bar shouldn't leave rows hidden
+            }}
+          >
+            <Search size={ICON} />
+          </button>
+          {/* Overflow (v0.177.0). The header carried eight icons and an artist
+              reported it as noise they had to read every time to find the one
+              they wanted. Only Search and Add stayed out — everything else is
+              one tap in here, and the two adjustment menus hang off this
+              button's rect now that their own buttons are gone. */}
           <div class="layer-panel__adjust-add">
             <button
-              ref={applyBtn}
+              ref={moreBtn}
               class="button button--icon"
-              classList={{ 'is-active': applyMenu() || !!adjustmentsState.activeKind }}
-              data-tip="Adjustments — apply to this layer"
-              aria-label="Adjustments"
-              onClick={() => setApplyMenu((v) => !v)}
+              classList={{ 'is-active': moreMenu() || applyMenu() || adjMenu() || !!adjustmentsState.activeKind }}
+              data-tip="More layer actions"
+              aria-label="More layer actions"
+              aria-haspopup="menu"
+              aria-expanded={moreMenu()}
+              onClick={() => setMoreMenu((v) => !v)}
             >
-              <Wand2 size={ICON} />
+              <MoreHorizontal size={ICON} />
             </button>
+            <Show when={moreMenu()}>
+              <Portal>
+                <div class="layer-panel__adjust-backdrop" onClick={() => setMoreMenu(false)}>
+                  <div class="layer-panel__adjust-menu" role="menu" ref={anchorTo(() => moreBtn)} onClick={(e) => e.stopPropagation()}>
+                    <button
+                      class="layer-panel__adjust-menu-item"
+                      onClick={() => {
+                        setMoreMenu(false);
+                        setApplyMenu(true);
+                      }}
+                    >
+                      Adjustments — apply to this layer…
+                    </button>
+                    <button
+                      class="layer-panel__adjust-menu-item"
+                      onClick={() => {
+                        setMoreMenu(false);
+                        setAdjMenu(true);
+                      }}
+                    >
+                      Add adjustment layer…
+                    </button>
+                    <div class="layer-panel__adjust-menu-divider" />
+                    <button
+                      class="layer-panel__adjust-menu-item"
+                      onClick={() => {
+                        setMoreMenu(false);
+                        stampVisible();
+                      }}
+                    >
+                      Merge visible to a new layer
+                    </button>
+                    <Show when={floating()}>
+                      <div class="layer-panel__adjust-menu-divider" />
+                      <button
+                        class="layer-panel__adjust-menu-item"
+                        onClick={() => {
+                          setMoreMenu(false);
+                          setPlacement('layers', { kind: 'home' });
+                        }}
+                      >
+                        Dock back to the right edge
+                      </button>
+                    </Show>
+                  </div>
+                </div>
+              </Portal>
+            </Show>
+
+            {/* Adjustments (applied to the layer's pixels) — the tool strip's
+                wand menu, mirrored here so the whole adjust-this-layer
+                vocabulary sits with the layer controls: this one bakes in, the
+                next adds a non-destructive adjustment layer. Portalled because
+                this header sits inside `.dock__section`'s `overflow: hidden`,
+                which slices anything that overflows it. */}
             <Show when={applyMenu()}>
               <Portal>
                 <div class="layer-panel__adjust-backdrop" onClick={() => setApplyMenu(false)}>
-                  <div
-                    class="layer-panel__adjust-menu"
-                    role="menu"
-                    ref={(el) => {
-                      const place = () => {
-                        const r = applyBtn?.getBoundingClientRect();
-                        if (!r) return;
-                        const w = el.offsetWidth;
-                        const h = el.offsetHeight;
-                        el.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
-                        el.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8))}px`;
-                      };
-                      createEffect(place);
-                      window.addEventListener('resize', place);
-                      onCleanup(() => window.removeEventListener('resize', place));
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                  <div class="layer-panel__adjust-menu" role="menu" ref={anchorTo(() => moreBtn)} onClick={(e) => e.stopPropagation()}>
                     <AdjustmentMenuItems
                       itemClass="layer-panel__adjust-menu-item"
                       dividerClass="layer-panel__adjust-menu-divider"
@@ -1589,43 +1638,10 @@ const LayerPanel: Component = () => {
                 </div>
               </Portal>
             </Show>
-          </div>
-          <div class="layer-panel__adjust-add">
-            <button
-              ref={adjBtn}
-              class="button button--icon"
-              classList={{ 'is-active': adjMenu() }}
-              data-tip="Add adjustment layer"
-              aria-label="Add adjustment layer"
-              onClick={() => setAdjMenu((v) => !v)}
-            >
-              <SlidersHorizontal size={ICON} />
-            </button>
             <Show when={adjMenu()}>
               <Portal>
                 <div class="layer-panel__adjust-backdrop" onClick={() => setAdjMenu(false)}>
-                  <div
-                    class="layer-panel__adjust-menu"
-                    ref={(el) => {
-                      // Position after mount, from the button's live rect, with the
-                      // menu's measured size — so it hangs under the button but
-                      // never leaves the viewport on a narrow or short window.
-                      const place = () => {
-                        const r = adjBtn?.getBoundingClientRect();
-                        if (!r) return;
-                        const w = el.offsetWidth;
-                        const h = el.offsetHeight;
-                        el.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
-                        el.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8))}px`;
-                      };
-                      createEffect(place);
-                      // The panel can move under it (dock resize, rotate, keyboard
-                      // on a tablet) while the menu is open — re-anchor, don't drift.
-                      window.addEventListener('resize', place);
-                      onCleanup(() => window.removeEventListener('resize', place));
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
+                  <div class="layer-panel__adjust-menu" role="menu" ref={anchorTo(() => moreBtn)} onClick={(e) => e.stopPropagation()}>
                     <For each={ADJUSTMENT_LAYERS}>
                       {(a) => (
                         <button
@@ -1644,91 +1660,11 @@ const LayerPanel: Component = () => {
               </Portal>
             </Show>
           </div>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': filterBar() || isFiltering() }}
-            data-tip="Search & filter layers"
-            aria-label="Search and filter layers"
-            aria-pressed={filterBar()}
-            onClick={() => {
-              const open = !filterBar();
-              setFilterBar(open);
-              if (!open) clearFilter(); // closing the bar shouldn't leave rows hidden
-            }}
-          >
-            <Search size={ICON} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Merge visible to new layer"
-            aria-label="Merge visible to new layer"
-            onClick={() => stampVisible()}
-          >
-            <CopyPlus size={ICON} />
-          </button>
-          {/* Manga page layout (docs/manga-spec.md P6). A panel is a GROUP whose
-              contents are clipped to its frame, so art can overrun an edge and
-              simply stops there — the way it does on paper.
-
-              Uses the portalled-menu pattern from `layer-panel__adjust-add`
-              above, not a bare <select>: this header sits inside
-              `.dock__section`'s `overflow: hidden`, which slices anything that
-              overflows it (the comment on `.layer-panel__adjust-backdrop`
-              records that being learned the hard way). */}
-          <div class="layer-panel__adjust-add">
-            <button
-              ref={panelBtn}
-              class="button button--icon"
-              classList={{ 'is-active': panelMenu() }}
-              data-tip="Lay out manga panels over the page"
-              aria-label="Add panel layout"
-              onClick={() => setPanelMenu((v) => !v)}
-            >
-              <LayoutGrid size={ICON} />
-            </button>
-            <Show when={panelMenu()}>
-              <Portal>
-                <div class="layer-panel__adjust-backdrop" onClick={() => setPanelMenu(false)}>
-                  <div
-                    class="layer-panel__adjust-menu"
-                    ref={(el) => {
-                      const place = () => {
-                        const r = panelBtn?.getBoundingClientRect();
-                        if (!r) return;
-                        const w = el.offsetWidth;
-                        const h = el.offsetHeight;
-                        el.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
-                        el.style.top = `${Math.max(8, Math.min(r.bottom + 4, window.innerHeight - h - 8))}px`;
-                      };
-                      createEffect(place);
-                      window.addEventListener('resize', place);
-                      onCleanup(() => window.removeEventListener('resize', place));
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <For each={PANEL_LAYOUTS}>
-                      {(l) => (
-                        <button
-                          class="layer-panel__adjust-menu-item"
-                          onClick={() => {
-                            createPanelGrid(l.rows, l.cols);
-                            setPanelMenu(false);
-                          }}
-                        >
-                          {l.label}
-                        </button>
-                      )}
-                    </For>
-                  </div>
-                </div>
-              </Portal>
-            </Show>
-          </div>
           <button class="button button--icon" data-tip="Add layer" aria-label="Add layer" onClick={() => addLayer()}>
             <Plus size={ICON} />
           </button>
           <button
-            class="button button--icon"
+            class="button button--icon panel-title__close"
             data-tip="Close panel"
             aria-label="Close layers panel"
             onClick={() => toggleLayersPanel()}

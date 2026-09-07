@@ -46,6 +46,7 @@ const TOC = [
   ['color', 'Color'],
   ['documents', 'Several drawings at once'],
   ['layers', 'Layers'],
+  ['align', 'Align & distribute'],
   ['masks', 'Masks & clipping'],
   ['adjustment-layers', 'Adjustment layers'],
   ['selections', 'Selections & transform'],
@@ -261,6 +262,29 @@ const Docs: Component = () => {
               persists across sessions;{' '}
               <em>More → Reset panel layout</em> restores the defaults.
               (Compact/phone layouts keep their slide-in drawers instead.)
+            </li>
+            <li>
+              <strong>Tabbed panels</strong> — with two or more panels docked to
+              one side, a <strong>Tabs</strong> button appears at the foot of
+              that dock. Press it and they stop stacking and share a single{' '}
+              <strong>tab strip</strong> instead, Photoshop style: one panel
+              showing, the rest one click away. That gives the whole height of
+              the side to whichever panel you are actually using — worth it for
+              a long layer stack on a laptop. The icon at the end of the strip
+              puts them back into stacked sections. Each side remembers its own
+              mode and its own open tab. Stacked is still the better choice
+              when you want to watch two panels at once, which is why it stayed
+              the default.
+              <br />
+              In tab mode the <strong>strip is the title bar</strong>: the tab
+              carries the panel's name and its ✕, and{' '}
+              <strong>dragging a tab</strong> tears that panel off — or docks it
+              at another edge — exactly as dragging its title bar does. The
+              panel's own title row then drops whatever the tab already says and
+              keeps only its real controls, so the Layers panel still has its
+              search, ⋯ and add-layer buttons while a row that held nothing but
+              a name disappears. Close panels down to one a side and the strip
+              stands back down to a plain section.
             </li>
             <li>
               <strong>Pick up where you left off</strong> — each document
@@ -516,8 +540,9 @@ const Docs: Component = () => {
             editable path layer above the page (stroked with the Millipen, so
             they are Pen-editable like any other path) and are redrawn whenever
             the panels change. If you would rather not draw them, the{' '}
-            <strong>Panels</strong> button in the Layers panel drops a ready-made
-            grid, 1×2 up to 4×2.
+            <strong>Grid</strong> presets in the Panel tool's own options drop a
+            ready-made layout, 1×2 up to 4×2 — they appear in the tool options
+            whenever the Panel tool is picked.
             <br />
             The Effects category
             includes Glow, Fire, Sparkle, Embers, plus Clouds, Fog, Smoke, Nebula,
@@ -817,7 +842,7 @@ const Docs: Component = () => {
               { k: 'Search & filter', v: 'The magnifier in the panel header opens a search box: type to narrow the list by layer name. The funnel beside it filters by kind (paint, text, vector path, adjustment, group, has-a-mask) and by attribute (locked, hidden, clipped, alpha-locked, masked, blend ≠ Normal, selected). Kinds and attributes are OR-ed within each list and AND-ed across them, so "text or adjustment, locked" is one filter. A group comes through whenever it matches or any layer inside it does. Reordering is off while a filter is on — a drop position means nothing when the row above isn\'t the layer above.' },
               { k: 'Select several layers', v: 'Ctrl/⌘-click a row to add or remove it, Shift-click to take everything between — or swipe a row right on touch. The bar above the list then acts on the whole set: Group, Merge, Duplicate, Lock, Hide, Delete. Dragging any selected row’s grip reorders them all together, and each action is a single undo step. The Move tool works on the whole set too: pick several layers, press V, and they move, scale, rotate, flip, distort or warp as one — each layer stays its own layer, nothing is flattened. Hidden and locked layers sit it out; selecting a group transforms what is inside it.' },
               { k: 'Actions', v: 'Add, duplicate, merge down, clear, delete, reorder (drag the grip), rename (double-click), and “Select pixels” (selection from the layer’s opaque pixels). Most of these also work on several layers at once.' },
-              { k: 'Merge visible', v: 'Combine all visible layers into a new “Merged” layer on top, leaving the originals intact (Photoshop “Stamp Visible”). The panel header’s merge button (touch-friendly) or Ctrl/⌘+Shift+Alt+E.' },
+              { k: 'Merge visible', v: 'Combine all visible layers into a new “Merged” layer on top, leaving the originals intact (Photoshop “Stamp Visible”). The panel header’s ⋯ menu → Merge visible, or Ctrl/⌘+Shift+Alt+E.' },
               { k: 'Flatten image', v: 'Collapse the whole document into one layer, discarding the rest (hidden layers included). In any layer’s ⋯ menu. One undo step.' },
             ]}
           />
@@ -836,6 +861,41 @@ const Docs: Component = () => {
               { k: 'Component', v: 'hue, saturation, color, luminosity — borrow one attribute. “Color” recolors art below while keeping its shading.' },
             ]}
           />
+        </section>
+
+        <section id="align">
+          <h2>Align &amp; distribute</h2>
+          <p>
+            Line several layers up with each other, or with the page. Open it
+            from <em>More (⋯ in the top bar) → Align &amp; distribute layers</em>;
+            it docks and tears off like any other panel.
+          </p>
+          <p>
+            It acts on the layers you have <strong>multi-selected</strong> in the
+            Layers panel (Ctrl/⌘-click or Shift-click rows) — the same set the
+            Move tool transforms, so “selected” means one thing throughout the
+            app. Hidden and locked layers sit it out, and selecting a group means
+            the layers inside it. Each layer is measured by{' '}
+            <strong>its artwork</strong>, not by the canvas: the tight bounding
+            box of its non-transparent pixels. Layers move by whole pixels only,
+            so nothing is resampled, and however many move, it is{' '}
+            <strong>one undo step</strong>.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Align', v: 'Six buttons: left, centre, right — then top, middle, bottom. A horizontal alignment never moves anything vertically, and vice versa.' },
+              { k: 'Distribute centres', v: 'Spaces the layers’ centres evenly, leaving the two outermost where they are. Needs three layers or more.' },
+              { k: 'Even gaps', v: 'Equalises the space between neighbours instead. Identical to distribute when the layers are the same size, and the one you want when they are not — even centres leave a wide layer crowding its neighbours. Needs three layers or more.' },
+              { k: 'Align to: Canvas', v: 'The page edges.' },
+              { k: 'Align to: Selection', v: 'The live selection’s bounding box. With no selection made, it means the chosen layers themselves — so “centre these eight expression sketches on each other” is a single click, with no marquee to draw first.' },
+              { k: 'Empty layers', v: 'Skipped. There is no artwork to align, and moving them would drag empty layers around behind your back.' },
+            ]}
+          />
+          <p class="docs__note">
+            Text and vector-path layers align like any other, and stay editable
+            — the move goes through the same transform path the Move tool uses,
+            so text is re-rendered at its new position rather than baked.
+          </p>
         </section>
 
         <section id="masks">

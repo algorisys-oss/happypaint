@@ -1854,7 +1854,7 @@ export class PaintEngine {
    * can't be moved (missing, hidden, locked, a group) are dropped; with none
    * left, or no `ids` at all, this falls back to the active layer.
    */
-  beginTransform(ids?: string[]): void {
+  beginTransform(ids?: string[], ignoreSelection = false): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
     this.dryWet(); // transforms must not race the settle writes
 
@@ -1866,12 +1866,15 @@ export class PaintEngine {
     const layers = picked.length ? picked : [this.activeLayer()].filter(movable);
     if (!layers.length) return;
 
-    const mask = this.activeSelectionTexture();
+    // `ignoreSelection` moves whole layers with a marquee still live — the
+    // Align panel needs the selection as its TARGET rect, so consuming it the
+    // way a hand-dragged transform does would delete the thing being aligned to.
+    const mask = ignoreSelection ? null : this.activeSelectionTexture();
     const savedSelection = mask ? this.selectionBase : null;
     const targets = layers.map((layer) => this.liftTransformTarget(layer, mask));
     // The handle box encloses everything that moves: the selection bbox when
     // selecting (shared by every layer), else the union of their content bboxes.
-    const bounds = this.selectionBase
+    const bounds = !ignoreSelection && this.selectionBase
       ? this.maskBoundsRect(this.selectionBase)
       : unionRect(targets.map((t) => this.nonEmptyBounds(t.before))) ?? this.fullRect();
 
@@ -3152,6 +3155,10 @@ export class PaintEngine {
         break;
       case 'continueLiquify': this.continueLiquify(a.points as { x: number; y: number }[]); break;
       case 'endLiquify': this.endLiquify(); break;
+
+      case 'alignLayers':
+        this.alignLayers(a.offsets as { id: string; dx: number; dy: number }[]);
+        break;
 
       // Transform (begin → set final params → commit)
       case 'transform':
@@ -4800,13 +4807,10 @@ export class PaintEngine {
     for (const layer of this.visiblePaintLayers()) {
       const b = contentBounds(this.readLayerRegion(layer, full), w, h);
       if (!b) continue;
-      // `contentBounds` measures in readPixels' BOTTOM-left origin; flip y into
-      // document space (top-left) before unioning.
-      const top = h - (b.y + b.height);
       if (b.x < minX) minX = b.x;
       if (b.x + b.width > maxX) maxX = b.x + b.width;
-      if (top < minY) minY = top;
-      if (top + b.height > maxY) maxY = top + b.height;
+      if (b.y < minY) minY = b.y;
+      if (b.y + b.height > maxY) maxY = b.y + b.height;
     }
     if (maxX < 0) return null;
     return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
@@ -4823,6 +4827,66 @@ export class PaintEngine {
     if (!b || b.width < 1 || b.height < 1) return false;
     if (b.x === 0 && b.y === 0 && b.width === this.doc.width && b.height === this.doc.height) return false;
     this.resizeCanvas(b.width, b.height, -b.x, -b.y);
+    return true;
+  }
+
+  /**
+   * Tight content bounds (document space) of each named layer, in the order
+   * asked for — the input the Align panel measures with. A layer that is
+   * missing, a group, an adjustment layer or wholly transparent is omitted:
+   * there is no box to align, and a placeholder rect would drag empty layers
+   * around behind the artist's back.
+   */
+  layerContentBounds(ids: readonly string[]): { id: string; bounds: Rect }[] {
+    if (!this.pixelsReadable) return [];
+    const { width: w, height: h } = this.doc;
+    const full = { x: 0, y: 0, width: w, height: h };
+    const out: { id: string; bounds: Rect }[] = [];
+    for (const id of ids) {
+      const layer = this.paintLayerById(id);
+      if (!layer || layer.adjustmentKind) continue;
+      const b = contentBounds(this.readLayerRegion(layer, full), w, h);
+      if (b) out.push({ id, bounds: b });
+    }
+    return out;
+  }
+
+  /** Bounds of the live selection (document space), or null when there is none. */
+  selectionBounds(): Rect | null {
+    return this.selectionBase ? this.maskBoundsRect(this.selectionBase) : null;
+  }
+
+  /**
+   * Translate each named layer by its own whole-pixel delta as ONE undo step
+   * (Align panel). Each layer rides the normal transform path, so text stays
+   * resolution-independent, paths stay editable and impasto relief moves with
+   * the paint — the only difference is that the selection is left alone.
+   *
+   * Returns false when nothing moved, so the caller can skip the notice.
+   */
+  alignLayers(offsets: readonly { id: string; dx: number; dy: number }[]): boolean {
+    if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return false;
+    const moves = offsets.filter((o) => Math.round(o.dx) !== 0 || Math.round(o.dy) !== 0);
+    if (!moves.length) return false;
+
+    // One recorded command for the whole align, not one per layer: replaying
+    // N bare `transform` ops would re-run them against the ACTIVE layer (the
+    // replay case takes no ids), which is a different picture entirely.
+    const recorder = this.recorder;
+    this.recorder = null;
+    try {
+      this.history.transact(() => {
+        for (const m of moves) {
+          this.beginTransform([m.id], true);
+          if (!this.transformState) continue; // hidden or locked — skip, don't stall
+          this.setTransformParams({ dx: Math.round(m.dx), dy: Math.round(m.dy), scale: 1, rotation: 0 });
+          this.endTransform();
+        }
+      });
+    } finally {
+      this.recorder = recorder;
+    }
+    this.record('alignLayers', { offsets: moves.map((m) => ({ ...m })) });
     return true;
   }
 

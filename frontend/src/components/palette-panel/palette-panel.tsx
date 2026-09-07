@@ -73,7 +73,7 @@ let palPanelEl: HTMLElement | undefined;
 export const setPalettePanelEl = (el: HTMLElement): void => {
   palPanelEl = el;
 };
-const palDrag = createFloatDrag(
+export const palDrag = createFloatDrag(
   () => palPanelEl,
   (pos) => {
     if (placement('palettes').kind === 'dock') setPlacement('palettes', { kind: 'home' });
@@ -250,9 +250,9 @@ export const PalettePanelBody: Component<{ docked?: boolean }> = () => {
 
   return (
     <>
-      <div class="palette-panel__title" onPointerDown={palDrag.down}>
-        <GripHorizontal size={14} class="palette-panel__grip" />
-        <span>Palettes</span>
+      <div class="palette-panel__title panel-title" onPointerDown={palDrag.down}>
+        <GripHorizontal size={14} class="palette-panel__grip panel-title__grip" />
+        <span class="panel-title__name">Palettes</span>
         <div class="palette-panel__title-actions">
           <button class="button button--icon" data-tip="New palette" aria-label="New palette" onClick={() => createPalette()}>
             <Plus size={14} />
@@ -273,7 +273,7 @@ export const PalettePanelBody: Component<{ docked?: boolean }> = () => {
           >
             <ImagePlus size={14} />
           </button>
-          <button class="button button--icon" data-tip="Close" aria-label="Close palettes" onClick={() => togglePalettes(false)}>
+          <button class="button button--icon panel-title__close" data-tip="Close" aria-label="Close palettes" onClick={() => togglePalettes(false)}>
             <X size={14} />
           </button>
         </div>

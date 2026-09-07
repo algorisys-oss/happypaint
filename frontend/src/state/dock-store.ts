@@ -6,7 +6,8 @@ import { setPickerPos } from './color-store';
  * dock-store — where each dockable panel lives (dockable-panels epic,
  * todo.md). Phase 2 model: a panel is in its **home** spot (layers: the
  * right dock; brush: the toolbar popover), **docked** to a side dock zone
- * (left/right — multiple panels in one zone tab-stack), or **floating** at
+ * (left/right — panels there stack as vertical sections, or share one tab
+ * strip when the side is in tab mode), or **floating** at
  * fixed screen coords. Dragging a panel's title bar tears it off; dropping
  * it in an edge band docks it to that side. Dock widths are per-side and
  * resizable. Everything persists to localStorage; `resetPanelLayout`
@@ -14,7 +15,8 @@ import { setPickerPos } from './color-store';
  * pre-existing persistence in color-store).
  */
 
-export type DockPanelId = 'layers' | 'brush' | 'library' | 'reference' | 'color' | 'palettes';
+export const DOCK_PANEL_IDS = ['layers', 'brush', 'library', 'reference', 'color', 'palettes', 'align'] as const;
+export type DockPanelId = (typeof DOCK_PANEL_IDS)[number];
 export type DockSide = 'left' | 'right';
 
 export type Placement =
@@ -43,6 +45,7 @@ interface Layout {
   reference: Placement;
   color: Placement;
   palettes: Placement;
+  align: Placement;
   width: Record<DockSide, number>;
   /** Vertical order of panels within each side dock (top → bottom). */
   order: Record<DockSide, DockPanelId[]>;
@@ -54,6 +57,15 @@ interface Layout {
   open: Record<DockPanelId, boolean>;
   /** The main tool strip pinned to an edge as a rail (null = floating). */
   toolsDock: DockSide | null;
+  /**
+   * Tab mode per side: the panels docked there share ONE tab strip and only
+   * the active one is drawn, instead of stacking as vertical sections. The
+   * Photoshop arrangement, asked for by an artist who wanted four panels'
+   * worth of tools without four panels' worth of height.
+   */
+  tabbed: Record<DockSide, boolean>;
+  /** Which tab is showing per side (tab mode only). */
+  activeTab: Record<DockSide, DockPanelId | null>;
 }
 
 const DEFAULTS: Layout = {
@@ -63,12 +75,15 @@ const DEFAULTS: Layout = {
   reference: { kind: 'home' }, // its classic floating window (reference-store pos)
   color: { kind: 'home' }, // anchored toolbar popover / floating via pickerPos
   palettes: { kind: 'home' }, // its floating window (palette-panel pos)
+  align: { kind: 'home' }, // its floating window, until docked
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
   order: { left: [], right: [] },
-  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1 },
-  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false },
-  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false },
+  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1 },
+  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false },
+  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false },
   toolsDock: null,
+  tabbed: { left: false, right: false },
+  activeTab: { left: null, right: null },
 };
 
 function load(): Layout {
@@ -78,7 +93,7 @@ function load(): Layout {
     const obj = JSON.parse(raw) as Record<string, unknown>;
     if (typeof obj !== 'object' || obj === null) return structuredClone(DEFAULTS);
     const out = structuredClone(DEFAULTS);
-    for (const id of ['layers', 'brush', 'library', 'reference', 'color', 'palettes'] as const) {
+    for (const id of DOCK_PANEL_IDS) {
       const v = obj[id];
       if (v && typeof v === 'object' && 'kind' in (v as object)) {
         out[id] = v as Placement; // v2 format
@@ -98,7 +113,7 @@ function load(): Layout {
           : Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, n));
       out.width = { left: upgrade(w.left), right: upgrade(w.right) };
     }
-    const ids = ['layers', 'brush', 'library', 'reference', 'color', 'palettes'] as const;
+    const ids = DOCK_PANEL_IDS;
     const o = obj['order'] as Record<DockSide, DockPanelId[]> | undefined;
     if (o && Array.isArray(o.left) && Array.isArray(o.right)) {
       out.order = {
@@ -122,7 +137,18 @@ function load(): Layout {
     }
     const td = obj['toolsDock'];
     if (td === 'left' || td === 'right') out.toolsDock = td;
-    // (v0.130.1 stored an `active` tab per side — sections replaced tabs; ignored.)
+    const tb = obj['tabbed'] as Record<DockSide, boolean> | undefined;
+    if (tb && typeof tb === 'object') {
+      for (const side of ['left', 'right'] as const) if (typeof tb[side] === 'boolean') out.tabbed[side] = tb[side];
+    }
+    const act = obj['activeTab'] as Record<DockSide, DockPanelId> | undefined;
+    if (act && typeof act === 'object') {
+      for (const side of ['left', 'right'] as const) {
+        if ((ids as readonly string[]).includes(act[side])) out.activeTab[side] = act[side];
+      }
+    }
+    // (v0.130.1's `active` key predates `activeTab` and used the same idea;
+    //  it is ignored rather than migrated — those layouts are two years stale.)
     return out;
   } catch {
     return structuredClone(DEFAULTS);
@@ -160,7 +186,7 @@ export function panelFloat(id: DockPanelId): FloatPos | null {
 
 /** Panels docked to a side, top → bottom (per the persisted section order). */
 export function panelsDockedTo(side: DockSide): DockPanelId[] {
-  const docked = (['layers', 'brush', 'library', 'reference', 'color', 'palettes'] as const).filter((id) => dockSideOf(id) === side);
+  const docked = DOCK_PANEL_IDS.filter((id) => dockSideOf(id) === side);
   const order = layout.order[side];
   return [...docked].sort((a, b) => {
     const ia = order.indexOf(a);
@@ -262,6 +288,36 @@ export function setDockPreview(p: DockPreview | null): void {
 export function panelDropPreview(e: PointerEvent, el?: HTMLElement | null): DockPreview | null {
   const side = dropDockSide(e, el);
   return side ? { side, index: dockInsertIndex(side, e.clientY) } : null;
+}
+
+/**
+ * Tab mode: do this side's docked panels share one tab strip (Photoshop) or
+ * stack as vertical sections (the default)? Tabs trade "see two panels at
+ * once" for the vertical room a tall Layers list wants.
+ */
+export function isDockTabbed(side: DockSide): boolean {
+  return layout.tabbed[side];
+}
+
+export function setDockTabbed(side: DockSide, on: boolean): void {
+  setLayout('tabbed', side, on);
+  persist();
+}
+
+/**
+ * The tab showing on `side`. Falls back to the first panel in `openIds` when
+ * the stored one has been closed or moved away, so a side is never left
+ * showing a strip of tabs above an empty body.
+ */
+export function activeDockTab(side: DockSide, openIds: readonly DockPanelId[]): DockPanelId | null {
+  if (!openIds.length) return null;
+  const stored = layout.activeTab[side];
+  return stored && openIds.includes(stored) ? stored : openIds[0];
+}
+
+export function setActiveDockTab(side: DockSide, id: DockPanelId): void {
+  setLayout('activeTab', side, id);
+  persist();
 }
 
 /** Accordion: is this docked section collapsed to its title strip? */

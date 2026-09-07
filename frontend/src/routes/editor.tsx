@@ -12,6 +12,7 @@ import ImageDown from 'lucide-solid/icons/image-down';
 import Scaling from 'lucide-solid/icons/scaling';
 import Image from 'lucide-solid/icons/image';
 import PanelsTopLeft from 'lucide-solid/icons/panels-top-left';
+import AlignCenterHorizontal from 'lucide-solid/icons/align-center-horizontal';
 import Pin from 'lucide-solid/icons/pin';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
 import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
@@ -27,6 +28,7 @@ import Folder from 'lucide-solid/icons/folder';
 import Adjustments from '../components/adjustments/adjustments';
 import ViewMenu from '../components/view-menu/view-menu';
 import ToolMenu from '../components/tool-menu/tool-menu';
+import AlignPanel from '../components/align-panel/align-panel';
 import AppLogo from '../components/app-logo/app-logo';
 import BrushHud from '../components/brush-hud/brush-hud';
 import ColorDropHud from '../components/color-drop/color-drop-hud';
@@ -69,7 +71,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
-import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleChrome, toggleDocProps, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, toggleChrome, toggleDocProps, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
 import { dockPreview, dockWidth, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen } from '../components/brush-panel/brush-library';
 import DockZone from '../components/dock/dock-zone';
@@ -329,6 +331,7 @@ const Editor: Component = () => {
     if (placement('reference').kind !== 'home' && panelOpenSaved('reference')) toggleReference(true);
     if (placement('color').kind === 'dock' && panelOpenSaved('color')) togglePicker(true);
     if (placement('palettes').kind !== 'home' && panelOpenSaved('palettes')) togglePalettes(true);
+    if (placement('align').kind !== 'home' && panelOpenSaved('align')) toggleAlignPanel(true);
   });
   createEffect(() => savePanelOpen('layers', uiState.layersPanelOpen));
   createEffect(() => savePanelOpen('brush', uiState.brushPanelOpen));
@@ -336,6 +339,7 @@ const Editor: Component = () => {
   createEffect(() => savePanelOpen('reference', uiState.referenceOpen));
   createEffect(() => savePanelOpen('color', colorState.pickerOpen));
   createEffect(() => savePanelOpen('palettes', uiState.palettesOpen));
+  createEffect(() => savePanelOpen('align', uiState.alignOpen));
   // The guided tour is opt-in only (v0.176.5). It used to auto-start on the
   // first editor visit, which meant every new canvas opened behind a dimmed
   // overlay the artist had to dismiss before drawing — the one thing they came
@@ -1110,6 +1114,14 @@ const Editor: Component = () => {
                         },
                         { divider: true },
                         {
+                          label: uiState.alignOpen
+                            ? 'Hide align & distribute'
+                            : 'Align & distribute layers',
+                          icon: () => <AlignCenterHorizontal size={16} />,
+                          active: uiState.alignOpen,
+                          onClick: () => toggleAlignPanel(),
+                        },
+                        {
                           label: 'Reset panel layout (dock floating panels)',
                           icon: () => <PanelsTopLeft size={16} />,
                           onClick: () => {
@@ -1206,6 +1218,10 @@ const Editor: Component = () => {
                 {/* Floating palettes panel; when docked, DockZone hosts it. */}
                 <Show when={uiState.palettesOpen && placement('palettes').kind !== 'dock'}>
                   <PalettePanel />
+                </Show>
+                {/* Floating align panel; when docked, DockZone hosts it. */}
+                <Show when={uiState.alignOpen && placement('align').kind !== 'dock'}>
+                  <AlignPanel />
                 </Show>
                 {/* Procreate-style copy/cut/paste pill (three-finger swipe ↓). */}
                 <Show when={uiState.copyPasteOpen}>

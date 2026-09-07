@@ -92,11 +92,14 @@ function maskPreviewUrl(data: Uint8Array, size: number): string {
 // ── Dockable chrome (module scope: the library renders as a modal, a floating
 // window, or inside a dock zone — all share this) ───────────────────────────
 export const brushLibraryOpen = open;
+export const closeBrushLibrary = (): void => {
+  setOpen(false);
+};
 let libEl: HTMLDivElement | undefined;
 const setLibEl = (el: HTMLDivElement): void => {
   libEl = el;
 };
-const libDrag = createFloatDrag(
+export const libDrag = createFloatDrag(
   () => libEl,
   (pos) => setPanelFloat('library', pos),
   {
@@ -264,15 +267,15 @@ export const BrushLibraryBody: Component = () => {
   return (
     <>
             <header
-              class="brush-lib__header brush-lib__header--drag"
+              class="brush-lib__header brush-lib__header--drag panel-title"
               onPointerDown={(e) => {
                 if (!isCompact()) libDrag.down(e); // compact keeps the modal
               }}
             >
-              <span>{title()}</span>
+              <span class="panel-title__name">{title()}</span>
               <Show when={placement('library').kind === 'dock' && !isCompact()}>
                 <button
-                  class="brush-lib__close"
+                  class="brush-lib__close panel-title__collapse"
                   data-tip="Collapse to title (accordion)"
                   aria-label="Collapse brushes section"
                   onClick={() => toggleDockCollapsed('library')}
@@ -290,7 +293,7 @@ export const BrushLibraryBody: Component = () => {
                   <PanelRight size={14} />
                 </button>
               </Show>
-              <button class="brush-lib__close" aria-label="Close" onClick={() => setOpen(false)}>
+              <button class="brush-lib__close panel-title__close" aria-label="Close" onClick={() => setOpen(false)}>
                 ✕
               </button>
             </header>

@@ -1,23 +1,38 @@
 import type { Component } from 'solid-js';
 import { For, Show } from 'solid-js';
-import LayerPanel from '../layer-panel/layer-panel';
-import { BrushPanelBody, brushMaximized, ColorPanelBody, setBrushPanelEl, setColorPanelEl } from '../toolbar/toolbar';
-import { BrushLibraryBody, brushLibraryOpen } from '../brush-panel/brush-library';
-import { ReferenceBody, setRefPanelEl } from '../reference-window/reference-window';
-import { PalettePanelBody, setPalettePanelEl } from '../palette-panel/palette-panel';
+import Columns3 from 'lucide-solid/icons/columns-3';
+import Rows3 from 'lucide-solid/icons/rows-3';
+import X from 'lucide-solid/icons/x';
+import LayerPanel, { layersDrag } from '../layer-panel/layer-panel';
+import { brushDrag, BrushPanelBody, brushMaximized, colorDrag, ColorPanelBody, setBrushPanelEl, setColorPanelEl } from '../toolbar/toolbar';
+import { BrushLibraryBody, brushLibraryOpen, closeBrushLibrary, libDrag } from '../brush-panel/brush-library';
+import { refDrag, ReferenceBody, setRefPanelEl } from '../reference-window/reference-window';
+import { palDrag, PalettePanelBody, setPalettePanelEl } from '../palette-panel/palette-panel';
+import { alignDrag, AlignPanelBody, setAlignPanelEl } from '../align-panel/align-panel';
 import type { DockPanelId, DockSide } from '../../state/dock-store';
 import {
+  activeDockTab,
   dockPreview,
   dockWeight,
   dockWidth,
   isDockCollapsed,
+  isDockTabbed,
   panelsDockedTo,
+  setActiveDockTab,
+  setDockTabbed,
   setDockWeights,
   setDockWidth,
   toggleDockCollapsed,
 } from '../../state/dock-store';
-import { uiState } from '../../state/ui-store';
-import { colorState } from '../../state/color-store';
+import {
+  setBrushPanelOpen,
+  setLayersPanelOpen,
+  toggleAlignPanel,
+  togglePalettes,
+  toggleReference,
+  uiState,
+} from '../../state/ui-store';
+import { colorState, togglePicker } from '../../state/color-store';
 
 /**
  * DockZone — one side dock (left or right of the canvas stage). Panels
@@ -27,6 +42,11 @@ import { colorState } from '../../state/color-store';
  * between sections drags to rebalance their heights (persisted flex
  * weights). The inner edge carries a col-resize handle for the dock width.
  * Panels tear off by dragging their own title bars; the zone only hosts.
+ *
+ * A side can instead run in **tab mode** (v0.177.0): one tab strip, one panel
+ * body, the rest one click away. Sections let you watch two panels at once;
+ * tabs give the height back to whichever panel you are actually using — a
+ * tall Layers list on a laptop is the case that asked for it.
  */
 
 const PANEL_LABEL: Record<DockPanelId, string> = {
@@ -36,6 +56,29 @@ const PANEL_LABEL: Record<DockPanelId, string> = {
   reference: 'Reference',
   color: 'Color',
   palettes: 'Palettes',
+  align: 'Align',
+};
+
+/** Each panel's own tear-off drag, so a tab drags exactly like its title bar. */
+const PANEL_DRAG: Record<DockPanelId, { begin: (e: PointerEvent) => void }> = {
+  layers: layersDrag,
+  brush: brushDrag,
+  library: libDrag,
+  reference: refDrag,
+  color: colorDrag,
+  palettes: palDrag,
+  align: alignDrag,
+};
+
+/** Closing a panel from its tab — the counterpart of `isOpen` below. */
+const CLOSE_PANEL: Record<DockPanelId, () => void> = {
+  layers: () => setLayersPanelOpen(false),
+  brush: () => setBrushPanelOpen(false),
+  library: () => closeBrushLibrary(),
+  reference: () => toggleReference(false),
+  color: () => togglePicker(false),
+  palettes: () => togglePalettes(false),
+  align: () => toggleAlignPanel(false),
 };
 
 const isOpen = (id: DockPanelId): boolean =>
@@ -49,10 +92,88 @@ const isOpen = (id: DockPanelId): boolean =>
           ? colorState.pickerOpen
           : id === 'palettes'
             ? uiState.palettesOpen
-            : brushLibraryOpen();
+            : id === 'align'
+              ? uiState.alignOpen
+              : brushLibraryOpen();
+
+/** One docked panel's body, keyed by id — shared by the section and tab layouts. */
+const DockedPanelBody: Component<{ id: DockPanelId }> = (props) => (
+  <>
+    <Show when={props.id === 'layers'}>
+      <LayerPanel />
+    </Show>
+    <Show when={props.id === 'brush'}>
+      <div ref={setBrushPanelEl} class="brush-panel brush-panel--docked">
+        <BrushPanelBody />
+      </div>
+    </Show>
+    <Show when={props.id === 'library'}>
+      <div class="brush-lib brush-lib--docked">
+        <BrushLibraryBody />
+      </div>
+    </Show>
+    <Show when={props.id === 'reference'}>
+      <div ref={setRefPanelEl} class="ref-window ref-window--docked">
+        <ReferenceBody docked />
+      </div>
+    </Show>
+    <Show when={props.id === 'color'}>
+      <div ref={setColorPanelEl} class="toolbar__color-popover toolbar__color-popover--docked">
+        <ColorPanelBody docked />
+      </div>
+    </Show>
+    <Show when={props.id === 'palettes'}>
+      <div ref={setPalettePanelEl} class="palette-panel--docked">
+        <PalettePanelBody docked />
+      </div>
+    </Show>
+    <Show when={props.id === 'align'}>
+      <div ref={setAlignPanelEl} class="align-panel--docked">
+        <AlignPanelBody />
+      </div>
+    </Show>
+  </>
+);
 
 const DockZone: Component<{ side: DockSide }> = (props) => {
   const openIds = () => panelsDockedTo(props.side).filter(isOpen);
+
+  /** Tab mode only earns its row from two panels up: one tab is a title bar
+   *  that costs height and says nothing the panel's own chrome doesn't. */
+  const tabbed = () => isDockTabbed(props.side) && openIds().length > 1;
+  const active = () => activeDockTab(props.side, openIds());
+
+  /**
+   * Pointer-down on a tab. Selecting happens immediately (tabs should feel
+   * instant), and only the ALREADY-active tab arms a tear-off drag: an
+   * inactive tab's panel is not mounted yet, so its drag would measure a
+   * detached element. Past a 6px threshold the gesture is handed to that
+   * panel's own float drag, so dragging a tab and dragging a title bar are
+   * the same code path — including the dock-back-to-an-edge snap.
+   */
+  const onTabDown = (id: DockPanelId) => (e: PointerEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return; // the tab's own ✕
+    const wasActive = active() === id;
+    setActiveDockTab(props.side, id);
+    if (!wasActive) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pid = e.pointerId;
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+      stop();
+      PANEL_DRAG[id].begin(ev);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
 
   /** Insertion-slot preview: the section index a dragged panel would land in
    *  (null unless a drag is hovering this zone's side; −1 = rail drag). */
@@ -124,6 +245,57 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
         style={{ width: `${dockWidth(props.side)}px` }}
       >
         <div class="dock__resize" aria-label="Resize dock" onPointerDown={onWidthDown} />
+        <Show when={tabbed()}>
+          {/* The strip IS the title bar in this mode: it carries the name, the
+              tear-off drag and the close, and CSS strips those three from the
+              panel's own title row below so nothing is said twice. */}
+          <div class="dock__tabs" role="tablist" aria-label={`${props.side} dock panels`}>
+            <For each={openIds()}>
+              {(id) => (
+                <div
+                  class="dock__tab"
+                  classList={{ 'is-active': active() === id }}
+                  role="tab"
+                  tabindex={0}
+                  aria-selected={active() === id}
+                  title={`${PANEL_LABEL[id]} — drag to tear off`}
+                  onPointerDown={onTabDown(id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setActiveDockTab(props.side, id);
+                    }
+                  }}
+                >
+                  <span class="dock__tab-label">{PANEL_LABEL[id]}</span>
+                  <Show when={active() === id}>
+                    <button
+                      class="dock__tab-close"
+                      aria-label={`Close ${PANEL_LABEL[id]}`}
+                      onClick={() => CLOSE_PANEL[id]()}
+                    >
+                      <X size={12} />
+                    </button>
+                  </Show>
+                </div>
+              )}
+            </For>
+            <button
+              class="dock__tabs-mode"
+              data-tip="Stack the panels instead of tabbing them"
+              aria-label="Stack panels"
+              onClick={() => setDockTabbed(props.side, false)}
+            >
+              <Rows3 size={13} />
+            </button>
+          </div>
+          <div class="dock__section dock__section--tabbed" data-panel={active()}>
+            <Show when={active()} keyed>
+              {(id) => <DockedPanelBody id={id} />}
+            </Show>
+          </div>
+        </Show>
+        <Show when={!tabbed()}>
         <For each={openIds()}>
           {(id, i) => (
             <>
@@ -158,34 +330,7 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
                     </button>
                   }
                 >
-                  <Show when={id === 'layers'}>
-                    <LayerPanel />
-                  </Show>
-                  <Show when={id === 'brush'}>
-                    <div ref={setBrushPanelEl} class="brush-panel brush-panel--docked">
-                      <BrushPanelBody />
-                    </div>
-                  </Show>
-                  <Show when={id === 'library'}>
-                    <div class="brush-lib brush-lib--docked">
-                      <BrushLibraryBody />
-                    </div>
-                  </Show>
-                  <Show when={id === 'reference'}>
-                    <div ref={setRefPanelEl} class="ref-window ref-window--docked">
-                      <ReferenceBody docked />
-                    </div>
-                  </Show>
-                  <Show when={id === 'color'}>
-                    <div ref={setColorPanelEl} class="toolbar__color-popover toolbar__color-popover--docked">
-                      <ColorPanelBody docked />
-                    </div>
-                  </Show>
-                  <Show when={id === 'palettes'}>
-                    <div ref={setPalettePanelEl} class="palette-panel--docked">
-                      <PalettePanelBody docked />
-                    </div>
-                  </Show>
+                  <DockedPanelBody id={id} />
                 </Show>
               </div>
             </>
@@ -193,6 +338,20 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
         </For>
         <Show when={insertHint() === openIds().length}>
           <div class="dock__insert-hint" aria-hidden="true" />
+        </Show>
+        </Show>
+        {/* Only offered from two panels up — one panel in a tab strip is just
+            a title bar that costs a row of height. */}
+        <Show when={!tabbed() && openIds().length > 1}>
+          <button
+            class="dock__tabs-mode dock__tabs-mode--stacked"
+            data-tip="Stack these panels as tabs (Photoshop style)"
+            aria-label="Tab panels"
+            onClick={() => setDockTabbed(props.side, true)}
+          >
+            <Columns3 size={13} />
+            <span>Tabs</span>
+          </button>
         </Show>
       </div>
     </Show>

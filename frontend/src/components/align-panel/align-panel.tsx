@@ -1,0 +1,303 @@
+import { type Component, createMemo, createSignal, For, Show } from 'solid-js';
+import AlignStartVertical from 'lucide-solid/icons/align-start-vertical';
+import AlignCenterVertical from 'lucide-solid/icons/align-center-vertical';
+import AlignEndVertical from 'lucide-solid/icons/align-end-vertical';
+import AlignStartHorizontal from 'lucide-solid/icons/align-start-horizontal';
+import AlignCenterHorizontal from 'lucide-solid/icons/align-center-horizontal';
+import AlignEndHorizontal from 'lucide-solid/icons/align-end-horizontal';
+import AlignHorizontalDistributeCenter from 'lucide-solid/icons/align-horizontal-distribute-center';
+import AlignVerticalDistributeCenter from 'lucide-solid/icons/align-vertical-distribute-center';
+import AlignHorizontalSpaceAround from 'lucide-solid/icons/align-horizontal-space-around';
+import AlignVerticalSpaceAround from 'lucide-solid/icons/align-vertical-space-around';
+import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
+import X from 'lucide-solid/icons/x';
+import { createFloatDrag } from '../../utils/float-drag';
+import {
+  alignLayers,
+  documentState,
+  layerContentBounds,
+  selectionBounds,
+} from '../../state/document-store';
+import { selectedLayerIds, transformableIds } from '../../state/layer-selection';
+import {
+  dockInsertIndex,
+  dropDockSide,
+  panelDropPreview,
+  placement,
+  setDockPreview,
+  setPlacement,
+} from '../../state/dock-store';
+import { flashNotice, toggleAlignPanel } from '../../state/ui-store';
+import {
+  alignOffsets,
+  distributeOffsets,
+  spacingOffsets,
+  unionBounds,
+  type AlignAxis,
+  type AlignItem,
+  type AlignMode,
+} from '../../utils/layer-align';
+import './align-panel.css';
+
+/**
+ * AlignPanel — align, distribute and space whole layers by their content
+ * boxes (artist feedback round 11). The maths is `utils/layer-align.ts`; this
+ * file only decides WHAT to measure and WHERE to align it to.
+ *
+ * The subjects are the multi-selected layers (`transformableIds`, so hidden
+ * and locked layers drop out and a selected group means its children) —
+ * exactly the set the Move tool already transforms, so "selected" means one
+ * thing across the app.
+ *
+ * Align-to is Canvas or Selection. Selection falls back to the union of the
+ * chosen layers when no marquee is live, which is what makes "centre these
+ * eight faces on each other" a single click rather than a maths problem.
+ */
+
+const ICON = 15;
+
+type AlignTarget = 'canvas' | 'selection';
+
+// Module scope, like every other dockable panel: docking re-mounts the
+// component and the drag has to outlive that.
+let alignPanelEl: HTMLElement | undefined;
+export const setAlignPanelEl = (el: HTMLElement): void => {
+  alignPanelEl = el;
+};
+
+const POS_KEY = 'happypaint:align-panel-pos';
+
+function loadPos(): { x: number; y: number } {
+  try {
+    const raw = localStorage.getItem(POS_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as { x: number; y: number };
+      if (typeof p?.x === 'number' && typeof p?.y === 'number') return p;
+    }
+  } catch {
+    /* non-fatal — the panel just opens at its default spot */
+  }
+  return { x: 120, y: 140 };
+}
+
+const [panelPos, setPanelPosSignal] = createSignal(loadPos());
+function setPanelPos(pos: { x: number; y: number }): void {
+  setPanelPosSignal(pos);
+  try {
+    localStorage.setItem(POS_KEY, JSON.stringify(pos));
+  } catch {
+    /* non-fatal */
+  }
+}
+
+// Align-to outlives a dock↔float re-mount, same as the drag state does.
+const [target, setTarget] = createSignal<AlignTarget>('canvas');
+
+export const alignDrag = createFloatDrag(
+  () => alignPanelEl,
+  (pos) => {
+    if (placement('align').kind === 'dock') setPlacement('align', { kind: 'home' });
+    setPanelPos(pos);
+  },
+  {
+    onMove: (e) => setDockPreview(panelDropPreview(e, alignPanelEl)),
+    onDrop: (e) => {
+      setDockPreview(null);
+      const side = dropDockSide(e, alignPanelEl);
+      if (side) setPlacement('align', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+    },
+  },
+);
+
+const ALIGN_BUTTONS: { mode: AlignMode; label: string; icon: Component }[] = [
+  { mode: 'left', label: 'Align left edges', icon: () => <AlignStartVertical size={ICON} /> },
+  { mode: 'hcenter', label: 'Centre horizontally', icon: () => <AlignCenterVertical size={ICON} /> },
+  { mode: 'right', label: 'Align right edges', icon: () => <AlignEndVertical size={ICON} /> },
+  { mode: 'top', label: 'Align top edges', icon: () => <AlignStartHorizontal size={ICON} /> },
+  { mode: 'vcenter', label: 'Centre vertically', icon: () => <AlignCenterHorizontal size={ICON} /> },
+  { mode: 'bottom', label: 'Align bottom edges', icon: () => <AlignEndHorizontal size={ICON} /> },
+];
+
+export const AlignPanelBody: Component = () => {
+  /** The layers this panel acts on — the Move tool's set, so they agree. */
+  const subjects = createMemo(() => transformableIds(documentState.layers, selectedLayerIds()));
+
+  const measure = (): AlignItem[] =>
+    layerContentBounds(subjects()).map(({ id, bounds }) => ({ id, bounds }));
+
+  const apply = (offsets: Map<string, { dx: number; dy: number }>, what: string): void => {
+    if (!offsets.size) {
+      flashNotice('Nothing to move');
+      return;
+    }
+    // The engine refuses to align during a live transform (it would nest two
+    // sessions), and would otherwise report that as "already aligned" — which
+    // reads as "your click did nothing" rather than "commit the move first".
+    if (documentState.transformPending) {
+      flashNotice('Finish the move first (Enter), then align');
+      return;
+    }
+    const moved = alignLayers([...offsets].map(([id, d]) => ({ id, dx: d.dx, dy: d.dy })));
+    flashNotice(moved ? what : 'Already aligned');
+  };
+
+  const doAlign = (mode: AlignMode): void => {
+    const items = measure();
+    if (!items.length) {
+      flashNotice('Select layers with artwork on them');
+      return;
+    }
+    // "Selection" with no marquee means the layers themselves — aligning every
+    // layer to the canvas when the artist asked for "to selection" would fling
+    // the artwork across the page.
+    const rect =
+      target() === 'canvas'
+        ? { x: 0, y: 0, width: documentState.docWidth, height: documentState.docHeight }
+        : (selectionBounds() ?? unionBounds(items)!);
+    apply(alignOffsets(items, mode, rect), 'Aligned');
+  };
+
+  const doDistribute = (axis: AlignAxis): void => {
+    const items = measure();
+    if (items.length < 3) {
+      flashNotice('Distributing needs three layers or more');
+      return;
+    }
+    apply(distributeOffsets(items, axis), 'Distributed');
+  };
+
+  const doSpacing = (axis: AlignAxis): void => {
+    const items = measure();
+    if (items.length < 3) {
+      flashNotice('Even spacing needs three layers or more');
+      return;
+    }
+    apply(spacingOffsets(items, axis), 'Spacing evened');
+  };
+
+  const count = () => subjects().length;
+
+  return (
+    <>
+      <div class="align-panel__title panel-title" onPointerDown={alignDrag.down}>
+        <GripHorizontal size={14} class="align-panel__grip panel-title__grip" />
+        <span class="panel-title__name">Align</span>
+        <div class="align-panel__title-actions">
+          <button
+            class="button button--icon panel-title__close"
+            data-tip="Close"
+            aria-label="Close align panel"
+            onClick={() => toggleAlignPanel(false)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+
+      <div class="align-panel__body">
+        <div class="align-panel__group" role="group" aria-label="Align">
+          <span class="align-panel__label">Align</span>
+          <div class="align-panel__row">
+            <For each={ALIGN_BUTTONS}>
+              {(b) => (
+                <button
+                  class="button button--icon"
+                  data-tip={b.label}
+                  aria-label={b.label}
+                  disabled={count() < 1}
+                  onClick={() => doAlign(b.mode)}
+                >
+                  {b.icon({})}
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+
+        <div class="align-panel__group" role="group" aria-label="Distribute">
+          <span class="align-panel__label">Distribute centres</span>
+          <div class="align-panel__row">
+            <button
+              class="button button--icon"
+              data-tip="Space the centres evenly across (needs 3+ layers)"
+              aria-label="Distribute horizontally"
+              disabled={count() < 3}
+              onClick={() => doDistribute('h')}
+            >
+              <AlignHorizontalDistributeCenter size={ICON} />
+            </button>
+            <button
+              class="button button--icon"
+              data-tip="Space the centres evenly down (needs 3+ layers)"
+              aria-label="Distribute vertically"
+              disabled={count() < 3}
+              onClick={() => doDistribute('v')}
+            >
+              <AlignVerticalDistributeCenter size={ICON} />
+            </button>
+          </div>
+        </div>
+
+        <div class="align-panel__group" role="group" aria-label="Even spacing">
+          <span class="align-panel__label">Even gaps</span>
+          <div class="align-panel__row">
+            <button
+              class="button button--icon"
+              data-tip="Equal gaps left to right — differs from distribute when the layers are different widths"
+              aria-label="Even horizontal gaps"
+              disabled={count() < 3}
+              onClick={() => doSpacing('h')}
+            >
+              <AlignHorizontalSpaceAround size={ICON} />
+            </button>
+            <button
+              class="button button--icon"
+              data-tip="Equal gaps top to bottom — differs from distribute when the layers are different heights"
+              aria-label="Even vertical gaps"
+              disabled={count() < 3}
+              onClick={() => doSpacing('v')}
+            >
+              <AlignVerticalSpaceAround size={ICON} />
+            </button>
+          </div>
+        </div>
+
+        <label class="align-panel__target">
+          <span class="align-panel__label">Align to</span>
+          <select
+            value={target()}
+            aria-label="Align to"
+            onChange={(e) => setTarget(e.currentTarget.value as AlignTarget)}
+          >
+            <option value="canvas">Canvas</option>
+            <option value="selection">Selection</option>
+          </select>
+        </label>
+
+        <p class="align-panel__hint">
+          <Show
+            when={count() > 0}
+            fallback="Pick layers in the Layers panel (Ctrl/⌘-click or Shift-click) to align them."
+          >
+            {count()} layer{count() === 1 ? '' : 's'} selected · moved by their artwork's bounding box
+          </Show>
+        </p>
+      </div>
+    </>
+  );
+};
+
+/** The floating window (placement 'home'/'float'); docked form lives in DockZone. */
+const AlignPanel: Component = () => (
+  <div
+    ref={setAlignPanelEl}
+    class="align-panel"
+    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px` }}
+    role="dialog"
+    aria-label="Align"
+  >
+    <AlignPanelBody />
+  </div>
+);
+
+export default AlignPanel;

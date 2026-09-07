@@ -43,7 +43,7 @@ let refPanelEl: HTMLElement | undefined;
 export const setRefPanelEl = (el: HTMLElement): void => {
   refPanelEl = el;
 };
-const refDrag = createFloatDrag(
+export const refDrag = createFloatDrag(
   () => refPanelEl,
   (pos) => {
     // Pointer-down on a DOCKED title pins + undocks back to the floating home.
@@ -247,9 +247,9 @@ export const ReferenceBody: Component<{ docked?: boolean }> = (props) => {
 
   return (
     <>
-      <div class="ref-window__title" onPointerDown={refDrag.down}>
-        <GripHorizontal size={14} class="ref-window__grip" />
-        <span>Reference</span>
+      <div class="ref-window__title panel-title" onPointerDown={refDrag.down}>
+        <GripHorizontal size={14} class="ref-window__grip panel-title__grip" />
+        <span class="panel-title__name">Reference</span>
         <div class="ref-window__title-actions">
           <button
             class="button button--icon"
@@ -280,7 +280,7 @@ export const ReferenceBody: Component<{ docked?: boolean }> = (props) => {
               <Trash2 size={14} />
             </button>
           </Show>
-          <button class="button button--icon" data-tip="Close" aria-label="Close reference" onClick={() => toggleReference(false)}>
+          <button class="button button--icon panel-title__close" data-tip="Close" aria-label="Close reference" onClick={() => toggleReference(false)}>
             <X size={14} />
           </button>
         </div>

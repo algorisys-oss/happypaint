@@ -161,6 +161,7 @@ import { hexToRgb01 } from '../../engine/color/color';
 import {
   activeLayerClearBlock,
   clearLayer,
+  createPanelGrid,
   documentState,
   setDistortMode,
   setWarpMode,
@@ -281,6 +282,16 @@ import type { SelMode } from '../../engine/selection/selection';
  * Phase 2/7 minimal controls; the full brush panel comes later.
  * Shortcuts: B brush, E eraser, [ ] size, Ctrl+Z / Ctrl+Shift+Z.
  */
+
+/** Manga page-layout presets offered by the Panel tool — rows × columns. */
+const PANEL_LAYOUTS = [
+  { rows: 1, cols: 2, tip: 'Two panels across' },
+  { rows: 2, cols: 1, tip: 'Two panels down' },
+  { rows: 2, cols: 2, tip: 'Four panels' },
+  { rows: 3, cols: 1, tip: 'Three tiers' },
+  { rows: 3, cols: 2, tip: 'Six panels' },
+  { rows: 4, cols: 2, tip: 'Eight panels' },
+];
 
 const ICON_SIZE = 18;
 
@@ -1374,7 +1385,7 @@ let colorPanelEl: HTMLElement | undefined;
 export const setColorPanelEl = (el: HTMLElement): void => {
   colorPanelEl = el;
 };
-const colorDrag = createFloatDrag(
+export const colorDrag = createFloatDrag(
   () => colorPanelEl,
   (pos) => {
     if (placement('color').kind === 'dock') setPlacement('color', { kind: 'home' });
@@ -1396,9 +1407,9 @@ const colorDrag = createFloatDrag(
 /** Title + picker — shared by the anchored/floating popover and a dock section. */
 export const ColorPanelBody: Component<{ docked?: boolean }> = (props) => (
   <>
-    <div class="toolbar__color-title" onPointerDown={colorDrag.down}>
-      <GripHorizontal size={14} class="toolbar__color-grip" />
-      <span>Color</span>
+    <div class="toolbar__color-title panel-title" onPointerDown={colorDrag.down}>
+      <GripHorizontal size={14} class="toolbar__color-grip panel-title__grip" />
+      <span class="panel-title__name">Color</span>
       <Show when={!props.docked && colorState.pickerPos}>
         <button
           class="button button--icon toolbar__color-redock"
@@ -1422,7 +1433,7 @@ let brushPanelEl: HTMLDivElement | undefined;
 export const setBrushPanelEl = (el: HTMLDivElement): void => {
   brushPanelEl = el;
 };
-const brushDrag = createFloatDrag(
+export const brushDrag = createFloatDrag(
   () => brushPanelEl,
   (pos) => setPanelFloat('brush', pos),
   {
@@ -1444,15 +1455,15 @@ const brushDrag = createFloatDrag(
 export const BrushPanelBody: Component = () => (
   <>
     <header
-      class="brush-panel__head brush-panel__head--drag"
+      class="brush-panel__head brush-panel__head--drag panel-title"
       onPointerDown={(e) => {
         if (!isCompact()) brushDrag.down(e); // compact keeps the popover
       }}
     >
-      <span class="brush-panel__title">Brush</span>
+      <span class="brush-panel__title panel-title__name">Brush</span>
       <Show when={placement('brush').kind === 'dock' && !isCompact()}>
         <button
-          class="brush-panel__icon"
+          class="brush-panel__icon panel-title__collapse"
           data-tip="Collapse to title (accordion)"
           aria-label="Collapse brush section"
           onClick={() => toggleDockCollapsed('brush')}
@@ -1480,7 +1491,7 @@ export const BrushPanelBody: Component = () => (
       </button>
       <Show when={placement('brush').kind === 'dock'}>
         <button
-          class="brush-panel__icon"
+          class="brush-panel__icon panel-title__close"
           data-tip="Close"
           aria-label="Close brush panel"
           onClick={() => setBrushPanelOpen(false)}
@@ -1933,6 +1944,32 @@ const Toolbar: Component<{
           >
             <PaintBucket size={ICON_SIZE} />
           </button>
+        </div>
+      </Show>
+
+      {/* Panel (manga) options. The grid presets used to live in the Layers
+          panel header, where they had nothing to do with layers and crowded
+          out the controls that did (artist feedback round 11). Here they show
+          only while the Panel tool is picked, so they cost nothing the rest of
+          the time — and they sit beside the drag-to-draw half of the same
+          tool. `createPanelGrid` is unchanged (docs/manga-spec.md P6). */}
+      <Show when={toolState.tool === 'panel'}>
+        <div class="toolbar__group" role="group" aria-label="Panel layout">
+          <span class="toolbar__label">Grid</span>
+          <div class="toolbar__seg">
+            <For each={PANEL_LAYOUTS}>
+              {(l) => (
+                <button
+                  class="button button--icon toolbar__panel-grid"
+                  data-tip={l.tip}
+                  aria-label={l.tip}
+                  onClick={() => createPanelGrid(l.rows, l.cols)}
+                >
+                  {l.rows}×{l.cols}
+                </button>
+              )}
+            </For>
+          </div>
         </div>
       </Show>
 

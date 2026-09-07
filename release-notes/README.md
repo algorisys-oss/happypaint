@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.177.0](0.177.0.md) — Align & distribute, tabbed panels, a tidier Layers header
 - [0.176.6](0.176.6.md) — the help catches up on alpha lock
 - [0.176.5](0.176.5.md) — Alpha lock keeps your blend mode
 - [0.176.4](0.176.4.md) — About HappyPaint: who made it, and the artists who test it

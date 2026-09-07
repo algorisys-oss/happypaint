@@ -1814,6 +1814,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       resizeCanvas: (w, h, dx, dy, extend) => engine.resizeCanvas(w, h, dx, dy, extend),
       trimToArtwork: () => engine.trimToArtwork(),
       artworkBounds: () => engine.artworkBounds(),
+      layerContentBounds: (ids) => engine.layerContentBounds(ids),
+      selectionBounds: () => engine.selectionBounds(),
+      alignLayers: (offsets) => engine.alignLayers(offsets),
       scaleImage: (w, h) => engine.scaleImage(w, h),
     });
 

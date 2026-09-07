@@ -14,7 +14,8 @@ import type { FloatPos } from '../state/dock-store';
  * because it renders from the store position being updated.
  *
  * `onDrop` fires on release with the raw event — callers use it for
- * dock-zone snaps.
+ * dock-zone snaps. `begin` is `down` without the button guard, for a caller
+ * that has already decided the gesture is a drag (the dock's tab strip).
  */
 export function createFloatDrag(
   getEl: () => HTMLElement | null | undefined,
@@ -43,9 +44,15 @@ export function createFloatDrag(
     opts.onDrop?.(e);
   };
 
-  const down = (e: PointerEvent): void => {
+  /**
+   * Start dragging from `e` without the interactive-element guard below.
+   * The dock's tab strip uses this: it has already decided the gesture is a
+   * drag (the pointer passed a threshold), and by then the event's target is
+   * whatever happens to sit under the cursor — which may well be a button,
+   * and would abort a drag the user has visibly begun.
+   */
+  const begin = (e: PointerEvent): void => {
     if (activeId !== null) return;
-    if ((e.target as HTMLElement).closest('button, input, select')) return;
     const el = getEl();
     if (!el) return;
     e.preventDefault();
@@ -59,5 +66,11 @@ export function createFloatDrag(
     setPos({ x: r.left, y: r.top }); // pin the current spot, then float & follow
   };
 
-  return { down, isDragging: () => activeId !== null };
+  const down = (e: PointerEvent): void => {
+    // Buttons inside the title stay clickable.
+    if ((e.target as HTMLElement).closest('button, input, select')) return;
+    begin(e);
+  };
+
+  return { down, begin, isDragging: () => activeId !== null };
 }

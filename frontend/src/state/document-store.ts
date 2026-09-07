@@ -144,6 +144,19 @@ export interface DocumentHandler {
   trimToArtwork(): boolean;
   /** Tight document-space bounds of the visible artwork (null = empty doc). */
   artworkBounds(): { x: number; y: number; width: number; height: number } | null;
+  /** Tight bounds of each named layer's content (empty layers are omitted). */
+  layerContentBounds(ids: readonly string[]): { id: string; bounds: DocRect }[];
+  /** Bounds of the live selection, or null when nothing is selected. */
+  selectionBounds(): DocRect | null;
+  /** Move each layer by its own delta as one undo step. False = nothing moved. */
+  alignLayers(offsets: readonly { id: string; dx: number; dy: number }[]): boolean;
+}
+
+export interface DocRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export type SaveStatus = 'saved' | 'saving' | 'dirty' | 'error';
@@ -344,6 +357,11 @@ export const scaleImage = (width: number, height: number): void =>
 export const trimToArtwork = (): boolean => handler?.trimToArtwork() ?? false;
 export const artworkBounds = (): { x: number; y: number; width: number; height: number } | null =>
   handler?.artworkBounds() ?? null;
+export const layerContentBounds = (ids: readonly string[]): { id: string; bounds: DocRect }[] =>
+  handler?.layerContentBounds(ids) ?? [];
+export const selectionBounds = (): DocRect | null => handler?.selectionBounds() ?? null;
+export const alignLayers = (offsets: readonly { id: string; dx: number; dy: number }[]): boolean =>
+  handler?.alignLayers(offsets) ?? false;
 export const createTextLayer = (spec: TextSpec): string | null =>
   handler?.createTextLayer(spec) ?? null;
 export const addTextObject = (id: string, spec: TextSpec): void =>

@@ -135,6 +135,8 @@ interface UiState {
   referenceOpen: boolean;
   /** Palette management panel (cards, import/export, from-image). */
   palettesOpen: boolean;
+  /** Align & distribute panel (moves whole layers by their content bounds). */
+  alignOpen: boolean;
   /** Procreate-style copy/cut/paste pill menu (three-finger swipe down). */
   copyPasteOpen: boolean;
   toolbar: ToolbarLayout;
@@ -162,6 +164,7 @@ const [state, setState] = createStore<UiState>({
   docPropsOpen: false,
   referenceOpen: false,
   palettesOpen: false,
+  alignOpen: false,
   copyPasteOpen: false,
   toolbar: loadToolbar(),
   notice: null,
@@ -266,6 +269,10 @@ export function toggleReference(open?: boolean): void {
 
 export function togglePalettes(open?: boolean): void {
   setState('palettesOpen', (current) => open ?? !current);
+}
+
+export function toggleAlignPanel(open?: boolean): void {
+  setState('alignOpen', (current) => open ?? !current);
 }
 
 export function toggleCopyPaste(open?: boolean): void {
