@@ -20,8 +20,7 @@ import {
 } from '../../state/document-store';
 import { selectedLayerIds, transformableIds } from '../../state/layer-selection';
 import {
-  dockInsertIndex,
-  dropDockSide,
+  applyPanelDrop,
   panelDropPreview,
   placement,
   setDockPreview,
@@ -103,8 +102,7 @@ export const alignDrag = createFloatDrag(
     onMove: (e) => setDockPreview(panelDropPreview(e, alignPanelEl)),
     onDrop: (e) => {
       setDockPreview(null);
-      const side = dropDockSide(e, alignPanelEl);
-      if (side) setPlacement('align', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+      applyPanelDrop('align', e, alignPanelEl);
     },
   },
 );

@@ -3231,6 +3231,19 @@ select.toolbar__fill-select {
 
 /* Live dock target while dragging any panel: an edge band showing where the
    drop would dock (either the pointer entering it or the panel hugging it). */
+/* Tab-join target: the pointer is over a docked panel's header, so releasing
+   here joins this side's panels as tabs rather than stacking a new section.
+   The whole dock is outlined (the drop lands on the SIDE, not on the one
+   header under the cursor) and every header lights up to say why. */
+.dock--tab-target {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dock--tab-target .dock__tabs,
+.dock--tab-target .panel-title,
+.dock--tab-target .dock__section-strip {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
 .dock-drop-hint {
   position: fixed;
   top: 0;

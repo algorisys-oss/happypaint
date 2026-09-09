@@ -6,6 +6,9 @@ import BoxSelect from 'lucide-solid/icons/box-select';
 import Check from 'lucide-solid/icons/check';
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste';
 import Contrast from 'lucide-solid/icons/contrast';
+import CopyPlus from 'lucide-solid/icons/copy-plus';
+import CopyMinus from 'lucide-solid/icons/copy-minus';
+import Blend from 'lucide-solid/icons/blend';
 import Sparkles from 'lucide-solid/icons/sparkles';
 import Copy from 'lucide-solid/icons/copy';
 import Eraser from 'lucide-solid/icons/eraser';
@@ -93,7 +96,7 @@ import {
   type LayerFilterKind,
 } from '../../state/layer-filter';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { applyPanelDrop, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
@@ -1286,6 +1289,29 @@ const LayerMenu: Component = () => {
                     label="Select pixels"
                     onSelect={() => selectLayerOpaque(node().id, 'replace')}
                   />
+                  {/* The other three booleans the thumbnail's Ctrl-click modifiers
+                      give (+Shift add, +Alt subtract, +Shift+Alt intersect). They
+                      are here because the modifier path needs a keyboard: on a
+                      tablet there was no way to subtract a layer's pixels from the
+                      selection at all. Shown only with a selection to combine
+                      with — against nothing they would all mean "replace". */}
+                  <Show when={selectionState.active}>
+                    <MenuItem
+                      icon={<CopyPlus size={ICON} />}
+                      label="Add to selection"
+                      onSelect={() => selectLayerOpaque(node().id, 'add')}
+                    />
+                    <MenuItem
+                      icon={<CopyMinus size={ICON} />}
+                      label="Subtract from selection"
+                      onSelect={() => selectLayerOpaque(node().id, 'subtract')}
+                    />
+                    <MenuItem
+                      icon={<Blend size={ICON} />}
+                      label="Intersect with selection"
+                      onSelect={() => selectLayerOpaque(node().id, 'intersect')}
+                    />
+                  </Show>
                   <Show when={node().texts?.length}>
                     <MenuItem
                       icon={<Type size={ICON} />}
@@ -1458,8 +1484,7 @@ export const layersDrag = createFloatDrag(
     onMove: (e) => setDockPreview(panelDropPreview(e, panelEl)),
     onDrop: (e) => {
       setDockPreview(null);
-      const side = dropDockSide(e, panelEl);
-      if (side) setPlacement('layers', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+      applyPanelDrop('layers', e, panelEl);
     },
   },
 );

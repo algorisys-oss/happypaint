@@ -18,7 +18,7 @@ import {
 import { pushRecent, setHex } from '../../state/color-store';
 import { toggleReference } from '../../state/ui-store';
 import { createFloatDrag } from '../../utils/float-drag';
-import { dockInsertIndex, dropDockSide, panelDropPreview, placement, setDockPreview, setPlacement } from '../../state/dock-store';
+import { applyPanelDrop, panelDropPreview, placement, setDockPreview, setPlacement } from '../../state/dock-store';
 import './reference-window.css';
 
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
@@ -54,8 +54,7 @@ export const refDrag = createFloatDrag(
     onMove: (e) => setDockPreview(panelDropPreview(e, refPanelEl)),
     onDrop: (e) => {
       setDockPreview(null);
-      const side = dropDockSide(e, refPanelEl);
-      if (side) setPlacement('reference', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+      applyPanelDrop('reference', e, refPanelEl);
     },
   },
 );

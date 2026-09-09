@@ -270,6 +270,56 @@ export function dropDockSide(e: PointerEvent, el?: HTMLElement | null): DockSide
   return null;
 }
 
+/** A docked panel header's screen rect, tagged with the side it belongs to. */
+export interface HeadRect {
+  side: DockSide;
+  rect: { left: number; top: number; right: number; bottom: number };
+}
+
+/**
+ * Photoshop's own gesture, and the one an artist reaches for first (round 12:
+ * "unable to … combine them as tabs"): dropping a panel ON another docked
+ * panel's header JOINS that side as tabs, instead of stacking under it. Pure
+ * over the rects so it is testable without a DOM; `dockTabDropSide` collects
+ * them.
+ */
+export function tabDropSide(x: number, y: number, heads: readonly HeadRect[]): DockSide | null {
+  for (const h of heads) {
+    const r = h.rect;
+    if (r.right > r.left && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return h.side;
+  }
+  return null;
+}
+
+/**
+ * Every header a drop can land on: each docked panel's title row, a collapsed
+ * section's strip, and (in tab mode) the tab strip itself. Read from the DOM
+ * rather than `elementFromPoint`, because the dragged panel follows the pointer
+ * and would answer every hit test with itself. It is floating by the time a
+ * drag is live, so it is never inside a `.dock--*` and never its own target.
+ */
+function dockHeadRects(): HeadRect[] {
+  const out: HeadRect[] = [];
+  for (const side of ['left', 'right'] as const) {
+    const dock = document.querySelector(`.dock--${side}`);
+    if (!dock) continue;
+    for (const el of Array.from(
+      dock.querySelectorAll('.dock__tabs, .panel-title, .dock__section-strip'),
+    )) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        out.push({ side, rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } });
+      }
+    }
+  }
+  return out;
+}
+
+/** The side a drop at `e` would JOIN as tabs (a header hit), else null. */
+export function dockTabDropSide(e: PointerEvent): DockSide | null {
+  return tabDropSide(e.clientX, e.clientY, dockHeadRects());
+}
+
 // Live drop-zone highlight while a panel drag is in flight: the editor
 // renders the edge band, and the DockZone renders an insertion line at
 // `index` — the exact section slot the panel will land in (index −1 = the
@@ -277,6 +327,8 @@ export function dropDockSide(e: PointerEvent, el?: HTMLElement | null): DockSide
 export interface DockPreview {
   side: DockSide;
   index: number;
+  /** Header drop: the panel joins that side's tab group instead of stacking. */
+  tab?: boolean;
 }
 const [preview, setPreview] = createSignal<DockPreview | null>(null);
 export const dockPreview = preview;
@@ -284,8 +336,12 @@ export function setDockPreview(p: DockPreview | null): void {
   setPreview(p);
 }
 
-/** Preview for a panel drag at `e`: dock side + the slot it would land in. */
+/** Preview for a panel drag at `e`: dock side + the slot it would land in —
+ *  or a tab join when the pointer is over a docked panel's header (index −1,
+ *  so no insertion line is drawn between sections). */
 export function panelDropPreview(e: PointerEvent, el?: HTMLElement | null): DockPreview | null {
+  const join = dockTabDropSide(e);
+  if (join) return { side: join, index: -1, tab: true };
   const side = dropDockSide(e, el);
   return side ? { side, index: dockInsertIndex(side, e.clientY) } : null;
 }
@@ -318,6 +374,28 @@ export function activeDockTab(side: DockSide, openIds: readonly DockPanelId[]): 
 export function setActiveDockTab(side: DockSide, id: DockPanelId): void {
   setLayout('activeTab', side, id);
   persist();
+}
+
+/**
+ * Land a dragged panel — the whole drop decision, shared by every panel's
+ * `onDrop` (they all used to carry the same three lines).
+ *
+ * A drop on a docked panel's HEADER joins that side as tabs and shows the
+ * panel you just dropped; anything else falls back to the edge band's
+ * insertion slot. Joining only turns tab mode on when something is already
+ * docked there — a lone panel in a tab strip is a title bar that costs a row.
+ */
+export function applyPanelDrop(id: DockPanelId, e: PointerEvent, el?: HTMLElement | null): void {
+  const join = dockTabDropSide(e);
+  if (join) {
+    const others = panelsDockedTo(join).filter((p) => p !== id);
+    setPlacement(id, { kind: 'dock', side: join }, others.length);
+    if (others.length) setDockTabbed(join, true);
+    setActiveDockTab(join, id);
+    return;
+  }
+  const side = dropDockSide(e, el);
+  if (side) setPlacement(id, { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
 }
 
 /** Accordion: is this docked section collapsed to its title strip? */

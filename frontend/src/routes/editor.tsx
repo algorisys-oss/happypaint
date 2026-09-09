@@ -1235,8 +1235,10 @@ const Editor: Component = () => {
               <Show when={!uiState.chromeHidden && !isCompact()}>
                 <DockZone side="right" />
               </Show>
-              {/* Live dock target: shows where a dragged panel would land. */}
-              <Show when={dockPreview()}>
+              {/* Live dock target: shows where a dragged panel would land. A
+                  tab join has its own highlight on the dock's headers, so the
+                  edge band would only point at the wrong thing. */}
+              <Show when={dockPreview() && !dockPreview()?.tab}>
                 <div
                   class="dock-drop-hint"
                   classList={{

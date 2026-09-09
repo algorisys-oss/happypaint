@@ -264,10 +264,16 @@ const Docs: Component = () => {
               (Compact/phone layouts keep their slide-in drawers instead.)
             </li>
             <li>
-              <strong>Tabbed panels</strong> — with two or more panels docked to
-              one side, a <strong>Tabs</strong> button appears at the foot of
-              that dock. Press it and they stop stacking and share a single{' '}
-              <strong>tab strip</strong> instead, Photoshop style: one panel
+              <strong>Tabbed panels</strong> — drag a panel and drop it{' '}
+              <strong>on another docked panel's header</strong> (its title row,
+              or the tab strip if that side already has one) and the two join
+              as tabs, the way Photoshop does it: the dock outlines itself and
+              its headers light up while you hover, and the panel you dropped
+              is the tab left showing. The same thing without a drag: with two
+              or more panels docked to one side, a <strong>Tabs</strong> button
+              sits at the foot of that dock. Either way they stop stacking and
+              share a single{' '}
+              <strong>tab strip</strong>, Photoshop style: one panel
               showing, the rest one click away. That gives the whole height of
               the side to whichever panel you are actually using — worth it for
               a long layer stack on a laptop. The icon at the end of the strip
@@ -842,6 +848,7 @@ const Docs: Component = () => {
               { k: 'Search & filter', v: 'The magnifier in the panel header opens a search box: type to narrow the list by layer name. The funnel beside it filters by kind (paint, text, vector path, adjustment, group, has-a-mask) and by attribute (locked, hidden, clipped, alpha-locked, masked, blend ≠ Normal, selected). Kinds and attributes are OR-ed within each list and AND-ed across them, so "text or adjustment, locked" is one filter. A group comes through whenever it matches or any layer inside it does. Reordering is off while a filter is on — a drop position means nothing when the row above isn\'t the layer above.' },
               { k: 'Select several layers', v: 'Ctrl/⌘-click a row to add or remove it, Shift-click to take everything between — or swipe a row right on touch. The bar above the list then acts on the whole set: Group, Merge, Duplicate, Lock, Hide, Delete. Dragging any selected row’s grip reorders them all together, and each action is a single undo step. The Move tool works on the whole set too: pick several layers, press V, and they move, scale, rotate, flip, distort or warp as one — each layer stays its own layer, nothing is flattened. Hidden and locked layers sit it out; selecting a group transforms what is inside it.' },
               { k: 'Actions', v: 'Add, duplicate, merge down, clear, delete, reorder (drag the grip), rename (double-click), and “Select pixels” (selection from the layer’s opaque pixels). Most of these also work on several layers at once.' },
+              { k: 'Select pixels, combined', v: 'Ctrl/⌘-click a layer’s thumbnail selects its opaque pixels; hold Shift to add them to the selection, Alt to subtract them, Shift+Alt to keep only the overlap — Photoshop’s own modifiers, and the quickest way to refine a selection against artwork you have already painted. With a selection live, the same four sit in the layer’s right-click menu as Add / Subtract / Intersect, which is how you reach them on a tablet with no keyboard.' },
               { k: 'Merge visible', v: 'Combine all visible layers into a new “Merged” layer on top, leaving the originals intact (Photoshop “Stamp Visible”). The panel header’s ⋯ menu → Merge visible, or Ctrl/⌘+Shift+Alt+E.' },
               { k: 'Flatten image', v: 'Collapse the whole document into one layer, discarding the rest (hidden layers included). In any layer’s ⋯ menu. One undo step.' },
             ]}

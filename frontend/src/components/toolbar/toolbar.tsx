@@ -241,7 +241,7 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
-import { dockInsertIndex, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
+import { applyPanelDrop, dockTabDropSide, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   addGuide,
@@ -1395,11 +1395,10 @@ export const colorDrag = createFloatDrag(
     onMove: (e) => setDockPreview(panelDropPreview(e, colorPanelEl)),
     onDrop: (e) => {
       setDockPreview(null);
-      const side = dropDockSide(e, colorPanelEl);
-      if (side) {
-        setPickerPos(null); // docked ⇒ not floating
-        setPlacement('color', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
-      }
+      // Docked ⇒ not floating (the picker keeps its own position store), for a
+      // tab join onto a panel header just as much as for an edge drop.
+      if (dockTabDropSide(e) || dropDockSide(e, colorPanelEl)) setPickerPos(null);
+      applyPanelDrop('color', e, colorPanelEl);
     },
   },
 );
@@ -1440,8 +1439,7 @@ export const brushDrag = createFloatDrag(
     onMove: (e) => setDockPreview(panelDropPreview(e, brushPanelEl)),
     onDrop: (e) => {
       setDockPreview(null);
-      const side = dropDockSide(e, brushPanelEl);
-      if (side) setPlacement('brush', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+      applyPanelDrop('brush', e, brushPanelEl);
     },
   },
 );

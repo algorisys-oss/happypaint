@@ -182,6 +182,12 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
     return p && p.side === props.side && p.index >= 0 ? Math.min(p.index, openIds().length) : null;
   };
 
+  /** A drag hovering a header on THIS side: releasing joins it as tabs. */
+  const tabHint = (): boolean => {
+    const p = dockPreview();
+    return !!p?.tab && p.side === props.side;
+  };
+
   // Window-level listeners (not pointer capture): the handles are a few px
   // wide and the pointer leaves them immediately.
   const onWidthDown = (e: PointerEvent) => {
@@ -241,7 +247,11 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
     <Show when={openIds().length > 0}>
       <div
         class="dock"
-        classList={{ 'dock--left': props.side === 'left', 'dock--right': props.side === 'right' }}
+        classList={{
+          'dock--left': props.side === 'left',
+          'dock--right': props.side === 'right',
+          'dock--tab-target': tabHint(),
+        }}
         style={{ width: `${dockWidth(props.side)}px` }}
       >
         <div class="dock__resize" aria-label="Resize dock" onPointerDown={onWidthDown} />

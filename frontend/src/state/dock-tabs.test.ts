@@ -6,7 +6,9 @@ import {
   resetPanelLayout,
   setActiveDockTab,
   setDockTabbed,
+  tabDropSide,
   type DockPanelId,
+  type HeadRect,
 } from './dock-store';
 
 /**
@@ -77,5 +79,47 @@ describe('panel ids', () => {
 
   test('every id is unique — a duplicate would make two sections share a slot', () => {
     expect(new Set(DOCK_PANEL_IDS).size).toBe(DOCK_PANEL_IDS.length);
+  });
+});
+
+/**
+ * Drag-a-panel-onto-a-header → tab join (v0.177.1). `tabDropSide` is the pure
+ * half of that hit test; the DOM half only collects the rects. Getting it
+ * wrong either eats an ordinary edge dock (a false positive anywhere over the
+ * dock) or leaves the gesture dead, which is what round 12 reported.
+ */
+const head = (side: 'left' | 'right', left: number, top: number, right: number, bottom: number): HeadRect => ({
+  side,
+  rect: { left, top, right, bottom },
+});
+
+describe('tabDropSide', () => {
+  const heads = [head('right', 1160, 40, 1440, 68), head('left', 0, 40, 280, 68)];
+
+  test('a point inside a header joins that header\'s side', () => {
+    expect(tabDropSide(1300, 50, heads)).toBe('right');
+    expect(tabDropSide(140, 50, heads)).toBe('left');
+  });
+
+  test('the body below a header is not a join — that is an ordinary dock drop', () => {
+    expect(tabDropSide(1300, 400, heads)).toBeNull();
+  });
+
+  test('the edges of a header count (a drop right on the boundary still joins)', () => {
+    expect(tabDropSide(1160, 40, heads)).toBe('right');
+    expect(tabDropSide(1440, 68, heads)).toBe('right');
+  });
+
+  test('a pixel outside is not a join', () => {
+    expect(tabDropSide(1159, 50, heads)).toBeNull();
+    expect(tabDropSide(1300, 69, heads)).toBeNull();
+  });
+
+  test('no headers (nothing docked) never joins', () => {
+    expect(tabDropSide(1300, 50, [])).toBeNull();
+  });
+
+  test('a zero-width header is ignored — a hidden panel is not a drop target', () => {
+    expect(tabDropSide(0, 50, [head('left', 0, 40, 0, 68)])).toBeNull();
   });
 });

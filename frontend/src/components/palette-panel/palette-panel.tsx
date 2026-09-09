@@ -28,8 +28,7 @@ import { extractPaletteColors } from '../../engine/color/median-cut';
 import { flashNotice, togglePalettes } from '../../state/ui-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
-  dockInsertIndex,
-  dropDockSide,
+  applyPanelDrop,
   panelDropPreview,
   placement,
   setDockPreview,
@@ -83,8 +82,7 @@ export const palDrag = createFloatDrag(
     onMove: (e) => setDockPreview(panelDropPreview(e, palPanelEl)),
     onDrop: (e) => {
       setDockPreview(null);
-      const side = dropDockSide(e, palPanelEl);
-      if (side) setPlacement('palettes', { kind: 'dock', side }, dockInsertIndex(side, e.clientY));
+      applyPanelDrop('palettes', e, palPanelEl);
     },
   },
 );
