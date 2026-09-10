@@ -87,11 +87,13 @@ describe('object-spec carriers', () => {
       holdFrames: /animMetaOf\(source\)/,
       animStart: /animMetaOf\(source\)/,
       animRole: /animMetaOf\(source\)/,
+      colorLabel: /labelMetaOf\(source\)/,
       // Groups are rejected before any copying starts, so a group-only field is
       // out of scope by construction.
       animTrack: /isGroup\(loc\.node\)\) return/,
       children: /isGroup\(loc\.node\)\) return/,
       panel: /isGroup\(loc\.node\)\) return/,
+      collapsed: /isGroup\(loc\.node\)\) return/,
     };
 
     // The list `layerMeta` publishes — everything the rest of the app is told a
@@ -160,6 +162,7 @@ describe('serializeLayer persists every field that defines a layer', () => {
     animTrack: 'groups only — this is the layer branch; the group branch spreads animMetaOf',
     children: 'groups only, by definition',
     panel: 'groups only — the group branches spread panelMetaOf (see panel-carriers.test.ts)',
+    collapsed: 'groups only — the group branches spread labelMetaOf (see label-carriers.test.ts)',
   };
 
   test('every published field is written, or exempt with a reason', () => {
@@ -174,7 +177,9 @@ describe('serializeLayer persists every field that defines a layer', () => {
       if (exempt[f]) return false;
       // Written directly, or carried by the animation-meta spread.
       if (new RegExp(`\\b${f}\\b`).test(body)) return false;
-      return !['holdFrames', 'animStart', 'animRole'].includes(f) || !/animMetaOf\(layer\)/.test(body);
+      if (['holdFrames', 'animStart', 'animRole'].includes(f)) return !/animMetaOf\(layer\)/.test(body);
+      // Carried by the organisational spread (engine/label-meta.ts).
+      return !['colorLabel'].includes(f) || !/labelMetaOf\(layer\)/.test(body);
     });
     expect(missing).toEqual([]);
   });

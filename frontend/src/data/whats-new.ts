@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.178.0',
+    date: '2026-09-10',
+    title: 'Tidy a big layer stack',
+    items: [
+      'Groups collapse \u2014 tap the chevron on a group row to fold it away. It stays folded when you reopen the drawing.',
+      'Colour-label any layer or group: right-click a row and pick from the swatch strip. With several rows selected, the multi-select bar colours the whole set at once.',
+      'Fixed: layer thumbnails now match your canvas shape \u2014 a portrait page no longer looks squashed.',
+      'Fixed: renaming, locking, hiding or fading a layer is now saved even if you don\u2019t paint afterwards.',
+    ],
+  },
+  {
     version: '0.176.4',
     date: '2026-09-03',
     title: 'About HappyPaint',

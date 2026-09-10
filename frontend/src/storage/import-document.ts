@@ -5,6 +5,7 @@
  */
 
 import { animMetaOf } from '../engine/animation-meta';
+import { labelMetaOf } from '../engine/label-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { StoredNode } from './document-db';
 import { getDocument, putDocument, saveProject, setDocumentProject } from './document-db';
@@ -24,7 +25,7 @@ export async function decodedToStored(
     if (n.children) {
       out.push({
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n),
         children: await decodedToStored(n.children, width, height),
       });
       continue;
@@ -33,7 +34,7 @@ export async function decodedToStored(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
-      ...animMetaOf(n),
+      ...animMetaOf(n), ...labelMetaOf(n),
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
       maskEnabled: n.maskEnabled,
     };

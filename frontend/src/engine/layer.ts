@@ -35,6 +35,22 @@ export type BlendMode =
   // omitted from the layer-panel BLEND_MODES list. See engine/color/pigment.ts.
   | 'pigment';
 
+/**
+ * Layer colour label (Photoshop's set). Purely organisational — it tints the
+ * row in the Layers panel and never touches a pixel. Absent = no label.
+ */
+export type LayerColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'violet' | 'gray';
+
+export const LAYER_COLORS: readonly LayerColor[] = [
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'blue',
+  'violet',
+  'gray',
+];
+
 export interface Layer {
   /** Animation Assist: extra timeline slots this frame holds (default 1). */
   holdFrames?: number;
@@ -56,6 +72,8 @@ export interface Layer {
   clipped: boolean;
   /** Locked: pixel edits (paint/erase/smudge/fill/transform/clear) are blocked. */
   locked: boolean;
+  /** Organisational colour label; absent = none. Never affects rendering. */
+  colorLabel?: LayerColor;
   /** Alpha (transparency) lock: paint recolours only existing pixels; the
    * layer's own alpha/silhouette never changes ("preserve alpha"). */
   alphaLock: boolean;
@@ -151,6 +169,15 @@ export interface LayerGroup {
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from `outline` and never stored — only the recipe travels. */
   panel?: PanelSpec;
+  /** Organisational colour label; absent = none. Never affects rendering. */
+  colorLabel?: LayerColor;
+  /**
+   * Panel-only: the group's children are hidden in the Layers panel. Pure view
+   * state — the compositor never reads it — but it is persisted with the
+   * document, because a stack worth collapsing is one you want still collapsed
+   * when you reopen the file.
+   */
+  collapsed?: boolean;
   children: Layer[];
 }
 

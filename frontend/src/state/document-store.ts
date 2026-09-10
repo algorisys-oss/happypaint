@@ -5,6 +5,7 @@ import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
 import type { SelMode } from '../engine/selection/selection';
+import type { LayerColor } from '../engine/layer';
 
 /**
  * Document store — reactive mirror of the engine's layer stack METADATA
@@ -28,13 +29,22 @@ export interface DocumentHandler {
   setActiveLayer(id: string): void;
   setLayerProps(
     id: string,
-    props: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>>,
+    props: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>> & {
+      /** `null` clears the label; absent leaves it alone. */
+      colorLabel?: LayerColor | null;
+    },
   ): void;
+  /** Collapse/expand a group in the panel. Not undoable — it is a view, not an edit. */
+  setGroupCollapsed(id: string, collapsed: boolean): void;
   /** Apply a metadata change and push one undo entry (UI passes the pre-gesture `before`). */
   commitLayerProps(
     id: string,
-    before: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>>,
-    after: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>>,
+    before: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>> & {
+      colorLabel?: LayerColor | null;
+    },
+    after: Partial<Pick<LayerMeta, 'name' | 'visible' | 'opacity' | 'blendMode' | 'locked'>> & {
+      colorLabel?: LayerColor | null;
+    },
   ): void;
   addLayer(): void;
   deleteLayer(id: string): void;
@@ -273,6 +283,18 @@ export const groupLayer = (id: string) => handler?.groupLayer(id);
 export const groupLayers = (ids: string[]) => handler?.groupLayers(ids);
 export const ungroupLayer = (id: string) => handler?.ungroupLayer(id);
 export const toggleClipped = (id: string) => handler?.toggleClipped(id);
+export const setGroupCollapsed = (id: string, collapsed: boolean) =>
+  handler?.setGroupCollapsed(id, collapsed);
+
+/**
+ * Set (or clear, with `null`) a layer's or group's colour label, undoably.
+ * `before` is read off the current metadata so a menu pick is one history step.
+ */
+export function setLayerColor(id: string, color: LayerColor | null): void {
+  const meta = findLayerMeta(id);
+  if (!meta) return;
+  handler?.commitLayerProps(id, { colorLabel: meta.colorLabel ?? null }, { colorLabel: color });
+}
 export const toggleAlphaLock = (id: string) => handler?.toggleAlphaLock(id);
 export const toggleMetallic = (id: string) => handler?.toggleMetallic(id);
 export const setLayerMetallic = (id: string, strength: number) => handler?.setLayerMetallic(id, strength);

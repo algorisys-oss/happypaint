@@ -26,7 +26,7 @@ import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect } from './history/tile-grid';
 import { getGrain, grainTile } from './brush/brush-grain';
-import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
+import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
 import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
@@ -73,6 +73,7 @@ import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
 import type { PathSpec, Subpath } from './stroke/bezier-path';
 import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
+import { labelMetaOf } from './label-meta';
 import { PanelRenderer } from './panel/panel-renderer';
 import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPolygonByLine } from './panel/panel-geometry';
 
@@ -117,6 +118,9 @@ export interface InitialNode {
   animTrack?: boolean;
   animStart?: number;
   animRole?: 'background' | 'foreground';
+  /** Organisational metadata (engine/label-meta.ts); absent on older saves. */
+  colorLabel?: LayerColor;
+  collapsed?: boolean;
   bitmap?: ImageBitmap;
   /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
    *  save-cache so the first autosave after open re-encodes nothing. */
@@ -199,6 +203,14 @@ export interface PaintEngineOptions {
   onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
   /** Called whenever the layer stack (metadata) changes. */
   onLayersChanged?: (layers: LayerMeta[], activeLayerId: string | null) => void;
+  /**
+   * Called when layer METADATA changed and no pixel did — a rename, a lock, a
+   * colour label, a group collapse. Separate from `onContentChanged` on
+   * purpose: that one re-renders every thumbnail, which during an opacity-slider
+   * drag would mean a GPU readback per row per frame. This just says "the
+   * document differs from what is on disk", so the host can schedule a save.
+   */
+  onMetaChanged?: () => void;
   /** Called whenever layer pixel content changes (thumbnails refresh). */
   onContentChanged?: () => void;
   /**
@@ -248,6 +260,10 @@ export interface LayerMeta {
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
+  /** Organisational colour label (engine/label-meta.ts); absent = none. */
+  colorLabel?: LayerColor;
+  /** Groups only: children hidden in the panel. View state, but persisted. */
+  collapsed?: boolean;
   children?: LayerMeta[];
   /** Present & non-empty ⇒ a text (vector/object) layer; the editable objects. */
   texts?: TextSpec[];
@@ -305,6 +321,10 @@ export interface SerializedNode {
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
+  /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
+   *  collapsed (groups). Additive keys — an older reader ignores them. */
+  colorLabel?: LayerColor;
+  collapsed?: boolean;
   children?: SerializedNode[];
 }
 
@@ -360,6 +380,10 @@ export interface FileLayerData {
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
+  /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
+   *  collapsed (groups). Additive keys — an older reader ignores them. */
+  colorLabel?: LayerColor;
+  collapsed?: boolean;
   children?: FileLayerData[];
 }
 
@@ -3108,7 +3132,7 @@ export class PaintEngine {
       case 'deleteLayer': this.deleteLayer(a.id as string); break;
       case 'clearLayer': this.clearLayer(a.id as string); break;
       case 'setActiveLayer': this.setActiveLayer(a.id as string); break;
-      case 'setLayerProps': this.setLayerProps(a.id as string, a.props as Partial<LayerMeta> & { locked?: boolean }); break;
+      case 'setLayerProps': this.setLayerProps(a.id as string, a.props as Partial<LayerMeta> & { locked?: boolean; colorLabel?: LayerColor | null }); break;
       case 'undo': this.undo(); break;
       case 'redo': this.redo(); break;
 
@@ -3305,6 +3329,8 @@ export class PaintEngine {
       animRole: n.animRole,
       children: isGroup(n) ? n.children.map(meta) : undefined,
       panel: isGroup(n) ? n.panel : undefined,
+      colorLabel: n.colorLabel,
+      collapsed: isGroup(n) ? n.collapsed : undefined,
       texts: isGroup(n) ? undefined : n.texts,
       paths: isGroup(n) ? undefined : n.paths,
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
@@ -3321,11 +3347,29 @@ export class PaintEngine {
     this.emitLayers();
   }
 
+  /**
+   * Collapse / expand a group in the Layers panel.
+   *
+   * Deliberately NOT undoable and NOT recorded: twirling a group open is a way
+   * of looking at the document, not a change to it, and putting it on the undo
+   * stack would mean Ctrl+Z stepping back through folds instead of through
+   * brush strokes. It still persists (see `label-meta.ts`), so it survives a
+   * save — the same split Photoshop and Krita make.
+   */
+  setGroupCollapsed(id: string, collapsed: boolean): void {
+    const node = this.findNode(id)?.node;
+    if (!node || !isGroup(node)) return;
+    node.collapsed = collapsed || undefined; // absent = expanded; keeps saves clean
+    this.emitLayers();
+    this.options.onMetaChanged?.();
+  }
+
   /** Live property tweak (opacity slider, visibility, blend, rename). No history. */
   setLayerProps(
     id: string,
     props: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & {
       locked?: boolean;
+      colorLabel?: LayerColor | null;
     },
   ): void {
     if (!this.findNode(id)) return;
@@ -3338,15 +3382,27 @@ export class PaintEngine {
     id: string,
     props: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & {
       locked?: boolean;
+      colorLabel?: LayerColor | null;
     },
   ): void {
     const node = this.findNode(id)?.node;
     if (!node) return;
-    const { locked, ...rest } = props;
+    const { locked, colorLabel, ...rest } = props;
     Object.assign(node, rest);
     // `locked` lives on paint layers only — never stamp it onto a group.
     if (locked !== undefined && !isGroup(node)) node.locked = locked;
+    // A colour label rides BOTH kinds, and clearing it is `null` on the wire so
+    // the key survives the round trip: a plain `undefined` would be dropped by
+    // the `...rest` spread above and by `record()`'s JSON, leaving "no label"
+    // indistinguishable from "don't touch the label" — and un-labelling a row
+    // would silently do nothing.
+    if (colorLabel !== undefined) node.colorLabel = colorLabel ?? undefined;
     this.emitLayers();
+    // Metadata-only changes reached the UI and the renderer but never the
+    // autosave: `onContentChanged` (which schedules the save) fires only for
+    // pixels, so a rename, a lock, a hide or an opacity tweak with no stroke
+    // after it was silently lost on reload. Colour labels ride this same path.
+    this.options.onMetaChanged?.();
     this.options.onNeedsRender?.();
   }
 
@@ -3358,8 +3414,8 @@ export class PaintEngine {
    */
   commitLayerProps(
     id: string,
-    before: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & { locked?: boolean },
-    after: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & { locked?: boolean },
+    before: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & { locked?: boolean; colorLabel?: LayerColor | null },
+    after: Partial<Pick<LayerNode, 'name' | 'visible' | 'opacity' | 'blendMode'>> & { locked?: boolean; colorLabel?: LayerColor | null },
   ): void {
     if (!this.findNode(id)) return;
     // No-op (e.g. drag returned to its start value) — apply but don't record history.
@@ -5211,7 +5267,9 @@ export class PaintEngine {
     // Animation metadata rides on the node, and a duplicated sheet is a sheet:
     // without this, `duplicateFrames` reset every copy's hold to 1 column and
     // dropped its background/foreground role. One place, per `animation-meta.ts`.
-    Object.assign(copy, animMetaOf(source));
+    // Same argument for the colour label: a copy of a red layer is red, and
+    // losing it here is how a labelled stack decays back into an unlabelled one.
+    Object.assign(copy, animMetaOf(source), labelMetaOf(source));
     // Object specs decide the layer's *kind*, so the copy needs them or a
     // duplicated text/path layer comes back as plain pixels with painting
     // re-enabled. Deep-copied: the two layers must edit independently.
@@ -6014,6 +6072,7 @@ export class PaintEngine {
           blendMode: node.blendMode,
           ...animMetaOf(node),
           ...panelMetaOf(node),
+          ...labelMetaOf(node),
           children,
         });
       } else {
@@ -6041,7 +6100,7 @@ export class PaintEngine {
           // A TRACK is a group, so the animation fields ride on groups too —
           // without them a saved exposure sheet reopens as a flipbook. Panels
           // are group-only for the same structural reason.
-          ...animMetaOf(node), ...panelMetaOf(node), children,
+          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), children,
         };
       }
       const maskPng = await this.maskToBlob(node);
@@ -6049,7 +6108,7 @@ export class PaintEngine {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
-        ...animMetaOf(node),
+        ...animMetaOf(node), ...labelMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
         maskEnabled: node.maskEnabled,
       };
@@ -6082,7 +6141,7 @@ export class PaintEngine {
       alphaLock: layer.alphaLock,
       metallic: layer.metallic,
       inheritAlpha: layer.inheritAlpha,
-      ...animMetaOf(layer),
+      ...animMetaOf(layer), ...labelMetaOf(layer),
       texts: layer.texts,
       paths: layer.paths,
       adjustmentKind: layer.adjustmentKind,
@@ -6115,7 +6174,7 @@ export class PaintEngine {
           // Same as above: the track group carries the row's identity, so it
           // has to survive the file or the timeline reopens flattened. Panels
           // ride the same branch.
-          ...animMetaOf(node), ...panelMetaOf(node), children,
+          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), children,
         };
       }
       const maskTiles = node.maskTexture ? await this.layerTiles(node, true) : undefined;
@@ -6123,7 +6182,7 @@ export class PaintEngine {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
-        ...animMetaOf(node),
+        ...animMetaOf(node), ...labelMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskTiles,
         maskEnabled: node.maskEnabled,
       };
@@ -6225,6 +6284,7 @@ export class PaintEngine {
       layer.alphaLock = s.alphaLock ?? false;
       layer.metallic = s.metallic;
       layer.inheritAlpha = s.inheritAlpha ?? false;
+      layer.colorLabel = s.colorLabel;
       layer.holdFrames = s.holdFrames;
       layer.animStart = s.animStart;
       layer.animRole = s.animRole;
@@ -6284,6 +6344,8 @@ export class PaintEngine {
       group.animStart = s.animStart;
       group.animRole = s.animRole;
       group.panel = s.panel;
+      group.colorLabel = s.colorLabel;
+      group.collapsed = s.collapsed;
       group.children = s.children.map(buildLayer);
       return group;
     });

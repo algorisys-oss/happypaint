@@ -1,5 +1,5 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
-import type { BlendMode } from '../engine/layer';
+import type { BlendMode, LayerColor } from '../engine/layer';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
@@ -79,6 +79,10 @@ export interface StoredNode {
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
+  /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
+   *  collapsed (groups). Additive — an older reader ignores the keys. */
+  colorLabel?: LayerColor;
+  collapsed?: boolean;
   /** Present ⇒ this node is a group (single-level). */
   children?: StoredNode[];
 }

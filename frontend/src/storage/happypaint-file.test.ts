@@ -55,6 +55,59 @@ async function roundTrip(nodes: FileLayerData[]) {
  * "stays absent" case below is what keeps existing files byte-identical.
  */
 /**
+ * Colour labels ride BOTH node kinds and group collapse rides groups — so this
+ * covers the layer branch and the group branch of the same container, which is
+ * exactly the split that has dropped a field here five times before. The decode
+ * side is tested as much as the encode side deliberately: the group branch of
+ * `toDecoded` was the one that forgot `labelMetaOf` while this was being built,
+ * and a writer whose reader drops the field looks identical to no persistence
+ * at all.
+ */
+describe('colour labels and group collapse survive the file', () => {
+  test('a labelled layer comes back with its colour', async () => {
+    const { nodes } = await roundTrip([leaf('a', { colorLabel: 'red' })]);
+    expect(nodes[0].colorLabel).toBe('red');
+  });
+
+  test('a labelled GROUP comes back with its colour — the other branch', async () => {
+    const { nodes } = await roundTrip([group('g', [leaf('a')], { colorLabel: 'violet' })]);
+    expect(nodes[0].colorLabel).toBe('violet');
+  });
+
+  test('a collapsed group comes back collapsed', async () => {
+    const { nodes } = await roundTrip([group('g', [leaf('a')], { collapsed: true })]);
+    expect(nodes[0].collapsed).toBe(true);
+  });
+
+  test('a child inside a group keeps its own label', async () => {
+    const { nodes } = await roundTrip([
+      group('g', [leaf('a', { colorLabel: 'green' }), leaf('b')], { collapsed: true }),
+    ]);
+    expect(nodes[0].children?.[0].colorLabel).toBe('green');
+    expect(nodes[0].children?.[1].colorLabel).toBeUndefined();
+  });
+
+  test('an unlabelled node gains no keys — older files stay byte-identical', async () => {
+    const { nodes } = await roundTrip([group('g', [leaf('a')])]);
+    expect('colorLabel' in nodes[0]).toBe(false);
+    expect('collapsed' in nodes[0]).toBe(false);
+    expect('colorLabel' in nodes[0].children![0]).toBe(false);
+  });
+
+  test('labels coexist with the animation and panel metadata on one group', async () => {
+    // Three independent one-place spreads on the same branch; a later one
+    // overwriting an earlier one would be silent.
+    const { nodes } = await roundTrip([
+      group('g', [leaf('a')], { animTrack: true, holdFrames: 4, colorLabel: 'blue', collapsed: true }),
+    ]);
+    expect(nodes[0].animTrack).toBe(true);
+    expect(nodes[0].holdFrames).toBe(4);
+    expect(nodes[0].colorLabel).toBe('blue');
+    expect(nodes[0].collapsed).toBe(true);
+  });
+});
+
+/**
  * Panels ride on GROUPS, and a group branch that forgets a field is this
  * project's most-repeated bug — `.happypaint` alone has dropped animation
  * fields at five points. So the native format gets a real round trip rather

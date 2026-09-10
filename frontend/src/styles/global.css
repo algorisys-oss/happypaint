@@ -29,6 +29,17 @@
      Deliberately NOT the checkerboard (see .doc-card__thumb). */
   --thumb-matte: #1b1b1b;
 
+  /* Layer colour labels (engine/label-meta.ts). Organisational only — they
+     tint a panel row and never a pixel. Tuned to read against the dark panel
+     at 3px wide, which is why they are not the raw named colours. */
+  --layer-label-red: #e5484d;
+  --layer-label-orange: #e8862f;
+  --layer-label-yellow: #ddb42c;
+  --layer-label-green: #3ec46d;
+  --layer-label-blue: #4c8dff;
+  --layer-label-violet: #a06cf0;
+  --layer-label-gray: #8a8a90;
+
   color-scheme: dark;
 }
 
@@ -54,6 +65,15 @@
   --checker-a: #c8c8cc;
   --checker-b: #e2e2e6;
   --thumb-matte: #ececed;
+
+  /* Darker on light: the dark-theme values wash out on a white panel. */
+  --layer-label-red: #cc3237;
+  --layer-label-orange: #c46c15;
+  --layer-label-yellow: #b08e10;
+  --layer-label-green: #2a9c55;
+  --layer-label-blue: #2f74e8;
+  --layer-label-violet: #8348d6;
+  --layer-label-gray: #75757c;
 
   color-scheme: light;
 }
@@ -3588,6 +3608,93 @@ select.toolbar__fill-select {
 .layer-row-wrap.is-selected .layer-row {
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-elevated));
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* ── Colour label ──────────────────────────────────────────────────────────
+   A 3px bar down the row's leading edge, painted INSIDE .layer-row so it rides
+   the swipe transform with the row rather than sitting behind it. A selected
+   row already draws an accent bar in that lane, so the label steps aside by its
+   own width instead of fighting it — both read at once. */
+.layer-row-wrap.has-label .layer-row::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--layer-label);
+  pointer-events: none;
+}
+
+.layer-row-wrap.has-label.is-selected .layer-row::after {
+  left: 3px;
+}
+
+/* ── Group collapse twirl ──────────────────────────────────────────────────
+   Narrower than a normal icon button: it sits ahead of the grip, and the row
+   is already tight. Paint layers get `--twirl-spacer` of the same width so a
+   layer's grip lines up with a group's, indent unchanged. */
+.layer-row__twirl,
+.layer-row__twirl-spacer {
+  flex: 0 0 auto;
+  width: 16px;
+  min-width: 16px;
+  padding: 0;
+}
+
+.layer-row__twirl {
+  color: var(--fg-muted);
+}
+
+.layer-row__twirl:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+/* ── Colour-label swatches (layer menu + multi-select bar) ── */
+.layer-colors {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.layer-colors__swatch {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  cursor: pointer;
+  /* No background of its own — the inline style carries the label colour. */
+  background: transparent;
+  color: var(--fg-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.layer-colors__swatch:hover {
+  transform: scale(1.15);
+}
+
+/* The current label reads as chosen without changing size (which would reflow
+   the strip): a ring in the panel's own foreground colour, clear on any swatch. */
+.layer-colors__swatch.is-current {
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 3px var(--fg);
+}
+
+.layer-colors__swatch--none {
+  background: var(--bg);
+}
+
+.layer-menu__swatches {
+  padding: 0.35rem 0.55rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.layer-panel__multibar .layer-colors {
+  flex: none;
+  padding: 0 0.15rem;
 }
 
 .layer-row__name {

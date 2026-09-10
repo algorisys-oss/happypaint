@@ -81,6 +81,7 @@ import {
   setActiveLayer,
   setNodeAnimMeta,
 } from '../../state/document-store';
+import { fitThumb } from '../../utils/thumb-fit';
 import TrackGrid from './track-grid';
 import './animation-bar.css';
 
@@ -97,8 +98,11 @@ import './animation-bar.css';
  * time so a held frame *looks* held. Two rows, two jobs.
  */
 
+/** Frame-thumbnail box; the frame is fitted inside it at the document's aspect
+ *  ratio, same as the layer panel (`fitThumb`). */
 const THUMB_W = 56;
 const THUMB_H = 42;
+const thumbSize = () => fitThumb(THUMB_W, THUMB_H, documentState.docWidth, documentState.docHeight);
 
 /** Durations offered by the timing menus, in timeline slots. */
 const DURATIONS = [1, 2, 3, 4, 6, 8, 12];
@@ -107,14 +111,22 @@ const FrameThumb: Component<{ id: string }> = (props) => {
   let ref: HTMLCanvasElement | undefined;
   createEffect(() => {
     void documentState.contentVersion; // repaint when pixels change
-    const px = layerThumbnail(props.id, THUMB_W, THUMB_H);
+    const { width, height } = thumbSize();
+    const px = layerThumbnail(props.id, width, height);
     const ctx = ref?.getContext('2d');
     if (ctx) {
-      ctx.clearRect(0, 0, THUMB_W, THUMB_H);
-      if (px) ctx.putImageData(new ImageData(px, THUMB_W, THUMB_H), 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      if (px) ctx.putImageData(new ImageData(px, width, height), 0, 0);
     }
   });
-  return <canvas ref={ref} class="anim-bar__thumb-canvas" width={THUMB_W} height={THUMB_H} />;
+  return (
+    <canvas
+      ref={ref}
+      class="anim-bar__thumb-canvas"
+      width={thumbSize().width}
+      height={thumbSize().height}
+    />
+  );
 };
 
 /**

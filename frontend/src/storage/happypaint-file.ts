@@ -1,10 +1,11 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
-import type { BlendMode } from '../engine/layer';
+import type { BlendMode, LayerColor } from '../engine/layer';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
 import { animMetaOf } from '../engine/animation-meta';
+import { labelMetaOf } from '../engine/label-meta';
 import { panelMetaOf, type PanelSpec } from '../engine/panel/panel-meta';
 import { DEFAULT_DPI, type StoredAnimation, type StoredGuides } from './document-db';
 
@@ -119,6 +120,11 @@ interface ManifestNode {
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
+  /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
+   *  collapsed (groups). Additive JSON — older readers ignore the keys, so no
+   *  format version bump. */
+  colorLabel?: LayerColor;
+  collapsed?: boolean;
   children?: ManifestNode[];
 }
 
@@ -167,6 +173,10 @@ export interface DecodedNode {
   png?: Blob;
   /** Tiled layer pixels (v7+ files); [] = blank layer. */
   tiles?: Array<{ key: number; hash?: string; png: Blob }>;
+  /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
+   *  collapsed (groups). Additive keys — an older reader ignores them. */
+  colorLabel?: LayerColor;
+  collapsed?: boolean;
   /** Tiled mask coverage (v8+ files). */
   maskTiles?: Array<{ key: number; hash?: string; png: Blob }>;
   /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
@@ -243,13 +253,13 @@ export async function encodeHappyPaint(
         blendMode: n.blendMode,
         // The decoder reads these off groups (a TRACK is a group); writing them
         // is what makes an exposure sheet survive a save (docs/animation-tracks-spec.md).
-        ...animMetaOf(n), ...panelMetaOf(n), children: n.children.map(toManifestNode),
+        ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children: n.children.map(toManifestNode),
       };
     }
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), ...labelMetaOf(n), texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
       maskEnabled: n.maskEnabled,
     };
@@ -314,7 +324,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), children: n.children.map(toDecoded),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children: n.children.map(toDecoded),
       };
     }
     const png = slice(n.chunk, 'image/png');
@@ -328,7 +338,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
-      ...animMetaOf(n),
+      ...animMetaOf(n), ...labelMetaOf(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,

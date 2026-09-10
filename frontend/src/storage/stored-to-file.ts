@@ -67,6 +67,8 @@ export function storedNodeToFile(
   if (node.animStart !== undefined) out.animStart = node.animStart;
   if (node.animRole !== undefined) out.animRole = node.animRole;
   if (node.maskEnabled !== undefined) out.maskEnabled = node.maskEnabled;
+  if (node.colorLabel !== undefined) out.colorLabel = node.colorLabel;
+  if (node.collapsed !== undefined) out.collapsed = node.collapsed;
 
   // Pixels.
   if (node.tiles) out.tiles = node.tiles.map((t) => withHash(t, node.id));

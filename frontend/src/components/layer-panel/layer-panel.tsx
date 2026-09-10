@@ -17,6 +17,8 @@ import EyeOff from 'lucide-solid/icons/eye-off';
 import Folder from 'lucide-solid/icons/folder';
 import FolderOpen from 'lucide-solid/icons/folder-open';
 import FolderPlus from 'lucide-solid/icons/folder-plus';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
+import Ban from 'lucide-solid/icons/ban';
 import GripVertical from 'lucide-solid/icons/grip-vertical';
 import Lock from 'lucide-solid/icons/lock';
 import LockOpen from 'lucide-solid/icons/lock-open';
@@ -54,6 +56,8 @@ import {
   setActiveLayer,
   setLayerProps,
   commitLayerProps,
+  setGroupCollapsed,
+  setLayerColor,
   toggleClipped,
   toggleAlphaLock,
   toggleMetallic,
@@ -98,7 +102,10 @@ import {
 import { pasteImageFromSystem } from '../../state/clipboard-store';
 import { applyPanelDrop, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { createFloatDrag } from '../../utils/float-drag';
+import { fitThumb } from '../../utils/thumb-fit';
+import { LAYER_COLOR_SWATCHES, layerColorCss } from './layer-colors';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
+import type { LayerColor } from '../../engine/layer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
 import { adjustmentsState, startAdjustment } from '../../state/adjustments-store';
@@ -130,8 +137,13 @@ const fromHex = (hex: string): [number, number, number] => {
  * those is ONE undo step, not one per layer (`batchHistory`).
  */
 
+/** Thumbnail box. The layer is fitted inside it at the DOCUMENT's aspect
+ *  ratio (`fitThumb`) — a portrait canvas stretched into this landscape box
+ *  otherwise. Every layer of a document gets the same size, so rows stay
+ *  aligned. */
 const THUMB_W = 44;
 const THUMB_H = 33;
+const thumbSize = () => fitThumb(THUMB_W, THUMB_H, documentState.docWidth, documentState.docHeight);
 const ICON = 15;
 const MENU_W = 184;
 
@@ -576,7 +588,10 @@ function flatRows(): Array<{
   for (let i = shown.length - 1; i >= 0; i--) {
     const n = shown[i];
     out.push({ id: n.id, node: n, depth: 0, parentId: null, engIndex: indexIn(n.id, real) });
-    if (n.children) {
+    // A collapsed group's children are not on screen, so they are not rows:
+    // range selection, drop resolution and the multi-select bar all read this,
+    // and every one of them would otherwise act on layers the artist can't see.
+    if (n.children && !isCollapsed(n)) {
       const realKids = real.find((x) => x.id === n.id)?.children ?? [];
       for (let j = n.children.length - 1; j >= 0; j--) {
         const c = n.children[j];
@@ -697,6 +712,20 @@ function toggleKind(k: LayerFilterKind): void {
 function toggleAttr(a: LayerFilterAttr): void {
   setFilterAttrs((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]));
 }
+/**
+ * Group collapse. The flag itself lives on the group (persisted with the
+ * document — see `engine/label-meta.ts`); this is only the rule for *honouring*
+ * it, which has one exception: while the filter bar is narrowing the list, a
+ * collapsed group opens anyway. Otherwise a search would report "no layers
+ * match" for a layer that matched perfectly and was simply folded away, which
+ * is the same doorway problem rounds 10-12 kept turning up.
+ */
+const isCollapsed = (node: LayerMeta): boolean => !!node.collapsed && !isFiltering();
+
+function toggleCollapsed(id: string, collapsed: boolean): void {
+  setGroupCollapsed(id, collapsed);
+}
+
 const [revealedId, setRevealedId] = createSignal<string | null>(null);
 const [swipe, setSwipe] = createSignal<{ id: string; dx: number } | null>(null);
 let swipeStart: {
@@ -893,6 +922,25 @@ function groupSelected(): void {
   clearSelection();
 }
 
+/**
+ * Colour every selected row at once — the reason a colour label earns its keep
+ * on a stack this size. One `batchHistory` so eight faces come back with one
+ * undo, matching every other multi-select action here.
+ */
+function setSelectedColor(color: LayerColor | null): void {
+  const ids = [...selectedIds()];
+  batchHistory(() => {
+    for (const id of ids) setLayerColor(id, color);
+  });
+}
+
+/** The colour shared by every selected row, or undefined when they differ. */
+function selectedColor(): LayerColor | undefined {
+  const rows = selectedRows();
+  const first = rows[0]?.node.colorLabel;
+  return rows.every((r) => r.node.colorLabel === first) ? first : undefined;
+}
+
 function deleteSelected(): void {
   const ids = [...selectedIds()];
   batchHistory(() => {
@@ -905,9 +953,10 @@ const Thumb: Component<{ id: string }> = (props) => {
   let ref: HTMLCanvasElement | undefined;
   createEffect(() => {
     void documentState.contentVersion; // re-run when pixels change
-    const pixels = layerThumbnail(props.id, THUMB_W, THUMB_H);
+    const { width, height } = thumbSize();
+    const pixels = layerThumbnail(props.id, width, height);
     const ctx = ref?.getContext('2d');
-    if (pixels && ctx) ctx.putImageData(new ImageData(pixels, THUMB_W, THUMB_H), 0, 0);
+    if (pixels && ctx) ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
   });
   // Ctrl/Cmd+click selects the layer's opaque pixels (Krita-style). +Shift adds,
   // +Alt subtracts, +Shift+Alt intersects. A plain click falls through to the
@@ -930,8 +979,8 @@ const Thumb: Component<{ id: string }> = (props) => {
     <canvas
       ref={ref}
       class="layer-thumb"
-      width={THUMB_W}
-      height={THUMB_H}
+      width={thumbSize().width}
+      height={thumbSize().height}
       title="Ctrl/⌘-click: select layer pixels (+Shift add · +Alt subtract)"
       onClick={onClick}
     />
@@ -966,7 +1015,13 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
       classList={{
         'is-active': node().id === documentState.activeLayerId,
         'is-selected': selected(),
+        'has-label': !!node().colorLabel,
       }}
+      style={
+        layerColorCss(node().colorLabel)
+          ? { '--layer-label': layerColorCss(node().colorLabel)! }
+          : undefined
+      }
     >
       {/* Action tray revealed by a left swipe (sits behind the sliding row). */}
       <div class="layer-row__tray" aria-hidden={!revealed()}>
@@ -1048,6 +1103,24 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
           openMenuAt(node(), e.clientX, e.clientY);
         }}
       >
+        <Show
+          when={node().kind === 'group'}
+          fallback={<span class="layer-row__twirl-spacer" aria-hidden="true" />}
+        >
+          <button
+            class="button button--icon button--bare layer-row__twirl"
+            data-tip={node().collapsed ? 'Expand group' : 'Collapse group'}
+            aria-label={node().collapsed ? 'Expand group' : 'Collapse group'}
+            aria-expanded={!node().collapsed}
+            disabled={isFiltering()}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleCollapsed(node().id, !node().collapsed);
+            }}
+          >
+            {node().collapsed ? <ChevronRight size={ICON} /> : <ChevronDown size={ICON} />}
+          </button>
+        </Show>
         <button
           class="button button--icon button--bare layer-row__grip"
           disabled={isFiltering()}
@@ -1223,6 +1296,43 @@ const MenuItem: Component<{
   </button>
 );
 
+/**
+ * The colour-label picker: a "no label" chip then the seven swatches, on one
+ * row. A row rather than eight menu items because picking a colour is a visual
+ * choice — a list of words named "Red", "Orange" … reads slower than the
+ * colours themselves, and eight more items would double the layer menu.
+ */
+const ColorSwatches: Component<{
+  current: LayerColor | undefined;
+  onPick: (color: LayerColor | null) => void;
+}> = (props) => (
+  <div class="layer-colors" role="group" aria-label="Layer colour">
+    <button
+      class="layer-colors__swatch layer-colors__swatch--none"
+      classList={{ 'is-current': !props.current }}
+      data-tip="No colour"
+      aria-label="No colour"
+      aria-pressed={!props.current}
+      onClick={() => props.onPick(null)}
+    >
+      <Ban size={12} />
+    </button>
+    <For each={LAYER_COLOR_SWATCHES}>
+      {(sw) => (
+        <button
+          class="layer-colors__swatch"
+          classList={{ 'is-current': props.current === sw.id }}
+          style={{ background: sw.css }}
+          data-tip={sw.label}
+          aria-label={sw.label}
+          aria-pressed={props.current === sw.id}
+          onClick={() => props.onPick(sw.id)}
+        />
+      )}
+    </For>
+  </div>
+);
+
 const LayerMenu: Component = () => {
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') setMenu(null);
@@ -1266,6 +1376,15 @@ const LayerMenu: Component = () => {
                   label="Rename"
                   onSelect={() => setRenaming(node().id)}
                 />
+                {/* Colour label — for groups as well as layers, and left OPEN
+                    rather than closing the menu on pick, so a mis-click is one
+                    more click to fix instead of a re-open. */}
+                <div class="layer-menu__swatches">
+                  <ColorSwatches
+                    current={node().colorLabel}
+                    onPick={(c) => setLayerColor(node().id, c)}
+                  />
+                </div>
                 <Show when={node().kind === 'layer'}>
                   <MenuItem
                     icon={node().locked ? <LockOpen size={ICON} /> : <Lock size={ICON} />}
@@ -1823,6 +1942,7 @@ const LayerPanel: Component = () => {
             {allSelectedHidden() ? <Eye size={ICON} /> : <EyeOff size={ICON} />}
             {allSelectedHidden() ? 'Show' : 'Hide'}
           </button>
+          <ColorSwatches current={selectedColor()} onPick={(c) => setSelectedColor(c)} />
           <button
             class="button button--small button--danger"
             data-tip="Delete selected layers"
@@ -1842,7 +1962,7 @@ const LayerPanel: Component = () => {
           {(node) => (
             <>
               <Row node={node} depth={0} />
-              <Show when={node.children}>
+              <Show when={node.children && !isCollapsed(node)}>
                 <For each={[...node.children!].reverse()}>
                   {(child) => <Row node={child} depth={1} />}
                 </For>

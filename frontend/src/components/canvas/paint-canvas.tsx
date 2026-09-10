@@ -780,6 +780,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       onNeedsRender: markDirty,
       onHistoryChange: setHistoryAvailability,
       onLayersChanged: setLayersMeta,
+      // Metadata-only edits (rename, lock, hide, opacity, colour label, group
+      // collapse) never bump `contentVersion`, so nothing scheduled a save for
+      // them and they were lost on reload. Schedule one directly — deliberately
+      // not via `bumpContentVersion`, which would re-render every thumbnail.
+      onMetaChanged: () => scheduleSave(),
       onContentChanged: bumpContentVersion,
       onContextRestored: () => {
         // The GPU context was lost (tab backgrounded, driver reset) then
@@ -1687,6 +1692,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       selectFromMask: (id) => engine.selectFromMask(id),
       selectLayerOpaque: (id, mode) => engine.selectFromLayerAlpha(id, mode),
       layerThumbnail: (id, w, h) => engine.layerThumbnail(id, w, h),
+      setGroupCollapsed: (id, collapsed) => engine.setGroupCollapsed(id, collapsed),
       compositeToCanvas: (opts) => engine.compositeToCanvas(opts),
       captureBrushTip: (invert) => engine.captureBrushTip(invert),
       createTextLayer: (spec) => engine.createTextLayer(spec),

@@ -1,4 +1,5 @@
 import { animMetaOf } from '../engine/animation-meta';
+import { labelMetaOf } from '../engine/label-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { RecCommand, RecInteraction, Recording } from '../engine/recording/recorder';
@@ -38,6 +39,9 @@ interface ManifestNode {
   animTrack?: FileLayerData['animTrack'];
   animStart?: FileLayerData['animStart'];
   animRole?: FileLayerData['animRole'];
+  /** Organisational metadata (engine/label-meta.ts) — on groups too. */
+  colorLabel?: FileLayerData['colorLabel'];
+  collapsed?: FileLayerData['collapsed'];
   /** Mask coverage, full-canvas PNG; `maskEnabled` false ⇒ the artist bypassed it. */
   mask?: ChunkRef;
   maskEnabled?: FileLayerData['maskEnabled'];
@@ -89,7 +93,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), children: n.children.map(toNode),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children: n.children.map(toNode),
       };
     }
     const m: ManifestNode = {
@@ -97,7 +101,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
-      metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n),
+      metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n),
     };
     if (n.png && n.bbox) {
       m.bbox = n.bbox;
@@ -156,14 +160,14 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
     n.children
       ? {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-          blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), children: n.children.map(toLayer),
+          blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children: n.children.map(toLayer),
         }
       : {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
           blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
           alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
           adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
-          metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n),
+          metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n),
           bbox: n.bbox, png: slice(n.chunk),
           maskPng: slice(n.mask), heightPng: slice(n.height),
         };
