@@ -1052,8 +1052,16 @@ export class Compositor {
   /** Doc-sized scratch targets for group / clip-family / blend composition. */
   private familyTexture: WebGLTexture | null = null;
   private familyFramebuffer: WebGLFramebuffer | null = null;
-  private groupTexture: WebGLTexture | null = null;
-  private groupFramebuffer: WebGLFramebuffer | null = null;
+  /**
+   * Group scratch, ONE PER NESTING DEPTH. Groups nest (v0.179.0), so
+   * `buildGroup` re-enters itself: with a single shared target the inner group
+   * would clear the outer group's half-built composite, and the outer group
+   * would then return the INNER group's pixels. Allocated lazily — a document
+   * with no groups pays for none, a two-deep tree pays for two.
+   */
+  private groupScratch: Array<{ tex: WebGLTexture; fbo: WebGLFramebuffer }> = [];
+  /** Nesting depth of the `buildGroup` currently running (0 = outermost). */
+  private groupDepth = 0;
   /** Full-document composite ("stage") drawn to screen each frame. */
   private stageTexture: WebGLTexture | null = null;
   private stageFramebuffer: WebGLFramebuffer | null = null;
@@ -1071,6 +1079,24 @@ export class Compositor {
   private flatBackdropFramebuffer: WebGLFramebuffer | null = null;
   private flatBackdropSize: Size | null = null;
 
+  /** The doc-sized scratch for nesting `depth`, allocating it on first use. */
+  private groupSlot(depth: number, doc: Size): { tex: WebGLTexture; fbo: WebGLFramebuffer } {
+    while (this.groupScratch.length <= depth) {
+      const tex = createTexture(this.gl, doc.width, doc.height);
+      this.groupScratch.push({ tex, fbo: createFramebuffer(this.gl, tex) });
+    }
+    return this.groupScratch[depth];
+  }
+
+  private freeGroupScratch(): void {
+    for (const s of this.groupScratch) {
+      this.gl.deleteFramebuffer(s.fbo);
+      this.gl.deleteTexture(s.tex);
+    }
+    this.groupScratch = [];
+    this.groupDepth = 0;
+  }
+
   private ensureScratches(doc: Size): void {
     if (this.scratchSize?.width === doc.width && this.scratchSize.height === doc.height) return;
     const gl = this.gl;
@@ -1079,7 +1105,7 @@ export class Compositor {
       if (t) gl.deleteTexture(t);
     };
     free(this.familyTexture, this.familyFramebuffer);
-    free(this.groupTexture, this.groupFramebuffer);
+    this.freeGroupScratch();
     free(this.stageTexture, this.stageFramebuffer);
     free(this.backdropTexture, this.backdropFramebuffer);
     free(this.contentTexture, this.contentFramebuffer);
@@ -1093,7 +1119,6 @@ export class Compositor {
       return [t, createFramebuffer(gl, t)];
     };
     [this.familyTexture, this.familyFramebuffer] = make();
-    [this.groupTexture, this.groupFramebuffer] = make();
     [this.stageTexture, this.stageFramebuffer] = make();
     [this.backdropTexture, this.backdropFramebuffer] = make();
     [this.contentTexture, this.contentFramebuffer] = make();
@@ -1143,9 +1168,9 @@ export class Compositor {
 
   /**
    * Composite a node list (bottom→top) onto a target. Groups composite their
-   * children into the group scratch; a clip family (base + clipped layers
-   * above it) composites into the family scratch so clipped layers only show
-   * where the base has alpha.
+   * children into the group scratch for their depth (recursing for a nested
+   * group); a clip family (base + clipped layers above it) composites into the
+   * family scratch so clipped layers only show where the base has alpha.
    */
   /** The supersample factor of the render in progress (1 = none / doc-res). */
   private currentSS = 1;
@@ -1304,15 +1329,17 @@ export class Compositor {
     nodes: LayerNode[],
     target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
     doc: PaintDocument,
-    allowGroups: boolean,
+    /** True only for the outermost walk — it gates the Animation-Assist pass
+     *  filter (which selects whole FRAMES, i.e. top-level nodes) and onion
+     *  ghosts. Group composition itself happens at every depth. */
+    topLevel: boolean,
     stroke?: ActiveStrokeState,
   ): void {
     let i = 0;
     while (i < nodes.length) {
       const node = nodes[i];
-      // Animation Assist: each pass draws only its own top-level nodes
-      // (allowGroups is true only for the top-level walk).
-      const ap = allowGroups ? this.animPass : null;
+      // Animation Assist: each pass draws only its own top-level nodes.
+      const ap = topLevel ? this.animPass : null;
       if (ap && !ap.allow.has(node.id)) {
         i++;
         if (!isGroup(node) && !node.clipped) {
@@ -1366,16 +1393,27 @@ export class Compositor {
       }
       if (isGroup(node)) {
         i++;
-        if (!allowGroups || !node.visible || node.opacity <= 0 || node.children.length === 0) {
-          continue;
+        // Layers clipped to the group ride ON it — the group's composite is
+        // their base (v0.179.0). Collected before the visibility test so a
+        // hidden group hides its riders too, exactly as a hidden layer base
+        // hides the family above it.
+        const riders: Layer[] = [];
+        while (i < nodes.length && !isGroup(nodes[i]) && (nodes[i] as Layer).clipped) {
+          riders.push(nodes[i] as Layer);
+          i++;
         }
+        if (!node.visible || node.opacity <= 0 || node.children.length === 0) continue;
         const tex = this.buildGroup(node, doc, stroke);
         // A panel group is clipped to its frame. `applyMaskTex` is the same
         // coverage multiply a layer mask uses, so a panel needs no shader of
         // its own — only a mask to hand it.
         const panelTex = this.panels?.(node.id) ?? null;
         const framed = panelTex ? this.applyMaskTex(tex, panelTex, doc) : tex;
-        this.compositeResult(framed, node.blendMode, node.opacity, target, doc);
+        const visibleRiders = riders.filter((l) => l.visible && l.opacity > 0);
+        const result = visibleRiders.length
+          ? this.buildFamilyOver(framed, visibleRiders, doc, stroke)
+          : framed;
+        this.compositeResult(result, node.blendMode, node.opacity, target, doc);
         continue;
       }
       // Non-destructive adjustment layer: filter the composite-so-far below it.
@@ -1797,6 +1835,50 @@ export class Compositor {
       if (baseActive) this.drawStrokeOver(base, stroke, stroke.opacity, false, doc);
     }
 
+    this.drawClipped(clipped, familyTarget, doc, stroke);
+    return this.familyTexture!;
+  }
+
+  /**
+   * A finished base texture + the layers clipped to it → family scratch.
+   *
+   * The base a clip family hangs off is usually a paint layer, but since
+   * v0.179.0 it can also be a GROUP's whole composite (the first of the
+   * artist's round-14 asks — Krita and Clip Studio both allow it; Photoshop
+   * does not, which is why the workaround was always to duplicate the group's
+   * silhouette). Nothing about the clipping rule changes — `src·dstA` keeps the
+   * base's alpha either way — only where the base pixels come from, so this is
+   * the same loop `buildFamily` runs, fed a texture instead of a layer.
+   */
+  private buildFamilyOver(
+    baseTex: WebGLTexture,
+    clipped: Layer[],
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): WebGLTexture {
+    const gl = this.gl;
+    const familyTarget = { fbo: this.familyFramebuffer, matrix: DOC_SPACE_MATRIX };
+    this.bindTarget(familyTarget, doc);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.program);
+    gl.enable(gl.BLEND);
+    // Base at full opacity — the caller composites the family at the group's.
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.drawQuad(baseTex, DOC_SPACE_MATRIX, 1);
+    this.drawClipped(clipped, familyTarget, doc, stroke);
+    return this.familyTexture!;
+  }
+
+  /** Draw `clipped` over whatever is already in the family scratch, confined
+   *  to its alpha. Shared by both family builders. */
+  private drawClipped(
+    clipped: Layer[],
+    familyTarget: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): void {
+    const gl = this.gl;
     // Clipped layers: src·dstA keeps the base's alpha (true clipping).
     const clipBlend = () => gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     for (const layer of clipped) {
@@ -1843,26 +1925,35 @@ export class Compositor {
       this.drawQuad(ctex, DOC_SPACE_MATRIX, layer.opacity);
       if (active) this.drawStrokeOver(layer, stroke, stroke.opacity * layer.opacity, true, doc);
     }
-    return this.familyTexture!;
   }
 
-  /** Group children → group scratch (may use the family scratch inside). */
+  /**
+   * Group children → this depth's group scratch (may use the family scratch
+   * inside). Re-entrant: a child group recurses here at depth+1 and gets its
+   * own scratch, so the two composites never share a framebuffer.
+   */
   private buildGroup(
     group: LayerGroup,
     doc: PaintDocument,
     stroke?: ActiveStrokeState,
   ): WebGLTexture {
     const gl = this.gl;
-    const groupTarget = { fbo: this.groupFramebuffer, matrix: DOC_SPACE_MATRIX };
-    this.bindTarget(groupTarget, doc);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    // A TRACK group draws only the sheet covering the current column; its
-    // other sheets are other moments in time, not layers stacked underneath.
-    const sheetId = this.animPass?.sheets?.get(group.id);
-    const children = sheetId ? sheetFamily(group.children, sheetId) : group.children;
-    this.compositeNodes(children, groupTarget, doc, false, stroke);
-    return this.groupTexture!;
+    const slot = this.groupSlot(this.groupDepth, doc);
+    this.groupDepth++;
+    try {
+      const groupTarget = { fbo: slot.fbo, matrix: DOC_SPACE_MATRIX };
+      this.bindTarget(groupTarget, doc);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      // A TRACK group draws only the sheet covering the current column; its
+      // other sheets are other moments in time, not layers stacked underneath.
+      const sheetId = this.animPass?.sheets?.get(group.id);
+      const children = sheetId ? sheetFamily(group.children, sheetId) : group.children;
+      this.compositeNodes(children, groupTarget, doc, false, stroke);
+      return slot.tex;
+    } finally {
+      this.groupDepth--;
+    }
   }
 
   /** Erase preview: (layer − stroke) into the engine's stroke scratch. */
@@ -2142,7 +2233,7 @@ export class Compositor {
       if (t) gl.deleteTexture(t);
     };
     free(this.familyTexture, this.familyFramebuffer);
-    free(this.groupTexture, this.groupFramebuffer);
+    this.freeGroupScratch();
     free(this.stageTexture, this.stageFramebuffer);
     free(this.backdropTexture, this.backdropFramebuffer);
     free(this.flatBackdropTexture, this.flatBackdropFramebuffer);

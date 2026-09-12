@@ -137,19 +137,24 @@ export function filterTree(
   selected?: Set<string>,
 ): LayerMeta[] {
   if (!filterActive(f)) return layers;
-  const out: LayerMeta[] = [];
-  for (const node of layers) {
-    const self = matchesFilter(node, f, selected);
-    if (!node.children) {
-      if (self) out.push(node);
-      continue;
+  // Recursive: groups nest, so a match three levels down still has to pull its
+  // whole chain of ancestors onto the screen.
+  const walk = (nodes: LayerMeta[]): LayerMeta[] => {
+    const out: LayerMeta[] = [];
+    for (const node of nodes) {
+      const self = matchesFilter(node, f, selected);
+      if (!node.children) {
+        if (self) out.push(node);
+        continue;
+      }
+      if (self) {
+        out.push(node);
+        continue;
+      }
+      const kids = walk(node.children);
+      if (kids.length) out.push({ ...node, children: kids });
     }
-    if (self) {
-      out.push(node);
-      continue;
-    }
-    const kids = node.children.filter((c) => matchesFilter(c, f, selected));
-    if (kids.length) out.push({ ...node, children: kids });
-  }
-  return out;
+    return out;
+  };
+  return walk(layers);
 }

@@ -83,7 +83,7 @@ export interface StoredNode {
    *  collapsed (groups). Additive — an older reader ignores the keys. */
   colorLabel?: LayerColor;
   collapsed?: boolean;
-  /** Present ⇒ this node is a group (single-level). */
+  /** Present ⇒ this node is a group; its children may be groups too. */
   children?: StoredNode[];
 }
 

@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.179.0](0.179.0.md) — Groups inside groups, duplicated whole, clipped to
 - [0.178.0](0.178.0.md) — Collapse groups, colour your layers
 - [0.177.1](0.177.1.md) — Drop a panel on a panel to tab it; subtract a layer without a keyboard
 - [0.177.0](0.177.0.md) — Align & distribute, tabbed panels, a tidier Layers header

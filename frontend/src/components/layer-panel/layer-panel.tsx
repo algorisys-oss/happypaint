@@ -106,6 +106,7 @@ import { fitThumb } from '../../utils/thumb-fit';
 import { LAYER_COLOR_SWATCHES, layerColorCss } from './layer-colors';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import type { LayerColor } from '../../engine/layer';
+import { nodeContains } from '../../engine/layer-tree';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
 import { adjustmentsState, startAdjustment } from '../../state/adjustments-store';
@@ -585,24 +586,33 @@ function flatRows(): Array<{
   // is converted into — so it's looked up by id rather than taken from the
   // filtered array's position. Identical arrays when no filter is active.
   const indexIn = (id: string, siblings: LayerMeta[]) => siblings.findIndex((n) => n.id === id);
-  for (let i = shown.length - 1; i >= 0; i--) {
-    const n = shown[i];
-    out.push({ id: n.id, node: n, depth: 0, parentId: null, engIndex: indexIn(n.id, real) });
-    // A collapsed group's children are not on screen, so they are not rows:
-    // range selection, drop resolution and the multi-select bar all read this,
-    // and every one of them would otherwise act on layers the artist can't see.
-    if (n.children && !isCollapsed(n)) {
-      const realKids = real.find((x) => x.id === n.id)?.children ?? [];
-      for (let j = n.children.length - 1; j >= 0; j--) {
-        const c = n.children[j];
-        out.push({ id: c.id, node: c, depth: 1, parentId: n.id, engIndex: indexIn(c.id, realKids) });
+  // Groups nest, so this walks rather than iterating two fixed levels; `real`
+  // descends in step with `shown` so every depth indexes its own container.
+  const walk = (
+    nodes: LayerMeta[],
+    realSiblings: LayerMeta[],
+    depth: number,
+    parentId: string | null,
+  ): void => {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const n = nodes[i];
+      out.push({ id: n.id, node: n, depth, parentId, engIndex: indexIn(n.id, realSiblings) });
+      // A collapsed group's children are not on screen, so they are not rows:
+      // range selection, drop resolution and the multi-select bar all read this,
+      // and every one of them would otherwise act on layers the artist can't see.
+      if (n.children && !isCollapsed(n)) {
+        walk(n.children, realSiblings.find((x) => x.id === n.id)?.children ?? [], depth + 1, n.id);
       }
     }
-  }
+  };
+  walk(shown, real, 0, null);
   return out;
 }
 
-/** Resolve a pointer Y to a drop target, honouring single-level groups. */
+
+
+/** Resolve a pointer Y to a drop target. Groups nest, so the only forbidden
+ *  destination is the dragged group's own subtree. */
 function resolveDrop(clientY: number, dragNode: LayerMeta): DropTarget | null {
   const rects = flatRows()
     .map((r) => ({ r, rect: rowEls.get(r.id)?.getBoundingClientRect() }))
@@ -613,16 +623,18 @@ function resolveDrop(clientY: number, dragNode: LayerMeta): DropTarget | null {
   if (!hit) hit = clientY < rects[0].rect.top ? rects[0] : rects[rects.length - 1];
   const { r, rect } = hit;
   const frac = (clientY - rect.top) / Math.max(1, rect.height);
-  const draggingGroup = dragNode.kind === 'group';
 
-  // Dropping a layer onto a group: top third sits above it, otherwise enter it.
-  if (r.node.kind === 'group' && !draggingGroup) {
-    if (frac < 0.34) return { parentId: null, index: r.engIndex + 1, rowId: r.id, place: 'above' };
+  // Dropping onto a group: top third sits above it, otherwise enter it — for a
+  // group too, which is how a group ends up inside another group.
+  if (r.node.kind === 'group' && !nodeContains(dragNode, r.node.id)) {
+    if (frac < 0.34) {
+      return { parentId: r.parentId, index: r.engIndex + 1, rowId: r.id, place: 'above' };
+    }
     return { parentId: r.id, index: r.node.children?.length ?? 0, rowId: r.id, place: 'into' };
   }
 
   const parentId = r.parentId;
-  if (draggingGroup && parentId !== null) return null; // groups stay at top level
+  if (nodeContains(dragNode, parentId)) return null; // never into its own subtree
   // Display is reversed, so "above" (visually higher) is a higher engine index.
   if (frac < 0.5) return { parentId, index: r.engIndex + 1, rowId: r.id, place: 'above' };
   return { parentId, index: r.engIndex, rowId: r.id, place: 'below' };
@@ -788,7 +800,7 @@ function selectedRows(): ReturnType<typeof flatRows> {
   return flatRows().filter((r) => ids.has(r.id));
 }
 
-/** Just the paint layers of the selection — groups can't be duplicated/locked. */
+/** Just the paint layers of the selection — groups can't be locked. */
 function selectedLayerRows(): ReturnType<typeof flatRows> {
   return selectedRows().filter((r) => r.node.kind === 'layer');
 }
@@ -822,7 +834,16 @@ const allSelectedHidden = () => {
 };
 
 function duplicateSelected(): void {
-  const rows = selectedLayerRows();
+  // Groups included (v0.179.0) — but not a row already travelling inside a
+  // selected group at any depth, or it would be copied twice.
+  const byId = new Map(flatRows().map((r) => [r.id, r]));
+  const insideSelection = (parentId: string | null): boolean => {
+    for (let p = parentId; p; p = byId.get(p)?.parentId ?? null) {
+      if (selectedIds().has(p)) return true;
+    }
+    return false;
+  };
+  const rows = selectedRows().filter((r) => !insideSelection(r.parentId));
   if (!rows.length) return;
   batchHistory(() => {
     for (const r of rows) duplicateLayer(r.id);
@@ -1037,18 +1058,19 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
             {node().locked ? <LockOpen size={ICON} /> : <Lock size={ICON} />}
             {node().locked ? 'Unlock' : 'Lock'}
           </button>
-          <button
-            class="layer-row__tray-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              duplicateLayer(node().id);
-              setRevealedId(null);
-            }}
-          >
-            <Copy size={ICON} />
-            Duplicate
-          </button>
         </Show>
+        {/* Outside the layer-only block: a group duplicates whole. */}
+        <button
+          class="layer-row__tray-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            duplicateLayer(node().id);
+            setRevealedId(null);
+          }}
+        >
+          <Copy size={ICON} />
+          Duplicate
+        </button>
         <button
           class="layer-row__tray-btn layer-row__tray-btn--danger"
           onClick={(e) => {
@@ -1333,6 +1355,25 @@ const ColorSwatches: Component<{
   </div>
 );
 
+/**
+ * One level of the layer tree, top-first, recursing into every expanded group.
+ * Recursive rather than the two hand-written levels it replaced: groups nest
+ * (v0.179.0), and a fixed second level silently stopped drawing anything
+ * deeper. `depth` only feeds the row's indent.
+ */
+const NodeRows: Component<{ nodes: LayerMeta[]; depth: number }> = (props) => (
+  <For each={props.nodes}>
+    {(node) => (
+      <>
+        <Row node={node} depth={props.depth} />
+        <Show when={node.children && !isCollapsed(node)}>
+          <NodeRows nodes={[...node.children!].reverse()} depth={props.depth + 1} />
+        </Show>
+      </>
+    )}
+  </For>
+);
+
 const LayerMenu: Component = () => {
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') setMenu(null);
@@ -1385,16 +1426,18 @@ const LayerMenu: Component = () => {
                     onPick={(c) => setLayerColor(node().id, c)}
                   />
                 </div>
+                {/* Duplicate is not layer-only: a group duplicates whole,
+                    with everything inside it (v0.179.0). */}
+                <MenuItem
+                  icon={<Copy size={ICON} />}
+                  label={node().kind === 'group' ? 'Duplicate group' : 'Duplicate'}
+                  onSelect={() => duplicateLayer(node().id)}
+                />
                 <Show when={node().kind === 'layer'}>
                   <MenuItem
                     icon={node().locked ? <LockOpen size={ICON} /> : <Lock size={ICON} />}
                     label={node().locked ? 'Unlock' : 'Lock'}
                     onSelect={() => toggleLocked(node().id)}
-                  />
-                  <MenuItem
-                    icon={<Copy size={ICON} />}
-                    label="Duplicate"
-                    onSelect={() => duplicateLayer(node().id)}
                   />
                   <Show when={clipboardReadSupported}>
                     <MenuItem
@@ -1530,6 +1573,14 @@ const LayerMenu: Component = () => {
                   />
                 </Show>
                 <Show when={node().kind === 'group'}>
+                  {/* Groups nest, so a group can be wrapped in a group too —
+                      the only way in from the row menu (the other is dragging
+                      one group onto another). */}
+                  <MenuItem
+                    icon={<FolderPlus size={ICON} />}
+                    label="Group"
+                    onSelect={() => groupLayer(node().id)}
+                  />
                   <MenuItem
                     icon={<FolderOpen size={ICON} />}
                     label="Ungroup"
@@ -1918,7 +1969,7 @@ const LayerPanel: Component = () => {
           </button>
           <button
             class="button button--small"
-            disabled={selectedLayerRows().length === 0}
+            disabled={selectedRows().length === 0}
             data-tip="Duplicate selected layers"
             onClick={() => duplicateSelected()}
           >
@@ -1958,18 +2009,7 @@ const LayerPanel: Component = () => {
       </Show>
 
       <div class="layer-panel__list" classList={{ 'is-dragging': dragId() !== null }}>
-        <For each={reversedTop()}>
-          {(node) => (
-            <>
-              <Row node={node} depth={0} />
-              <Show when={node.children && !isCollapsed(node)}>
-                <For each={[...node.children!].reverse()}>
-                  {(child) => <Row node={child} depth={1} />}
-                </For>
-              </Show>
-            </>
-          )}
-        </For>
+        <NodeRows nodes={reversedTop()} depth={0} />
         <Show when={isFiltering() && reversedTop().length === 0}>
           <p class="layer-panel__filter-empty">
             No layers match.{' '}

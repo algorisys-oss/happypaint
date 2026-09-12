@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.179.0',
+    date: '2026-09-12',
+    title: 'Groups that behave like folders',
+    items: [
+      'Groups go inside groups. A Character folder can hold a Head folder holding Line art, Flats and Shading — nest as deep as the drawing needs.',
+      'Duplicate a whole group in one go: ⋯ ▸ Duplicate group copies every layer, mask and nested folder inside it, as a single undo step.',
+      'A clipping mask can clip to a GROUP, not just one layer — shade or glaze a character built from a folder of parts without merging it first.',
+    ],
+  },
+  {
     version: '0.178.0',
     date: '2026-09-10',
     title: 'Tidy a big layer stack',

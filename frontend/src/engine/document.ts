@@ -13,7 +13,7 @@ export const ENGINE_DEFAULT_DPI = 300;
 
 /**
  * PaintDocument — the document model: dimensions plus an ordered node tree
- * (index 0 = bottom). Nodes are paint layers or single-level groups.
+ * (index 0 = bottom). Nodes are paint layers or groups, and groups nest.
  * Pixels live in each paint layer's GPU texture.
  */
 
@@ -51,11 +51,11 @@ export function destroyDocument(gl: WebGL2RenderingContext, doc: PaintDocument):
   doc.layers.length = 0;
 }
 
-/** All paint layers in the tree, bottom-to-top, depth-first. */
+/** All paint layers in the tree, bottom-to-top, depth-first (groups nest). */
 export function flattenPaintLayers(nodes: LayerNode[]): Layer[] {
   const out: Layer[] = [];
   for (const node of nodes) {
-    if (isGroup(node)) out.push(...node.children);
+    if (isGroup(node)) out.push(...flattenPaintLayers(node.children));
     else out.push(node);
   }
   return out;

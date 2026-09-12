@@ -148,7 +148,9 @@ export function isAdjustmentLayer(node: LayerNode): boolean {
   return node.kind === 'layer' && !!(node as Layer).adjustmentKind;
 }
 
-/** A group of paint layers (single-level, Procreate-style: no nested groups). */
+/** A group of layers. Nestable: a group's children may themselves be groups
+ *  (v0.179.0) — `children` is `LayerNode[]`, so every walk over the tree has to
+ *  recurse rather than assume one level. */
 export interface LayerGroup {
   /** Animation Assist: extra timeline slots this frame holds (default 1). */
   holdFrames?: number;
@@ -178,7 +180,7 @@ export interface LayerGroup {
    * when you reopen the file.
    */
   collapsed?: boolean;
-  children: Layer[];
+  children: LayerNode[];
 }
 
 export type LayerNode = Layer | LayerGroup;

@@ -88,12 +88,12 @@ describe('object-spec carriers', () => {
       animStart: /animMetaOf\(source\)/,
       animRole: /animMetaOf\(source\)/,
       colorLabel: /labelMetaOf\(source\)/,
-      // Groups are rejected before any copying starts, so a group-only field is
-      // out of scope by construction.
-      animTrack: /isGroup\(loc\.node\)\) return/,
-      children: /isGroup\(loc\.node\)\) return/,
-      panel: /isGroup\(loc\.node\)\) return/,
-      collapsed: /isGroup\(loc\.node\)\) return/,
+      // Groups duplicate too since v0.179.0, so the group-only fields are no
+      // longer out of scope — they ride the same one-place carriers.
+      animTrack: /Object\.assign\(groupCopy, animMetaOf\(source\)/,
+      children: /groupCopy\.children = source\.children\.map\(/,
+      panel: /panelMetaOf\(source\)/,
+      collapsed: /labelMetaOf\(source\)/,
     };
 
     // The list `layerMeta` publishes — everything the rest of the app is told a

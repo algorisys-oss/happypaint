@@ -28,6 +28,7 @@ import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tile
 import { getGrain, grainTile } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
+import { nodeContains } from './layer-tree';
 import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
@@ -224,6 +225,14 @@ export interface PaintEngineOptions {
   onSelectionChanged?: (hasSelection: boolean) => void;
   /** Called when the document's pixel dimensions change (canvas resize). */
   onDocSizeChanged?: (width: number, height: number) => void;
+}
+
+/** Where a node sits in the layer tree (groups nest — `parent` may be deep). */
+interface NodeLoc {
+  node: LayerNode;
+  container: LayerNode[];
+  index: number;
+  parent: LayerGroup | null;
 }
 
 /** Plain node metadata snapshot for the UI (no GPU resources). */
@@ -3230,7 +3239,7 @@ export class PaintEngine {
       case 'selectFromMask': this.selectFromMask(a.id as string); break;
 
       // Layers
-      case 'duplicateLayer': this.duplicateLayer(a.id as string, a.newId as string); break;
+      case 'duplicateLayer': this.duplicateLayer(a.id as string, a.newId as string | undefined, a.newIds as string[] | undefined); break;
       case 'moveLayer': this.moveLayer(a.id as string, a.delta as 1 | -1); break;
       case 'moveNodeTo': this.moveNodeTo(a.id as string, a.parentId as string | null, a.index as number); break;
       case 'moveNodesTo': this.moveNodesTo(a.ids as string[], a.parentId as string | null, a.index as number); break;
@@ -5188,7 +5197,7 @@ export class PaintEngine {
     const loc = this.findNode(id);
     if (!loc) return;
     this.record('deleteLayer', { id });
-    const doomed = isGroup(loc.node) ? [...loc.node.children] : [loc.node as Layer];
+    const doomed = isGroup(loc.node) ? flattenPaintLayers(loc.node.children) : [loc.node as Layer];
     // Never delete the last paint layer.
     if (flattenPaintLayers(this.doc.layers).length - doomed.length < 1) return;
 
@@ -5206,7 +5215,10 @@ export class PaintEngine {
     }
     // A deleted group takes its derived panel mask with it; nothing else holds
     // a reference, so leaving it cached would just leak a doc-sized texture.
-    if (isGroup(loc.node)) this.panelRenderer.release(loc.node.id);
+    if (isGroup(loc.node)) {
+      this.panelRenderer.release(loc.node.id);
+      for (const g of this.allGroups(loc.node.children)) this.panelRenderer.release(g.id);
+    }
     loc.container.splice(loc.index, 1);
     this.fixActiveLayer();
     const after = this.captureStructure();
@@ -5247,77 +5259,129 @@ export class PaintEngine {
     this.history.push(entry);
   }
 
-  duplicateLayer(id: string, newId?: string): void {
+  /**
+   * Duplicate a node in place — a paint layer, or a whole GROUP with everything
+   * inside it (v0.179.0; the second of the artist's round-14 asks).
+   *
+   * A group's copy is a DEEP clone: every descendant layer gets its own
+   * texture, mask and relief, because the two branches have to be editable
+   * independently. Only the duplicated root is renamed "… copy" — Photoshop's
+   * rule, and the one that keeps a twenty-layer group readable afterwards.
+   *
+   * Ids are injectable so recording replay rebuilds the identical tree:
+   * `newId` for a single layer (the recorded form since the first recording),
+   * `newIds` — pre-order, root first — for a group.
+   */
+  duplicateLayer(id: string, newId?: string, newIds?: string[]): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
-    if (!loc || isGroup(loc.node)) return; // duplicate groups later
-    const source = loc.node;
+    if (!loc) return;
     const parentId = loc.parent?.id ?? null;
     const gl = this.gl;
-    const copy = createLayer(gl, this.doc.width, this.doc.height, `${source.name} copy`, undefined, newId);
-    this.record('duplicateLayer', { id, newId: copy.id });
-    copy.visible = source.visible;
-    copy.opacity = source.opacity;
-    copy.blendMode = source.blendMode;
-    copy.clipped = source.clipped;
-    copy.locked = source.locked;
-    copy.alphaLock = source.alphaLock;
-    copy.metallic = source.metallic;
-    copy.inheritAlpha = source.inheritAlpha;
-    // Animation metadata rides on the node, and a duplicated sheet is a sheet:
-    // without this, `duplicateFrames` reset every copy's hold to 1 column and
-    // dropped its background/foreground role. One place, per `animation-meta.ts`.
-    // Same argument for the colour label: a copy of a red layer is red, and
-    // losing it here is how a labelled stack decays back into an unlabelled one.
-    Object.assign(copy, animMetaOf(source), labelMetaOf(source));
-    // Object specs decide the layer's *kind*, so the copy needs them or a
-    // duplicated text/path layer comes back as plain pixels with painting
-    // re-enabled. Deep-copied: the two layers must edit independently.
-    setObjectSpecs(copy, cloneObjectSpecs(source));
-    // An adjustment layer's recipe IS its content — it owns no pixels, so a copy
-    // without it is a blank normal layer. The params are deep-copied through JSON
-    // (they are plain data by construction, and carry nested arrays — curves,
-    // gradient stops, colour samples — that a spread would share between the two
-    // layers); JSON rather than `structuredClone` because a params object that
-    // reached the engine from the UI may be a Solid store proxy, which throws.
-    if (source.adjustmentKind) {
-      copy.adjustmentKind = source.adjustmentKind;
-      copy.adjustmentParams = source.adjustmentParams
-        ? (JSON.parse(JSON.stringify(source.adjustmentParams)) as AdjustmentParams)
-        : undefined;
-    }
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.framebuffer);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, copy.framebuffer);
-    gl.blitFramebuffer(
-      0, 0, this.doc.width, this.doc.height,
-      0, 0, this.doc.width, this.doc.height,
-      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+
+    // Id supply: replay hands them in, a live edit mints fresh ones.
+    const given = newIds ?? (newId ? [newId] : []);
+    let idAt = 0;
+    const takeId = (): string | undefined => given[idAt++];
+    /** Pre-order ids of everything cloned — what gets recorded for replay. */
+    const cloneIds: string[] = [];
+    /** Cloned paint layers with CPU snapshots: undo frees their GL resources,
+     *  so redo has nothing to rebuild from without these. */
+    const clones: Array<{
+      layer: Layer;
+      pixels: Uint8Array | Float32Array;
+      mask: Uint8Array | Float32Array | null;
+    }> = [];
+
+    const cloneLayer = (source: Layer, name: string): Layer => {
+      const copy = createLayer(gl, this.doc.width, this.doc.height, name, undefined, takeId());
+      cloneIds.push(copy.id);
+      copy.visible = source.visible;
+      copy.opacity = source.opacity;
+      copy.blendMode = source.blendMode;
+      copy.clipped = source.clipped;
+      copy.locked = source.locked;
+      copy.alphaLock = source.alphaLock;
+      copy.metallic = source.metallic;
+      copy.inheritAlpha = source.inheritAlpha;
+      // Animation metadata rides on the node, and a duplicated sheet is a sheet:
+      // without this, `duplicateFrames` reset every copy's hold to 1 column and
+      // dropped its background/foreground role. One place, per `animation-meta.ts`.
+      // Same argument for the colour label: a copy of a red layer is red, and
+      // losing it here is how a labelled stack decays back into an unlabelled one.
+      Object.assign(copy, animMetaOf(source), labelMetaOf(source));
+      // Object specs decide the layer's *kind*, so the copy needs them or a
+      // duplicated text/path layer comes back as plain pixels with painting
+      // re-enabled. Deep-copied: the two layers must edit independently.
+      setObjectSpecs(copy, cloneObjectSpecs(source));
+      // An adjustment layer's recipe IS its content — it owns no pixels, so a copy
+      // without it is a blank normal layer. The params are deep-copied through JSON
+      // (they are plain data by construction, and carry nested arrays — curves,
+      // gradient stops, colour samples — that a spread would share between the two
+      // layers); JSON rather than `structuredClone` because a params object that
+      // reached the engine from the UI may be a Solid store proxy, which throws.
+      if (source.adjustmentKind) {
+        copy.adjustmentKind = source.adjustmentKind;
+        copy.adjustmentParams = source.adjustmentParams
+          ? (JSON.parse(JSON.stringify(source.adjustmentParams)) as AdjustmentParams)
+          : undefined;
+      }
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.framebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, copy.framebuffer);
+      gl.blitFramebuffer(
+        0, 0, this.doc.width, this.doc.height,
+        0, 0, this.doc.width, this.doc.height,
+        gl.COLOR_BUFFER_BIT, gl.NEAREST,
+      );
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // A non-destructive mask is part of how the layer looks, so it duplicates
+      // too. Snapshotted to the CPU rather than only blitted, because undo
+      // destroys the copy's GL resources and redo rebuilds from this.
+      const maskPixels = this.snapshotLayerMask(source);
+      if (maskPixels) {
+        this.materializeMask(copy, maskPixels);
+        copy.maskActive = source.maskActive;
+        copy.maskEnabled = source.maskEnabled;
+      }
+      this.heightRenderer.copy(source.id, copy.id); // impasto relief duplicates too
+      clones.push({ layer: copy, pixels: this.readLayerRegion(copy, this.fullRect()), mask: maskPixels });
+      return copy;
+    };
+
+    const cloneNode = (source: LayerNode, name: string): LayerNode => {
+      if (!isGroup(source)) return cloneLayer(source, name);
+      const groupCopy = createGroup(name, takeId());
+      cloneIds.push(groupCopy.id);
+      groupCopy.visible = source.visible;
+      groupCopy.opacity = source.opacity;
+      groupCopy.blendMode = source.blendMode;
+      // The group-only carriers: the animation TRACK flag and its hold, the
+      // panel recipe, the colour label, the collapsed fold. Spread from the
+      // one-place helpers for the same reason a layer's are.
+      Object.assign(groupCopy, animMetaOf(source), panelMetaOf(source), labelMetaOf(source));
+      // Children keep their own names — only the root of the duplicate is "copy".
+      groupCopy.children = source.children.map((child) => cloneNode(child, child.name));
+      return groupCopy;
+    };
+
+    const copyNode = cloneNode(loc.node, `${loc.node.name} copy`);
+    this.record(
+      'duplicateLayer',
+      isGroup(copyNode) ? { id, newIds: cloneIds } : { id, newId: copyNode.id },
     );
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    // A non-destructive mask is part of how the layer looks, so it duplicates
-    // too. Snapshotted to the CPU rather than only blitted, because undo
-    // destroys the copy's GL resources and redo rebuilds from this.
-    const maskPixels = this.snapshotLayerMask(source);
-    if (maskPixels) {
-      this.materializeMask(copy, maskPixels);
-      copy.maskActive = source.maskActive;
-      copy.maskEnabled = source.maskEnabled;
-    }
-    this.heightRenderer.copy(source.id, copy.id); // impasto relief duplicates too
     const index = loc.index + 1;
-    loc.container.splice(index, 0, copy);
-    this.activeLayerId = copy.id;
-    const pixels = this.readLayerRegion(copy, this.fullRect());
+    loc.container.splice(index, 0, copyNode);
+    this.activeLayerId = copyNode.id;
     this.history.push({
-      bytes: pixels.byteLength + (maskPixels?.byteLength ?? 0),
+      bytes: clones.reduce((n, c) => n + c.pixels.byteLength + (c.mask?.byteLength ?? 0), 64),
       undo: () => {
-        destroyLayer(this.gl, copy);
-        this.removeNode(copy.id);
+        for (const c of clones) destroyLayer(this.gl, c.layer);
+        this.removeNode(copyNode.id);
       },
       redo: () => {
-        this.reviveLayer(copy, pixels, maskPixels);
-        this.containerOf(parentId)?.splice(index, 0, copy);
-        this.activeLayerId = copy.id;
+        for (const c of clones) this.reviveLayer(c.layer, c.pixels, c.mask);
+        this.containerOf(parentId)?.splice(index, 0, copyNode);
+        this.activeLayerId = copyNode.id;
         this.layersChanged();
       },
     });
@@ -5325,9 +5389,9 @@ export class PaintEngine {
   }
 
   /**
-   * Move a node one step up (+1, toward the top) or down (−1). Paint layers
-   * cross group boundaries: moving "into" an adjacent group enters it, moving
-   * past a group's edge exits to the parent level.
+   * Move a node one step up (+1, toward the top) or down (−1). Nodes cross
+   * group boundaries: moving "into" an adjacent group enters it (a group too,
+   * since groups nest), moving past a group's edge exits one level out.
    */
   moveLayer(id: string, delta: 1 | -1): void {
     if (this.activeStroke) return;
@@ -5348,24 +5412,27 @@ export class PaintEngine {
     const { node, container, index, parent } = loc;
     const neighborIdx = index + delta;
 
-    // At the container edge: exit the group (if inside one).
+    // At the container edge: exit the group (if inside one) — into the group's
+    // OWN container, which for a nested group is the parent group, not the top
+    // level. (It was `this.doc.layers` while groups could not nest.)
     if (neighborIdx < 0 || neighborIdx >= container.length) {
       if (!parent) return false;
       const gLoc = this.findNode(parent.id);
       if (!gLoc) return false;
       container.splice(index, 1);
       const insertAt = delta === 1 ? gLoc.index + 1 : gLoc.index;
-      this.doc.layers.splice(insertAt, 0, node);
+      gLoc.container.splice(insertAt, 0, node);
       this.layersChanged();
       return true;
     }
 
     const neighbor = container[neighborIdx];
-    // A paint layer moving onto a group enters it (bottom when moving up).
-    if (isGroup(neighbor) && !isGroup(node)) {
+    // Moving onto a group enters it (bottom when moving up) — a group too,
+    // since groups nest. Never into itself: that would detach the branch.
+    if (isGroup(neighbor) && neighbor.id !== node.id) {
       container.splice(index, 1);
-      if (delta === 1) neighbor.children.unshift(node as Layer);
-      else neighbor.children.push(node as Layer);
+      if (delta === 1) neighbor.children.unshift(node);
+      else neighbor.children.push(node);
       this.layersChanged();
       return true;
     }
@@ -5379,7 +5446,8 @@ export class PaintEngine {
   /**
    * Move a node to an explicit position: into container `parentId` (null =
    * top level) at engine-order `index` (bottom-to-top). Used by drag-to-reorder.
-   * Groups stay single-level (a group can only land at top level).
+   * Groups nest, so a group may land inside another group — but never inside
+   * itself or one of its own descendants.
    */
   moveNodeTo(id: string, parentId: string | null, index: number): void {
     if (this.contextLost || this.activeStroke) return;
@@ -5413,7 +5481,7 @@ export class PaintEngine {
     const picks = ids
       .map((id) => this.findNode(id))
       .filter((loc): loc is NonNullable<ReturnType<PaintEngine['findNode']>> => !!loc)
-      .filter((loc) => !(isGroup(loc.node) && parentId !== null)) // groups stay single-level
+      .filter((loc) => !this.isSelfOrDescendant(loc.node.id, parentId)) // no group into itself
       // A child of a group that is itself moving travels inside it — selecting
       // a group and its contents must not empty the group onto the top level.
       .filter((loc) => !(loc.parent && wanted.has(loc.parent.id)));
@@ -5447,7 +5515,7 @@ export class PaintEngine {
   private applyMoveTo(id: string, parentId: string | null, index: number): boolean {
     const loc = this.findNode(id);
     if (!loc) return false;
-    if (isGroup(loc.node) && parentId !== null) return false; // no nested groups
+    if (this.isSelfOrDescendant(id, parentId)) return false; // no group inside itself
     const dest = this.containerOf(parentId);
     if (!dest) return false;
     // Removing from the source shifts later indices in the same container down.
@@ -5753,16 +5821,18 @@ export class PaintEngine {
     return null;
   }
 
-  /** Wrap a top-level paint layer in a new group. */
+  /** Wrap a node in a new group, in its own slot in its own container — so a
+   *  layer already inside a group gains a group INSIDE that group, and a group
+   *  can be wrapped in another group. */
   groupLayer(id: string, groupId?: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
-    if (!loc || isGroup(loc.node) || loc.parent) return;
+    if (!loc) return;
     const before = this.captureStructure();
     const group = createGroup(undefined, groupId);
     this.record('groupLayer', { id, groupId: group.id });
-    group.children = [loc.node as Layer];
-    this.doc.layers.splice(loc.index, 1, group);
+    group.children = [loc.node];
+    loc.container.splice(loc.index, 1, group);
     this.activeLayerId = group.id;
     const after = this.captureStructure();
     this.history.push({
@@ -5774,30 +5844,44 @@ export class PaintEngine {
   }
 
   /**
-   * Group several top-level paint layers into one new group, placed at the
-   * topmost selected layer's stack position (Procreate's swipe-select → group).
-   * Nodes inside existing groups, and groups themselves, are ignored — groups
-   * stay single-level. No-op with fewer than two valid layers.
+   * Group several nodes into one new group, placed at the topmost selected
+   * node's stack position (Procreate's swipe-select → group). Groups may be
+   * among them (a group of groups) and the whole operation happens inside
+   * whatever container the selection lives in — so grouping two layers that
+   * are already inside a group nests a group there, rather than pulling them
+   * out to the top level.
+   *
+   * **One container only.** A group occupies one slot in one stack, and a
+   * selection spanning two parents has no single slot to occupy, so nodes
+   * outside the topmost pick's container are ignored. No-op below two picks.
    */
   groupLayers(ids: string[], groupId?: string): void {
     if (this.contextLost || this.activeStroke) return;
-    const picks = ids
+    const found = ids
       .map((id) => this.findNode(id))
-      .filter((loc): loc is NonNullable<typeof loc> => !!loc && !isGroup(loc.node) && !loc.parent);
+      .filter((loc): loc is NodeLoc => !!loc);
+    if (found.length < 2) return;
+    const parentId = found[0].parent?.id ?? null;
+    const picks = found.filter((loc) => (loc.parent?.id ?? null) === parentId);
     if (picks.length < 2) return;
+    const container = picks[0].container;
 
     const before = this.captureStructure();
     const selected = new Set(picks.map((p) => p.node.id));
     // Preserve bottom-to-top stack order for the group's children.
-    const children = this.doc.layers.filter((n) => selected.has(n.id)) as Layer[];
+    const children = container.filter((n) => selected.has(n.id));
     const topIndex = Math.max(...picks.map((p) => p.index));
     const removedBelowTop = picks.filter((p) => p.index < topIndex).length;
 
-    this.doc.layers = this.doc.layers.filter((n) => !selected.has(n.id));
+    // Spliced in place: for a nested selection `container` IS the parent
+    // group's children array, and reassigning it would orphan the branch.
+    for (let i = container.length - 1; i >= 0; i--) {
+      if (selected.has(container[i].id)) container.splice(i, 1);
+    }
     const group = createGroup(undefined, groupId);
     this.record('groupLayers', { ids, groupId: group.id });
     group.children = children;
-    this.doc.layers.splice(topIndex - removedBelowTop, 0, group);
+    container.splice(topIndex - removedBelowTop, 0, group);
     this.activeLayerId = group.id;
 
     const after = this.captureStructure();
@@ -5817,7 +5901,9 @@ export class PaintEngine {
     this.record('ungroupLayer', { id });
     const group = loc.node;
     const before = this.captureStructure();
-    this.doc.layers.splice(loc.index, 1, ...group.children);
+    // Into the group's own container — dissolving a nested group spills its
+    // children into the parent group, not onto the top level.
+    loc.container.splice(loc.index, 1, ...group.children);
     this.activeLayerId = group.children[group.children.length - 1]?.id ?? null;
     const after = this.captureStructure();
     this.history.push({
@@ -6059,26 +6145,24 @@ export class PaintEngine {
     if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayers');
     this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
     this.pruneTileSaveCache();
+    const walk = async (node: LayerNode): Promise<SerializedNode> => {
+      if (!isGroup(node)) return this.serializeLayer(node);
+      const children: SerializedNode[] = [];
+      for (const child of node.children) children.push(await walk(child));
+      return {
+        id: node.id,
+        name: node.name,
+        visible: node.visible,
+        opacity: node.opacity,
+        blendMode: node.blendMode,
+        ...animMetaOf(node),
+        ...panelMetaOf(node),
+        ...labelMetaOf(node),
+        children,
+      };
+    };
     const out: SerializedNode[] = [];
-    for (const node of this.doc.layers) {
-      if (isGroup(node)) {
-        const children: SerializedNode[] = [];
-        for (const child of node.children) children.push(await this.serializeLayer(child));
-        out.push({
-          id: node.id,
-          name: node.name,
-          visible: node.visible,
-          opacity: node.opacity,
-          blendMode: node.blendMode,
-          ...animMetaOf(node),
-          ...panelMetaOf(node),
-          ...labelMetaOf(node),
-          children,
-        });
-      } else {
-        out.push(await this.serializeLayer(node));
-      }
-    }
+    for (const node of this.doc.layers) out.push(await walk(node));
     return out;
   }
 
@@ -6333,7 +6417,7 @@ export class PaintEngine {
       }
       return layer;
     };
-    this.doc.layers = saved.map((s): LayerNode => {
+    const buildNode = (s: InitialNode): LayerNode => {
       if (!s.children) return buildLayer(s);
       const group = createGroup(s.name, s.id);
       group.visible = s.visible;
@@ -6346,9 +6430,10 @@ export class PaintEngine {
       group.panel = s.panel;
       group.colorLabel = s.colorLabel;
       group.collapsed = s.collapsed;
-      group.children = s.children.map(buildLayer);
+      group.children = s.children.map(buildNode); // groups nest
       return group;
-    });
+    };
+    this.doc.layers = saved.map(buildNode);
     const flat = flattenPaintLayers(this.doc.layers);
     this.activeLayerId = flat[flat.length - 1]?.id ?? null;
   }
@@ -6383,29 +6468,50 @@ export class PaintEngine {
     return node && !isGroup(node) ? node : null;
   }
 
-  /** Locate a node anywhere in the tree. */
-  private findNode(
-    id: string | null,
-  ): { node: LayerNode; container: LayerNode[]; index: number; parent: LayerGroup | null } | null {
+  /** Locate a node anywhere in the tree. Groups nest, so this recurses. */
+  private findNode(id: string | null): NodeLoc | null {
     if (!id) return null;
-    for (let i = 0; i < this.doc.layers.length; i++) {
-      const node = this.doc.layers[i];
-      if (node.id === id) return { node, container: this.doc.layers, index: i, parent: null };
-      if (isGroup(node)) {
-        const j = node.children.findIndex((c) => c.id === id);
-        if (j >= 0) {
-          return { node: node.children[j], container: node.children, index: j, parent: node };
+    const walk = (container: LayerNode[], parent: LayerGroup | null): NodeLoc | null => {
+      for (let i = 0; i < container.length; i++) {
+        const node = container[i];
+        if (node.id === id) return { node, container, index: i, parent };
+        if (isGroup(node)) {
+          const hit = walk(node.children, node);
+          if (hit) return hit;
         }
       }
-    }
-    return null;
+      return null;
+    };
+    return walk(this.doc.layers, null);
   }
 
-  /** Container array for a parent id (null = top level). */
+  /** Container array for a parent id (null = top level); any depth. */
   private containerOf(parentId: string | null): LayerNode[] | null {
     if (!parentId) return this.doc.layers;
-    const g = this.doc.layers.find((n) => n.id === parentId);
+    const g = this.findNode(parentId)?.node;
     return g && isGroup(g) ? g.children : null;
+  }
+
+  /** Every group in the tree, outermost first. */
+  private allGroups(nodes: LayerNode[] = this.doc.layers): LayerGroup[] {
+    const out: LayerGroup[] = [];
+    for (const n of nodes) {
+      if (!isGroup(n)) continue;
+      out.push(n);
+      out.push(...this.allGroups(n.children));
+    }
+    return out;
+  }
+
+  /**
+   * True ⇒ `destParentId` is the node itself or sits inside it. The cycle guard
+   * for every move: dropping a group into its own subtree would detach that
+   * whole branch from the document and leak its textures.
+   */
+  private isSelfOrDescendant(id: string, destParentId: string | null): boolean {
+    if (!destParentId) return false; // the top level is inside nothing
+    const loc = this.findNode(id);
+    return !!loc && nodeContains(loc.node, destParentId);
   }
 
   private removeNode(id: string): void {
@@ -6456,15 +6562,17 @@ export class PaintEngine {
     return layer.maskTexture ? this.readLayerRegion(layer, this.fullRect(), true) : null;
   }
 
-  /** Shallow snapshot of the tree shape (node refs, not pixels). */
+  /** Shallow snapshot of the tree shape (node refs, not pixels). Walks the
+   *  whole tree, not just the top level: a nested group's children array is as
+   *  much of the shape as a top-level one's. */
   private captureStructure(): {
     top: LayerNode[];
-    groups: Array<{ group: LayerGroup; children: Layer[] }>;
+    groups: Array<{ group: LayerGroup; children: LayerNode[] }>;
     activeId: string | null;
   } {
     return {
       top: [...this.doc.layers],
-      groups: this.doc.layers.filter(isGroup).map((g) => ({ group: g, children: [...g.children] })),
+      groups: this.allGroups().map((g) => ({ group: g, children: [...g.children] })),
       activeId: this.activeLayerId,
     };
   }

@@ -39,8 +39,10 @@ function group(name: string, children: LayerMeta[], extra: Partial<LayerMeta> = 
   return layer(name, { kind: 'group', children, ...extra });
 }
 const filter = (f: Partial<LayerFilter>): LayerFilter => ({ ...EMPTY_FILTER, ...f });
-const names = (rows: LayerMeta[]): string[] =>
-  rows.flatMap((r) => [r.name, ...(r.children ?? []).map((c) => `  ${c.name}`)]);
+// Recursive: groups nest (v0.179.0), so a fixed two levels would silently stop
+// reporting anything deeper and a nested-group test would pass on nothing.
+const names = (rows: LayerMeta[], depth = 0): string[] =>
+  rows.flatMap((r) => [`${'  '.repeat(depth)}${r.name}`, ...names(r.children ?? [], depth + 1)]);
 
 describe('filterActive', () => {
   test('an untouched filter is inactive', () => {
@@ -195,6 +197,46 @@ describe('filterTree', () => {
 
   test('a group whose name and children both miss is dropped entirely', () => {
     expect(names(filterTree(tree(), filter({ query: 'zzz' })))).toEqual([]);
+  });
+
+  /**
+   * Nested groups (v0.179.0). The filter walks the tree, so a match three
+   * levels down pulls its whole chain of ancestors onto the screen — and the
+   * "a group matched on its own name keeps everything under it" rule keeps
+   * holding at depth.
+   */
+  const deepTree = (): LayerMeta[] => [
+    layer('Background'),
+    group('Character', [
+      group('Head', [layer('Hair'), group('Face', [layer('Eyes'), layer('Mouth')])]),
+      layer('Body'),
+    ]),
+  ];
+
+  test('a match three levels down keeps every ancestor above it', () => {
+    expect(names(filterTree(deepTree(), filter({ query: 'eyes' })))).toEqual([
+      'Character',
+      '  Head',
+      '    Face',
+      '      Eyes',
+    ]);
+  });
+
+  test('a nested group matched on its own name keeps everything under it', () => {
+    expect(names(filterTree(deepTree(), filter({ query: 'face' })))).toEqual([
+      'Character',
+      '  Head',
+      '    Face',
+      '      Eyes',
+      '      Mouth',
+    ]);
+  });
+
+  test('a deep branch that misses entirely is dropped, siblings survive', () => {
+    expect(names(filterTree(deepTree(), filter({ query: 'body' })))).toEqual([
+      'Character',
+      '  Body',
+    ]);
   });
 
   test('children are searched for attributes too', () => {
