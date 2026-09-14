@@ -100,7 +100,8 @@ import {
   type LayerFilterKind,
 } from '../../state/layer-filter';
 import { pasteImageFromSystem } from '../../state/clipboard-store';
-import { applyPanelDrop, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
 import { fitThumb } from '../../utils/thumb-fit';
 import { LAYER_COLOR_SWATCHES, layerColorCss } from './layer-colors';
@@ -1709,7 +1710,7 @@ const LayerPanel: Component = () => {
       }}
       class="layer-panel"
       classList={{ 'layer-panel--float': !!floating() }}
-      style={floating() ? { left: `${floating()!.x}px`, top: `${floating()!.y}px` } : undefined}
+      style={floating() ? { left: `${floating()!.x}px`, top: `${floating()!.y}px`, ...panelSizeStyle('layers') } : undefined}
       aria-label="Layers"
     >
       <header
@@ -2124,6 +2125,13 @@ const LayerPanel: Component = () => {
       </Show>
 
       <LayerMenu />
+      <Show when={floating()}>
+        <FloatResizeHandles
+          getEl={() => panelEl}
+          min={FLOAT_RESIZE.layers.min}
+          onResize={(r) => resizeFloatingPanel('layers', r)}
+        />
+      </Show>
     </aside>
   );
 };

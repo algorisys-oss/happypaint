@@ -2307,7 +2307,9 @@ select.toolbar__fill-select {
 
 .brush-lib__grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  /* Fills the width it has: two columns at the default size, more once a
+     floating library is dragged wider (round 15 made panels resizable). */
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   gap: 0.4rem;
 }
 
@@ -2348,6 +2350,195 @@ select.toolbar__fill-select {
 .brush-lib__custom {
   position: relative;
   display: flex;
+}
+
+/* ── Brush tiles + user groups (artist feedback round 15) ─────────────────── */
+.brush-lib__tile {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  /* A touch long-press starts a drag — not iOS's callout or a text selection. */
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.brush-lib__tile > .brush-lib__item {
+  flex: 1;
+  min-width: 0;
+}
+.brush-lib__custom > .brush-lib__tile {
+  flex: 1;
+}
+.brush-lib__tile.is-dragging {
+  opacity: 0.4;
+}
+/* Insertion marker: an accent bar on the side the brush will land. */
+.brush-lib__tile.is-drop-before::before,
+.brush-lib__tile.is-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.brush-lib__tile.is-drop-before::before {
+  left: -4px;
+}
+.brush-lib__tile.is-drop-after::after {
+  right: -4px;
+}
+/* Child-scoped so it outranks the later tooltip rule [data-tip]{position:relative}. */
+.brush-lib__tile > .brush-lib__tile-menu {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.brush-lib__tile:hover .brush-lib__tile-menu,
+.brush-lib__tile-menu:focus-visible {
+  opacity: 1;
+}
+/* No hover on touch: the button has to be there to be found. */
+@media (hover: none) {
+  .brush-lib__tile-menu {
+    opacity: 0.85;
+  }
+}
+
+.brush-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.brush-group__head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 24px;
+}
+.brush-group__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.brush-group__count {
+  font-size: 0.72rem;
+  opacity: 0.7;
+}
+.brush-group__rename {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  padding: 0.15rem 0.35rem;
+  font: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.brush-group__menu {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.brush-group__menu:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--fg);
+}
+.brush-group__grid {
+  border-radius: 8px;
+  padding: 2px;
+  outline: 1px dashed transparent;
+  transition: outline-color 0.12s, background 0.12s;
+}
+.brush-group__grid.is-drag-live {
+  outline-color: var(--border);
+}
+.brush-group__grid.is-drop-target {
+  outline-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.brush-group__empty {
+  grid-column: 1 / -1;
+  padding: 0.7rem 0.5rem;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--fg-muted);
+  font-size: 0.78rem;
+  text-align: center;
+}
+.brush-group__new {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.5rem;
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.brush-group__new:hover {
+  color: var(--fg);
+  border-color: var(--accent);
+}
+/* Above the library's own modal backdrop (z-index 300). */
+.brush-menu__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+}
+.brush-menu__blank {
+  display: inline-block;
+  width: 14px;
+}
+.brush-drag-ghost {
+  position: fixed;
+  z-index: 410;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.35rem 0.55rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+.brush-drag-ghost__hint {
+  color: var(--fg-muted);
+  font-size: 0.72rem;
 }
 
 .brush-lib__custom.is-active .brush-lib__item--custom {
@@ -3293,6 +3484,108 @@ select.toolbar__fill-select {
   right: auto;
   z-index: 60;
 }
+/* The panel scrolls itself as a popover. Floating, it gets resize grips, which
+   are absolutely positioned and would scroll away with the content — so the
+   scrolling moves to an inner box and the panel frame stays still. */
+.brush-panel__scroll {
+  display: contents;
+}
+.brush-panel--float {
+  overflow: hidden;
+  padding: 0;
+}
+.brush-panel--float > .brush-panel__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  flex: 1;
+  min-height: 0;
+  padding: 0.6rem;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* ── Floating-panel resize grips (artist feedback round 15) ────────────────
+   Thin bands inside each edge plus corner squares; see float-resize-handles. */
+.float-resize {
+  position: absolute;
+  z-index: 30;
+  touch-action: none;
+}
+.float-resize--n,
+.float-resize--s {
+  left: 12px;
+  right: 12px;
+  height: 5px;
+  cursor: ns-resize;
+}
+.float-resize--n {
+  top: 0;
+}
+.float-resize--s {
+  bottom: 0;
+}
+.float-resize--e,
+.float-resize--w {
+  top: 12px;
+  bottom: 12px;
+  width: 5px;
+  cursor: ew-resize;
+}
+.float-resize--e {
+  right: 0;
+}
+.float-resize--w {
+  left: 0;
+}
+.float-resize--ne,
+.float-resize--nw,
+.float-resize--se,
+.float-resize--sw {
+  width: 12px;
+  height: 12px;
+}
+.float-resize--ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+.float-resize--sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+.float-resize--nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+.float-resize--se {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+}
+/* A fingertip needs a wider band than a cursor does. */
+@media (pointer: coarse) {
+  .float-resize--n,
+  .float-resize--s {
+    height: 10px;
+  }
+  .float-resize--e,
+  .float-resize--w {
+    width: 10px;
+  }
+  .float-resize--ne,
+  .float-resize--nw,
+  .float-resize--se,
+  .float-resize--sw {
+    width: 20px;
+    height: 20px;
+  }
+}
 
 /* ── Dock zones (Phase 2): side docks that host panels, tab-stacked ──────── */
 .dock {
@@ -3522,6 +3815,24 @@ select.toolbar__fill-select {
   position: fixed;
   z-index: 60;
   max-height: min(72vh, 640px);
+}
+/* Same inner-scroller arrangement as the floating brush panel, for its grips. */
+.brush-lib__scroll {
+  display: contents;
+}
+.brush-lib--float {
+  overflow: hidden;
+  padding: 0;
+}
+.brush-lib--float > .brush-lib__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  flex: 1;
+  min-height: 0;
+  padding: 0.8rem;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .brush-lib--docked {
   position: static;

@@ -30,10 +30,14 @@ import { createFloatDrag } from '../../utils/float-drag';
 import {
   applyPanelDrop,
   panelDropPreview,
+  FLOAT_RESIZE,
+  panelSizeStyle,
   placement,
   setDockPreview,
+  setPanelSize,
   setPlacement,
 } from '../../state/dock-store';
+import { FloatResizeHandles } from '../dock/float-resize-handles';
 import './palette-panel.css';
 
 /**
@@ -388,11 +392,19 @@ const PalettePanel: Component = () => (
   <div
     ref={setPalettePanelEl}
     class="palette-panel"
-    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px` }}
+    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('palettes') }}
     role="dialog"
     aria-label="Palettes"
   >
     <PalettePanelBody />
+    <FloatResizeHandles
+      getEl={() => palPanelEl}
+      min={FLOAT_RESIZE.palettes.min}
+      onResize={(r) => {
+        setPanelPos({ x: r.x, y: r.y });
+        setPanelSize('palettes', { w: r.w, h: r.h });
+      }}
+    />
   </div>
 );
 

@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
+import { clampFloatSize, type Size } from '../utils/float-resize';
 import { setPickerPos } from './color-store';
 
 /**
@@ -66,7 +67,30 @@ interface Layout {
   tabbed: Record<DockSide, boolean>;
   /** Which tab is showing per side (tab mode only). */
   activeTab: Record<DockSide, DockPanelId | null>;
+  /**
+   * A floating panel's dragged size (artist feedback round 15). Absent = the
+   * panel's natural CSS size. Used only while it floats; docking keeps the
+   * dock's own width/splitter model and leaves this untouched for next time.
+   */
+  sizes: Partial<Record<DockPanelId, Size>>;
 }
+
+/**
+ * Smallest a floating panel may be dragged, per panel — below these its
+ * contents stop working (header buttons clip, a grid drops to nothing).
+ * `axes: 'x'` panels size their height to their content: the colour picker's
+ * square grows with its width, so a free height would only add empty space or
+ * clip it.
+ */
+export const FLOAT_RESIZE: Record<DockPanelId, { min: Size; axes: 'both' | 'x' }> = {
+  layers: { min: { w: 220, h: 220 }, axes: 'both' },
+  brush: { min: { w: 240, h: 200 }, axes: 'both' },
+  library: { min: { w: 240, h: 220 }, axes: 'both' },
+  reference: { min: { w: 160, h: 160 }, axes: 'both' },
+  color: { min: { w: 210, h: 0 }, axes: 'x' },
+  palettes: { min: { w: 220, h: 180 }, axes: 'both' },
+  align: { min: { w: 200, h: 160 }, axes: 'both' },
+};
 
 const DEFAULTS: Layout = {
   layers: { kind: 'home' }, // layers' home IS the right dock
@@ -84,6 +108,7 @@ const DEFAULTS: Layout = {
   toolsDock: null,
   tabbed: { left: false, right: false },
   activeTab: { left: null, right: null },
+  sizes: {},
 };
 
 function load(): Layout {
@@ -145,6 +170,13 @@ function load(): Layout {
     if (act && typeof act === 'object') {
       for (const side of ['left', 'right'] as const) {
         if ((ids as readonly string[]).includes(act[side])) out.activeTab[side] = act[side];
+      }
+    }
+    const sz = obj['sizes'] as Record<string, Size> | undefined;
+    if (sz && typeof sz === 'object') {
+      for (const id of ids) {
+        const v = clampFloatSize(sz[id], FLOAT_RESIZE[id].min);
+        if (v) out.sizes[id] = v;
       }
     }
     // (v0.130.1's `active` key predates `activeTab` and used the same idea;
@@ -443,6 +475,43 @@ export function dockWidth(side: DockSide): number {
 export function setDockWidth(side: DockSide, w: number): void {
   setLayout('width', side, Math.min(DOCK_MAX_W, Math.max(DOCK_MIN_W, Math.round(w))));
   persist();
+}
+
+/** A floating panel's dragged size, or null for its natural size. */
+export function panelSize(id: DockPanelId): Size | null {
+  return layout.sizes[id] ?? null;
+}
+
+export function setPanelSize(id: DockPanelId, size: Size): void {
+  const v = clampFloatSize(size, FLOAT_RESIZE[id].min);
+  if (!v) return;
+  setLayout('sizes', id, v);
+  persist();
+}
+
+/** A resize drag's result for a panel that keeps its float spot in this store. */
+export function resizeFloatingPanel(id: DockPanelId, rect: { x: number; y: number; w: number; h: number }): void {
+  writePlacement(id, { kind: 'float', x: rect.x, y: rect.y });
+  setPanelSize(id, { w: rect.w, h: rect.h });
+}
+
+/**
+ * Inline style for a floating panel's size. The max clamps keep a size saved
+ * on a big monitor usable after the window shrinks, and override each panel's
+ * own CSS height cap, which exists only for the natural (unsized) case.
+ */
+export function panelSizeStyle(id: DockPanelId): Record<string, string> {
+  const s = panelSize(id);
+  if (!s) return {};
+  const out: Record<string, string> = {
+    width: `${s.w}px`,
+    'max-width': 'calc(100vw - 8px)',
+  };
+  if (FLOAT_RESIZE[id].axes === 'both') {
+    out.height = `${s.h}px`;
+    out['max-height'] = 'calc(100vh - 8px)';
+  }
+  return out;
 }
 
 /** Restore the default layout (Reset layout action). */

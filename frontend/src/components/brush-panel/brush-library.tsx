@@ -15,13 +15,14 @@ import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
 import { encodeHappyBrush } from '../../storage/happybrush';
 import type { BrushSettings } from '../../engine/brush/brush-presets';
-import { applyPanelDrop, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
+import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
 import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } from '../../state/custom-brushes';
 import { captureBrushTip } from '../../state/document-store';
 import { flashNotice, isCompact } from '../../state/ui-store';
 import { toolState } from '../../state/tool-store';
-import { brushThumbnail } from './brush-thumbnail';
+import { BrushDragGhost, BrushGroupMenu, BrushGroupsSection, BrushTile } from './brush-groups-section';
 
 /**
  * BrushLibrary — modal listing built-in presets and the user's saved brushes,
@@ -332,6 +333,17 @@ export const BrushLibraryBody: Component = () => {
               </div>
             </Show>
 
+            {/* The user's own groups lead: they are the quick-access shelf
+                (artist feedback round 15). Hidden under a tool scope like the
+                saved brushes, for the same reason — "All brushes" shows them. */}
+            <Show when={!scoped()}>
+              <BrushGroupsSection
+                matches={(n) => matches(n)}
+                searching={query().trim() !== ''}
+                onPicked={closeAfterPick}
+              />
+            </Show>
+
             <For each={categories()}>
               {(cat) => {
                 const presets = () => presetsFor(cat);
@@ -340,24 +352,17 @@ export const BrushLibraryBody: Component = () => {
                     <div class="brush-lib__section">{cat}</div>
                     <div class="brush-lib__grid">
                       <For each={presets()}>
-                        {(p) => {
-                          const thumb = brushThumbnail(p.id, p);
-                          return (
-                            <button
-                              class="brush-lib__item"
-                              classList={{ 'is-active': brushState.presetId === p.id }}
-                              onClick={() => {
-                                setPreset(p.id);
-                                closeAfterPick();
-                              }}
-                            >
-                              <Show when={thumb}>
-                                <img class="brush-lib__thumb" src={thumb!} alt="" />
-                              </Show>
-                              <span class="brush-lib__item-name">{p.name}</span>
-                            </button>
-                          );
-                        }}
+                        {(p) => (
+                          <BrushTile
+                            id={p.id}
+                            name={p.name}
+                            settings={p}
+                            onPick={() => {
+                              setPreset(p.id);
+                              closeAfterPick();
+                            }}
+                          />
+                        )}
                       </For>
                     </div>
                   </Show>
@@ -375,22 +380,18 @@ export const BrushLibraryBody: Component = () => {
               <div class="brush-lib__section">My brushes</div>
               <div class="brush-lib__grid">
                 <For each={customMatches()}>
-                  {(b) => {
-                    const thumb = brushThumbnail(b.id, b);
-                    return (
+                  {(b) => (
                     <div class="brush-lib__custom" classList={{ 'is-active': brushState.presetId === b.id }}>
-                      <button
-                        class="brush-lib__item brush-lib__item--custom"
-                        onClick={() => {
+                      <BrushTile
+                        id={b.id}
+                        name={b.name}
+                        settings={b}
+                        custom
+                        onPick={() => {
                           applyBrush(b);
                           closeAfterPick();
                         }}
-                      >
-                        <Show when={thumb}>
-                          <img class="brush-lib__thumb" src={thumb!} alt="" />
-                        </Show>
-                        <span class="brush-lib__item-name">{b.name}</span>
-                      </button>
+                      />
                       <button
                         class="brush-lib__del brush-lib__export"
                         aria-label={`Export ${b.name}`}
@@ -411,8 +412,7 @@ export const BrushLibraryBody: Component = () => {
                         <Trash2 size={14} />
                       </button>
                     </div>
-                    );
-                  }}
+                  )}
                 </For>
               </div>
             </Show>
@@ -497,6 +497,8 @@ export const BrushLibraryBody: Component = () => {
                 </div>
               )}
             </Show>
+            <BrushGroupMenu />
+            <BrushDragGhost />
     </>
   );
 };
@@ -531,9 +533,16 @@ const BrushLibrary: Component = () => {
           <div
             class="brush-lib brush-lib--float"
             ref={setLibEl}
-            style={{ left: `${panelFloat('library')!.x}px`, top: `${panelFloat('library')!.y}px` }}
+            style={{ left: `${panelFloat('library')!.x}px`, top: `${panelFloat('library')!.y}px`, ...panelSizeStyle('library') }}
           >
-            <BrushLibraryBody />
+            <div class="brush-lib__scroll">
+              <BrushLibraryBody />
+            </div>
+            <FloatResizeHandles
+              getEl={() => libEl}
+              min={FLOAT_RESIZE.library.min}
+              onResize={(r) => resizeFloatingPanel('library', r)}
+            />
           </div>
         </Show>
       </Show>

@@ -241,7 +241,8 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
-import { applyPanelDrop, dockTabDropSide, dropDockSide, panelDropPreview, panelFloat, placement, setDockPreview, setPanelFloat, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
+import { applyPanelDrop, dockTabDropSide, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
+import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   addGuide,
@@ -2584,11 +2585,22 @@ const Toolbar: Component<{
             classList={{ 'toolbar__color-popover--float': !!colorState.pickerPos }}
             style={
               colorState.pickerPos
-                ? { left: `${colorState.pickerPos.x}px`, top: `${colorState.pickerPos.y}px` }
+                ? { left: `${colorState.pickerPos.x}px`, top: `${colorState.pickerPos.y}px`, ...panelSizeStyle('color') }
                 : undefined
             }
           >
             <ColorPanelBody />
+            <Show when={colorState.pickerPos && !isCompact()}>
+              <FloatResizeHandles
+                getEl={() => colorPanelEl}
+                min={FLOAT_RESIZE.color.min}
+                axes="x"
+                onResize={(r) => {
+                  setPickerPos({ x: r.x, y: r.y });
+                  setPanelSize('color', { w: r.w, h: r.h });
+                }}
+              />
+            </Show>
           </div>
         </Show>
       </div>
@@ -2620,11 +2632,22 @@ const Toolbar: Component<{
             classList={{ 'brush-panel--float': placement('brush').kind === 'float' && !isCompact() }}
             style={
               panelFloat('brush') && !isCompact()
-                ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px` }
+                ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px`, ...panelSizeStyle('brush') }
                 : undefined
             }
           >
-            <BrushPanelBody />
+            {/* The scroller is a real box only while floating (display: contents
+                otherwise), so the resize grips stay put while the body scrolls. */}
+            <div class="brush-panel__scroll">
+              <BrushPanelBody />
+            </div>
+            <Show when={placement('brush').kind === 'float' && !isCompact()}>
+              <FloatResizeHandles
+                getEl={() => brushPanelEl}
+                min={FLOAT_RESIZE.brush.min}
+                onResize={(r) => resizeFloatingPanel('brush', r)}
+              />
+            </Show>
           </div>
         </Show>
         <Show when={brushPanelOpen() && maximized()}>

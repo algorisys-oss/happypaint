@@ -253,7 +253,10 @@ const Docs: Component = () => {
               <strong>insertion line</strong> shows the exact slot the panel
               will land in. The divider between sections drags to rebalance
               their heights, and a dock's inner edge drags to resize its
-              width. Sections work like an{' '}
+              width. A <strong>floating</strong> panel resizes from any{' '}
+              <strong>edge or corner</strong>, and remembers its size the next
+              time it floats. The Color panel resizes in width only, and its
+              picker grows with it. A wider brush library shows more columns. Sections work like an{' '}
               <strong>accordion</strong>: the chevron in a docked panel's
               title collapses it to a slim strip (click the strip to expand),
               and its space flows to the other panels. A docked brush library
@@ -374,6 +377,42 @@ const Docs: Component = () => {
             presets and your saved brushes.
           </p>
           <Shot src="brush-panel.png" alt="Brush settings" caption="The brush panel — a live preview, a scratch ‘Try’ area, and every dynamic." />
+
+          <h3>Brush groups</h3>
+          <p>
+            The library opens with <strong>your own groups</strong> above the
+            built-in categories. <em>Favourites</em> is there to start with. Use
+            groups as a shelf for the brushes you actually reach for, such as
+            an ink, a pencil and a texture from three different categories.
+          </p>
+          <ul>
+            <li>
+              <strong>Add a brush</strong>: drag it from any category (or from
+              your saved brushes) onto a group. On a tablet,{' '}
+              <strong>press and hold</strong> the brush first; a plain swipe
+              still scrolls the list. Or tap <strong>⋯</strong> on the brush
+              and pick <em>Add to …</em>, which puts a tick next to every group
+              it is already in.
+            </li>
+            <li>
+              <strong>Order and move</strong>: drag a brush within its group to
+              reorder it (an accent bar marks where it will land), or onto
+              another group to move it there. The brush's ⋯ menu offers
+              <em> Move earlier</em>, <em>Move later</em>, <em>Move to …</em>{' '}
+              and <em>Remove from …</em> for the same jobs without a drag.
+            </li>
+            <li>
+              <strong>Manage groups</strong>: <em>New brush group</em> sits under
+              the groups. The ⋯ beside a group's name renames it (or
+              double-click the name), moves it up or down, or deletes it.
+              Deleting a group never deletes a brush.
+            </li>
+          </ul>
+          <p>
+            A group holds <em>references</em>, not copies. One brush can sit in
+            several groups, and a saved brush you delete leaves every group it
+            was in. Groups are stored in this browser.
+          </p>
 
           <h3>Creating, saving &amp; importing brushes</h3>
           <ol>

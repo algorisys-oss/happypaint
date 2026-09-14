@@ -3,6 +3,7 @@ import type { BrushSettings } from '../engine/brush/brush-presets';
 import { registerImageTip } from '../engine/brush/brush-tips';
 import { deleteAsset, loadAssets, putAsset } from '../storage/brush-asset-db';
 import { invalidateThumbnail } from '../components/brush-panel/brush-thumbnail';
+import { pruneBrushFromGroups } from './brush-groups';
 
 /**
  * Custom brush library — user-saved brushes. A brush is a full BrushSettings
@@ -179,4 +180,5 @@ export function removeCustomBrush(id: string): void {
   setBrushes(next);
   persist(next);
   if (gone?.tipId.startsWith('custom:')) void deleteAsset('tips', gone.tipId);
+  pruneBrushFromGroups(id); // a group must never hold a tile for a brush that is gone
 }

@@ -18,7 +18,8 @@ import {
 import { pushRecent, setHex } from '../../state/color-store';
 import { toggleReference } from '../../state/ui-store';
 import { createFloatDrag } from '../../utils/float-drag';
-import { applyPanelDrop, panelDropPreview, placement, setDockPreview, setPlacement } from '../../state/dock-store';
+import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, placement, setDockPreview, setPlacement } from '../../state/dock-store';
+import { FloatResizeHandles } from '../dock/float-resize-handles';
 import './reference-window.css';
 
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
@@ -64,32 +65,6 @@ export const ReferenceBody: Component<{ docked?: boolean }> = (props) => {
   let canvasEl: HTMLCanvasElement | undefined;
   const [mode, setMode] = createSignal<'pick' | 'move'>('pick');
   const [loupe, setLoupe] = createSignal<{ x: number; y: number; hex: string } | null>(null);
-
-  // ── Resize (corner handle, floating only) ──
-  let resizing = false;
-  let resizeStart = { x: 0, y: 0, w: 0, h: 0 };
-  const onResizeDown = (e: PointerEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    resizing = true;
-    resizeStart = { x: e.clientX, y: e.clientY, w: referenceState.size.w, h: referenceState.size.h };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const onResizeMove = (e: PointerEvent) => {
-    if (!resizing) return;
-    setReferenceSize({
-      w: resizeStart.w + (e.clientX - resizeStart.x),
-      h: resizeStart.h + (e.clientY - resizeStart.y),
-    });
-  };
-  const onResizeUp = (e: PointerEvent) => {
-    resizing = false;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      /* already released */
-    }
-  };
 
   // ── Draw the image into the body canvas (fit-contain × zoom, panned) ──
   const draw = () => {
@@ -309,14 +284,17 @@ export const ReferenceBody: Component<{ docked?: boolean }> = (props) => {
         </Show>
       </div>
 
+      {/* Every edge and corner, like the other floating panels (round 15); the
+          corner keeps its visible grip since that is where people look. */}
       <Show when={!props.docked}>
-        <div
-          class="ref-window__resize"
-          onPointerDown={onResizeDown}
-          onPointerMove={onResizeMove}
-          onPointerUp={onResizeUp}
-          onPointerCancel={onResizeUp}
-          aria-hidden="true"
+        <div class="ref-window__resize" aria-hidden="true" />
+        <FloatResizeHandles
+          getEl={() => refPanelEl}
+          min={FLOAT_RESIZE.reference.min}
+          onResize={(r) => {
+            setReferencePos({ x: r.x, y: r.y });
+            setReferenceSize({ w: r.w, h: r.h });
+          }}
         />
       </Show>
 

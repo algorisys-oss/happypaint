@@ -96,8 +96,8 @@
   bottom: 0;
   width: 18px;
   height: 18px;
-  cursor: nwse-resize;
-  touch-action: none;
+  /* Decorative since v0.180.0 — the shared grips underneath do the resizing. */
+  pointer-events: none;
   background: linear-gradient(
     135deg,
     transparent 0 50%,

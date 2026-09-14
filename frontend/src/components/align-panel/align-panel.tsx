@@ -22,10 +22,14 @@ import { selectedLayerIds, transformableIds } from '../../state/layer-selection'
 import {
   applyPanelDrop,
   panelDropPreview,
+  FLOAT_RESIZE,
+  panelSizeStyle,
   placement,
   setDockPreview,
+  setPanelSize,
   setPlacement,
 } from '../../state/dock-store';
+import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { flashNotice, toggleAlignPanel } from '../../state/ui-store';
 import {
   alignOffsets,
@@ -290,11 +294,19 @@ const AlignPanel: Component = () => (
   <div
     ref={setAlignPanelEl}
     class="align-panel"
-    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px` }}
+    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('align') }}
     role="dialog"
     aria-label="Align"
   >
     <AlignPanelBody />
+    <FloatResizeHandles
+      getEl={() => alignPanelEl}
+      min={FLOAT_RESIZE.align.min}
+      onResize={(r) => {
+        setPanelPos({ x: r.x, y: r.y });
+        setPanelSize('align', { w: r.w, h: r.h });
+      }}
+    />
   </div>
 );
 
