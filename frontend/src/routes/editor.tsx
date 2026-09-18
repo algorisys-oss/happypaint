@@ -84,13 +84,21 @@ import { viewportState } from '../state/viewport-store';
 import { applyStoredGuides } from '../state/guides-store';
 import { setTool, toolState } from '../state/tool-store';
 import type { Tool } from '../state/tool-store';
-import { applyBrush, brushState, restoreToolMemory, setOpacity, setSize, setStabilizer } from '../state/brush-store';
+import {
+  applyBrush,
+  brushState,
+  restoreToolMemory,
+  setOpacity,
+  setSize,
+  setStabilizer,
+  setStabilizerAmount,
+} from '../state/brush-store';
+import { resolveBrush } from '../components/brush-panel/brush-groups-section';
+import { brushThumbnail } from '../components/brush-panel/brush-thumbnail';
 import type { BrushSettings } from '../engine/brush/brush-presets';
-import { customBrushes } from '../state/custom-brushes';
 import Spline from 'lucide-solid/icons/spline';
 import PenTool from 'lucide-solid/icons/pen-tool';
 import { openBrushLibrary } from '../components/brush-panel/brush-library';
-import { BRUSH_PRESETS } from '../engine/brush/brush-presets';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
@@ -116,10 +124,22 @@ import { separateThroughLut } from '../engine/color/press-profile';
  * Loads layers from IndexedDB, autosaves via the canvas, exports PNG/JPEG.
  */
 
-const activeBrushName = (): string =>
-  BRUSH_PRESETS.find((p) => p.id === brushState.presetId)?.name ??
-  customBrushes().find((b) => b.id === brushState.presetId)?.name ??
-  'Custom brush';
+/** A number field's value, NaN while it is empty (cleared to retype) so the
+ *  store's NaN guard ignores it instead of reading 0. */
+const fieldNumber = (v: string): number => (v.trim() === '' ? NaN : Number(v));
+
+const activeBrushName = (): string => resolveBrush(brushState.presetId)?.name ?? 'Custom brush';
+
+/**
+ * The active brush's sample-stroke icon for the topbar — the same cached
+ * thumbnail as its brush-library tile (it shows the brush as saved, not live
+ * tweaks). Null without WebGL2 or for an unsaved custom brush; the button falls
+ * back to the library glyph.
+ */
+const activeBrushThumb = (): string | null => {
+  const b = resolveBrush(brushState.presetId);
+  return b ? brushThumbnail(b.id, b.settings) : null;
+};
 
 interface LoadedDoc {
   id: string;
@@ -832,12 +852,16 @@ const Editor: Component = () => {
                 >
                   <div class="editor__brushstrip">
                     <button
-                      class="button button--icon"
+                      class="button editor__brush-btn"
+                      classList={{ 'button--icon': !activeBrushThumb() }}
                       data-tip={`Brushes — ${activeBrushName()}`}
-                      aria-label="Open brush library"
+                      aria-label={`Open brush library (current: ${activeBrushName()})`}
                       onClick={() => openBrushLibrary()}
                     >
-                      <SwatchBook size={18} />
+                      <Show when={activeBrushThumb()} fallback={<SwatchBook size={18} />}>
+                        {(src) => <img class="editor__brush-thumb" src={src()} alt="" draggable={false} />}
+                      </Show>
+                      <span class="editor__brush-name">{activeBrushName()}</span>
                     </button>
                     <label class="toolbar__control" data-tip={`Brush size ( [ smaller · ] larger ) — up to ${settingsState.maxBrushSize}px (Settings)`}>
                       Size
@@ -866,7 +890,14 @@ const Editor: Component = () => {
                         value={Math.round(brushState.opacity * 100)}
                         onInput={(e) => setOpacity(Number(e.currentTarget.value) / 100)}
                       />
-                      <span class="toolbar__value">{Math.round(brushState.opacity * 100)}%</span>
+                      <input
+                        class="toolbar__value toolbar__value--edit"
+                        type="number"
+                        min="1"
+                        max="100"
+                        value={Math.round(brushState.opacity * 100)}
+                        onInput={(e) => setOpacity(fieldNumber(e.currentTarget.value) / 100)}
+                      />
                     </label>
                     <button
                       class="button button--icon editor__stab-toggle"
@@ -874,19 +905,38 @@ const Editor: Component = () => {
                       data-tip={
                         brushState.stabilizer
                           ? `Stabilizer ON (${Math.round(brushState.stabilizerStrength * 100)}%) — pulled-string smoothing for clean inking`
-                          : 'Stabilizer off — pulled-string smoothing for clean inking (set Amount in brush settings)'
+                          : 'Stabilizer off — pulled-string smoothing for clean inking'
                       }
                       aria-label="Toggle brush stabilizer"
                       aria-pressed={brushState.stabilizer}
                       onClick={() => setStabilizer(!brushState.stabilizer)}
                     >
                       <Spline size={18} />
-                      <Show when={brushState.stabilizer}>
-                        <span class="editor__stab-amount">
-                          {Math.round(brushState.stabilizerStrength * 100)}
-                        </span>
-                      </Show>
                     </button>
+                    {/* Reads 0 while off: the slider is both switch and strength
+                        (drag up turns it on, 0 turns it off). */}
+                    <label
+                      class="toolbar__control editor__stab-control"
+                      data-tip="Stabilizer amount — longer string = smoother, laggier line. 0 is off."
+                    >
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        aria-label="Stabilizer amount"
+                        value={brushState.stabilizer ? Math.round(brushState.stabilizerStrength * 100) : 0}
+                        onInput={(e) => setStabilizerAmount(Number(e.currentTarget.value) / 100)}
+                      />
+                      <input
+                        class="toolbar__value toolbar__value--edit"
+                        type="number"
+                        min="0"
+                        max="100"
+                        aria-label="Stabilizer amount"
+                        value={brushState.stabilizer ? Math.round(brushState.stabilizerStrength * 100) : 0}
+                        onInput={(e) => setStabilizerAmount(fieldNumber(e.currentTarget.value) / 100)}
+                      />
+                    </label>
                     {/* Photoshop-style global pressure overrides — always-visible
                         quick toggles. The "S"/"O" badge marks size vs opacity. */}
                     <button

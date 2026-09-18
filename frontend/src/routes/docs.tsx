@@ -376,6 +376,19 @@ const Docs: Component = () => {
             adjust the active brush; the <strong>Library</strong> button holds all
             presets and your saved brushes.
           </p>
+          <p>
+            <strong>The top strip</strong> keeps the everyday controls in reach
+            while a brush, eraser, smudge or shape tool is active. The library
+            button shows a <strong>sample stroke and the name of the current
+            brush</strong>, so you can tell which one is loaded without opening a
+            panel. It shows the brush as saved; tweaks you make in the brush panel
+            are not drawn into it. Next to it sit <strong>Size</strong>,{' '}
+            <strong>Opacity</strong> and the <strong>Stabilizer</strong>, each a
+            slider with a number you can click and type into. The Stabilizer
+            slider is its own on/off switch: drag it above 0 to turn it on at that
+            strength, or to 0 to turn it off. The curve button beside it toggles
+            it and remembers the last strength.
+          </p>
           <Shot src="brush-panel.png" alt="Brush settings" caption="The brush panel — a live preview, a scratch ‘Try’ area, and every dynamic." />
 
           <h3>Brush groups</h3>
@@ -668,7 +681,7 @@ const Docs: Component = () => {
               { k: 'Spacing', v: 'Gap between stamps as a fraction of size (2–200%). Tight = a smooth solid line; wide = a dotted/stamped trail.' },
               { k: 'Hardness', v: 'Edge falloff (0–100). 0 is a soft airbrushed edge that fades to nothing; 100 is crisp.' },
               { k: 'Smooth', v: 'Stabilizes shaky input (0–100%). Higher irons jitter into clean curves but adds a little lag.' },
-              { k: 'Stabilizer', v: 'Optional pulled-string smoothing (per brush): the brush trails the cursor on a leash whose length scales with Amount — great for long, confident inking curves.' },
+              { k: 'Stabilizer', v: 'Optional pulled-string smoothing (per brush): the brush trails the cursor on a leash whose length scales with Amount — great for long, confident inking curves. Also in the top strip as a 0–100 slider, where 0 means off.' },
               { k: 'Dual brush', v: 'A second image tip carved into each dab (rotates/scales with the stamp) for textured, masked tips. Needs a dry brush — it has no effect while Wet is above 0.' },
               { k: 'Paper', v: 'How hard the document paper’s tooth bites this brush, 0–100%. Dry media (pencil, charcoal, pastel, Dry Ink) ship at 100% — that is what makes paper mean anything. Ink, gel pens and screentone ship at 0 and markers at 20%: they are wet or solvent media that flood the tooth, and a high-contrast ink line should not break up into pencil speckle. Turn it up on an ink brush if you want a dry-pen look.' },
             ]}

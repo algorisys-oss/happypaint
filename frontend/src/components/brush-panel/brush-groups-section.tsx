@@ -55,7 +55,7 @@ export interface GroupableBrush {
 }
 
 /** A group id resolved to a built-in preset or a saved brush; null if gone. */
-function resolveBrush(id: string): GroupableBrush | null {
+export function resolveBrush(id: string): GroupableBrush | null {
   const preset = BRUSH_PRESETS.find((p) => p.id === id);
   if (preset) return { id, name: preset.name, settings: preset, pick: () => setPreset(id) };
   const custom = customBrushes().find((b) => b.id === id);

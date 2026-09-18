@@ -557,6 +557,7 @@ export function setSize(size: number): void {
 }
 
 export function setOpacity(opacity: number): void {
+  if (!Number.isFinite(opacity)) return; // empty/half-typed numeric field
   setState('opacity', Math.min(1, Math.max(0.01, opacity)));
 }
 
@@ -593,7 +594,22 @@ export function setStabilizer(on: boolean): void {
 }
 
 export function setStabilizerStrength(v: number): void {
+  if (!Number.isFinite(v)) return;
   setState('stabilizerStrength', Math.min(1, Math.max(0, v)));
+}
+
+/**
+ * The topbar Stabilizer slider: one 0..1 control that is both the switch and
+ * the strength. Above 0 turns it on at that strength; 0 turns it off but keeps
+ * the last strength, so the on/off button brings back the same amount.
+ */
+export function setStabilizerAmount(v: number): void {
+  if (!Number.isFinite(v)) return;
+  if (v <= 0) {
+    setState('stabilizer', false);
+    return;
+  }
+  setState({ stabilizer: true, stabilizerStrength: Math.min(1, v) });
 }
 
 export function setWash(wash: boolean): void {

@@ -38,6 +38,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['U', 'Shape — drag to draw a line, ellipse, rectangle or regular polygon'],
       ['Panel (toolbar, no key)', 'Manga frames — drag to draw one, drag across one to cut it in two'],
       ['[ / ]', 'Brush size down / up — brush, eraser and smudge each remember their own brush, size & opacity'],
+      ['Top strip', 'Shows the current brush (sample stroke + name; click for the library), then Size, Opacity and Stabilizer. Each has a slider and a number you can type into'],
+      ['Stabilizer slider', 'Drag above 0 to turn the stabilizer on at that strength, to 0 to turn it off. The curve button toggles it and keeps the last strength'],
       ['E then a brush', 'The eraser keeps its own brush — pick one while erasing and the brush tool is untouched'],
       ['Brush groups (brush library)', 'Your own sections above the categories. Drag a brush onto a group to add it (touch: press and hold, then drag), drag within or between groups to reorder or move it, or use ⋯ on any brush. New brush group sits under the groups; ⋯ on a group renames, reorders or deletes it'],
       ['Hold E', 'Temporary eraser — erase while held, spring back to your drawing tool on release. Tap E instead to stay on the eraser'],

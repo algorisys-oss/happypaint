@@ -3148,12 +3148,44 @@ select.toolbar__fill-select {
 .editor__stab-toggle.is-active svg {
   color: #fff;
 }
-/* The live Amount, shown only while on, so the strength is readable at a glance. */
-.editor__stab-amount {
-  font-size: 0.66rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
+/* Stabilizer amount slider sits flush against its toggle (one control group). */
+.editor__brushstrip .editor__stab-control {
+  margin-left: -0.6rem;
+}
+.editor__brushstrip .editor__stab-control input[type='range'] {
+  width: 80px;
+}
+
+/* Brush-library button shows the active brush's sample stroke + name
+   (Photoshop-style), so the current brush is readable without opening a panel. */
+.editor__brush-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 14rem;
+}
+.editor__brush-btn:not(.button--icon) {
+  padding: 3px 8px 3px 3px;
+}
+.editor__brush-thumb {
+  display: block;
+  width: 72px;
+  height: 25px;
+  object-fit: cover;
+  border-radius: 3px;
+  /* The stroke is rendered over white, so keep a white swatch in both themes. */
+  background: #fff;
+  flex: none;
+}
+.editor__brush-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+}
+.editor__brush-btn.button--icon .editor__brush-name,
+.editor__topbar--compact .editor__brush-name {
+  display: none;
 }
 
 /* Force-pressure quick toggles in the brushstrip (next to the stabilizer). The
@@ -5049,6 +5081,9 @@ select.toolbar__fill-select {
 }
 .editor__topbar--compact .editor__brushstrip input[type='range'] {
   width: 84px;
+}
+.editor__topbar--compact .editor__brushstrip .editor__stab-control input[type='range'] {
+  width: 56px;
 }
 
 /* Rename field + save status relocated into the ≡ menu on compact/tablet. */

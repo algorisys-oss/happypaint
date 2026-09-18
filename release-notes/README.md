@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.180.2](0.180.2.md) — Stabilizer slider and current brush in the top strip
 - [0.180.1](0.180.1.md) — Flatten and turn any brush tip
 - [0.180.0](0.180.0.md) — Brush groups, and panels you can resize
 - [0.179.0](0.179.0.md) — Groups inside groups, duplicated whole, clipped to
