@@ -52,8 +52,14 @@ export interface StrokeSampler {
  * shrinks too, keeping dab density constant on tapered strokes (Krita's
  * `effectiveSpacing` / MyPaint's `dabs_per_actual_radius`). Fixed spacing left
  * the thin end of a stroke gappy.
+ *
+ * `dir` is the unit travel direction of the segment the stamp sits on (absent
+ * for the stroke's first stamp), so an anisotropic dab — a flat nib — can space
+ * by its width along the motion rather than its diameter.
  */
-export function createStrokeSampler(spacingFor: (p: StampPoint) => number): StrokeSampler {
+export function createStrokeSampler(
+  spacingFor: (p: StampPoint, dir?: { x: number; y: number }) => number,
+): StrokeSampler {
   let prev: StampPoint | null = null;
   /** Distance still to travel before the next stamp fires (carries between segments). */
   let distToNext = 0;
@@ -71,6 +77,7 @@ export function createStrokeSampler(spacingFor: (p: StampPoint) => number): Stro
       if (dist === 0) return [];
 
       const out: StampPoint[] = [];
+      const dir = { x: dx / dist, y: dy / dist };
       const ptx = prev.tiltX ?? 0;
       const pty = prev.tiltY ?? 0;
       const tiltDx = (p.tiltX ?? 0) - ptx;
@@ -96,7 +103,7 @@ export function createStrokeSampler(spacingFor: (p: StampPoint) => number): Stro
           t: pt + tDelta * t,
         };
         out.push(s);
-        distToNext = Math.max(0.5, spacingFor(s)); // recompute from the new dab size
+        distToNext = Math.max(0.5, spacingFor(s, dir)); // recompute from the new dab size
       }
       distToNext = Math.max(0.5, distToNext - remaining); // carry the leftover
       prev = p;

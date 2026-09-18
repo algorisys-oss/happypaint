@@ -662,6 +662,9 @@ const Docs: Component = () => {
           <h3>Tip shape &amp; smoothing</h3>
           <PropTable
             rows={[
+              { k: 'Tip', v: 'The stamp’s shape: Round, Soft and Square are procedural (Hardness shapes their edge); the rest (Chalk, Spatter, Bristle, Leaf, Oil Daub, …) are image tips with their own texture. Picking a tip keeps the rest of the brush.' },
+              { k: 'Angle', v: 'Turns the tip, 0–360°, counter-clockwise like Photoshop (45° lays a flat nib along “/”). It adds to whatever the brush already follows, so on a brush with Tilt above 0 a tilted pen swings the nib with its lean. Set Tilt to 0 for a nib that stays put.' },
+              { k: 'Roundness', v: 'Flattens the tip into an ellipse or flat nib, 5–100%. The long side stays at the brush Size and only the short side thins, so Round becomes a calligraphy nib and Square a chisel. Works with image tips too. With Angle it gives thick-and-thin strokes from a mouse. Spacing follows the nib’s width along the stroke, so hairlines stay solid. No effect while Wet is above 0.' },
               { k: 'Spacing', v: 'Gap between stamps as a fraction of size (2–200%). Tight = a smooth solid line; wide = a dotted/stamped trail.' },
               { k: 'Hardness', v: 'Edge falloff (0–100). 0 is a soft airbrushed edge that fades to nothing; 100 is crisp.' },
               { k: 'Smooth', v: 'Stabilizes shaky input (0–100%). Higher irons jitter into clean curves but adds a little lag.' },
@@ -684,6 +687,8 @@ const Docs: Component = () => {
               { k: 'Tilt', v: 'How far tilting a pen broadens/elongates the stamp, so you can shade with the side of the “pencil”. Drives chisel/calligraphy nibs (e.g. Chisel Marker, Chisel Inker) — pen only.' },
               { k: 'Speed→Size', v: 'Velocity sensitivity: faster strokes draw thinner (0 = constant, 100 = strong taper). Unlike pressure this works with a mouse, so it’s how you get a speed taper on hardware with no pen pressure. Multiplies on top of any pressure response.' },
               { k: 'Speed→Opacity', v: 'Faster strokes paint lighter — the opacity counterpart to Speed→Size, again mouse-friendly.' },
+              { k: 'Squash', v: 'Faster strokes flatten each stamp into an ellipse; slow strokes stay round. For a flat nib at every speed, use Roundness under Tip.' },
+              { k: 'Spin', v: 'Faster strokes rotate each stamp, up to a full turn. Only visible with a non-round tip (an image tip, or a flattened one).' },
             ]}
           />
 

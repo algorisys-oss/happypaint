@@ -87,6 +87,7 @@ import { createPointerRouter } from '../../input/pointer-router';
 import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
 import { brushState, effectiveBrush, setSize, toolBrushes, toolOpacities, toolSizes } from '../../state/brush-store';
+import { tipAngleRadOf, tipRoundnessOf } from '../../engine/brush/tip-form';
 import { getTip } from '../../engine/brush/brush-tips';
 import { tipOutlinePath } from '../../engine/brush/tip-outline';
 import { pigmentBody } from '../../engine/brush/paint-medium';
@@ -610,6 +611,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   //         space directly (already includes view rotation) — so it works with a MOUSE,
   //         matching Krita's drawing-angle outline;
   //       'none': no orientation.
+  //   • the tip's static Angle / Roundness (tip-form) ride on top: the angle adds to
+  //     that orientation (doc space, so + view rotation), roundness thins the
+  //     minor axis while the major stays at the brush size.
   // The stamp shader puts the major axis on local X, so the CSS is rotate·scale in
   // that order. Returns a CSS transform string.
   const cursorTransform = () => {
@@ -627,16 +631,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const tilted = eb.tiltStrength > 0 && mag >= 1e-4;
     const aspect = tilted ? 1 - mag * eb.tiltStrength * (1 - MIN_ASPECT) : 1;
 
+    const roundness = tipRoundnessOf(eb);
+    const tipAngle = tipAngleRadOf(eb);
+    const formed = roundness < 1 || tipAngle !== 0;
+
     let theta: number | null = null;
     if (src === undefined || src === 'tilt') {
       if (tilted) theta = Math.atan2(tyN, txN) + viewportState.rotation;
     } else if (src === 'angle') {
       theta = c.moveAngle; // null until the cursor has actually moved
     }
+    if (formed) theta = (theta ?? viewportState.rotation) + tipAngle;
 
     if (theta === null && aspect === 1) return base;
     const sc = Math.sqrt(aspect); // major axis along local X (1/sc), minor along Y (sc)
-    return `${base} rotate(${theta ?? 0}rad) scale(${(1 / sc).toFixed(4)}, ${sc.toFixed(4)})`;
+    return `${base} rotate(${theta ?? 0}rad) scale(${(1 / sc).toFixed(4)}, ${(sc * roundness).toFixed(4)})`;
   };
   const updateCursor = (e: PointerEvent) => {
     if (e.pointerType === 'touch' || !cursorTool() || !canvasRef) {

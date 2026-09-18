@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.180.1',
+    date: '2026-09-18',
+    title: 'Flatten and turn any brush tip',
+    items: [
+      'New Angle and Roundness under Tip: flatten Round into a calligraphy nib or Square into a chisel, and turn it to any angle. Thick-and-thin strokes now work with a mouse too.',
+      'A flattened brush keeps its long side at your brush Size, and its thin hairlines stay solid.',
+      'The brush cursor shows the flattened, turned nib before you paint.',
+    ],
+  },
+  {
     version: '0.179.0',
     date: '2026-09-12',
     title: 'Groups that behave like folders',

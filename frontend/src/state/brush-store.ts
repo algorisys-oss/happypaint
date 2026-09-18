@@ -4,6 +4,7 @@ import { BRUSH_PRESETS, DEFAULT_ERASER_PRESET, getPreset } from '../engine/brush
 import type { CurveInterp, CurvePoint, SensorBinding } from '../engine/brush/dynamics';
 import type { BlendMode } from '../engine/layer';
 import { hexToRgb01, rgbBytesToHex } from '../engine/color/color';
+import { tipRoundnessOf } from '../engine/brush/tip-form';
 import { settingsState } from './settings-store';
 
 const DEFAULT_SIZE_CURVE: CurvePoint[] = [
@@ -58,6 +59,9 @@ interface BrushUiState {
   pressureCurve: number;
   /** Brush tip id; adopts the preset default on switch, user-overridable. */
   tipId: string;
+  /** Static tip roundness 0.05..1 (1 = round) and angle 0..360°; see tip-form. */
+  tipRoundness: number;
+  tipAngleDeg: number;
   /** For a colour (RGBA) tip: paint the tip's baked colours (true) or tint them
    *  to the picked colour (false). Ignored for plain alpha tips. */
   useTipColor: boolean;
@@ -199,6 +203,12 @@ function colorFrom(b: BrushSettings): {
   };
 }
 
+/** A brush's tip angle wrapped into 0..360°; junk from disk reads as 0. */
+function tipAngleDegOf(b: { tipAngleDeg?: number }): number {
+  const d = b.tipAngleDeg;
+  return typeof d === 'number' && Number.isFinite(d) ? ((d % 360) + 360) % 360 : 0;
+}
+
 const first = BRUSH_PRESETS[0];
 const firstWet = wetFrom(first);
 const firstFluid = first.fluid ?? { water: 0, pigment: 0 };
@@ -219,6 +229,8 @@ const [state, setState] = createStore<BrushUiState>({
   tiltStrength: first.tiltStrength,
   pressureCurve: first.pressureCurve,
   tipId: first.tipId,
+  tipRoundness: tipRoundnessOf(first),
+  tipAngleDeg: tipAngleDegOf(first),
   useTipColor: first.useTipColor ?? false,
   tipHue: first.tipRecolor?.hue ?? 0,
   tipSat: first.tipRecolor?.sat ?? 1,
@@ -289,6 +301,8 @@ export function setPreset(presetId: string): void {
     tiltStrength: preset.tiltStrength,
     pressureCurve: preset.pressureCurve,
     tipId: preset.tipId,
+    tipRoundness: tipRoundnessOf(preset),
+    tipAngleDeg: tipAngleDegOf(preset),
     useTipColor: preset.useTipColor ?? false,
     tipHue: preset.tipRecolor?.hue ?? 0,
     tipSat: preset.tipRecolor?.sat ?? 1,
@@ -353,6 +367,8 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     tiltStrength: b.tiltStrength,
     pressureCurve: b.pressureCurve,
     tipId: b.tipId,
+    tipRoundness: tipRoundnessOf(b),
+    tipAngleDeg: tipAngleDegOf(b),
     useTipColor: b.useTipColor ?? false,
     tipHue: b.tipRecolor?.hue ?? 0,
     tipSat: b.tipRecolor?.sat ?? 1,
@@ -598,6 +614,16 @@ export function setPressureCurve(exponent: number): void {
 
 export function setTip(tipId: string): void {
   setState('tipId', tipId);
+}
+
+export function setTipRoundness(v: number): void {
+  setState('tipRoundness', tipRoundnessOf({ tipRoundness: v }));
+}
+
+/** Tip angle in degrees, wrapped into 0..360. */
+export function setTipAngleDeg(deg: number): void {
+  if (!Number.isFinite(deg)) return;
+  setState('tipAngleDeg', tipAngleDegOf({ tipAngleDeg: deg }));
 }
 
 export function setUseTipColor(on: boolean): void {
@@ -911,6 +937,8 @@ export function effectiveBrush(): BrushSettings {
     tiltStrength: state.tiltStrength,
     pressureCurve: state.pressureCurve,
     tipId: state.tipId,
+    tipRoundness: state.tipRoundness < 1 ? state.tipRoundness : undefined,
+    tipAngleDeg: state.tipAngleDeg !== 0 ? state.tipAngleDeg : undefined,
     useTipColor: state.useTipColor,
     tipRecolor:
       state.tipHue !== 0 || state.tipSat !== 1 || state.tipVal !== 1

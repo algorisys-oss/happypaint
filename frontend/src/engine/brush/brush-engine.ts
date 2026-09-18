@@ -6,6 +6,7 @@ import { evalBindings } from './dynamics';
 import type { GrainDraw } from './stamp-renderer';
 import { getGrain } from './brush-grain';
 import { pigmentBody } from './paint-medium';
+import { applyTipRoundness, ellipseChordFactor, tipAngleRadOf, tipRoundnessOf } from './tip-form';
 import type { SurfaceDraw } from './stamp-renderer';
 import { FLOATS_PER_INSTANCE, StampRenderer } from './stamp-renderer';
 import type { Rgb } from '../color/color';
@@ -122,6 +123,9 @@ export class BrushEngine {
   /** Stroke-end taper lengths (doc px); 0 = off. */
   private taperEntry = 0;
   private taperExit = 0;
+  /** The tip's static Roundness (1 = round) and Angle (radians); see tip-form. */
+  private tipRoundness = 1;
+  private tipAngle = 0;
   /**
    * Deferred tail: when exit taper is on, the most recent `taperExit` px of the
    * stroke are held here (not yet drawn) so they can be ramped to a point once
@@ -191,6 +195,8 @@ export class BrushEngine {
     this.speedSmooth = 0;
     this.taperEntry = Math.max(0, brush.taper?.entry ?? 0);
     this.taperExit = Math.max(0, brush.taper?.exit ?? 0);
+    this.tipRoundness = tipRoundnessOf(brush);
+    this.tipAngle = tipAngleRadOf(brush);
     this.pending = [];
     this.smoother = createSmoother(brush.smoothing);
     // Opt-in pulled-string stabilizer, stacked before the EMA smoother. Off
@@ -202,8 +208,10 @@ export class BrushEngine {
     // Spacing tracks the per-dab radius so density stays constant as pressure
     // tapers the stroke (the gap is `spacing` × the current dab diameter).
     const sj = brush.spacingJitter ?? 0;
-    this.sampler = createStrokeSampler((sp) => {
-      const gap = brush.spacing * 2 * this.radiusForSpacing(sp);
+    this.sampler = createStrokeSampler((sp, dir) => {
+      let gap = brush.spacing * 2 * this.radiusForSpacing(sp);
+      // A flattened nib spaces by its width along the travel direction.
+      if (this.tipRoundness < 1) gap *= this.tipSpacingFactor(sp, dir);
       // Random gap factor for an irregular cadence; floored so dabs never stack.
       return sj > 0 ? gap * Math.max(0.15, 1 + (this.rng() * 2 - 1) * sj) : gap;
     });
@@ -342,7 +350,7 @@ export class BrushEngine {
         : dyn?.size?.length
           ? (b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine))) / 2
           : this.radiusFor(cp);
-      const radius = Math.max(0.5, baseRadius * speedSizeF);
+      const dynRadius = Math.max(0.5, baseRadius * speedSizeF);
       const baseAlpha = b.forceFlowPressure
         ? b.flow * cp
         : dyn?.flow?.length
@@ -361,20 +369,18 @@ export class BrushEngine {
         ? Math.min(0.98, Math.max(0, b.hardness * evalBindings(dyn.hardness, state, dyn.hardnessCombine)))
         : b.hardness;
       // Ratio (squash) dynamics: multiply the tilt aspect per dab (thinner ellipse).
-      const aspect = dyn?.ratio?.length
+      const dynAspect = dyn?.ratio?.length
         ? Math.min(1, Math.max(0.15, shape.aspect * evalBindings(dyn.ratio, state, dyn.ratioCombine)))
         : shape.aspect;
+      // Static tip Roundness flattens the dab on top, long side held at Size.
+      const form = applyTipRoundness(dynRadius, dynAspect, this.tipRoundness);
+      const radius = form.radius;
+      const aspect = form.aspect;
 
-      // Rotation source: tilt azimuth (default), stroke angle, or none; + jitter.
-      let rotation = shape.rotation;
-      if (dyn?.rotation) {
-        if (dyn.rotation.source === 'angle') rotation = dirAngle;
-        // Barrel twist: map the 0..1 sensor (0..360°) onto a full turn.
-        else if (dyn.rotation.source === 'twist') rotation = state.twist * Math.PI * 2;
-        else if (dyn.rotation.source === 'none') rotation = 0;
-        if (dyn.rotation.offset) rotation += dyn.rotation.offset;
-        if (dyn.rotation.jitter) rotation += (state.random * 2 - 1) * dyn.rotation.jitter * Math.PI;
-      }
+      // Rotation source: tilt azimuth (default), stroke angle, or none; + the
+      // tip's static Angle; + jitter.
+      let rotation = this.orientation(shape.rotation, state.twist, dirAngle);
+      if (dyn?.rotation?.jitter) rotation += (state.random * 2 - 1) * dyn.rotation.jitter * Math.PI;
       // Spin dynamics: a sensor adds rotation (combined 0..1 × a full turn).
       if (dyn?.spin?.length) rotation += evalBindings(dyn.spin, state, dyn.spinCombine) * Math.PI * 2;
 
@@ -695,6 +701,42 @@ export class BrushEngine {
    */
   setPaperActive(active: boolean): void {
     this.paperActive = active;
+  }
+
+  /**
+   * The dab's deterministic orientation (radians): the rotation source's angle
+   * — tilt azimuth (`tiltRotation`, the default source), stroke direction, barrel
+   * twist (0..1), or none — plus its fixed offset and the tip's static Angle.
+   * Random jitter/spin are added by the caller.
+   */
+  private orientation(tiltRotation: number, twist01: number, dirAngle: number): number {
+    const r = this.brush!.dynamics?.rotation;
+    let rot = tiltRotation;
+    if (r) {
+      if (r.source === 'angle') rot = dirAngle;
+      // Barrel twist: map the 0..1 sensor (0..360°) onto a full turn.
+      else if (r.source === 'twist') rot = twist01 * Math.PI * 2;
+      else if (r.source === 'none') rot = 0;
+      if (r.offset) rot += r.offset;
+    }
+    return rot + this.tipAngle;
+  }
+
+  /**
+   * Spacing multiplier for a flattened tip: its half-width along the travel
+   * direction over its long half-axis (Krita's anisotropic spacing), so dab
+   * overlap — and so `linearizeAlpha`'s density — is the same whichever way the
+   * stroke runs. Unknown orientation (the first stamp, or random jitter/spin)
+   * assumes the thin side: denser, but a hairline never beads.
+   */
+  private tipSpacingFactor(s: StampPoint, dir?: { x: number; y: number }): number {
+    const k = this.tipRoundness;
+    const dyn = this.brush!.dynamics;
+    if (!dir || dyn?.rotation?.jitter || dyn?.spin?.length) return k;
+    const move = Math.atan2(dir.y, dir.x);
+    const twist01 = ((((s.twist ?? 0) % 360) + 360) % 360) / 360;
+    const rot = this.orientation(this.tiltShape(s).rotation, twist01, move);
+    return ellipseChordFactor(k, rot - move);
   }
 
   /**

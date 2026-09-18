@@ -79,6 +79,17 @@ export interface BrushSettings {
   /** Brush tip (dab shape) id; see brush-tips.ts. */
   tipId: string;
   /**
+   * Static tip roundness 0.05..1 (absent = 1, round): flattens any tip into an
+   * ellipse / flat nib, keeping its long side at `size`. See tip-form.ts.
+   */
+  tipRoundness?: number;
+  /**
+   * Static tip angle in degrees, counter-clockwise on screen like Photoshop /
+   * Krita (absent = 0; 45° = a "/" nib). Added to whatever orientation the
+   * rotation source gives (pen-tilt azimuth, stroke direction, twist, none).
+   */
+  tipAngleDeg?: number;
+  /**
    * For a *colour* tip (one whose `TipMask` carries `rgb` — Krita's "RGBA"
    * thick-paint brushes): paint the tip's own baked paint colours literally,
    * ignoring the picked colour (Krita-faithful). When false/absent the tip
