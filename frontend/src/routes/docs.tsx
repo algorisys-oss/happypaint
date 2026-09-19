@@ -51,7 +51,7 @@ const TOC = [
   ['adjustment-layers', 'Adjustment layers'],
   ['selections', 'Selections & transform'],
   ['adjustments', 'Adjustments & filters'],
-  ['generate', 'Procedural FX (Generate)'],
+  ['generate', 'Procedural FX (Render)'],
   ['text', 'Text'],
   ['shapes', 'Shapes: the Shape tool & QuickShape'],
   ['guides', 'Rulers, guides & symmetry'],
@@ -998,7 +998,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Add', v: 'The sliders button at the top of the Layers panel opens a menu of adjustment kinds — pick one to drop an adjustment layer above the active layer.' },
+              { k: 'Add', v: 'Layers panel ⋯ → Add adjustment layer… opens the kinds, grouped under the same section names as the Adjustments menu (Color, Blur, Distort, Pixelate, Stylize…) — pick one to drop an adjustment layer above the active layer.' },
               { k: 'Edit', v: 'Select the adjustment layer; its parameters appear in the panel footer. Drag to re-tune live (one undo step per drag).' },
               { k: 'Scope', v: 'By default it affects the whole stack below. Turn on its Clipping mask to scope the effect to just the single layer beneath.' },
               { k: 'Mask it', v: 'Add a mask to the adjustment layer and paint it to limit where the effect applies (e.g. brighten only a face).' },
@@ -1010,9 +1010,13 @@ const Docs: Component = () => {
             Kinds available as adjustment layers: Brightness/Contrast, Hue/
             Saturation, Black &amp; White, Color Balance, Levels, Curves, Gradient
             Map, Posterize, Threshold, Invert, Replace Color, Selective Color+,
-            Gaussian/Motion Blur,
-            Sharpen, Noise, Chromatic Aberration, Bloom, Halftone, Glitch. You
-            can’t paint on an adjustment layer (only on its mask).
+            Gaussian/Motion/Radial Blur, Tilt-Shift, Iris Blur, Field Blur, Spin Blur,
+            Light Rays, Sharpen, Noise, Twirl, Pinch/Bulge,
+            Ripple, Polar Coordinates, Mosaic, Crystallize, Halftone,
+            Screentone, Emboss, Oil Paint, Wind, Chromatic Aberration, Bloom,
+            Glitch. The generators (Lens Flare, Clouds…) and Line Art make a new layer instead,
+            so they are in the Adjustments menu only. You can’t paint on an
+            adjustment layer (only on its mask).
           </p>
         </section>
 
@@ -1054,11 +1058,19 @@ const Docs: Component = () => {
           </p>
           <p>
             <strong>Two ways in:</strong> the <em>wand</em> in the tool strip, or
-            the <em>wand</em> at the top of the Layers panel — the same menu,
-            put where you are already working. It sits next to the sliders
-            button, which is the non-destructive twin: the wand bakes into this
-            layer, the sliders add an{' '}
+            the Layers panel’s <em>⋯ → Adjustments</em> — the same menu, put
+            where you are already working. Its twin in that ⋯ menu,{' '}
+            <em>Add adjustment layer</em>, is the non-destructive version: the
+            first bakes into this layer, the second adds an{' '}
             <a href="#adjustment-layers">adjustment layer</a> above it.
+          </p>
+          <p>
+            The menu is grouped under Photoshop’s category names —{' '}
+            <strong>Color</strong>, <strong>Blur</strong>,{' '}
+            <strong>Sharpen &amp; Noise</strong>, <strong>Distort</strong>,{' '}
+            <strong>Pixelate</strong>, <strong>Stylize</strong> and{' '}
+            <strong>Render</strong> — so a filter is where you would look for it
+            in Photoshop. Enter applies the open filter, Esc cancels it.
           </p>
           <PropTable
             rows={[
@@ -1071,8 +1083,13 @@ const Docs: Component = () => {
               { k: 'Black & White / Invert / Threshold / Posterize', v: 'Desaturate with control; invert colours; 1-bit luminance stencil; reduce to N tone steps.' },
               { k: 'Replace Color / Color to Alpha', v: 'Recolour pixels near a target colour (preserving shading); or knock a colour out to transparency.' },
               { k: 'Selective Color+', v: 'Grade by sampled colour range: eyedropper a colour off the canvas, set how far the selection Reaches and how soft its edge is, then shift that range\u2019s Hue / Sat / Val. Stack up to 8 samples \u2014 skin, sky and foliage each graded separately in one adjustment, and overlapping ranges blend instead of fighting. Tick Show range to see exactly which pixels are selected (red) and which aren\u2019t (dimmed).' },
-              { k: 'Blur / Sharpen / Noise', v: 'Gaussian (uniform) and Motion (angle+distance) blur; sharpen edges; add (mono) noise to fight banding.' },
-              { k: 'Effects', v: 'Bloom (glow bright areas), Chromatic Aberration, Halftone dot screen, Glitch (RGB split / row-tear).' },
+              { k: 'Blur', v: 'Gaussian (uniform), Motion (angle + distance) and Radial. Radial has two modes: Zoom streaks everything toward a centre (pull the eye to a focal point, or make a light beam burst), Spin rotates around it. Click or drag on the canvas to place the centre.' },
+              { k: 'Blur Gallery', v: 'Depth of field, as in Photoshop. Tilt-Shift keeps a band sharp and blurs away from it: drag the solid lines to set the sharp zone, the dashed lines to set where the blur is complete, and the end handle to turn the band. Iris Blur keeps an ellipse sharp: the outer handles size and turn it, the inner one sets the sharp core. Field Blur blends between pins: click the canvas to add one (up to 8), drag to move it, Alt-click to remove it, and set each pin’s blur in the panel. Pin 0 on the foreground and 20 on the distance is the classic environment set-up. Spin Blur spins what is inside an ellipse — fit it to a wheel or fan, even one drawn in perspective, and the spin follows its rim. Light bokeh (Tilt-Shift, Iris, Field) turns bright spots in the blurred areas into lens discs; Bokeh range sets how bright a spot has to be.' },
+              { k: 'Sharpen & Noise', v: 'Sharpen edges; add (mono) noise to fight banding.' },
+              { k: 'On-canvas handles', v: 'Filters with a place on the picture (Radial Blur, Twirl, Pinch / Bulge, Polar Coordinates, the Blur Gallery, Light Rays, Lens Flare) draw handles over the canvas while their panel is open. A click away from the handles moves the centre there (Field Blur: adds a pin). The same handles appear when you select an adjustment layer of these kinds, and each drag is one undo step.' },
+              { k: 'Distort', v: 'Twirl (swirl around a centre, strongest in the middle, fading to nothing at the Radius), Pinch / Bulge (positive pulls the image in toward the centre, negative swells it out like Spherize), Ripple (water-like waves: Height, Wavelength and the Angle they travel), Polar Coordinates (rectangular to polar wraps the picture into a disc, with its top edge at the centre; polar to rectangular unwraps it). Liquify sits here too: it is a brush, so picking it switches to the Liquify tool.' },
+              { k: 'Pixelate', v: 'Mosaic (square tiles, each the average of its area), Crystallize (irregular facets, each one colour), Halftone (dot screen).' },
+              { k: 'Stylize', v: 'Emboss (lights the picture as if it were carved: Light angle, Height, Amount; grey relief by default, or tick Keep colour to add the relief to your colours for a texture pass), Oil Paint (smooths flat areas into strokes while keeping edges; Brush size and Sharpness), Wind (bright edges blow into streaks: Direction, Length, Amount), Bloom (glow bright areas), Chromatic Aberration, Glitch (RGB split / row-tear), and Line Art (edges onto a new layer).' },
               { k: 'Line Art', v: 'One-click photo → line art (Sobel edges or inky XDoG) onto a new layer above the source — a base to ink over.' },
             ]}
           />
@@ -1253,11 +1270,17 @@ const Docs: Component = () => {
         </section>
 
         <section id="generate">
-          <h2>Procedural FX (Generate)</h2>
+          <h2>Procedural FX (Render)</h2>
           <p>
             The <strong>Adjustments</strong> menu (wand) ends with a
-            <strong>Generate</strong> group that synthesizes content onto a new
-            layer: <strong>Clouds</strong>, <strong>Fog</strong>,
+            <strong>Render</strong> section. <strong>Light Rays</strong> casts
+            god rays from a light you place (click or drag on the canvas): only
+            bright areas cast them, so a lit window throws shafts and dark shapes
+            cut shadows into them. <strong>Lens Flare</strong> draws a camera
+            flare — core, star, halo ring, optional anamorphic streak and ghost
+            reflections along the line through the frame centre — onto a new
+            layer set to Screen, so it only ever brightens. The rest synthesize
+            content onto a new layer: <strong>Clouds</strong>, <strong>Fog</strong>,
             <strong>Smoke</strong>, <strong>Nebula</strong> and
             <strong>Starfield</strong> and <strong>Lightning</strong>, each with a live-preview panel.
           </p>

@@ -7,6 +7,7 @@ import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
 import AdjustmentMenuItems from './adjustment-menu';
 import GradientStops, { gradientStopsOf } from './gradient-stops';
+import BlurPins from './blur-pins';
 import ColorSampleStack, { newColorSample } from './color-samples';
 import type { ColorSample } from '../../engine/adjustments/selective-color';
 import {
@@ -157,6 +158,11 @@ const pctSlider = (label: string, get: () => number, set: (n: number) => void, t
   />
 );
 
+/** A 0..1 value shown as 0..100. */
+const unitSlider = (label: string, get: () => number, set: (n: number) => void) => (
+  <Slider label={label} min={0} max={100} value={Math.round(get() * 100)} onInput={(v) => set(v / 100)} />
+);
+
 type Histo = { luma: number[]; r: number[]; g: number[]; b: number[] };
 
 /** 256-bin histogram of the current composite (a tonal reference behind the
@@ -230,6 +236,30 @@ const CurvesPanel: Component = () => {
 
 const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
   const p = () => adjustmentsState.params;
+  // Centre of a radial / twirl / pinch / polar filter, as a % of the canvas.
+  const centreSliders = () => (
+    <>
+      {unitSlider('Centre X', () => p().centerX ?? 0.5, (v) => setAdjustmentParam({ centerX: v }))}
+      {unitSlider('Centre Y', () => p().centerY ?? 0.5, (v) => setAdjustmentParam({ centerY: v }))}
+    </>
+  );
+  // Blur Gallery strength: the blur at its deepest, doc px.
+  const blurSlider = () => (
+    <Slider
+      label="Blur"
+      min={0}
+      max={100}
+      value={Math.round(p().radius ?? 20)}
+      onInput={(v) => setAdjustmentParam({ radius: v })}
+    />
+  );
+  // The gallery's Effects: bright spots in the blur bloom into lens discs.
+  const bokehSliders = () => (
+    <>
+      {unitSlider('Light bokeh', () => p().bokeh ?? 0, (v) => setAdjustmentParam({ bokeh: v }))}
+      {unitSlider('Bokeh range', () => p().bokehRange ?? 0.75, (v) => setAdjustmentParam({ bokehRange: v }))}
+    </>
+  );
   return (
     <Switch>
       <Match when={props.kind === 'brightness-contrast'}>
@@ -519,6 +549,334 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
         />
       </Match>
 
+      <Match when={props.kind === 'radial-blur'}>
+        <div class="adj-row adj-row--type">
+          <span class="adj-row__label">Mode</span>
+          <select
+            value={p().radialMode ?? 'zoom'}
+            onChange={(e) => setAdjustmentParam({ radialMode: e.currentTarget.value as 'spin' | 'zoom' })}
+          >
+            <option value="zoom">Zoom</option>
+            <option value="spin">Spin</option>
+          </select>
+        </div>
+        {unitSlider('Amount', () => p().amount ?? 0.3, (v) => setAdjustmentParam({ amount: v }))}
+        {centreSliders()}
+        <p class="adj-hint">Click or drag on the canvas to move the centre.</p>
+      </Match>
+
+      <Match when={props.kind === 'twirl'}>
+        <Slider
+          label="Angle"
+          min={-720}
+          max={720}
+          value={Math.round(p().angle ?? 90)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+        <Slider
+          label="Radius %"
+          min={5}
+          max={150}
+          value={Math.round((p().extent ?? 0.8) * 100)}
+          onInput={(v) => setAdjustmentParam({ extent: v / 100 })}
+        />
+        {centreSliders()}
+        <p class="adj-hint">Drag on the canvas: the centre, or the handle on the ring for the radius.</p>
+      </Match>
+
+      <Match when={props.kind === 'pinch'}>
+        {pctSlider('Amount', () => p().amount ?? 0.5, (v) => setAdjustmentParam({ amount: v }))}
+        <Slider
+          label="Radius %"
+          min={5}
+          max={150}
+          value={Math.round((p().extent ?? 0.8) * 100)}
+          onInput={(v) => setAdjustmentParam({ extent: v / 100 })}
+        />
+        {centreSliders()}
+        <p class="adj-hint">
+          Positive pinches in; negative bulges out, like Spherize. Drag the centre or the ring on the canvas.
+        </p>
+      </Match>
+
+      <Match when={props.kind === 'ripple'}>
+        <Slider
+          label="Height"
+          min={0}
+          max={100}
+          value={Math.round(p().amplitude ?? 8)}
+          onInput={(v) => setAdjustmentParam({ amplitude: v })}
+        />
+        <Slider
+          label="Wavelength"
+          min={4}
+          max={400}
+          value={Math.round(p().wavelength ?? 60)}
+          onInput={(v) => setAdjustmentParam({ wavelength: v })}
+        />
+        <Slider
+          label="Angle"
+          min={0}
+          max={360}
+          value={Math.round(p().angle ?? 0)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'polar-coordinates'}>
+        <div class="adj-row adj-row--type">
+          <span class="adj-row__label">Direction</span>
+          <select
+            value={p().polarMode ?? 'to-polar'}
+            onChange={(e) => setAdjustmentParam({ polarMode: e.currentTarget.value as 'to-polar' | 'to-rect' })}
+          >
+            <option value="to-polar">Rectangular to polar</option>
+            <option value="to-rect">Polar to rectangular</option>
+          </select>
+        </div>
+        {centreSliders()}
+        <p class="adj-hint">Click or drag on the canvas to move the centre.</p>
+      </Match>
+
+      <Match when={props.kind === 'mosaic' || props.kind === 'crystallize'}>
+        <Slider
+          label="Cell size"
+          min={2}
+          max={200}
+          value={Math.round(p().cellSize ?? 16)}
+          onInput={(v) => setAdjustmentParam({ cellSize: v })}
+        />
+      </Match>
+
+      <Match when={props.kind === 'emboss'}>
+        <Slider
+          label="Light angle"
+          min={0}
+          max={360}
+          value={Math.round(p().angle ?? 135)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+        <Slider
+          label="Height"
+          min={1}
+          max={20}
+          value={Math.round(p().distance ?? 3)}
+          onInput={(v) => setAdjustmentParam({ distance: v })}
+        />
+        {unitSlider('Amount', () => p().amount ?? 0.5, (v) => setAdjustmentParam({ amount: v }))}
+        <label class="adj-check">
+          <input
+            type="checkbox"
+            checked={!(p().mono ?? true)}
+            onChange={(e) => setAdjustmentParam({ mono: !e.currentTarget.checked })}
+          />
+          Keep colour
+        </label>
+      </Match>
+
+      <Match when={props.kind === 'oil-paint'}>
+        <Slider
+          label="Brush size"
+          min={1}
+          max={40}
+          value={Math.round(p().radius ?? 8)}
+          onInput={(v) => setAdjustmentParam({ radius: v })}
+        />
+        {unitSlider('Sharpness', () => p().amount ?? 0.5, (v) => setAdjustmentParam({ amount: v }))}
+      </Match>
+
+      <Match when={props.kind === 'wind'}>
+        <Slider
+          label="Direction"
+          min={0}
+          max={360}
+          value={Math.round(p().angle ?? 0)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+        <Slider
+          label="Length"
+          min={0}
+          max={200}
+          value={Math.round(p().distance ?? 40)}
+          onInput={(v) => setAdjustmentParam({ distance: v })}
+        />
+        {unitSlider('Amount', () => p().amount ?? 0.6, (v) => setAdjustmentParam({ amount: v }))}
+      </Match>
+
+      <Match when={props.kind === 'tilt-shift'}>
+        {blurSlider()}
+        <Slider
+          label="Focus %"
+          min={0}
+          max={50}
+          value={Math.round((p().focusSize ?? 0.1) * 100)}
+          onInput={(v) => setAdjustmentParam({ focusSize: v / 100 })}
+        />
+        <Slider
+          label="Transition %"
+          min={0}
+          max={100}
+          value={Math.round((p().falloffSize ?? 0.2) * 100)}
+          onInput={(v) => setAdjustmentParam({ falloffSize: v / 100 })}
+        />
+        <Slider
+          label="Angle"
+          min={-180}
+          max={180}
+          value={Math.round(p().angle ?? 0)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+        {centreSliders()}
+        {bokehSliders()}
+        <p class="adj-hint">
+          Drag the lines on the canvas: solid = sharp, dashed = fully blurred. The end handle turns the band.
+        </p>
+      </Match>
+
+      <Match when={props.kind === 'iris-blur'}>
+        {blurSlider()}
+        <Slider
+          label="Size %"
+          min={5}
+          max={150}
+          value={Math.round((p().extent ?? 0.6) * 100)}
+          onInput={(v) => setAdjustmentParam({ extent: v / 100 })}
+        />
+        <Slider
+          label="Roundness %"
+          min={5}
+          max={300}
+          value={Math.round((p().aspect ?? 0.7) * 100)}
+          onInput={(v) => setAdjustmentParam({ aspect: v / 100 })}
+        />
+        <Slider
+          label="Sharp core %"
+          min={0}
+          max={95}
+          value={Math.round((p().focus ?? 0.5) * 100)}
+          onInput={(v) => setAdjustmentParam({ focus: v / 100 })}
+        />
+        <Slider
+          label="Angle"
+          min={-180}
+          max={180}
+          value={Math.round(p().angle ?? 0)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+        {centreSliders()}
+        {bokehSliders()}
+        <p class="adj-hint">
+          Drag on the canvas: the outer handles size and turn the ellipse, the inner one sets the sharp core.
+        </p>
+      </Match>
+
+      <Match when={props.kind === 'spin-blur'}>
+        <Slider
+          label="Spin"
+          min={0}
+          max={360}
+          value={Math.round(p().spin ?? 30)}
+          onInput={(v) => setAdjustmentParam({ spin: v })}
+        />
+        <Slider
+          label="Size %"
+          min={5}
+          max={150}
+          value={Math.round((p().extent ?? 0.4) * 100)}
+          onInput={(v) => setAdjustmentParam({ extent: v / 100 })}
+        />
+        <Slider
+          label="Roundness %"
+          min={5}
+          max={300}
+          value={Math.round((p().aspect ?? 1) * 100)}
+          onInput={(v) => setAdjustmentParam({ aspect: v / 100 })}
+        />
+        <Slider
+          label="Feather from %"
+          min={0}
+          max={95}
+          value={Math.round((p().focus ?? 0.8) * 100)}
+          onInput={(v) => setAdjustmentParam({ focus: v / 100 })}
+        />
+        <Slider
+          label="Angle"
+          min={-180}
+          max={180}
+          value={Math.round(p().angle ?? 0)}
+          onInput={(v) => setAdjustmentParam({ angle: v })}
+        />
+        {centreSliders()}
+        <p class="adj-hint">
+          Fit the ellipse to a wheel or fan on the canvas: the outer handles size and turn it, the inner one sets
+          where the spin starts to fade.
+        </p>
+      </Match>
+
+      <Match when={props.kind === 'field-blur'}>
+        <BlurPins
+          pins={p().pins ?? []}
+          onPreview={(pins) => setAdjustmentParam({ pins })}
+          onCommit={(pins) => setAdjustmentParam({ pins })}
+        />
+        {bokehSliders()}
+        <p class="adj-hint">
+          Click the canvas to add a pin (up to 8), drag a pin to move it, Alt-click one to remove it. Blur blends
+          smoothly between pins.
+        </p>
+      </Match>
+
+      <Match when={props.kind === 'light-rays'}>
+        {unitSlider('Threshold', () => p().threshold ?? 0.6, (v) => setAdjustmentParam({ threshold: v }))}
+        {unitSlider('Intensity', () => p().amount ?? 0.6, (v) => setAdjustmentParam({ amount: v }))}
+        {unitSlider('Length', () => p().extent ?? 0.5, (v) => setAdjustmentParam({ extent: v }))}
+        <div class="adj-row adj-row--color">
+          <span class="adj-row__label">Colour</span>
+          <input
+            type="color"
+            aria-label="Light colour"
+            value={toHex(p().tint ?? [1, 0.96, 0.88])}
+            onInput={(e) => setAdjustmentParam({ tint: fromHex(e.currentTarget.value) })}
+          />
+        </div>
+        {centreSliders()}
+        <p class="adj-hint">
+          Click or drag on the canvas to place the light. Bright areas cast rays away from it.
+        </p>
+      </Match>
+
+      <Match when={props.kind === 'lens-flare'}>
+        {unitSlider('Brightness', () => p().amount ?? 0.8, (v) => setAdjustmentParam({ amount: v }))}
+        <Slider
+          label="Size %"
+          min={5}
+          max={150}
+          value={Math.round((p().extent ?? 0.5) * 100)}
+          onInput={(v) => setAdjustmentParam({ extent: v / 100 })}
+        />
+        <div class="adj-row adj-row--color">
+          <span class="adj-row__label">Colour</span>
+          <input
+            type="color"
+            aria-label="Flare colour"
+            value={toHex(p().tint ?? [1, 0.9, 0.75])}
+            onInput={(e) => setAdjustmentParam({ tint: fromHex(e.currentTarget.value) })}
+          />
+        </div>
+        <label class="adj-check">
+          <input
+            type="checkbox"
+            checked={p().flareStreak ?? true}
+            onChange={(e) => setAdjustmentParam({ flareStreak: e.currentTarget.checked })}
+          />
+          Anamorphic streak
+        </label>
+        {centreSliders()}
+        <p class="adj-hint">
+          Click or drag on the canvas to place the light. The flare goes on a new Screen layer.
+        </p>
+      </Match>
+
       <Match when={props.kind === 'line-art'}>
         <div class="adj-row adj-row--type">
           <span class="adj-row__label">Method</span>
@@ -732,7 +1090,9 @@ const Adjustments: Component = () => {
             <AdjustmentMenuItems
               itemClass="adjustments__item"
               dividerClass="adjustments__divider"
+              headerClass="adjustments__header"
               onPick={startAdjustment}
+              onClose={() => toggleAdjustmentsMenu(false)}
             />
             {/* Manga effect lines (docs/manga-spec.md P4). They belong beside the
                 generators — "generates onto a new layer" — but they are vector
@@ -741,6 +1101,9 @@ const Adjustments: Component = () => {
                 stroke through the real brush engine (so a burst inherits the
                 G-pen's taper) and stay editable with the Pen tool afterwards. */}
             <div class="adjustments__divider" />
+            <div class="adjustments__header" role="presentation">
+              Effect lines
+            </div>
             <For each={EFFECT_LINES}>
               {(fx) => (
                 <button

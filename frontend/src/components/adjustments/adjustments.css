@@ -67,6 +67,18 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
+/* Section title (Color · Blur · Distort …) — a label, not a row you can pick. */
+.adjustments__header {
+  flex: 0 0 auto;
+  padding: 0.4rem 0.6rem 0.15rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  user-select: none;
+}
+
 .adjustments__divider {
   flex: 0 0 auto;
   height: 1px;

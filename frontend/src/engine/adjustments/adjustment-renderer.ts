@@ -40,6 +40,22 @@ export type AdjustmentKind =
   | 'halftone'
   | 'tone'
   | 'glitch'
+  | 'radial-blur'
+  | 'twirl'
+  | 'pinch'
+  | 'ripple'
+  | 'polar-coordinates'
+  | 'mosaic'
+  | 'crystallize'
+  | 'emboss'
+  | 'oil-paint'
+  | 'wind'
+  | 'tilt-shift'
+  | 'iris-blur'
+  | 'field-blur'
+  | 'spin-blur'
+  | 'light-rays'
+  | 'lens-flare'
   | 'line-art'
   | 'clouds'
   | 'fog'
@@ -74,7 +90,8 @@ export function readsBackdrop(kind: AdjustmentKind, params: AdjustmentParams): b
     case 'nebula':
     case 'starfield':
     case 'lightning':
-      return false; // generated from noise; the params comment already says "no source read"
+    case 'lens-flare':
+      return false; // generated, never filtered: the source is not read
     case 'tone':
       // Flat and gradient tones are pure pattern — only "tonalize" reads the
       // art's luminance, so only it needs the backdrop blit.
@@ -83,6 +100,16 @@ export function readsBackdrop(kind: AdjustmentKind, params: AdjustmentParams): b
       return true;
   }
 }
+
+/** A Field Blur pin: where (doc fractions) and how much blur (doc px). */
+export interface BlurPin {
+  x: number;
+  y: number;
+  blur: number;
+}
+
+/** Field Blur takes at most this many pins (a uniform array in the shader). */
+export const MAX_BLUR_PINS = 8;
 
 /** A gradient-map colour stop: `pos` 0..1 along the tonal axis, straight RGB 0..1. */
 export interface GradientStop {
@@ -144,9 +171,9 @@ export interface AdjustmentParams {
   showRange?: boolean; // selective-color: render the selection coverage instead of the result
   // blur / sharpen / noise
   radius?: number; // gaussian-blur, doc px (0..50)
-  angle?: number; // motion-blur, degrees
-  distance?: number; // motion-blur, doc px (0..50)
-  amount?: number; // sharpen / noise / line-art strength · black-white mix, 0..1
+  angle?: number; // motion-blur · twirl · ripple · emboss light · wind, degrees
+  distance?: number; // motion-blur, doc px (0..50) · emboss height · wind length
+  amount?: number; // sharpen / noise / line-art strength · black-white mix, 0..1 · pinch -1..1
   levels?: number; // posterize: tones per channel (2..255)
   // levels adjustment (all 0..1 except gamma 0.1..~3)
   inBlack?: number;
@@ -154,7 +181,47 @@ export interface AdjustmentParams {
   gamma?: number;
   outBlack?: number;
   outWhite?: number;
-  cellSize?: number; // halftone: dot cell size, doc px
+  cellSize?: number; // halftone dot cell · mosaic tile · crystallize cell, doc px
+  // ── Distort / Blur-with-a-centre (artist feedback round 18) ──
+  // Centres are document FRACTIONS (0..1, y down), so a saved adjustment layer
+  // keeps its focal point when the canvas is resized.
+  centerX?: number;
+  centerY?: number;
+  /** radial-blur: rotate around the centre, or streak toward it. */
+  radialMode?: 'spin' | 'zoom';
+  /** twirl · pinch: reach of the effect, as a fraction of half the shorter side. */
+  extent?: number;
+  /** ripple: wave height and length, doc px. `angle` turns the wave. */
+  amplitude?: number;
+  wavelength?: number;
+  /** polar-coordinates: Photoshop's two directions. */
+  polarMode?: 'to-polar' | 'to-rect';
+  // ── Blur Gallery (round 18, batch 2). `radius` is the full blur, doc px. ──
+  /** tilt-shift: half-width of the sharp band and the transition beyond it,
+   *  as fractions of the shorter side. `angle` turns the band. */
+  focusSize?: number;
+  falloffSize?: number;
+  /** iris-blur: `extent` is the ellipse's x radius (fraction of half the
+   *  shorter side), `aspect` its y/x ratio, `focus` the sharp core as a
+   *  fraction of the ellipse (0..0.95). */
+  aspect?: number;
+  focus?: number;
+  /** field-blur: blur pins, positions as doc fractions, `blur` in doc px. */
+  pins?: BlurPin[];
+  /** Light Bokeh (tilt / iris / field): 0 = a plain Gaussian; up to 1, bright
+   *  spots in the blur bloom into lens discs. `bokehRange` is the luminance
+   *  they start at. */
+  bokeh?: number;
+  bokehRange?: number;
+  /** spin-blur: the arc swept inside the ellipse, degrees. The ellipse reuses
+   *  iris-blur's `extent` / `aspect` / `angle`, with `focus` as where the
+   *  spin starts to feather out toward the rim. */
+  spin?: number;
+  // ── Render (light-rays · lens-flare). `centerX/Y` is the light source. ──
+  /** Light / flare colour, straight RGB 0..1. */
+  tint?: [number, number, number];
+  /** lens-flare: add the long horizontal (anamorphic) streak. */
+  flareStreak?: boolean;
   mono?: boolean; // noise · line-art (white lines instead of black) · halftone (black ink)
   // line-art also reuses: threshold (edge cutoff 0..1), radius (line thickness, texels)
   lineMode?: 'sobel' | 'xdog'; // line-art method (edges vs inky Difference-of-Gaussians)
@@ -265,6 +332,41 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { lpi: 60, angle: 15, toneShape: 'dot', toneDensity: 'flat', toneLevel: 0.5, hardDots: false };
     case 'glitch':
       return { amount: 0.5 };
+    // Round 18's filters open SHOWING their effect: picking Twirl from a menu
+    // and seeing nothing happen reads as broken.
+    case 'radial-blur':
+      return { radialMode: 'zoom', amount: 0.3, centerX: 0.5, centerY: 0.5 };
+    case 'twirl':
+      return { angle: 90, extent: 0.8, centerX: 0.5, centerY: 0.5 };
+    case 'pinch':
+      return { amount: 0.5, extent: 0.8, centerX: 0.5, centerY: 0.5 };
+    case 'ripple':
+      return { amplitude: 8, wavelength: 60, angle: 0 };
+    case 'polar-coordinates':
+      return { polarMode: 'to-polar', centerX: 0.5, centerY: 0.5 };
+    case 'mosaic':
+      return { cellSize: 16 };
+    case 'crystallize':
+      return { cellSize: 20 };
+    case 'emboss':
+      return { angle: 135, distance: 3, amount: 0.5, mono: true };
+    case 'oil-paint':
+      return { radius: 8, amount: 0.5 };
+    case 'wind':
+      return { angle: 0, distance: 40, amount: 0.6 };
+    case 'tilt-shift':
+      return { centerX: 0.5, centerY: 0.5, angle: 0, focusSize: 0.1, falloffSize: 0.2, radius: 20 };
+    case 'iris-blur':
+      return { centerX: 0.5, centerY: 0.5, extent: 0.6, aspect: 0.7, angle: 0, focus: 0.5, radius: 20 };
+    case 'spin-blur':
+      return { centerX: 0.5, centerY: 0.5, extent: 0.4, aspect: 1, angle: 0, focus: 0.8, spin: 30 };
+    case 'field-blur':
+      // Photoshop's environment use: a sharp foreground, a soft distance.
+      return { pins: [{ x: 0.5, y: 0.75, blur: 0 }, { x: 0.5, y: 0.2, blur: 20 }] };
+    case 'light-rays':
+      return { centerX: 0.5, centerY: 0.3, threshold: 0.6, amount: 0.6, extent: 0.5, tint: [1, 0.96, 0.88] };
+    case 'lens-flare':
+      return { centerX: 0.3, centerY: 0.3, amount: 0.8, extent: 0.5, tint: [1, 0.9, 0.75], flareStreak: true };
     case 'line-art':
       // Default to XDoG (inkier, single clean contours); Sobel re-seeds its own
       // defaults when picked in the panel.
@@ -305,6 +407,11 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
 function curveIsLinear(c?: CurvePoint[]): boolean {
   if (!c || c.length < 2) return true;
   return c.every((p) => Math.abs(p.y - p.x) < 1e-3);
+}
+
+/** Field Blur's strongest pin — the blur its deepest level is built at. */
+export function fieldBlurMax(p: AdjustmentParams): number {
+  return Math.max(0, ...(p.pins ?? []).slice(0, MAX_BLUR_PINS).map((q) => q.blur));
 }
 
 /** True when the params leave the image unchanged (skip the GPU work). */
@@ -357,6 +464,37 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return (p.amount ?? 0) <= 0;
     case 'halftone':
       return false; // always screens
+    case 'radial-blur':
+    case 'pinch':
+      return (p.amount ?? 0) === 0;
+    case 'twirl':
+      return (p.angle ?? 0) === 0;
+    case 'ripple':
+      return (p.amplitude ?? 0) <= 0;
+    case 'polar-coordinates':
+      return false; // always remaps
+    case 'mosaic':
+    case 'crystallize':
+      return (p.cellSize ?? 0) <= 1;
+    case 'emboss':
+      // Grey relief replaces the image even when flat; the colour version
+      // only adds relief, so at zero strength it adds nothing.
+      return !(p.mono ?? true) && (p.amount ?? 0) <= 0;
+    case 'oil-paint':
+      return (p.radius ?? 0) <= 0;
+    case 'wind':
+      return (p.distance ?? 0) <= 0 || (p.amount ?? 0) <= 0;
+    case 'tilt-shift':
+    case 'iris-blur':
+      return (p.radius ?? 0) <= 0;
+    case 'field-blur':
+      return fieldBlurMax(p) <= 0;
+    case 'spin-blur':
+      return (p.spin ?? 0) <= 0;
+    case 'light-rays':
+      return (p.amount ?? 0) <= 0;
+    case 'lens-flare':
+      return false; // a generator: "identity" would copy the source into its new layer
     case 'tone': {
       // A tone lays down nothing only when every level it can reach is zero.
       const d = p.toneDensity ?? 'flat';
@@ -930,6 +1068,486 @@ void main() {
   outColor = mix(texture(u_src, v_uv), vec4(fromWork(o) * a, a), keepAt());
 }`;
 
+// ── Blur / Distort / Pixelate / Stylize (artist feedback round 18) ──
+// All single-pass through runColor. Positions are worked in doc px (`v_uv` is
+// y-down, matching the document), and the distortions only move WHERE they
+// read, so they resample premultiplied RGBA as-is and need no toWork/fromWork.
+
+// Radial blur — Photoshop's Spin / Zoom. Averages taps along an arc around the
+// centre (spin) or along the ray toward it (zoom). A per-pixel jitter on the
+// tap positions turns the stepping a fixed tap count leaves on long streaks
+// into fine grain. The jitter is a pure function of the pixel, so replays match.
+const RADIAL_BLUR_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform vec2 u_center; // doc px
+uniform float u_amount; // 0..1
+uniform float u_mode;   // 0 spin · 1 zoom
+const int TAPS = 96;
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 d = v_uv * u_size - u_center;
+  float j = ign(gl_FragCoord.xy);
+  vec4 sum = vec4(0.0);
+  for (int i = 0; i < TAPS; i++) {
+    float t = (float(i) + j) / float(TAPS);
+    vec2 p;
+    if (u_mode > 0.5) {
+      p = u_center + d * (1.0 - t * u_amount * 0.5); // up to half-way to the centre
+    } else {
+      float a = (t - 0.5) * u_amount * 1.0471976; // an arc of up to ±30°
+      float c = cos(a), sn = sin(a);
+      p = u_center + vec2(c * d.x - sn * d.y, sn * d.x + c * d.y);
+    }
+    sum += texture(u_src, p / u_size);
+  }
+  outColor = mix(s, sum / float(TAPS), keepAt());
+}`;
+
+// Twirl — rotate each pixel's read position around the centre by an angle that
+// is full at the centre and eases (quadratically) to none at the rim, so the
+// circle's edge never shows a seam.
+const TWIRL_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform vec2 u_center; // doc px
+uniform float u_radius; // doc px
+uniform float u_angle;  // radians, at the centre
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 d = v_uv * u_size - u_center;
+  float r = length(d);
+  vec4 o = s;
+  if (r < u_radius) {
+    float f = 1.0 - r / u_radius;
+    float a = u_angle * f * f;
+    float c = cos(a), sn = sin(a);
+    o = texture(u_src, (u_center + vec2(c * d.x - sn * d.y, sn * d.x + c * d.y)) / u_size);
+  }
+  outColor = mix(s, o, keepAt());
+}`;
+
+// Pinch / bulge — GIMP's whirl-pinch profile: inside the circle the read
+// position is scaled by sin(π/2 · r/R)^-amount. Positive amounts read from
+// farther out (the image is drawn in toward the centre), negative ones from
+// nearer in (it swells, like Spherize). sin' is 0 at π/2, so the scale meets 1
+// at the rim with zero slope — no crease ring where the effect ends.
+const PINCH_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform vec2 u_center; // doc px
+uniform float u_radius; // doc px
+uniform float u_amount; // -1..1
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 d = v_uv * u_size - u_center;
+  float r = length(d);
+  vec4 o = s;
+  if (r < u_radius && r > 0.0) {
+    float k = pow(sin(1.5707963 * r / u_radius), -u_amount);
+    o = texture(u_src, (u_center + d * k) / u_size);
+  }
+  outColor = mix(s, o, keepAt());
+}`;
+
+// Ripple — displace across the wave's direction of travel by a sine of the
+// distance along it, plus a smaller along-wave term at a different period so
+// the crests wobble like water rather than tracing a sine plot.
+const RIPPLE_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform float u_amp;   // doc px
+uniform float u_len;   // doc px
+uniform float u_angle; // radians: the direction the wave travels
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 px = v_uv * u_size;
+  vec2 dir = vec2(cos(u_angle), -sin(u_angle));
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float k = 6.2831853 / max(u_len, 1.0);
+  vec2 off = nrm * (u_amp * sin(dot(px, dir) * k))
+           + dir * (u_amp * 0.35 * sin(dot(px, nrm) * k * 1.37));
+  outColor = mix(s, texture(u_src, (px + off) / u_size), keepAt());
+}`;
+
+// Polar coordinates — Photoshop's two directions, over the ellipse that fits
+// the canvas. Rectangular → polar: the source's top edge gathers into the
+// centre, its bottom edge wraps the rim, and its left and right edges meet at
+// 12 o'clock. Polar → rectangular is the exact inverse. Reads that land off
+// the source clamp to its edge rather than punching transparent holes.
+const POLAR_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform vec2 u_center; // doc px
+uniform float u_mode;  // 0 rect → polar · 1 polar → rect
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 hs = u_size * 0.5;
+  vec2 uv;
+  if (u_mode < 0.5) {
+    vec2 q = (v_uv * u_size - u_center) / hs;
+    float a = atan(q.x, -q.y); // 0 at 12 o'clock, clockwise
+    uv = vec2(fract(a / 6.2831853 + 1.0), length(q));
+  } else {
+    float a = v_uv.x * 6.2831853;
+    uv = (u_center + vec2(sin(a), -cos(a)) * v_uv.y * hs) / u_size;
+  }
+  outColor = mix(s, texture(u_src, clamp(uv, 0.0, 1.0)), keepAt());
+}`;
+
+// Mosaic — square tiles, each the average of its area. The average is taken
+// over an 8×8 lattice of bilinear taps: exact for tiles up to 16 px and, above
+// that, 64 spread samples of a tile read as its mean.
+const MOSAIC_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform float u_cell; // doc px
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 origin = floor(v_uv * u_size / u_cell) * u_cell;
+  vec4 sum = vec4(0.0);
+  for (int y = 0; y < 8; y++) {
+    for (int x = 0; x < 8; x++) {
+      vec2 p = origin + (vec2(float(x), float(y)) + 0.5) * (u_cell / 8.0);
+      sum += texture(u_src, min(p, u_size - 0.5) / u_size);
+    }
+  }
+  outColor = mix(s, sum / 64.0, keepAt());
+}`;
+
+// Crystallize — Voronoi facets around one jittered seed per grid cell (3×3
+// neighbour search finds the nearest). Each facet takes the colour at its seed,
+// from a small 5-tap cross so a seed on a stray speck does not tint the facet.
+const CRYSTALLIZE_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform float u_cell; // doc px
+uniform float u_seed;
+vec2 hash2(vec2 p) {
+  p += u_seed * 17.0;
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+vec4 at(vec2 px) { return texture(u_src, px / u_size); }
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 g = v_uv * u_size / u_cell;
+  vec2 cell = floor(g);
+  float best = 1e9;
+  vec2 site = g;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 c = cell + vec2(float(i), float(j));
+      vec2 p = c + hash2(c);
+      float d = dot(p - g, p - g);
+      if (d < best) { best = d; site = p; }
+    }
+  }
+  vec2 sp = site * u_cell;
+  float r = u_cell * 0.2;
+  vec4 o = at(sp) * 0.4
+    + (at(sp + vec2(r, 0.0)) + at(sp - vec2(r, 0.0)) + at(sp + vec2(0.0, r)) + at(sp - vec2(0.0, r))) * 0.15;
+  outColor = mix(s, o, keepAt());
+}`;
+
+// Emboss — treat luminance as height and light it from `angle`: brightness is
+// the height difference across the pixel along the light direction. Height is
+// read over WHITE, so strokes on a transparent layer still raise an edge.
+// Grey mode is Photoshop's (mid-grey plus relief); colour mode adds the relief
+// to the art instead, which is the version a painter uses for a texture pass.
+const EMBOSS_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform vec2 u_dir;     // toward the light × height, doc px
+uniform float u_amount; // relief gain
+uniform float u_mono;   // 1 grey relief · 0 relief over the colour
+float heightAt(vec2 px) {
+  vec4 t = texture(u_src, px / u_size);
+  vec3 c = toWork(t.rgb + (1.0 - t.a)); // premultiplied over white
+  return dot(c, vec3(0.299, 0.587, 0.114));
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 px = v_uv * u_size;
+  float rel = (heightAt(px - u_dir) - heightAt(px + u_dir)) * u_amount * 3.0;
+  vec3 c = toWork(s.a > 0.0 ? s.rgb / s.a : s.rgb);
+  vec3 o = clamp(u_mono > 0.5 ? vec3(0.5 + rel) : c + rel, 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(o) * s.a, s.a), keepAt());
+}`;
+
+// Oil paint — a weighted Kuwahara filter. Each of the four quadrant windows
+// around the pixel contributes its mean, weighted by how flat it is
+// (variance^-q, over RGBA), so a window straddling an edge loses and the edge survives
+// while flat areas smear into strokes. Soft weights instead of classic
+// Kuwahara's hard pick avoid its blocky facets. Taps are strided so the cost
+// stays at most 7×7 per quadrant whatever the radius.
+const OIL_PAINT_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform float u_radius; // doc px
+uniform float u_sharp;  // weighting exponent q
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 px = v_uv * u_size;
+  float st = max(1.0, u_radius / 6.0);
+  int n = int(min(ceil(u_radius / st), 6.0));
+  // Once the taps are strided, a fixed lattice prints as a faint grid; a
+  // per-pixel offset within one stride turns it into grain.
+  float jit = st > 1.0 ? ign(gl_FragCoord.xy) * (st - 1.0) : 0.0;
+  vec4 acc = vec4(0.0);
+  float wsum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 sg = vec2((k == 1 || k == 3) ? 1.0 : -1.0, k >= 2 ? 1.0 : -1.0);
+    vec4 m = vec4(0.0), m2 = vec4(0.0);
+    float cnt = 0.0;
+    for (int j = 0; j <= 6; j++) {
+      if (j > n) break;
+      for (int i = 0; i <= 6; i++) {
+        if (i > n) break;
+        vec4 t = texture(u_src, (px + sg * (vec2(float(i), float(j)) * st + jit)) / u_size);
+        m += t; m2 += t * t; cnt += 1.0;
+      }
+    }
+    m /= cnt;
+    // Variance over all four premultiplied channels, alpha included: on a
+    // transparent layer a dark line and the empty paper beside it have the
+    // same luminance, and only alpha tells the window it straddles an edge.
+    vec4 v = max(m2 / cnt - m * m, 0.0);
+    float w = pow(v.r + v.g + v.b + v.a + 1e-4, -u_sharp);
+    acc += m * w;
+    wsum += w;
+  }
+  outColor = mix(s, acc / wsum, keepAt());
+}`;
+
+// Wind — streaks blown downwind from bright edges. Look UPWIND and keep the
+// brightest tap, faded by how far back it sits, so light trails off into what
+// is beside it. Each lane of pixels across the wind gets its own length, so the
+// streaks stagger instead of ending in a straight wall.
+const WIND_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform vec2 u_dir;    // unit, the way the wind blows
+uniform float u_len;   // doc px
+uniform float u_amount;
+const int TAPS = 48;
+float laneHash(float x) { return fract(sin(x * 91.3458) * 47453.5453); }
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 px = v_uv * u_size;
+  float lane = floor(dot(px, vec2(-u_dir.y, u_dir.x)));
+  float len = u_len * (0.35 + 0.65 * laneHash(lane));
+  const vec3 W = vec3(0.299, 0.587, 0.114);
+  vec4 best = s;
+  float bestL = dot(s.rgb, W);
+  for (int i = 1; i <= TAPS; i++) {
+    float t = float(i) / float(TAPS);
+    vec4 c = texture(u_src, (px - u_dir * (t * len)) / u_size) * (1.0 - t);
+    float l = dot(c.rgb, W);
+    if (l > bestL) { best = c; bestL = l; }
+  }
+  outColor = mix(s, mix(s, best, u_amount), keepAt());
+}`;
+
+// ── Blur Gallery (round 18, batch 2) ──
+// Tilt-Shift, Iris and Field blur are one shader: a per-pixel blur AMOUNT from
+// the geometry (a band, an ellipse, or pins), realised by blending the source
+// with three pre-blurred levels at R/4, R/2 and R. The levels are separable
+// Gaussians stored at HALF resolution — a blurred image has nothing a half-res
+// texture loses, and it quarters their memory. Blending between Gaussian
+// levels is not exactly a Gaussian of the in-between radius, but it is smooth
+// and monotonic, which is what a depth-of-field falloff needs.
+const GALLERY_SRC = `${HEAD}
+uniform sampler2D u_l1; // blur R/4
+uniform sampler2D u_l2; // blur R/2
+uniform sampler2D u_l3; // blur R
+uniform vec2 u_size;
+uniform vec2 u_center; // doc px
+uniform vec2 u_u;      // band direction / ellipse x axis
+uniform vec2 u_n;      // band normal / ellipse y axis
+uniform float u_mode;  // 0 tilt-shift · 1 iris · 2 field
+uniform float u_focus; // tilt: sharp half-width, doc px
+uniform float u_falloff; // tilt: transition width, doc px
+uniform float u_rx;
+uniform float u_ry;
+uniform float u_inner; // iris: sharp core as a fraction of the ellipse
+uniform vec3 u_pins[8]; // field: x, y (doc px), blur (doc px)
+uniform int u_pinCount;
+uniform float u_max;   // field: the strongest pin's blur (= R)
+float amountAt(vec2 px) {
+  vec2 d = px - u_center;
+  if (u_mode < 0.5) {
+    return smoothstep(u_focus, u_focus + max(u_falloff, 0.5), abs(dot(d, u_n)));
+  }
+  if (u_mode < 1.5) {
+    float e = length(vec2(dot(d, u_u) / u_rx, dot(d, u_n) / u_ry));
+    return smoothstep(u_inner, 1.0, e);
+  }
+  // Inverse-distance-squared blend of the pins' blurs (Photoshop's Field Blur).
+  float num = 0.0, den = 0.0;
+  for (int i = 0; i < 8; i++) {
+    if (i >= u_pinCount) break;
+    vec2 q = u_pins[i].xy - px;
+    float w = 1.0 / (dot(q, q) + 1.0);
+    num += w * u_pins[i].z;
+    den += w;
+  }
+  return den > 0.0 ? num / den / max(u_max, 1e-4) : 0.0;
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float r = clamp(amountAt(v_uv * u_size), 0.0, 1.0);
+  vec4 l1 = texture(u_l1, v_uv);
+  vec4 l2 = texture(u_l2, v_uv);
+  vec4 l3 = texture(u_l3, v_uv);
+  vec4 o = r < 0.25 ? mix(s, l1, r * 4.0)
+         : r < 0.5 ? mix(l1, l2, (r - 0.25) * 4.0)
+         : mix(l2, l3, (r - 0.5) * 2.0);
+  outColor = mix(s, o, keepAt());
+}`;
+
+// Light Bokeh — the gallery's lens look. A disc gather (golden-angle spiral,
+// jittered per pixel) instead of a Gaussian, with each tap weighted up by how
+// far its luminance clears `u_range`, so a bright spot inside the blur takes
+// over its disc the way an out-of-focus highlight does through a real lens.
+// It reads a lightly pre-blurred source: 64 taps across a 100 px disc would
+// otherwise skip most pixels and sparkle.
+const BOKEH_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+uniform vec2 u_size;    // doc px
+uniform float u_radius; // disc radius, doc px
+uniform float u_bokeh;  // 0..1 highlight weight
+uniform float u_range;  // luminance where highlights start
+in vec2 v_uv;
+out vec4 outColor;
+const int TAPS = 64;
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+void main() {
+  vec2 px = v_uv * u_size;
+  float rot = ign(gl_FragCoord.xy) * 6.2831853;
+  vec4 sum = vec4(0.0);
+  float wsum = 0.0;
+  for (int i = 0; i < TAPS; i++) {
+    float r = sqrt((float(i) + 0.5) / float(TAPS)) * u_radius;
+    float a = float(i) * 2.3999632 + rot; // the golden angle
+    vec4 c = texture(u_src, (px + vec2(cos(a), sin(a)) * r) / u_size);
+    float lum = dot(c.a > 0.0 ? c.rgb / c.a : c.rgb, vec3(0.299, 0.587, 0.114));
+    float w = 1.0 + u_bokeh * 12.0 * smoothstep(u_range, 1.0, lum);
+    sum += c * w;
+    wsum += w;
+  }
+  outColor = sum / wsum;
+}`;
+
+// Spin blur — Photoshop's gallery Spin Blur. Rotation happens in the
+// ellipse's own normalised space, then maps back, so a wheel drawn in
+// perspective (an ellipse) spins along its own rim instead of smearing
+// across it. Full strength inside `u_inner`, feathering to none at the rim.
+const SPIN_SRC = `${HEAD}
+uniform vec2 u_size;
+uniform vec2 u_center; // doc px
+uniform vec2 u_u;      // ellipse x axis
+uniform vec2 u_n;      // ellipse y axis
+uniform float u_rx;
+uniform float u_ry;
+uniform float u_inner;
+uniform float u_spin;  // radians
+const int TAPS = 64;
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  vec2 d = v_uv * u_size - u_center;
+  vec2 q = vec2(dot(d, u_u) / u_rx, dot(d, u_n) / u_ry);
+  float w = 1.0 - smoothstep(u_inner, 1.0, length(q));
+  if (w <= 0.0) {
+    outColor = s;
+    return;
+  }
+  float arc = u_spin * w;
+  float j = ign(gl_FragCoord.xy);
+  vec4 sum = vec4(0.0);
+  for (int i = 0; i < TAPS; i++) {
+    float a = ((float(i) + j) / float(TAPS) - 0.5) * arc;
+    float c = cos(a), sn = sin(a);
+    vec2 r = vec2(c * q.x - sn * q.y, sn * q.x + c * q.y);
+    sum += texture(u_src, (u_center + u_u * (r.x * u_rx) + u_n * (r.y * u_ry)) / u_size);
+  }
+  outColor = mix(s, sum / float(TAPS), keepAt());
+}`;
+
+// Light rays — god rays from a light source. Runs on Bloom's bright-pass (so
+// only light casts rays) and walks each pixel's ray back TOWARD the source,
+// averaging with a linear decay, so bright shapes near the light smear outward
+// into shafts. Half resolution (rays are soft) with a per-pixel tap jitter;
+// Bloom's combine then screens the result over the art.
+const RAYS_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_src; // bright-pass light map (straight colour)
+uniform vec2 u_size;
+uniform vec2 u_center; // light source, doc px
+uniform float u_len;   // fraction of the way to the source each ray reaches
+uniform vec3 u_tint;
+in vec2 v_uv;
+out vec4 outColor;
+const int TAPS = 96;
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+void main() {
+  vec2 px = v_uv * u_size;
+  vec2 toC = u_center - px;
+  float j = ign(gl_FragCoord.xy);
+  vec3 sum = vec3(0.0);
+  float wsum = 0.0;
+  for (int i = 0; i < TAPS; i++) {
+    float t = (float(i) + j) / float(TAPS);
+    float w = 1.0 - t;
+    sum += texture(u_src, (px + toC * (t * u_len)) / u_size).rgb * w;
+    wsum += w;
+  }
+  // Averaging along the ray dilutes a small light; the gain restores it.
+  outColor = vec4(sum / wsum * u_tint * 3.0, 1.0);
+}`;
+
+// Lens flare — generated, no source read: a hot core and halo, two sets of
+// star spikes, a spectral ring (R, G and B peak at slightly different radii),
+// an optional anamorphic streak, and six ghosts along the line from the light
+// through the frame's centre, as a real lens reflects them. Premultiplied, with
+// alpha = the brightest channel, for a Screen-blended layer.
+const FLARE_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_mask;
+uniform float u_maskMode;
+uniform vec2 u_size;
+uniform vec2 u_center; // light, doc px
+uniform float u_scale; // flare size, doc px
+uniform float u_amount;
+uniform vec3 u_tint;
+uniform float u_streak;
+in vec2 v_uv;
+out vec4 outColor;
+const float POS[6] = float[6](0.35, 0.7, 1.1, 1.35, 1.7, 2.1);
+const float RAD[6] = float[6](0.05, 0.11, 0.03, 0.17, 0.07, 0.13);
+const vec3 GHOST[6] = vec3[6](
+  vec3(1.0, 0.6, 0.3), vec3(0.4, 0.8, 1.0), vec3(1.0, 1.0, 0.8),
+  vec3(0.5, 1.0, 0.6), vec3(1.0, 0.5, 0.8), vec3(0.6, 0.7, 1.0));
+// A soft disc with a brighter rim, like an aperture reflection.
+float ghost(vec2 p, vec2 c, float r) {
+  float d = length(p - c) / r;
+  return smoothstep(1.0, 0.8, d) * (0.55 + 0.45 * smoothstep(0.3, 1.0, d));
+}
+void main() {
+  vec2 px = v_uv * u_size;
+  vec2 d = px - u_center;
+  float r = length(d) / u_scale;
+  float a = atan(d.y, d.x);
+  float core = exp(-r * r * 60.0) + 0.35 * exp(-r * 6.0);
+  float star = (pow(abs(cos(a * 3.0)), 60.0) + 0.6 * pow(abs(cos(a * 3.0 + 0.5236)), 90.0)) * exp(-r * 4.0) * 0.5;
+  vec3 col = u_tint * (core + star);
+  vec3 ring = (r - vec3(0.62, 0.6, 0.58)) / 0.018;
+  col += exp(-ring * ring) * 0.18;
+  col += u_streak * u_tint * vec3(0.7, 0.85, 1.0)
+       * exp(-abs(d.y) / (u_scale * 0.006)) * exp(-abs(d.x) / (u_scale * 1.2)) * 0.8;
+  vec2 axis = u_size * 0.5 - u_center;
+  for (int i = 0; i < 6; i++) col += GHOST[i] * ghost(px, u_center + axis * POS[i], u_scale * RAD[i]) * 0.12;
+  col = clamp(col * u_amount, 0.0, 1.0);
+  float cov = max(col.r, max(col.g, col.b));
+  float m = u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0;
+  outColor = vec4(col, cov) * m;
+}`;
+
 // Bloom bright-pass — keep only pixels brighter than the threshold, as a
 // straight-colour light map (alpha = 1) that the separable blur then spreads.
 const BLOOM_BRIGHT_SRC = `#version 300 es
@@ -1062,6 +1680,13 @@ export class AdjustmentRenderer {
   private g2Fbo: WebGLFramebuffer | null = null;
   private xdogSize: Size | null = null;
 
+  // Blur Gallery / Light Rays: five HALF-resolution buffers — [0] is the
+  // separable blur's intermediate, [1..3] the blur levels (or [1] the rays),
+  // [4] Light Bokeh's pre-blurred source.
+  private galTex: WebGLTexture[] = [];
+  private galFbo: WebGLFramebuffer[] = [];
+  private galSize: Size | null = null;
+
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
     this.programs = {
@@ -1082,6 +1707,21 @@ export class AdjustmentRenderer {
       halftone: createProgram(gl, VERTEX_SRC, HALFTONE_SRC),
       tone: createProgram(gl, VERTEX_SRC, TONE_SRC),
       glitch: createProgram(gl, VERTEX_SRC, GLITCH_SRC),
+      'radial-blur': createProgram(gl, VERTEX_SRC, RADIAL_BLUR_SRC),
+      'twirl': createProgram(gl, VERTEX_SRC, TWIRL_SRC),
+      'pinch': createProgram(gl, VERTEX_SRC, PINCH_SRC),
+      'ripple': createProgram(gl, VERTEX_SRC, RIPPLE_SRC),
+      'polar-coordinates': createProgram(gl, VERTEX_SRC, POLAR_SRC),
+      'mosaic': createProgram(gl, VERTEX_SRC, MOSAIC_SRC),
+      'crystallize': createProgram(gl, VERTEX_SRC, CRYSTALLIZE_SRC),
+      'emboss': createProgram(gl, VERTEX_SRC, EMBOSS_SRC),
+      'oil-paint': createProgram(gl, VERTEX_SRC, OIL_PAINT_SRC),
+      'wind': createProgram(gl, VERTEX_SRC, WIND_SRC),
+      'gallery': createProgram(gl, VERTEX_SRC, GALLERY_SRC),
+      'bokeh': createProgram(gl, VERTEX_SRC, BOKEH_SRC),
+      'spin-blur': createProgram(gl, VERTEX_SRC, SPIN_SRC),
+      'rays': createProgram(gl, VERTEX_SRC, RAYS_SRC),
+      'lens-flare': createProgram(gl, VERTEX_SRC, FLARE_SRC),
       'bloom-bright': createProgram(gl, VERTEX_SRC, BLOOM_BRIGHT_SRC),
       'bloom-combine': createProgram(gl, VERTEX_SRC, BLOOM_COMBINE_SRC),
       noise: createProgram(gl, VERTEX_SRC, NOISE_SRC),
@@ -1157,6 +1797,20 @@ export class AdjustmentRenderer {
         break;
       case 'starfield':
         this.runClouds(dstFbo, doc, params, mask, 1);
+        break;
+      case 'tilt-shift':
+      case 'iris-blur':
+      case 'field-blur':
+        this.runGallery(kind, params, src, dstFbo, doc, mask);
+        break;
+      case 'spin-blur':
+        this.runSpin(params, src, dstFbo, doc, mask);
+        break;
+      case 'light-rays':
+        this.runLightRays(src, dstFbo, doc, params, mask);
+        break;
+      case 'lens-flare':
+        this.runLensFlare(dstFbo, doc, params, mask);
         break;
       default:
         this.runColor(kind, params, src, dstFbo, doc, mask, ctx);
@@ -1275,10 +1929,76 @@ export class AdjustmentRenderer {
     } else if (kind === 'glitch') {
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
       gl.uniform1f(u('u_seed'), 23.0);
+    } else {
+      this.distortUniforms(kind, params, doc, u);
     }
     // Scene-linear docs: run the colour op in perceptual sRGB so it matches 8-bit.
     gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);
     this.drawTo(dstFbo, doc);
+  }
+
+  /** Uniforms for round 18's Blur / Distort / Pixelate / Stylize kinds. */
+  private distortUniforms(
+    kind: AdjustmentKind,
+    params: AdjustmentParams,
+    doc: Size,
+    u: (name: string) => WebGLUniformLocation | null,
+  ): void {
+    const gl = this.gl;
+    const rad = (deg: number) => (deg * Math.PI) / 180;
+    // Twirl and pinch reach: a fraction of half the shorter side, so 100% is
+    // the largest circle that fits the canvas.
+    const reach = () => Math.max(1, (params.extent ?? 0.8) * 0.5 * Math.min(doc.width, doc.height));
+    gl.uniform2f(u('u_size'), doc.width, doc.height);
+    gl.uniform2f(u('u_center'), (params.centerX ?? 0.5) * doc.width, (params.centerY ?? 0.5) * doc.height);
+    switch (kind) {
+      case 'radial-blur':
+        gl.uniform1f(u('u_amount'), Math.max(0, Math.min(1, params.amount ?? 0)));
+        gl.uniform1f(u('u_mode'), params.radialMode === 'spin' ? 0 : 1);
+        break;
+      case 'twirl':
+        gl.uniform1f(u('u_radius'), reach());
+        gl.uniform1f(u('u_angle'), rad(params.angle ?? 0));
+        break;
+      case 'pinch':
+        gl.uniform1f(u('u_radius'), reach());
+        gl.uniform1f(u('u_amount'), Math.max(-1, Math.min(1, params.amount ?? 0)));
+        break;
+      case 'ripple':
+        gl.uniform1f(u('u_amp'), Math.max(0, params.amplitude ?? 0));
+        gl.uniform1f(u('u_len'), Math.max(2, params.wavelength ?? 60));
+        gl.uniform1f(u('u_angle'), rad(params.angle ?? 0));
+        break;
+      case 'polar-coordinates':
+        gl.uniform1f(u('u_mode'), params.polarMode === 'to-rect' ? 1 : 0);
+        break;
+      case 'mosaic':
+      case 'crystallize':
+        gl.uniform1f(u('u_cell'), Math.max(2, params.cellSize ?? 16));
+        gl.uniform1f(u('u_seed'), 1.0);
+        break;
+      case 'emboss': {
+        // Screen convention for the light angle (counter-clockwise, 0 = from
+        // the right); the document is y-down, hence the minus on y.
+        const a = rad(params.angle ?? 135);
+        const h = Math.max(0.5, params.distance ?? 3);
+        gl.uniform2f(u('u_dir'), Math.cos(a) * h, -Math.sin(a) * h);
+        gl.uniform1f(u('u_amount'), Math.max(0, params.amount ?? 0.5));
+        gl.uniform1f(u('u_mono'), (params.mono ?? true) ? 1 : 0);
+        break;
+      }
+      case 'oil-paint':
+        gl.uniform1f(u('u_radius'), Math.max(1, params.radius ?? 8));
+        gl.uniform1f(u('u_sharp'), 1 + Math.max(0, Math.min(1, params.amount ?? 0.5)) * 5);
+        break;
+      case 'wind': {
+        const a = rad(params.angle ?? 0);
+        gl.uniform2f(u('u_dir'), Math.cos(a), -Math.sin(a));
+        gl.uniform1f(u('u_len'), Math.max(0, params.distance ?? 40));
+        gl.uniform1f(u('u_amount'), Math.max(0, Math.min(1, params.amount ?? 0.6)));
+        break;
+      }
+    }
   }
 
   /** 1×1 white, lazily created — a bound fallback for samplers we don't use
@@ -1486,12 +2206,15 @@ export class AdjustmentRenderer {
     this.drawTo(dstFbo, doc);
   }
 
+  /** `dir` is in uv units, so the spread is in doc px whatever size `out`
+   *  (the target's size, default the document) is. */
   private runBlur(
     src: WebGLTexture,
     dstFbo: WebGLFramebuffer,
     doc: Size,
     dir: [number, number],
     radius: number,
+    out: Size = doc,
   ): void {
     const gl = this.gl;
     const program = this.programs.blur;
@@ -1499,7 +2222,199 @@ export class AdjustmentRenderer {
     this.bindTex(program, 'u_src', src, 0);
     gl.uniform2f(gl.getUniformLocation(program, 'u_dir'), dir[0], dir[1]);
     gl.uniform1f(gl.getUniformLocation(program, 'u_radius'), radius);
+    this.drawTo(dstFbo, out);
+  }
+
+  /** Tilt-Shift / Iris / Field blur: build three blur levels, then blend by the
+   *  per-pixel amount the geometry gives (GALLERY_SRC). */
+  private runGallery(
+    kind: AdjustmentKind,
+    params: AdjustmentParams,
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    const R = kind === 'field-blur' ? fieldBlurMax(params) : Math.max(0, params.radius ?? 0);
+    const hs = this.ensureGallery(doc);
+    const radii = [R / 4, R / 2, R];
+    const bokeh = Math.max(0, Math.min(1, params.bokeh ?? 0));
+    for (let i = 0; i < 3; i++) {
+      if (bokeh > 0) {
+        // A light pre-blur (into [4]), then the highlight-weighted disc.
+        this.runBlur(src, this.galFbo[0], doc, [1 / doc.width, 0], radii[i] / 8, hs);
+        this.runBlur(this.galTex[0], this.galFbo[4], doc, [0, 1 / doc.height], radii[i] / 8, hs);
+        this.runBokeh(this.galTex[4], this.galFbo[i + 1], doc, hs, radii[i], bokeh, params.bokehRange ?? 0.75);
+      } else {
+        this.runBlur(src, this.galFbo[0], doc, [1 / doc.width, 0], radii[i], hs);
+        this.runBlur(this.galTex[0], this.galFbo[i + 1], doc, [0, 1 / doc.height], radii[i], hs);
+      }
+    }
+    const program = this.programs.gallery;
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    this.bindMask(program, mask, src);
+    this.bindTex(program, 'u_l1', this.galTex[1], 2);
+    this.bindTex(program, 'u_l2', this.galTex[2], 3);
+    this.bindTex(program, 'u_l3', this.galTex[3], 4);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    const a = ((params.angle ?? 0) * Math.PI) / 180;
+    const minSide = Math.min(doc.width, doc.height);
+    gl.uniform2f(u('u_size'), doc.width, doc.height);
+    gl.uniform2f(u('u_center'), (params.centerX ?? 0.5) * doc.width, (params.centerY ?? 0.5) * doc.height);
+    gl.uniform2f(u('u_u'), Math.cos(a), -Math.sin(a));
+    gl.uniform2f(u('u_n'), Math.sin(a), Math.cos(a));
+    gl.uniform1f(u('u_mode'), kind === 'tilt-shift' ? 0 : kind === 'iris-blur' ? 1 : 2);
+    gl.uniform1f(u('u_focus'), Math.max(0, params.focusSize ?? 0.1) * minSide);
+    gl.uniform1f(u('u_falloff'), Math.max(0, params.falloffSize ?? 0.2) * minSide);
+    const rx = Math.max(1, (params.extent ?? 0.6) * minSide * 0.5);
+    gl.uniform1f(u('u_rx'), rx);
+    gl.uniform1f(u('u_ry'), Math.max(1, rx * (params.aspect ?? 0.7)));
+    gl.uniform1f(u('u_inner'), Math.max(0, Math.min(0.95, params.focus ?? 0.5)));
+    const pins = (params.pins ?? []).slice(0, MAX_BLUR_PINS);
+    const flat = new Float32Array(MAX_BLUR_PINS * 3);
+    pins.forEach((q, i) => {
+      flat[i * 3] = q.x * doc.width;
+      flat[i * 3 + 1] = q.y * doc.height;
+      flat[i * 3 + 2] = Math.max(0, q.blur);
+    });
+    gl.uniform3fv(u('u_pins'), flat);
+    gl.uniform1i(u('u_pinCount'), pins.length);
+    gl.uniform1f(u('u_max'), R);
     this.drawTo(dstFbo, doc);
+  }
+
+  /** One Light Bokeh level: the highlight-weighted disc gather (BOKEH_SRC). */
+  private runBokeh(
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    out: Size,
+    radius: number,
+    bokeh: number,
+    range: number,
+  ): void {
+    const gl = this.gl;
+    const program = this.programs.bokeh;
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniform2f(u('u_size'), doc.width, doc.height);
+    // Same radius as the Gaussian level it replaces: BLUR_SRC's σ is radius/2,
+    // and a uniform disc of radius R has σ = R/2 per axis too.
+    gl.uniform1f(u('u_radius'), Math.max(1, radius));
+    gl.uniform1f(u('u_bokeh'), bokeh);
+    gl.uniform1f(u('u_range'), Math.max(0, Math.min(0.99, range)));
+    this.drawTo(dstFbo, out);
+  }
+
+  /** Spin blur inside an ellipse (SPIN_SRC). */
+  private runSpin(
+    params: AdjustmentParams,
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    const program = this.programs['spin-blur'];
+    gl.useProgram(program);
+    this.bindTex(program, 'u_src', src, 0);
+    this.bindMask(program, mask, src);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    const a = ((params.angle ?? 0) * Math.PI) / 180;
+    const rx = Math.max(1, (params.extent ?? 0.4) * Math.min(doc.width, doc.height) * 0.5);
+    gl.uniform2f(u('u_size'), doc.width, doc.height);
+    gl.uniform2f(u('u_center'), (params.centerX ?? 0.5) * doc.width, (params.centerY ?? 0.5) * doc.height);
+    gl.uniform2f(u('u_u'), Math.cos(a), -Math.sin(a));
+    gl.uniform2f(u('u_n'), Math.sin(a), Math.cos(a));
+    gl.uniform1f(u('u_rx'), rx);
+    gl.uniform1f(u('u_ry'), Math.max(1, rx * (params.aspect ?? 1)));
+    gl.uniform1f(u('u_inner'), Math.max(0, Math.min(0.95, params.focus ?? 0.8)));
+    gl.uniform1f(u('u_spin'), ((params.spin ?? 0) * Math.PI) / 180);
+    gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+  }
+
+  /** Light rays: Bloom's bright-pass → rays toward the source (half res) →
+   *  Bloom's screen combine over the source. */
+  private runLightRays(
+    src: WebGLTexture,
+    dstFbo: WebGLFramebuffer,
+    doc: Size,
+    params: AdjustmentParams,
+    mask: WebGLTexture | null,
+  ): void {
+    const gl = this.gl;
+    this.ensureScratch(doc);
+    const hs = this.ensureGallery(doc);
+    const bright = this.programs['bloom-bright'];
+    gl.useProgram(bright);
+    this.bindTex(bright, 'u_src', src, 0);
+    gl.uniform1f(gl.getUniformLocation(bright, 'u_threshold'), params.threshold ?? 0.6);
+    this.drawTo(this.scratchAFbo!, doc);
+
+    const rays = this.programs.rays;
+    gl.useProgram(rays);
+    this.bindTex(rays, 'u_src', this.scratchA!, 0);
+    const u = (name: string) => gl.getUniformLocation(rays, name);
+    gl.uniform2f(u('u_size'), doc.width, doc.height);
+    gl.uniform2f(u('u_center'), (params.centerX ?? 0.5) * doc.width, (params.centerY ?? 0.3) * doc.height);
+    gl.uniform1f(u('u_len'), Math.max(0, Math.min(1, params.extent ?? 0.5)));
+    const t = params.tint ?? [1, 1, 1];
+    gl.uniform3f(u('u_tint'), t[0], t[1], t[2]);
+    this.drawTo(this.galFbo[1], hs);
+
+    const combine = this.programs['bloom-combine'];
+    gl.useProgram(combine);
+    this.bindTex(combine, 'u_src', src, 0);
+    this.bindMask(combine, mask, src);
+    this.bindTex(combine, 'u_bloom', this.galTex[1], 2);
+    gl.uniform1f(gl.getUniformLocation(combine, 'u_intensity'), Math.max(0, params.amount ?? 0.6));
+    gl.uniform1f(gl.getUniformLocation(combine, 'u_linear'), isFloatColor(gl) ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+  }
+
+  /** Lens flare — synthesized, selection-masked, no source read. */
+  private runLensFlare(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null): void {
+    const gl = this.gl;
+    const program = this.programs['lens-flare'];
+    gl.useProgram(program);
+    this.bindMask(program, mask, this.whiteTex());
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniform2f(u('u_size'), doc.width, doc.height);
+    gl.uniform2f(u('u_center'), (params.centerX ?? 0.3) * doc.width, (params.centerY ?? 0.3) * doc.height);
+    gl.uniform1f(u('u_scale'), Math.max(8, (params.extent ?? 0.5) * Math.min(doc.width, doc.height)));
+    gl.uniform1f(u('u_amount'), Math.max(0, params.amount ?? 0.8));
+    const t = params.tint ?? [1, 0.9, 0.75];
+    gl.uniform3f(u('u_tint'), t[0], t[1], t[2]);
+    gl.uniform1f(u('u_streak'), params.flareStreak ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+  }
+
+  /** Allocate (or resize) the five half-resolution gallery buffers. */
+  private ensureGallery(doc: Size): Size {
+    const hs = { width: Math.max(1, Math.ceil(doc.width / 2)), height: Math.max(1, Math.ceil(doc.height / 2)) };
+    if (this.galSize?.width === hs.width && this.galSize.height === hs.height) return hs;
+    this.disposeGallery();
+    const gl = this.gl;
+    for (let i = 0; i < 5; i++) {
+      const t = createTexture(gl, hs.width, hs.height);
+      this.galTex.push(t);
+      this.galFbo.push(createFramebuffer(gl, t));
+    }
+    this.galSize = hs;
+    return hs;
+  }
+
+  private disposeGallery(): void {
+    const gl = this.gl;
+    for (const f of this.galFbo) gl.deleteFramebuffer(f);
+    for (const t of this.galTex) gl.deleteTexture(t);
+    this.galTex = [];
+    this.galFbo = [];
+    this.galSize = null;
   }
 
   private uploadLut(params: AdjustmentParams, mode: CurveInterp = 'smooth'): void {
@@ -1602,5 +2517,6 @@ export class AdjustmentRenderer {
     if (this.gradTexture) gl.deleteTexture(this.gradTexture);
     this.disposeScratch();
     this.disposeXDoGBuffers();
+    this.disposeGallery();
   }
 }

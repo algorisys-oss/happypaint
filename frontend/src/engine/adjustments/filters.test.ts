@@ -1,0 +1,207 @@
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { defaultParams, fieldBlurMax, isIdentity, readsBackdrop, type AdjustmentKind } from './adjustment-renderer';
+import {
+  ADJUSTMENT_KINDS,
+  ADJUSTMENT_LABELS,
+  ADJUSTMENT_SECTIONS,
+  adjustmentSectionOf,
+} from '../../state/adjustments-store';
+
+/**
+ * Filter categories (artist feedback round 18): the Photoshop-style Blur /
+ * Distort / Pixelate / Stylize batch, and the sectioned menu that files every
+ * kind under a named category.
+ *
+ * The shaders need a GL context, so what is pinned here is the parameter
+ * contract, the menu's coverage, and — at source level — that every menu kind
+ * has both a panel and (for single-pass kinds) a compiled program.
+ */
+
+const read = (rel: string) => readFileSync(join(import.meta.dir, '..', '..', rel), 'utf8');
+
+const NEW_KINDS: AdjustmentKind[] = [
+  'radial-blur',
+  'twirl',
+  'pinch',
+  'ripple',
+  'polar-coordinates',
+  'mosaic',
+  'crystallize',
+  'emboss',
+  'oil-paint',
+  'wind',
+];
+
+describe('new filter parameters', () => {
+  test('every new filter opens showing its effect, not an identity preview', () => {
+    // An artist browsing Distort should see a twirl the moment they pick it.
+    for (const k of NEW_KINDS) expect(isIdentity(k, defaultParams(k))).toBe(false);
+  });
+
+  test('each has a zero setting that leaves the image alone', () => {
+    expect(isIdentity('radial-blur', { amount: 0 })).toBe(true);
+    expect(isIdentity('twirl', { angle: 0 })).toBe(true);
+    expect(isIdentity('pinch', { amount: 0 })).toBe(true);
+    expect(isIdentity('ripple', { amplitude: 0 })).toBe(true);
+    expect(isIdentity('mosaic', { cellSize: 1 })).toBe(true);
+    expect(isIdentity('oil-paint', { radius: 0 })).toBe(true);
+    expect(isIdentity('wind', { distance: 0, amount: 0.5 })).toBe(true);
+    expect(isIdentity('wind', { distance: 40, amount: 0 })).toBe(true);
+  });
+
+  test('polar coordinates always remaps', () => {
+    expect(isIdentity('polar-coordinates', { polarMode: 'to-polar' })).toBe(false);
+    expect(isIdentity('polar-coordinates', { polarMode: 'to-rect' })).toBe(false);
+  });
+
+  test('emboss is a no-op only when it keeps colour at zero strength', () => {
+    // Grey relief replaces the image even at zero strength (flat mid-grey).
+    expect(isIdentity('emboss', { mono: true, amount: 0 })).toBe(false);
+    expect(isIdentity('emboss', { mono: false, amount: 0 })).toBe(true);
+  });
+
+  test('centred filters default to the middle of the canvas', () => {
+    for (const k of ['radial-blur', 'twirl', 'pinch', 'polar-coordinates'] as AdjustmentKind[]) {
+      const p = defaultParams(k);
+      expect(p.centerX).toBe(0.5);
+      expect(p.centerY).toBe(0.5);
+    }
+  });
+
+  test('every new filter reads the art beneath it', () => {
+    // A filter wrongly marked as not reading its source would render an
+    // adjustment layer from a stale scratch texture.
+    for (const k of NEW_KINDS) expect(readsBackdrop(k, defaultParams(k))).toBe(true);
+  });
+});
+
+// Batch 2: the Blur Gallery and the two Render additions.
+const GALLERY: AdjustmentKind[] = ['tilt-shift', 'iris-blur', 'field-blur', 'spin-blur'];
+
+describe('Blur Gallery and Render parameters', () => {
+  test('each opens showing its effect', () => {
+    for (const k of [...GALLERY, 'light-rays', 'lens-flare'] as AdjustmentKind[]) {
+      expect(isIdentity(k, defaultParams(k))).toBe(false);
+    }
+  });
+
+  test('a gallery blur with no blur is a no-op', () => {
+    expect(isIdentity('tilt-shift', { radius: 0 })).toBe(true);
+    expect(isIdentity('iris-blur', { radius: 0 })).toBe(true);
+    expect(isIdentity('field-blur', { pins: [{ x: 0.5, y: 0.5, blur: 0 }] })).toBe(true);
+    expect(isIdentity('field-blur', { pins: [] })).toBe(true);
+  });
+
+  test('a spin blur with no spin is a no-op', () => {
+    expect(isIdentity('spin-blur', { spin: 0 })).toBe(true);
+    expect(isIdentity('spin-blur', { spin: 30 })).toBe(false);
+  });
+
+  test('Light Bokeh is off by default, so the gallery blurs look as they did', () => {
+    for (const k of ['tilt-shift', 'iris-blur', 'field-blur'] as AdjustmentKind[]) {
+      expect(defaultParams(k).bokeh ?? 0).toBe(0);
+    }
+  });
+
+  test('field blur is only as deep as its strongest pin', () => {
+    expect(fieldBlurMax({ pins: [{ x: 0, y: 0, blur: 5 }, { x: 1, y: 1, blur: 40 }] })).toBe(40);
+    expect(fieldBlurMax({})).toBe(0);
+  });
+
+  test('Field Blur defaults to a sharp foreground and a soft distance', () => {
+    const pins = defaultParams('field-blur').pins!;
+    const near = pins.reduce((a, b) => (a.y > b.y ? a : b)); // lowest on the canvas
+    const far = pins.reduce((a, b) => (a.y < b.y ? a : b));
+    expect(near.blur).toBe(0);
+    expect(far.blur).toBeGreaterThan(0);
+  });
+
+  test('a lens flare never counts as identity (it would copy the source into its layer)', () => {
+    expect(isIdentity('lens-flare', { amount: 0 })).toBe(false);
+  });
+
+  test('light rays read the art below; a lens flare is generated', () => {
+    expect(readsBackdrop('light-rays', defaultParams('light-rays'))).toBe(true);
+    for (const k of GALLERY) expect(readsBackdrop(k, defaultParams(k))).toBe(true);
+    expect(readsBackdrop('lens-flare', defaultParams('lens-flare'))).toBe(false);
+  });
+
+  test('the Blur Gallery sits under Blur, Light Rays and Lens Flare under Render', () => {
+    for (const k of GALLERY) expect(adjustmentSectionOf(k)).toBe('Blur');
+    expect(adjustmentSectionOf('light-rays')).toBe('Render');
+    expect(adjustmentSectionOf('lens-flare')).toBe('Render');
+  });
+});
+
+describe('sectioned filter menu', () => {
+  test('every menu kind sits in exactly one section', () => {
+    const seen = ADJUSTMENT_SECTIONS.flatMap((s) => s.kinds);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(ADJUSTMENT_KINDS).toEqual(seen);
+  });
+
+  test('the menu lists every kind except Screentone (an adjustment layer only)', () => {
+    const all = Object.keys(ADJUSTMENT_LABELS).filter((k) => k !== 'tone').sort();
+    expect([...ADJUSTMENT_KINDS].sort()).toEqual(all);
+  });
+
+  test("the sections carry Photoshop's category names", () => {
+    const titles = ADJUSTMENT_SECTIONS.map((s) => s.title);
+    for (const t of ['Blur', 'Distort', 'Pixelate', 'Render', 'Stylize']) expect(titles).toContain(t);
+  });
+
+  test('Liquify is reachable from Distort', () => {
+    const distort = ADJUSTMENT_SECTIONS.find((s) => s.title === 'Distort');
+    expect(distort?.tools).toContain('liquify');
+  });
+
+  test('the generators are filed under Render, Line Art under Stylize', () => {
+    for (const k of ['clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lightning'] as AdjustmentKind[]) {
+      expect(adjustmentSectionOf(k)).toBe('Render');
+    }
+    expect(adjustmentSectionOf('line-art')).toBe('Stylize');
+  });
+
+  test('Screentone still gets a section for the adjustment-layer menu', () => {
+    expect(adjustmentSectionOf('tone')).toBe('Pixelate');
+  });
+});
+
+describe('every menu kind is wired end to end', () => {
+  const panel = read('components/adjustments/adjustments.tsx');
+  const layerPanel = read('components/layer-panel/layer-panel.tsx');
+  const renderer = read('engine/adjustments/adjustment-renderer.ts');
+
+  test('the destructive panel has controls for every kind', () => {
+    for (const k of ADJUSTMENT_KINDS) {
+      // Generators share one Match, so accept the kind anywhere in a Match guard.
+      expect(panel.includes(`props.kind === '${k}'`)).toBe(true);
+    }
+  });
+
+  test('the new kinds can be added as adjustment layers', () => {
+    for (const k of NEW_KINDS) expect(layerPanel.includes(`kind: '${k}'`)).toBe(true);
+  });
+
+  test('the new kinds each compile a program', () => {
+    for (const k of NEW_KINDS) expect(renderer.includes(`'${k}': createProgram(`)).toBe(true);
+    // The gallery shares one program; rays reuse Bloom's passes around their own.
+    for (const name of ['gallery', 'rays', 'lens-flare']) {
+      expect(renderer.includes(`'${name}': createProgram(`)).toBe(true);
+    }
+  });
+
+  test('the gallery and light rays can be adjustment layers; the flare cannot', () => {
+    for (const k of [...GALLERY, 'light-rays']) expect(layerPanel.includes(`kind: '${k}'`)).toBe(true);
+    // A generator makes its own layer; as an adjustment layer it would replace
+    // the art under it with a flare.
+    expect(layerPanel.includes(`kind: 'lens-flare'`)).toBe(false);
+  });
+
+  test('a lens flare lands on a Screen layer', () => {
+    const engine = read('engine/paint-engine.ts');
+    expect(engine).toMatch(/kind === 'lens-flare'\) newLayer\.blendMode = 'screen'/);
+  });
+});

@@ -39,6 +39,22 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   halftone: 'Halftone',
   tone: 'Screentone',
   glitch: 'Glitch',
+  'radial-blur': 'Radial Blur',
+  twirl: 'Twirl',
+  pinch: 'Pinch / Bulge',
+  ripple: 'Ripple',
+  'polar-coordinates': 'Polar Coordinates',
+  mosaic: 'Mosaic',
+  crystallize: 'Crystallize',
+  emboss: 'Emboss',
+  'oil-paint': 'Oil Paint',
+  wind: 'Wind',
+  'tilt-shift': 'Tilt-Shift',
+  'iris-blur': 'Iris Blur',
+  'field-blur': 'Field Blur',
+  'spin-blur': 'Spin Blur',
+  'light-rays': 'Light Rays',
+  'lens-flare': 'Lens Flare (→ new layer)',
   'line-art': 'Line Art (→ new layer)',
   clouds: 'Clouds (→ new layer)',
   fog: 'Fog (→ new layer)',
@@ -48,43 +64,50 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   lightning: 'Lightning (→ new layer)',
 };
 
-/** Display order in the menu (colour adjustments, then filters). */
-export const ADJUSTMENT_KINDS: AdjustmentKind[] = [
-  'brightness-contrast',
-  'hue-saturation',
-  'black-white',
-  'invert',
-  'threshold',
-  'posterize',
-  'levels',
-  'curves',
-  'color-balance',
-  'gradient-map',
-  'color-to-alpha',
-  'replace-color',
-  'selective-color',
-  'gaussian-blur',
-  'motion-blur',
-  'sharpen',
-  'noise',
-  'bloom',
-  'chromatic-aberration',
-  'halftone',
-  'glitch',
-  'line-art',
-  'clouds',
-  'fog',
-  'smoke',
-  'nebula',
-  'starfield',
-  'lightning',
+/**
+ * The menu's named sections, in display order (artist feedback round 18).
+ *
+ * The menu used to be one flat list split by two unlabelled dividers, and a
+ * working artist read only the middle run as "the filters": the generators and
+ * Line Art never registered as Render and Stylize. Photoshop's category names
+ * fix that. A section can also carry tools that belong to its category but are
+ * not adjustment kinds — Liquify is a brush, so picking it switches tool.
+ */
+export interface AdjustmentSection {
+  title: string;
+  kinds: AdjustmentKind[];
+  tools?: 'liquify'[];
+}
+
+export const ADJUSTMENT_SECTIONS: AdjustmentSection[] = [
+  {
+    title: 'Color',
+    kinds: [
+      'brightness-contrast', 'hue-saturation', 'black-white', 'invert', 'threshold', 'posterize',
+      'levels', 'curves', 'color-balance', 'gradient-map', 'color-to-alpha', 'replace-color',
+      'selective-color',
+    ],
+  },
+  { title: 'Blur', kinds: ['gaussian-blur', 'motion-blur', 'radial-blur', 'tilt-shift', 'iris-blur', 'field-blur', 'spin-blur'] },
+  { title: 'Sharpen & Noise', kinds: ['sharpen', 'noise'] },
+  { title: 'Distort', kinds: ['twirl', 'pinch', 'ripple', 'polar-coordinates'], tools: ['liquify'] },
+  { title: 'Pixelate', kinds: ['mosaic', 'crystallize', 'halftone'] },
+  { title: 'Stylize', kinds: ['emboss', 'oil-paint', 'wind', 'bloom', 'chromatic-aberration', 'glitch', 'line-art'] },
+  { title: 'Render', kinds: ['light-rays', 'lens-flare', 'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lightning'] },
 ];
 
-/** Index where the "filter" group starts (for a menu divider). */
-export const ADJUSTMENT_FILTER_START = 13;
+/** Every menu kind in display order. */
+export const ADJUSTMENT_KINDS: AdjustmentKind[] = ADJUSTMENT_SECTIONS.flatMap((s) => s.kinds);
 
-/** Index where the procedural "generator" group starts (a second divider). */
-export const ADJUSTMENT_GEN_START = 22;
+/**
+ * The section a kind is filed under. Screentone is not in the menu (it only
+ * exists as an adjustment layer) but the adjustment-layer menu groups by the
+ * same sections, so it is filed with its halftone sibling.
+ */
+export function adjustmentSectionOf(kind: AdjustmentKind): string {
+  if (kind === 'tone') return 'Pixelate';
+  return ADJUSTMENT_SECTIONS.find((s) => s.kinds.includes(kind))?.title ?? 'Color';
+}
 
 let handler: AdjustmentHandler | null = null;
 

@@ -1,0 +1,33 @@
+.blur-pins {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.blur-pins__row {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr 2rem auto;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.blur-pins__label {
+  color: var(--fg-muted);
+}
+
+.blur-pins__range {
+  width: 100%;
+  min-width: 0;
+}
+
+.blur-pins__value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.blur-pins__remove {
+  width: 1.6rem;
+  height: 1.6rem;
+  font-size: 0.75rem;
+}

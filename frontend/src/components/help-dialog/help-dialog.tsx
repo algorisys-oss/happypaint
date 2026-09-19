@@ -373,6 +373,24 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
+    title: 'Filters (Adjustments menu)',
+    rows: [
+      ['Adjustments (wand)', 'Sections: Color · Blur · Sharpen & Noise · Distort · Pixelate · Stylize · Render'],
+      ['Blur', 'Gaussian · Motion · Radial (Zoom or Spin) · Tilt-Shift · Iris · Field · Spin Blur'],
+      ['Filter handles', 'Drag them on the canvas; click elsewhere to move the centre (Field Blur: add a pin)'],
+      ['Tilt-Shift', 'Solid lines = sharp zone · dashed = fully blurred · end handle turns the band'],
+      ['Iris Blur', 'Outer handles size and turn the ellipse · inner handle sets the sharp core'],
+      ['Field Blur', 'Click to add a pin (up to 8) · drag to move · Alt-click to remove · blur per pin in the panel'],
+      ['Spin Blur', 'Fit the ellipse to a wheel or fan (perspective too) · Spin sets the sweep'],
+      ['Light bokeh', 'Tilt-Shift / Iris / Field: bright spots in the blur become lens discs'],
+      ['Distort', 'Twirl · Pinch / Bulge · Ripple · Polar Coordinates · Liquify (switches to the Liquify brush)'],
+      ['Pixelate', 'Mosaic · Crystallize · Halftone'],
+      ['Stylize', 'Emboss · Oil Paint · Wind · Bloom · Chromatic Aberration · Glitch · Line Art'],
+      ['Enter / Esc', 'Apply / Cancel the open filter'],
+      ['As a layer', '⋯ → Add adjustment layer — the same filters, re-editable, grouped the same way'],
+    ],
+  },
+  {
     title: 'Selective Color+ (colour grading)',
     rows: [
       ['Adjustments (wand) → Selective Color+', 'Recolour by sampled colour range, not by a fixed primary'],
@@ -385,10 +403,12 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
-    title: 'Procedural FX (Generate)',
+    title: 'Procedural FX (Render)',
     rows: [
-      ['Adjustments (wand) → Generate', 'Clouds · Fog · Smoke · Nebula · Starfield · Lightning'],
-      ['Each', 'Generates onto a new layer; fills the selection or whole canvas'],
+      ['Adjustments (wand) → Render', 'Light Rays · Lens Flare · Clouds · Fog · Smoke · Nebula · Starfield · Lightning'],
+      ['Light Rays', 'Bright areas cast rays away from the light you place on the canvas'],
+      ['Lens Flare', 'A camera flare on a new Screen layer; click or drag to place the light'],
+      ['Generators', 'Lens Flare, Clouds… each go onto a new layer; fill the selection or whole canvas'],
       ['Controls', 'Scale · Detail · Density · Softness · Swirl + two colours'],
       ['🎲 Re-roll', 'New random pattern (seed saved — reproducible)'],
     ],

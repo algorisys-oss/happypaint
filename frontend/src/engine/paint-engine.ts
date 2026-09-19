@@ -6813,7 +6813,7 @@ export class PaintEngine {
     // Line art + procedural generators preview onto a fresh layer above the
     // source, leaving everything below intact (generators are non-destructive
     // by construction). Generators synthesize (no source read).
-    const NEW_LAYER_KINDS = new Set<AdjustmentKind>(['line-art', 'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lightning']);
+    const NEW_LAYER_KINDS = new Set<AdjustmentKind>(['line-art', 'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lightning', 'lens-flare']);
     if (NEW_LAYER_KINDS.has(kind)) {
       const loc = this.findNode(this.activeLayerId);
       const parentId = loc?.parent?.id ?? null;
@@ -6826,8 +6826,12 @@ export class PaintEngine {
       }
       const GEN_NAMES: Partial<Record<AdjustmentKind, string>> = {
         clouds: 'Clouds', fog: 'Fog', smoke: 'Smoke', nebula: 'Nebula', starfield: 'Starfield', lightning: 'Lightning',
+        'lens-flare': 'Lens Flare',
       };
       const newLayer = createLayer(gl, this.doc.width, this.doc.height, GEN_NAMES[kind] ?? 'Line art');
+      // Light adds: a flare on a Screen layer can only brighten what is below,
+      // like a real lens, and it can be moved or dimmed as a layer afterwards.
+      if (kind === 'lens-flare') newLayer.blendMode = 'screen';
       container.splice(index, 0, newLayer);
       const sourceLayerId = layer.id;
       this.activeLayerId = newLayer.id;

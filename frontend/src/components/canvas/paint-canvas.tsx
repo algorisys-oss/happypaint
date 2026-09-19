@@ -56,6 +56,16 @@ import {
   transformGeometry,
   drawCanvasResizeBox,
 } from './transform-overlay';
+import { drawFilterHandles } from './filter-handles-overlay';
+import {
+  dragFilterHandle,
+  hasHandles,
+  hitFilterHandle,
+  pressEmpty,
+  removePin,
+  type HandleId,
+} from '../../engine/adjustments/filter-handles';
+import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
 import {
   applyM,
   applyScaleDrag,
@@ -125,6 +135,8 @@ import {
   setTransformPending,
   updateTextObject,
   setDocumentSize,
+  previewAdjustmentParams,
+  commitAdjustmentParams,
 } from '../../state/document-store';
 import { allFonts, ensureFontReady, setTextStyle, textState } from '../../state/text-store';
 import { htmlToRuns, plainToHtml, runsToHtml } from '../../utils/rich-text-html';
@@ -179,6 +191,7 @@ import {
   adjustmentsState,
   applySampledColor,
   registerAdjustmentHandler,
+  setAdjustmentParam,
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
 import { isSelectTool, setActiveText, setFillTolerance, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState } from '../../state/tool-store';
@@ -543,6 +556,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const id = documentState.activeLayerId;
     return !!id && !!findLayerMeta(id)?.adjustmentKind;
   };
+  /**
+   * Whose on-canvas filter handles are live, if anyone's: an open filter
+   * session with a place on the picture (Blur Gallery, Light Rays, a twirl's
+   * centre…), or else a selected, visible adjustment layer of such a kind —
+   * unless its mask is the paint target, when presses belong to the brush.
+   * `layerId` null means the session owns the params.
+   */
+  const filterTarget = (): { kind: AdjustmentKind; params: AdjustmentParams; layerId: string | null } | null => {
+    const kind = adjustmentsState.activeKind;
+    if (kind) return hasHandles(kind) ? { kind, params: adjustmentsState.params, layerId: null } : null;
+    const id = documentState.activeLayerId;
+    const m = id ? findLayerMeta(id) : undefined;
+    if (!id || !m?.adjustmentKind || !m.visible || !hasHandles(m.adjustmentKind)) return null;
+    if (m.maskActive && m.hasMask) return null;
+    return { kind: m.adjustmentKind, params: m.adjustmentParams ?? {}, layerId: id };
+  };
 
   // ── Brush-size cursor ring (mouse/pen, brushy tools): a circle matching the
   // brush diameter so you can gauge size before painting. ──
@@ -725,6 +754,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // Canvas-resize session: which edge/corner is being dragged, the rect it
     // started from, and where the press landed (doc space).
     let canvasResizeDrag: { handle: CanvasHandle; from: SelPoint; base: CanvasRect } | null = null;
+    // A filter-handle drag. `cur` is the params as dragged so far — each move
+    // is computed from it, since one handle's meaning can depend on another's
+    // (tilt-shift's falloff sits beyond its focus). `before` is the adjustment
+    // layer's params at press, for its single undo step.
+    let filterDrag: {
+      layerId: string | null;
+      handle: HandleId;
+      cur: AdjustmentParams;
+      before: AdjustmentParams;
+    } | null = null;
+    const applyFilterPatch = (patch: Partial<AdjustmentParams>) => {
+      if (!filterDrag) return;
+      filterDrag.cur = { ...filterDrag.cur, ...patch };
+      if (filterDrag.layerId) previewAdjustmentParams(filterDrag.layerId, filterDrag.cur);
+      else setAdjustmentParam(patch);
+      markDirty();
+    };
 
     /** The resize handle under a screen point, if any (screen-space hit radius,
      *  so a handle stays grabbable at every zoom level). */
@@ -2198,6 +2244,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (canvasResizeState.active) {
             drawCanvasResizeBox(overlayCtx, canvasResizeState.rect, viewportState, v, docSize());
           }
+          const ft = filterTarget();
+          if (ft && !replayActive) drawFilterHandles(overlayCtx, ft.kind, ft.params, viewportState, v, docSize());
           drawEyedropperLoupe(overlayCtx);
           drawReplayCursor(overlayCtx);
         }
@@ -2205,6 +2253,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       rafId = requestAnimationFrame(frame);
     };
     rafId = requestAnimationFrame(frame);
+
+    // Filter handles follow their params (sliders, undo) → redraw the overlay.
+    createEffect(() => {
+      const ft = filterTarget();
+      if (ft) JSON.stringify(ft.params); // track every nested field
+      markDirty();
+    });
 
     // Any viewport change → redraw next frame.
     createEffect(() => {
@@ -4803,6 +4858,35 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           beginPan(e.clientX, e.clientY);
           return;
         }
+        // Filter handles (Blur Gallery, Light Rays, a twirl's centre…). An open
+        // session owns every press — nothing paints under a filter preview —
+        // and a press off the handles moves the centre or adds a Field Blur
+        // pin. A selected adjustment layer only claims presses that hit a
+        // handle (or, for Field Blur, add a pin), leaving the rest to the tool.
+        const ft = filterTarget();
+        if (ft) {
+          const at = toDocRaw(e.clientX, e.clientY);
+          const dps = 1 / viewportState.scale;
+          const hit = hitFilterHandle(ft.kind, ft.params, docSize(), at, HANDLE_HIT_PX * dps, dps);
+          // Alt-click a Field Blur pin: remove it (the last one stays).
+          if (hit?.startsWith('pin:') && e.altKey) {
+            const patch = removePin(ft.params, Number(hit.slice(4)));
+            if (patch) {
+              if (ft.layerId) commitAdjustmentParams(ft.layerId, { ...ft.params }, { ...ft.params, ...patch });
+              else setAdjustmentParam(patch);
+              markDirty();
+            }
+            return;
+          }
+          const empty = hit ? null : ft.layerId && ft.kind !== 'field-blur' ? null : pressEmpty(ft.kind, ft.params, docSize(), at);
+          const handle = hit ?? empty?.handle;
+          if (handle) {
+            filterDrag = { layerId: ft.layerId, handle, cur: { ...ft.params }, before: { ...ft.params } };
+            if (empty) applyFilterPatch(empty.patch);
+            return;
+          }
+          if (!ft.layerId) return;
+        }
         // Resizing the canvas by its edges: the session owns every press on the
         // canvas — a handle starts a drag, anywhere else is simply inert. Same
         // rule as a pending transform: nothing paints until it's applied.
@@ -5166,6 +5250,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePan(e.clientX, e.clientY);
           return;
         }
+        if (filterDrag) {
+          const at = toDocRaw(e.clientX, e.clientY);
+          applyFilterPatch(dragFilterHandle(filterDrag.cur, docSize(), filterDrag.handle, at));
+          return;
+        }
         // Canvas-resize handle drag: the rect is a pure function of the press
         // point and the cursor, so recompute it from the drag's own base.
         if (canvasResizeDrag) {
@@ -5398,6 +5487,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       end() {
         if (panDrag) {
           endPan();
+          return;
+        }
+        if (filterDrag) {
+          // A session commits on Apply; an adjustment layer takes one undo
+          // step per drag, like its sliders.
+          if (filterDrag.layerId) commitAdjustmentParams(filterDrag.layerId, filterDrag.before, filterDrag.cur);
+          filterDrag = null;
           return;
         }
         if (canvasResizeDrag) {

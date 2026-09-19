@@ -110,8 +110,10 @@ import type { LayerColor } from '../../engine/layer';
 import { nodeContains } from '../../engine/layer-tree';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
-import { adjustmentsState, startAdjustment } from '../../state/adjustments-store';
+import { ADJUSTMENT_SECTIONS, adjustmentSectionOf, adjustmentsState, startAdjustment } from '../../state/adjustments-store';
 import AdjustmentMenuItems from '../adjustments/adjustment-menu';
+import BlurPins from '../adjustments/blur-pins';
+import { hasHandles } from '../../engine/adjustments/filter-handles';
 import GradientStops, { gradientStopsOf } from '../adjustments/gradient-stops';
 import ColorSampleStack, { newColorSample } from '../adjustments/color-samples';
 
@@ -165,6 +167,16 @@ type AdjField =
       label: string;
       options: { value: string; label: string }[];
     };
+/** Centre of a radial / twirl / pinch / polar filter, as a % of the canvas. */
+const CENTRE_FIELDS: AdjField[] = [
+  { key: 'centerX', label: 'Centre X', min: 0, max: 100, scale: 0.01 },
+  { key: 'centerY', label: 'Centre Y', min: 0, max: 100, scale: 0.01 },
+];
+/** The Blur Gallery's Light Bokeh (tilt / iris / field). */
+const BOKEH_FIELDS: AdjField[] = [
+  { key: 'bokeh', label: 'Light bokeh', min: 0, max: 100, scale: 0.01 },
+  { key: 'bokehRange', label: 'Bokeh range', min: 0, max: 100, scale: 0.01 },
+];
 const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField[] }[] = [
   {
     kind: 'brightness-contrast',
@@ -315,12 +327,168 @@ const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField
       { key: 'threshold', label: 'Tolerance', min: 0, max: 100, scale: 0.01 },
     ],
   },
+  // Round 18: Blur / Distort / Pixelate / Stylize.
+  {
+    kind: 'radial-blur',
+    label: 'Radial Blur',
+    fields: [
+      {
+        type: 'select',
+        key: 'radialMode',
+        label: 'Mode',
+        options: [
+          { value: 'zoom', label: 'Zoom' },
+          { value: 'spin', label: 'Spin' },
+        ],
+      },
+      { key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 },
+      ...CENTRE_FIELDS,
+    ],
+  },
+  {
+    kind: 'twirl',
+    label: 'Twirl',
+    fields: [
+      { key: 'angle', label: 'Angle', min: -720, max: 720, scale: 1 },
+      { key: 'extent', label: 'Radius %', min: 5, max: 150, scale: 0.01 },
+      ...CENTRE_FIELDS,
+    ],
+  },
+  {
+    kind: 'pinch',
+    label: 'Pinch / Bulge',
+    fields: [
+      { key: 'amount', label: 'Amount', min: -100, max: 100, scale: 0.01 },
+      { key: 'extent', label: 'Radius %', min: 5, max: 150, scale: 0.01 },
+      ...CENTRE_FIELDS,
+    ],
+  },
+  {
+    kind: 'ripple',
+    label: 'Ripple',
+    fields: [
+      { key: 'amplitude', label: 'Height', min: 0, max: 100, scale: 1 },
+      { key: 'wavelength', label: 'Wavelength', min: 4, max: 400, scale: 1 },
+      { key: 'angle', label: 'Angle', min: 0, max: 360, scale: 1 },
+    ],
+  },
+  {
+    kind: 'polar-coordinates',
+    label: 'Polar Coordinates',
+    fields: [
+      {
+        type: 'select',
+        key: 'polarMode',
+        label: 'Direction',
+        options: [
+          { value: 'to-polar', label: 'Rectangular to polar' },
+          { value: 'to-rect', label: 'Polar to rectangular' },
+        ],
+      },
+      ...CENTRE_FIELDS,
+    ],
+  },
+  {
+    kind: 'mosaic',
+    label: 'Mosaic',
+    fields: [{ key: 'cellSize', label: 'Cell size', min: 2, max: 200, scale: 1 }],
+  },
+  {
+    kind: 'crystallize',
+    label: 'Crystallize',
+    fields: [{ key: 'cellSize', label: 'Cell size', min: 2, max: 200, scale: 1 }],
+  },
+  {
+    kind: 'emboss',
+    label: 'Emboss',
+    fields: [
+      { key: 'angle', label: 'Light angle', min: 0, max: 360, scale: 1 },
+      { key: 'distance', label: 'Height', min: 1, max: 20, scale: 1 },
+      { key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 },
+      { type: 'check', key: 'mono', label: 'Grey relief' },
+    ],
+  },
+  {
+    kind: 'oil-paint',
+    label: 'Oil Paint',
+    fields: [
+      { key: 'radius', label: 'Brush size', min: 1, max: 40, scale: 1 },
+      { key: 'amount', label: 'Sharpness', min: 0, max: 100, scale: 0.01 },
+    ],
+  },
+  {
+    kind: 'wind',
+    label: 'Wind',
+    fields: [
+      { key: 'angle', label: 'Direction', min: 0, max: 360, scale: 1 },
+      { key: 'distance', label: 'Length', min: 0, max: 200, scale: 1 },
+      { key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 },
+    ],
+  },
+  // Blur Gallery + Light Rays: the canvas handles edit these too, while the
+  // adjustment layer is selected.
+  {
+    kind: 'tilt-shift',
+    label: 'Tilt-Shift',
+    fields: [
+      { key: 'radius', label: 'Blur', min: 0, max: 100, scale: 1 },
+      { key: 'focusSize', label: 'Focus %', min: 0, max: 50, scale: 0.01 },
+      { key: 'falloffSize', label: 'Transition %', min: 0, max: 100, scale: 0.01 },
+      { key: 'angle', label: 'Angle', min: -180, max: 180, scale: 1 },
+      ...CENTRE_FIELDS,
+      ...BOKEH_FIELDS,
+    ],
+  },
+  {
+    kind: 'iris-blur',
+    label: 'Iris Blur',
+    fields: [
+      { key: 'radius', label: 'Blur', min: 0, max: 100, scale: 1 },
+      { key: 'extent', label: 'Size %', min: 5, max: 150, scale: 0.01 },
+      { key: 'aspect', label: 'Roundness %', min: 5, max: 300, scale: 0.01 },
+      { key: 'focus', label: 'Sharp core %', min: 0, max: 95, scale: 0.01 },
+      { key: 'angle', label: 'Angle', min: -180, max: 180, scale: 1 },
+      ...CENTRE_FIELDS,
+      ...BOKEH_FIELDS,
+    ],
+  },
+  {
+    kind: 'spin-blur',
+    label: 'Spin Blur',
+    fields: [
+      { key: 'spin', label: 'Spin', min: 0, max: 360, scale: 1 },
+      { key: 'extent', label: 'Size %', min: 5, max: 150, scale: 0.01 },
+      { key: 'aspect', label: 'Roundness %', min: 5, max: 300, scale: 0.01 },
+      { key: 'focus', label: 'Feather from %', min: 0, max: 95, scale: 0.01 },
+      { key: 'angle', label: 'Angle', min: -180, max: 180, scale: 1 },
+      ...CENTRE_FIELDS,
+    ],
+  },
+  {
+    kind: 'light-rays',
+    label: 'Light Rays',
+    fields: [
+      { key: 'threshold', label: 'Threshold', min: 0, max: 100, scale: 0.01 },
+      { key: 'amount', label: 'Intensity', min: 0, max: 100, scale: 0.01 },
+      { key: 'extent', label: 'Length', min: 0, max: 100, scale: 0.01 },
+      { type: 'color', key: 'tint', label: 'Colour' },
+      ...CENTRE_FIELDS,
+    ],
+  },
   // Rich-widget kinds (no plain sliders) — handled specially in AdjustmentEditor.
+  { kind: 'field-blur', label: 'Field Blur', fields: [...BOKEH_FIELDS] },
   { kind: 'selective-color', label: 'Selective Color+', fields: [] },
   { kind: 'curves', label: 'Curves', fields: [] },
   { kind: 'gradient-map', label: 'Gradient Map', fields: [] },
   { kind: 'invert', label: 'Invert', fields: [] },
 ];
+
+/** The adjustment-layer menu, under the same section names as the Adjustments
+ *  menu (empty sections dropped: the Render generators are not layer kinds). */
+const ADJUSTMENT_LAYER_SECTIONS = ADJUSTMENT_SECTIONS.map((s) => ({
+  title: s.title,
+  entries: ADJUSTMENT_LAYERS.filter((a) => adjustmentSectionOf(a.kind) === s.title),
+})).filter((s) => s.entries.length > 0);
 
 /** Re-editable parameters for the selected adjustment layer. Every edit previews
  *  live (no history); each gesture commits once (one undo step). `before` is
@@ -370,6 +538,29 @@ const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) => {
             before = null;
           }}
         />
+      </Show>
+
+      {/* Field Blur: per-pin blur and removal (pins are placed on the canvas). */}
+      <Show when={props.node().adjustmentKind === 'field-blur'}>
+        <BlurPins
+          pins={params().pins ?? []}
+          onPreview={(pins) => {
+            if (!before) begin();
+            preview({ pins });
+          }}
+          onCommit={(pins) => {
+            const prev = before ?? params();
+            commitAdjustmentParams(props.node().id, prev, { ...params(), pins });
+            before = null;
+          }}
+        />
+      </Show>
+      <Show when={hasHandles(props.node().adjustmentKind!)}>
+        <div class="layer-panel__adjust-empty">
+          {props.node().adjustmentKind === 'field-blur'
+            ? 'Click the canvas to add a pin, drag one to move it, Alt-click to remove it.'
+            : 'Drag its handles on the canvas.'}
+        </div>
       </Show>
 
       {/* Selective Colour+: the stacked sampled-range editor. */}
@@ -1825,10 +2016,12 @@ const LayerPanel: Component = () => {
                     <AdjustmentMenuItems
                       itemClass="layer-panel__adjust-menu-item"
                       dividerClass="layer-panel__adjust-menu-divider"
+                      headerClass="layer-panel__adjust-menu-header"
                       onPick={(kind) => {
                         setApplyMenu(false);
                         startAdjustment(kind);
                       }}
+                      onClose={() => setApplyMenu(false)}
                     />
                   </div>
                 </div>
@@ -1838,17 +2031,29 @@ const LayerPanel: Component = () => {
               <Portal>
                 <div class="layer-panel__adjust-backdrop" onClick={() => setAdjMenu(false)}>
                   <div class="layer-panel__adjust-menu" role="menu" ref={anchorTo(() => moreBtn)} onClick={(e) => e.stopPropagation()}>
-                    <For each={ADJUSTMENT_LAYERS}>
-                      {(a) => (
-                        <button
-                          class="layer-panel__adjust-menu-item"
-                          onClick={() => {
-                            createAdjustmentLayer(a.kind);
-                            setAdjMenu(false);
-                          }}
-                        >
-                          {a.label}
-                        </button>
+                    <For each={ADJUSTMENT_LAYER_SECTIONS}>
+                      {(section, i) => (
+                        <>
+                          <Show when={i() > 0}>
+                            <div class="layer-panel__adjust-menu-divider" />
+                          </Show>
+                          <div class="layer-panel__adjust-menu-header" role="presentation">
+                            {section.title}
+                          </div>
+                          <For each={section.entries}>
+                            {(a) => (
+                              <button
+                                class="layer-panel__adjust-menu-item"
+                                onClick={() => {
+                                  createAdjustmentLayer(a.kind);
+                                  setAdjMenu(false);
+                                }}
+                              >
+                                {a.label}
+                              </button>
+                            )}
+                          </For>
+                        </>
                       )}
                     </For>
                   </div>
