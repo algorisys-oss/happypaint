@@ -111,7 +111,7 @@ import { nodeContains } from '../../engine/layer-tree';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
 import { ADJUSTMENT_SECTIONS, adjustmentSectionOf, adjustmentsState, startAdjustment } from '../../state/adjustments-store';
-import AdjustmentMenuItems from '../adjustments/adjustment-menu';
+import CategoryMenu, { type MenuSection, adjustmentSections } from '../adjustments/adjustment-menu';
 import BlurPins from '../adjustments/blur-pins';
 import { hasHandles } from '../../engine/adjustments/filter-handles';
 import GradientStops, { gradientStopsOf } from '../adjustments/gradient-stops';
@@ -1872,6 +1872,26 @@ const LayerPanel: Component = () => {
   // through a stack of layers forgot adjustments existed at all, because the
   // only way in was a button in a different corner of the screen.
   const [applyMenu, setApplyMenu] = createSignal(false);
+  // Both menus open on categories (CategoryMenu); built once, since the open
+  // category is matched by identity.
+  const applySections: MenuSection[] = adjustmentSections(
+    (kind) => {
+      setApplyMenu(false);
+      startAdjustment(kind);
+    },
+    () => setApplyMenu(false),
+  );
+  const adjustmentLayerSections: MenuSection[] = ADJUSTMENT_LAYER_SECTIONS.map((s) => ({
+    title: s.title,
+    items: s.entries.map((a) => ({
+      id: a.kind,
+      label: a.label,
+      run: () => {
+        createAdjustmentLayer(a.kind);
+        setAdjMenu(false);
+      },
+    })),
+  }));
   createEffect(() => {
     if (!adjMenu()) return;
     const onKey = (e: KeyboardEvent) => {
@@ -2013,15 +2033,11 @@ const LayerPanel: Component = () => {
               <Portal>
                 <div class="layer-panel__adjust-backdrop" onClick={() => setApplyMenu(false)}>
                   <div class="layer-panel__adjust-menu" role="menu" ref={anchorTo(() => moreBtn)} onClick={(e) => e.stopPropagation()}>
-                    <AdjustmentMenuItems
+                    <CategoryMenu
+                      sections={applySections}
                       itemClass="layer-panel__adjust-menu-item"
                       dividerClass="layer-panel__adjust-menu-divider"
                       headerClass="layer-panel__adjust-menu-header"
-                      onPick={(kind) => {
-                        setApplyMenu(false);
-                        startAdjustment(kind);
-                      }}
-                      onClose={() => setApplyMenu(false)}
                     />
                   </div>
                 </div>
@@ -2031,31 +2047,12 @@ const LayerPanel: Component = () => {
               <Portal>
                 <div class="layer-panel__adjust-backdrop" onClick={() => setAdjMenu(false)}>
                   <div class="layer-panel__adjust-menu" role="menu" ref={anchorTo(() => moreBtn)} onClick={(e) => e.stopPropagation()}>
-                    <For each={ADJUSTMENT_LAYER_SECTIONS}>
-                      {(section, i) => (
-                        <>
-                          <Show when={i() > 0}>
-                            <div class="layer-panel__adjust-menu-divider" />
-                          </Show>
-                          <div class="layer-panel__adjust-menu-header" role="presentation">
-                            {section.title}
-                          </div>
-                          <For each={section.entries}>
-                            {(a) => (
-                              <button
-                                class="layer-panel__adjust-menu-item"
-                                onClick={() => {
-                                  createAdjustmentLayer(a.kind);
-                                  setAdjMenu(false);
-                                }}
-                              >
-                                {a.label}
-                              </button>
-                            )}
-                          </For>
-                        </>
-                      )}
-                    </For>
+                    <CategoryMenu
+                      sections={adjustmentLayerSections}
+                      itemClass="layer-panel__adjust-menu-item"
+                      dividerClass="layer-panel__adjust-menu-divider"
+                      headerClass="layer-panel__adjust-menu-header"
+                    />
                   </div>
                 </div>
               </Portal>

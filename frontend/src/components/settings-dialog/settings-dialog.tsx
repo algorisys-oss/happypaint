@@ -1,7 +1,8 @@
 import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { toggleSettings } from '../../state/ui-store';
-import { DEFAULT_MAX_HISTORY_ENTRIES } from '../../engine/history/history';
+import { DEFAULT_MAX_HISTORY_ENTRIES, HISTORY_MEMORY_BUDGET } from '../../engine/history/history';
+import { historyState } from '../../state/history-store';
 import {
   BRUSH_SIZE_HARD_MAX,
   type BrushCursorStyle,
@@ -36,6 +37,9 @@ import {
 import './settings-dialog.css';
 
 const CATEGORIES: KeyAction['category'][] = ['Tools', 'Brush', 'View', 'Animation'];
+
+/** Bytes → whole megabytes, for the history memory readout. */
+const mb = (bytes: number) => Math.round(bytes / (1024 * 1024));
 
 const SettingsDialog: Component = () => {
   const [capturing, setCapturing] = createSignal<ActionId | null>(null);
@@ -347,6 +351,17 @@ const SettingsDialog: Component = () => {
                 they add up to the engine’s memory budget. Lowering this discards the
                 oldest steps immediately.
               </span>
+              <span class="settings__sublabel settings__history-usage" aria-live="polite">
+                Now holding {historyState.stats.steps} undo{' '}
+                {historyState.stats.steps === 1 ? 'step' : 'steps'} ·{' '}
+                {mb(historyState.stats.bytes)} of {mb(HISTORY_MEMORY_BUDGET)} MB
+              </span>
+              <Show when={historyState.stats.memoryLimited}>
+                <span class="settings__sublabel settings__history-warn">
+                  Older steps were dropped to stay within memory, before reaching
+                  your step limit. Big edits on a large canvas use the most.
+                </span>
+              </Show>
             </span>
             <div class="settings__binding">
               <input

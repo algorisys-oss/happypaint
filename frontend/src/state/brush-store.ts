@@ -422,7 +422,7 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
 // Plain module state (nothing renders it directly); persisted with the document
 // workspace and in last-used, so it survives a reload and carries into a new
 // drawing.
-const SIZED_TOOLS = ['brush', 'eraser', 'smudge'] as const;
+const SIZED_TOOLS = ['brush', 'eraser', 'smudge', 'mixer'] as const;
 type SizedTool = (typeof SIZED_TOOLS)[number];
 const isSizedTool = (t: string): t is SizedTool =>
   (SIZED_TOOLS as readonly string[]).includes(t);

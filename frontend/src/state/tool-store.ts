@@ -21,6 +21,7 @@ export type Tool =
   | 'move'
   | 'pan'
   | 'smudge'
+  | 'mixer'
   | 'gradient'
   | 'liquify'
   | 'text'
@@ -56,6 +57,23 @@ const [state, setState] = createStore<{
   /** Smudge-tool smear strength (0..1). Decoupled from brush opacity so the
    *  default smear is gentle rather than a full-strength push. */
   smudgeStrength: number;
+  /**
+   * Mixer tool (Photoshop's Mixer Brush), artist feedback round 19. These are
+   * the TOOL's settings, not the brush's, as in Photoshop: any brush can mix,
+   * and picking a dry preset while mixing doesn't reset them. The brush
+   * supplies tip, size, opacity and pressure.
+   *   wet  — how much canvas paint the brush picks up and drags
+   *   load — how much paint is on the brush (runs out along the stroke)
+   *   mix  — canvas vs brush colour in what goes down (1 = all canvas)
+   *   keep — hold the picked-up colour between strokes (until a new colour
+   *          or Clean); off = a clean, freshly loaded brush every stroke
+   */
+  mixerWet: number;
+  mixerLoad: number;
+  mixerMix: number;
+  mixerKeep: boolean;
+  /** Bumped by the Clean button; the canvas watches it and cleans the brush. */
+  mixerCleanTick: number;
   /** Fill mode (Alchemy-style): a brush stroke fills its closed silhouette with
    *  a solid, hard-edged colour instead of painting a textured line. */
   fillShapeMode: boolean;
@@ -119,6 +137,13 @@ const [state, setState] = createStore<{
   liquifyMode: 'push',
   liquifyStrength: 0.5,
   smudgeStrength: 0.4,
+  // Photoshop's Mixer Brush defaults (Wet / Load / Mix 50%), load/clean after
+  // each stroke.
+  mixerWet: 0.5,
+  mixerLoad: 0.5,
+  mixerMix: 0.5,
+  mixerKeep: false,
+  mixerCleanTick: 0,
   fillShapeMode: false,
   selectTolerance: 0.15,
   selectContiguous: true,
@@ -260,6 +285,25 @@ export function setLiquifyMode(mode: LiquifyMode): void {
 
 export function setLiquifyStrength(v: number): void {
   setState('liquifyStrength', Math.min(1, Math.max(0, v)));
+}
+
+const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+
+export function setMixerWet(v: number): void {
+  setState('mixerWet', clamp01(v));
+}
+export function setMixerLoad(v: number): void {
+  setState('mixerLoad', clamp01(v));
+}
+export function setMixerMix(v: number): void {
+  setState('mixerMix', clamp01(v));
+}
+export function setMixerKeep(on: boolean): void {
+  setState('mixerKeep', on);
+}
+/** Mixer "Clean": the next stroke loads fresh paint (with Keep colour on). */
+export function cleanMixerBrush(): void {
+  setState('mixerCleanTick', (n) => n + 1);
 }
 
 export function setSmudgeStrength(v: number): void {

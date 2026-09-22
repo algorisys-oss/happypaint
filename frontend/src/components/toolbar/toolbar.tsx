@@ -35,6 +35,9 @@ import MoveVertical from 'lucide-solid/icons/move-vertical';
 import Check from 'lucide-solid/icons/check';
 import CircleDashed from 'lucide-solid/icons/circle-dashed';
 import Fingerprint from 'lucide-solid/icons/fingerprint-pattern';
+import Palette from 'lucide-solid/icons/palette';
+import Pin from 'lucide-solid/icons/pin';
+import BrushCleaning from 'lucide-solid/icons/brush-cleaning';
 import Lasso from 'lucide-solid/icons/lasso';
 import FlipHorizontal from 'lucide-solid/icons/flip-horizontal';
 import FlipVertical from 'lucide-solid/icons/flip-vertical';
@@ -196,6 +199,11 @@ import {
   setSelectMode,
   setSelectTolerance,
   setSmudgeStrength,
+  setMixerWet,
+  setMixerLoad,
+  setMixerMix,
+  setMixerKeep,
+  cleanMixerBrush,
   setPenMode,
   setPenEditMode,
   setTextPanelOpen,
@@ -1839,6 +1847,15 @@ const Toolbar: Component<{
         </button>
         <button
           class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'mixer' }}
+          data-tip="Mixer brush (Shift+B) · picks up and mixes the colour under it, like Photoshop's Mixer Brush"
+          aria-label="Mixer brush"
+          onClick={() => setTool('mixer')}
+        >
+          <Palette size={ICON_SIZE} />
+        </button>
+        <button
+          class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'gradient' }}
           data-tip="Gradient (drag from color to transparent)"
           aria-label="Gradient"
@@ -2128,6 +2145,64 @@ const Toolbar: Component<{
             />
             <span class="toolbar__value">{Math.round(toolState.smudgeStrength * 100)}</span>
           </label>
+        </div>
+      </Show>
+
+      {/* Mixer brush (Photoshop's Mixer Brush options): the TOOL's paint
+          settings, applied over whichever brush is loaded. */}
+      <Show when={toolState.tool === 'mixer'}>
+        <div class="toolbar__group" role="group" aria-label="Mixer brush">
+          <label class="toolbar__control" data-tip="Wet — how much of the canvas colour the brush picks up and drags (0 = none)">
+            Wet
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(toolState.mixerWet * 100)}
+              onInput={(e) => setMixerWet(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(toolState.mixerWet * 100)}</span>
+          </label>
+          <label class="toolbar__control" data-tip="Load — how much paint is on the brush; it runs out along the stroke">
+            Load
+            <input
+              type="range"
+              min="1"
+              max="100"
+              value={Math.round(toolState.mixerLoad * 100)}
+              onInput={(e) => setMixerLoad(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(toolState.mixerLoad * 100)}</span>
+          </label>
+          <label class="toolbar__control" data-tip="Mix — canvas colour vs brush colour in what goes down (100 = all canvas)">
+            Mix
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(toolState.mixerMix * 100)}
+              onInput={(e) => setMixerMix(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(toolState.mixerMix * 100)}</span>
+          </label>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': toolState.mixerKeep }}
+            aria-pressed={toolState.mixerKeep}
+            data-tip="Keep colour — the brush holds the colour it picked up from one stroke to the next (a new colour, or Clean, loads fresh paint). Off = clean, freshly loaded every stroke"
+            aria-label="Keep picked-up colour between strokes"
+            onClick={() => setMixerKeep(!toolState.mixerKeep)}
+          >
+            <Pin size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Clean — the next stroke starts with fresh paint"
+            aria-label="Clean the mixer brush"
+            onClick={() => cleanMixerBrush()}
+          >
+            <BrushCleaning size={ICON_SIZE} />
+          </button>
         </div>
       </Show>
 

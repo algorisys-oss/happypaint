@@ -1,0 +1,55 @@
+/* Category rows + the flyout of the shared Adjustments menu (CategoryMenu).
+   Row padding, font and hover come from each host's own item class. */
+
+.category-menu__category {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.category-menu__label {
+  flex: 1 1 auto;
+}
+
+.category-menu__count {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+
+.category-menu__chevron {
+  flex: 0 0 auto;
+  color: var(--fg-muted);
+}
+
+/* The open category keeps its highlight while the pointer is in the flyout. */
+.category-menu__category.is-open {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.category-menu__flyout {
+  position: fixed;
+  /* Above both hosts: the wand menu (41) and the Layers menus (201). */
+  z-index: 210;
+  min-width: 190px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated, var(--panel, var(--bg)));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px var(--shadow, rgba(0, 0, 0, 0.35));
+  scrollbar-width: thin;
+}
+
+/* Back row, shown only when the flyout covers the menu (no room beside it). */
+.category-menu__back {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
+  color: var(--fg-muted);
+}

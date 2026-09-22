@@ -200,8 +200,8 @@ export interface PaintEngineOptions {
   paper?: PaperSettings;
   /** Called when the engine needs the UI to schedule a redraw. */
   onNeedsRender?: () => void;
-  /** Called whenever undo/redo availability changes. */
-  onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
+  /** Called whenever undo/redo availability (or what history holds) changes. */
+  onHistoryChange?: (canUndo: boolean, canRedo: boolean, stats: HistoryStats) => void;
   /** Called whenever the layer stack (metadata) changes. */
   onLayersChanged?: (layers: LayerMeta[], activeLayerId: string | null) => void;
   /**
@@ -236,6 +236,30 @@ interface NodeLoc {
 }
 
 /** Plain node metadata snapshot for the UI (no GPU resources). */
+/** The plain smudge tool's brush shape (see `beginSmudge`). */
+export interface SmudgeDab {
+  /** Brush hardness 0..0.98 — the smear's edge for auto (round/square) tips. */
+  hardness: number;
+  /** Brush tip id; an image tip shapes (textures) each smudge dab. */
+  tipId?: string;
+  /** Pressure → smear size depth 0..1. */
+  sizePressure?: number;
+  /** Pressure → smear strength depth 0..1. */
+  flowPressure?: number;
+  /** Dab spacing as a fraction of size (the brush's own; capped at the classic
+   *  0.25). Dense spacing is what drags a bristle tip into streaks and keeps a
+   *  hard edge from beading into a chain of circles. */
+  spacing?: number;
+}
+
+/** What undo history currently holds (Settings → History readout). */
+export interface HistoryStats {
+  steps: number;
+  bytes: number;
+  /** The memory budget, not the step setting, has dropped older steps. */
+  memoryLimited: boolean;
+}
+
 export interface LayerMeta {
   id: string;
   name: string;
@@ -598,9 +622,7 @@ export class PaintEngine {
     // color texture is made; record the effective depth for save metadata + UI.
     this.activeColorDepth = configureColorFormat(gl, options.colorDepth ?? DEFAULT_COLOR_DEPTH).depth;
 
-    this.history = new History(() =>
-      options.onHistoryChange?.(this.history.canUndo, this.history.canRedo),
-    );
+    this.history = new History(() => this.historyChanged());
     this.compositor = new Compositor(gl);
     this.adjustRenderer = new AdjustmentRenderer(gl);
     // Let the compositor run adjustment-layer passes through the same renderer.
@@ -772,6 +794,15 @@ export class PaintEngine {
     return this.history.bytes;
   }
 
+  private historyChanged(): void {
+    const h = this.history;
+    this.options.onHistoryChange?.(h.canUndo, h.canRedo, {
+      steps: h.steps,
+      bytes: h.bytes,
+      memoryLimited: h.memoryLimited,
+    });
+  }
+
   /**
    * Set how many undo steps history keeps (Settings → History). Lowering it
    * drops the oldest steps right away; the memory budget still evicts first
@@ -891,13 +922,16 @@ export class PaintEngine {
         before: befores[i],
         after: this.readLayerRegion(layer, r, maskTarget),
       }));
-      entry = createTileSnapshotEntry(this.gl, layer, tiles, () => this.contentChanged(), maskTarget);
+      entry = createTileSnapshotEntry(
+        this.gl, layer, tiles, this.historyReader(layer, maskTarget), () => this.contentChanged(), maskTarget,
+      );
     } else {
       const before = this.readLayerRegion(layer, rect, maskTarget);
       flatten();
       const after = this.readLayerRegion(layer, rect, maskTarget);
       entry = createLayerRegionEntry(
-        this.gl, layer, rect, before, after, () => this.contentChanged(), maskTarget,
+        this.gl, layer, rect, before, after, this.historyReader(layer, maskTarget),
+        () => this.contentChanged(), maskTarget,
       );
     }
     this.history.push(
@@ -2381,6 +2415,8 @@ export class PaintEngine {
     impasto: number;
     /** Tip texture shaping each dab (null = the classic smooth mixer disc). */
     tip: { texture: WebGLTexture; rgba: boolean } | null;
+    /** Disc edge hardness 0..1 (0.35 = the classic smudge / mixer disc). */
+    hardness: number;
     /** Blend strength 0..1: level the relief under the dab instead of building
      *  it. Mutually exclusive with `impasto` (a blender doesn't pile paint up). */
     blend: number;
@@ -2392,6 +2428,17 @@ export class PaintEngine {
     /** Symmetry transforms (null = none). Each dab is smeared through all of them. */
     transforms: SymmetryTransform[] | null;
   } | null = null;
+
+  /** The colour the Mixer's reservoir was last loaded with while Keep colour
+   *  is on (null = the next stroke loads fresh). Any other smudge/wet stroke
+   *  reloads the shared reservoir and clears it. */
+  private mixerLoaded: Rgb | null = null;
+
+  /** Mixer "Clean": the next stroke loads the brush with fresh paint. */
+  cleanMixer(): void {
+    this.record('cleanMixer', {});
+    this.mixerLoaded = null;
+  }
 
   get smudgeActive(): boolean {
     return this.smudgeState !== null;
@@ -2414,14 +2461,32 @@ export class PaintEngine {
       tipId?: string;
       /** Blend strength 0..1 — level the relief instead of building it. */
       blend?: number;
+      /** Mixer tool "Keep colour": don't reload the reservoir at stroke start —
+       *  the brush holds the colour it picked up — unless the picked colour
+       *  changed or `cleanMixer()` ran since. */
+      keep?: boolean;
+      /** Disc hardness / dab spacing (fraction of size) from the brush — the
+       *  Mixer tool's. Absent = the wet presets' classic 0.35 disc every 0.25. */
+      hardness?: number;
+      spacing?: number;
     },
     impasto?: number,
+    /**
+     * The plain smudge tool's brush (ignored with `wet`): its hardness, image
+     * tip and pressure knobs shape the smear (artist feedback round 19 — a soft
+     * brush smudges soft, a hard one sharp, a textured one with its texture).
+     * Absent = the classic fixed disc (0.35 hardness, no pressure), which is
+     * also what recordings made before v0.181.3 replay as.
+     */
+    dab?: SmudgeDab,
   ): void {
     if (this.contextLost || this.activeStroke || this.transformState || this.smudgeState) return;
     const layer = this.activeLayer();
     if (!layer || !layer.visible || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
     const smoother = createSmoother(0.3);
-    const smudgeSpacing = Math.max(1, size * 0.25);
+    const spacingIn = wet ? wet.spacing : dab?.spacing;
+    const spacingFrac = spacingIn !== undefined ? Math.min(0.25, Math.max(0.02, spacingIn)) : 0.25;
+    const smudgeSpacing = Math.max(1, size * spacingFrac);
     const sampler = createStrokeSampler(() => smudgeSpacing); // smudge size is constant
     const p = smoother.next(first);
     sampler.add(p); // primes the sampler; the first point only picks up
@@ -2432,11 +2497,22 @@ export class PaintEngine {
     // Pure smudge tool: no reservoir, and its `strength` is already the master
     // coverage — so it carries the full pickup (wet = 1) and no pressure→size.
     const wetness = wet ? Math.min(1, Math.max(0, wet.wetness ?? 1)) : 1;
-    const sizePressure = wet ? Math.min(1, Math.max(0, wet.sizePressure ?? 0)) : 0;
-    const flowPressure = wet ? Math.min(1, Math.max(0, wet.flowPressure ?? 0)) : 0;
+    const brush = wet ? null : dab ?? null;
+    const knobs = wet ?? brush;
+    const sizePressure = knobs ? Math.min(1, Math.max(0, knobs.sizePressure ?? 0)) : 0;
+    const flowPressure = knobs ? Math.min(1, Math.max(0, knobs.flowPressure ?? 0)) : 0;
+    const tipId = wet ? wet.tipId : brush?.tipId;
+    // Auto tips (round, square…) resolve to null and use the disc's hardness.
+    const tip = tipId ? this.brushEngine.tipTexture(tipId) : null;
     // Scene-linear docs: the reservoir holds linear-light paint (it mixes with
     // linear picked-up canvas; the smudge shader sRGB-wraps the pigment blend).
-    this.smudgeRenderer.resetReservoir(color && isFloatColor(this.gl) ? rgbToLinear(color) : color); // reload each stroke
+    // Reload each stroke — except a Mixer stroke with Keep colour on, whose
+    // reservoir still holds what the last stroke picked up (Photoshop's
+    // "Load/Clean the brush after each stroke" both off). Picking a new colour
+    // is loading the brush, so a different colour always reloads.
+    const held = !!wet?.keep && !!color && !!this.mixerLoaded && this.mixerLoaded.every((v, i) => v === color[i]);
+    if (!held) this.smudgeRenderer.resetReservoir(color && isFloatColor(this.gl) ? rgbToLinear(color) : color);
+    this.mixerLoaded = wet?.keep && color ? ([...color] as Rgb) : null;
     this.smudgeState = {
       layer,
       beforeFull: this.readLayerRegion(layer, this.fullRect()),
@@ -2469,7 +2545,15 @@ export class PaintEngine {
       // Textured blending (v0.156.0): the brush's own tip shapes each mixer dab
       // so the blend keeps the mark's tooth. Auto tips resolve to null (nothing
       // to sample) and fall back to the smooth disc.
-      tip: wet?.tipId ? this.brushEngine.tipTexture(wet.tipId) : null,
+      tip,
+      // An image tip carries its own edge, so the disc under it stays solid
+      // (the dry stamp ignores hardness for image tips too). The wet mixer
+      // keeps its classic soft disc.
+      hardness: (() => {
+        const h = brush ? brush.hardness : wet?.hardness;
+        if (h === undefined) return 0.35;
+        return tip ? 1 : Math.min(0.98, Math.max(0, h));
+      })(),
       // A blender levels relief rather than laying it down — only meaningful on
       // a layer that already has a field, so no `ensure` here.
       blend: Math.min(1, Math.max(0, wet?.blend ?? 0)),
@@ -2479,7 +2563,7 @@ export class PaintEngine {
       bounds: { minX: p.x - r, minY: p.y - r, maxX: p.x + r, maxY: p.y + r },
       transforms: symmetry && symmetry.length > 0 ? symmetry : null,
     };
-    this.record('beginSmudge', { first, size, strength, color, symmetry, wet, impasto });
+    this.record('beginSmudge', { first, size, strength, color, symmetry, wet, impasto, dab });
   }
 
   continueSmudge(points: StampPoint[]): void {
@@ -2522,6 +2606,7 @@ export class PaintEngine {
         mask, s.mix, deposit, s.pigment, s.wetness,
         s.tip ? { ...s.tip, rotation: s.tipAngle } : null,
         s.layer.alphaLock,
+        s.hardness,
       );
       const r = radius + 1;
       s.bounds.minX = Math.min(s.bounds.minX, toX - r);
@@ -3154,10 +3239,12 @@ export class PaintEngine {
           // (wetness was already folded into the recorded `strength`, and the
           // wet path had no pressure), so old replays stay bit-identical.
           a.wet as Parameters<PaintEngine['beginSmudge']>[5],
-          a.impasto as number | undefined);
+          a.impasto as number | undefined,
+          a.dab as SmudgeDab | undefined);
         break;
       case 'continueSmudge': this.continueSmudge(a.points as StampPoint[]); break;
       case 'endSmudge': this.endSmudge(); break;
+      case 'cleanMixer': this.cleanMixer(); break;
 
       // Wet engine (fluid strokes + the drying simulation)
       case 'beginWet':
@@ -6449,7 +6536,7 @@ export class PaintEngine {
     this.restoreLayers(saved);
     if (activeId && this.findNode(activeId)) this.activeLayerId = activeId;
     this.history.clear();
-    this.options.onHistoryChange?.(this.history.canUndo, this.history.canRedo);
+    this.historyChanged();
     this.layersChanged();
     this.contentChanged();
     this.options.onNeedsRender?.();
@@ -7323,8 +7410,20 @@ export class PaintEngine {
     mask = false,
   ): HistoryEntry {
     const tiles = diffRegionTiles(rect, before, after);
-    if (tiles) return createTileSnapshotEntry(this.gl, layer, tiles, () => this.contentChanged(), mask);
-    return createLayerRegionEntry(this.gl, layer, rect, before, after, () => this.contentChanged(), mask);
+    const read = this.historyReader(layer, mask);
+    if (tiles) return createTileSnapshotEntry(this.gl, layer, tiles, read, () => this.contentChanged(), mask);
+    return createLayerRegionEntry(this.gl, layer, rect, before, after, read, () => this.contentChanged(), mask);
+  }
+
+  /**
+   * How a history entry reads a layer's current pixels back to patch its
+   * changed-pixel delta on undo/redo. Null for text/path layers: they
+   * re-render outside history (e.g. while a text object is being edited), so
+   * their entries keep full before/after snapshots instead.
+   */
+  private historyReader(layer: Layer, mask = false): ((rect: Rect) => Uint8Array | Float32Array) | null {
+    if (!mask && (isTextLayer(layer) || isPathLayer(layer))) return null;
+    return (rect) => this.readLayerRegion(layer, rect, mask);
   }
 
   /** Read a layer region. Returns Float32Array (0..1) on float color buffers,
@@ -7369,6 +7468,7 @@ export class PaintEngine {
     this.selectionTexture = null;
     this.transformState = null;
     this.smudgeState = null;
+    this.mixerLoaded = null; // the reservoir texture went with the context
     this.gradientActive = false;
     this.adjustState = null;
     this.liquifyState = null;

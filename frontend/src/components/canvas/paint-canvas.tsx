@@ -3,7 +3,7 @@ import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 's
 import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
-import type { DocTransform, InitialNode } from '../../engine/paint-engine';
+import type { DocTransform, InitialNode, SmudgeDab } from '../../engine/paint-engine';
 import { EnginePixelsUnavailableError, PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { circleThrough, drawGuides, guidesActive, RULER_PX, VP_HANDLE_RADIUS } from './guides-overlay';
@@ -542,7 +542,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
   // Tools that lay down pixels on the active layer — blocked on text layers.
   const isPaintTool = (tool: string) =>
-    tool === 'brush' || tool === 'eraser' || tool === 'smudge' ||
+    tool === 'brush' || tool === 'eraser' || tool === 'smudge' || tool === 'mixer' ||
     tool === 'fill' || tool === 'gradient' || tool === 'shape';
   const activeIsTextLayer = () => {
     const id = documentState.activeLayerId;
@@ -594,7 +594,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   // which is the only hint that the shape can be dragged at all.
   const [overShape, setOverShape] = createSignal(false);
   const cursorTool = () =>
-    (toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge') &&
+    (toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge' ||
+      toolState.tool === 'mixer') &&
     !panMode();
 
   // ── Pan (hand) ──
@@ -619,7 +620,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   // Square-tipped brushes (Flat Brush, Chisel Marker, the Square tip) stamp a
   // square dab, so the size cursor should be square too rather than a circle.
   const cursorSquare = () => {
-    if (toolState.tool === 'smudge') return false; // smudge doesn't stamp a tip mask
+    // Smudge / Mixer dabs are discs (or the tip, turned to the stroke), not stamps.
+    if (toolState.tool === 'smudge' || toolState.tool === 'mixer') return false;
     const tip = getTip(brushState.tipId);
     return tip.kind === 'auto' && tip.shape === 'square';
   };
@@ -627,7 +629,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   // the brush actually stamps instead of a generic circle. Null (⇒ the plain
   // ring/square above) for procedural tips, smudge, or a mask too busy to read.
   const cursorShape = () => {
-    if (toolState.tool === 'smudge' || !settingsState.cursorTipShape) return null;
+    if (toolState.tool === 'smudge' || toolState.tool === 'mixer' || !settingsState.cursorTipShape) return null;
     return tipOutlinePath(brushState.tipId);
   };
   // Angled dab preview — mirrors the engine's per-dab orient + squash (brush-engine
@@ -647,7 +649,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   // that order. Returns a CSS transform string.
   const cursorTransform = () => {
     const base = 'translate(-50%, -50%)';
-    if (toolState.tool === 'smudge') return base;
+    if (toolState.tool === 'smudge' || toolState.tool === 'mixer') return base;
     const c = cursor();
     if (!c) return base;
     const eb = effectiveBrush();
@@ -2261,6 +2263,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
 
+    // Mixer "Clean" button → the next Keep-colour stroke loads fresh paint.
+    createEffect(on(() => toolState.mixerCleanTick, () => engine.cleanMixer(), { defer: true }));
+
     // Any viewport change → redraw next frame.
     createEffect(() => {
       void viewportState.scale;
@@ -3106,7 +3111,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             flowPressure?: number;
             tipId?: string;
             blend?: number;
+            keep?: boolean;
+            hardness?: number;
+            spacing?: number;
           };
+          /** The smudge tool's brush shape (absent for a wet brush). */
+          dab?: SmudgeDab;
           sym: ReturnType<typeof strokeSymmetry>;
         };
     let shapePts: { x: number; y: number }[] = [];
@@ -3189,7 +3199,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.continueStroke(rest);
       } else {
         engine.cancelSmudge();
-        engine.beginSmudge({ ...path[0], pressure: 1 }, ctx.size, ctx.opacity, ctx.color, ctx.sym, ctx.wet);
+        engine.beginSmudge({ ...path[0], pressure: 1 }, ctx.size, ctx.opacity, ctx.color, ctx.sym, ctx.wet, undefined, ctx.dab);
         engine.continueSmudge(rest);
       }
     };
@@ -5094,16 +5104,29 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (tool === 'smudge') {
-          const p = toDocRaw(e.clientX, e.clientY);
+          pressureOf = createPressureProvider(e.pointerType);
+          const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist);
+          const p = { x: fp.x, y: fp.y };
           const sym = strokeSymmetry();
           const strength = toolState.smudgeStrength;
           const smSize = docBrushSize(brushState.size, viewportState.scale);
-          engine.beginSmudge({ ...p, pressure: 1 }, smSize, strength, null, sym);
+          // The smudge tool smears with its own brush (it keeps one, like the
+          // eraser): hardness sets the smear's edge, an image tip textures it,
+          // and pressure drives size / strength like the brush it is.
+          const eb = effectiveBrush();
+          const dab: SmudgeDab = {
+            hardness: eb.hardness,
+            tipId: eb.tipId,
+            sizePressure: eb.forceSizePressure ? 1 : eb.sizePressure,
+            flowPressure: eb.forceFlowPressure ? 1 : eb.flowPressure,
+            spacing: eb.spacing,
+          };
+          engine.beginSmudge(fp, smSize, strength, null, sym, undefined, undefined, dab);
           armSnap(p);
           if (engine.smudgeActive) {
             resetShapeState();
             lastShift = e.shiftKey;
-            shapeCtx = { kind: 'smudge', size: smSize, opacity: strength, color: null, sym };
+            shapeCtx = { kind: 'smudge', size: smSize, opacity: strength, color: null, dab, sym };
             shapePts = [p];
             armShapeHold();
           }
@@ -5168,20 +5191,39 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         // Wet brush: route through the smudge pickup path, depositing fresh
         // colour at the wet rate while dragging the underlying colour.
-        if (tool === 'brush' && eb.wet && eb.wet.wetness > 0) {
+        // The Mixer tool always takes this path, with the TOOL's Wet / Load /
+        // Mix (Photoshop's Mixer Brush options) over whatever brush is loaded:
+        // its tip textures the dab, pigment mixing on, Keep colour honoured.
+        const mixer = tool === 'mixer';
+        const bw = mixer
+          ? {
+              mix: toolState.mixerMix,
+              load: toolState.mixerLoad,
+              pigment: true,
+              wetness: toolState.mixerWet,
+              tip: true,
+              blend: undefined,
+            }
+          : eb.wet;
+        if (bw && (mixer || bw.wetness > 0)) {
           const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist);
           const p = { x: fp.x, y: fp.y };
           const sym = strokeSymmetry();
           const wetColor = hexToRgb01(hex);
           const wet = {
-            mix: eb.wet.mix,
-            load: eb.wet.load,
-            pigment: eb.wet.pigment,
-            wetness: eb.wet.wetness,
+            mix: bw.mix,
+            load: bw.load,
+            pigment: bw.pigment,
+            wetness: bw.wetness,
             // Textured wet dab: the brush's own tip shapes the mixer stamp, so
             // blending keeps the mark's tooth instead of wiping it smooth.
-            tipId: eb.wet.tip ? eb.tipId : undefined,
-            blend: eb.wet.blend,
+            tipId: bw.tip ? eb.tipId : undefined,
+            blend: bw.blend,
+            keep: mixer ? toolState.mixerKeep : undefined,
+            // The Mixer follows its brush's edge and spacing, as Smudge does;
+            // wet presets keep their classic soft disc.
+            hardness: mixer ? eb.hardness : undefined,
+            spacing: mixer ? eb.spacing : undefined,
             // Carry the brush's pressure dynamics into the wet path, so a brush
             // pen keeps its taper when you wet it (the scalar knobs, plus the
             // global force-pressure overrides — the wet path has no dab loop to
@@ -5196,7 +5238,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           // Pigment thins the paint's BODY as well as its colour (v0.157.0), so
           // a wet oil brush at low Pigment glazes without piling up relief —
           // the same rule the dry stamp path applies.
-          const wetImpasto = pigmentBody(eb.impasto?.depth ?? 0, eb.wet.load);
+          const wetImpasto = pigmentBody(eb.impasto?.depth ?? 0, bw.load);
           engine.beginSmudge(fp, eb.size, wetStrength, wetColor, sym, wet, wetImpasto);
           armSnap(p);
           pushRecent(hex);
@@ -5432,10 +5474,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (engine.smudgeActive) {
           const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
           const snapping = snapLine !== null || snapOrigin !== null || snapCurve !== null;
+          // Real pressure (v0.181.3): this passed a constant 1, so a wet
+          // brush's pressure taper (v0.154.0) only ever saw the first dab.
+          // Snapping moves the point; the pressure stays the pen's.
           engine.continueSmudge(
             (events.length > 0 ? events : [e]).map((ev) => {
-              const p = snapping ? applySnap(toDocRaw(ev.clientX, ev.clientY)) : toDocRaw(ev.clientX, ev.clientY);
-              return { x: p.x, y: p.y, pressure: 1 };
+              const fp = toDocPoint(ev.clientX, ev.clientY, ev.timeStamp, ev.pressure, ev.tiltX, ev.tiltY, ev.twist);
+              const p = snapping ? applySnap({ x: fp.x, y: fp.y }) : fp;
+              return { x: p.x, y: p.y, pressure: fp.pressure };
             }),
           );
           // QuickShape: collect points for the smudge/wet path too.
@@ -6215,6 +6261,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         toolState.tool === 'brush' ||
         toolState.tool === 'eraser' ||
         toolState.tool === 'smudge' ||
+        toolState.tool === 'mixer' ||
         toolState.tool === 'shape';
       switch (action) {
         case 'tool-brush':
@@ -6245,6 +6292,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-smudge':
           setTool('smudge');
+          break;
+        case 'tool-mixer':
+          setTool('mixer');
           break;
         case 'tool-text':
           setTool('text');

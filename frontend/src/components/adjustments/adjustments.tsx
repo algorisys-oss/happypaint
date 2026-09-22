@@ -5,7 +5,7 @@ import Wand2 from 'lucide-solid/icons/wand-2';
 import type { AdjustmentKind } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
-import AdjustmentMenuItems from './adjustment-menu';
+import CategoryMenu, { type MenuSection, adjustmentSections } from './adjustment-menu';
 import GradientStops, { gradientStopsOf } from './gradient-stops';
 import BlurPins from './blur-pins';
 import ColorSampleStack, { newColorSample } from './color-samples';
@@ -1016,6 +1016,26 @@ function makeEffectLines(kind: 'focus' | 'speed'): void {
 }
 
 const Adjustments: Component = () => {
+  // Manga effect lines (docs/manga-spec.md P4) sit beside the generators —
+  // "generates onto a new layer" — but they are vector PATHS, not an
+  // adjustment kind, so they get their own category and go straight to
+  // createPathLayer. Being paths is the point: they stroke through the real
+  // brush engine (so a burst inherits the G-pen's taper) and stay editable
+  // with the Pen tool afterwards.
+  const menuSections: MenuSection[] = [
+    ...adjustmentSections(startAdjustment, () => toggleAdjustmentsMenu(false)),
+    {
+      title: 'Effect lines',
+      items: EFFECT_LINES.map((fx) => ({
+        id: `fx:${fx.kind}`,
+        label: fx.label,
+        run: () => {
+          makeEffectLines(fx.kind);
+          toggleAdjustmentsMenu(false);
+        },
+      })),
+    },
+  ];
   // Draggable panel position (null = default centred-bottom). Kept across
   // sessions while the app is open.
   const [panelPos, setPanelPos] = createSignal<{ x: number; y: number } | null>(null);
@@ -1087,37 +1107,12 @@ const Adjustments: Component = () => {
         <Show when={adjustmentsState.menuOpen}>
           <div class="adjustments__backdrop" onClick={() => toggleAdjustmentsMenu(false)} />
           <div class="adjustments__menu" role="menu">
-            <AdjustmentMenuItems
+            <CategoryMenu
+              sections={menuSections}
               itemClass="adjustments__item"
               dividerClass="adjustments__divider"
               headerClass="adjustments__header"
-              onPick={startAdjustment}
-              onClose={() => toggleAdjustmentsMenu(false)}
             />
-            {/* Manga effect lines (docs/manga-spec.md P4). They belong beside the
-                generators — "generates onto a new layer" — but they are vector
-                PATHS, not an adjustment kind, so they get their own section and
-                go straight to createPathLayer. Being paths is the point: they
-                stroke through the real brush engine (so a burst inherits the
-                G-pen's taper) and stay editable with the Pen tool afterwards. */}
-            <div class="adjustments__divider" />
-            <div class="adjustments__header" role="presentation">
-              Effect lines
-            </div>
-            <For each={EFFECT_LINES}>
-              {(fx) => (
-                <button
-                  class="adjustments__item"
-                  role="menuitem"
-                  onClick={() => {
-                    makeEffectLines(fx.kind);
-                    toggleAdjustmentsMenu(false);
-                  }}
-                >
-                  {fx.label}
-                </button>
-              )}
-            </For>
           </div>
         </Show>
       </div>

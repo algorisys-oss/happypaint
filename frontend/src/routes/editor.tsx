@@ -433,7 +433,8 @@ const Editor: Component = () => {
         !!t?.classList?.contains('paint-canvas') &&
         (toolState.tool === 'brush' ||
           toolState.tool === 'eraser' ||
-          toolState.tool === 'smudge');
+          toolState.tool === 'smudge' ||
+          toolState.tool === 'mixer');
       setPenPos(overCanvasBrush ? null : { x: e.clientX, y: e.clientY });
     };
     const hide = () => setPenPos(null);
@@ -847,6 +848,7 @@ const Editor: Component = () => {
                     toolState.tool === 'brush' ||
                     toolState.tool === 'eraser' ||
                     toolState.tool === 'smudge' ||
+                    toolState.tool === 'mixer' ||
                     toolState.tool === 'shape'
                   }
                 >

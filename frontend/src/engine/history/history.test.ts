@@ -95,6 +95,27 @@ describe('History entry cap', () => {
     pushMany(h, 10);
     expect(h.bytes).toBeLessThanOrEqual(3);
   });
+
+  // Settings → History shows how many steps are really kept, and says so when
+  // memory — not the step setting — is what cut history short.
+  test('reports steps kept and whether memory cut history short', () => {
+    const h = new History(undefined, 3, 1000);
+    pushMany(h, 3);
+    expect(h.steps).toBe(3);
+    expect(h.memoryLimited).toBe(false);
+    pushMany(h, 2);
+    expect(h.steps).toBe(3);
+    expect(h.memoryLimited).toBe(true);
+    h.clear();
+    expect(h.memoryLimited).toBe(false);
+  });
+
+  test('trimming by the step cap is not reported as a memory limit', () => {
+    const h = new History(undefined, 1000, 2);
+    pushMany(h, 5);
+    expect(h.steps).toBe(2);
+    expect(h.memoryLimited).toBe(false);
+  });
 });
 
 /**

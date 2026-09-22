@@ -25,6 +25,7 @@ export type ActionId =
   | 'tool-move'
   | 'tool-pan'
   | 'tool-smudge'
+  | 'tool-mixer'
   | 'tool-text'
   | 'tool-pen'
   | 'tool-shape'
@@ -92,6 +93,8 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-move', label: 'Move / transform', category: 'Tools', defaults: ['v', 'ctrl+t'] },
   { id: 'tool-pan', label: 'Pan (hand) — hold Space for a temporary pan', category: 'Tools', defaults: ['h'] },
   { id: 'tool-smudge', label: 'Smudge', category: 'Tools', defaults: ['s'] },
+  // Shift+B: Photoshop cycles its brush group (Brush → Pencil → Mixer) there.
+  { id: 'tool-mixer', label: 'Mixer brush', category: 'Tools', defaults: ['shift+b'] },
   { id: 'tool-text', label: 'Text', category: 'Tools', defaults: ['t'] },
   { id: 'tool-pen', label: 'Pen (vector path)', category: 'Tools', defaults: ['p'] },
   // 'u' is Photoshop's shape-tool key, and it was free.

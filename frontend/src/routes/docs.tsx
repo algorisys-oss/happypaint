@@ -337,7 +337,7 @@ const Docs: Component = () => {
           <Shot src="toolbar.png" alt="Tool dock" caption="The floating tool dock (resize the width to reflow icons)." />
           <p>
             A tool decides what a stroke <em>does</em> on the active layer. The
-            brush, eraser and smudge tools all paint through the brush engine,
+            brush, eraser, smudge and mixer tools all paint through the brush engine,
             but each keeps its <em>own</em> brush — preset, size, opacity and all
             — so choosing a proper eraser never disturbs the brush you were
             drawing with. The other tools have their own options, described below.
@@ -353,7 +353,8 @@ const Docs: Component = () => {
               { k: 'Fill mode (F)', v: 'A brush modifier (brush panel / status bar / press F): the stroke fills its closed silhouette with flat colour — draw a loop, get a filled shape. It fills at the brush Opacity, so a translucent fill stays translucent and overlapping shapes build up; edges are anti-aliased. Live preview at that same opacity; commits on release; self-crossing scribbles fill their pockets (even-odd); honours Symmetry and alpha lock.' },
               { k: 'Move / Transform (V)', v: 'Repositions, scales, rotates and flips the whole layer — or just the selected pixels if there’s a selection. Corner handles scale uniformly, the side bars stretch one axis (Shift keeps the aspect ratio, Alt scales from the centre), the top handle rotates, and dragging a side handle past the far side mirrors. Shift while dragging the layer itself snaps the move to horizontal / vertical / 45°. On a tablet, the Uniform and From centre buttons in the options row are the sticky, keyboard-free versions of Shift and Alt. The toolbar adds Flip H, Flip V, rotate ±15° and scale ±10% buttons, plus Distort & Warp modes (see Selections & transform). Enter applies, Esc reverts. Ctrl/⌘+T selects the tool in the installed app; in a browser tab that shortcut belongs to New Tab and cannot be intercepted, so use V.' },
               { k: 'Pan (H)', v: 'Drags the canvas around — no pixels are touched, so it works on any layer (including text and path layers, where painting is blocked). Hold Space with any tool for a temporary pan, or drag with the middle mouse button; the wheel and a two-finger drag pan too.' },
-              { k: 'Smudge (S)', v: 'Picks up paint under the brush and drags it, smearing colors into each other (blending, soft shading, hair/fur). Strength sets how much it pulls.' },
+              { k: 'Smudge (S)', v: 'Picks up paint under the brush and drags it, smearing colors into each other (blending, soft shading, hair/fur). Strength sets how much it pulls. It smears with its own brush, the way Procreate’s Smudge does: pick a brush while Smudge is active and your painting brush is untouched. A soft brush blends softly, a hard brush drags a crisp edge, and a textured brush (Bristle, Chalk, Spatter…) leaves its texture in the smear. Pen pressure changes its size and strength as the brush’s pressure settings say.' },
+              { k: 'Mixer brush (Shift+B)', v: 'Photoshop’s Mixer Brush: it paints your colour AND picks up the colour already on the canvas, mixing the two as you drag (pigment-style, so blue into yellow goes green). Its options sit in the tool strip. Wet is how much canvas colour it picks up and drags. Load is how much paint is on the brush; it runs out along the stroke. Mix is canvas colour vs your colour in what goes down (100 = all canvas). They belong to the tool, not the brush, so any brush can mix: its tip, size, opacity, hardness and pressure still apply, and a textured brush mixes with its texture. Keep colour (the pin) makes the brush hold the colour it picked up from one stroke to the next, like a dirty real brush. Picking a new colour, or Clean (the brush icon), loads fresh paint. With Keep colour off, every stroke starts clean. Like Smudge, it keeps its own brush.' },
               { k: 'Gradient', v: 'Drag a line to lay a linear gradient; the drag sets its direction and length, and anything past either end is solid. Two presets, the same two Photoshop puts at the top of its gradient picker: Foreground → transparent (the colour fades out) and Foreground → background (a ramp between the two header swatches — so X, which swaps them, flips the ramp). Reverse paints it the other way round without re-dragging. Confined to the selection if one exists.' },
               { k: 'Liquify', v: 'Warps existing pixels like wet paint — Push shoves them along the drag, Twirl swirls, Pinch/Expand pull in or push out, Reconstruct eases them back. Size sets the radius; Strength the intensity.' },
               { k: 'Text (T)', v: 'Editable, resolution-independent text layers (see the Text section).' },
@@ -998,7 +999,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Add', v: 'Layers panel ⋯ → Add adjustment layer… opens the kinds, grouped under the same section names as the Adjustments menu (Color, Blur, Distort, Pixelate, Stylize…) — pick one to drop an adjustment layer above the active layer.' },
+              { k: 'Add', v: 'Layers panel ⋯ → Add adjustment layer… opens the kinds under the same categories as the Adjustments menu (Color, Blur, Distort, Pixelate, Stylize…) — open a category, then pick one to drop an adjustment layer above the active layer.' },
               { k: 'Edit', v: 'Select the adjustment layer; its parameters appear in the panel footer. Drag to re-tune live (one undo step per drag).' },
               { k: 'Scope', v: 'By default it affects the whole stack below. Turn on its Clipping mask to scope the effect to just the single layer beneath.' },
               { k: 'Mask it', v: 'Add a mask to the adjustment layer and paint it to limit where the effect applies (e.g. brighten only a face).' },
@@ -1048,7 +1049,7 @@ const Docs: Component = () => {
 
         <section id="adjustments">
           <h2>Adjustments &amp; filters</h2>
-          <Shot src="adjustments.png" alt="Adjustments menu" caption="Adjustments menu (live preview, Apply/Cancel, selection-masked)." />
+          <Shot src="adjustments.png" alt="Adjustments menu" caption="Adjustments menu: pick a category, then the effect (live preview, Apply/Cancel, selection-masked)." />
           <p>
             Adjustments re-process the active layer’s existing pixels (they don’t
             paint new color). Each opens a live preview — drag sliders, then{' '}
@@ -1065,12 +1066,19 @@ const Docs: Component = () => {
             <a href="#adjustment-layers">adjustment layer</a> above it.
           </p>
           <p>
-            The menu is grouped under Photoshop’s category names —{' '}
+            The menu opens on Photoshop’s category names —{' '}
             <strong>Color</strong>, <strong>Blur</strong>,{' '}
             <strong>Sharpen &amp; Noise</strong>, <strong>Distort</strong>,{' '}
             <strong>Pixelate</strong>, <strong>Stylize</strong> and{' '}
-            <strong>Render</strong> — so a filter is where you would look for it
-            in Photoshop. Enter applies the open filter, Esc cancels it.
+            <strong>Render</strong> (the wand adds <strong>Effect lines</strong>)
+            — so a filter is where you would look for it in Photoshop. Each
+            category opens its effects in a side menu: hover with a mouse, tap
+            with a finger or pen. The number beside a category is how many
+            effects it holds. On a phone the list covers the menu, with a Back
+            row at the top. The last few effects you picked sit under{' '}
+            <strong>Recent</strong> at the top, one click away. Keyboard: ↑/↓
+            move, → opens a category, ← or Esc goes back. Enter applies the open
+            filter, Esc cancels it.
           </p>
           <PropTable
             rows={[
@@ -1388,7 +1396,7 @@ const Docs: Component = () => {
               { k: 'Brush cursor', v: 'Choose what follows the pointer while a paint tool is active: Ring (an outline at the brush’s size, following the tip shape), Crosshair (a small fixed cross at the exact centre), Ring + crosshair, or Dot. The crosshair earns its keep with a big soft brush, where a wide ring tells you the size but not precisely where the mark lands.' },
               { k: 'Follow brush shape', v: 'On by default: the ring is traced from the tip the brush actually stamps, so a leaf brush shows a leaf and a spatter brush shows its specks — the same idea as Photoshop’s brush-tip cursor. The outline sits at half coverage (the part of the dab that reads), which is why a very soft tip draws a little smaller than its nominal size. Round and square tips keep their exact geometric outline either way; turn it off to get a plain circle for every brush.' },
               { k: 'Cursor colour & thickness', v: 'Draw the cursor in the colour you’re painting with instead of the neutral outline — much easier to follow on a busy canvas, and it previews the colour. Thickness (1–4 px) fixes the other common complaint: a hairline outline disappears against a textured canvas or a mid-grey wash.' },
-              { k: 'Undo steps', v: 'How far back Undo and Redo can go — 5 to 1000 steps, 200 by default. Every step keeps the pixels it changed, so a long history on a big canvas costs memory: drop the number if you are working huge and want it back, raise it if you like undoing your way out of a long detour. Steps can still be dropped sooner once they add up to the engine’s memory budget (~192 MB), and lowering the setting discards the oldest steps straight away.' },
+              { k: 'Undo steps', v: 'How far back Undo and Redo can go — 5 to 1000 steps, 200 by default. Every step keeps the pixels it changed, so a long history on a big canvas costs memory: drop the number if you are working huge and want it back, raise it if you like undoing your way out of a long detour. Steps can still be dropped sooner once they add up to the engine’s memory budget (~192 MB), and lowering the setting discards the oldest steps straight away. Each step keeps only the pixels it actually changed, so a stroke through a big painting costs a fraction of its tiles. Under the setting, a live readout shows how many steps are held and how much memory they use, and a warning appears if memory, not your step count, has started dropping old steps.' },
               { k: 'Theme', v: 'Light / dark toggle in the header, remembered across sessions.' },
               { k: 'Tool dock layout', v: 'Drag to move, flip vertical/horizontal, and resize the column count — remembered.' },
               { k: 'Floating panels', v: 'The colour picker and Guides panel can be dragged out to float and stay open while you work; their positions persist.' },

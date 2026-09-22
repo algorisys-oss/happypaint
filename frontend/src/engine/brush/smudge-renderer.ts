@@ -330,6 +330,7 @@ export class SmudgeRenderer {
     wet = 1,
     tip: { texture: WebGLTexture; rgba: boolean; rotation: number } | null = null,
     alphaLock = false,
+    hardness = 0.35,
   ): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
@@ -345,7 +346,10 @@ export class SmudgeRenderer {
     gl.uniform1f(this.uRadius, radius);
     gl.uniform2f(this.uDocSize, docWidth, docHeight);
     gl.uniform1f(this.uStrength, Math.min(0.98, strength));
-    gl.uniform1f(this.uHardness, 0.35);
+    // Keep ~1px of feather however hard the brush (the dry stamp's radius-aware
+    // floor), so a hard smudge edge stays antialiased on small dabs.
+    const aa = Math.min(0.5, 1.2 / Math.max(1, radius));
+    gl.uniform1f(this.uHardness, Math.min(Math.max(0, hardness), 1 - aa));
     gl.uniform1f(this.uMix, mix);
     gl.uniform1f(this.uDeposit, deposit);
     gl.uniform1f(this.uWet, Math.min(1, Math.max(0, wet)));

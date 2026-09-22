@@ -1,4 +1,5 @@
 import type { Layer } from '../layer';
+import { applyDelta, coversAll, encodeDelta, wholeDelta } from './pixel-delta';
 
 /**
  * history — bounded undo/redo stack of command entries.
@@ -8,7 +9,8 @@ import type { Layer } from '../layer';
  * undo/redo commands so layer operations (Phase 4) can push their own kinds.
  *
  * Memory-bounded: oldest entries are evicted when the byte budget is
- * exceeded. Tile-based history for very large documents is a later item.
+ * exceeded. Region entries keep only the changed 256² tiles, and each tile only
+ * its changed pixels (`pixel-delta.ts`).
  */
 
 export interface HistoryEntry {
@@ -18,7 +20,8 @@ export interface HistoryEntry {
   redo(): void;
 }
 
-const DEFAULT_MAX_BYTES = 192 * 1024 * 1024;
+/** Memory the undo/redo stacks may retain before the oldest steps go. */
+export const HISTORY_MEMORY_BUDGET = 192 * 1024 * 1024;
 
 /** Undo/redo steps retained by default (Settings → History can change it). */
 export const DEFAULT_MAX_HISTORY_ENTRIES = 200;
@@ -39,10 +42,13 @@ export class History {
   /** Depth of nested `transact` calls; entries collect in `pending` above 0. */
   private txDepth = 0;
   private pending: HistoryEntry[] = [];
+  /** Steps have been dropped for memory, not for the step cap, since the
+   *  last clear — surfaced in Settings → History. */
+  private evictedForMemory = false;
 
   constructor(
     private readonly onChange?: () => void,
-    private readonly maxBytes: number = DEFAULT_MAX_BYTES,
+    private readonly maxBytes: number = HISTORY_MEMORY_BUDGET,
     maxEntries: number = DEFAULT_MAX_HISTORY_ENTRIES,
   ) {
     this.maxEntries = clampEntries(maxEntries);
@@ -65,6 +71,16 @@ export class History {
 
   get canRedo(): boolean {
     return this.redoStack.length > 0;
+  }
+
+  /** Undo steps currently kept. */
+  get steps(): number {
+    return this.undoStack.length;
+  }
+
+  /** True once the memory budget, not the step cap, has dropped a step. */
+  get memoryLimited(): boolean {
+    return this.evictedForMemory;
   }
 
   /** Approximate bytes retained by both stacks (diagnostics / tests). */
@@ -118,6 +134,7 @@ export class History {
       this.undoStack.length > 1 &&
       (this.totalBytes > this.maxBytes || this.undoStack.length > this.maxEntries)
     ) {
+      if (this.undoStack.length <= this.maxEntries) this.evictedForMemory = true;
       const evicted = this.undoStack.shift()!;
       this.totalBytes -= evicted.bytes;
     }
@@ -145,6 +162,7 @@ export class History {
     this.pending = [];
     this.txDepth = 0;
     this.totalBytes = 0;
+    this.evictedForMemory = false;
     this.onChange?.();
   }
 }
@@ -169,6 +187,9 @@ export interface Rect {
   height: number;
 }
 
+/** Reads a layer region's current pixels (same format as the snapshots). */
+export type ReadRegion = (rect: Rect) => Uint8Array | Float32Array;
+
 /**
  * History entry restoring a rectangular pixel region of a layer's texture
  * (the per-stroke snapshot). `before`/`after` are tightly packed RGBA rows in
@@ -180,25 +201,11 @@ export function createLayerRegionEntry(
   rect: Rect,
   before: Uint8Array | Float32Array,
   after: Uint8Array | Float32Array,
+  read: ReadRegion | null,
   onApplied: () => void,
   mask = false,
 ): HistoryEntry {
-  const write = (pixels: Uint8Array | Float32Array) => {
-    // Match the upload type to the buffer: float snapshots restore into RGBA16F
-    // layers (UNSIGNED_BYTE into a float texture is invalid GL).
-    const type = pixels instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE;
-    const tex = mask ? layer.maskTexture : layer.texture;
-    if (!tex) return;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, type, pixels);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    onApplied();
-  };
-  return {
-    bytes: before.byteLength + after.byteLength,
-    undo: () => write(before),
-    redo: () => write(after),
-  };
+  return createTileSnapshotEntry(gl, layer, [{ rect, before, after }], read, onApplied, mask);
 }
 
 /** One snapshotted 256² tile (clamped at doc edges): its rect + before/after px. */
@@ -210,31 +217,55 @@ export interface TileSnapshot {
 
 /**
  * History entry restoring a set of individual tiles of a layer (tile-based
- * history). Like `createLayerRegionEntry` but writes each touched 256² tile
- * back independently, so a sparse stroke whose bounding box spans most of the
- * document only retains the few tiles it actually painted.
+ * history), so a sparse stroke whose bounding box spans most of the document
+ * only retains the few tiles it actually painted.
+ *
+ * Each tile keeps only the pixels the edit changed (`pixel-delta`). Undo/redo
+ * read the tile's current pixels back, patch the changed ones and upload — the
+ * current pixels are the other side of this edit because history is linear
+ * (every pixel write lands as the newest entry, and the wet sim commits before
+ * any undo), so the result is the exact snapshot. Pass `read: null` for a
+ * layer whose pixels can change outside history (text/path layers re-render
+ * while editing): each tile then keeps its full before/after instead.
  */
 export function createTileSnapshotEntry(
   gl: WebGL2RenderingContext,
   layer: Layer,
   tiles: TileSnapshot[],
+  read: ReadRegion | null,
   onApplied: () => void,
   mask = false,
 ): HistoryEntry {
-  const write = (pick: 'before' | 'after') => {
+  const deltas = tiles
+    .map((t) => ({
+      rect: t.rect,
+      delta: read ? encodeDelta(t.before, t.after) : wholeDelta(t.before, t.after),
+    }))
+    .filter((t) => t.delta.starts.length > 0);
+  const write = (side: 'before' | 'after') => {
     const tex = mask ? layer.maskTexture : layer.texture;
     if (!tex) return;
+    // Read every tile before the first upload: reads bind the framebuffer.
+    // A delta covering the whole tile needs no readback: it IS the snapshot.
+    const current = deltas.map((t) => {
+      if (!read || coversAll(t.delta, t.rect.width * t.rect.height)) return t.delta[side];
+      const px = read(t.rect);
+      applyDelta(px, t.delta, side);
+      return px;
+    });
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    for (const t of tiles) {
-      const px = t[pick];
+    deltas.forEach((t, i) => {
+      const px = current[i];
+      // Float snapshots restore into RGBA16F layers (UNSIGNED_BYTE into a
+      // float texture is invalid GL).
       const type = px instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE;
       gl.texSubImage2D(gl.TEXTURE_2D, 0, t.rect.x, t.rect.y, t.rect.width, t.rect.height, gl.RGBA, type, px);
-    }
+    });
     gl.bindTexture(gl.TEXTURE_2D, null);
     onApplied();
   };
   let bytes = 0;
-  for (const t of tiles) bytes += t.before.byteLength + t.after.byteLength;
+  for (const t of deltas) bytes += t.delta.bytes;
   return {
     bytes,
     undo: () => write('before'),

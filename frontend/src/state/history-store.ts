@@ -1,4 +1,5 @@
 import { createStore } from 'solid-js/store';
+import type { HistoryStats } from '../engine/paint-engine';
 
 /**
  * History store — undo/redo availability for the UI, plus dispatch to the
@@ -12,7 +13,9 @@ export interface HistoryHandler {
   redo(): void;
 }
 
-const [state, setState] = createStore({ canUndo: false, canRedo: false });
+const noStats: HistoryStats = { steps: 0, bytes: 0, memoryLimited: false };
+
+const [state, setState] = createStore({ canUndo: false, canRedo: false, stats: noStats });
 
 export const historyState = state;
 
@@ -20,11 +23,15 @@ let handler: HistoryHandler | null = null;
 
 export function registerHistoryHandler(h: HistoryHandler | null): void {
   handler = h;
-  if (!h) setState({ canUndo: false, canRedo: false });
+  if (!h) setState({ canUndo: false, canRedo: false, stats: noStats });
 }
 
-export function setHistoryAvailability(canUndo: boolean, canRedo: boolean): void {
-  setState({ canUndo, canRedo });
+export function setHistoryAvailability(
+  canUndo: boolean,
+  canRedo: boolean,
+  stats: HistoryStats = noStats,
+): void {
+  setState({ canUndo, canRedo, stats });
 }
 
 export function undo(): void {

@@ -23,6 +23,42 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.182.0',
+    date: '2026-09-22',
+    title: 'Mixer brush',
+    items: [
+      'New Mixer brush (Shift+B), like Photoshop’s: it paints your colour and picks up the colour on the canvas, mixing them as you drag. Set Wet, Load and Mix in the tool strip.',
+      'Keep colour lets the brush hold what it picked up into the next stroke. Clean it, or pick a new colour, to load fresh paint.',
+    ],
+  },
+  {
+    version: '0.181.3',
+    date: '2026-09-22',
+    title: 'Smudge with your brush',
+    items: [
+      'Smudge now uses its brush: soft brushes blend softly, hard brushes drag a crisp edge, and textured brushes leave their texture in the smear. Smudge keeps its own brush, so your painting brush stays put.',
+      'Pen pressure now works through the whole stroke on Smudge and on wet brushes.',
+    ],
+  },
+  {
+    version: '0.181.2',
+    date: '2026-09-22',
+    title: 'Adjustments by category',
+    items: [
+      'The Adjustments menus now open on categories (Color, Blur, Distort, Stylize…). Hover or tap one to see its effects, the way Photoshop’s Filter menu works.',
+      'Your last few effects sit under Recent at the top, one click away.',
+    ],
+  },
+  {
+    version: '0.181.1',
+    date: '2026-09-22',
+    title: 'Much deeper undo on real paintings',
+    items: [
+      'Undo goes much further back on a finished painting: each step now keeps only the pixels it changed, about a fifth of the memory for a normal stroke.',
+      'Settings → History shows how many steps are held and how much memory they use, and warns you if memory has started dropping old steps.',
+    ],
+  },
+  {
     version: '0.180.1',
     date: '2026-09-18',
     title: 'Flatten and turn any brush tip',

@@ -50,6 +50,7 @@ const TOOL_LABELS: Record<string, string> = {
   eyedropper: 'Eyedropper',
   move: 'Move',
   smudge: 'Smudge',
+  mixer: 'Mixer',
   gradient: 'Gradient',
   'select-rect': 'Rect Select',
   'select-ellipse': 'Ellipse Select',
@@ -168,7 +169,8 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
     getPreset(brushState.presetId).name;
   const activeLayer = () => findLayer(documentState.layers, documentState.activeLayerId);
   const isBrushy = () =>
-    toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge';
+    toolState.tool === 'brush' || toolState.tool === 'eraser' || toolState.tool === 'smudge' ||
+    toolState.tool === 'mixer';
 
   const rotationDeg = () => {
     // Normalise to (−180, 180], avoid showing "-0".
