@@ -34,11 +34,13 @@ const [state, setState] = createStore<{
 
 export const canvasResizeState = state;
 
-/** Start an edge-drag session on a `width`×`height` document. */
-export function beginCanvasResize(width: number, height: number): void {
+/** Start an edge-drag session on a `width`×`height` document. `rect` presets
+ *  the pending crop (Trim to artwork previews its bounds this way, round 20);
+ *  omitted = the whole canvas. */
+export function beginCanvasResize(width: number, height: number, rect?: CanvasRect): void {
   setState({
     active: true,
-    rect: { x: 0, y: 0, width, height },
+    rect: rect ?? { x: 0, y: 0, width, height },
     base: { width, height },
   });
 }

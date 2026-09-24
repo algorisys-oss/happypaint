@@ -26,12 +26,21 @@ import { SRGB_GLSL } from '../color/color';
  * made a fully loaded brush paint a ghost whenever wet was low — artists read
  * that as "load does nothing".
  *
- * The reservoir is a 1×1 texture (ping-ponged so the contaminate pass can read
- * the old value while writing the new). The pickup average comes from the pickup
- * texture's smallest mip level — kept on-GPU, no per-dab readback.
+ * The reservoir is a RESERVOIR_SIZE² texture in the dab's frame (ping-ponged so
+ * the contaminate pass can read the old value while writing the new). A plain
+ * colour load fills it uniformly, which paints exactly as the old 1×1 did; a
+ * PATCH load (the Mixer's Alt-click, round 20) fills it with the brush-sized
+ * area under the cursor, so a load taken on a gradient paints the gradient
+ * back. Its alpha is how much paint each part of the brush carries (a patch
+ * taken half over transparency is half empty). Contamination still drifts
+ * every texel toward the pickup's AVERAGE, so a solid load behaves as before
+ * and a patch fades evenly into the canvas colour as it's used.
  */
 
 const PICKUP_SIZE = 256;
+/** Reservoir resolution: enough for a gradient or a few colour bands across
+ *  the brush, small enough that the per-dab contaminate pass is trivial. */
+const RESERVOIR_SIZE = 64;
 
 const VERTEX_SRC = `#version 300 es
 in vec2 a_corner;             // unit quad corner, (-1,-1)..(1,1)
@@ -51,7 +60,7 @@ const FRAGMENT_SRC = `#version 300 es
 precision highp float;
 uniform sampler2D u_pickup;
 uniform sampler2D u_mask;
-uniform sampler2D u_reservoir;  // 1×1, straight reservoir colour (a = unused)
+uniform sampler2D u_reservoir;  // straight reservoir colour in the dab frame; a = paint carried
 uniform float u_useMask;        // 1.0 = clip the smudge to the selection mask
 uniform float u_strength;       // master dab coverage (brush opacity / smudge strength)
 uniform float u_hardness;
@@ -85,13 +94,15 @@ void main() {
     cov *= u_tipRGBA > 0.5 ? tx.a : tx.r;
   }
   vec4 p = texture(u_pickup, v_local * 0.5 + 0.5); // premultiplied picked colour
-  vec3 rc = texture(u_reservoir, vec2(0.5)).rgb;   // straight reservoir colour
+  vec4 rv = texture(u_reservoir, v_local * 0.5 + 0.5); // straight, same frame as the pickup
+  vec3 rc = rv.rgb;
   // Confidence-blend toward the reservoir at very low alpha: unpremultiplying
   // near-zero coverage amplifies float noise into garbage hues.
   float pconf = smoothstep(0.002, 0.05, p.a);
   vec3 pc = mix(rc, clamp(p.rgb / max(p.a, 0.002), 0.0, 1.0), pconf);
   // Reservoir's contribution = (1−mix) scaled by remaining load; canvas the rest.
-  float resW = (1.0 - u_mix) * u_deposit;
+  // Where a patch-loaded brush carries no paint (rv.a = 0) it only smears.
+  float resW = (1.0 - u_mix) * u_deposit * rv.a;
   // Scene-linear docs store linear-light; the pigment/RGB mix is defined in
   // sRGB, so decode → mix → re-encode to reproduce the 8-bit result.
   vec3 pcW = u_linear > 0.5 ? lin2srgb(pc) : pc;
@@ -107,8 +118,9 @@ void main() {
   outColor = vec4(col, 1.0) * (al * cov); // premultiplied
 }`;
 
-// Contaminate pass: render the new 1×1 reservoir = mix(old reservoir, pickup
-// average, rate). The pickup average is its smallest mip level.
+// Contaminate pass: render the new reservoir = mix(old reservoir, pickup
+// average, rate), texel by texel (the average is shared). Picking up canvas
+// paint also fills the empty parts of a patch-loaded brush.
 const RESERVOIR_VERTEX_SRC = `#version 300 es
 in vec2 a_corner;
 void main() { gl_Position = vec4(a_corner, 0.0, 1.0); }`;
@@ -116,7 +128,7 @@ void main() { gl_Position = vec4(a_corner, 0.0, 1.0); }`;
 const RESERVOIR_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 uniform sampler2D u_pickup;
-uniform sampler2D u_prev;       // previous 1×1 reservoir
+uniform sampler2D u_prev;       // previous reservoir (same size as this target)
 uniform float u_rate;           // 0..1 drift toward the picked colour
 uniform float u_pigment;        // 1.0 = subtractive contamination, 0.0 = RGB lerp
 uniform float u_linear;         // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
@@ -131,13 +143,30 @@ void main() {
     for (int x = 0; x < 4; x++)
       pa += texture(u_pickup, (vec2(x, y) + 0.5) / 4.0);
   pa *= 0.0625;
-  vec3 prev = texture(u_prev, vec2(0.5)).rgb;
-  vec3 pAvg = pa.a > 0.001 ? pa.rgb / pa.a : prev; // ignore transparent pickup
+  vec4 pv = texelFetch(u_prev, ivec2(gl_FragCoord.xy), 0);
+  vec3 prev = pv.rgb;
+  bool got = pa.a > 0.001;             // ignore transparent pickup
+  vec3 pAvg = got ? pa.rgb / pa.a : prev;
+  // An empty texel has no colour of its own to keep: it takes the pickup's.
+  float rate = mix(1.0, u_rate, smoothstep(0.0, 0.05, pv.a));
   vec3 prevW = u_linear > 0.5 ? lin2srgb(prev) : prev;
   vec3 pAvgW = u_linear > 0.5 ? lin2srgb(pAvg) : pAvg;
-  vec3 colW = u_pigment > 0.5 ? pigmentMix(prevW, pAvgW, u_rate) : mix(prevW, pAvgW, u_rate);
+  vec3 colW = u_pigment > 0.5 ? pigmentMix(prevW, pAvgW, rate) : mix(prevW, pAvgW, rate);
   vec3 col = u_linear > 0.5 ? srgb2lin(colW) : colW;
-  outColor = vec4(col, 1.0);
+  float a = got ? mix(pv.a, 1.0, u_rate * min(1.0, pa.a)) : pv.a;
+  outColor = vec4(col, a);
+}`;
+
+// Patch load: the pickup (premultiplied, the brush-sized area) → the loaded
+// patch, as the reservoir holds it: straight colour + coverage.
+const PATCH_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_pickup;
+uniform vec2 u_size;
+out vec4 outColor;
+void main() {
+  vec4 p = texture(u_pickup, gl_FragCoord.xy / u_size);
+  outColor = p.a > 0.002 ? vec4(clamp(p.rgb / p.a, 0.0, 1.0), p.a) : vec4(0.0);
 }`;
 
 export class SmudgeRenderer {
@@ -147,10 +176,16 @@ export class SmudgeRenderer {
   private readonly vao: WebGLVertexArrayObject;
   private readonly pickupTexture: WebGLTexture;
   private readonly pickupFramebuffer: WebGLFramebuffer;
-  // Ping-ponged 1×1 reservoir: contaminate reads [cur] and writes [1-cur].
+  // Ping-ponged reservoir: contaminate reads [cur] and writes [1-cur].
   private readonly reservoirTex: [WebGLTexture, WebGLTexture];
   private readonly reservoirFbo: [WebGLFramebuffer, WebGLFramebuffer];
   private cur = 0;
+  /** The Mixer's loaded patch (straight colour + coverage), what a patch
+   *  reload copies into the reservoir. Contents are only meaningful after
+   *  `loadPatch` — the engine tracks whether one is loaded. */
+  private readonly patchProgram: WebGLProgram;
+  private readonly patchTex: WebGLTexture;
+  private readonly patchFbo: WebGLFramebuffer;
   private readonly uCenter: WebGLUniformLocation | null;
   private readonly uRadius: WebGLUniformLocation | null;
   private readonly uDocSize: WebGLUniformLocation | null;
@@ -207,10 +242,13 @@ export class SmudgeRenderer {
     this.pickupTexture = createTexture(gl, PICKUP_SIZE, PICKUP_SIZE);
     this.pickupFramebuffer = createFramebuffer(gl, this.pickupTexture);
 
-    const t0 = createTexture(gl, 1, 1);
-    const t1 = createTexture(gl, 1, 1);
+    const t0 = createTexture(gl, RESERVOIR_SIZE, RESERVOIR_SIZE);
+    const t1 = createTexture(gl, RESERVOIR_SIZE, RESERVOIR_SIZE);
     this.reservoirTex = [t0, t1];
     this.reservoirFbo = [createFramebuffer(gl, t0), createFramebuffer(gl, t1)];
+    this.patchProgram = createProgram(gl, RESERVOIR_VERTEX_SRC, PATCH_FRAGMENT_SRC);
+    this.patchTex = createTexture(gl, RESERVOIR_SIZE, RESERVOIR_SIZE);
+    this.patchFbo = createFramebuffer(gl, this.patchTex);
 
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('gl.createVertexArray returned null');
@@ -220,7 +258,7 @@ export class SmudgeRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     // Both programs declare a_corner; bind the shared attrib for each.
-    for (const prog of [this.program, this.reservoirProgram]) {
+    for (const prog of [this.program, this.reservoirProgram, this.patchProgram]) {
       const loc = gl.getAttribLocation(prog, 'a_corner');
       if (loc >= 0) {
         gl.enableVertexAttribArray(loc);
@@ -236,11 +274,59 @@ export class SmudgeRenderer {
     this.cur = 0;
     const [r, g, b] = color ?? [0, 0, 0];
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.reservoirFbo[this.cur]);
-    gl.viewport(0, 0, 1, 1);
+    gl.viewport(0, 0, RESERVOIR_SIZE, RESERVOIR_SIZE);
     gl.disable(gl.BLEND);
     gl.clearColor(r, g, b, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /** Reset the reservoir to the loaded patch (a Mixer stroke start with a
+   *  patch loaded — Photoshop's "Load the brush after each stroke"). */
+  resetReservoirFromPatch(): void {
+    const gl = this.gl;
+    this.cur = 0;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.patchFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.reservoirFbo[this.cur]);
+    gl.blitFramebuffer(0, 0, RESERVOIR_SIZE, RESERVOIR_SIZE, 0, 0, RESERVOIR_SIZE, RESERVOIR_SIZE,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /**
+   * Load the brush-sized area around (cx, cy) of `sourceFramebuffer` (the
+   * composite: you load what you see) as the Mixer's patch. Returns the pickup
+   * read back (PICKUP_SIZE², premultiplied, rows bottom-up) so the caller can
+   * check it wasn't empty and build a swatch.
+   */
+  loadPatch(
+    sourceFramebuffer: WebGLFramebuffer,
+    docWidth: number,
+    docHeight: number,
+    cx: number,
+    cy: number,
+    radius: number,
+  ): { pixels: Uint8Array | Float32Array; size: number; float: boolean } {
+    const gl = this.gl;
+    this.samplePickup(sourceFramebuffer, docWidth, docHeight, cx, cy, radius);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.patchFbo);
+    gl.viewport(0, 0, RESERVOIR_SIZE, RESERVOIR_SIZE);
+    gl.useProgram(this.patchProgram);
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.pickupTexture);
+    gl.uniform1i(gl.getUniformLocation(this.patchProgram, 'u_pickup'), 0);
+    gl.uniform2f(gl.getUniformLocation(this.patchProgram, 'u_size'), RESERVOIR_SIZE, RESERVOIR_SIZE);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    const float = isFloatColor(gl);
+    const n = PICKUP_SIZE * PICKUP_SIZE * 4;
+    const pixels = float ? new Float32Array(n) : new Uint8Array(n);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickupFramebuffer);
+    gl.readPixels(0, 0, PICKUP_SIZE, PICKUP_SIZE, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { pixels, size: PICKUP_SIZE, float };
   }
 
   /** Copy the layer region around (cx, cy) into the pickup texture (+ mips). */
@@ -282,7 +368,7 @@ export class SmudgeRenderer {
     const gl = this.gl;
     const next = 1 - this.cur;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.reservoirFbo[next]);
-    gl.viewport(0, 0, 1, 1);
+    gl.viewport(0, 0, RESERVOIR_SIZE, RESERVOIR_SIZE);
     gl.useProgram(this.reservoirProgram);
     gl.bindVertexArray(this.vao);
     gl.disable(gl.BLEND);
@@ -382,6 +468,9 @@ export class SmudgeRenderer {
     const gl = this.gl;
     gl.deleteProgram(this.program);
     gl.deleteProgram(this.reservoirProgram);
+    gl.deleteProgram(this.patchProgram);
+    gl.deleteFramebuffer(this.patchFbo);
+    gl.deleteTexture(this.patchTex);
     gl.deleteVertexArray(this.vao);
     gl.deleteFramebuffer(this.pickupFramebuffer);
     gl.deleteTexture(this.pickupTexture);

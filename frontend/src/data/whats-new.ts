@@ -23,6 +23,25 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.183.0',
+    date: '2026-09-24',
+    title: 'Load the Mixer from the canvas',
+    items: [
+      'Alt-click with the Mixer brush to load it with the whole area under the brush, not one colour. Sample a gradient and your stroke paints the gradient back.',
+      'No keyboard? Press the swatch in the Mixer strip, then tap the canvas. The swatch shows what the brush is holding; pick a colour or Clean to unload it.',
+    ],
+  },
+  {
+    version: '0.182.1',
+    date: '2026-09-24',
+    title: 'Mixer presets, Trim preview, orientation',
+    items: [
+      'The Mixer brush has Photoshop’s presets — Dry, Moist, Wet and Very Wet, each with a light and heavy variant — one pick sets Wet, Load and Mix.',
+      'Trim to artwork now shows the crop first: adjust the edges if you like, then ✓ to apply or ✕ to cancel.',
+      'New drawing has Portrait and Landscape buttons.',
+    ],
+  },
+  {
     version: '0.182.0',
     date: '2026-09-22',
     title: 'Mixer brush',

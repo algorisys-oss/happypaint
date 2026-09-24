@@ -4,6 +4,8 @@ import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../../engine/renderer/gl-utils';
 import { DEFAULT_DPI } from '../../storage/document-db';
 import { pushEscape } from '../../utils/escape-stack';
+import RectangleHorizontal from 'lucide-solid/icons/rectangle-horizontal';
+import RectangleVertical from 'lucide-solid/icons/rectangle-vertical';
 
 /**
  * NewDocumentDialog — name + canvas size + print resolution (presets or custom).
@@ -220,8 +222,14 @@ const NewDocumentDialog: Component<{
   const isActive = (p: SizePreset) =>
     widthPx() === p.width && heightPx() === p.height && clampDpi(dpi()) === p.dpi;
 
-  /** Swap width/height — A4 portrait ⇄ landscape without retyping. */
-  const swapOrientation = () => {
+  /** Portrait / Landscape (round 20; a bare ⇄ swap before): pick the
+   *  orientation and the sides swap only if they don't already match, so A4
+   *  flips without retyping and pressing the active one is a no-op. A square
+   *  canvas has no orientation — neither button lights up. */
+  const orientation = (): 'portrait' | 'landscape' | null =>
+    widthPx() > heightPx() ? 'landscape' : widthPx() < heightPx() ? 'portrait' : null;
+  const setOrientation = (o: 'portrait' | 'landscape') => {
+    if (orientation() === null || orientation() === o) return;
     const w = width();
     setWidth(height());
     setHeight(w);
@@ -402,15 +410,32 @@ const NewDocumentDialog: Component<{
               onInput={(e) => setDpi(Number(e.currentTarget.value))}
             />
           </label>
-          <div class="dialog__field dialog__field--shrink">
-            <span aria-hidden="true">&nbsp;</span>
+        </div>
+
+        {/* Its own row (round 20): beside Width/Height it squeezed the
+            size fields until the numbers were cut off. */}
+        <div class="dialog__row dialog__orientation">
+          <span id="newdoc-orientation">Orientation</span>
+          <div class="toolbar__seg" role="group" aria-labelledby="newdoc-orientation">
             <button
               class="button button--icon"
-              data-tip="Swap width and height (portrait ⇄ landscape)"
-              aria-label="Swap width and height"
-              onClick={() => swapOrientation()}
+              classList={{ 'is-active': orientation() === 'portrait' }}
+              data-tip="Portrait (taller than wide)"
+              aria-label="Portrait"
+              aria-pressed={orientation() === 'portrait'}
+              onClick={() => setOrientation('portrait')}
             >
-              ⇄
+              <RectangleVertical size={18} />
+            </button>
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': orientation() === 'landscape' }}
+              data-tip="Landscape (wider than tall)"
+              aria-label="Landscape"
+              aria-pressed={orientation() === 'landscape'}
+              onClick={() => setOrientation('landscape')}
+            >
+              <RectangleHorizontal size={18} />
             </button>
           </div>
         </div>

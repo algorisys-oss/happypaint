@@ -74,6 +74,13 @@ const [state, setState] = createStore<{
   mixerKeep: boolean;
   /** Bumped by the Clean button; the canvas watches it and cleans the brush. */
   mixerCleanTick: number;
+  /** Swatch (data URL) of the patch the Mixer is loaded with — Alt-click, or a
+   *  tap after arming — or null when it loads the flat colour (round 20).
+   *  The canvas owns the engine side; this is what the strip shows. */
+  mixerPatch: string | null;
+  /** The next canvas press with the Mixer loads a patch instead of painting
+   *  (the swatch button: Alt-click for tablets). */
+  mixerSampleArmed: boolean;
   /** Fill mode (Alchemy-style): a brush stroke fills its closed silhouette with
    *  a solid, hard-edged colour instead of painting a textured line. */
   fillShapeMode: boolean;
@@ -144,6 +151,8 @@ const [state, setState] = createStore<{
   mixerMix: 0.5,
   mixerKeep: false,
   mixerCleanTick: 0,
+  mixerPatch: null,
+  mixerSampleArmed: false,
   fillShapeMode: false,
   selectTolerance: 0.15,
   selectContiguous: true,
@@ -301,9 +310,16 @@ export function setMixerMix(v: number): void {
 export function setMixerKeep(on: boolean): void {
   setState('mixerKeep', on);
 }
-/** Mixer "Clean": the next stroke loads fresh paint (with Keep colour on). */
+/** Mixer "Clean": the next stroke loads fresh paint (with Keep colour on),
+ *  and a loaded patch is dropped. */
 export function cleanMixerBrush(): void {
   setState('mixerCleanTick', (n) => n + 1);
+}
+export function setMixerPatch(swatch: string | null): void {
+  setState('mixerPatch', swatch);
+}
+export function setMixerSampleArmed(on: boolean): void {
+  setState('mixerSampleArmed', on);
 }
 
 export function setSmudgeStrength(v: number): void {

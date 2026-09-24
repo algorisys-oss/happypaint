@@ -1,14 +1,14 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { PAPER_PRESETS, PAPER_SCALE_MAX, PAPER_SCALE_MIN, paperPresetId } from '../../utils/paper-presets';
-import { documentState, resizeCanvas, scaleImage, trimToArtwork } from '../../state/document-store';
+import { artworkBounds, documentState, resizeCanvas, scaleImage } from '../../state/document-store';
 import {
   beginCanvasResize,
   canvasExtendFill,
   canvasResizeState,
   setCanvasExtendColor,
 } from '../../state/canvas-resize-store';
-import { CANVAS_EXTEND_CHOICES, type CanvasExtendColor } from '../../utils/canvas-resize';
+import { CANVAS_EXTEND_CHOICES, trimRect, type CanvasExtendColor } from '../../utils/canvas-resize';
 import { flashNotice } from '../../state/ui-store';
 import type { LayerMeta } from '../../state/document-store';
 import { getDocumentSize } from '../../storage/document-db';
@@ -279,7 +279,7 @@ const DocumentProperties: Component<{
           <p class="dialog__hint">
             Crops or extends the canvas — layers keep their size (not scaled). New
             area is transparent. Type the size here, drag the edges on the canvas,
-            or trim it to fit the artwork.
+            or trim it to fit the artwork (previewed first, then apply or cancel).
           </p>
           <div class="docprops__resize-row">
             <label class="docprops__field">
@@ -368,13 +368,17 @@ const DocumentProperties: Component<{
             <button
               class="button"
               onClick={() => {
-                const trimmed = trimToArtwork();
+                // A preview, not an instant crop (round 20): open the edge-drag
+                // session on the artwork's bounds, so the ✓ / ✕ in the top
+                // strip (or Enter / Esc) decide, and the edges can be nudged.
+                const rect = trimRect(artworkBounds(), props.width, props.height);
+                if (!rect) {
+                  flashNotice('Nothing to trim — the artwork already fills the canvas');
+                  return;
+                }
+                beginCanvasResize(props.width, props.height, rect);
                 props.onClose();
-                flashNotice(
-                  trimmed
-                    ? 'Canvas trimmed to the artwork'
-                    : 'Nothing to trim — the artwork already fills the canvas',
-                );
+                flashNotice('Trim preview — ✓ applies, ✕ cancels (Enter / Esc)', 3500);
               }}
             >
               Trim to artwork

@@ -194,7 +194,7 @@ import {
   setAdjustmentParam,
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
-import { isSelectTool, setActiveText, setFillTolerance, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState } from '../../state/tool-store';
+import { isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, uiState } from '../../state/ui-store';
@@ -850,6 +850,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // doesn't silently lose their drawing. Autosave also flushes on
         // visibilitychange-hidden, which is the usual context-loss trigger, so
         // recovery is typically complete.
+        setMixerPatch(null); // the Mixer's loaded patch went with the context
         if (replayActive || replayState.exporting) return;
         flashNotice('Graphics were reset — restoring your drawing…', 4000);
         // Bar autosave until the pixels are actually back. The engine rebuilt
@@ -2263,8 +2264,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
 
-    // Mixer "Clean" button → the next Keep-colour stroke loads fresh paint.
-    createEffect(on(() => toolState.mixerCleanTick, () => engine.cleanMixer(), { defer: true }));
+    // Mixer "Clean" button → the next Keep-colour stroke loads fresh paint;
+    // the engine drops a loaded patch with it, so the swatch goes too.
+    createEffect(on(() => toolState.mixerCleanTick, () => {
+      engine.cleanMixer();
+      setMixerPatch(null);
+    }, { defer: true }));
+    // Picking a new colour loads the brush with it (the rule Keep colour
+    // already follows), so it replaces a loaded patch.
+    createEffect(on(currentHex, () => {
+      if (!toolState.mixerPatch) return;
+      engine.clearMixerPatch();
+      setMixerPatch(null);
+    }, { defer: true }));
+    // Leaving the Mixer disarms a pending "tap to load".
+    createEffect(on(() => toolState.tool, (t) => {
+      if (t !== 'mixer' && toolState.mixerSampleArmed) setMixerSampleArmed(false);
+    }, { defer: true }));
 
     // Any viewport change → redraw next frame.
     createEffect(() => {
@@ -5005,6 +5021,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           penBegin(e);
           return;
         }
+        // Mixer load (round 20): Alt-click — Photoshop's gesture — or a press
+        // after arming the strip's swatch (no Alt on a tablet) loads the brush
+        // with the brush-sized area under the cursor instead of one colour.
+        // Before the Alt-eyedropper, which would otherwise take this press.
+        if (tool === 'mixer' && (e.altKey || toolState.mixerSampleArmed)) {
+          setMixerSampleArmed(false);
+          loadMixerPatchAt(e.clientX, e.clientY);
+          return;
+        }
         // Eyedropper: either the dedicated tool (a press/drag anywhere samples —
         // no modifier, so it works on a tablet) or Alt+drag from any tool, like
         // every desktop paint app. Sample on press and keep sampling live as the
@@ -5220,6 +5245,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             tipId: bw.tip ? eb.tipId : undefined,
             blend: bw.blend,
             keep: mixer ? toolState.mixerKeep : undefined,
+            // Load from the Alt-click patch, when one is loaded (round 20).
+            patch: mixer || undefined,
             // The Mixer follows its brush's edge and spacing, as Smudge does;
             // wet presets keep their classic soft disc.
             hardness: mixer ? eb.hardness : undefined,
@@ -5831,6 +5858,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // side handle, snapped on a move. Re-solve from here for the same reason.
         refreshTransformMods(modShift, modAlt);
       },
+    };
+
+    /** Load the Mixer with the brush-sized area at a client point, and show
+     *  what it holds in the strip's swatch. */
+    const loadMixerPatchAt = (clientX: number, clientY: number) => {
+      const eb = effectiveBrush();
+      const size = docBrushSize(eb.size, viewportState.scale);
+      const swatch = engine.loadMixerPatch(toDocRaw(clientX, clientY), size);
+      if (!swatch) {
+        flashNotice('Nothing under the brush to load');
+        return;
+      }
+      const c = document.createElement('canvas');
+      c.width = c.height = 32;
+      c.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(swatch), 32, 32), 0, 0);
+      setMixerPatch(c.toDataURL());
+      flashNotice('Brush loaded with the area under it — pick a colour or Clean to unload');
     };
 
     const pickAt = (client: { x: number; y: number }) => {

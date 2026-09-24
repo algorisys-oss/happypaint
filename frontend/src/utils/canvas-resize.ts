@@ -116,3 +116,20 @@ export function canvasHandlePoints(r: CanvasRect): { id: CanvasHandle; x: number
     { id: 'w', x: r.x, y: midY },
   ];
 }
+
+/**
+ * The pending rect a Trim-to-artwork preview starts from (round 20): the
+ * artwork's bounds, or null when there is nothing to trim (an empty document,
+ * or artwork that already fills the canvas). Trim used to apply at once; now
+ * it opens the edge-drag session on this rect so it can be checked, nudged,
+ * applied or cancelled.
+ */
+export function trimRect(
+  bounds: CanvasRect | null,
+  width: number,
+  height: number,
+): CanvasRect | null {
+  if (!bounds || bounds.width < 1 || bounds.height < 1) return null;
+  if (bounds.x === 0 && bounds.y === 0 && bounds.width === width && bounds.height === height) return null;
+  return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+}

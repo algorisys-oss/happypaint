@@ -1,3 +1,4 @@
+import { patchCoverage, patchSwatch } from './brush/mixer-patch';
 import { animMetaOf } from './animation-meta';
 import { BrushEngine } from './brush/brush-engine';
 import type { SymmetryTransform } from './brush/brush-engine';
@@ -2429,15 +2430,57 @@ export class PaintEngine {
     transforms: SymmetryTransform[] | null;
   } | null = null;
 
-  /** The colour the Mixer's reservoir was last loaded with while Keep colour
-   *  is on (null = the next stroke loads fresh). Any other smudge/wet stroke
-   *  reloads the shared reservoir and clears it. */
-  private mixerLoaded: Rgb | null = null;
+  /** What the Mixer's reservoir was last loaded with while Keep colour is on
+   *  — a colour (`r,g,b`) or a patch (`patch:<gen>`); null = the next stroke
+   *  loads fresh. Any other smudge/wet stroke reloads the shared reservoir and
+   *  clears it. */
+  private mixerLoadedKey: string | null = null;
+  /** A patch is loaded (Alt-click with the Mixer, round 20): Mixer strokes load
+   *  the brush from it instead of the flat colour. `gen` tells two loads apart,
+   *  so Keep colour never holds paint across a fresh load. */
+  private mixerPatchReady = false;
+  private mixerPatchGen = 0;
 
-  /** Mixer "Clean": the next stroke loads the brush with fresh paint. */
+  /** Mixer "Clean": empty the brush. The next stroke loads fresh paint, and a
+   *  loaded patch is dropped with the rest (Photoshop's Clean Brush). */
   cleanMixer(): void {
     this.record('cleanMixer', {});
-    this.mixerLoaded = null;
+    this.mixerLoadedKey = null;
+    this.mixerPatchReady = false;
+  }
+
+  /**
+   * Load the Mixer from the canvas (Photoshop's Alt-click on the Mixer Brush,
+   * artist feedback round 20): the brush-sized square of what you SEE (the
+   * composite, like the eyedropper) around `point` becomes the brush's paint,
+   * so a load on a gradient paints the gradient back. Mixer strokes reload it
+   * at every start until Clean or a new colour (Keep colour holds instead).
+   *
+   * Returns a `swatch`×`swatch` straight sRGB preview (rows top-down) for the
+   * tool strip, or null when nothing loaded (no context, mid-stroke, or the
+   * area is empty).
+   */
+  loadMixerPatch(point: { x: number; y: number }, size: number, swatch = 32): Uint8ClampedArray | null {
+    if (this.contextLost || this.activeStroke || this.smudgeState) return null;
+    const radius = Math.max(1, size / 2);
+    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, true);
+    const read = this.smudgeRenderer.loadPatch(
+      this.scratchFramebuffer, this.doc.width, this.doc.height, point.x, point.y, radius);
+    if (patchCoverage(read.pixels, read.float) < 0.001) return null;
+    this.record('loadMixerPatch', { point, size });
+    this.mixerPatchReady = true;
+    this.mixerPatchGen++;
+    this.mixerLoadedKey = null;
+    return patchSwatch(read.pixels, read.size, read.float, swatch);
+  }
+
+  /** Drop the loaded patch: Mixer strokes load the flat colour again (a new
+   *  colour was picked). */
+  clearMixerPatch(): void {
+    if (!this.mixerPatchReady) return;
+    this.record('clearMixerPatch', {});
+    this.mixerPatchReady = false;
+    this.mixerLoadedKey = null;
   }
 
   get smudgeActive(): boolean {
@@ -2465,6 +2508,9 @@ export class PaintEngine {
        *  the brush holds the colour it picked up — unless the picked colour
        *  changed or `cleanMixer()` ran since. */
       keep?: boolean;
+      /** Mixer tool: load the brush from the loaded patch, when there is one
+       *  (`loadMixerPatch`), instead of the flat colour. */
+      patch?: boolean;
       /** Disc hardness / dab spacing (fraction of size) from the brush — the
        *  Mixer tool's. Absent = the wet presets' classic 0.35 disc every 0.25. */
       hardness?: number;
@@ -2509,10 +2555,18 @@ export class PaintEngine {
     // Reload each stroke — except a Mixer stroke with Keep colour on, whose
     // reservoir still holds what the last stroke picked up (Photoshop's
     // "Load/Clean the brush after each stroke" both off). Picking a new colour
-    // is loading the brush, so a different colour always reloads.
-    const held = !!wet?.keep && !!color && !!this.mixerLoaded && this.mixerLoaded.every((v, i) => v === color[i]);
-    if (!held) this.smudgeRenderer.resetReservoir(color && isFloatColor(this.gl) ? rgbToLinear(color) : color);
-    this.mixerLoaded = wet?.keep && color ? ([...color] as Rgb) : null;
+    // is loading the brush, so a different colour always reloads. A loaded
+    // patch (round 20) is the load instead of the colour; with Keep colour off
+    // it reloads at every stroke — Photoshop's "Load the brush after each
+    // stroke" with a multi-colour load.
+    const fromPatch = !!wet?.patch && this.mixerPatchReady;
+    const key = fromPatch ? `patch:${this.mixerPatchGen}` : color ? color.join(',') : null;
+    const held = !!wet?.keep && key !== null && key === this.mixerLoadedKey;
+    if (!held) {
+      if (fromPatch) this.smudgeRenderer.resetReservoirFromPatch();
+      else this.smudgeRenderer.resetReservoir(color && isFloatColor(this.gl) ? rgbToLinear(color) : color);
+    }
+    this.mixerLoadedKey = wet?.keep ? key : null;
     this.smudgeState = {
       layer,
       beforeFull: this.readLayerRegion(layer, this.fullRect()),
@@ -3245,6 +3299,8 @@ export class PaintEngine {
       case 'continueSmudge': this.continueSmudge(a.points as StampPoint[]); break;
       case 'endSmudge': this.endSmudge(); break;
       case 'cleanMixer': this.cleanMixer(); break;
+      case 'loadMixerPatch': this.loadMixerPatch(a.point as { x: number; y: number }, a.size as number); break;
+      case 'clearMixerPatch': this.clearMixerPatch(); break;
 
       // Wet engine (fluid strokes + the drying simulation)
       case 'beginWet':
@@ -7468,7 +7524,8 @@ export class PaintEngine {
     this.selectionTexture = null;
     this.transformState = null;
     this.smudgeState = null;
-    this.mixerLoaded = null; // the reservoir texture went with the context
+    this.mixerLoadedKey = null; // the reservoir texture went with the context
+    this.mixerPatchReady = false; // …and so did the loaded patch
     this.gradientActive = false;
     this.adjustState = null;
     this.liquifyState = null;

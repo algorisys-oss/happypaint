@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.183.0](0.183.0.md) — Load the Mixer from the canvas
+- [0.182.1](0.182.1.md) — Mixer presets, Trim preview, Portrait/Landscape
 - [0.182.0](0.182.0.md) — Mixer brush
 - [0.181.3](0.181.3.md) — Smudge with your brush
 - [0.181.2](0.181.2.md) — Adjustments by category

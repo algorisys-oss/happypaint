@@ -204,6 +204,7 @@ import {
   setMixerMix,
   setMixerKeep,
   cleanMixerBrush,
+  setMixerSampleArmed,
   setPenMode,
   setPenEditMode,
   setTextPanelOpen,
@@ -237,6 +238,7 @@ import {
   canvasResizeState,
   setCanvasExtendColor,
 } from '../../state/canvas-resize-store';
+import { MIXER_PRESET_GROUPS, MIXER_PRESETS, mixerPresetId } from '../../utils/mixer-presets';
 import { CANVAS_EXTEND_CHOICES, type CanvasExtendColor } from '../../utils/canvas-resize';
 import {
   flashNotice,
@@ -2152,6 +2154,30 @@ const Toolbar: Component<{
           settings, applied over whichever brush is loaded. */}
       <Show when={toolState.tool === 'mixer'}>
         <div class="toolbar__group" role="group" aria-label="Mixer brush">
+          {/* Photoshop's Wet/Load/Mix combinations (round 20). It only sets
+              the three sliders below; move one and the menu reads Custom. */}
+          <select
+            class="brush-panel__select toolbar__fill-select"
+            aria-label="Mixer preset"
+            data-tip="Mixer preset — Photoshop's Dry / Moist / Wet / Very Wet combinations of Wet, Load and Mix"
+            value={mixerPresetId(toolState.mixerWet, toolState.mixerLoad, toolState.mixerMix)}
+            onChange={(e) => {
+              const p = MIXER_PRESETS.find((q) => q.id === e.currentTarget.value);
+              if (!p) return;
+              setMixerWet(p.wet);
+              setMixerLoad(p.load);
+              setMixerMix(p.mix);
+            }}
+          >
+            <option value="custom">Custom</option>
+            <For each={MIXER_PRESET_GROUPS}>
+              {(g) => (
+                <optgroup label={g.label}>
+                  <For each={g.presets}>{(p) => <option value={p.id}>{p.label}</option>}</For>
+                </optgroup>
+              )}
+            </For>
+          </select>
           <label class="toolbar__control" data-tip="Wet — how much of the canvas colour the brush picks up and drags (0 = none)">
             Wet
             <input
@@ -2185,11 +2211,35 @@ const Toolbar: Component<{
             />
             <span class="toolbar__value">{Math.round(toolState.mixerMix * 100)}</span>
           </label>
+          {/* What the brush is loaded with (round 20): the Alt-click patch, or
+              the flat colour. Pressing it arms "tap the canvas to load" —
+              the Alt-click for a tablet with no keyboard. */}
+          <button
+            class="button button--icon toolbar__mixer-load"
+            classList={{ 'is-active': toolState.mixerSampleArmed }}
+            aria-pressed={toolState.mixerSampleArmed}
+            data-tip={
+              toolState.mixerPatch
+                ? 'Brush loaded with a patch from the canvas. Press, then tap the canvas (or Alt-click) to load another; pick a colour or Clean to unload'
+                : 'Load from canvas — press, then tap the canvas (or Alt-click) to load the brush with the whole area under it, not one colour'
+            }
+            aria-label="Load the brush from the canvas"
+            onClick={() => setMixerSampleArmed(!toolState.mixerSampleArmed)}
+          >
+            <span
+              class="toolbar__mixer-swatch"
+              style={
+                toolState.mixerPatch
+                  ? { 'background-image': `url(${toolState.mixerPatch})` }
+                  : { 'background-color': currentHex() }
+              }
+            />
+          </button>
           <button
             class="button button--icon"
             classList={{ 'is-active': toolState.mixerKeep }}
             aria-pressed={toolState.mixerKeep}
-            data-tip="Keep colour — the brush holds the colour it picked up from one stroke to the next (a new colour, or Clean, loads fresh paint). Off = clean, freshly loaded every stroke"
+            data-tip="Keep colour — the brush holds the colour it picked up from one stroke to the next (a new colour, or Clean, loads fresh paint). Off = clean, freshly loaded every stroke (Photoshop's Load the brush after each stroke), from the loaded patch if there is one"
             aria-label="Keep picked-up colour between strokes"
             onClick={() => setMixerKeep(!toolState.mixerKeep)}
           >

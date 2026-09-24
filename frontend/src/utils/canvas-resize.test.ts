@@ -4,6 +4,7 @@ import {
   canvasHandlePoints,
   dragCanvasRect,
   resolveExtendColor,
+  trimRect,
   type CanvasRect,
 } from './canvas-resize';
 
@@ -109,5 +110,18 @@ describe('resolveExtendColor', () => {
     for (const c of ['background', 'foreground', 'white', 'black'] as const) {
       expect(resolveExtendColor(c, FG, BG)![3]).toBe(1);
     }
+  });
+});
+
+describe('trimRect (Trim to artwork preview, round 20)', () => {
+  test('artwork bounds become the pending rect', () => {
+    expect(trimRect({ x: 10, y: 5, width: 50, height: 40 }, 100, 80)).toEqual({ x: 10, y: 5, width: 50, height: 40 });
+  });
+  test('null when the artwork already fills the canvas', () => {
+    expect(trimRect({ x: 0, y: 0, width: 100, height: 80 }, 100, 80)).toBeNull();
+  });
+  test('null for an empty document', () => {
+    expect(trimRect(null, 100, 80)).toBeNull();
+    expect(trimRect({ x: 3, y: 3, width: 0, height: 10 }, 100, 80)).toBeNull();
   });
 });
