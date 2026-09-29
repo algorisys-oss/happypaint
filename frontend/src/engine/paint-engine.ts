@@ -82,7 +82,7 @@ import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPoly
 
 /** Name marking the derived border layer, so it can be found and rebuilt. */
 const PANEL_BORDER_LAYER = 'Panel borders';
-import { flattenSubpath } from './stroke/bezier-path';
+import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
 import type { Size, ViewportState } from '../utils/coords';
 
 export type { DocTransform };
@@ -423,6 +423,24 @@ export interface FileLayerData {
 }
 
 /** Whether a transform mirrors the layer (Flip H/V is a negative axis scale). */
+/** Brush seed for a path stroke saved before paths carried their own (round 21). */
+const PATH_DEFAULT_SEED = 0x5eed;
+
+/** A DocTransform (about the document centre) as an affine map. */
+export function docTransformAffine(t: DocTransform, w: number, h: number): Affine {
+  const sx = t.scale;
+  const sy = t.scaleY ?? t.scale;
+  const cos = Math.cos(t.rotation);
+  const sin = Math.sin(t.rotation);
+  const a = cos * sx;
+  const b = sin * sx;
+  const c = -sin * sy;
+  const d = cos * sy;
+  const cx = w / 2;
+  const cy = h / 2;
+  return { a, b, c, d, e: cx + t.dx - (a * cx + c * cy), f: cy + t.dy - (b * cx + d * cy) };
+}
+
 function isMirrored(t: DocTransform): boolean {
   return t.scale < 0 || (t.scaleY ?? t.scale) < 0;
 }
@@ -1945,7 +1963,7 @@ export class PaintEngine {
     // selecting (shared by every layer), else the union of their content bboxes.
     const bounds = !ignoreSelection && this.selectionBase
       ? this.maskBoundsRect(this.selectionBase)
-      : unionRect(targets.map((t) => this.nonEmptyBounds(t.before))) ?? this.fullRect();
+      : unionRect(targets.map((t) => this.transformTargetBounds(t))) ?? this.fullRect();
 
     if (mask) this.clearSelection(); // the lifted pixels carry the selection with them
 
@@ -2005,6 +2023,21 @@ export class PaintEngine {
       heightContent,
       heightBefore,
     };
+  }
+
+  /** A transform target's handle box: its pixels, or for a path layer its path
+   *  geometry — an unstroked work path has no pixels at all, and the box has
+   *  to be the path, not the whole canvas. */
+  private transformTargetBounds(t: TransformTarget): Rect {
+    if (isPathLayer(t.layer)) {
+      const b = pathSpecsBounds(t.layer.paths!);
+      if (b && b.width > 0 && b.height > 0) {
+        const x = Math.floor(b.x);
+        const y = Math.floor(b.y);
+        return { x, y, width: Math.ceil(b.x + b.width) - x, height: Math.ceil(b.y + b.height) - y };
+      }
+    }
+    return this.nonEmptyBounds(t.before);
   }
 
   /** Bounding box of non-transparent pixels; the full doc if the layer is empty. */
@@ -2172,6 +2205,11 @@ export class PaintEngine {
               // Text stays resolution-independent: bake the transform into the
               // specs and re-rasterize crisply (not the stretched preview).
               this.commitTextTransform(target, s.t);
+            } else if (isPathLayer(target.layer)) {
+              // Paths take any affine map exactly — Free Transform Path (round
+              // 21). Baking them to pixels here lost the path, and an unstroked
+              // work path with it.
+              this.commitPathTransform(target, s.t);
             } else {
               this.commitTransformedPixels(target);
             }
@@ -2234,6 +2272,34 @@ export class PaintEngine {
         entry.redo();
         layer.texts = newTexts;
         layer.name = this.textLayerName(newTexts);
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+    this.contentChanged();
+  }
+
+  /** Map every path on a path layer through the transform and re-rasterize —
+   *  the path counterpart of {@link commitTextTransform}, one undo entry. */
+  private commitPathTransform(target: TransformTarget, t: DocTransform): void {
+    const layer = target.layer;
+    const prevPaths = layer.paths!;
+    const m = docTransformAffine(t, this.doc.width, this.doc.height);
+    const newPaths = prevPaths.map((spec) => affinePathSpec(spec, m));
+    layer.paths = newPaths;
+    this.renderPathLayer(layer);
+    const after = this.readLayerRegion(layer, this.fullRect());
+    const entry = this.buildRegionEntry(layer, this.fullRect(), target.before, after);
+    this.history.push({
+      bytes: entry.bytes,
+      undo: () => {
+        entry.undo();
+        layer.paths = prevPaths;
+        this.layersChanged();
+      },
+      redo: () => {
+        entry.redo();
+        layer.paths = newPaths;
         this.layersChanged();
       },
     });
@@ -3381,6 +3447,9 @@ export class PaintEngine {
       case 'smoothSelection': this.smoothSelection(a.px as number); break;
       case 'maskFromSelection': this.maskFromSelection(a.id as string); break;
       case 'selectFromMask': this.selectFromMask(a.id as string); break;
+      case 'selectFromPaths': this.selectFromPaths(a.id as string, a.mode as SelMode); break;
+      case 'fillPathsOnto': this.fillPathsOnto(a.id as string, a.targetId as string, a.color as Rgb, a.opacity as number); break;
+      case 'maskFromPaths': this.maskFromPaths(a.id as string, a.targetId as string); break;
 
       // Layers
       case 'duplicateLayer': this.duplicateLayer(a.id as string, a.newId as string | undefined, a.newIds as string[] | undefined); break;
@@ -3409,7 +3478,7 @@ export class PaintEngine {
       case 'updateTextObject': this.updateTextObject(a.id as string, a.index as number, a.spec as TextSpec); break;
       case 'removeTextObject': this.removeTextObject(a.id as string, a.index as number); break;
       case 'rasterizeTextLayer': this.rasterizeTextLayer(a.id as string); break;
-      case 'createPathLayer': this.createPathLayer(a.spec as PathSpec, a.id as string); break;
+      case 'createPathLayer': this.createPathLayer(a.spec as PathSpec, a.id as string, (a.name as string | undefined) ?? 'Path'); break;
       case 'addPathObject': this.addPathObject(a.id as string, a.spec as PathSpec); break;
       case 'updatePathObject': this.updatePathObject(a.id as string, a.index as number, a.spec as PathSpec); break;
       case 'removePathObject': this.removePathObject(a.id as string, a.index as number); break;
@@ -4440,6 +4509,10 @@ export class PaintEngine {
         color,
         { framebuffer: this.strokeFramebuffer, width: this.doc.width, height: this.doc.height, mask: null },
         { x: poly[0].x, y: poly[0].y, pressure: 1 },
+        undefined,
+        // A fixed seed, so re-rasterizing (an edit, a transform, a reload) draws
+        // the same jitter. Older paths without one share a default.
+        s.seed ?? PATH_DEFAULT_SEED,
       );
       this.brushEngine.add(poly.slice(1).map((p) => ({ x: p.x, y: p.y, pressure: 1 })));
       this.brushEngine.end();
@@ -4530,12 +4603,12 @@ export class PaintEngine {
   }
 
   /** New vector-path layer holding one path object; returns its id. */
-  createPathLayer(spec: PathSpec, layerId?: string): string | null {
+  createPathLayer(spec: PathSpec, layerId?: string, name = 'Path'): string | null {
     if (this.contextLost || this.activeStroke) return null;
     const paths = [clonePaths(spec)];
     let newId: string | null = null;
     this.addFilledLayer(
-      'Path',
+      name,
       (layer) => {
         layer.paths = paths;
         newId = layer.id;
@@ -4543,7 +4616,7 @@ export class PaintEngine {
       },
       layerId,
     );
-    if (newId) this.record('createPathLayer', { spec, id: newId });
+    if (newId) this.record('createPathLayer', { spec, id: newId, name });
     return newId;
   }
 
@@ -4593,6 +4666,152 @@ export class PaintEngine {
     this.record('rasterizePathLayer', { id });
     layer.paths = undefined;
     this.layersChanged();
+  }
+
+  // ── Path operations (round 21: Photoshop's path menu) ──
+
+  /**
+   * The paint layer a path layer's pixel operations land on: the layer
+   * directly below it in the same folder, when that is a plain paint layer.
+   * Photoshop acts on "the active layer", but here the active layer IS the
+   * path, so the one under it plays that part — the same neighbour a clipping
+   * mask uses. Null when there is none (the caller then makes one, or says so).
+   */
+  pathOpTarget(pathLayerId: string): string | null {
+    const loc = this.findNode(pathLayerId);
+    if (!loc || loc.index === 0) return null;
+    const below = loc.container[loc.index - 1];
+    if (isGroup(below) || isAdjustmentLayer(below) || isTextLayer(below) || isPathLayer(below)) return null;
+    return below.id;
+  }
+
+  /** A path layer's area as an anti-aliased 0..255 coverage mask (open
+   *  subpaths closed, even-odd across subpaths so islands cut holes). */
+  private pathCoverage(layer: Layer): Uint8Array | null {
+    const contours = pathAreaContours(layer.paths ?? []);
+    if (!contours.length) return null;
+    const { width: w, height: h } = this.doc;
+    const cov = new Uint8Array(w * h);
+    rasterizeContoursCoverage(cov, w, h, contours);
+    return cov;
+  }
+
+  /** Make Selection: the path's area becomes the selection (combined by
+   *  `mode`, like the other selection sources). */
+  selectFromPaths(id: string, mode: SelMode = 'replace'): boolean {
+    if (this.contextLost) return false;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer)) return false;
+    const cov = this.pathCoverage(layer);
+    if (!cov) return false;
+    const { width: w, height: h } = this.doc;
+    const base = mode !== 'replace' ? this.selectionBase : null;
+    const mask = new Uint8Array(w * h);
+    if (base && mode !== 'intersect') mask.set(base);
+    for (let i = 0; i < mask.length; i++) {
+      const inPath = cov[i] >= 128;
+      if (mode === 'subtract') { if (inPath) mask[i] = 0; }
+      else if (mode === 'intersect') mask[i] = base && base[i] && inPath ? 1 : 0;
+      else if (inPath) mask[i] = 1;
+    }
+    this.record('selectFromPaths', { id, mode });
+    const before = this.snapshotMask();
+    if (maskHasContent(mask)) {
+      this.selectionBase = mask;
+      this.selectionWorking = null;
+      this.uploadSelectionMask(mask, true);
+      this.options.onSelectionChanged?.(true);
+    } else {
+      this.selectionBase = null;
+      this.selectionWorking = null;
+      this.options.onSelectionChanged?.(false);
+    }
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+    return true;
+  }
+
+  /** Fill Path: the path's area filled with `color` (sRGB) at `opacity` onto
+   *  `targetId`, confined to the selection, one undo step. */
+  fillPathsOnto(id: string, targetId: string, color: Rgb, opacity = 1): boolean {
+    if (this.contextLost || this.interactionActive) return false;
+    const pathLayer = this.paintLayerById(id);
+    const layer = this.paintLayerById(targetId);
+    if (!pathLayer || !isPathLayer(pathLayer) || !layer || layer.locked) return false;
+    if (isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return false;
+    const mask = this.pathCoverage(pathLayer);
+    if (!mask) return false;
+    const { width: w, height: h } = this.doc;
+    const sel = this.selectionBase;
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const m = y * w + x;
+        if (!mask[m]) continue;
+        if (sel && !sel[m]) { mask[m] = 0; continue; }
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (maxX < minX) return false;
+    this.record('fillPathsOnto', { id, targetId, color, opacity });
+    const rect: Rect = { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    const pixels = this.readLayerRegion(layer, rect);
+    const before = pixels.slice();
+    blendCoverageFill(pixels, rect, mask, w, color, opacity, layer.alphaLock);
+    this.writeLayerRegion(layer, rect, pixels);
+    this.history.push(this.buildRegionEntry(layer, rect, before, pixels));
+    this.contentChanged();
+    return true;
+  }
+
+  /**
+   * Create Vector Mask, the raster way: the path's area becomes `targetId`'s
+   * layer mask (anti-aliased). An existing mask is intersected with it, so
+   * nothing it already hid reappears. One undo step. Not re-editable as a
+   * path afterwards — our masks are pixels.
+   */
+  maskFromPaths(id: string, targetId: string): boolean {
+    if (this.contextLost || this.interactionActive) return false;
+    const pathLayer = this.paintLayerById(id);
+    const loc = this.findNode(targetId);
+    if (!pathLayer || !isPathLayer(pathLayer) || !loc || isGroup(loc.node)) return false;
+    const node = loc.node;
+    const cov = this.pathCoverage(pathLayer);
+    if (!cov) return false;
+    this.record('maskFromPaths', { id, targetId });
+    const had = !!node.maskTexture;
+    const prevActive = node.maskActive;
+    const prevEnabled = node.maskEnabled;
+    const before = had ? this.readLayerRegion(node, this.fullRect(), true) : null;
+    const float = isFloatColor(this.gl);
+    const { width: w, height: h } = this.doc;
+    const next = float ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
+    const FULL = float ? 1 : 255;
+    for (let i = 0; i < w * h; i++) {
+      const keep = before ? before[i * 4] / FULL : 1;
+      const v = keep * (cov[i] / 255) * FULL;
+      const o = i * 4;
+      next[o] = next[o + 1] = next[o + 2] = float ? v : Math.round(v);
+      next[o + 3] = FULL;
+    }
+    const apply = (pixels: Uint8Array | Float32Array | null, active: boolean, enabled: boolean | undefined) => {
+      if (pixels) this.materializeMask(node, pixels);
+      else this.destroyNodeMask(node);
+      node.maskActive = active;
+      node.maskEnabled = enabled;
+      this.layersChanged();
+      this.contentChanged();
+    };
+    apply(next, false, true);
+    this.history.push({
+      bytes: next.byteLength + (before?.byteLength ?? 0),
+      undo: () => apply(before, prevActive, prevEnabled),
+      redo: () => apply(next, false, true),
+    });
+    return true;
   }
 
   // ── Live path editing (drag anchors/handles): preview without history, then

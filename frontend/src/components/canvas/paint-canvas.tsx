@@ -4,7 +4,7 @@ import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
 import type { DocTransform, InitialNode, SmudgeDab } from '../../engine/paint-engine';
-import { EnginePixelsUnavailableError, PaintEngine } from '../../engine/paint-engine';
+import { docTransformAffine, EnginePixelsUnavailableError, PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { circleThrough, drawGuides, guidesActive, RULER_PX, VP_HANDLE_RADIUS } from './guides-overlay';
 import {
@@ -240,8 +240,10 @@ import {
   moveAnchor,
   setHandle,
   toggleAnchorKind,
+  simulatedPressure,
 } from '../../engine/stroke/bezier-path';
 import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
+import { registerPathOpsHandler, setPathMenuAt, type StrokePathTool } from '../../state/path-ops-store';
 
 /**
  * PaintCanvas — mounts the display <canvas>, owns the render loop, and wires
@@ -1143,6 +1145,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     canvas.addEventListener('drop', onDrop);
     onCleanup(() => {
       registerClipboardHandler(null);
+      registerPathOpsHandler(null);
       registerFrameRenderer(null);
       window.removeEventListener('paste', onPaste);
       canvas.removeEventListener('dragover', onDragOver);
@@ -1797,7 +1800,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       removeTextObject: (id, index) => engine.removeTextObject(id, index),
       textLayerAt: (p) => engine.textLayerAt(p),
       rasterizeTextLayer: (id) => engine.rasterizeTextLayer(id),
-      createPathLayer: (spec) => engine.createPathLayer(spec),
+      createPathLayer: (spec, name) => engine.createPathLayer(spec, undefined, name),
       createPanelGrid: (rows, cols, gutter) => {
         const ids = engine.createPanelGrid(rows, cols, gutter);
         markDirty();
@@ -2342,6 +2345,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           drawPanelDraft(overlayCtx);
           drawFillDraft(overlayCtx);
           drawShapeFillDraft(overlayCtx);
+          drawWorkPaths(overlayCtx);
           drawPenDraft(overlayCtx);
           drawPenEdit(overlayCtx);
           drawShapeHandles(overlayCtx);
@@ -3671,27 +3675,219 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       return null;
     };
     const penEditActiveId = () => documentState.activeLayerId ?? '';
-    /** Commit the path as an editable object on a vector path layer (a new layer,
-     *  or appended to the active path layer), then reset. The layer rasterizes it
-     *  with the active brush; the spec stays for re-editing (Phase 4). */
+    // ── Stroking a path through the real tools (Stroke Path, Pixels mode) ──
+    /**
+     * Stroke `subpaths` onto `targetId` with a tool, exactly as if the pointer
+     * had traced them: the same `beginStroke` / `beginSmudge` entry points, so
+     * brush dynamics, the eraser, smudge and the Mixer all behave as they do by
+     * hand. The current brush is used (Photoshop gives each tool its own; ours
+     * share one). Smoothing is off so the brush follows the curve exactly, and
+     * `simulate` feeds a taper profile in as pen pressure — the brush's own
+     * pressure settings decide what that changes, as in Photoshop.
+     * The caller wraps it in one history transaction.
+     */
+    const strokeSubpathsOnto = (
+      targetId: string,
+      subpaths: Subpath[],
+      tool: StrokePathTool,
+      simulate: boolean,
+    ) => {
+      engine.setActiveLayer(targetId);
+      const eb0 = effectiveBrush();
+      const eb = { ...eb0, size: docBrushSize(eb0.size, viewportState.scale), smoothing: 0, stabilizer: undefined };
+      const hex = currentHex();
+      const color = hexToRgb01(hex);
+      for (const sub of subpaths) {
+        const poly = flattenSubpath(sub, 2);
+        if (poly.length < 2) continue;
+        const pr = simulate ? simulatedPressure(poly) : poly.map(() => 1);
+        const pts = poly.map((p, i) => ({ x: p.x, y: p.y, pressure: pr[i] }));
+        if (tool === 'brush' || tool === 'eraser') {
+          engine.beginStroke(pts[0], eb, color, tool === 'eraser');
+          if (!engine.strokeActive) return;
+          engine.continueStroke(pts.slice(1));
+          engine.endStroke();
+        } else if (tool === 'smudge') {
+          const dab: SmudgeDab = {
+            hardness: eb.hardness,
+            tipId: eb.tipId,
+            sizePressure: eb.forceSizePressure ? 1 : eb.sizePressure,
+            flowPressure: eb.forceFlowPressure ? 1 : eb.flowPressure,
+            spacing: eb.spacing,
+          };
+          engine.beginSmudge(pts[0], eb.size, toolState.smudgeStrength, null, undefined, undefined, undefined, dab);
+          if (!engine.smudgeActive) return;
+          engine.continueSmudge(pts.slice(1));
+          engine.endSmudge();
+        } else {
+          const wet = {
+            mix: toolState.mixerMix,
+            load: toolState.mixerLoad,
+            pigment: true,
+            wetness: toolState.mixerWet,
+            tipId: eb.tipId,
+            keep: toolState.mixerKeep,
+            patch: true,
+            hardness: eb.hardness,
+            spacing: eb.spacing,
+            sizePressure: eb.forceSizePressure ? 1 : eb.sizePressure,
+            flowPressure: eb.forceFlowPressure ? 1 : eb.flowPressure,
+          };
+          engine.beginSmudge(pts[0], eb.size, eb.opacity, color, undefined, wet, pigmentBody(eb.impasto?.depth ?? 0, wet.load));
+          if (!engine.smudgeActive) return;
+          engine.continueSmudge(pts.slice(1));
+          engine.endSmudge();
+        }
+      }
+      if (tool === 'brush' || tool === 'mixer') pushRecent(hex);
+    };
+    /** A plain paint layer can take pixels; a path/text/adjustment/group can't. */
+    const isPaintTarget = (id: string | null | undefined): id is string => {
+      const m = id ? findLayerMeta(id) : null;
+      return !!m && m.kind === 'layer' && !m.paths?.length && !m.texts?.length && !m.adjustmentKind && !m.locked;
+    };
+    /** The active path layer's specs, detached from the store. */
+    const activePathsCopy = (): { id: string; specs: PathSpec[] } | null => {
+      const id = documentState.activeLayerId;
+      const specs = activePathSpecs();
+      if (!id || !specs?.length) return null;
+      return { id, specs: JSON.parse(JSON.stringify(specs)) as PathSpec[] };
+    };
+    const needPath = () => flashNotice('Pick a path layer first — the path operations act on its paths', 2800);
+    registerPathOpsHandler({
+      makeSelection: () => {
+        const cur = activePathsCopy();
+        if (!cur) return needPath();
+        if (!engine.selectFromPaths(cur.id)) flashNotice('That path encloses no area', 2200);
+        markDirty();
+      },
+      fillPath: () => {
+        const cur = activePathsCopy();
+        if (!cur) return needPath();
+        const hex = currentHex();
+        engine.batchHistory(() => {
+          let target = engine.pathOpTarget(cur.id);
+          if (!target) {
+            // Nothing to paint on under the path: give the fill its own layer.
+            target = crypto.randomUUID();
+            engine.addLayer(target);
+            engine.setActiveLayer(cur.id);
+          }
+          if (!engine.fillPathsOnto(cur.id, target, hexToRgb01(hex), brushState.opacity)) {
+            flashNotice('That path encloses no area (or the layer below is locked)', 2600);
+          }
+        });
+        pushRecent(hex);
+        markDirty();
+      },
+      strokePath: (tool, simulate) => {
+        const cur = activePathsCopy();
+        if (!cur) return needPath();
+        let target = engine.pathOpTarget(cur.id);
+        if (!target && tool !== 'brush') {
+          flashNotice(`Stroke Path with the ${tool === 'mixer' ? 'Mixer' : tool === 'eraser' ? 'Eraser' : 'Smudge'} needs a paint layer directly below the path`, 3200);
+          return;
+        }
+        if (target && !isPaintTarget(target)) {
+          flashNotice('The layer below the path is locked', 2400);
+          return;
+        }
+        engine.batchHistory(() => {
+          if (!target) {
+            target = crypto.randomUUID();
+            engine.addLayer(target);
+          }
+          strokeSubpathsOnto(target, cur.specs.flatMap((sp) => sp.subpaths), tool, simulate);
+          engine.setActiveLayer(cur.id);
+        });
+        markDirty();
+      },
+      vectorMask: () => {
+        const cur = activePathsCopy();
+        if (!cur) return needPath();
+        const target = engine.pathOpTarget(cur.id);
+        if (!target) {
+          flashNotice('Create Vector Mask masks the paint layer directly below the path — there isn’t one', 3000);
+          return;
+        }
+        if (!engine.maskFromPaths(cur.id, target)) flashNotice('That path encloses no area', 2200);
+        markDirty();
+      },
+      deletePath: () => {
+        const cur = activePathsCopy();
+        if (!cur) return needPath();
+        engine.deleteLayer(cur.id);
+        markDirty();
+      },
+      transformPath: () => {
+        if (!activePathsCopy()) return needPath();
+        setTool('move');
+      },
+      targetName: () => {
+        const id = documentState.activeLayerId;
+        if (!id || !activeIsPathLayer()) return null;
+        const t = engine.pathOpTarget(id);
+        return t ? findLayerMeta(t)?.name ?? null : null;
+      },
+    });
+
+    /** Commit the path per the Pen's output mode (round 21): **Shape** — an
+     *  editable object with the brush's stroke (and fill) on a vector path
+     *  layer, new or the active one; **Path** — the same object with no stroke
+     *  or fill, a bare path for the path operations; **Pixels** — stroked (and
+     *  filled) straight onto the active paint layer, like a hand stroke. */
     const penCommit = (closed: boolean) => {
       const anchors = penBuildAnchors(false);
       if (anchors.length >= 2) {
         const hex = currentHex();
         const eb = effectiveBrush();
-        // Filling needs a closed contour, so turning Fill on implies closing.
-        const doClose = closed || toolState.penFill;
+        const output = toolState.penOutput;
+        // Filling needs a closed contour, so turning Fill on implies closing —
+        // except for a bare path, which has no fill.
+        const fillOn = toolState.penFill && output !== 'path';
+        const doClose = closed || fillOn;
         const rgb = hexToRgb01(hex);
-        const spec: PathSpec = {
-          subpaths: [{ anchors, closed: doClose }],
-          stroke: { brushId: brushState.presetId, size: eb.size, color: rgb, opacity: eb.opacity },
-          ...(toolState.penFill ? { fill: { color: rgb, opacity: eb.opacity } } : {}),
-        };
+        const sub: Subpath = { anchors, closed: doClose };
         const activeId = documentState.activeLayerId;
-        const intoPathLayer = activeId && findLayerMeta(activeId)?.paths?.length ? activeId : null;
-        if (intoPathLayer) addPathObject(intoPathLayer, spec);
-        else createPathLayer(spec);
-        pushRecent(hex);
+        if (output === 'pixels') {
+          if (!isPaintTarget(activeId)) {
+            flashNotice('Pixels mode paints on the active layer — pick a paint layer (not a path, text or adjustment layer)', 3200);
+            penReset();
+            markDirty();
+            return;
+          }
+          engine.batchHistory(() => {
+            if (fillOn) {
+              const contour = flattenSubpath(sub, 2);
+              if (contour.length >= 3) engine.fillShape(contour, rgb, undefined, eb.opacity);
+            }
+            strokeSubpathsOnto(activeId, [sub], 'brush', false);
+          });
+        } else {
+          const spec: PathSpec =
+            output === 'path'
+              ? { subpaths: [sub] }
+              : {
+                  subpaths: [sub],
+                  stroke: {
+                    brushId: brushState.presetId,
+                    size: eb.size,
+                    color: rgb,
+                    opacity: eb.opacity,
+                    seed: Math.floor(Math.random() * 0x7fffffff),
+                  },
+                  ...(fillOn ? { fill: { color: rgb, opacity: eb.opacity } } : {}),
+                };
+          // Add to the active path layer when it is the same kind — a bare path
+          // joins a work path, a shape joins a shape layer — so a styled shape
+          // and an invisible work path never share a layer.
+          const activePaths = activeId ? findLayerMeta(activeId)?.paths : undefined;
+          const activeIsWork = !!activePaths?.length && activePaths.every((sp) => !sp.stroke && !sp.fill);
+          const intoPathLayer = activePaths?.length && activeIsWork === (output === 'path') ? activeId : null;
+          if (intoPathLayer) addPathObject(intoPathLayer, spec);
+          else createPathLayer(spec, output === 'path' ? 'Work path' : undefined);
+          if (output !== 'path') pushRecent(hex);
+        }
       }
       penReset();
       markDirty();
@@ -4056,6 +4252,45 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.fill();
         ctx.stroke();
       });
+      ctx.restore();
+    };
+
+    /**
+     * The outline of the active layer's paths that have no stroke or fill —
+     * work paths (Pen ▸ Path mode, round 21). They put no pixels on the
+     * canvas, so without this they would be invisible whenever the Pen tool
+     * isn't editing them — including while you pick a brush to Stroke Path
+     * with. Drawn twice (dark under light) so it reads on any artwork, and
+     * through the live Move transform so Free Transform Path shows the path.
+     */
+    const drawWorkPaths = (ctx: CanvasRenderingContext2D) => {
+      const specs = activePathSpecs();
+      if (!specs || !specs.length) return;
+      const bare = specs.filter((sp) => !sp.stroke && !sp.fill);
+      if (!bare.length) return;
+      const v = viewSize();
+      const doc = docSize();
+      const m = documentState.transformPending && xform ? docTransformAffine(xform, doc.width, doc.height) : null;
+      const map = (p: Pt) => (m ? { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f } : p);
+      ctx.save();
+      for (const [width, colour] of [[3, 'rgba(0,0,0,0.55)'], [1, 'rgba(120,190,255,0.95)']] as const) {
+        ctx.lineWidth = width;
+        ctx.strokeStyle = colour;
+        for (const spec of bare) {
+          for (const sub of spec.subpaths) {
+            const poly = flattenSubpath(sub, 2);
+            if (poly.length < 2) continue;
+            ctx.beginPath();
+            poly.forEach((p, i) => {
+              const sp = documentToScreen(map(p), viewportState, v, doc);
+              if (i === 0) ctx.moveTo(sp.x, sp.y);
+              else ctx.lineTo(sp.x, sp.y);
+            });
+            if (sub.closed) ctx.closePath();
+            ctx.stroke();
+          }
+        }
+      }
       ctx.restore();
     };
 
@@ -6165,6 +6400,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     window.addEventListener('pointerup', onAuxUp);
     window.addEventListener('pointercancel', onAuxUp);
     canvas.addEventListener('auxclick', onAuxClick);
+    // Right-click with the Pen tool opens the path menu (round 21: Photoshop's
+    // right-click path menu). The router already suppresses the browser's own
+    // menu; a touch long-press is the eyedropper, so it is left alone.
+    const onPathContextMenu = (e: MouseEvent) => {
+      if (toolState.tool !== 'pen' || penBuilding()) return;
+      if ((e as PointerEvent).pointerType === 'touch') return;
+      setPathMenuAt({ x: e.clientX, y: e.clientY });
+    };
+    canvas.addEventListener('contextmenu', onPathContextMenu);
 
     // ── Cursor position readout (status bar) ──
     const onHover = (e: PointerEvent) => {
@@ -6696,6 +6940,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       window.removeEventListener('pointerup', onAuxUp);
       window.removeEventListener('pointercancel', onAuxUp);
       canvas.removeEventListener('auxclick', onAuxClick);
+      canvas.removeEventListener('contextmenu', onPathContextMenu);
       canvas.removeEventListener('pointermove', onHover);
       canvas.removeEventListener('pointerleave', onHoverLeave);
       clearPointerReadout();

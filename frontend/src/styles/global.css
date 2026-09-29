@@ -663,6 +663,26 @@ body {
   font-size: 0.8rem;
 }
 
+/* A small dialog with one or two choices (Stroke Path). */
+.dialog--compact {
+  width: min(320px, 92vw);
+}
+
+.dialog__check {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+}
+
+/* Which layer the path menu's pixel operations land on. */
+.path-menu__hint {
+  padding: 0.3rem 0.55rem 0.45rem;
+  color: var(--fg-muted);
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+
 .dialog__actions {
   display: flex;
   justify-content: flex-end;

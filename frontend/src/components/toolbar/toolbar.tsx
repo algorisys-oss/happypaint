@@ -211,6 +211,8 @@ import {
   setMixerSampleArmed,
   setPenMode,
   setPenEditMode,
+  setPenOutput,
+  type PenOutput,
   setTextPanelOpen,
   setShapeKind,
   setShapeSides,
@@ -264,6 +266,7 @@ import {
   pasteImageFromSystem,
   selectionToLayer,
 } from '../../state/clipboard-store';
+import { setPathMenuAt } from '../../state/path-ops-store';
 import { applyPanelDrop, dockTabDropSide, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -2058,6 +2061,19 @@ const Toolbar: Component<{
 
       <Show when={toolState.tool === 'pen'}>
         <div class="toolbar__group" role="group" aria-label="Pen options">
+          {/* Photoshop's Shape / Path / Pixels (round 21): what a finished path
+              becomes. Same dropdown as theirs, so the vocabulary carries over. */}
+          <select
+            class="brush-panel__select"
+            value={toolState.penOutput}
+            title="What a finished path becomes — Shape: an editable path layer drawn with the brush (and fill). Path: an editable path with no stroke, for Make Selection / Fill / Stroke Path. Pixels: painted straight onto the active layer"
+            aria-label="Pen output"
+            onChange={(e) => setPenOutput(e.currentTarget.value as PenOutput)}
+          >
+            <option value="shape">Shape</option>
+            <option value="path">Path</option>
+            <option value="pixels">Pixels</option>
+          </select>
           {/* Pen vs Curvature is a mutually-exclusive mode — render as a joined
               segmented control so the always-on selection reads as "one of two
               modes", not a stuck toggle. */}
@@ -2126,6 +2142,18 @@ const Toolbar: Component<{
             <option value="delete">Edit: Delete pt</option>
             <option value="convert">Edit: Corner⇄Smooth</option>
           </select>
+          <button
+            class="button"
+            data-tip="Path operations — Make Selection, Fill Path, Stroke Path, Create Vector Mask, Free Transform, Delete (also: right-click the canvas)"
+            aria-label="Path operations"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              setPathMenuAt({ x: r.left, y: r.bottom + 4 });
+            }}
+          >
+            Path ▾
+          </button>
         </div>
       </Show>
 

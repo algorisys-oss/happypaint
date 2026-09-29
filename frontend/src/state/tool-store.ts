@@ -13,6 +13,10 @@ import { syncBrushMemoryOnToolChange } from './brush-store';
  * live in brush-store.
  */
 
+/** Pen tool output (round 21): shape = path layer with stroke/fill, path =
+ *  an editable path with neither, pixels = straight onto the active layer. */
+export type PenOutput = 'shape' | 'path' | 'pixels';
+
 export type Tool =
   | 'brush'
   | 'eraser'
@@ -136,6 +140,10 @@ const [state, setState] = createStore<{
    *  'insert' = tap a segment to add an anchor; 'delete' = tap an anchor to remove
    *  it. Desktop Alt/Cmd modifiers still work regardless. */
   penEditMode: 'normal' | 'insert' | 'delete' | 'convert';
+  /** What a finished Pen path becomes (Photoshop's Shape / Path / Pixels,
+   *  round 21): a styled path layer, a bare editable path, or pixels on the
+   *  active layer. */
+  penOutput: PenOutput;
 }>({
   tool: 'brush',
   fillTolerance: 0.15,
@@ -171,6 +179,7 @@ const [state, setState] = createStore<{
   penFill: false,
   penSnap: false,
   penEditMode: 'normal',
+  penOutput: 'shape',
   // Line first: it is the shape an artist reaches for most (construction lines,
   // panel borders, straight inking) and the one the tool is discovered through.
   shapeKind: 'line',
@@ -281,6 +290,11 @@ export function setShapeSides(n: number): void {
 /** Toggle filling the drawn shape with the current colour. */
 export function toggleShapeFill(on?: boolean): void {
   setState('shapeFill', (current) => on ?? !current);
+}
+
+/** Set what a finished Pen path becomes. */
+export function setPenOutput(mode: PenOutput): void {
+  setState('penOutput', mode);
 }
 
 /** Set the Pen tablet edit mode (normal / insert / delete / convert). */

@@ -47,6 +47,13 @@ export interface PathStrokeStyle {
   color: [number, number, number];
   /** Stroke opacity 0..1. */
   opacity: number;
+  /**
+   * Brush RNG seed, fixed when the path is made (round 21). Without it every
+   * re-rasterize (an anchor drag, a transform) drew a fresh seed, so a
+   * jittered brush changed its look each time the path was touched. Absent on
+   * older paths, which then use a fixed default: stable from here on.
+   */
+  seed?: number;
 }
 
 /** How a closed path is filled (a solid colour). Absent ⇒ no fill. */
@@ -328,4 +335,121 @@ export function insertAnchorAtSegment(sub: Subpath, seg: number, t: number): Sub
   }
   anchors.splice(seg + 1, 0, na);
   return { ...sub, anchors };
+}
+
+// ── Path operations (round 21: Photoshop's path menu) ──
+
+/** Axis-aligned bounds of every subpath (flattened), padded by half the stroke
+ *  width so a stroked path's box encloses its paint; null when empty. */
+export function pathSpecsBounds(specs: PathSpec[]): { x: number; y: number; width: number; height: number } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const spec of specs) {
+    const pad = spec.stroke ? spec.stroke.size / 2 : 0;
+    for (const sub of spec.subpaths) {
+      for (const p of flattenSubpath(sub, 4)) {
+        minX = Math.min(minX, p.x - pad);
+        minY = Math.min(minY, p.y - pad);
+        maxX = Math.max(maxX, p.x + pad);
+        maxY = Math.max(maxY, p.y + pad);
+      }
+    }
+  }
+  if (!(maxX >= minX)) return null;
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * A 2D affine map: x' = a·x + c·y + e, y' = b·x + d·y + f (canvas `setTransform`
+ * order).
+ */
+export interface Affine {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+}
+
+/**
+ * Map a path through an affine transform — Free Transform Path, and the Move
+ * tool on a path layer. Anchors take the whole map; handles are anchor-relative
+ * vectors, so they take only the linear part. A path can take ANY affine map
+ * exactly (a bezier's control points transform with it), so unlike text a
+ * non-uniform scale or a mirror stays editable. The stroke width follows the
+ * area scale, √|det|.
+ */
+export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
+  const lin = (x: number, y: number): Pt => ({ x: m.a * x + m.c * y, y: m.b * x + m.d * y });
+  const subpaths = spec.subpaths.map((sub) => ({
+    closed: sub.closed,
+    anchors: sub.anchors.map((a) => {
+      const p = lin(a.x, a.y);
+      const out: PathAnchor = { x: p.x + m.e, y: p.y + m.f, kind: a.kind };
+      if (a.inX !== undefined || a.inY !== undefined) {
+        const h = lin(a.inX ?? 0, a.inY ?? 0);
+        out.inX = h.x;
+        out.inY = h.y;
+      }
+      if (a.outX !== undefined || a.outY !== undefined) {
+        const h = lin(a.outX ?? 0, a.outY ?? 0);
+        out.outX = h.x;
+        out.outY = h.y;
+      }
+      return out;
+    }),
+  }));
+  const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+  return {
+    subpaths,
+    ...(spec.stroke ? { stroke: { ...spec.stroke, color: [...spec.stroke.color] as [number, number, number], size: spec.stroke.size * k } } : {}),
+    ...(spec.fill ? { fill: { ...spec.fill, color: [...spec.fill.color] as [number, number, number] } } : {}),
+  };
+}
+
+/**
+ * Every subpath as a closed contour, for the operations that need an area —
+ * Make Selection, Fill Path, the vector mask. Photoshop closes an open path
+ * with a straight line for these, and so do we; a subpath with fewer than 3
+ * distinct points encloses nothing and is skipped.
+ */
+export function pathAreaContours(specs: PathSpec[]): Pt[][] {
+  const out: Pt[][] = [];
+  for (const spec of specs) {
+    for (const sub of spec.subpaths) {
+      if (sub.anchors.length < 2) continue;
+      const poly = flattenSubpath({ ...sub, closed: true }, 2);
+      if (poly.length >= 3) out.push(poly);
+    }
+  }
+  return out;
+}
+
+/**
+ * Photoshop's "Simulate Pressure" for Stroke Path: a pressure per polyline
+ * point that ramps up from the start and back down to the end, so the stroke
+ * tapers at both tips like a hand-drawn line. The taper runs over `fraction`
+ * of the length at each end (capped at `maxTaper` px so a long path doesn't
+ * spend half its length thin), eased with smoothstep, and never quite reaches
+ * zero so the tips still mark.
+ */
+export function simulatedPressure(poly: Pt[], fraction = 0.3, maxTaper = 400, floor = 0.05): number[] {
+  const n = poly.length;
+  if (n === 0) return [];
+  const cum = [0];
+  for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(poly[i].x - poly[i - 1].x, poly[i].y - poly[i - 1].y));
+  const len = cum[n - 1];
+  if (len <= 0) return poly.map(() => 1);
+  const taper = Math.min(len * fraction, maxTaper);
+  const ease = (t: number) => {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  };
+  return cum.map((s) => {
+    const k = Math.min(ease(s / taper), ease((len - s) / taper));
+    return floor + (1 - floor) * k;
+  });
 }

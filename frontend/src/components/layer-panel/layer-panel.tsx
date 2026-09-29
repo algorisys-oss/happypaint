@@ -100,6 +100,7 @@ import {
   type LayerFilterAttr,
   type LayerFilterKind,
 } from '../../state/layer-filter';
+import { setPathMenuAt } from '../../state/path-ops-store';
 import { clipboardNode, copyLayer, pasteClipboard, pasteImageFromSystem, pasteSource } from '../../state/clipboard-store';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
@@ -1702,6 +1703,16 @@ const LayerMenu: Component = () => {
                     />
                   </Show>
                   <Show when={node().paths?.length}>
+                    {/* The Pen's path menu, reachable without the Pen (round 21). */}
+                    <MenuItem
+                      icon={<Spline size={ICON} />}
+                      label="Path operations…"
+                      onSelect={() => {
+                        const at = { x: m().x, y: m().y };
+                        setActiveLayer(node().id);
+                        setPathMenuAt(at);
+                      }}
+                    />
                     <MenuItem
                       icon={<Spline size={ICON} />}
                       label="Convert to paint layer"

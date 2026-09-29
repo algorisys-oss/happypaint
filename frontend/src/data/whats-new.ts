@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.185.0',
+    date: '2026-09-29',
+    title: 'Pen: Shape, Path, Pixels and the path menu',
+    items: [
+      'The Pen has Photoshop’s Shape / Path / Pixels choice. Path makes a bare, editable outline; Pixels paints the path straight onto your layer.',
+      'Right-click with the Pen (or Path ▾): Make Selection, Fill Path, Stroke Path, Create Vector Mask, Free Transform Path and Delete Path.',
+      'Stroke Path traces the path with the Brush, Eraser, Smudge or Mixer — tick Simulate Pressure for tapered ends.',
+      'Moving, scaling, rotating or flipping a path layer keeps it an editable path instead of turning it into pixels.',
+      'Paths drawn with a scattered or jittery brush no longer change their look every time you edit them.',
+    ],
+  },
+  {
     version: '0.184.0',
     date: '2026-09-29',
     title: 'Copy layers, safer switching, fixes',

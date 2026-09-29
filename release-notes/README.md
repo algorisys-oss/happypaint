@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.185.0](0.185.0.md) — Pen: Shape, Path, Pixels and the path menu
 - [0.184.0](0.184.0.md) — Copy layers, safer switching, clipping and noise fixes
 - [0.183.0](0.183.0.md) — Load the Mixer from the canvas
 - [0.182.1](0.182.1.md) — Mixer presets, Trim preview, Portrait/Landscape

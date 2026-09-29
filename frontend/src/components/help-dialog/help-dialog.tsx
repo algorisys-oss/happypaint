@@ -199,7 +199,11 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Backspace', 'Remove the last point · Esc cancels'],
       ['Shift / hold 2nd finger', 'Constrain handles to 45° (or the Constrain toggle)'],
       ['Drag an anchor/handle', 'Reshape a finished path · Alt-click a segment adds a point'],
-      ['Layer menu', '“Convert to paint layer” bakes the path to pixels'],
+      ['Shape / Path / Pixels', 'What a path becomes: a stroked path layer · a bare Work path (outline only) · paint on the active layer'],
+      ['Right-click / Path ▾', 'Make Selection · Fill Path · Stroke Path… (tool + Simulate Pressure) · Create Vector Mask · Free Transform · Delete'],
+      ['Pixels land on', 'The paint layer directly below the path (the menu names it)'],
+      ['Move tool on a path', 'Moves, scales, rotates and flips the path itself — it stays editable'],
+      ['Layer menu', '“Path operations…” opens the same menu · “Convert to paint layer” bakes the path to pixels'],
     ],
   },
   {
