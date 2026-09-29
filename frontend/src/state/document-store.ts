@@ -93,6 +93,11 @@ export interface DocumentHandler {
   /** Encode the live document to a native .happypaint Blob. */
   exportHappyPaint(): Promise<Blob | null>;
   flushSaves(): Promise<void>;
+  /** Write this document for the last time before the editor loads another
+   *  one into the global stores; no autosave after it. False = the save failed. */
+  leaveDocument(): Promise<boolean>;
+  /** Undo `leaveDocument` when the switch is abandoned. */
+  stayOnDocument(): void;
   /** Encode the live document to a .psd Blob (layers, groups, blend modes, masks). */
   exportPsd(): Promise<Blob | null>;
   /** Create a new text (vector/object) layer with one object; returns its id. */
@@ -367,6 +372,15 @@ export const exportHappyPaint = (): Promise<Blob | null> =>
  * to say so.
  */
 export const flushSaves = (): Promise<void> => handler?.flushSaves() ?? Promise.resolve();
+
+/**
+ * Leaving the open document for another one (round 21: switching files could
+ * cut off recent work). The editor awaits this before it touches the stores,
+ * so every way of switching — tab, shortcut, closing a tab, the browser's back
+ * button — saves first. The spinner on the target tab covers the wait.
+ */
+export const leaveDocument = (): Promise<boolean> => handler?.leaveDocument() ?? Promise.resolve(true);
+export const stayOnDocument = (): void => handler?.stayOnDocument();
 
 export const exportPsd = (): Promise<Blob | null> =>
   handler?.exportPsd() ?? Promise.resolve(null);

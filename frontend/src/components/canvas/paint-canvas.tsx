@@ -41,10 +41,14 @@ import {
 } from '../../state/guide-lines';
 import { applyTransform, buildSymmetryTransforms } from '../../engine/brush/symmetry';
 import {
+  clipboardNode,
   clipboardRegion,
+  pasteSource,
+  setClipboardNode,
   registerClipboardHandler,
   setClipboardRegion,
 } from '../../state/clipboard-store';
+import { clipLayerCount } from '../../engine/node-clip';
 import { selectedTransformableIds } from '../../state/layer-selection';
 import {
   boundsCorners,
@@ -1044,7 +1048,39 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       markDirty();
     };
+    const doCopyLayer = (id: string) => {
+      const clip = engine.copyNode(id);
+      if (!clip) return;
+      setClipboardNode(clip);
+      const n = clipLayerCount(clip.root);
+      flashNotice(
+        clip.root.kind === 'group' ? `Copied group (${n} layer${n === 1 ? '' : 's'}) — Paste to place it` : 'Copied layer — Paste to place it',
+        2200,
+      );
+    };
+    const doSelectionToLayer = (cut: boolean) => {
+      if (!engine.hasSelection) {
+        if (!cut && documentState.activeLayerId) {
+          engine.duplicateLayer(documentState.activeLayerId);
+          markDirty();
+        }
+        return;
+      }
+      finalizeMoveSession?.(); // an armed Move session blocks the clear
+      if (engine.selectionToLayer(cut)) markDirty();
+      else flashNotice(cut ? 'Nothing selected to cut on this layer' : 'Nothing selected to copy on this layer', 2200);
+    };
     const doPaste = () => {
+      const src = pasteSource();
+      if (src === 'node') {
+        const clip = clipboardNode()!;
+        if (!engine.pasteNode(clip)) return;
+        if (clip.sourceDocumentId && clip.sourceDocumentId !== engine.documentId) {
+          flashNotice('Pasted from another drawing', 2200);
+        }
+        markDirty();
+        return;
+      }
       const clip = clipboardRegion();
       if (!clip) return;
       engine.pasteRegion(clip);
@@ -1065,7 +1101,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       copy: doCopy,
       cut: doCut,
       paste: doPaste,
-      hasClipboard: () => clipboardRegion() !== null,
+      copyLayer: doCopyLayer,
+      selectionToLayer: doSelectionToLayer,
+      hasClipboard: () => pasteSource() !== null,
     });
 
     // System clipboard / Ctrl+V: prefer a pasted image, else the internal region.
@@ -1084,7 +1122,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
         }
       }
-      if (clipboardRegion()) {
+      if (pasteSource()) {
         e.preventDefault();
         doPaste();
       }
@@ -1806,6 +1844,61 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         await saveQueue.settled();
         await doSave();
       },
+      leaveDocument: async () => {
+        // Called by the editor BEFORE it loads the next document into the
+        // global stores (tool, brush, colour, guides, reference, animation).
+        // Every save of this document reads those stores, so this is the last
+        // moment one can be written correctly — after it, a teardown save
+        // stamped the page you left with the page you opened, and the pending
+        // stroke could be cut off (artist feedback round 21). So: write now,
+        // then take no more saves. `disposing` does exactly that (and writes a
+        // mid-stroke layer rather than waiting for a "later" there isn't).
+        if (disposing) return true;
+        // Wet paint (oils never dry by themselves) is still settling into the
+        // layer; a save now would catch the stroke half-deposited — "appears
+        // cut off". Dry it first, the way undo and export already do.
+        const wasWet = engine.wetActive;
+        engine.dryWet();
+        if (saveTimer !== null) {
+          clearTimeout(saveTimer);
+          saveTimer = null;
+        }
+        const pending = saveQueue.takePending() || wasWet || documentState.saveStatus !== 'saved';
+        disposing = true;
+        left = true;
+        // Nothing drawn from here on would be saved, so don't take it: the
+        // canvas stays on screen until the next drawing has loaded.
+        canvas.style.pointerEvents = 'none';
+        if (wsTimer !== null) {
+          clearTimeout(wsTimer);
+          wsTimer = null;
+        }
+        await saveQueue.settled();
+        if (pending && !(replayActive || replayState.exporting)) {
+          await doSave();
+          if (documentState.saveStatus !== 'saved') {
+            await doSave(); // one immediate retry: a transient failure shouldn't cost the work
+          }
+          if (documentState.saveStatus !== 'saved') {
+            flashNotice(`Couldn't save “${ownName}” before switching — your last changes there may be missing`, 6000);
+            return false;
+          }
+        } else {
+          // Nothing to re-encode, but the view/tool you're leaving it in is
+          // still worth keeping.
+          const ws = captureWorkspace();
+          saveLastUsed(ws);
+          await updateDocumentWorkspace(engine.documentId, ws).catch(() => {});
+        }
+        return true;
+      },
+      stayOnDocument: () => {
+        // The switch didn't happen after all: autosave back on.
+        if (!left) return;
+        left = false;
+        disposing = false;
+        canvas.style.pointerEvents = '';
+      },
       exportHappyPaint: async () => {
         const nodes = await engine.serializeLayersTiled();
         const composite = engine.compositeToCanvas();
@@ -1891,6 +1984,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let savedOnce = false;
     /** Set once cleanup starts — no new save may be scheduled after this. */
     let disposing = false;
+    /** Set by `leaveDocument`: the stores are about to describe another
+     *  document, so nothing here may read them into a save or workspace. */
+    let left = false;
     /**
      * Is a save allowed to *write* right now? A read from a lost or disposed GL
      * context comes back transparent rather than failing, so persisting one
@@ -2036,8 +2132,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const doSave = () => saveQueue.request();
 
     const scheduleSave = () => {
+      // Teardown (or a switch) owns the last write from here on. Checked
+      // before the status: once the store describes the incoming document,
+      // marking it "Unsaved" for a change to this one is wrong.
+      if (disposing) return;
       setSaveStatus('dirty');
-      if (disposing) return; // teardown owns the last write from here on
       if (saveTimer !== null) clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         saveTimer = null;
@@ -2106,7 +2205,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         wsFirstRun = false; // skip the initial mount run
         return;
       }
-      if (replayActive || replayState.exporting) return;
+      if (replayActive || replayState.exporting || left) return;
       if (wsTimer !== null) clearTimeout(wsTimer);
       wsTimer = window.setTimeout(() => {
         wsTimer = null;
@@ -2117,6 +2216,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     });
     onCleanup(() => {
       if (wsTimer !== null) clearTimeout(wsTimer);
+      // Already written by `leaveDocument`, and the stores now hold the next
+      // document's tool and brush — writing them here would hand them to this one.
+      if (left) return;
       // Best-effort final patch so closing the editor keeps the last state.
       const ws = captureWorkspace();
       saveLastUsed(ws);
@@ -6177,6 +6279,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         e.preventDefault();
         return;
       }
+      // Layer via Copy / Cut (Photoshop's Ctrl+J / Shift+Ctrl+J).
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'j' || e.key === 'J')) {
+        doSelectionToLayer(e.shiftKey);
+        e.preventDefault();
+        return;
+      }
       if (e.key === 'Enter') {
         if (canvasResizeState.active) {
           applyCanvasResize();
@@ -6607,7 +6715,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // from a deleted framebuffer comes back transparent, not failed. The
       // switched-away document was written back empty. Wait for the running
       // save first, then write whatever is still pending, and only then dispose.
-      const hadPending = saveTimer !== null || saveQueue.takePending();
+      // Round 21: settle wet paint before the last save, or it is written
+      // half-deposited (a no-op once `leaveDocument` has already dried it).
+      const wasWet = !disposing && engine.wetActive;
+      if (wasWet) engine.dryWet();
+      const hadPending = saveTimer !== null || saveQueue.takePending() || wasWet;
       if (saveTimer !== null) clearTimeout(saveTimer);
       saveTimer = null;
       disposing = true;

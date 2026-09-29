@@ -1,3 +1,5 @@
+import type { NodeClip } from '../engine/node-clip';
+
 /**
  * Clipboard store — dispatches image-insert and copy/cut/paste to the active
  * canvas (which owns the engine). The canvas registers a handler on mount; the
@@ -18,7 +20,13 @@ export interface ClipboardHandler {
   pasteImageFromSystem(): void;
   copy(): void;
   cut(): void;
+  /** Paste whatever was copied last: pixels, or a copied layer/group. */
   paste(): void;
+  /** Copy a layer or group whole (layer menu, round 21). */
+  copyLayer(id: string): void;
+  /** Selected pixels onto a new layer (Ctrl+J), or cut there (Shift+Ctrl+J).
+   *  With no selection, duplicates the active layer, as Photoshop does. */
+  selectionToLayer(cut: boolean): void;
   /** Whether there is something on the internal clipboard (for UI enabling). */
   hasClipboard(): boolean;
 }
@@ -45,10 +53,35 @@ let region: ClipboardRegion | null = null;
 
 export function setClipboardRegion(r: ClipboardRegion | null): void {
   region = r;
+  if (r) last = 'region';
 }
 
 export function clipboardRegion(): ClipboardRegion | null {
   return region;
+}
+
+/**
+ * A copied layer or group (round 21), held beside the pixel clipboard rather
+ * than instead of it: Paste takes whichever was copied LAST, which is what a
+ * single clipboard would do, without one copy throwing the other away.
+ */
+let node: NodeClip | null = null;
+let last: 'region' | 'node' | null = null;
+
+export function setClipboardNode(n: NodeClip | null): void {
+  node = n;
+  if (n) last = 'node';
+}
+
+export function clipboardNode(): NodeClip | null {
+  return node;
+}
+
+/** Which clipboard Paste should use: the most recent copy that still exists. */
+export function pasteSource(): 'region' | 'node' | null {
+  if (last === 'node' && node) return 'node';
+  if (region) return 'region';
+  return node ? 'node' : null;
 }
 
 let handler: ClipboardHandler | null = null;
@@ -63,4 +96,6 @@ export const pasteImageFromSystem = (): void => handler?.pasteImageFromSystem();
 export const copySelection = (): void => handler?.copy();
 export const cutSelection = (): void => handler?.cut();
 export const pasteClipboard = (): void => handler?.paste();
+export const copyLayer = (id: string): void => handler?.copyLayer(id);
+export const selectionToLayer = (cut: boolean): void => handler?.selectionToLayer(cut);
 export const hasClipboard = (): boolean => handler?.hasClipboard() ?? false;

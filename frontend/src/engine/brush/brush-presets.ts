@@ -113,8 +113,13 @@ export interface BrushSettings {
    * Optional canvas grain/texture: pattern id, tile size (doc px), strength, and
    * `move` 0..1 — how much the grain follows the stroke (0 = canvas-fixed paper
    * tooth, 1 = the texture rolls along locked to the brush). Default 0.
+   *
+   * `random` shifts and turns the tile once per stroke, so overlapping
+   * strokes don't line their repeats up (artist feedback round 21). Absent =
+   * fixed to the canvas (paper tooth). Not per dab: a different sample at
+   * every overlapping dab fills the tooth in and the texture disappears.
    */
-  grain?: { id: string; scale: number; strength: number; move?: number };
+  grain?: { id: string; scale: number; strength: number; move?: number; random?: boolean };
   /**
    * How strongly the DOCUMENT paper's tooth bites this brush (0..1, default 1).
    * Scales the doc-paper strength the stamp shader thresholds against; 0 skips

@@ -9,6 +9,9 @@ export interface GrainDraw {
   pattern: GrainPattern;
   scale: number;
   strength: number;
+  /** Turn the grain's tile by this much (radians) — set per stroke by random
+   *  grain placement so overlapping strokes don't line their tiles up. */
+  rot?: number;
 }
 
 /**
@@ -91,6 +94,7 @@ uniform sampler2D u_grain;    // tileable grain pattern
 uniform float u_grainMode;    // 1.0 = modulate coverage by the grain
 uniform float u_grainScale;   // doc px per grain tile
 uniform float u_grainStrength;
+uniform vec2 u_grainRot;      // (cos, sin) of the grain tile's turn
 uniform sampler2D u_maskTip;  // dual-brush mask (a second image tip)
 uniform float u_maskMode2;    // 1.0 = carve coverage by the mask tip
 uniform float u_maskStrength; // 0..1 blend amount
@@ -171,7 +175,9 @@ void main() {
     // layer, filling the tooth like real graphite being worked in.
     // Subtract the per-dab offset so the tooth can follow the stroke (rolling
     // grain) — zero offset = canvas-fixed paper tooth.
-    float g = texture(u_grain, (v_docPos - v_grainOff) / u_grainScale).r;
+    vec2 gp = v_docPos - v_grainOff;
+    gp = vec2(u_grainRot.x * gp.x - u_grainRot.y * gp.y, u_grainRot.y * gp.x + u_grainRot.x * gp.y);
+    float g = texture(u_grain, gp / u_grainScale).r;
     a *= max(smoothstep(u_grainStrength - 0.25, u_grainStrength + 0.05, g), 0.12);
   }
   if (u_paperMode > 0.5) {
@@ -270,6 +276,7 @@ export class StampRenderer {
   private readonly uGrain: WebGLUniformLocation | null;
   private readonly uGrainMode: WebGLUniformLocation | null;
   private readonly uGrainScale: WebGLUniformLocation | null;
+  private readonly uGrainRot: WebGLUniformLocation | null;
   private readonly uGrainStrength: WebGLUniformLocation | null;
   private readonly uMaskTip: WebGLUniformLocation | null;
   private readonly uMaskMode2: WebGLUniformLocation | null;
@@ -311,6 +318,7 @@ export class StampRenderer {
     this.uGrain = gl.getUniformLocation(this.program, 'u_grain');
     this.uGrainMode = gl.getUniformLocation(this.program, 'u_grainMode');
     this.uGrainScale = gl.getUniformLocation(this.program, 'u_grainScale');
+    this.uGrainRot = gl.getUniformLocation(this.program, 'u_grainRot');
     this.uGrainStrength = gl.getUniformLocation(this.program, 'u_grainStrength');
     this.uMaskTip = gl.getUniformLocation(this.program, 'u_maskTip');
     this.uMaskMode2 = gl.getUniformLocation(this.program, 'u_maskMode2');
@@ -428,6 +436,8 @@ export class StampRenderer {
     gl.uniform1f(this.uGrainMode, grainTexture ? 1 : 0);
     gl.uniform1f(this.uGrainScale, grain ? Math.max(1, grain.scale) : 1);
     gl.uniform1f(this.uGrainStrength, grain ? grain.strength : 0);
+    const grot = grain?.rot ?? 0;
+    gl.uniform2f(this.uGrainRot, Math.cos(grot), Math.sin(grot));
     gl.uniform1i(this.uGrain, 3);
     gl.uniform1f(this.uMaskMode2, maskTexture ? 1 : 0);
     gl.uniform1f(this.uMaskStrength, maskStrength);

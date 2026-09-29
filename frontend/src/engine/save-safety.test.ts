@@ -89,7 +89,19 @@ describe('save safety — the canvas', () => {
 
   test('teardown stops new saves being scheduled behind it', () => {
     expect(canvasSrc).toContain('disposing = true;');
-    expect(canvasSrc).toContain('if (disposing) return; // teardown owns the last write from here on');
+    // And before the status is touched: once a switch has handed the store to
+    // the next drawing, "Unsaved" for this one would land on that one (round 21).
+    expect(canvasSrc).toMatch(/const scheduleSave = \(\) => \{[^}]*if \(disposing\) return;\s*setSaveStatus\('dirty'\);/);
+  });
+
+  test('a switch saves the drawing it leaves before the next one loads (round 21)', () => {
+    const editorSrc = readFileSync(join(import.meta.dir, '..', 'routes/editor.tsx'), 'utf8');
+    const load = editorSrc.slice(editorSrc.indexOf('async function loadDoc('), editorSrc.indexOf('async function applyLoadedDoc('));
+    expect(load).toContain('await leaveDocument()');
+    // Wet paint is dried before that save, or it is written half-settled.
+    const leave = canvasSrc.slice(canvasSrc.indexOf('leaveDocument: async () => {'));
+    expect(leave.indexOf('engine.dryWet()')).toBeGreaterThan(-1);
+    expect(leave.indexOf('engine.dryWet()')).toBeLessThan(leave.indexOf('await doSave()'));
   });
 
   test('autosave is barred while a context restore is reloading the pixels', () => {

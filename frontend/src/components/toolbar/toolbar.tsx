@@ -15,6 +15,9 @@ import Crosshair from 'lucide-solid/icons/crosshair';
 import Eye from 'lucide-solid/icons/eye';
 import ImagePlus from 'lucide-solid/icons/image-plus';
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste';
+import ClipboardCopy from 'lucide-solid/icons/clipboard-copy';
+import Scissors from 'lucide-solid/icons/scissors';
+import LayersPlus from 'lucide-solid/icons/layers-plus';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import BoxSelect from 'lucide-solid/icons/box-select';
 import Contrast from 'lucide-solid/icons/contrast';
@@ -91,6 +94,7 @@ import {
   setGrainScale,
   setGrainStrength,
   setGrainMove,
+  setGrainRandom,
   setPaperResponse,
   setMaskTip,
   setMaskStrength,
@@ -252,7 +256,14 @@ import {
   toggleToolbarOrientation,
   uiState,
 } from '../../state/ui-store';
-import { insertImageFile, pasteImageFromSystem } from '../../state/clipboard-store';
+import {
+  copySelection,
+  hasClipboard,
+  insertImageFile,
+  pasteClipboard,
+  pasteImageFromSystem,
+  selectionToLayer,
+} from '../../state/clipboard-store';
 import { applyPanelDrop, dockTabDropSide, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -1334,6 +1345,18 @@ const BrushControls: Component = () => {
               onInput={(e) => setGrainMove(Number(e.currentTarget.value) / 100)}
             />
             <span class="toolbar__value">{Math.round(brushState.grainMove * 100)}%</span>
+          </label>
+          <label
+            class="brush-panel__row"
+            data-tip="Shift and turn the texture at random for every stroke, so overlapping strokes don't line up its repeat. Off = the texture stays fixed to the canvas, like a paper tooth"
+          >
+            <span class="brush-panel__name">Random</span>
+            <input
+              type="checkbox"
+              checked={brushState.grainRandom}
+              onChange={(e) => setGrainRandom(e.currentTarget.checked)}
+            />
+            <span class="toolbar__value">per stroke</span>
           </label>
         </Show>
         <label
@@ -2623,6 +2646,46 @@ const Toolbar: Component<{
             onClick={() => clearSelection()}
           >
             <X size={ICON_SIZE} />
+          </button>
+        </div>
+        {/* What to DO with the selection (round 21: copy/paste a lasso'd part
+            "still hasn't been added" — it had, but only as Ctrl+C/V and the
+            three-finger swipe, which read as missing without a button). */}
+        <div class="toolbar__group" role="group" aria-label="Selection contents">
+          <button
+            class="button button--icon"
+            data-tip="Copy the selection to a new layer (Ctrl+J)"
+            aria-label="Copy selection to new layer"
+            disabled={!selectionState.active}
+            onClick={() => selectionToLayer(false)}
+          >
+            <LayersPlus size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Cut the selection to a new layer (Shift+Ctrl+J)"
+            aria-label="Cut selection to new layer"
+            disabled={!selectionState.active}
+            onClick={() => selectionToLayer(true)}
+          >
+            <Scissors size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Copy (Ctrl+C)"
+            aria-label="Copy selection"
+            disabled={!selectionState.active}
+            onClick={() => copySelection()}
+          >
+            <ClipboardCopy size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Paste as a new layer (Ctrl+V)"
+            aria-label="Paste"
+            onClick={() => (hasClipboard() ? pasteClipboard() : flashNotice('Nothing copied yet', 1800))}
+          >
+            <ClipboardPaste size={ICON_SIZE} />
           </button>
         </div>
         {/* How far one Expand / Contract / Smooth click moves the edge.

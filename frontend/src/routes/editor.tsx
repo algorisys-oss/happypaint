@@ -55,7 +55,7 @@ import {
 import StatusBar from '../components/status-bar/status-bar';
 import Toolbar from '../components/toolbar/toolbar';
 import type { InitialNode } from '../engine/paint-engine';
-import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, flushSaves, setDocumentName, setOpenDocument } from '../state/document-store';
+import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
@@ -166,6 +166,22 @@ interface LoadedDoc {
 async function loadDoc(id: string): Promise<LoadedDoc | null> {
   const stored = await getDocument(id);
   if (!stored) return null;
+  // Save the drawing being left while the stores still describe it — the
+  // lines below replace its tool, brush, colour and reference, and the canvas
+  // showing it is still mounted (round 21: switching files lost recent work).
+  const leaving = documentState.documentId !== null && documentState.documentId !== id;
+  if (leaving) await leaveDocument();
+  try {
+    return await applyLoadedDoc(stored);
+  } catch (err) {
+    if (leaving) stayOnDocument();
+    throw err;
+  }
+}
+
+async function applyLoadedDoc(
+  stored: NonNullable<Awaited<ReturnType<typeof getDocument>>>,
+): Promise<LoadedDoc | null> {
   // Restore the document's reference image + view state (global store).
   void loadReference(stored.data.reference);
 

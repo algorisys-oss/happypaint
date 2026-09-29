@@ -43,9 +43,17 @@ describe('object-spec carriers', () => {
    * The four layer operations that reframe, copy or destroy a layer's identity.
    * Each one used to name `texts` by hand; none may name it by hand again.
    */
+  /** Duplicate copies a layer's properties through `copyLayerProps` /
+   *  `copyGroupProps` (shared with pasting a copied layer, round 21), so its
+   *  body is read together with theirs. */
+  const bodyOf = (name: string) =>
+    name === 'duplicateLayer'
+      ? methodBody(engine, 'duplicateLayer') + methodBody(engine, 'copyLayerProps') + methodBody(engine, 'copyGroupProps')
+      : methodBody(engine, name);
+
   for (const name of ['duplicateLayer', 'mergeDown', 'resizeCanvas', 'scaleImage']) {
     test(`${name} goes through object-specs instead of naming a field by hand`, () => {
-      const body = methodBody(engine, name);
+      const body = bodyOf(name);
       // `.texts` / `.paths` / `texts:` are how the old hand-written copies read.
       const handWritten = body.match(/\b(?:layer|lower|upper|source|copy|s|t|n)\.(?:texts|paths)\b|\b(?:texts|paths):/g);
       expect(handWritten ?? []).toEqual([]);
@@ -66,7 +74,7 @@ describe('object-spec carriers', () => {
    * be handled, so this pins the two lists against each other.
    */
   test('duplicateLayer carries every field that defines a layer', () => {
-    const body = methodBody(engine, 'duplicateLayer');
+    const body = bodyOf('duplicateLayer');
     const handled: Record<string, RegExp> = {
       visible: /copy\.visible =/,
       opacity: /copy\.opacity =/,
@@ -90,7 +98,7 @@ describe('object-spec carriers', () => {
       colorLabel: /labelMetaOf\(source\)/,
       // Groups duplicate too since v0.179.0, so the group-only fields are no
       // longer out of scope — they ride the same one-place carriers.
-      animTrack: /Object\.assign\(groupCopy, animMetaOf\(source\)/,
+      animTrack: /Object\.assign\(copy, animMetaOf\(source\), panelMetaOf/,
       children: /groupCopy\.children = source\.children\.map\(/,
       panel: /panelMetaOf\(source\)/,
       collapsed: /labelMetaOf\(source\)/,
@@ -104,6 +112,16 @@ describe('object-spec carriers', () => {
     expect(fields.length).toBeGreaterThan(10);
     const unhandled = fields.filter((f) => !handled[f] || !handled[f].test(body));
     expect(unhandled).toEqual([]);
+  });
+
+  test('pasting a copied layer or group uses the same property carriers (round 21)', () => {
+    const body = methodBody(engine, 'pasteNode');
+    expect(body).toMatch(/this\.copyLayerProps\(layer, c\.props\)/);
+    expect(body).toMatch(/this\.copyGroupProps\(group, c\.props\)/);
+    expect(body).toMatch(/layer\.maskActive = /);
+    expect(body).toMatch(/layer\.maskEnabled = /);
+    // And the copy keeps the specs detached from the source layer.
+    expect(methodBody(engine, 'copyNode')).toMatch(/setObjectSpecs\(props, cloneObjectSpecs\(node\)\)/);
   });
 
   test('every object-spec helper the engine imports actually exists', () => {

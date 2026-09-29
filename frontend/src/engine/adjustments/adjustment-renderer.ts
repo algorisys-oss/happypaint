@@ -777,19 +777,30 @@ const NOISE_SRC = `${HEAD}
 uniform float u_amount; // 0..1
 uniform float u_mono;   // 0 or 1
 uniform float u_seed;
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7)) + u_seed) * 43758.5453);
+// Integer hash (PCG, Jarzynski & Olano 2020) on the pixel's integer position.
+// The old fract(sin(dot(p, k)) * 43758.5) hash fed sin() arguments in the
+// millions on a big canvas, where GPU sin() loses precision and the "noise"
+// shows as a diagonal lattice (artist feedback round 21). This one has no
+// period at any canvas size, and each channel is its own draw.
+uint pcg(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+float rnd(uvec2 p, uint k) {
+  return float(pcg(p.x ^ pcg(p.y ^ pcg(k)))) * (1.0 / 4294967296.0);
 }
 void main() {
   vec4 s = texture(u_src, v_uv);
   float a = s.a;
   vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
+  uvec2 px = uvec2(gl_FragCoord.xy);
+  uint seed = uint(u_seed) * 3u;
   vec3 n;
   if (u_mono > 0.5) {
-    float m = hash(gl_FragCoord.xy) - 0.5;
-    n = vec3(m);
+    n = vec3(rnd(px, seed) - 0.5);
   } else {
-    n = vec3(hash(gl_FragCoord.xy), hash(gl_FragCoord.xy + 7.0), hash(gl_FragCoord.xy + 13.0)) - 0.5;
+    n = vec3(rnd(px, seed), rnd(px, seed + 1u), rnd(px, seed + 2u)) - 0.5;
   }
   rgb = clamp(rgb + n * u_amount, 0.0, 1.0);
   outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());

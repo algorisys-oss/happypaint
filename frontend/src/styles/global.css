@@ -585,18 +585,36 @@ body {
   opacity: 0.85;
 }
 
-.preset-card__remove {
+/* Rename + remove on a saved card, top-right, clear of the text. */
+.preset-card:has(.preset-card__actions) {
+  padding-right: 2.2rem;
+}
+
+.preset-card__actions {
   position: absolute;
   top: 1px;
   right: 3px;
+  display: flex;
+  gap: 4px;
+}
+
+.preset-card__action {
   padding: 0 2px;
   color: var(--fg-muted);
   font-size: 0.7rem;
   line-height: 1;
 }
 
-.preset-card__remove:hover {
+.preset-card__action:hover {
   color: var(--accent);
+}
+
+/* A saved card while its name is typed: same box, a text field. */
+.preset-card__rename {
+  cursor: text;
+  width: 10rem;
+  border-color: var(--accent);
+  font-size: 0.82rem;
 }
 
 /* Pixels / cm / inches together, so no one has to switch units to compare. */

@@ -76,6 +76,7 @@ import { createStrokeSampler } from './stroke/stroke';
 import type { PathSpec, Subpath } from './stroke/bezier-path';
 import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
 import { labelMetaOf } from './label-meta';
+import { fitMaskToSize, type ClipNode, type NodeClip } from './node-clip';
 import { PanelRenderer } from './panel/panel-renderer';
 import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPolygonByLine } from './panel/panel-geometry';
 
@@ -4854,6 +4855,31 @@ export class PaintEngine {
     });
   }
 
+  /**
+   * The selected pixels of the active layer onto a new layer just above it —
+   * Photoshop's Layer via Copy (Ctrl+J) and, with `cut`, Layer via Cut
+   * (Shift+Ctrl+J); Procreate's "Copy & Paste". One undo step, and the
+   * clipboard is left alone (round 21: "copy the selected part as a separate
+   * element"). Returns the new layer's id, or null when nothing is selected
+   * there.
+   */
+  selectionToLayer(cut: boolean): string | null {
+    if (this.contextLost || this.activeStroke || !this.selectionBase) return null;
+    const source = this.activeLayer();
+    if (!source || (cut && source.locked)) return null;
+    const region = this.copyRegion();
+    if (!region) return null;
+    let id: string | null = null;
+    this.history.transact(() => {
+      if (cut) this.clearLayer(source.id);
+      this.addFilledLayer(cut ? 'Layer via Cut' : 'Layer via Copy', (layer) => {
+        id = layer.id;
+        this.writeLayerRegion(layer, region.rect, region.pixels);
+      });
+    });
+    return id;
+  }
+
   /** Crop/convert a copied region so it can be written into THIS document. */
   private fitRegionToDoc(region: {
     rect: Rect;
@@ -5439,36 +5465,7 @@ export class PaintEngine {
     const cloneLayer = (source: Layer, name: string): Layer => {
       const copy = createLayer(gl, this.doc.width, this.doc.height, name, undefined, takeId());
       cloneIds.push(copy.id);
-      copy.visible = source.visible;
-      copy.opacity = source.opacity;
-      copy.blendMode = source.blendMode;
-      copy.clipped = source.clipped;
-      copy.locked = source.locked;
-      copy.alphaLock = source.alphaLock;
-      copy.metallic = source.metallic;
-      copy.inheritAlpha = source.inheritAlpha;
-      // Animation metadata rides on the node, and a duplicated sheet is a sheet:
-      // without this, `duplicateFrames` reset every copy's hold to 1 column and
-      // dropped its background/foreground role. One place, per `animation-meta.ts`.
-      // Same argument for the colour label: a copy of a red layer is red, and
-      // losing it here is how a labelled stack decays back into an unlabelled one.
-      Object.assign(copy, animMetaOf(source), labelMetaOf(source));
-      // Object specs decide the layer's *kind*, so the copy needs them or a
-      // duplicated text/path layer comes back as plain pixels with painting
-      // re-enabled. Deep-copied: the two layers must edit independently.
-      setObjectSpecs(copy, cloneObjectSpecs(source));
-      // An adjustment layer's recipe IS its content — it owns no pixels, so a copy
-      // without it is a blank normal layer. The params are deep-copied through JSON
-      // (they are plain data by construction, and carry nested arrays — curves,
-      // gradient stops, colour samples — that a spread would share between the two
-      // layers); JSON rather than `structuredClone` because a params object that
-      // reached the engine from the UI may be a Solid store proxy, which throws.
-      if (source.adjustmentKind) {
-        copy.adjustmentKind = source.adjustmentKind;
-        copy.adjustmentParams = source.adjustmentParams
-          ? (JSON.parse(JSON.stringify(source.adjustmentParams)) as AdjustmentParams)
-          : undefined;
-      }
+      this.copyLayerProps(copy, source);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.framebuffer);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, copy.framebuffer);
       gl.blitFramebuffer(
@@ -5495,13 +5492,7 @@ export class PaintEngine {
       if (!isGroup(source)) return cloneLayer(source, name);
       const groupCopy = createGroup(name, takeId());
       cloneIds.push(groupCopy.id);
-      groupCopy.visible = source.visible;
-      groupCopy.opacity = source.opacity;
-      groupCopy.blendMode = source.blendMode;
-      // The group-only carriers: the animation TRACK flag and its hold, the
-      // panel recipe, the colour label, the collapsed fold. Spread from the
-      // one-place helpers for the same reason a layer's are.
-      Object.assign(groupCopy, animMetaOf(source), panelMetaOf(source), labelMetaOf(source));
+      this.copyGroupProps(groupCopy, source);
       // Children keep their own names — only the root of the duplicate is "copy".
       groupCopy.children = source.children.map((child) => cloneNode(child, child.name));
       return groupCopy;
@@ -5529,6 +5520,156 @@ export class PaintEngine {
       },
     });
     this.layersChanged();
+  }
+
+  /**
+   * Everything that makes a layer look and behave the way it does, apart from
+   * its pixels, mask and relief: shared by Duplicate and by pasting a copied
+   * layer or group (round 21), so the two can't drift apart.
+   */
+  private copyLayerProps(copy: Layer, source: Layer): void {
+    copy.visible = source.visible;
+    copy.opacity = source.opacity;
+    copy.blendMode = source.blendMode;
+    copy.clipped = source.clipped;
+    copy.locked = source.locked;
+    copy.alphaLock = source.alphaLock;
+    copy.metallic = source.metallic;
+    copy.inheritAlpha = source.inheritAlpha;
+    // Animation metadata rides on the node, and a duplicated sheet is a sheet:
+    // without this, `duplicateFrames` reset every copy's hold to 1 column and
+    // dropped its background/foreground role. One place, per `animation-meta.ts`.
+    // Same argument for the colour label: a copy of a red layer is red, and
+    // losing it here is how a labelled stack decays back into an unlabelled one.
+    Object.assign(copy, animMetaOf(source), labelMetaOf(source));
+    // Object specs decide the layer's *kind*, so the copy needs them or a
+    // duplicated text/path layer comes back as plain pixels with painting
+    // re-enabled. Deep-copied: the two layers must edit independently.
+    setObjectSpecs(copy, cloneObjectSpecs(source));
+    // An adjustment layer's recipe IS its content — it owns no pixels, so a copy
+    // without it is a blank normal layer. The params are deep-copied through JSON
+    // (they are plain data by construction, and carry nested arrays — curves,
+    // gradient stops, colour samples — that a spread would share between the two
+    // layers); JSON rather than `structuredClone` because a params object that
+    // reached the engine from the UI may be a Solid store proxy, which throws.
+    if (source.adjustmentKind) {
+      copy.adjustmentKind = source.adjustmentKind;
+      copy.adjustmentParams = source.adjustmentParams
+        ? (JSON.parse(JSON.stringify(source.adjustmentParams)) as AdjustmentParams)
+        : undefined;
+    }
+  }
+
+  /**
+   * Copy a layer or a whole group to a detached {@link NodeClip} (round 21:
+   * "Copy layer" / "Copy group"). Pixels are read back and cropped to each
+   * layer's content, so a big group of mostly-empty layers stays small; masks
+   * are kept whole. Nothing in the clip points at GL, so it outlives this
+   * document and pastes into another one.
+   */
+  copyNode(id: string): NodeClip | null {
+    if (this.contextLost) return null;
+    const loc = this.findNode(id);
+    if (!loc) return null;
+    const { width: w, height: h } = this.doc;
+    const snap = (node: LayerNode): ClipNode => {
+      if (isGroup(node)) {
+        // Groups own no GL resources: plain data, so a JSON round trip is a
+        // safe deep copy (panel recipes carry nested arrays).
+        const props = JSON.parse(JSON.stringify({ ...node, children: [] })) as LayerGroup;
+        return { kind: 'group', props, children: node.children.map(snap) };
+      }
+      const props = {
+        ...node,
+        texture: null,
+        framebuffer: null,
+        maskTexture: undefined,
+        maskFramebuffer: undefined,
+      } as unknown as Layer;
+      setObjectSpecs(props, cloneObjectSpecs(node));
+      if (node.adjustmentParams) {
+        props.adjustmentParams = JSON.parse(JSON.stringify(node.adjustmentParams)) as AdjustmentParams;
+      }
+      let rect: Rect | null = null;
+      let pixels: Uint8Array | Float32Array | null = null;
+      if (!node.adjustmentKind) {
+        const full = this.readLayerRegion(node, this.fullRect());
+        rect = contentBounds(full, w, h);
+        if (rect) pixels = extractRegion(full, w, rect);
+      }
+      return { kind: 'layer', props, rect, pixels, mask: this.snapshotLayerMask(node) };
+    };
+    return { root: snap(loc.node), width: w, height: h, sourceDocumentId: this.documentId };
+  }
+
+  /**
+   * Paste a copied layer or group above the active layer, as one undoable
+   * step. Pixels land where they were (cropped into bounds and converted to
+   * this document's depth, like a pixel paste); masks are fitted to this
+   * canvas. Returns the new root's id.
+   */
+  pasteNode(clip: NodeClip): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const loc = this.findNode(this.activeLayerId);
+    const parentId = loc?.parent?.id ?? null;
+    const index = loc ? loc.index + 1 : this.doc.layers.length;
+    const container = this.containerOf(parentId);
+    if (!container) return null;
+    const { width: w, height: h } = this.doc;
+    const wantFloat = isFloatColor(this.gl);
+    const made: Array<{ layer: Layer; pixels: Uint8Array | Float32Array; mask: Uint8Array | Float32Array | null }> = [];
+    const build = (c: ClipNode): LayerNode => {
+      if (c.kind === 'group') {
+        const group = createGroup(c.props.name);
+        this.copyGroupProps(group, c.props);
+        group.children = c.children.map(build);
+        return group;
+      }
+      const layer = createLayer(this.gl, w, h, c.props.name);
+      this.copyLayerProps(layer, c.props);
+      if (c.rect && c.pixels) {
+        const fitted = this.fitRegionToDoc({ rect: c.rect, pixels: c.pixels });
+        if (fitted) this.writeLayerRegion(layer, fitted.rect, fitted.pixels);
+      }
+      let mask: Uint8Array | Float32Array | null = null;
+      if (c.mask) {
+        mask = fitMaskToSize(c.mask, clip.width, clip.height, w, h, wantFloat);
+        this.materializeMask(layer, mask);
+        layer.maskActive = c.props.maskActive;
+        layer.maskEnabled = c.props.maskEnabled;
+      }
+      made.push({ layer, pixels: this.readLayerRegion(layer, this.fullRect()), mask });
+      return layer;
+    };
+    const root = build(clip.root);
+    container.splice(index, 0, root);
+    this.activeLayerId = root.id;
+    this.history.push({
+      bytes: made.reduce((n, m) => n + m.pixels.byteLength + (m.mask?.byteLength ?? 0), 64),
+      undo: () => {
+        for (const m of made) destroyLayer(this.gl, m.layer);
+        this.removeNode(root.id);
+      },
+      redo: () => {
+        for (const m of made) this.reviveLayer(m.layer, m.pixels, m.mask);
+        this.containerOf(parentId)?.splice(index, 0, root);
+        this.activeLayerId = root.id;
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+    return root.id;
+  }
+
+  /** The group counterpart of {@link copyLayerProps}. */
+  private copyGroupProps(copy: LayerGroup, source: LayerGroup): void {
+    copy.visible = source.visible;
+    copy.opacity = source.opacity;
+    copy.blendMode = source.blendMode;
+    // The group-only carriers: the animation TRACK flag and its hold, the
+    // panel recipe, the colour label, the collapsed fold. Spread from the
+    // one-place helpers for the same reason a layer's are.
+    Object.assign(copy, animMetaOf(source), panelMetaOf(source), labelMetaOf(source));
   }
 
   /**

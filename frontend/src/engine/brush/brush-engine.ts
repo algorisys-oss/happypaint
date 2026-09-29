@@ -95,6 +95,8 @@ export class BrushEngine {
   private grainMove = 0;
   /** Stroke origin for the rolling-grain offset (first dab's sample point). */
   private grainOrigin: { x: number; y: number } | null = null;
+  /** Per-stroke random grain offset (doc px); 0 unless placement is random. */
+  private grainShift = { x: 0, y: 0 };
   private maskTip: BrushTip | null = null;
   private maskStrength = 0;
   private color: Rgb = [0, 0, 0];
@@ -176,6 +178,14 @@ export class BrushEngine {
     this.grain = gp ? { pattern: gp, scale: brush.grain!.scale, strength: brush.grain!.strength } : null;
     this.grainMove = gp ? Math.min(1, Math.max(0, brush.grain!.move ?? 0)) : 0;
     this.grainOrigin = null;
+    // Random grain placement. Draws from the stroke RNG only when it's on, so
+    // strokes recorded without it replay exactly as before.
+    this.grainShift = { x: 0, y: 0 };
+    if (this.grain && brush.grain!.random) {
+      const tile = Math.max(1, this.grain.scale);
+      this.grainShift = { x: this.rng() * tile, y: this.rng() * tile };
+      this.grain.rot = this.rng() * Math.PI * 2;
+    }
     // Dual-brush mask: only image tips carve (auto shapes have no texture).
     const mt = brush.maskTip && brush.maskTip.strength > 0 ? getTip(brush.maskTip.id) : null;
     this.maskTip = mt && mt.kind === 'image' ? mt : null;
@@ -432,12 +442,12 @@ export class BrushEngine {
       // Rolling grain: offset the tooth by how far this dab has travelled from
       // the stroke origin (× move). 0 = canvas-fixed; 1 = the texture locks to
       // the brush and rolls along. Uses the pre-scatter sample point for travel.
-      let gx = 0;
-      let gy = 0;
+      let gx = this.grainShift.x;
+      let gy = this.grainShift.y;
       if (this.grainMove > 0) {
         if (!this.grainOrigin) this.grainOrigin = { x: s.x, y: s.y };
-        gx = (s.x - this.grainOrigin.x) * this.grainMove;
-        gy = (s.y - this.grainOrigin.y) * this.grainMove;
+        gx += (s.x - this.grainOrigin.x) * this.grainMove;
+        gy += (s.y - this.grainOrigin.y) * this.grainMove;
       }
 
       // Write one dab at `rot` through every symmetry transform (identity

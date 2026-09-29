@@ -4,6 +4,7 @@ import { Portal } from 'solid-js/web';
 import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line';
 import BoxSelect from 'lucide-solid/icons/box-select';
 import Check from 'lucide-solid/icons/check';
+import ClipboardCopy from 'lucide-solid/icons/clipboard-copy';
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste';
 import Contrast from 'lucide-solid/icons/contrast';
 import CopyPlus from 'lucide-solid/icons/copy-plus';
@@ -99,7 +100,7 @@ import {
   type LayerFilterAttr,
   type LayerFilterKind,
 } from '../../state/layer-filter';
-import { pasteImageFromSystem } from '../../state/clipboard-store';
+import { clipboardNode, copyLayer, pasteClipboard, pasteImageFromSystem, pasteSource } from '../../state/clipboard-store';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -250,7 +251,10 @@ const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField
   {
     kind: 'noise',
     label: 'Noise',
-    fields: [{ key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 }],
+    fields: [
+      { key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 },
+      { type: 'check', key: 'mono', label: 'Monochromatic' },
+    ],
   },
   {
     kind: 'chromatic-aberration',
@@ -1625,6 +1629,30 @@ const LayerMenu: Component = () => {
                   label={node().kind === 'group' ? 'Duplicate group' : 'Duplicate'}
                   onSelect={() => duplicateLayer(node().id)}
                 />
+                {/* Copy / Paste a whole layer or group (round 21): Duplicate
+                    only works in place, this goes to another spot or another
+                    drawing, keeping blend mode, mask and every layer inside. */}
+                <MenuItem
+                  icon={<ClipboardCopy size={ICON} />}
+                  label={node().kind === 'group' ? 'Copy group' : 'Copy layer'}
+                  onSelect={() => copyLayer(node().id)}
+                />
+                <Show when={pasteSource()}>
+                  {(src) => (
+                    <MenuItem
+                      icon={<ClipboardPaste size={ICON} />}
+                      label={
+                        src() === 'node'
+                          ? clipboardNode()?.root.kind === 'group' ? 'Paste group above' : 'Paste layer above'
+                          : 'Paste pixels above'
+                      }
+                      onSelect={() => {
+                        setActiveLayer(node().id);
+                        pasteClipboard();
+                      }}
+                    />
+                  )}
+                </Show>
                 <Show when={node().kind === 'layer'}>
                   <MenuItem
                     icon={node().locked ? <LockOpen size={ICON} /> : <Lock size={ICON} />}
@@ -1634,7 +1662,7 @@ const LayerMenu: Component = () => {
                   <Show when={clipboardReadSupported}>
                     <MenuItem
                       icon={<ClipboardPaste size={ICON} />}
-                      label="Paste from clipboard"
+                      label="Paste image from clipboard"
                       onSelect={() => pasteImageFromSystem()}
                     />
                   </Show>

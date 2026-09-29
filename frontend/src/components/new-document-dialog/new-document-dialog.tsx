@@ -19,6 +19,8 @@ import RectangleVertical from 'lucide-solid/icons/rectangle-vertical';
  */
 
 import { PAPER_PRESETS } from '../../utils/paper-presets';
+import type { SizePreset } from './saved-presets';
+import { addSavedPreset, removeSavedPreset, renameSavedPreset, savedPresetId } from './saved-presets';
 
 export interface NewDocumentSpec {
   name: string;
@@ -106,13 +108,6 @@ const clampDpi = (v: number) =>
  */
 type PresetTab = 'print' | 'screen' | 'saved';
 
-interface SizePreset {
-  id: string;
-  name: string;
-  width: number;
-  height: number;
-  dpi: number;
-}
 
 const PRINT_PRESETS: SizePreset[] = [
   { id: 'a4-300', name: 'A4', width: 2480, height: 3508, dpi: 300 },
@@ -235,25 +230,31 @@ const NewDocumentDialog: Component<{
     setHeight(w);
   };
 
+  const commitSaved = (next: SizePreset[]) => {
+    setSaved(next);
+    persistSaved(next);
+  };
+
+  // The saved card whose name is being typed, if any. A fresh save opens its
+  // name field straight away (artist feedback round 21: saved sizes couldn't be
+  // named). The name is optional — leave it empty and the card reads W × H.
+  const [editingId, setEditingId] = createSignal<string | null>(null);
+
   const saveCurrent = () => {
     const w = widthPx();
     const h = heightPx();
     const d = clampDpi(dpi());
-    // No name: the card's meta line already reads "W × H · DPI", and a
-    // generated name would just repeat it.
-    const entry: SizePreset = { id: `s${w}x${h}@${d}`, name: '', width: w, height: h, dpi: d };
-    // Same size + DPI twice is a no-op rather than a duplicate row.
-    const next = [entry, ...saved().filter((p) => p.id !== entry.id)].slice(0, 12);
-    setSaved(next);
-    persistSaved(next);
+    commitSaved(addSavedPreset(saved(), w, h, d));
     setTab('saved');
+    setEditingId(savedPresetId(w, h, d));
   };
 
-  const removeSaved = (id: string) => {
-    const next = saved().filter((p) => p.id !== id);
-    setSaved(next);
-    persistSaved(next);
+  const renameSaved = (id: string, name: string) => {
+    commitSaved(renameSavedPreset(saved(), id, name));
+    setEditingId(null);
   };
+
+  const removeSaved = (id: string) => commitSaved(removeSavedPreset(saved(), id));
 
   // Creating a document writes to IndexedDB and then navigates, which takes a
   // moment on a big canvas — and the dialog only closes because the gallery
@@ -335,6 +336,26 @@ const NewDocumentDialog: Component<{
           <div class="dialog__presets">
             <For each={presets()}>
               {(p) => (
+                <Show
+                  when={editingId() !== p.id}
+                  fallback={
+                    <input
+                      class="preset-card preset-card__rename"
+                      value={p.name}
+                      placeholder={`${p.width} × ${p.height}`}
+                      aria-label="Preset name"
+                      maxLength={40}
+                      ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
+                      onKeyDown={(e) => {
+                        // Enter here names the preset; it must not also Create.
+                        e.stopPropagation();
+                        if (e.key === 'Enter') renameSaved(p.id, e.currentTarget.value);
+                        else if (e.key === 'Escape') setEditingId(null);
+                      }}
+                      onBlur={(e) => editingId() === p.id && renameSaved(p.id, e.currentTarget.value)}
+                    />
+                  }
+                >
                 <button
                   class="preset-card"
                   classList={{ 'is-active': isActive(p) }}
@@ -349,19 +370,35 @@ const NewDocumentDialog: Component<{
                     {p.width} × {p.height} · {p.dpi} DPI
                   </span>
                   <Show when={tab() === 'saved'}>
-                    <span
-                      class="preset-card__remove"
-                      role="button"
-                      aria-label={`Remove preset ${p.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation(); // don't also apply the preset
-                        removeSaved(p.id);
-                      }}
-                    >
-                      ✕
+                    <span class="preset-card__actions">
+                      <span
+                        class="preset-card__action"
+                        role="button"
+                        aria-label={`Rename preset ${p.name || `${p.width} × ${p.height}`}`}
+                        data-tip="Rename"
+                        onClick={(e) => {
+                          e.stopPropagation(); // don't also apply the preset
+                          setEditingId(p.id);
+                        }}
+                      >
+                        ✎
+                      </span>
+                      <span
+                        class="preset-card__action"
+                        role="button"
+                        aria-label={`Remove preset ${p.name || `${p.width} × ${p.height}`}`}
+                        data-tip="Remove"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeSaved(p.id);
+                        }}
+                      >
+                        ✕
+                      </span>
                     </span>
                   </Show>
                 </button>
+                </Show>
               )}
             </For>
             <Show when={tab() === 'saved' && saved().length === 0}>

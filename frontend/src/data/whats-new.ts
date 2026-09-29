@@ -23,6 +23,19 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.184.0',
+    date: '2026-09-29',
+    title: 'Copy layers, safer switching, fixes',
+    items: [
+      'Copy a selection onto its own layer in one step: Ctrl+J, or the new buttons on the selection strip (Shift+Ctrl+J cuts it there). Copy and Paste are on the strip too.',
+      'Copy layer and Copy group in the layer menu keep everything — blend mode, mask, every layer inside a folder — and paste into this or another drawing.',
+      'A clipped adjustment layer now works right out to soft brush edges, and a clipped blur stays inside its layer.',
+      'Add Noise is truly random now — no more diagonal pattern on big canvases. Textured brushes can shift their texture per stroke (Random, in the grain settings).',
+      'Switching drawings saves the one you leave first, wet paint included, so the last few seconds of work are never cut off.',
+      'Saved canvas sizes can be named and renamed.',
+    ],
+  },
+  {
     version: '0.183.0',
     date: '2026-09-24',
     title: 'Load the Mixer from the canvas',

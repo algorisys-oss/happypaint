@@ -782,6 +782,7 @@ const Docs: Component = () => {
               { k: 'Pattern', v: 'The paper/canvas/grain/halftone texture multiplied into the mark (or none) — gives the brush its tooth.' },
               { k: 'Scale', v: 'Texture tile size in doc px: small = fine tooth, large = coarse grain.' },
               { k: 'Amount', v: 'How strongly the texture shows through (0 = smooth, 100 = full tooth).' },
+              { k: 'Random per stroke', v: 'Off, the tile stays in the same place on the canvas every stroke — a paper tooth that builds up where you go over it. On, it is shifted and turned at random for each stroke, so overlapping strokes stop lining up the texture’s repeat. For a bigger, less repetitive texture raise Scale; to turn the tip itself at random, use Angle jitter.' },
             ]}
           />
 
@@ -880,7 +881,8 @@ const Docs: Component = () => {
               { k: 'What comes back', v: 'Zoom, rotation and pan, the active tool, brush and colour, and the active layer are all saved per drawing, so a switch lands you where you left off.' },
               { k: 'What does not', v: 'The undo history of the drawing you leave. Finish an edit before switching if you might want to take it back.' },
               { k: 'Most tabs at once', v: 'Six by default (2–12 in Settings). Opening one past the cap closes whichever you looked at longest ago, saving it first.' },
-              { k: 'Between drawings', v: 'Copy (Ctrl/⌘+C) in one, switch, paste (Ctrl/⌘+V) in another — it arrives as a new layer. A copy bigger than the drawing you paste into is cropped to fit.' },
+              { k: 'Between drawings', v: 'Copy (Ctrl/⌘+C) in one, switch, paste (Ctrl/⌘+V) in another — it arrives as a new layer. A copy bigger than the drawing you paste into is cropped to fit. To take a whole layer or folder across with its settings, use the layer menu’s Copy layer / Copy group instead.' },
+              { k: 'Saving on the way out', v: 'Switching saves the drawing you are leaving before the next one loads, wet paint included (it is dried first), so work from the last couple of seconds is kept. The spinner on the tab you picked stays until that save is written; the canvas ignores drawing meanwhile.' },
               { k: 'Switching', v: 'Ctrl+Alt+← / → cycle the open drawings; both are rebindable in Settings → Shortcuts.' },
             ]}
           />
@@ -1001,7 +1003,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'Add', v: 'Layers panel ⋯ → Add adjustment layer… opens the kinds under the same categories as the Adjustments menu (Color, Blur, Distort, Pixelate, Stylize…) — open a category, then pick one to drop an adjustment layer above the active layer.' },
               { k: 'Edit', v: 'Select the adjustment layer; its parameters appear in the panel footer. Drag to re-tune live (one undo step per drag).' },
-              { k: 'Scope', v: 'By default it affects the whole stack below. Turn on its Clipping mask to scope the effect to just the single layer beneath.' },
+              { k: 'Scope', v: 'By default it affects the whole stack below. Turn on its Clipping mask to scope the effect to just the layer beneath (and whatever else is clipped to it below the adjustment) — right out to its soft edges, and a blur or generator stays inside that layer.' },
               { k: 'Mask it', v: 'Add a mask to the adjustment layer and paint it to limit where the effect applies (e.g. brighten only a face).' },
               { k: 'Opacity', v: 'Acts as effect strength — dial the adjustment back without changing its parameters.' },
               { k: 'Bake', v: '“Merge down (bake)” applies the adjustment into the layer below and removes the adjustment layer.' },
@@ -1093,7 +1095,7 @@ const Docs: Component = () => {
               { k: 'Selective Color+', v: 'Grade by sampled colour range: eyedropper a colour off the canvas, set how far the selection Reaches and how soft its edge is, then shift that range\u2019s Hue / Sat / Val. Stack up to 8 samples \u2014 skin, sky and foliage each graded separately in one adjustment, and overlapping ranges blend instead of fighting. Tick Show range to see exactly which pixels are selected (red) and which aren\u2019t (dimmed).' },
               { k: 'Blur', v: 'Gaussian (uniform), Motion (angle + distance) and Radial. Radial has two modes: Zoom streaks everything toward a centre (pull the eye to a focal point, or make a light beam burst), Spin rotates around it. Click or drag on the canvas to place the centre.' },
               { k: 'Blur Gallery', v: 'Depth of field, as in Photoshop. Tilt-Shift keeps a band sharp and blurs away from it: drag the solid lines to set the sharp zone, the dashed lines to set where the blur is complete, and the end handle to turn the band. Iris Blur keeps an ellipse sharp: the outer handles size and turn it, the inner one sets the sharp core. Field Blur blends between pins: click the canvas to add one (up to 8), drag to move it, Alt-click to remove it, and set each pin’s blur in the panel. Pin 0 on the foreground and 20 on the distance is the classic environment set-up. Spin Blur spins what is inside an ellipse — fit it to a wheel or fan, even one drawn in perspective, and the spin follows its rim. Light bokeh (Tilt-Shift, Iris, Field) turns bright spots in the blurred areas into lens discs; Bokeh range sets how bright a spot has to be.' },
-              { k: 'Sharpen & Noise', v: 'Sharpen edges; add (mono) noise to fight banding.' },
+              { k: 'Sharpen & Noise', v: 'Sharpen edges; add noise (Monochromatic or colour) to fight banding or give a print-grain finish. The noise is random per pixel with no repeating pattern, at any canvas size.' },
               { k: 'On-canvas handles', v: 'Filters with a place on the picture (Radial Blur, Twirl, Pinch / Bulge, Polar Coordinates, the Blur Gallery, Light Rays, Lens Flare) draw handles over the canvas while their panel is open. A click away from the handles moves the centre there (Field Blur: adds a pin). The same handles appear when you select an adjustment layer of these kinds, and each drag is one undo step.' },
               { k: 'Distort', v: 'Twirl (swirl around a centre, strongest in the middle, fading to nothing at the Radius), Pinch / Bulge (positive pulls the image in toward the centre, negative swells it out like Spherize), Ripple (water-like waves: Height, Wavelength and the Angle they travel), Polar Coordinates (rectangular to polar wraps the picture into a disc, with its top edge at the centre; polar to rectangular unwraps it). Liquify sits here too: it is a brush, so picking it switches to the Liquify tool.' },
               { k: 'Pixelate', v: 'Mosaic (square tiles, each the average of its area), Crystallize (irregular facets, each one colour), Halftone (dot screen).' },
@@ -1271,7 +1273,9 @@ const Docs: Component = () => {
               { k: 'Insert image', v: 'Add a photo/PNG as a new layer — the header image button, drag-and-drop onto the canvas, or paste a clipboard image (Ctrl/⌘+V). It’s scaled to fit and centred.' },
               { k: 'New doc from photo', v: 'From the gallery, start a fresh document sized to an image.' },
               { k: 'Camera', v: 'Capture a photo from your device camera straight onto a layer (editor) or as a new document (gallery) — live preview, front/rear toggle. Needs camera permission on a secure (https) page.' },
-              { k: 'Copy / cut / paste', v: 'Ctrl/⌘+C / X / V on the selection (or the whole layer) via an internal clipboard; paste a system image with Ctrl/⌘+V.' },
+              { k: 'Copy / cut / paste', v: 'Ctrl/⌘+C / X / V on the selection (or the whole layer) via an internal clipboard; paste a system image with Ctrl/⌘+V. The same four are buttons on the selection strip.' },
+              { k: 'Selection to its own layer', v: 'Ctrl/⌘+J copies the selected pixels onto a new layer right above (Layer via Copy); Shift+Ctrl/⌘+J cuts them there (Layer via Cut). One undo step, and the clipboard is left alone. Also the first two buttons on the selection strip, and Duplicate in the three-finger-swipe menu.' },
+              { k: 'Copy a layer or group', v: 'Layer ⋯ ▸ Copy layer (Copy group on a folder) takes the whole thing — name, blend mode, opacity, mask, clipping, and for a folder every layer inside. ⋯ ▸ Paste layer above, or Ctrl/⌘+V, puts it back here or in another open drawing. Paste uses whichever you copied last: pixels or a layer.' },
               { k: 'Reference window', v: 'A floating companion panel: import a reference image, pan/zoom it, and eyedrop colours from it into your palette. Draggable/resizable; remembered per document.' },
             ]}
           />
@@ -1367,7 +1371,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'New', v: 'Name, size, DPI, bit depth, colour mode (stated: RGB · sRGB), and paper (Smooth/Rough/Fine grain/Canvas/Linen). The name is focused when the dialog opens, and Enter creates the drawing from any field (Esc closes).' },
               { k: 'Size presets', v: 'Grouped by what you are making. Print has A4, A5, A3, Letter, Legal, Tabloid, 5 × 7 and 8 × 10, each at a real print resolution; Screen has Screen, HD, 4K UHD, Square, Social square and Phone at 72 DPI. Every card shows its pixel dimensions and DPI, because that is what you actually choose on. The bigger sheets are offered at 200 DPI rather than 300 — A3 at 300 would be 4961 px, past the 4096 px safe canvas limit.' },
-              { k: 'Saved sizes', v: 'Set any width, height and DPI and press “+ Save” to keep it under the Saved tab — it persists across sessions, and “✕” on a card removes it. Handy if you always work to one client format.' },
+              { k: 'Saved sizes', v: 'Set any width, height and DPI and press “+ Save” to keep it under the Saved tab — a name field opens straight away (optional; Enter keeps it, leave it empty and the card just reads W × H). “✎” on a card renames it, “✕” removes it. They persist across sessions. Handy if you always work to one client format.' },
               { k: 'Size readout', v: 'Pixels, centimetres and inches are shown together and update live, so you never have to switch the Unit control just to check the other measurement. The Orientation buttons (portrait, landscape) flip the width and height to match — A4 portrait to landscape without retyping; the lit one shows the current orientation, and a square canvas lights neither.' },
               { k: 'Paper', v: 'The surface you paint on, and it does three things. It is visible: pick Linen or Canvas and the weave is on the canvas straight away, lit as a real surface rather than printed as flat noise, anchored to the drawing so it scales as you zoom. It bites dry media: a pencil or charcoal on Rough breaks up over the ridges the way it does on real cold-press, and each further pass works more graphite into the tooth instead of leaving permanent white specks. And it drives the wet simulation — a rough tooth drinks water so washes dry unevenly, breaks a spreading front into ragged fingers, and granulates pigment into the valleys. Change it any time from Document properties; dried paint keeps the paper it was painted on. Smooth (the default) leaves the canvas perfectly flat. The eraser is never carved by the paper — erasing clears in one pass on any surface. Two controls shape how it reads: Texture scale in Document properties sizes the tooth (drop it for a fine sketching-paper grain, raise it for coarse blotchy cold-press) — it only appears once the paper is something other than Smooth, since a flat surface has no tooth to size — and each brush has its own Paper amount in the brush panel — ink and markers ignore the tooth so they stay high-contrast, pencil and charcoal take it in full.' },
               { k: 'Bit depth', v: '8-bit (standard), 16-bit float (smoother gradients — recommended), or 32-bit float (HDR/pro). Float docs composite in scene-linear light for correct edges and glow.' },
@@ -1448,7 +1452,7 @@ const Docs: Component = () => {
                   { k: 'Quick pinch-in', v: 'Fit to screen.' },
                   { k: 'Two-finger tap', v: 'Undo (hold = repeat).' },
                   { k: 'Three-finger tap', v: 'Redo.' },
-                  { k: 'Three-finger swipe down', v: 'Copy/paste pill: Cut · Copy · Duplicate · Paste (honours the selection; Paste drops in as a new layer).' },
+                  { k: 'Three-finger swipe down', v: 'Copy/paste pill: Cut · Copy · Duplicate · Paste (honours the selection: Duplicate copies it onto a new layer; Paste drops in as a new layer).' },
                   { k: 'Touch & hold', v: 'Eyedropper (loupe). Suppressed under the Pan tool so a paused finger keeps panning.' },
                   { k: 'Three-finger scrub', v: 'Clear layer.' },
                   { k: 'Four-finger tap', v: 'Toggle UI (zen mode).' },

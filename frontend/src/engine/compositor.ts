@@ -72,6 +72,37 @@ void main() {
   outColor = texture(u_src, v_uv) * texture(u_mask, v_uv).r;
 }`;
 
+/**
+ * A clipped adjustment layer's result, written straight over its clip family
+ * (blending off). `u_base` is the family before the adjustment, `u_adj` the
+ * same pixels adjusted; the result mixes them by opacity × mask in
+ * UNpremultiplied colour and keeps the family's alpha exactly.
+ *
+ * It used to be drawn with the clip blend (src·dstA): the adjusted family is
+ * already premultiplied by that alpha, so it was multiplied twice, and
+ * wherever the base was semi-transparent — every soft brush edge — the
+ * adjustment only half applied, with the original colour showing through.
+ * Keeping the family's alpha also keeps a blur or a generator inside the base,
+ * which is what clipping means (artist feedback round 21).
+ */
+const CLIP_ADJUST_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_base;
+uniform sampler2D u_adj;
+uniform sampler2D u_mask;
+uniform float u_hasMask;
+uniform float u_opacity;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec4 f = texture(u_base, v_uv);
+  vec4 a = texture(u_adj, v_uv);
+  float k = u_opacity * (u_hasMask > 0.5 ? texture(u_mask, v_uv).r : 1.0);
+  vec3 fc = f.a > 0.0 ? f.rgb / f.a : vec3(0.0);
+  vec3 ac = a.a > 0.0 ? a.rgb / a.a : fc;
+  outColor = vec4(mix(fc, ac, k) * f.a, f.a);
+}`;
+
 const FRAGMENT_SRC = `#version 300 es
 precision highp float;
 ${SRGB_GLSL}
@@ -755,6 +786,7 @@ export class Compositor {
   private readonly srgbDecodeProgram: WebGLProgram;
   private readonly uSrgbDecodeMatrix: WebGLUniformLocation | null;
   private readonly maskMulProgram: WebGLProgram;
+  private readonly clipAdjustProgram: WebGLProgram;
   private readonly uMaskMulMatrix: WebGLUniformLocation | null;
   /** Doc-sized scratch for the layer-mask multiply pass + the live mask preview. */
   private maskScratchTexture: WebGLTexture | null = null;
@@ -852,6 +884,11 @@ export class Compositor {
     this.uSrgbDecodeMatrix = gl.getUniformLocation(this.srgbDecodeProgram, 'u_matrix');
 
     this.maskMulProgram = createProgram(gl, VERTEX_SRC, MASKMUL_FRAGMENT_SRC, { a_pos: 0 });
+    this.clipAdjustProgram = createProgram(gl, VERTEX_SRC, CLIP_ADJUST_FRAGMENT_SRC, { a_pos: 0 });
+    gl.useProgram(this.clipAdjustProgram);
+    gl.uniform1i(gl.getUniformLocation(this.clipAdjustProgram, 'u_base'), 0);
+    gl.uniform1i(gl.getUniformLocation(this.clipAdjustProgram, 'u_adj'), 6);
+    gl.uniform1i(gl.getUniformLocation(this.clipAdjustProgram, 'u_mask'), 7);
     this.uMaskMulMatrix = gl.getUniformLocation(this.maskMulProgram, 'u_matrix');
     gl.useProgram(this.maskMulProgram);
     gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_src'), 0); // unit 0
@@ -1887,26 +1924,37 @@ export class Compositor {
       if (isAdjustmentLayer(layer)) {
         if (this.adjust && layer.adjustmentKind && layer.visible && layer.opacity > 0) {
           const clipParams = layer.adjustmentParams ?? {};
-          if (readsBackdrop(layer.adjustmentKind, clipParams)) {
-            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.familyFramebuffer);
-            gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
-            gl.blitFramebuffer(
-              0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
-              gl.COLOR_BUFFER_BIT, gl.NEAREST,
-            );
-          }
+          // Always snapshot the family, even for a generator that doesn't read
+          // it: the family-before is also what the result mixes back toward.
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.familyFramebuffer);
+          gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+          gl.blitFramebuffer(
+            0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height,
+            gl.COLOR_BUFFER_BIT, gl.NEAREST,
+          );
           this.adjust.apply(
             layer.adjustmentKind, clipParams,
             this.backdropTexture!, this.contentFramebuffer!, doc, null,
             { dpi: this.adjustDpi, viewScale: this.toneViewScale },
           );
           gl.bindVertexArray(this.vao);
-          const masked = this.applyMask(this.contentTexture!, layer, doc);
-          gl.useProgram(this.program);
-          this.bindTarget(familyTarget, doc);
+          const mask = layer.maskTexture && layer.maskEnabled !== false ? layer.maskTexture : null;
+          gl.useProgram(this.clipAdjustProgram);
+          gl.uniformMatrix3fv(gl.getUniformLocation(this.clipAdjustProgram, 'u_matrix'), false, DOC_SPACE_MATRIX);
+          gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_opacity'), layer.opacity);
+          gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_hasMask'), mask ? 1 : 0);
+          gl.activeTexture(gl.TEXTURE7);
+          gl.bindTexture(gl.TEXTURE_2D, mask);
+          gl.activeTexture(gl.TEXTURE6);
+          gl.bindTexture(gl.TEXTURE_2D, this.contentTexture!);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, this.backdropTexture!);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, familyTarget.fbo);
+          gl.viewport(0, 0, doc.width, doc.height);
+          gl.disable(gl.BLEND);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           gl.enable(gl.BLEND);
-          clipBlend();
-          this.drawQuad(masked, DOC_SPACE_MATRIX, layer.opacity);
+          gl.useProgram(this.program);
         }
         continue;
       }
