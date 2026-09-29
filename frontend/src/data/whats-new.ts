@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.186.1',
+    date: '2026-09-29',
+    title: 'Back on the web',
+    items: [
+      'The website had been stuck on an older version since 24 September. It now updates again, so everything below — including the fix for drawings reopening cropped — is live.',
+    ],
+  },
+  {
     version: '0.186.0',
     date: '2026-09-29',
     title: 'Smart filters',
