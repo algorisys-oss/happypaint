@@ -1496,11 +1496,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             {
               id: newId,
               name: `${documentState.documentName || 'Drawing'} (branch)`,
-              width: props.docWidth,
-              height: props.docHeight,
-              dpi: props.dpi,
-              depth: props.depth,
-              colorSpace: props.colorSpace,
+              width: engine.width,
+              height: engine.height,
+              dpi: ownMeta.dpi,
+              depth: ownMeta.depth,
+              colorSpace: ownMeta.colorSpace,
               updatedAt: Date.now(),
               thumbnail,
             },
@@ -1508,7 +1508,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           );
           // Restore the user's original document, then open the new branch doc.
           if (savedDoc) {
-            engine.loadLayers(await fileLayersToInitial(savedDoc, props.docWidth, props.docHeight), savedActive);
+            engine.loadLayers(await fileLayersToInitial(savedDoc, engine.width, engine.height), savedActive);
             markDirty();
           }
           savedDoc = null;
@@ -1525,7 +1525,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         restoreUi();
         // Restore the user's document.
         if (savedDoc) {
-          void fileLayersToInitial(savedDoc, props.docWidth, props.docHeight).then((init) => {
+          void fileLayersToInitial(savedDoc, engine.width, engine.height).then((init) => {
             engine.loadLayers(init, savedActive);
             markDirty();
           });
@@ -1545,8 +1545,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const rec = await getRecording(meta.id);
           if (!rec) return;
           await prepareCommands(rec.commands); // decode any inserted-image payloads
-          const w = props.docWidth;
-          const h = props.docHeight;
+          const w = engine.width;
+          const h = engine.height;
           // Snapshot the user's doc, then rebuild the recording's start state.
           const snap = await engine.serializeLayersForFile();
           const snapActive = documentState.activeLayerId;
@@ -1705,6 +1705,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
     });
+    /**
+     * This document's own metadata, for every save and export. Captured from
+     * the props at mount — when they certainly describe this document — and
+     * changed only by this canvas's own DPI/paper handlers below. Never read
+     * live from props at save time: once the editor loads the next drawing
+     * they describe that one, and a late save stamped its size/DPI/depth onto
+     * this one (the crop-on-reopen report, 2026-09-29). Width and height come
+     * from the engine itself (`engine.width/height`).
+     */
+    const ownMeta = {
+      dpi: props.dpi,
+      depth: props.depth,
+      colorSpace: props.colorSpace,
+      paper: props.paper,
+    };
     // Debounced paper persistence — see setDocumentPaper. Flushed on unmount so
     // a change made just before leaving the editor still lands.
     let paperPersistTimer: number | null = null;
@@ -1759,6 +1774,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       setDocumentPaper: (paper) => {
+        ownMeta.paper = paper;
         engine.setPaper(paper ?? null);
         // The Texture scale slider fires this per drag tick; the engine side is
         // cheap (cached grain tile + uniforms) but the IndexedDB write is not.
@@ -1774,6 +1790,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // screentone's cell is `dpi / lpi` doc px, so changing DPI re-screens
         // every tone rather than leaving them at the resolution they were made at.
         engine.setDocDpi(dpi);
+        ownMeta.dpi = dpi;
         markDirty();
         void updateDocumentDpi(engine.documentId, dpi).catch(() => {});
       },
@@ -1918,12 +1935,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           {
             id: engine.documentId,
             name: ownName,
-            width: props.docWidth,
-            height: props.docHeight,
-            dpi: props.dpi,
-            depth: props.depth,
-            colorSpace: props.colorSpace,
-            paper: props.paper,
+            width: engine.width,
+            height: engine.height,
+            dpi: ownMeta.dpi,
+            depth: ownMeta.depth,
+            colorSpace: ownMeta.colorSpace,
+            paper: ownMeta.paper,
             animation: animationMetaForSave(),
             guides: guidesForSave(),
             updatedAt: Date.now(),
@@ -1936,7 +1953,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       exportPsd: async () => {
         const nodes = await engine.serializeLayersForFile();
         return serializeToPsd(
-          { width: props.docWidth, height: props.docHeight },
+          { width: engine.width, height: engine.height },
           nodes,
           engine.compositeToCanvas({ surface: true }),
         );
@@ -2080,12 +2097,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           {
             id: engine.documentId,
             name: ownName,
-            width: props.docWidth,
-            height: props.docHeight,
-            dpi: props.dpi,
-            depth: props.depth,
-            colorSpace: props.colorSpace,
-            paper: props.paper,
+            width: engine.width,
+            height: engine.height,
+            dpi: ownMeta.dpi,
+            depth: ownMeta.depth,
+            colorSpace: ownMeta.colorSpace,
+            paper: ownMeta.paper,
             updatedAt: Date.now(),
             thumbnail,
             animation: animationMetaForSave(),

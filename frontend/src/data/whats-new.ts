@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.185.1',
+    date: '2026-09-29',
+    title: 'No more cropped drawings',
+    items: [
+      'Fixed: switching between drawings of different sizes could save one with the other’s size, so it opened cropped. Each drawing now always keeps its own size.',
+      'A drawing already saved at the wrong size opens whole again, as long as it hasn’t been saved since it was cropped.',
+      'Fixed: a DPI or paper change no longer carries over into the next drawing you open.',
+    ],
+  },
+  {
     version: '0.185.0',
     date: '2026-09-29',
     title: 'Pen: Shape, Path, Pixels and the path menu',

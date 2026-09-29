@@ -606,6 +606,27 @@ export class PaintEngine {
   /** Print resolution, kept live so DPI-relative sizing (screentone LPI) follows
    *  a change in Document Properties rather than sticking at the open value. */
   private docDpi: number;
+
+  /**
+   * The size of THIS engine's pixels — what a save must record, for the same
+   * reason `documentId` lives here. Saves used to read the editor's live
+   * `docWidth/docHeight` props, which describe whatever document the editor
+   * is showing *now*: a save that ran after the next drawing loaded stamped
+   * that drawing's size on this one, and the reopen rebuilt the canvas at the
+   * wrong size and cropped the art away for good (artist report, 2026-09-29).
+   */
+  get width(): number {
+    return this.doc.width;
+  }
+
+  get height(): number {
+    return this.doc.height;
+  }
+
+  /** The document's print DPI (see `setDocDpi`). */
+  get dpi(): number {
+    return this.docDpi;
+  }
   /** The bit depth actually in use (after any GPU-capability downgrade). */
   private activeColorDepth: ColorDepth = DEFAULT_COLOR_DEPTH;
   /** The colour space actually in use (after any browser/GPU downgrade to sRGB). */

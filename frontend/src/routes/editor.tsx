@@ -106,6 +106,7 @@ import { DEFAULT_DPI, getDocument } from '../storage/document-db';
 import { loadLastUsed } from '../state/last-used';
 import { setDocumentDpi, setDocumentPaper } from '../state/document-store';
 import { tilesToBitmap } from '../storage/tile-pixels';
+import { storedTileExtent } from '../storage/stored-extent';
 import { blobToBitmap } from '../storage/decode-image';
 import { decodeHeightField } from '../engine/wet/height-codec';
 import type { StoredWorkspace } from '../storage/document-db';
@@ -181,8 +182,21 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
 }
 
 async function applyLoadedDoc(
-  stored: NonNullable<Awaited<ReturnType<typeof getDocument>>>,
+  storedAsSaved: NonNullable<Awaited<ReturnType<typeof getDocument>>>,
 ): Promise<LoadedDoc | null> {
+  // Rescue a drawing saved with the wrong size (up to v0.185.0 a late save
+  // could record another drawing's width/height): if its tiles reach past the
+  // recorded size, open it big enough to hold them instead of dropping them.
+  // The next save records the real size. See storage/stored-extent.ts.
+  let stored = storedAsSaved;
+  const reach = await storedTileExtent(stored.data.layers).catch(() => ({ width: 0, height: 0 }));
+  if (reach.width > stored.meta.width || reach.height > stored.meta.height) {
+    const width = Math.max(stored.meta.width, reach.width);
+    const height = Math.max(stored.meta.height, reach.height);
+    console.warn(`[load] ${stored.meta.id} was stored as ${stored.meta.width}×${stored.meta.height} but its tiles reach ${reach.width}×${reach.height} — opening at ${width}×${height}`);
+    stored = { ...stored, meta: { ...stored.meta, width, height } };
+    flashNotice(`This drawing had been saved at the wrong size — restored to ${width} × ${height}. Check the edges; trim the canvas if it is too big.`, 8000);
+  }
   // Restore the document's reference image + view state (global store).
   void loadReference(stored.data.reference);
 
@@ -338,26 +352,42 @@ const Editor: Component = () => {
   // Paper is changeable on an existing document (v0.136.4): the override
   // shadows the loaded value once the user picks a new paper in Document
   // properties. `undefined` = untouched; `null` = explicitly Smooth.
-  const [paperOverride, setPaperOverride] = createSignal<
-    { grainId: string; scale?: number; strength: number } | null | undefined
-  >(undefined);
-  const effectivePaper = () =>
-    paperOverride() !== undefined ? (paperOverride() ?? undefined) : loaded()?.paper;
+  //
+  // Every override here is tagged with the document it was made in and only
+  // applies to that one. The DPI and paper overrides used to be plain signals
+  // that were never reset, so after changing DPI in one drawing, every drawing
+  // opened next in the session showed — and saved — that DPI (found with the
+  // crop-on-reopen report, 2026-09-29). A tag can't go stale the way a reset
+  // can: the next drawing's canvas is built during render, before any effect
+  // could have cleared it.
+  const ownOverride = <T,>(o: { id: string; v: T } | null): { v: T } | null =>
+    o && o.id === loaded()?.id ? o : null;
+  const [paperOverride, setPaperOverride] = createSignal<{
+    id: string;
+    v: { grainId: string; scale?: number; strength: number } | null;
+  } | null>(null);
+  const effectivePaper = () => {
+    const o = ownOverride(paperOverride());
+    return o ? (o.v ?? undefined) : loaded()?.paper;
+  };
   const changePaper = (paper: { grainId: string; scale?: number; strength: number } | undefined) => {
-    setPaperOverride(paper ?? null);
+    const id = loaded()?.id;
+    if (id) setPaperOverride({ id, v: paper ?? null });
     setDocumentPaper(paper);
   };
 
   // DPI is print-resolution metadata (pixels never change) — editable from
   // Document properties. Same override pattern as paper so the running
   // editor, autosave and exports all see the new value immediately.
-  const [dpiOverride, setDpiOverride] = createSignal<number | null>(null);
-  const effectiveDpi = () => dpiOverride() ?? loaded()?.dpi ?? DEFAULT_DPI;
+  const [dpiOverride, setDpiOverride] = createSignal<{ id: string; v: number } | null>(null);
+  const effectiveDpi = () => ownOverride(dpiOverride())?.v ?? loaded()?.dpi ?? DEFAULT_DPI;
   const changeDpi = (dpi: number) => {
     const clamped = Math.min(1200, Math.max(1, Math.round(dpi)));
-    setDpiOverride(clamped);
+    const id = loaded()?.id;
+    if (id) setDpiOverride({ id, v: clamped });
     setDocumentDpi(clamped);
   };
+
 
   // Panel open-state restore (docked/floating panels are workspace furniture
   // and must survive a reload; the anchored popover and the centred modal
@@ -412,14 +442,13 @@ const Editor: Component = () => {
   const [cameraOpen, setCameraOpen] = createSignal(false);
   // Live document size: starts at the loaded dimensions but a canvas resize
   // overrides it (the engine keeps the real bitmaps; this just reflows the UI).
-  // Reset whenever a different document loads.
-  const [sizeOverride, setSizeOverride] = createSignal<{ w: number; h: number } | null>(null);
-  createEffect(() => {
-    void params.id;
-    setSizeOverride(null);
-  });
-  const docW = () => sizeOverride()?.w ?? loaded()?.width ?? 0;
-  const docH = () => sizeOverride()?.h ?? loaded()?.height ?? 0;
+  // Tagged with its document like the DPI/paper overrides above. It used to be
+  // cleared on the URL change, which dropped a resized drawing back to its old
+  // size while its canvas was still on screen — and, until v0.186.0, still
+  // saving from these props (saves now read the engine).
+  const [sizeOverride, setSizeOverride] = createSignal<{ id: string; v: { w: number; h: number } } | null>(null);
+  const docW = () => ownOverride(sizeOverride())?.v.w ?? loaded()?.width ?? 0;
+  const docH = () => ownOverride(sizeOverride())?.v.h ?? loaded()?.height ?? 0;
   // Header slot the Toolbar teleports its brush-dynamics / grid / image controls
   // into (a signal so the Portal mounts reactively once the ref is set).
   const [headerToolsEl, setHeaderToolsEl] = createSignal<HTMLDivElement>();
@@ -1272,7 +1301,10 @@ const Editor: Component = () => {
                   documentId={doc().id}
                   initialLayers={doc().layers}
                   workspace={doc().workspace}
-                  onDocResized={(w, h) => setSizeOverride({ w, h })}
+                  onDocResized={(w, h) => {
+                    const id = loaded()?.id;
+                    if (id) setSizeOverride({ id, v: { w, h } });
+                  }}
                   onRequestReloadLayers={async () => (await loadDoc(doc().id))?.layers ?? null}
                 />
                 </Show>

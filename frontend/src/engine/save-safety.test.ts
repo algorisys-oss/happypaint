@@ -94,6 +94,28 @@ describe('save safety — the canvas', () => {
     expect(canvasSrc).toMatch(/const scheduleSave = \(\) => \{[^}]*if \(disposing\) return;\s*setSaveStatus\('dirty'\);/);
   });
 
+  test("a save records the engine's size and the canvas's own metadata, never live props (crop-on-reopen, 2026-09-29)", () => {
+    // Once the editor loads the next drawing, its props describe THAT one; a
+    // late save stamped its size on this drawing and the reopen cropped it.
+    // The props are right at mount (the engine is built from them); what
+    // must never read them is a save — autosave, branch, .happypaint export.
+    const runSave = canvasSrc.slice(canvasSrc.indexOf('const runSave = async'), canvasSrc.indexOf('const saveQueue = createSaveQueue'));
+    const exportFile = canvasSrc.slice(canvasSrc.indexOf('exportHappyPaint: async'), canvasSrc.indexOf('exportPsd: async'));
+    for (const body of [runSave, exportFile]) {
+      expect(body.length).toBeGreaterThan(100);
+      expect(body).not.toMatch(/props\.(?:docWidth|docHeight|dpi|depth|colorSpace|paper)\b/);
+    }
+    expect(canvasSrc).toContain('width: engine.width');
+    expect(canvasSrc).toContain('height: engine.height');
+  });
+
+  test('the editor overrides (size, DPI, paper) are tagged with their document', () => {
+    const editorSrc = readFileSync(join(import.meta.dir, '..', 'routes/editor.tsx'), 'utf8');
+    for (const o of ['sizeOverride', 'dpiOverride', 'paperOverride']) {
+      expect(editorSrc).toContain(`ownOverride(${o}())`);
+    }
+  });
+
   test('a switch saves the drawing it leaves before the next one loads (round 21)', () => {
     const editorSrc = readFileSync(join(import.meta.dir, '..', 'routes/editor.tsx'), 'utf8');
     const load = editorSrc.slice(editorSrc.indexOf('async function loadDoc('), editorSrc.indexOf('async function applyLoadedDoc('));
