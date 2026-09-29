@@ -1,3 +1,4 @@
+import type { SmartFilter } from '../engine/layer';
 import { createStore, reconcile } from 'solid-js/store';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { LayerMeta } from '../engine/paint-engine';
@@ -93,6 +94,9 @@ export interface DocumentHandler {
   /** Encode the live document to a native .happypaint Blob. */
   exportHappyPaint(): Promise<Blob | null>;
   flushSaves(): Promise<void>;
+  /** Replace a layer's smart-filter stack (one undo step) / bake it into the pixels. */
+  setSmartFilters(id: string, filters: SmartFilter[]): void;
+  bakeSmartFilters(id: string): void;
   /** Write this document for the last time before the editor loads another
    *  one into the global stores; no autosave after it. False = the save failed. */
   leaveDocument(): Promise<boolean>;
@@ -372,6 +376,8 @@ export const exportHappyPaint = (): Promise<Blob | null> =>
  * to say so.
  */
 export const flushSaves = (): Promise<void> => handler?.flushSaves() ?? Promise.resolve();
+export const setSmartFilters = (id: string, filters: SmartFilter[]): void => handler?.setSmartFilters(id, filters);
+export const bakeSmartFilters = (id: string): void => handler?.bakeSmartFilters(id);
 
 /**
  * Leaving the open document for another one (round 21: switching files could

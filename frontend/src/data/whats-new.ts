@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.186.0',
+    date: '2026-09-29',
+    title: 'Smart filters',
+    items: [
+      'Keep a filter live instead of baking it: set it up, then press Smart Filter. It’s listed under the layer and the pixels stay untouched.',
+      'Click a smart filter to change its settings, use the eye to hide it, the arrows to reorder, ✕ to delete — any time.',
+      'Keep painting on the layer: your strokes get the filters too.',
+      'Layer ⋯ ▸ Bake smart filters when you want the result as pixels.',
+    ],
+  },
+  {
     version: '0.185.1',
     date: '2026-09-29',
     title: 'No more cropped drawings',

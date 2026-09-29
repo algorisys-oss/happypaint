@@ -51,6 +51,32 @@ export const LAYER_COLORS: readonly LayerColor[] = [
   'gray',
 ];
 
+/** One entry in a layer's smart-filter stack (see `Layer.filters`). */
+export interface SmartFilter {
+  id: string;
+  kind: AdjustmentKind;
+  params: AdjustmentParams;
+  /** Absent/true = on. */
+  enabled?: boolean;
+}
+
+/**
+ * Adjustment kinds that can be a smart filter. The Render generators and Line
+ * Art make new content onto a layer of their own rather than filtering the
+ * one they run on, so they aren't offered (and are skipped if a file has one).
+ */
+const NOT_SMART: ReadonlySet<AdjustmentKind> = new Set<AdjustmentKind>([
+  'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lightning', 'lens-flare', 'line-art',
+]);
+export function isSmartFilterKind(kind: AdjustmentKind): boolean {
+  return !NOT_SMART.has(kind);
+}
+
+/** The filters that actually run: enabled ones, in order. */
+export function activeFilters(layer: { filters?: SmartFilter[] }): SmartFilter[] {
+  return (layer.filters ?? []).filter((f) => f.enabled !== false);
+}
+
 export interface Layer {
   /** Animation Assist: extra timeline slots this frame holds (default 1). */
   holdFrames?: number;
@@ -107,6 +133,14 @@ export interface Layer {
    */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /**
+   * Smart filters (round 21): a live, editable filter stack run over this
+   * layer's own pixels at composite time, before its mask. The pixels stay as
+   * painted — hide, edit, reorder or delete a filter and the layer is exactly
+   * what it was. Painting stays allowed; the stack re-runs after each edit.
+   * Bake to make the result the pixels.
+   */
+  filters?: SmartFilter[];
   texture: WebGLTexture;
   framebuffer: WebGLFramebuffer;
   /**

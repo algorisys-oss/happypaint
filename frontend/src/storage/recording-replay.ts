@@ -47,7 +47,7 @@ export async function fileLayersToInitial(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
-      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters,
       metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n),
     };
     // Place the bbox-cropped PNG back onto a full-document canvas → a bitmap the

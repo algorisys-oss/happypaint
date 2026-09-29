@@ -27,8 +27,8 @@ import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect } from './history/tile-grid';
 import { getGrain, grainTile } from './brush/brush-grain';
-import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode } from './layer';
-import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isTextLayer } from './layer';
+import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
+import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
 import { nodeContains } from './layer-tree';
 import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
@@ -148,6 +148,8 @@ export interface InitialNode {
   /** Present ⇒ rebuild as a non-destructive adjustment layer. */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Smart filter stack (paint layers). */
+  filters?: SmartFilter[];
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -308,6 +310,8 @@ export interface LayerMeta {
   adjustmentKind?: AdjustmentKind;
   /** The adjustment layer's current parameters (re-editable). */
   adjustmentParams?: AdjustmentParams;
+  /** Smart filter stack (round 21). */
+  filters?: SmartFilter[];
 }
 
 /** Serialized node for persistence (children ⇒ group, png ⇒ paint layer). */
@@ -353,6 +357,8 @@ export interface SerializedNode {
   /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Smart filter stack (paint layers). */
+  filters?: SmartFilter[];
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -412,6 +418,8 @@ export interface FileLayerData {
   /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Smart filter stack (paint layers). */
+  filters?: SmartFilter[];
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -3468,6 +3476,8 @@ export class PaintEngine {
       case 'smoothSelection': this.smoothSelection(a.px as number); break;
       case 'maskFromSelection': this.maskFromSelection(a.id as string); break;
       case 'selectFromMask': this.selectFromMask(a.id as string); break;
+      case 'setSmartFilters': this.setSmartFilters(a.id as string, a.filters as SmartFilter[]); break;
+      case 'bakeSmartFilters': this.bakeSmartFilters(a.id as string); break;
       case 'selectFromPaths': this.selectFromPaths(a.id as string, a.mode as SelMode); break;
       case 'fillPathsOnto': this.fillPathsOnto(a.id as string, a.targetId as string, a.color as Rgb, a.opacity as number); break;
       case 'maskFromPaths': this.maskFromPaths(a.id as string, a.targetId as string); break;
@@ -3578,6 +3588,7 @@ export class PaintEngine {
       paths: isGroup(n) ? undefined : n.paths,
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
       adjustmentParams: isGroup(n) ? undefined : n.adjustmentParams,
+      filters: isGroup(n) ? undefined : n.filters,
     });
     return this.doc.layers.map(meta);
   }
@@ -4686,6 +4697,116 @@ export class PaintEngine {
     if (!layer || !isPathLayer(layer)) return;
     this.record('rasterizePathLayer', { id });
     layer.paths = undefined;
+    this.layersChanged();
+  }
+
+  // ── Smart filters (round 21) ──
+
+  /** A layer that can carry smart filters: a pixel layer, not a group or an
+   *  adjustment layer (text/path layers filter their rasterized pixels). */
+  private smartFilterLayer(id: string): Layer | null {
+    const layer = this.paintLayerById(id);
+    if (!layer || isAdjustmentLayer(layer)) return null;
+    return layer;
+  }
+
+  /**
+   * Replace a layer's smart-filter stack — the one undoable path for add,
+   * toggle, delete, reorder and a committed edit. The pixels never change, so
+   * the history entry is just the two lists.
+   */
+  setSmartFilters(id: string, filters: SmartFilter[]): void {
+    if (this.contextLost) return;
+    const layer = this.smartFilterLayer(id);
+    if (!layer) return;
+    const clean = filters.filter((f) => isSmartFilterKind(f.kind));
+    const before = layer.filters ? (JSON.parse(JSON.stringify(layer.filters)) as SmartFilter[]) : undefined;
+    const after = clean.length ? (JSON.parse(JSON.stringify(clean)) as SmartFilter[]) : undefined;
+    // An edit session's live previews already changed the layer; undo must
+    // return to the list from before the session, not the last preview.
+    const from = this.smartEditBefore?.layerId === id ? this.smartEditBefore.filters : before;
+    this.smartEditBefore = null;
+    this.record('setSmartFilters', { id, filters: after ?? [] });
+    const apply = (list: SmartFilter[] | undefined) => {
+      layer.filters = list ? (JSON.parse(JSON.stringify(list)) as SmartFilter[]) : undefined;
+      this.layersChanged();
+    };
+    apply(after);
+    this.history.push({ bytes: 256, undo: () => apply(from), redo: () => apply(after) });
+  }
+
+  /** Add one filter on top of the stack. Returns its id. */
+  addSmartFilter(id: string, kind: AdjustmentKind, params: AdjustmentParams): string | null {
+    const layer = this.smartFilterLayer(id);
+    if (!layer || !isSmartFilterKind(kind)) return null;
+    const f: SmartFilter = { id: `sf-${Math.random().toString(36).slice(2, 10)}`, kind, params: JSON.parse(JSON.stringify(params)) as AdjustmentParams };
+    this.setSmartFilters(id, [...(layer.filters ?? []), f]);
+    return f.id;
+  }
+
+  /** The stack as it was when a live edit began (see previewSmartFilters). */
+  private smartEditBefore: { layerId: string; filters: SmartFilter[] | undefined } | null = null;
+
+  /** Show a changed stack WITHOUT history — dragging a filter's slider. The
+   *  next `setSmartFilters` (commit) or `cancelSmartFilterPreview` ends it. */
+  previewSmartFilters(id: string, filters: SmartFilter[]): void {
+    if (this.contextLost) return;
+    const layer = this.smartFilterLayer(id);
+    if (!layer) return;
+    if (this.smartEditBefore?.layerId !== id) {
+      this.smartEditBefore = { layerId: id, filters: layer.filters ? (JSON.parse(JSON.stringify(layer.filters)) as SmartFilter[]) : undefined };
+    }
+    layer.filters = JSON.parse(JSON.stringify(filters)) as SmartFilter[];
+    this.contentChanged();
+  }
+
+  /** Abandon a live edit: back to the stack from before it. */
+  cancelSmartFilterPreview(id: string): void {
+    const s = this.smartEditBefore;
+    if (!s || s.layerId !== id) return;
+    this.smartEditBefore = null;
+    const layer = this.smartFilterLayer(id);
+    if (!layer) return;
+    layer.filters = s.filters;
+    this.layersChanged();
+  }
+
+  /**
+   * Bake: the filtered result becomes the layer's pixels and the stack is
+   * dropped — Photoshop's Rasterize Smart Object. One undo step restores both.
+   */
+  bakeSmartFilters(id: string): void {
+    if (this.contextLost || this.interactionActive) return;
+    const layer = this.smartFilterLayer(id);
+    if (!layer || !layer.filters?.length) return;
+    this.record('bakeSmartFilters', { id });
+    const rect = this.fullRect();
+    const before = this.readLayerRegion(layer, rect);
+    const filtersBefore = JSON.parse(JSON.stringify(layer.filters)) as SmartFilter[];
+    this.compositor.bakeFilteredInto(layer, this.doc, layer.framebuffer);
+    const after = this.readLayerRegion(layer, rect);
+    layer.filters = undefined;
+    // Text/path pixels are rasterized from their specs; baking a filter into
+    // them has to drop the specs or the next re-rasterize would undo it.
+    const specs = cloneObjectSpecs(layer);
+    const hadSpecs = hasObjectSpecs(specs);
+    if (hadSpecs) clearObjectSpecs(layer);
+    const region = this.buildRegionEntry(layer, rect, before, after);
+    this.history.push({
+      bytes: region.bytes,
+      undo: () => {
+        region.undo();
+        layer.filters = JSON.parse(JSON.stringify(filtersBefore)) as SmartFilter[];
+        if (hadSpecs) setObjectSpecs(layer, specs);
+        this.layersChanged();
+      },
+      redo: () => {
+        region.redo();
+        layer.filters = undefined;
+        if (hadSpecs) clearObjectSpecs(layer);
+        this.layersChanged();
+      },
+    });
     this.layersChanged();
   }
 
@@ -5798,6 +5919,9 @@ export class PaintEngine {
         ? (JSON.parse(JSON.stringify(source.adjustmentParams)) as AdjustmentParams)
         : undefined;
     }
+    // Smart filters are part of how the layer looks — a copy has them too,
+    // deep-copied so the two stacks edit independently.
+    copy.filters = source.filters ? (JSON.parse(JSON.stringify(source.filters)) as SmartFilter[]) : undefined;
   }
 
   /**
@@ -5830,6 +5954,7 @@ export class PaintEngine {
       if (node.adjustmentParams) {
         props.adjustmentParams = JSON.parse(JSON.stringify(node.adjustmentParams)) as AdjustmentParams;
       }
+      if (node.filters) props.filters = JSON.parse(JSON.stringify(node.filters)) as SmartFilter[];
       let rect: Rect | null = null;
       let pixels: Uint8Array | Float32Array | null = null;
       if (!node.adjustmentKind) {
@@ -6449,6 +6574,17 @@ export class PaintEngine {
     if (isGroup(below)) return; // merging into groups comes later
     // Can't merge a pixel/text layer down INTO an adjustment layer (no pixels).
     if (isAdjustmentLayer(below)) return;
+    // Smart filters are part of how both layers look, and the merge works on
+    // raw pixels: bake them first (the rule text and paths already follow),
+    // all in one undo step.
+    if (upper.filters?.length || below.filters?.length) {
+      this.history.transact(() => {
+        if (upper.filters?.length) this.bakeSmartFilters(upper.id);
+        if (below.filters?.length) this.bakeSmartFilters(below.id);
+        this.mergeDown(id);
+      });
+      return;
+    }
     this.record('mergeDown', { id });
     const lower = below;
     const parentId = loc.parent?.id ?? null;
@@ -6695,7 +6831,12 @@ export class PaintEngine {
    * non-transparent bounds (empty layers carry no pixels). The big size win over
    * serializeLayers(), which stores a full-canvas PNG per layer.
    */
-  async serializeLayersForFile(): Promise<FileLayerData[]> {
+  /**
+   * `bakeFilters`: write each layer's smart-filtered pixels and no stack — for
+   * PSD, which can't express our filters. `.happypaint` keeps the raw pixels
+   * plus the stack (the default), so the filters stay editable.
+   */
+  async serializeLayersForFile(opts: { bakeFilters?: boolean } = {}): Promise<FileLayerData[]> {
     if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayersForFile');
     const { width: w, height: h } = this.doc;
     const walk = async (node: LayerNode): Promise<FileLayerData> => {
@@ -6717,12 +6858,14 @@ export class PaintEngine {
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         ...animMetaOf(node), ...labelMetaOf(node),
-        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskPng,
+        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters, maskPng,
         maskEnabled: node.maskEnabled,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
-      const pixels = this.readLayerRegion(node, this.fullRect());
+      const baked = opts.bakeFilters ? this.readFilteredPixels(node) : null;
+      if (baked) base.filters = undefined;
+      const pixels = baked ?? this.readLayerRegion(node, this.fullRect());
       const rect = contentBounds(pixels, w, h);
       if (!rect) return base; // empty layer — no bbox/png (mask, if any, still saved)
       const region = extractRegion(pixels, w, rect);
@@ -6754,6 +6897,7 @@ export class PaintEngine {
       paths: layer.paths,
       adjustmentKind: layer.adjustmentKind,
       adjustmentParams: layer.adjustmentParams,
+      filters: layer.filters,
       tiles,
       maskTiles,
       maskEnabled: layer.maskEnabled,
@@ -6791,7 +6935,7 @@ export class PaintEngine {
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         ...animMetaOf(node), ...labelMetaOf(node),
-        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, maskTiles,
+        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters, maskTiles,
         maskEnabled: node.maskEnabled,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
@@ -6903,6 +7047,7 @@ export class PaintEngine {
         layer.adjustmentKind = s.adjustmentKind;
         layer.adjustmentParams = s.adjustmentParams ?? defaultParams(s.adjustmentKind);
       }
+      if (s.filters && s.filters.length > 0) layer.filters = s.filters;
       if (s.tilePrime && s.tilePrime.length > 0) {
         // The loaded pixels came from exactly these tiles — prime the save
         // cache so the first autosave after open re-encodes nothing.
@@ -7140,6 +7285,9 @@ export class PaintEngine {
   }
 
   private contentChanged(): void {
+    // Any pixel may have changed — smart-filter results are recomputed lazily
+    // on the next composite (see Compositor.filteredTex).
+    this.compositor.invalidateFilters();
     this.options.onNeedsRender?.();
     this.options.onContentChanged?.();
   }
@@ -7668,6 +7816,9 @@ export class PaintEngine {
     if (this.contextLost) return;
     const ss = this.computeSuperSample(viewport.scale);
     this.ensureTextDisplay(ss);
+    // Wet paint settles INTO the layer every frame without a content change;
+    // a smart-filtered wet layer must re-filter as it settles.
+    if (this.wetSession) this.compositor.invalidateFilters();
     // Impasto relief, shaded per owning layer while compositing (display only).
     // Drop stale fields first if the document was resized since they were built.
     this.heightRenderer.prune(this.doc.width, this.doc.height);
@@ -7865,6 +8016,22 @@ export class PaintEngine {
 
   /** Read a layer region. Returns Float32Array (0..1) on float color buffers,
    *  else Uint8Array (0..255) — readPixels can't return bytes from a float FBO. */
+  /** A layer's pixels with its smart filters applied (full canvas), or null
+   *  when it has none to run. */
+  private readFilteredPixels(layer: Layer): Uint8Array | Float32Array | null {
+    if (!layer.filters?.length) return null;
+    const gl = this.gl;
+    const tex = createTexture(gl, this.doc.width, this.doc.height);
+    const fbo = createFramebuffer(gl, tex);
+    try {
+      if (!this.compositor.bakeFilteredInto(layer, this.doc, fbo)) return null;
+      return this.readLayerRegion({ ...layer, framebuffer: fbo }, this.fullRect());
+    } finally {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+  }
+
   private readLayerRegion(layer: Layer, rect: Rect, mask = false): Uint8Array | Float32Array {
     const gl = this.gl;
     const n = rect.width * rect.height * 4;

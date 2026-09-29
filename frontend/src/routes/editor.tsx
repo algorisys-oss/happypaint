@@ -244,6 +244,7 @@ async function applyLoadedDoc(
       paths: n.paths,
       adjustmentKind: n.adjustmentKind,
       adjustmentParams: n.adjustmentParams,
+      filters: n.filters,
       maskEnabled: n.maskEnabled,
     };
     if (n.children) {

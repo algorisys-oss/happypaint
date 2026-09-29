@@ -1,5 +1,5 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
-import type { BlendMode, LayerColor } from '../engine/layer';
+import type { BlendMode, LayerColor, SmartFilter } from '../engine/layer';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
@@ -117,6 +117,8 @@ interface ManifestNode {
   /** Present ⇒ non-destructive adjustment layer (carries no pixel chunk) (v5+). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Smart filter stack (round 21; additive — older readers ignore it). */
+  filters?: SmartFilter[];
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -194,6 +196,8 @@ export interface DecodedNode {
   /** Present ⇒ non-destructive adjustment layer. */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
+  /** Smart filter stack (round 21; additive — older readers ignore it). */
+  filters?: SmartFilter[];
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -260,7 +264,7 @@ export async function encodeHappyPaint(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), ...labelMetaOf(n), texts: n.texts, paths: n.paths,
-      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters,
       maskEnabled: n.maskEnabled,
     };
     if (n.tiles) {
@@ -341,7 +345,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       ...animMetaOf(n), ...labelMetaOf(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
-      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters,
       maskEnabled: n.maskEnabled,
     };
   };

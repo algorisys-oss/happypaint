@@ -89,6 +89,7 @@ describe('object-spec carriers', () => {
       paths: /setObjectSpecs\(copy,/,
       adjustmentKind: /copy\.adjustmentKind =/,
       adjustmentParams: /copy\.adjustmentParams =/,
+      filters: /copy\.filters =/,
       hasMask: /materializeMask\(copy,/,
       maskActive: /copy\.maskActive =/,
       maskEnabled: /copy\.maskEnabled =/,

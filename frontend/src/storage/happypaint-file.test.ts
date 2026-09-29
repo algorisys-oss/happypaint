@@ -303,3 +303,30 @@ describe('happypaint file round trip', () => {
     await expect(decodeHappyPaint(new Blob([new Uint8Array(64)]))).rejects.toThrow('Not a .happypaint file');
   });
 });
+
+/**
+ * Smart filters (round 21) are a stack of plain-JSON recipes on a layer; the
+ * pixels stay raw, so a file that dropped them would reopen looking different
+ * with no error — exactly how `maskEnabled` went missing before.
+ */
+describe('smart filters survive the file', () => {
+  const stack = [
+    { id: 'f1', kind: 'gaussian-blur' as const, params: { radius: 12 } },
+    { id: 'f2', kind: 'noise' as const, params: { amount: 0.3, mono: false }, enabled: false },
+  ];
+
+  test('the stack comes back in order, with its settings and its hidden flag', async () => {
+    const out = await roundTrip([leaf('a', { filters: stack })]);
+    expect(out.nodes[0].filters).toEqual(stack);
+  });
+
+  test('inside a group too', async () => {
+    const out = await roundTrip([group('g', [leaf('a', { filters: stack })])]);
+    expect(out.nodes[0].children![0].filters).toEqual(stack);
+  });
+
+  test('a layer without filters gains no key', async () => {
+    const out = await roundTrip([leaf('a')]);
+    expect(out.nodes[0].filters).toBeUndefined();
+  });
+});

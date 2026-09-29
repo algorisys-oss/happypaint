@@ -14,6 +14,8 @@ import Sparkles from 'lucide-solid/icons/sparkles';
 import Copy from 'lucide-solid/icons/copy';
 import Eraser from 'lucide-solid/icons/eraser';
 import Eye from 'lucide-solid/icons/eye';
+import ChevronUp from 'lucide-solid/icons/chevron-up';
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import EyeOff from 'lucide-solid/icons/eye-off';
 import Folder from 'lucide-solid/icons/folder';
 import FolderOpen from 'lucide-solid/icons/folder-open';
@@ -52,6 +54,8 @@ import {
   moveNodesTo,
   batchHistory,
   rasterizePathLayer,
+  setSmartFilters,
+  bakeSmartFilters,
   rasterizeTextLayer,
   selectLayerOpaque,
   setActiveLayer,
@@ -112,7 +116,8 @@ import type { LayerColor } from '../../engine/layer';
 import { nodeContains } from '../../engine/layer-tree';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
-import { ADJUSTMENT_SECTIONS, adjustmentSectionOf, adjustmentsState, startAdjustment } from '../../state/adjustments-store';
+import { ADJUSTMENT_LABELS, ADJUSTMENT_SECTIONS, adjustmentSectionOf, adjustmentsState, editSmartFilter, startAdjustment } from '../../state/adjustments-store';
+import type { SmartFilter } from '../../engine/layer';
 import CategoryMenu, { type MenuSection, adjustmentSections } from '../adjustments/adjustment-menu';
 import BlurPins from '../adjustments/blur-pins';
 import { hasHandles } from '../../engine/adjustments/filter-handles';
@@ -1558,11 +1563,81 @@ const ColorSwatches: Component<{
  * (v0.179.0), and a fixed second level silently stopped drawing anything
  * deeper. `depth` only feeds the row's indent.
  */
+/**
+ * A layer's smart filters, listed under it the way Photoshop lists them under
+ * a Smart Object (round 21): each can be hidden, re-opened to edit (click the
+ * name), moved up/down the stack, or deleted — none of it touches the pixels.
+ * Top of the list = last to run, as in Photoshop.
+ */
+const SmartFilterRows: Component<{ node: LayerMeta; depth: number }> = (props) => {
+  const list = () => props.node.filters ?? [];
+  const plain = () => JSON.parse(JSON.stringify(list())) as SmartFilter[];
+  const update = (next: SmartFilter[]) => setSmartFilters(props.node.id, next);
+  const move = (i: number, d: 1 | -1) => {
+    const next = plain();
+    const j = i + d;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    update(next);
+  };
+  return (
+    <div class="smart-filters" style={{ 'padding-left': `${1.6 + props.depth * 1.1}rem` }}>
+      <div class="smart-filters__title">Smart filters</div>
+      {/* Listed last-run first, like Photoshop; stored first-run first. */}
+      <For each={[...list().keys()].reverse()}>
+        {(i) => {
+          const f = () => list()[i];
+          const on = () => f().enabled !== false;
+          return (
+            <div class="smart-filters__row" classList={{ 'is-off': !on() }}>
+              <button
+                class="button button--icon button--bare"
+                aria-label={on() ? `Hide ${ADJUSTMENT_LABELS[f().kind]}` : `Show ${ADJUSTMENT_LABELS[f().kind]}`}
+                title={on() ? 'Hide this filter' : 'Show this filter'}
+                onClick={() => update(plain().map((x, k) => (k === i ? { ...x, enabled: !on() } : x)))}
+              >
+                {on() ? <Eye size={13} /> : <EyeOff size={13} />}
+              </button>
+              <button
+                class="smart-filters__name"
+                title="Edit this filter’s settings"
+                onClick={() => {
+                  setActiveLayer(props.node.id);
+                  editSmartFilter(props.node.id, JSON.parse(JSON.stringify(f())) as SmartFilter);
+                }}
+              >
+                <SlidersHorizontal size={12} /> {ADJUSTMENT_LABELS[f().kind]}
+              </button>
+              <button class="button button--icon button--bare" aria-label="Move up (runs later)" title="Move up — runs later" disabled={i === list().length - 1} onClick={() => move(i, 1)}>
+                <ChevronUp size={13} />
+              </button>
+              <button class="button button--icon button--bare" aria-label="Move down (runs earlier)" title="Move down — runs earlier" disabled={i === 0} onClick={() => move(i, -1)}>
+                <ChevronDown size={13} />
+              </button>
+              <button
+                class="button button--icon button--bare"
+                aria-label={`Delete ${ADJUSTMENT_LABELS[f().kind]}`}
+                title="Delete this filter"
+                onClick={() => update(plain().filter((_, k) => k !== i))}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          );
+        }}
+      </For>
+    </div>
+  );
+};
+
 const NodeRows: Component<{ nodes: LayerMeta[]; depth: number }> = (props) => (
   <For each={props.nodes}>
     {(node) => (
       <>
         <Row node={node} depth={props.depth} />
+        <Show when={!node.children && node.filters?.length}>
+          <SmartFilterRows node={node} depth={props.depth} />
+        </Show>
         <Show when={node.children && !isCollapsed(node)}>
           <NodeRows nodes={[...node.children!].reverse()} depth={props.depth + 1} />
         </Show>
@@ -1633,6 +1708,13 @@ const LayerMenu: Component = () => {
                 {/* Copy / Paste a whole layer or group (round 21): Duplicate
                     only works in place, this goes to another spot or another
                     drawing, keeping blend mode, mask and every layer inside. */}
+                <Show when={node().filters?.length}>
+                  <MenuItem
+                    icon={<SlidersHorizontal size={ICON} />}
+                    label="Bake smart filters"
+                    onSelect={() => bakeSmartFilters(node().id)}
+                  />
+                </Show>
                 <MenuItem
                   icon={<ClipboardCopy size={ICON} />}
                   label={node().kind === 'group' ? 'Copy group' : 'Copy layer'}

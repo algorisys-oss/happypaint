@@ -14,6 +14,13 @@ export interface AdjustmentHandler {
   update(params: AdjustmentParams): void;
   commit(): void;
   cancel(): void;
+  /** Add the current settings to the active layer's smart-filter stack
+   *  (round 21). False when that layer can't take one. */
+  addSmartFilter(kind: AdjustmentKind, params: AdjustmentParams): boolean;
+  /** Editing an existing smart filter: live preview / commit / cancel. */
+  smartPreview(layerId: string, filterId: string, params: AdjustmentParams): void;
+  smartCommit(layerId: string, filterId: string, params: AdjustmentParams): void;
+  smartCancel(layerId: string): void;
 }
 
 export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
@@ -126,12 +133,16 @@ const [state, setState] = createStore<{
   /** Selective Colour+: which stacked sample the armed eyedropper fills
    *  (null ⇒ the single-target kinds, which have only one slot). */
   samplingSlot: number | null;
+  /** Set while the panel edits an existing smart filter instead of running a
+   *  destructive adjustment (round 21). */
+  smart: { layerId: string; filterId: string } | null;
 }>({
   menuOpen: false,
   activeKind: null,
   params: {},
   sampling: false,
   samplingSlot: null,
+  smart: null,
 });
 
 export const adjustmentsState = state;
@@ -182,17 +193,44 @@ export function setAdjustmentParam(patch: AdjustmentParams): void {
   if (!state.activeKind) return;
   const next = { ...state.params, ...patch };
   setState('params', next);
-  handler?.update(next);
+  if (state.smart) handler?.smartPreview(state.smart.layerId, state.smart.filterId, next);
+  else handler?.update(next);
 }
+
+const CLOSED = { activeKind: null, params: {}, sampling: false, samplingSlot: null, smart: null } as const;
 
 export function applyAdjustment(): void {
   if (!state.activeKind) return;
-  handler?.commit();
-  setState({ activeKind: null, params: {}, sampling: false, samplingSlot: null });
+  if (state.smart) handler?.smartCommit(state.smart.layerId, state.smart.filterId, state.params);
+  else handler?.commit();
+  setState({ ...CLOSED, params: {} });
 }
 
 export function cancelAdjustment(): void {
   if (!state.activeKind) return;
+  if (state.smart) handler?.smartCancel(state.smart.layerId);
+  else handler?.cancel();
+  setState({ ...CLOSED, params: {} });
+}
+
+/**
+ * "Smart Filter" in the panel (round 21): keep these settings as a live,
+ * editable filter on the layer instead of baking them. The destructive preview
+ * is cancelled (the pixels go back exactly as they were) and the same kind and
+ * params go on the layer's stack, so what you saw is what the filter shows.
+ */
+export function applyAsSmartFilter(): void {
+  const kind = state.activeKind;
+  if (!kind || state.smart) return;
+  const params = JSON.parse(JSON.stringify(state.params)) as AdjustmentParams;
   handler?.cancel();
-  setState({ activeKind: null, params: {}, sampling: false, samplingSlot: null });
+  setState({ ...CLOSED, params: {} });
+  handler?.addSmartFilter(kind, params);
+}
+
+/** Re-open an existing smart filter in the panel to change its settings. */
+export function editSmartFilter(layerId: string, filter: { id: string; kind: AdjustmentKind; params: AdjustmentParams }): void {
+  if (state.activeKind) cancelAdjustment();
+  const params = JSON.parse(JSON.stringify(filter.params)) as AdjustmentParams;
+  setState({ menuOpen: false, activeKind: filter.kind, params, sampling: false, samplingSlot: null, smart: { layerId, filterId: filter.id } });
 }

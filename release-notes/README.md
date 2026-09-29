@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.186.0](0.186.0.md) — Smart filters
 - [0.185.1](0.185.1.md) — No more cropped drawings
 - [0.185.0](0.185.0.md) — Pen: Shape, Path, Pixels and the path menu
 - [0.184.0](0.184.0.md) — Copy layers, safer switching, clipping and noise fixes

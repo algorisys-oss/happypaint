@@ -70,6 +70,7 @@ import {
   type HandleId,
 } from '../../engine/adjustments/filter-handles';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
+import type { SmartFilter } from '../../engine/layer';
 import {
   applyM,
   applyScaleDrag,
@@ -1704,7 +1705,33 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.cancelAdjustment();
         markDirty();
       },
+      addSmartFilter: (kind, params) => {
+        const id = documentState.activeLayerId;
+        const added = id ? engine.addSmartFilter(id, kind, params) : null;
+        if (!added) flashNotice('Smart filters go on a paint, text or path layer — not a group or an adjustment layer', 3200);
+        markDirty();
+        return !!added;
+      },
+      smartPreview: (layerId, filterId, params) => {
+        engine.previewSmartFilters(layerId, withFilterParams(layerId, filterId, params));
+        markDirty();
+      },
+      smartCommit: (layerId, filterId, params) => {
+        engine.setSmartFilters(layerId, withFilterParams(layerId, filterId, params));
+        markDirty();
+      },
+      smartCancel: (layerId) => {
+        engine.cancelSmartFilterPreview(layerId);
+        markDirty();
+      },
     });
+    /** The layer's stack (from the store — previews don't update it, so it is
+     *  the pre-edit list) with one filter's params replaced. Plain JSON: the
+     *  store's copy is a proxy. */
+    const withFilterParams = (layerId: string, filterId: string, params: AdjustmentParams): SmartFilter[] => {
+      const list = (JSON.parse(JSON.stringify(findLayerMeta(layerId)?.filters ?? [])) as SmartFilter[]);
+      return list.map((f) => (f.id === filterId ? { ...f, params: JSON.parse(JSON.stringify(params)) as AdjustmentParams } : f));
+    };
     /**
      * This document's own metadata, for every save and export. Captured from
      * the props at mount — when they certainly describe this document — and
@@ -1854,6 +1881,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.commitAdjustmentParams(id, before, after);
         markDirty();
       },
+      setSmartFilters: (id, filters) => {
+        engine.setSmartFilters(id, filters);
+        markDirty();
+      },
+      bakeSmartFilters: (id) => {
+        engine.bakeSmartFilters(id);
+        markDirty();
+      },
       flushSaves: async () => {
         // Same order as teardown: let a save already in flight finish before
         // starting another, or the second reads textures the first is using.
@@ -1951,7 +1986,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         );
       },
       exportPsd: async () => {
-        const nodes = await engine.serializeLayersForFile();
+        const nodes = await engine.serializeLayersForFile({ bakeFilters: true });
         return serializeToPsd(
           { width: engine.width, height: engine.height },
           nodes,

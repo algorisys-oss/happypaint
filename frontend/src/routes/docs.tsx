@@ -49,6 +49,7 @@ const TOC = [
   ['align', 'Align & distribute'],
   ['masks', 'Masks & clipping'],
   ['adjustment-layers', 'Adjustment layers'],
+  ['smart-filters', 'Smart filters'],
   ['selections', 'Selections & transform'],
   ['adjustments', 'Adjustments & filters'],
   ['generate', 'Procedural FX (Render)'],
@@ -1026,6 +1027,32 @@ const Docs: Component = () => {
           </p>
         </section>
 
+        <section id="smart-filters">
+          <h2>Smart filters</h2>
+          <p>
+            A filter you can change your mind about. Instead of baking a blur,
+            noise or distortion into a layer’s pixels, keep it as a smart filter:
+            it stays listed under the layer, where you can hide it, re-open its
+            settings, reorder it or delete it at any time. The layer’s own
+            pixels are never touched — hide every filter and the layer is exactly
+            as you painted it. Photoshop does this with Smart Objects; here any
+            paint, text or path layer can carry them.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Add one', v: 'Pick a filter from the Adjustments menu (the wand) as usual, set it up with the live preview, then press Smart Filter instead of Apply. Several can stack on one layer.' },
+              { k: 'Edit', v: 'Click the filter’s name under the layer: its settings open again with a live preview. Apply keeps the change (one undo step), Cancel puts it back.' },
+              { k: 'Hide / show', v: 'The eye beside each filter. Undoable.' },
+              { k: 'Order', v: 'The list reads like Photoshop’s: the top filter runs last. The arrows move a filter up (later) or down (earlier) — a blur before noise is not the same as noise before a blur.' },
+              { k: 'Delete', v: 'The ✕ beside the filter. The layer’s pixels come back unfiltered.' },
+              { k: 'Painting on it', v: 'Allowed. While you draw, the stroke shows as painted; when it lands the filters run over it too, so a blurred layer stays blurred wherever you paint.' },
+              { k: 'Bake', v: 'Layer ⋯ ▸ Bake smart filters makes the filtered look the layer’s real pixels and removes the list (on a text or path layer this also turns it into pixels). Merge down bakes automatically; a PSD export writes the filtered pixels.' },
+              { k: 'What can be one', v: 'Every colour adjustment, blur, sharpen/noise, distort, pixelate and stylize filter. Not the Render generators (clouds, fog, lens flare…) or Line Art — they create new content on a layer of their own.' },
+              { k: 'Saving', v: 'The list saves with the drawing and in .happypaint files; older versions of the app open such a file without the filters.' },
+            ]}
+          />
+        </section>
+
         <section id="selections">
           <h2>Selections &amp; transform</h2>
           <p>
@@ -1060,7 +1087,8 @@ const Docs: Component = () => {
             paint new color). Each opens a live preview — drag sliders, then{' '}
             <strong>Apply</strong> or <strong>Cancel</strong>. With a selection,
             only those pixels change. Want it non-destructive and re-editable
-            forever? Use an <a href="#adjustment-layers">adjustment layer</a> instead.
+            forever? Use an <a href="#adjustment-layers">adjustment layer</a> instead, or press
+            Smart Filter to keep it live on the layer (<a href="#smart-filters">smart filters</a>).
           </p>
           <p>
             <strong>Two ways in:</strong> the <em>wand</em> in the tool strip, or

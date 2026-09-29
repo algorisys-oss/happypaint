@@ -3,7 +3,7 @@ import type { PaintDocument } from './document';
 import { ENGINE_DEFAULT_DPI } from './document';
 import { readsBackdrop } from './adjustments/adjustment-renderer';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
-import { isAdjustmentLayer, isGroup } from './layer';
+import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind } from './layer';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { PIGMENT_GLSL } from './color/pigment';
 import { P3_GLSL, rgbToLinear, SRGB_GLSL } from './color/color';
@@ -1216,6 +1216,105 @@ export class Compositor {
    *  this render is supersampled and the texture is current for that factor
    *  (crisp text at zoom); otherwise the authoritative doc-res texture (so
    *  export/eyedropper/thumbnails never use a stale or supersampled copy). */
+  // ── Smart filters (round 21) ──
+  //
+  // A filtered layer composites from a cached texture holding its filter
+  // stack run over its own pixels. Running the stack every frame would make a
+  // big blur cost a frame per filtered layer while you paint elsewhere, so the
+  // result is kept until something changes. "Something" is deliberately
+  // coarse: the engine calls `invalidateFilters()` on every content change,
+  // because pixels are written through too many paths to track per layer, and
+  // a stale cache would show old art — which reads as lost work. A stroke in
+  // progress lives in the stroke buffer, not the layer, so the cache holds for
+  // the whole stroke and the stack re-runs once when it lands.
+  private filterCache = new Map<string, {
+    texture: WebGLTexture;
+    framebuffer: WebGLFramebuffer;
+    width: number;
+    height: number;
+    key: string;
+    epoch: number;
+  }>();
+  private filterScratch: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number } | null = null;
+  private filterEpoch = 0;
+
+  /** Mark every smart-filter result stale, and free the caches of layers that
+   *  weren't drawn since the last invalidation (deleted, or filters removed). */
+  invalidateFilters(): void {
+    for (const [id, c] of this.filterCache) {
+      if (c.epoch < this.filterEpoch) {
+        this.gl.deleteFramebuffer(c.framebuffer);
+        this.gl.deleteTexture(c.texture);
+        this.filterCache.delete(id);
+      }
+    }
+    this.filterEpoch++;
+  }
+
+  /** Draw a layer's filtered pixels into `fbo` (a doc-sized layer target) —
+   *  the bake. Returns false when the layer has no filter to run. */
+  bakeFilteredInto(layer: Layer, doc: Size, fbo: WebGLFramebuffer): boolean {
+    if (!activeFilters(layer).some((f) => isSmartFilterKind(f.kind)) || !this.adjust) return false;
+    const tex = this.filteredTex(layer, doc);
+    const c = this.filterCache.get(layer.id);
+    if (!c || c.texture !== tex) return false;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, c.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
+    gl.blitFramebuffer(0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return true;
+  }
+
+  /** The layer's pixels with its enabled smart filters applied, cached. */
+  private filteredTex(layer: Layer, doc: Size): WebGLTexture {
+    const gl = this.gl;
+    const filters = activeFilters(layer).filter((f) => isSmartFilterKind(f.kind));
+    if (!filters.length || !this.adjust) return this.layerTex(layer);
+    const key = `${doc.width}x${doc.height}|${JSON.stringify(filters)}`;
+    let c = this.filterCache.get(layer.id);
+    if (c && c.key === key && c.epoch === this.filterEpoch) return c.texture;
+    const make = () => {
+      const texture = createTexture(gl, doc.width, doc.height);
+      return { texture, framebuffer: createFramebuffer(gl, texture), width: doc.width, height: doc.height };
+    };
+    if (!c || c.width !== doc.width || c.height !== doc.height) {
+      if (c) {
+        gl.deleteFramebuffer(c.framebuffer);
+        gl.deleteTexture(c.texture);
+      }
+      c = { ...make(), key: '', epoch: -1 };
+      this.filterCache.set(layer.id, c);
+    }
+    const sc = this.filterScratch;
+    if (!sc || sc.width !== doc.width || sc.height !== doc.height) {
+      if (sc) {
+        gl.deleteFramebuffer(sc.framebuffer);
+        gl.deleteTexture(sc.texture);
+      }
+      this.filterScratch = make();
+    }
+    const scratch = this.filterScratch!;
+    // Ping-pong so the LAST filter always writes into the cache: count back
+    // from the end, alternating cache / scratch.
+    let src: WebGLTexture = layer.texture;
+    filters.forEach((f, i) => {
+      const toCache = (filters.length - 1 - i) % 2 === 0;
+      this.adjust!.apply(
+        f.kind, f.params,
+        src, toCache ? c!.framebuffer : scratch.framebuffer, doc, null,
+        { dpi: this.adjustDpi, viewScale: this.toneViewScale },
+      );
+      src = toCache ? c!.texture : scratch.texture;
+    });
+    gl.bindVertexArray(this.vao);
+    gl.useProgram(this.program);
+    gl.enable(gl.BLEND);
+    c.key = key;
+    c.epoch = this.filterEpoch;
+    return c.texture;
+  }
+
   private layerTex(layer: Layer): WebGLTexture {
     return this.currentSS > 1 && layer.displayTexture && layer.displayScale === this.currentSS
       ? layer.displayTexture
@@ -1231,7 +1330,7 @@ export class Compositor {
    * `applyMask`).
    */
   private shadedLayerTex(layer: Layer, doc: Size): WebGLTexture {
-    const base = this.layerTex(layer);
+    const base = activeFilters(layer).length ? this.filteredTex(layer, doc) : this.layerTex(layer);
     const h = this.heights?.(layer.id);
     const metallic = layer.metallic ?? 0;
     // No impasto heights and not metallic → nothing to shade.
@@ -2269,6 +2368,16 @@ export class Compositor {
 
   dispose(): void {
     const gl = this.gl;
+    for (const c of this.filterCache.values()) {
+      gl.deleteFramebuffer(c.framebuffer);
+      gl.deleteTexture(c.texture);
+    }
+    this.filterCache.clear();
+    if (this.filterScratch) {
+      gl.deleteFramebuffer(this.filterScratch.framebuffer);
+      gl.deleteTexture(this.filterScratch.texture);
+      this.filterScratch = null;
+    }
     gl.deleteProgram(this.program);
     gl.deleteProgram(this.antsProgram);
     gl.deleteProgram(this.gradientProgram);

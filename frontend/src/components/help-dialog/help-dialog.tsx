@@ -387,6 +387,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     title: 'Filters (Adjustments menu)',
     rows: [
       ['Adjustments (wand)', 'Categories: Color · Blur · Sharpen & Noise · Distort · Pixelate · Stylize · Render · Effect lines'],
+      ['Smart Filter (in the filter panel)', 'Keep the filter live instead of baking it — listed under the layer: eye hides it, click the name to edit, arrows reorder, ✕ deletes'],
+      ['Layer ⋯ → Bake smart filters', 'Make the filtered look the layer’s pixels (merge down and PSD export bake automatically)'],
       ['Open a category', 'Hover (mouse) or tap (touch / pen) · keyboard: ↑/↓ move, → open, ← / Esc back · Recent = your last picks'],
       ['Blur', 'Gaussian · Motion · Radial (Zoom or Spin) · Tilt-Shift · Iris · Field · Spin Blur'],
       ['Filter handles', 'Drag them on the canvas; click elsewhere to move the centre (Field Blur: add a pin)'],

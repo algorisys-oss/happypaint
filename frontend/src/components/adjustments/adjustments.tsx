@@ -19,7 +19,9 @@ import {
   setAdjustmentSampling,
   startAdjustment,
   toggleAdjustmentsMenu,
+  applyAsSmartFilter,
 } from '../../state/adjustments-store';
+import { isSmartFilterKind } from '../../engine/layer';
 import { compositeToCanvas, createPathLayer, documentState } from '../../state/document-store';
 import { focusLines, speedLines } from '../../engine/stroke/speed-lines';
 import { brushState, effectiveBrush } from '../../state/brush-store';
@@ -1139,13 +1141,23 @@ const Adjustments: Component = () => {
               onPointerCancel={onTitleUp}
             >
               <GripHorizontal size={15} class="adj-panel__grip" />
-              {ADJUSTMENT_LABELS[kind()]}
+              {adjustmentsState.smart ? `Smart filter · ${ADJUSTMENT_LABELS[kind()]}` : ADJUSTMENT_LABELS[kind()]}
             </div>
             <Sliders kind={kind()} />
             <div class="adj-panel__actions">
               <button class="button button--ghost" onClick={() => cancelAdjustment()}>
                 Cancel
               </button>
+              {/* Keep it live instead of baking it (round 21). */}
+              <Show when={!adjustmentsState.smart && isSmartFilterKind(kind())}>
+                <button
+                  class="button"
+                  data-tip="Keep this as a smart filter: it stays editable in the Layers panel and the layer’s pixels are left untouched"
+                  onClick={() => applyAsSmartFilter()}
+                >
+                  Smart Filter
+                </button>
+              </Show>
               <button class="button button--primary" onClick={() => applyAdjustment()}>
                 Apply
               </button>

@@ -35,7 +35,7 @@ export async function decodedToStored(
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       ...animMetaOf(n), ...labelMetaOf(n),
-      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters,
       maskEnabled: n.maskEnabled,
     };
     if (n.tiles) {
