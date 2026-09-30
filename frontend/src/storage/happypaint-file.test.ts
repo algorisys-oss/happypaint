@@ -330,3 +330,31 @@ describe('smart filters survive the file', () => {
     expect(out.nodes[0].filters).toBeUndefined();
   });
 });
+
+/**
+ * Off-canvas pixels (round 22): a layer moved half off the canvas keeps the
+ * part outside, as a rect + PNG. Losing the key on save or open would bring
+ * back exactly the deletion the artist reported, only one reopen later.
+ */
+describe('off-canvas pixels survive the file', () => {
+  const png = new Blob([new Uint8Array([137, 80, 78, 71, 1, 2, 3])], { type: 'image/png' });
+
+  test('the rect and the PNG bytes round-trip', async () => {
+    const rect = { x: -120, y: 10, width: 120, height: 30 };
+    const out = await roundTrip([leaf('a', { overflow: { rect, png } })]);
+    expect(out.nodes[0].overflow?.rect).toEqual(rect);
+    const bytes = new Uint8Array(await out.nodes[0].overflow!.png.arrayBuffer());
+    expect([...bytes]).toEqual([137, 80, 78, 71, 1, 2, 3]);
+  });
+
+  test('inside a group too', async () => {
+    const rect = { x: 64, y: 0, width: 5, height: 5 };
+    const out = await roundTrip([group('g', [leaf('child', { overflow: { rect, png } })])]);
+    expect(out.nodes[0].children?.[0].overflow?.rect).toEqual(rect);
+  });
+
+  test('a layer with nothing off-canvas gains no key', async () => {
+    const out = await roundTrip([leaf('a')]);
+    expect(out.nodes[0].overflow).toBeUndefined();
+  });
+});

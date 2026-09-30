@@ -278,8 +278,10 @@ const DocumentProperties: Component<{
           <h3 class="docprops__section-title">Resize canvas</h3>
           <p class="dialog__hint">
             Crops or extends the canvas — layers keep their size (not scaled). New
-            area is transparent. Type the size here, drag the edges on the canvas,
-            or trim it to fit the artwork (previewed first, then apply or cancel).
+            area is transparent. Nothing is deleted: art a smaller canvas cuts off
+            is kept outside it and comes back if the canvas grows again. Type the
+            size here, drag the edges on the canvas, or trim it to fit the artwork
+            (previewed first, then apply or cancel).
           </p>
           <div class="docprops__resize-row">
             <label class="docprops__field">

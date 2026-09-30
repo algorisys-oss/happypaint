@@ -79,6 +79,7 @@ export function storedNodeToFile(
   if (node.maskTiles) out.maskTiles = node.maskTiles.map((t) => withHash(t, `${node.id}:mask`));
   else if (node.maskPng) out.maskPng = node.maskPng;
   if (node.heightPng) out.heightPng = node.heightPng;
+  if (node.overflow) out.overflow = node.overflow;
 
   // Object layers and recipes.
   if (node.texts) out.texts = node.texts;

@@ -1,0 +1,265 @@
+/**
+ * layer-overflow — the part of a paint layer that lies OUTSIDE the canvas
+ * (round 22). Layer textures are exactly canvas-sized, so before this a move or
+ * transform that pushed art past the edge threw those pixels away (Procreate
+ * does the same; Photoshop and Krita keep them). Now the off-canvas remainder
+ * is kept here, beside the texture, and comes back when the layer is moved
+ * back in or the canvas grows over it.
+ *
+ * Kept on the CPU on purpose: it is only needed on the GPU for the length of a
+ * transform, so a plain typed array costs no texture slot, survives a lost GL
+ * context, and can be shared by reference between the live layer and its undo
+ * entries. **An overflow is immutable** — every change builds a new one — which
+ * is what makes that sharing safe.
+ *
+ * Invariant: an overflow never overlaps the canvas `[0,w)×[0,h)`. Pixels there
+ * are zero, and `rect` is trimmed to its non-transparent content. Coordinates
+ * are document pixels (row = doc y, the same orientation as the layer texture);
+ * `rect` may be negative or past the canvas size.
+ */
+
+import type { Rect } from './history/history';
+
+export type OverflowPixels = Uint8Array | Float32Array;
+
+export interface LayerOverflow {
+  /** Document-space bounds of the pixels (outside or straddling the canvas). */
+  rect: Rect;
+  /** Premultiplied RGBA rows, `rect.width × rect.height`, in the layer's format. */
+  pixels: OverflowPixels;
+}
+
+/**
+ * The saved form (IndexedDB and `.happypaint`): the trimmed rect plus one PNG
+ * (straight alpha, sRGB — the layer-tile encoding). An additive key, so the
+ * file version didn't move: an older app opens the file and simply drops the
+ * off-canvas pixels, which is what it always did.
+ */
+export interface StoredOverflow {
+  rect: Rect;
+  png: Blob;
+}
+
+/** Bytes an overflow holds (for history budgeting). */
+export function overflowBytes(ov: LayerOverflow | null | undefined): number {
+  return ov ? ov.pixels.byteLength : 0;
+}
+
+/** Smallest rect covering both; either may be null. */
+export function unionRects(a: Rect | null, b: Rect | null): Rect | null {
+  if (!a) return b;
+  if (!b) return a;
+  const x0 = Math.min(a.x, b.x);
+  const y0 = Math.min(a.y, b.y);
+  const x1 = Math.max(a.x + a.width, b.x + b.width);
+  const y1 = Math.max(a.y + a.height, b.y + b.height);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** Integer rect enclosing a set of points (null when there are none). */
+export function boundsOfPoints(pts: readonly { x: number; y: number }[]): Rect | null {
+  if (!pts.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of pts) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  if (x0 > x1 || y0 > y1) return null;
+  const x = Math.floor(x0);
+  const y = Math.floor(y0);
+  return { x, y, width: Math.ceil(x1) - x, height: Math.ceil(y1) - y };
+}
+
+/** True when `r` lies entirely inside the `w×h` canvas. */
+export function insideCanvas(r: Rect, w: number, h: number): boolean {
+  return r.x >= 0 && r.y >= 0 && r.x + r.width <= w && r.y + r.height <= h;
+}
+
+/**
+ * Limit the off-screen render rect of a transform commit. A huge scale-up could
+ * ask for a texture past the GPU limit (or gigabytes of readback), so the rect
+ * is clipped to a `maxSide` square window centred on the canvas: content past
+ * that is lost, as all of it was before round 22. Returns the rect unchanged
+ * when it already fits.
+ */
+export function clampRenderRect(r: Rect, w: number, h: number, maxSide: number): Rect {
+  const clampAxis = (lo: number, size: number, canvas: number): [number, number] => {
+    if (size <= maxSide) return [lo, size];
+    const win0 = Math.round(canvas / 2 - maxSide / 2);
+    const a = Math.max(lo, win0);
+    const b = Math.min(lo + size, win0 + maxSide);
+    return [a, Math.max(0, b - a)];
+  };
+  const [x, width] = clampAxis(r.x, r.width, w);
+  const [y, height] = clampAxis(r.y, r.height, h);
+  return { x, y, width, height };
+}
+
+/**
+ * Turn a rendered region (`pixels` covering `rect`) into the overflow it
+ * implies: zero every pixel inside the `w×h` canvas, then trim to what is left.
+ * Null when nothing lies outside. Never mutates `pixels`.
+ */
+export function overflowFromRegion(
+  pixels: OverflowPixels,
+  rect: Rect,
+  w: number,
+  h: number,
+): LayerOverflow | null {
+  const rw = rect.width;
+  let minX = rw, minY = rect.height, maxX = -1, maxY = -1;
+  for (let row = 0; row < rect.height; row++) {
+    const dy = rect.y + row;
+    const rowInside = dy >= 0 && dy < h;
+    for (let col = 0; col < rw; col++) {
+      const dx = rect.x + col;
+      if (rowInside && dx >= 0 && dx < w) continue; // on the canvas: not overflow
+      if (pixels[(row * rw + col) * 4 + 3] === 0) continue;
+      if (col < minX) minX = col;
+      if (col > maxX) maxX = col;
+      if (row < minY) minY = row;
+      if (row > maxY) maxY = row;
+    }
+  }
+  if (maxX < 0) return null;
+  const tw = maxX - minX + 1;
+  const th = maxY - minY + 1;
+  const out = (pixels instanceof Float32Array
+    ? new Float32Array(tw * th * 4)
+    : new Uint8Array(tw * th * 4)) as OverflowPixels;
+  for (let row = 0; row < th; row++) {
+    const src = ((minY + row) * rw + minX) * 4;
+    out.set(pixels.subarray(src, src + tw * 4), row * tw * 4);
+  }
+  const trimmed: LayerOverflow = {
+    rect: { x: rect.x + minX, y: rect.y + minY, width: tw, height: th },
+    pixels: out,
+  };
+  clearCanvasArea(trimmed, w, h);
+  return trimmed;
+}
+
+/** Zero the pixels of `ov` that fall inside the `w×h` canvas (in place — only
+ *  for an overflow still being built). */
+function clearCanvasArea(ov: LayerOverflow, w: number, h: number): void {
+  const { rect, pixels } = ov;
+  const x0 = Math.max(0, rect.x);
+  const x1 = Math.min(w, rect.x + rect.width);
+  const y0 = Math.max(0, rect.y);
+  const y1 = Math.min(h, rect.y + rect.height);
+  if (x1 <= x0 || y1 <= y0) return;
+  for (let y = y0; y < y1; y++) {
+    const start = ((y - rect.y) * rect.width + (x0 - rect.x)) * 4;
+    pixels.fill(0, start, start + (x1 - x0) * 4);
+  }
+}
+
+/**
+ * Re-express an overflow for a reframed canvas: shift it by `(dx, dy)` into
+ * the new frame, hand back the part now INSIDE the new `w×h` canvas (to draw
+ * into the layer — Photoshop's reveal when the canvas grows), and keep the
+ * rest as the new overflow.
+ */
+export function reframeOverflow(
+  ov: LayerOverflow,
+  dx: number,
+  dy: number,
+  w: number,
+  h: number,
+): { inside: { rect: Rect; pixels: OverflowPixels } | null; outside: LayerOverflow | null } {
+  const rect = { x: ov.rect.x + dx, y: ov.rect.y + dy, width: ov.rect.width, height: ov.rect.height };
+  const ix0 = Math.max(0, rect.x);
+  const iy0 = Math.max(0, rect.y);
+  const ix1 = Math.min(w, rect.x + rect.width);
+  const iy1 = Math.min(h, rect.y + rect.height);
+  let inside: { rect: Rect; pixels: OverflowPixels } | null = null;
+  if (ix1 > ix0 && iy1 > iy0) {
+    const iw = ix1 - ix0;
+    const ih = iy1 - iy0;
+    const px = (ov.pixels instanceof Float32Array
+      ? new Float32Array(iw * ih * 4)
+      : new Uint8Array(iw * ih * 4)) as OverflowPixels;
+    for (let row = 0; row < ih; row++) {
+      const src = ((iy0 - rect.y + row) * rect.width + (ix0 - rect.x)) * 4;
+      px.set(ov.pixels.subarray(src, src + iw * 4), row * iw * 4);
+    }
+    inside = { rect: { x: ix0, y: iy0, width: iw, height: ih }, pixels: px };
+  }
+  const outside = inside ? overflowFromRegion(ov.pixels, rect, w, h) : { rect, pixels: ov.pixels };
+  return { inside, outside };
+}
+
+/**
+ * Canvas pixels that a SHRINKING reframe pushes off the new canvas: given the
+ * old full-canvas pixels (`ow×oh`) placed at `(dx, dy)` in a `w×h` canvas,
+ * the part now outside, as an overflow in the new frame (null if none).
+ */
+export function croppedToOverflow(
+  pixels: OverflowPixels,
+  ow: number,
+  oh: number,
+  dx: number,
+  dy: number,
+  w: number,
+  h: number,
+): LayerOverflow | null {
+  if (dx >= 0 && dy >= 0 && dx + ow <= w && dy + oh <= h) return null;
+  return overflowFromRegion(pixels, { x: dx, y: dy, width: ow, height: oh }, w, h);
+}
+
+/**
+ * Merge two disjoint-or-overlapping overflows into one covering both, `top`
+ * drawn over `base` with premultiplied source-over (the pixel rule the canvas
+ * uses when a moved selection lands on the rest of the layer).
+ */
+export function mergeOverflows(
+  base: LayerOverflow | null,
+  top: LayerOverflow | null,
+): LayerOverflow | null {
+  if (!base) return top;
+  if (!top) return base;
+  const rect = unionRects(base.rect, top.rect)!;
+  const float = base.pixels instanceof Float32Array;
+  const max = float ? 1 : 255;
+  const out = (float
+    ? new Float32Array(rect.width * rect.height * 4)
+    : new Uint8Array(rect.width * rect.height * 4)) as OverflowPixels;
+  const blit = (ov: LayerOverflow, over: boolean) => {
+    const { rect: r, pixels: p } = ov;
+    for (let row = 0; row < r.height; row++) {
+      for (let col = 0; col < r.width; col++) {
+        const s = (row * r.width + col) * 4;
+        const d = ((r.y - rect.y + row) * rect.width + (r.x - rect.x + col)) * 4;
+        const a = p[s + 3];
+        if (!over) {
+          out[d] = p[s]; out[d + 1] = p[s + 1]; out[d + 2] = p[s + 2]; out[d + 3] = a;
+          continue;
+        }
+        if (a === 0) continue;
+        const k = 1 - a / max;
+        for (let c = 0; c < 4; c++) out[d + c] = p[s + c] + out[d + c] * k;
+      }
+    }
+  };
+  blit(base, false);
+  blit(top, true);
+  return { rect, pixels: out };
+}
+
+/**
+ * An overflow at `opacity` (0..1): premultiplied, so every channel scales.
+ * Merge Down uses it to carry the upper layer's off-canvas pixels at the
+ * layer's opacity. Returns the input unchanged at 1, null at 0.
+ */
+export function fadeOverflow(ov: LayerOverflow | null, opacity: number): LayerOverflow | null {
+  if (!ov || opacity <= 0) return null;
+  if (opacity >= 1) return ov;
+  const out = (ov.pixels instanceof Float32Array
+    ? new Float32Array(ov.pixels.length)
+    : new Uint8Array(ov.pixels.length)) as OverflowPixels;
+  for (let i = 0; i < out.length; i++) out[i] = ov.pixels[i] * opacity;
+  return { rect: ov.rect, pixels: out };
+}

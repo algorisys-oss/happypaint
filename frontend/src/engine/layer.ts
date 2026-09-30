@@ -3,6 +3,7 @@ import { createFramebuffer, createTexture } from './renderer/gl-utils';
 import type { TextSpec } from './text/text-renderer';
 import type { PathSpec } from './stroke/bezier-path';
 import type { PanelSpec } from './panel/panel-meta';
+import type { LayerOverflow } from './layer-overflow';
 
 /**
  * Layer — a single paintable bitmap, stored as a GPU texture with a
@@ -110,6 +111,14 @@ export interface Layer {
    * below it in its container (group, else the document) — like a clipping mask
    * but to the whole stack below, not just the one layer under it. */
   inheritAlpha: boolean;
+  /**
+   * Pixels that lie OUTSIDE the canvas (round 22): a move or transform that
+   * pushes art past the edge parks the off-canvas part here instead of
+   * deleting it, and moving the layer back (or growing the canvas) brings it
+   * back. Immutable, CPU-side; see `layer-overflow.ts`. Absent/null = none.
+   * Plain paint layers only (text/path layers are vector and keep their own).
+   */
+  overflow?: LayerOverflow | null;
   /**
    * Present & non-empty ⇒ a text (vector/object) layer: its content is defined
    * by these editable text objects, re-rasterized into the texture. Painting is

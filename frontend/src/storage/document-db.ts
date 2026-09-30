@@ -4,6 +4,7 @@ import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
 import type { PanelSpec } from '../engine/panel/panel-meta';
+import type { StoredOverflow } from '../engine/layer-overflow';
 import { createWriteBarrier } from './write-barrier';
 
 /**
@@ -67,6 +68,8 @@ export interface StoredNode {
   /** Impasto relief height field (v0.143.0+): R channel packed 16-bit into a
    *  full-canvas PNG; absent = no thick-paint relief. */
   heightPng?: Blob;
+  /** Off-canvas pixels (round 22); absent = none. */
+  overflow?: StoredOverflow;
   /** Present ⇒ a text (vector/object) layer (re-editable after reload). */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */

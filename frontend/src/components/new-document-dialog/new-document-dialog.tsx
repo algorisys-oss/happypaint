@@ -80,7 +80,25 @@ const UNITS: { value: Unit; label: string }[] = [
 ];
 
 const MIN_SIZE = 64;
-const MAX_SIZE = 4096;
+/**
+ * Largest side a new canvas may have: the GPU's texture limit, capped at the
+ * 16384 Document Properties allows. This was a flat 4096 until round 22 — a
+ * 60 × 30 cm print at 300 DPI (7087 × 3543) silently came out 4096 wide, though
+ * Document Properties would then resize the same drawing to 7087 without
+ * complaint. The engine clamps to MAX_TEXTURE_SIZE anyway (resizeCanvas); this
+ * just stops the dialog being stricter than the engine.
+ */
+const MAX_SIZE = (() => {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return 4096;
+    const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    gl.getExtension('WEBGL_lose_context')?.loseContext(); // don't hold a context slot
+    return Math.max(MIN_SIZE, Math.min(16384, max || 4096));
+  } catch {
+    return 4096;
+  }
+})();
 const MIN_DPI = 1;
 const MAX_DPI = 1200;
 
@@ -191,6 +209,12 @@ const NewDocumentDialog: Component<{
 
   const widthPx = () => clampSize(toPx(width(), unit(), clampDpi(dpi())));
   const heightPx = () => clampSize(toPx(height(), unit(), clampDpi(dpi())));
+  /** The typed size is past MAX_SIZE and will be cut down — say so rather than
+   *  quietly create a smaller canvas than was asked for. */
+  const overMax = () => {
+    const d = clampDpi(dpi());
+    return Math.round(toPx(width(), unit(), d)) > MAX_SIZE || Math.round(toPx(height(), unit(), d)) > MAX_SIZE;
+  };
 
   // Switching unit preserves the physical size (convert the current values).
   const changeUnit = (next: Unit) => {
@@ -501,6 +525,13 @@ const NewDocumentDialog: Component<{
             </dd>
           </div>
         </dl>
+
+        <Show when={overMax()}>
+          <p class="dialog__hint dialog__hint--warn" role="status">
+            Capped at {MAX_SIZE} px per side, the largest canvas this device's graphics card
+            supports. Lower the DPI to keep the physical size.
+          </p>
+        </Show>
 
         <label class="dialog__field">
           Color depth

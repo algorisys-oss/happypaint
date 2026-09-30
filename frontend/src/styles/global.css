@@ -662,6 +662,9 @@ body {
   color: var(--fg-muted);
   font-size: 0.8rem;
 }
+.dialog__hint--warn {
+  color: var(--warning, #d97706);
+}
 
 /* A small dialog with one or two choices (Stroke Path). */
 .dialog--compact {
@@ -4610,6 +4613,29 @@ select.toolbar__fill-select {
   /* checkerboard shows layer transparency */
   background:
     conic-gradient(var(--checker-a) 25%, var(--checker-b) 0 50%, var(--checker-a) 0 75%, var(--checker-b) 0) 0 0 / 12px 12px;
+}
+
+/* A masked layer shows [content][mask] (round 22). The one the brush paints
+   into wears an accent frame — Photoshop's corner brackets, as an outline so
+   it can't shift the row's layout. The mask is opaque grayscale: no checker. */
+.layer-thumb--mask {
+  background: #000;
+  margin-left: 3px;
+}
+.layer-thumb--target {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* Disabled mask: Photoshop's red cross over the thumbnail (an overlay — the
+   canvas's opaque mask pixels would paint over a background). */
+.layer-row__thumb-wrap--off::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 3px;
+  pointer-events: none;
+  background:
+    linear-gradient(to top right, transparent calc(50% - 1px), #e5484d 50%, transparent calc(50% + 1px)),
+    linear-gradient(to bottom right, transparent calc(50% - 1px), #e5484d 50%, transparent calc(50% + 1px));
 }
 
 /* Text layers get a Photoshop-style "T" badge over the thumbnail. */

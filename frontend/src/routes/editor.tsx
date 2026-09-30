@@ -271,17 +271,23 @@ async function applyLoadedDoc(
       const heightField = n.heightPng
         ? ((await decodeHeightField(n.heightPng, stored.meta.width, stored.meta.height)) ?? undefined)
         : undefined;
+      // Off-canvas pixels (round 22). A bad chunk loses only them, not the layer.
+      const overflow = n.overflow
+        ? await blobToBitmap(n.overflow.png)
+            .then((bitmap) => ({ rect: n.overflow!.rect, bitmap, png: n.overflow!.png }))
+            .catch(() => undefined)
+        : undefined;
       // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
       // prime the engine's save cache so the first autosave re-encodes nothing.
       if (n.tiles) {
         const bitmap =
           (await tilesToBitmap(n.tiles, stored.meta.width, stored.meta.height)) ?? undefined;
         const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob } => !!t.hash);
-        return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime, heightField };
+        return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime, heightField, overflow };
       }
       if (!n.png) return null;
       const bitmap = await blobToBitmap(n.png);
-      return { ...common, bitmap, maskBitmap, heightField };
+      return { ...common, bitmap, maskBitmap, heightField, overflow };
     } catch {
       // Corrupt layer blob — skip it rather than refusing to open the doc.
       return null;

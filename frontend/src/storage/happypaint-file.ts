@@ -4,6 +4,7 @@ import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
+import type { StoredOverflow } from '../engine/layer-overflow';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
 import { panelMetaOf, type PanelSpec } from '../engine/panel/panel-meta';
@@ -108,6 +109,9 @@ interface ManifestNode {
   maskEnabled?: boolean;
   /** Impasto relief height field (v9+): full-canvas PNG, R packed 16-bit. */
   height?: ManifestChunk;
+  /** Off-canvas pixels (round 22): trimmed rect + PNG chunk. Additive — the
+   *  version stays 9; an older reader ignores the key and drops them. */
+  overflow?: { rect: { x: number; y: number; width: number; height: number }; chunk: ManifestChunk };
   /** Present ⇒ text (vector/object) layer (v4+). */
   texts?: TextSpec[];
   /** @deprecated v3 single-text field; read via back-compat into `texts`. */
@@ -189,6 +193,8 @@ export interface DecodedNode {
   maskPng?: Blob;
   /** Impasto relief height field (v9+ files): full-canvas PNG, R packed 16-bit. */
   heightPng?: Blob;
+  /** Off-canvas pixels (round 22); absent = none. */
+  overflow?: StoredOverflow;
   /** Present ⇒ text (vector/object) layer. */
   texts?: TextSpec[];
   /** Present ⇒ vector path (object) layer. */
@@ -279,6 +285,7 @@ export async function encodeHappyPaint(
       m.mask = push(n.maskPng);
     }
     if (n.heightPng) m.height = push(n.heightPng);
+    if (n.overflow) m.overflow = { rect: n.overflow.rect, chunk: push(n.overflow.png) };
     return m;
   };
 
@@ -336,6 +343,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     const maskTiles = n.maskTiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
     const maskPng = slice(n.mask, 'image/png');
     const heightPng = slice(n.height, 'image/png');
+    const overflowPng = n.overflow ? slice(n.overflow.chunk, 'image/png') : null;
     // Back-compat: v3 files carry a single `text`; lift it into `texts`.
     const texts = n.texts ?? (n.text ? [n.text] : undefined);
     return {
@@ -345,6 +353,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       ...animMetaOf(n), ...labelMetaOf(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
+      overflow: n.overflow && overflowPng ? { rect: n.overflow.rect, png: overflowPng } : undefined,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters,
       maskEnabled: n.maskEnabled,
     };

@@ -86,7 +86,7 @@ export interface DocumentHandler {
   selectFromMask(id: string): void;
   /** Selection from a layer's opaque pixels (Ctrl+click thumbnail). */
   selectLayerOpaque(id: string, mode: SelMode): void;
-  layerThumbnail(id: string, width: number, height: number): Uint8ClampedArray | null;
+  layerThumbnail(id: string, width: number, height: number, mask?: boolean): Uint8ClampedArray | null;
   /** Flattened document as a 2D canvas (export). */
   compositeToCanvas(opts?: { surface?: boolean }): HTMLCanvasElement | null;
   /** Capture a 128² coverage mask from the active layer for a custom brush tip. */
@@ -359,8 +359,8 @@ export function toggleLocked(id: string): void {
   if (!meta || meta.kind === 'group') return;
   handler?.setLayerProps(id, { locked: !meta.locked });
 }
-export const layerThumbnail = (id: string, w: number, h: number) =>
-  handler?.layerThumbnail(id, w, h) ?? null;
+export const layerThumbnail = (id: string, w: number, h: number, mask = false) =>
+  handler?.layerThumbnail(id, w, h, mask) ?? null;
 export const compositeToCanvas = (opts?: { surface?: boolean }) =>
   handler?.compositeToCanvas(opts) ?? null;
 export const captureBrushTip = (invert: boolean) => handler?.captureBrushTip(invert) ?? null;

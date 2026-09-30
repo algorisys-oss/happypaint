@@ -1172,39 +1172,69 @@ function deleteSelected(): void {
   clearSelection();
 }
 
-const Thumb: Component<{ id: string }> = (props) => {
+/**
+ * One layer thumbnail — the layer's pixels, or with `mask` its layer mask. A
+ * masked layer shows the pair side by side, Photoshop-style (round 22): clicking
+ * either one picks what the brush paints into, and the one being painted wears
+ * the accent frame. Before this the single thumbnail swapped to the mask while
+ * editing it, so the layer's own content had no thumbnail at all.
+ */
+const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
   let ref: HTMLCanvasElement | undefined;
   createEffect(() => {
     void documentState.contentVersion; // re-run when pixels change
+    void props.node.hasMask; // …and when a mask is added or removed
     const { width, height } = thumbSize();
-    const pixels = layerThumbnail(props.id, width, height);
+    const pixels = layerThumbnail(props.node.id, width, height, !!props.mask);
     const ctx = ref?.getContext('2d');
     if (pixels && ctx) ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
   });
+  /** This thumbnail is the paint target (only marked when there's a choice). */
+  const targeted = () => !!props.node.hasMask && !!props.node.maskActive === !!props.mask;
   // Ctrl/Cmd+click selects the layer's opaque pixels (Krita-style). +Shift adds,
-  // +Alt subtracts, +Shift+Alt intersects. A plain click falls through to the
-  // row (selects the layer).
+  // +Alt subtracts, +Shift+Alt intersects — or on the mask thumbnail, loads the
+  // mask as the selection (Photoshop). A plain click falls through to the row
+  // (selects the layer) after pointing painting at this thumbnail.
   const onClick = (e: MouseEvent) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const mode =
-      e.shiftKey && e.altKey
-        ? 'intersect'
-        : e.altKey
-          ? 'subtract'
-          : e.shiftKey
-            ? 'add'
-            : 'replace';
-    selectLayerOpaque(props.id, mode);
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (props.mask) {
+        selectFromMask(props.node.id);
+        return;
+      }
+      const mode =
+        e.shiftKey && e.altKey
+          ? 'intersect'
+          : e.altKey
+            ? 'subtract'
+            : e.shiftKey
+              ? 'add'
+              : 'replace';
+      selectLayerOpaque(props.node.id, mode);
+      return;
+    }
+    if (props.node.hasMask && !!props.node.maskActive !== !!props.mask) toggleMaskActive(props.node.id);
   };
   return (
     <canvas
       ref={ref}
       class="layer-thumb"
+      classList={{
+        'layer-thumb--mask': !!props.mask,
+        'layer-thumb--target': targeted(),
+      }}
       width={thumbSize().width}
       height={thumbSize().height}
-      title="Ctrl/⌘-click: select layer pixels (+Shift add · +Alt subtract)"
+      title={
+        props.mask
+          ? 'Layer mask — click to paint on the mask (black hides, white reveals) · Ctrl/⌘-click: selection from mask'
+          : props.node.hasMask
+            ? 'Layer content — click to paint on the layer · Ctrl/⌘-click: select layer pixels'
+            : 'Ctrl/⌘-click: select layer pixels (+Shift add · +Alt subtract)'
+      }
+      aria-label={props.mask ? 'Layer mask thumbnail' : 'Layer thumbnail'}
+      aria-pressed={props.node.hasMask ? targeted() : undefined}
       onClick={onClick}
     />
   );
@@ -1368,7 +1398,7 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
         </button>
         <Show when={isLayer()} fallback={<Folder size={20} class="layer-row__folder" />}>
           <span class="layer-row__thumb-wrap">
-            <Thumb id={node().id} />
+            <Thumb node={node()} />
             <Show when={node().texts?.length}>
               <span class="layer-row__text-badge" title="Text layer (editable)">
                 T
@@ -1385,6 +1415,14 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
               </span>
             </Show>
           </span>
+          <Show when={node().hasMask}>
+            <span
+              class="layer-row__thumb-wrap"
+              classList={{ 'layer-row__thumb-wrap--off': node().maskEnabled === false }}
+            >
+              <Thumb node={node()} mask />
+            </span>
+          </Show>
         </Show>
         <Show
           when={!isRenaming()}
@@ -1455,25 +1493,6 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
           >
             <AlphaLockIcon size={15} />
           </button>
-          <Show when={node().hasMask}>
-            <button
-              class="button button--icon button--bare layer-row__toggle layer-row__toggle--always"
-              classList={{ 'is-on': node().maskActive }}
-              title={
-                node().maskActive
-                  ? 'Editing the mask — click to edit the layer'
-                  : 'Layer has a mask — click to edit it (paint black to hide, white to reveal)'
-              }
-              aria-label="Edit mask"
-              aria-pressed={node().maskActive}
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleMaskActive(node().id);
-              }}
-            >
-              <Contrast size={15} />
-            </button>
-          </Show>
         </Show>
         <Show when={selected()}>
           <span class="layer-row__check" aria-label="Selected">

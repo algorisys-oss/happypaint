@@ -29,6 +29,20 @@ import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tile
 import { getGrain, grainTile } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
+import {
+  boundsOfPoints,
+  clampRenderRect,
+  croppedToOverflow,
+  fadeOverflow,
+  insideCanvas,
+  mergeOverflows,
+  overflowBytes,
+  overflowFromRegion,
+  reframeOverflow,
+  unionRects,
+  type LayerOverflow,
+  type StoredOverflow,
+} from './layer-overflow';
 import { nodeContains } from './layer-tree';
 import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
@@ -139,6 +153,9 @@ export interface InitialNode {
   /** Impasto relief height field, decoded to its R channel (length w·h); rebuilt
    *  into the HeightRenderer so thick-paint lighting survives reload. */
   heightField?: Float32Array;
+  /** Off-canvas pixels (round 22): decoded PNG + its doc rect; `png` primes
+   *  the save cache so an untouched overflow is never re-encoded. */
+  overflow?: { rect: Rect; bitmap: ImageBitmap; png?: Blob };
   /** Present ⇒ rebuild as a text (vector/object) layer. */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -348,6 +365,8 @@ export interface SerializedNode {
   /** Impasto relief height field (v0.143.0+): the R channel packed 16-bit into a
    *  full-canvas PNG. Absent ⇒ the layer carries no thick-paint relief. */
   heightPng?: Blob;
+  /** Off-canvas pixels (round 22); absent = none. */
+  overflow?: StoredOverflow;
   /** Present ⇒ text (vector/object) layer (keeps it re-editable after reload). */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -409,6 +428,8 @@ export interface FileLayerData {
   /** Impasto relief height field (file v9+): R channel packed 16-bit into a
    *  full-canvas PNG; absent = no relief. */
   heightPng?: Blob;
+  /** Off-canvas pixels (round 22; additive key); absent = none. */
+  overflow?: StoredOverflow;
   /** Present ⇒ text (vector/object) layer. */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -500,6 +521,15 @@ interface TransformTarget {
   /** The impasto height (R channel) before the transform, so the commit can make
    *  the field move undoable. Null = no field / readback unsupported. */
   heightBefore: Float32Array | null;
+  /** The layer's off-canvas pixels when the transform started (round 22). */
+  overflowBefore: LayerOverflow | null;
+  /** Off-canvas pixels that STAY PUT: with a selection only on-canvas pixels are
+   *  lifted, so the layer's existing overflow is the rest. Null otherwise. */
+  restOverflow: LayerOverflow | null;
+  /** When the moving content includes off-canvas pixels: a texture covering
+   *  `rect` (canvas ∪ overflow, doc coords) with both. Null = the source is
+   *  just `contentTexture`, covering the canvas. */
+  source: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; rect: Rect } | null;
 }
 
 /**
@@ -2042,6 +2072,13 @@ export class PaintEngine {
     const heightBefore = hasHeight ? this.heightRenderer.readField(layer.id) : null;
     const heightContent = hasHeight && this.heightRenderer.beginFieldTransform(layer.id, mask);
 
+    // Off-canvas pixels (round 22). A selection only ever covers the canvas, so
+    // with one the overflow is part of the unselected rest and stays put;
+    // without one it moves with everything else, from an expanded source.
+    const overflowBefore = this.overflowOf(layer);
+    const restOverflow = mask ? overflowBefore : null;
+    const source = !mask && overflowBefore ? this.overflowSource(contentFramebuffer, overflowBefore) : null;
+
     return {
       layer,
       before,
@@ -2051,7 +2088,64 @@ export class PaintEngine {
       restFramebuffer,
       heightContent,
       heightBefore,
+      overflowBefore,
+      restOverflow,
+      source,
     };
+  }
+
+  /** A layer's off-canvas pixels, for the kinds that keep them (plain paint
+   *  layers — text/path layers are vector and re-rasterize instead). */
+  private overflowOf(layer: Layer): LayerOverflow | null {
+    if (isTextLayer(layer) || isPathLayer(layer) || layer.adjustmentKind) return null;
+    return layer.overflow ?? null;
+  }
+
+  /** A texture holding a layer's canvas pixels AND its overflow, covering
+   *  canvas ∪ overflow (clamped to the GPU limit), for a transform to sample. */
+  private overflowSource(
+    contentFramebuffer: WebGLFramebuffer,
+    ov: LayerOverflow,
+  ): { texture: WebGLTexture; framebuffer: WebGLFramebuffer; rect: Rect } {
+    const gl = this.gl;
+    const { width: w, height: h } = this.doc;
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const rect = clampRenderRect(unionRects(this.fullRect(), ov.rect)!, w, h, maxTex);
+    const texture = createTexture(gl, rect.width, rect.height);
+    const framebuffer = createFramebuffer(gl, texture);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, contentFramebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
+    gl.blitFramebuffer(
+      0, 0, w, h,
+      -rect.x, -rect.y, w - rect.x, h - rect.y,
+      gl.COLOR_BUFFER_BIT, gl.NEAREST,
+    );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.uploadIntoRect(texture, rect, ov.rect, ov.pixels);
+    return { texture, framebuffer, rect };
+  }
+
+  /** Upload `pixels` (covering doc rect `r`) into a texture that covers doc
+   *  rect `texRect`, keeping only the overlap. */
+  private uploadIntoRect(texture: WebGLTexture, texRect: Rect, r: Rect, pixels: Uint8Array | Float32Array): void {
+    const x0 = Math.max(texRect.x, r.x);
+    const y0 = Math.max(texRect.y, r.y);
+    const x1 = Math.min(texRect.x + texRect.width, r.x + r.width);
+    const y1 = Math.min(texRect.y + texRect.height, r.y + r.height);
+    if (x1 <= x0 || y1 <= y0) return;
+    const sub = x0 === r.x && y0 === r.y && x1 - x0 === r.width && y1 - y0 === r.height
+      ? pixels
+      : extractRegion(pixels, r.width, { x: x0 - r.x, y: y0 - r.y, width: x1 - x0, height: y1 - y0 });
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D, 0, x0 - texRect.x, y0 - texRect.y, x1 - x0, y1 - y0,
+      gl.RGBA, sub instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, sub,
+    );
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   /** A transform target's handle box: its pixels, or for a path layer its path
@@ -2065,6 +2159,10 @@ export class PaintEngine {
         const y = Math.floor(b.y);
         return { x, y, width: Math.ceil(b.x + b.width) - x, height: Math.ceil(b.y + b.height) - y };
       }
+    }
+    // Off-canvas pixels move too, so the handle box reaches out over them.
+    if (t.source && t.overflowBefore) {
+      return unionRects(contentBounds(t.before, this.doc.width, this.doc.height), t.overflowBefore.rect)!;
     }
     return this.nonEmptyBounds(t.before);
   }
@@ -2224,7 +2322,7 @@ export class PaintEngine {
         // Distort/warp always bake to pixels (no resolution-independent text path).
         this.record(warpMoved ? 'warp' : 'distort', warpMoved ? { points: s.warp } : { corners: s.quad });
         this.history.transact(() => {
-          for (const target of s.targets) this.commitTransformedPixels(target);
+          for (const target of s.targets) this.commitTransformedPixels(s, target);
         });
       } else if (affineMoved) {
         this.record('transform', { t: s.t });
@@ -2240,7 +2338,7 @@ export class PaintEngine {
               // work path with it.
               this.commitPathTransform(target, s.t);
             } else {
-              this.commitTransformedPixels(target);
+              this.commitTransformedPixels(s, target);
             }
           }
         });
@@ -2259,7 +2357,7 @@ export class PaintEngine {
    * transform); everything else is a region entry, wrapped to carry the impasto
    * field when the layer has relief.
    */
-  private commitTransformedPixels(target: TransformTarget): void {
+  private commitTransformedPixels(s: NonNullable<typeof this.transformState>, target: TransformTarget): void {
     const after = this.readLayerRegion(target.layer, this.fullRect());
     if (isTextLayer(target.layer) || isPathLayer(target.layer)) {
       // A non-uniform text stretch can't be a font size, and path layers don't
@@ -2268,11 +2366,12 @@ export class PaintEngine {
       return;
     }
     const base = this.buildRegionEntry(target.layer, this.fullRect(), target.before, after);
-    this.history.push(
-      target.heightContent
-        ? this.withHeightHistory(base, target.layer.id, target.heightBefore)
-        : base,
-    );
+    const withHeight = target.heightContent
+      ? this.withHeightHistory(base, target.layer.id, target.heightBefore)
+      : base;
+    // Whatever now lies past the canvas edge is kept, not deleted (round 22).
+    const overflowAfter = target.layer.adjustmentKind ? target.overflowBefore : this.transformedOverflow(s, target);
+    this.history.push(this.withOverflowHistory(withHeight, target.layer, target.overflowBefore, overflowAfter));
   }
 
   /**
@@ -2385,6 +2484,10 @@ export class PaintEngine {
       this.gl.deleteTexture(t.contentTexture);
       if (t.restFramebuffer) this.gl.deleteFramebuffer(t.restFramebuffer);
       if (t.restTexture) this.gl.deleteTexture(t.restTexture);
+      if (t.source) {
+        this.gl.deleteFramebuffer(t.source.framebuffer);
+        this.gl.deleteTexture(t.source.texture);
+      }
     }
   }
 
@@ -2416,36 +2519,160 @@ export class PaintEngine {
     if (target.restTexture) {
       this.compositor.drawTextureOnto(target.layer.framebuffer, target.restTexture, this.doc, 1, 'normal');
     }
-    const { width: w, height: h } = this.doc;
+    this.drawTransformSource(s, target, target.layer.framebuffer, this.fullRect());
+  }
+
+  /**
+   * Draw a target's moving content through the session's transform into
+   * `dst` (a framebuffer covering doc rect `dstRect`). The canvas preview and
+   * the off-canvas commit render (round 22) are the same draw with a different
+   * destination rect, so what lands outside matches the preview exactly.
+   */
+  private drawTransformSource(
+    s: NonNullable<typeof this.transformState>,
+    target: TransformTarget,
+    dst: WebGLFramebuffer,
+    dstRect: Rect,
+  ): void {
+    const canvas = this.fullRect();
+    const src = target.source?.rect ?? canvas;
+    const tex = target.source?.texture ?? target.contentTexture;
+    const same = (a: Rect, b: Rect) =>
+      a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+    if (!s.warp && !s.quad && same(src, canvas) && same(dstRect, canvas)) {
+      this.compositor.drawTextureTransformed(dst, tex, this.doc, s.t);
+      return;
+    }
+    const size = { width: dstRect.width, height: dstRect.height };
+    for (const cell of this.transformCells(s, src, dstRect)) {
+      this.compositor.drawTextureDistorted(dst, tex, size, cell.uvRect, cell.clip);
+    }
+  }
+
+  /**
+   * The session's transform as projective cells: each maps a source rect (UV
+   * in a texture covering doc rect `src`) to four destination corners (clip
+   * space of a target covering doc rect `dst`). One cell for affine/distort,
+   * a grid for warp. doc→clip has no flip: doc(X,Y) → clip(2X/w−1, 2Y/h−1).
+   */
+  private transformCells(
+    s: NonNullable<typeof this.transformState>,
+    src: Rect,
+    dst: Rect,
+  ): { uvRect: [number, number, number, number]; clip: { x: number; y: number }[] }[] {
+    const toClip = (p: { x: number; y: number }) => ({
+      x: (2 * (p.x - dst.x)) / dst.width - 1,
+      y: (2 * (p.y - dst.y)) / dst.height - 1,
+    });
+    const uv = (x0: number, y0: number, x1: number, y1: number): [number, number, number, number] => [
+      (x0 - src.x) / src.width, (y0 - src.y) / src.height, (x1 - x0) / src.width, (y1 - y0) / src.height,
+    ];
     const b = s.bounds;
-    // doc→clip uses the affine path's convention (no flip): doc(X,Y) → clip(2X/w−1, 2Y/h−1).
-    const toClip = (p: { x: number; y: number }) => ({ x: (2 * p.x) / w - 1, y: (2 * p.y) / h - 1 });
     if (s.warp) {
-      // Tile the content bbox into a fine grid; each cell is drawn projectively to
-      // its Catmull-Rom-interpolated destination quad (smooth overall warp).
       const G = WARP_GRID;
       const pts = s.warp;
+      const cells: { uvRect: [number, number, number, number]; clip: { x: number; y: number }[] }[] = [];
       for (let gy = 0; gy < G; gy++) {
         for (let gx = 0; gx < G; gx++) {
           const u0 = gx / G, u1 = (gx + 1) / G, v0 = gy / G, v1 = (gy + 1) / G;
-          const uvRect: [number, number, number, number] = [
-            b.x / w + (u0 * b.width) / w, b.y / h + (v0 * b.height) / h,
-            ((u1 - u0) * b.width) / w, ((v1 - v0) * b.height) / h,
-          ];
-          const clip = [
-            toClip(this.sampleWarp(pts, u0, v0)), toClip(this.sampleWarp(pts, u1, v0)),
-            toClip(this.sampleWarp(pts, u1, v1)), toClip(this.sampleWarp(pts, u0, v1)),
-          ];
-          this.compositor.drawTextureDistorted(target.layer.framebuffer, target.contentTexture, this.doc, uvRect, clip);
+          cells.push({
+            uvRect: uv(b.x + u0 * b.width, b.y + v0 * b.height, b.x + u1 * b.width, b.y + v1 * b.height),
+            clip: [
+              toClip(this.sampleWarp(pts, u0, v0)), toClip(this.sampleWarp(pts, u1, v0)),
+              toClip(this.sampleWarp(pts, u1, v1)), toClip(this.sampleWarp(pts, u0, v1)),
+            ],
+          });
         }
       }
-    } else if (s.quad) {
-      const uvRect: [number, number, number, number] = [b.x / w, b.y / h, b.width / w, b.height / h];
-      const clip = s.quad.map(toClip);
-      this.compositor.drawTextureDistorted(target.layer.framebuffer, target.contentTexture, this.doc, uvRect, clip);
-    } else {
-      this.compositor.drawTextureTransformed(target.layer.framebuffer, target.contentTexture, this.doc, s.t);
+      return cells;
     }
+    if (s.quad) {
+      return [{ uvRect: uv(b.x, b.y, b.x + b.width, b.y + b.height), clip: s.quad.map(toClip) }];
+    }
+    const m = docTransformAffine(s.t, this.doc.width, this.doc.height);
+    const map = (x: number, y: number) => toClip({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f });
+    const x1 = src.x + src.width;
+    const y1 = src.y + src.height;
+    return [{ uvRect: [0, 0, 1, 1], clip: [map(src.x, src.y), map(x1, src.y), map(x1, y1), map(src.x, y1)] }];
+  }
+
+  /** Doc-space bounds of where the moving content lands (the handle box mapped
+   *  through the transform). */
+  private transformMappedBounds(s: NonNullable<typeof this.transformState>): Rect | null {
+    const b = s.bounds;
+    if (s.warp) {
+      const pts: { x: number; y: number }[] = [];
+      for (let gy = 0; gy <= WARP_GRID; gy++) {
+        for (let gx = 0; gx <= WARP_GRID; gx++) pts.push(this.sampleWarp(s.warp, gx / WARP_GRID, gy / WARP_GRID));
+      }
+      return boundsOfPoints(pts);
+    }
+    if (s.quad) return boundsOfPoints(s.quad);
+    const m = docTransformAffine(s.t, this.doc.width, this.doc.height);
+    const corners = [
+      [b.x, b.y], [b.x + b.width, b.y], [b.x + b.width, b.y + b.height], [b.x, b.y + b.height],
+    ].map(([x, y]) => ({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f }));
+    return boundsOfPoints(corners);
+  }
+
+  /**
+   * The layer's overflow after committing the transform: render the moving
+   * content off-screen over wherever it now lands, keep what is outside the
+   * canvas, and lay it over the overflow that stayed put (round 22).
+   */
+  private transformedOverflow(
+    s: NonNullable<typeof this.transformState>,
+    target: TransformTarget,
+  ): LayerOverflow | null {
+    const { width: w, height: h } = this.doc;
+    const mapped = this.transformMappedBounds(s);
+    let moved: LayerOverflow | null = null;
+    if (mapped && !insideCanvas(mapped, w, h)) {
+      // Pad for bilinear bleed at the edges of a rotated/scaled result.
+      const padded = { x: mapped.x - 2, y: mapped.y - 2, width: mapped.width + 4, height: mapped.height + 4 };
+      const maxTex = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
+      const r = clampRenderRect(padded, w, h, maxTex);
+      if (r.width > 0 && r.height > 0) {
+        const gl = this.gl;
+        const tex = createTexture(gl, r.width, r.height);
+        const fbo = createFramebuffer(gl, tex);
+        try {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          this.drawTransformSource(s, target, fbo, r);
+          const px = this.readFramebuffer(fbo, r.width, r.height);
+          moved = overflowFromRegion(px, r, w, h);
+        } finally {
+          gl.deleteFramebuffer(fbo);
+          gl.deleteTexture(tex);
+        }
+      }
+    }
+    return mergeOverflows(target.restOverflow, moved);
+  }
+
+  /** Set a layer's overflow and fold the change into its history entry. */
+  private withOverflowHistory(
+    base: HistoryEntry,
+    layer: Layer,
+    before: LayerOverflow | null,
+    after: LayerOverflow | null,
+  ): HistoryEntry {
+    layer.overflow = after;
+    if (before === after) return base;
+    return {
+      bytes: base.bytes + overflowBytes(before) + overflowBytes(after),
+      undo: () => {
+        base.undo();
+        layer.overflow = before;
+      },
+      redo: () => {
+        base.redo();
+        layer.overflow = after;
+      },
+    };
   }
 
   /** The current transform expressed as HeightRenderer cells (unit-square→clip
@@ -3735,7 +3962,11 @@ export class PaintEngine {
 
     const after = this.readLayerRegion(layer, rect);
     const base = this.buildRegionEntry(layer, rect, before, after);
-    this.history.push(hadHeight ? this.withHeightHistory(base, id, heightBefore) : base);
+    const withHeight = hadHeight ? this.withHeightHistory(base, id, heightBefore) : base;
+    // Clearing the whole layer empties it, off-canvas pixels included; a
+    // selection only reaches the canvas, so those stay.
+    const ovBefore = layer.overflow ?? null;
+    this.history.push(this.withOverflowHistory(withHeight, layer, ovBefore, mask ? ovBefore : null));
     this.contentChanged();
   }
 
@@ -5339,6 +5570,8 @@ export class PaintEngine {
         ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
         : null,
       specs: cloneObjectSpecs(layer),
+      overflow: this.overflowOf(layer),
+      keepsOverflow: !isTextLayer(layer) && !isPathLayer(layer) && !layer.adjustmentKind,
     }));
 
     // Reframe to (tw,th): place each layer's old pixels at top-left offset
@@ -5347,13 +5580,20 @@ export class PaintEngine {
       tw: number, th: number, offX: number, offTop: number, tdx: number, tdy: number,
       fill: [number, number, number, number] | null = null,
     ) => {
-      const offBottom = th - oh - offTop; // readPixels/texSubImage use a bottom-left origin
+      // Layer framebuffers read back in DOCUMENT orientation (row 0 = top — the
+      // engine paints through a flipped projection), so the anchor's top offset
+      // is the row offset as-is. This used to flip it (`th - oh - offTop`),
+      // which grew an "anchor top" canvas at the top and made Trim crop a
+      // vertically mirrored box — the same wrong flip v0.177.0 took out of
+      // `artworkBounds`. Object specs already moved by `tdy`, unflipped.
+      const offY = offTop;
       for (const s of snaps) {
         this.placeLayerPixels(
-          s.layer, false, s.color, ow, oh, tw, th, offX, offBottom,
+          s.layer, false, s.color, ow, oh, tw, th, offX, offY,
           fill && s.layer.id === bottomFillId ? fill : undefined,
         );
-        if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, tw, th, offX, offBottom);
+        if (s.keepsOverflow) this.reframeLayerOverflow(s.layer, s.color, s.overflow, ow, oh, tw, th, offX, offY);
+        if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, tw, th, offX, offY);
         if (hasObjectSpecs(s.specs)) {
           setObjectSpecs(s.layer, translateObjectSpecs(s.specs, tdx, tdy));
           s.layer.displayScale = undefined; // re-rasterize the supersampled text view
@@ -5372,7 +5612,10 @@ export class PaintEngine {
 
     forward();
     this.history.push({
-      bytes: snaps.reduce((n, s) => n + s.color.byteLength + (s.mask?.byteLength ?? 0), 128),
+      bytes: snaps.reduce(
+        (n, s) => n + s.color.byteLength + (s.mask?.byteLength ?? 0) + overflowBytes(s.overflow),
+        128,
+      ),
       undo: () => {
         backward();
         this.afterResize(ow, oh);
@@ -5529,7 +5772,11 @@ export class PaintEngine {
         ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
         : null,
       specs: cloneObjectSpecs(layer),
+      overflow: this.overflowOf(layer),
     }));
+    // Off-canvas pixels scale with the image (round 22); computed once, so
+    // redo hands back the same immutable overflow.
+    const scaledOverflow = snaps.map((s) => (s.overflow ? this.scaleOverflow(s.overflow, sx, sy, nw, nh) : null));
 
     const finish = (tw: number, th: number) => {
       this.doc.width = tw;
@@ -5539,6 +5786,9 @@ export class PaintEngine {
     };
 
     const forward = () => {
+      snaps.forEach((s, i) => {
+        if (s.overflow) s.layer.overflow = scaledOverflow[i];
+      });
       for (const s of snaps) {
         this.resampleLayerPixels(s.layer, false, s.color, ow, oh, nw, nh);
         if (s.mask) this.resampleLayerPixels(s.layer, true, s.mask, ow, oh, nw, nh);
@@ -5552,6 +5802,7 @@ export class PaintEngine {
 
     const backward = () => {
       for (const s of snaps) {
+        if (s.overflow) s.layer.overflow = s.overflow;
         // Restore the original pixels 1:1 (identity placement at old size).
         this.placeLayerPixels(s.layer, false, s.color, ow, oh, ow, oh, 0, 0);
         if (s.mask) this.placeLayerPixels(s.layer, true, s.mask, ow, oh, ow, oh, 0, 0);
@@ -5567,7 +5818,10 @@ export class PaintEngine {
 
     forward();
     this.history.push({
-      bytes: snaps.reduce((n, s) => n + s.color.byteLength + (s.mask?.byteLength ?? 0), 128),
+      bytes: snaps.reduce(
+        (n, s, i) => n + s.color.byteLength + (s.mask?.byteLength ?? 0) + overflowBytes(s.overflow) + overflowBytes(scaledOverflow[i]),
+        128,
+      ),
       undo: () => {
         backward();
         this.afterResize(ow, oh);
@@ -5631,6 +5885,81 @@ export class PaintEngine {
   /** Reallocate one layer texture (or its mask) to (tw,th) and blit the old
    *  pixels in at a 1:1 offset, cropping the overflow. Destroys the old GPU
    *  resources. New (uncovered) area is transparent, or white for masks. */
+  /**
+   * Keep a layer's off-canvas pixels right across a reframe (round 22), after
+   * its canvas pixels were placed at `(offX, offY)` in the new `tw×th`
+   * frame. Growing the canvas over kept pixels reveals them (drawn over what is
+   * there — the extension fill, on the bottom layer), and shrinking it keeps
+   * what falls off as overflow instead of deleting it: Photoshop's Canvas Size
+   * on a normal layer. Deterministic from the snapshot, so undo (the reverse
+   * reframe of the same snapshot) lands back on `ovBefore` exactly.
+   */
+  private reframeLayerOverflow(
+    layer: Layer,
+    color: Uint8Array | Float32Array,
+    ovBefore: LayerOverflow | null,
+    ow: number,
+    oh: number,
+    tw: number,
+    th: number,
+    offX: number,
+    offY: number,
+  ): void {
+    let outside: LayerOverflow | null = null;
+    if (ovBefore) {
+      const r = reframeOverflow(ovBefore, offX, offY, tw, th);
+      outside = r.outside;
+      if (r.inside) {
+        const under = this.readLayerRegion(layer, r.inside.rect);
+        const merged = mergeOverflows({ rect: r.inside.rect, pixels: under }, r.inside)!;
+        this.writeLayerRegion(layer, r.inside.rect, merged.pixels);
+      }
+    }
+    const cropped = croppedToOverflow(color, ow, oh, offX, offY, tw, th);
+    layer.overflow = mergeOverflows(outside, cropped);
+  }
+
+  /** An overflow resampled by `(sx, sy)` about the document origin (Image
+   *  Size), re-trimmed against the new `nw×nh` canvas. GPU-stretched, like the
+   *  layer pixels it sits beside. */
+  private scaleOverflow(ov: LayerOverflow, sx: number, sy: number, nw: number, nh: number): LayerOverflow | null {
+    const gl = this.gl;
+    const x0 = Math.floor(ov.rect.x * sx);
+    const y0 = Math.floor(ov.rect.y * sy);
+    const x1 = Math.ceil((ov.rect.x + ov.rect.width) * sx);
+    const y1 = Math.ceil((ov.rect.y + ov.rect.height) * sy);
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    const full = { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) };
+    const dst = clampRenderRect(full, nw, nh, maxTex);
+    if (dst.width <= 0 || dst.height <= 0) return null;
+    const srcTex = createTexture(gl, ov.rect.width, ov.rect.height);
+    const tex = createTexture(gl, dst.width, dst.height);
+    const fbo = createFramebuffer(gl, tex);
+    try {
+      this.uploadIntoRect(srcTex, ov.rect, ov.rect, ov.pixels);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // The scaled source rect, in the clip space of `dst`.
+      const toClip = (x: number, y: number) => ({
+        x: (2 * (x - dst.x)) / dst.width - 1,
+        y: (2 * (y - dst.y)) / dst.height - 1,
+      });
+      const ax = ov.rect.x * sx, ay = ov.rect.y * sy;
+      const bx = (ov.rect.x + ov.rect.width) * sx, by = (ov.rect.y + ov.rect.height) * sy;
+      this.compositor.drawTextureDistorted(fbo, srcTex, dst, [0, 0, 1, 1], [
+        toClip(ax, ay), toClip(bx, ay), toClip(bx, by), toClip(ax, by),
+      ]);
+      const px = this.readFramebuffer(fbo, dst.width, dst.height);
+      return overflowFromRegion(px, dst, nw, nh);
+    } finally {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+      gl.deleteTexture(srcTex);
+    }
+  }
+
   private placeLayerPixels(
     layer: Layer,
     isMask: boolean,
@@ -5640,7 +5969,7 @@ export class PaintEngine {
     tw: number,
     th: number,
     offX: number,
-    offBottom: number,
+    offY: number,
     /** Colour for the area the old pixels don't cover (the canvas extension).
      *  Undefined = transparent, which is what a reframe has always done. */
     clearColor?: [number, number, number, number],
@@ -5655,15 +5984,15 @@ export class PaintEngine {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-    // Overlap of the old content (placed at offX/offBottom) with the new bounds.
+    // Overlap of the old content (placed at offX/offY, top-left origin) with the new bounds.
     const dstX0 = Math.max(0, offX);
-    const dstY0 = Math.max(0, offBottom);
+    const dstY0 = Math.max(0, offY);
     const dstX1 = Math.min(tw, offX + sw);
-    const dstY1 = Math.min(th, offBottom + sh);
+    const dstY1 = Math.min(th, offY + sh);
     if (dstX1 > dstX0 && dstY1 > dstY0) {
       const w = dstX1 - dstX0;
       const h = dstY1 - dstY0;
-      const region = extractRegion(src, sw, { x: dstX0 - offX, y: dstY0 - offBottom, width: w, height: h });
+      const region = extractRegion(src, sw, { x: dstX0 - offX, y: dstY0 - offY, width: w, height: h });
       const type = src instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE;
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, dstX0, dstY0, w, h, gl.RGBA, type, region);
@@ -5897,6 +6226,11 @@ export class PaintEngine {
     copy.alphaLock = source.alphaLock;
     copy.metallic = source.metallic;
     copy.inheritAlpha = source.inheritAlpha;
+    // Off-canvas pixels go with the copy (round 22). Shared, not copied — an
+    // overflow is immutable — unless it came from a document of another bit
+    // depth (a pasted layer), where its pixels couldn't be uploaded here.
+    const ov = source.overflow;
+    copy.overflow = ov && (ov.pixels instanceof Float32Array) === isFloatColor(this.gl) ? ov : null;
     // Animation metadata rides on the node, and a duplicated sheet is a sheet:
     // without this, `duplicateFrames` reset every copy's hold to 1 column and
     // dropped its background/foreground role. One place, per `animation-meta.ts`.
@@ -5995,6 +6329,16 @@ export class PaintEngine {
       if (c.rect && c.pixels) {
         const fitted = this.fitRegionToDoc({ rect: c.rect, pixels: c.pixels });
         if (fitted) this.writeLayerRegion(layer, fitted.rect, fitted.pixels);
+      }
+      if (layer.overflow) {
+        // Copied from a smaller canvas: the part of its overflow that this
+        // canvas covers belongs on the layer now, not beside it.
+        const r = reframeOverflow(layer.overflow, 0, 0, w, h);
+        if (r.inside) {
+          const under = this.readLayerRegion(layer, r.inside.rect);
+          this.writeLayerRegion(layer, r.inside.rect, mergeOverflows({ rect: r.inside.rect, pixels: under }, r.inside)!.pixels);
+        }
+        layer.overflow = r.outside;
       }
       let mask: Uint8Array | Float32Array | null = null;
       if (c.mask) {
@@ -6620,8 +6964,17 @@ export class PaintEngine {
     // pixels), so every spec kind goes — a `paths` left behind would re-render
     // over the merged result the next time the layer is re-rasterized.
     const lowerSpecs = objectSpecsOf(lower);
+    // Off-canvas pixels merge too (round 22), at the upper layer's opacity,
+    // source-over — exact for Normal, the closest a hidden region can get for
+    // other modes (there is no backdrop out there to blend against).
+    const lowerOverflowBefore = lower.overflow ?? null;
+    const upperOverflow = upper.visible && !isAdjustmentLayer(upper) ? this.overflowOf(upper) : null;
+    const lowerOverflowAfter = upperOverflow
+      ? mergeOverflows(lowerOverflowBefore, fadeOverflow(upperOverflow, upper.opacity))
+      : lowerOverflowBefore;
     blend();
     clearObjectSpecs(lower);
+    lower.overflow = lowerOverflowAfter;
     // Impasto relief follows the pixels: fold the upper layer's height into
     // the survivor (dropped when the upper was hidden, like its pixels).
     if (upper.visible && upper.opacity > 0) this.heightRenderer.merge(upper.id, lower.id);
@@ -6630,10 +6983,12 @@ export class PaintEngine {
     loc.container.splice(loc.index, 1);
     this.activeLayerId = lower.id;
     this.history.push({
-      bytes: lowerBefore.byteLength + upperPixels.byteLength + (upperMask?.byteLength ?? 0),
+      bytes: lowerBefore.byteLength + upperPixels.byteLength + (upperMask?.byteLength ?? 0)
+        + (lowerOverflowAfter === lowerOverflowBefore ? 0 : overflowBytes(lowerOverflowAfter)),
       undo: () => {
         this.writeLayerRegion(lower, this.fullRect(), lowerBefore);
         setObjectSpecs(lower, lowerSpecs);
+        lower.overflow = lowerOverflowBefore;
         this.reviveLayer(upper, upperPixels, upperMask);
         this.containerOf(parentId)?.splice(index, 0, upper);
         this.activeLayerId = upper.id;
@@ -6642,6 +6997,7 @@ export class PaintEngine {
       redo: () => {
         blend();
         clearObjectSpecs(lower);
+        lower.overflow = lowerOverflowAfter;
         destroyLayer(this.gl, upper);
         this.removeNode(upper.id);
         this.activeLayerId = lower.id;
@@ -6652,14 +7008,19 @@ export class PaintEngine {
   }
 
   /**
-   * Render a small thumbnail of one layer (GPU downscale, tiny readback).
-   * Returns straight-alpha RGBA rows ready for ImageData, or null (groups).
+   * Render a small thumbnail of one layer (GPU downscale, tiny readback) — its
+   * own pixels, or with `mask` its layer mask (grayscale). The panel shows both
+   * side by side on a masked layer (round 22, Photoshop's pair), so neither
+   * swaps for the other with the paint target.
+   * Returns straight-alpha RGBA rows ready for ImageData, or null (groups, or
+   * `mask` on a layer without one).
    */
-  layerThumbnail(id: string, width: number, height: number): Uint8ClampedArray | null {
+  layerThumbnail(id: string, width: number, height: number, mask = false): Uint8ClampedArray | null {
     if (this.contextLost) return null;
     const node = this.findNode(id)?.node;
     if (!node || isGroup(node)) return null;
     const layer = node;
+    if (mask && !layer.maskTexture) return null;
     const gl = this.gl;
     const tex = createTexture(gl, width, height);
     const fbo = createFramebuffer(gl, tex);
@@ -6667,9 +7028,7 @@ export class PaintEngine {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    // While editing the mask, the thumbnail shows the mask (grayscale) so it's
-    // clear you're masking, not painting; otherwise the layer's own pixels.
-    const src = layer.maskActive && layer.maskTexture ? layer.maskTexture : layer.texture;
+    const src = mask ? layer.maskTexture! : layer.texture;
     this.compositor.drawTextureOnto(fbo, src, { width, height }, 1, 'normal');
     const n = width * height * 4;
     const float = isFloatColor(gl);
@@ -6902,7 +7261,21 @@ export class PaintEngine {
       maskTiles,
       maskEnabled: layer.maskEnabled,
       heightPng,
+      overflow: await this.overflowToStored(layer),
     };
+  }
+
+  /** PNG-encode a layer's off-canvas pixels, once per (immutable) overflow. */
+  private overflowPngCache = new WeakMap<LayerOverflow, Blob>();
+  private async overflowToStored(layer: Layer): Promise<StoredOverflow | undefined> {
+    const ov = this.overflowOf(layer);
+    if (!ov) return undefined;
+    let png = this.overflowPngCache.get(ov);
+    if (!png) {
+      png = await canvasToBlob(pixelsToCanvas(ov.pixels, ov.rect.width, ov.rect.height), 'image/png');
+      this.overflowPngCache.set(ov, png);
+    }
+    return { rect: { ...ov.rect }, png };
   }
 
   /**
@@ -6940,7 +7313,12 @@ export class PaintEngine {
       };
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
-      return { ...base, tiles: await this.layerTiles(node), heightPng: await this.layerHeightPng(node) };
+      return {
+        ...base,
+        tiles: await this.layerTiles(node),
+        heightPng: await this.layerHeightPng(node),
+        overflow: await this.overflowToStored(node),
+      };
     };
     const out: FileLayerData[] = [];
     for (const node of this.doc.layers) out.push(await walk(node));
@@ -7023,6 +7401,37 @@ export class PaintEngine {
   }
 
   /** Replace the default layers with the saved tree (constructor path). */
+  /** Rebuild an overflow from its saved PNG: upload exactly as layer pixels are
+   *  (premultiply, linearize for float docs), read back in the layer format,
+   *  and re-trim against this canvas so the no-overlap invariant holds even
+   *  for a hand-edited file. */
+  private decodeOverflow(saved: { rect: Rect; bitmap: ImageBitmap; png?: Blob }): LayerOverflow | null {
+    const gl = this.gl;
+    const { rect, bitmap } = saved;
+    if (rect.width <= 0 || rect.height <= 0 || bitmap.width !== rect.width || bitmap.height !== rect.height) return null;
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    if (rect.width > maxTex || rect.height > maxTex) return null;
+    const tex = createTexture(gl, rect.width, rect.height);
+    const fbo = createFramebuffer(gl, tex);
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, colorFormatOf(gl).internalFormat, gl.RGBA, colorFormatOf(gl).type, bitmap);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.compositor.linearizeUpload(fbo, rect.width, rect.height);
+      const ov = overflowFromRegion(this.readFramebuffer(fbo, rect.width, rect.height), rect, this.doc.width, this.doc.height);
+      const r = ov?.rect;
+      if (ov && saved.png && r && r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height) {
+        this.overflowPngCache.set(ov, saved.png);
+      }
+      return ov;
+    } finally {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+  }
+
   private restoreLayers(saved: InitialNode[]): void {
     const gl = this.gl;
     for (const layer of flattenPaintLayers(this.doc.layers)) destroyLayer(gl, layer);
@@ -7079,6 +7488,9 @@ export class PaintEngine {
         layer.maskFramebuffer = fbo;
         // A mask the artist switched OFF must come back off; absent = on.
         layer.maskEnabled = s.maskEnabled;
+      }
+      if (s.overflow && !layer.adjustmentKind && !isTextLayer(layer) && !isPathLayer(layer)) {
+        layer.overflow = this.decodeOverflow(s.overflow);
       }
       if (s.heightField && s.heightField.length >= this.doc.width * this.doc.height) {
         // Restore the impasto relief so thick-paint lighting survives reload.
@@ -8030,6 +8442,11 @@ export class PaintEngine {
       gl.deleteFramebuffer(fbo);
       gl.deleteTexture(tex);
     }
+  }
+
+  /** Read a whole off-screen framebuffer (`w×h`) in the layer pixel format. */
+  private readFramebuffer(framebuffer: WebGLFramebuffer, w: number, h: number): Uint8Array | Float32Array {
+    return this.readLayerRegion({ framebuffer } as Layer, { x: 0, y: 0, width: w, height: h });
   }
 
   private readLayerRegion(layer: Layer, rect: Rect, mask = false): Uint8Array | Float32Array {
