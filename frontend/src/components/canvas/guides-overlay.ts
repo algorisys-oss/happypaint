@@ -1,7 +1,7 @@
-import { documentToScreen } from '../../utils/coords';
+import { documentToScreen, screenToDocument } from '../../utils/coords';
 import type { Size, ViewportState } from '../../utils/coords';
 import { guidesState } from '../../state/guides-store';
-import { guideDirection, rulerTicks } from '../../state/guide-lines';
+import { guideDirection, rulersPinned, rulerTicks, rulerTicksSpan } from '../../state/guide-lines';
 
 /**
  * guides-overlay — draws the non-destructive drawing guides (grid; symmetry &
@@ -24,6 +24,9 @@ const guideStroke = (locked: boolean | undefined) => withAlpha(guidesState.lineC
 const MEASURE_LINE = 'rgba(255, 90, 40, 0.95)';
 const RULER_BG = 'rgba(24, 26, 30, 0.86)';
 const RULER_FG = 'rgba(226, 232, 240, 0.9)';
+/** The stretch of a pinned ruler that lies over the document. */
+const RULER_DOC_BG = 'rgba(255, 255, 255, 0.07)';
+const RULER_EDGE = 'rgba(0, 0, 0, 0.5)';
 
 /** Ruler bar thickness, screen px. */
 export const RULER_PX = 18;
@@ -367,6 +370,10 @@ function drawGuideLines(ctx: Ctx, vp: ViewportState, view: Size, doc: Size): voi
  */
 function drawRulers(ctx: Ctx, vp: ViewportState, view: Size, doc: Size, dpi: number): void {
   if (!guidesState.rulers) return;
+  if (rulersPinned(vp.rotation)) {
+    drawPinnedRulers(ctx, vp, view, doc, dpi);
+    return;
+  }
   const units = guidesState.units;
   const toS = (x: number, y: number) => documentToScreen({ x, y }, vp, view, doc);
   const w = RULER_PX / vp.scale; // band thickness in doc px = constant on screen
@@ -430,6 +437,91 @@ function drawRulers(ctx: Ctx, vp: ViewportState, view: Size, doc: Size, dpi: num
   };
   drawAxis(true);
   drawAxis(false);
+  ctx.restore();
+}
+
+/**
+ * Rulers pinned to the view's top and left edges (round 23), used whenever the
+ * canvas is unrotated (`rulersPinned`). They show the document coordinate
+ * under each screen position, past the document's edges too, so a guide can be
+ * pulled out at any zoom without first finding the document's corner. The
+ * stretch of each bar that lies over the document is shaded a little lighter,
+ * which keeps "where is the page" readable at a glance.
+ */
+function drawPinnedRulers(ctx: Ctx, vp: ViewportState, view: Size, doc: Size, dpi: number): void {
+  const units = guidesState.units;
+  const t = RULER_PX;
+  const toS = (x: number, y: number) => documentToScreen({ x, y }, vp, view, doc);
+  const toD = (x: number, y: number) => screenToDocument({ x, y }, vp, view, doc);
+  const o = toS(0, 0);
+  const e = toS(doc.width, doc.height);
+
+  ctx.save();
+  ctx.fillStyle = RULER_BG;
+  ctx.fillRect(0, 0, view.width, t);
+  ctx.fillRect(0, t, t, view.height - t);
+  ctx.fillStyle = RULER_DOC_BG;
+  const x0 = Math.max(t, o.x);
+  const x1 = Math.min(view.width, e.x);
+  if (x1 > x0) ctx.fillRect(x0, 0, x1 - x0, t);
+  const y0 = Math.max(t, o.y);
+  const y1 = Math.min(view.height, e.y);
+  if (y1 > y0) ctx.fillRect(0, y0, t, y1 - y0);
+
+  ctx.strokeStyle = RULER_FG;
+  ctx.fillStyle = RULER_FG;
+  ctx.lineWidth = 1;
+  ctx.font = '10px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  // Top bar: doc x under screen x ∈ [t, view.width].
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(t, 0, view.width - t, t);
+  ctx.clip();
+  const hx = rulerTicksSpan(toD(t, 0).x, toD(view.width, 0).x, vp.scale, units, dpi);
+  ctx.beginPath();
+  for (const k of hx) {
+    const x = Math.round(toS(k.pos, 0).x) + 0.5; // crisp 1px lines
+    ctx.moveTo(x, k.major ? 0 : t * 0.55);
+    ctx.lineTo(x, t);
+  }
+  ctx.stroke();
+  for (const k of hx) if (k.label) ctx.fillText(k.label, toS(k.pos, 0).x + 3, 6);
+  ctx.restore();
+
+  // Left bar: doc y under screen y ∈ [t, view.height]; labels read upward.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, t, t, view.height - t);
+  ctx.clip();
+  const vy = rulerTicksSpan(toD(0, t).y, toD(0, view.height).y, vp.scale, units, dpi);
+  ctx.beginPath();
+  for (const k of vy) {
+    const y = Math.round(toS(0, k.pos).y) + 0.5;
+    ctx.moveTo(k.major ? 0 : t * 0.55, y);
+    ctx.lineTo(t, y);
+  }
+  ctx.stroke();
+  for (const k of vy) {
+    if (!k.label) continue;
+    ctx.save();
+    ctx.translate(6, toS(0, k.pos).y - 3);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(k.label, 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Hairlines where the bars meet the canvas.
+  ctx.strokeStyle = RULER_EDGE;
+  ctx.beginPath();
+  ctx.moveTo(0, t + 0.5);
+  ctx.lineTo(view.width, t + 0.5);
+  ctx.moveTo(t + 0.5, 0);
+  ctx.lineTo(t + 0.5, view.height);
+  ctx.stroke();
   ctx.restore();
 }
 

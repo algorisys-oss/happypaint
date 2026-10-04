@@ -38,6 +38,7 @@ import {
   setPlacement,
 } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
+import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import './palette-panel.css';
 
 /**
@@ -242,7 +243,7 @@ function newFromImage(): void {
 
 // ── Panel body (shared by the floating window and the dock section) ─────────
 
-export const PalettePanelBody: Component<{ docked?: boolean }> = () => {
+export const PalettePanelBody: Component<{ docked?: boolean }> = (props) => {
   const [renamingId, setRenamingId] = createSignal<string | null>(null);
 
   const commitRename = (id: string, name: string) => {
@@ -252,10 +253,17 @@ export const PalettePanelBody: Component<{ docked?: boolean }> = () => {
 
   return (
     <>
-      <div class="palette-panel__title panel-title" onPointerDown={palDrag.down}>
+      <div
+        class="palette-panel__title panel-title"
+        onPointerDown={palDrag.down}
+        onDblClick={onFloatTitleDblClick('palettes', () => !props.docked)}
+      >
         <GripHorizontal size={14} class="palette-panel__grip panel-title__grip" />
         <span class="panel-title__name">Palettes</span>
         <div class="palette-panel__title-actions">
+          <Show when={!props.docked}>
+            <FloatCollapseButton id="palettes" />
+          </Show>
           <button class="button button--icon" data-tip="New palette" aria-label="New palette" onClick={() => createPalette()}>
             <Plus size={14} />
           </button>
@@ -392,6 +400,7 @@ const PalettePanel: Component = () => (
   <div
     ref={setPalettePanelEl}
     class="palette-panel"
+    classList={floatCollapsedClass('palettes', true)}
     style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('palettes') }}
     role="dialog"
     aria-label="Palettes"

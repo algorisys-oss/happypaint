@@ -15,6 +15,7 @@ import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
 import { encodeHappyBrush } from '../../storage/happybrush';
 import type { BrushSettings } from '../../engine/brush/brush-presets';
+import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -42,6 +43,9 @@ import { BrushDragGhost, BrushGroupMenu, BrushGroupsSection, BrushTile } from '.
 
 const [open, setOpen] = createSignal(false);
 
+/** The library is a free-floating window (not the centred modal, not docked). */
+const libFloating = (): boolean => placement('library').kind === 'float' && !isCompact();
+
 /**
  * Open the library — beside the brush panel when that panel is docked, rather
  * than as a centred modal on top of it.
@@ -53,6 +57,7 @@ const [open, setOpen] = createSignal(false);
  * nobody found. Only moves a library still sitting at its `home` default, so a
  * placement the user chose deliberately is never overridden.
  */
+
 export const openBrushLibrary = () => {
   const brush = placement('brush');
   if (placement('library').kind === 'home' && !isCompact()) {
@@ -271,8 +276,12 @@ export const BrushLibraryBody: Component = () => {
               onPointerDown={(e) => {
                 if (!isCompact()) libDrag.down(e); // compact keeps the modal
               }}
+              onDblClick={onFloatTitleDblClick('library', libFloating)}
             >
               <span class="panel-title__name">{title()}</span>
+              <Show when={libFloating()}>
+                <FloatCollapseButton id="library" class="brush-lib__close" />
+              </Show>
               <Show when={placement('library').kind === 'dock' && !isCompact()}>
                 <button
                   class="brush-lib__close panel-title__collapse"
@@ -532,6 +541,7 @@ const BrushLibrary: Component = () => {
         >
           <div
             class="brush-lib brush-lib--float"
+            classList={floatCollapsedClass('library', true)}
             ref={setLibEl}
             style={{ left: `${panelFloat('library')!.x}px`, top: `${panelFloat('library')!.y}px`, ...panelSizeStyle('library') }}
           >

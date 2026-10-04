@@ -106,6 +106,7 @@ import {
 } from '../../state/layer-filter';
 import { setPathMenuAt } from '../../state/path-ops-store';
 import { clipboardNode, copyLayer, pasteClipboard, pasteImageFromSystem, pasteSource } from '../../state/clipboard-store';
+import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -2060,7 +2061,7 @@ const LayerPanel: Component = () => {
         panelEl = el; // module-level: survives dock↔float re-mounts mid-drag
       }}
       class="layer-panel"
-      classList={{ 'layer-panel--float': !!floating() }}
+      classList={{ 'layer-panel--float': !!floating(), ...floatCollapsedClass('layers', !!floating()) }}
       style={floating() ? { left: `${floating()!.x}px`, top: `${floating()!.y}px`, ...panelSizeStyle('layers') } : undefined}
       aria-label="Layers"
     >
@@ -2069,6 +2070,7 @@ const LayerPanel: Component = () => {
         onPointerDown={(e) => {
           if (!isCompact()) layersDrag.down(e);
         }}
+        onDblClick={onFloatTitleDblClick('layers', () => !!floating())}
       >
         <span class="panel-title__name">Layers</span>
         <div class="layer-panel__header-actions">
@@ -2081,6 +2083,9 @@ const LayerPanel: Component = () => {
             >
               <ChevronDown size={ICON} />
             </button>
+          </Show>
+          <Show when={floating()}>
+            <FloatCollapseButton id="layers" size={ICON} />
           </Show>
           <button
             class="button button--icon"

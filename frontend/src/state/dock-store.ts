@@ -54,6 +54,12 @@ interface Layout {
   weights: Record<DockPanelId, number>;
   /** Accordion: a collapsed docked section shows only its title strip. */
   collapsed: Record<DockPanelId, boolean>;
+  /**
+   * A FLOATING panel folded to its title bar (artist feedback round 23).
+   * Separate from `collapsed` so folding a floating panel never makes it
+   * arrive folded in a dock, and the reverse.
+   */
+  floatCollapsed: Record<DockPanelId, boolean>;
   /** Open/visible flags so docked/floating panels survive a reload. */
   open: Record<DockPanelId, boolean>;
   /** The main tool strip pinned to an edge as a rail (null = floating). */
@@ -104,6 +110,7 @@ const DEFAULTS: Layout = {
   order: { left: [], right: [] },
   weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1 },
   collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false },
+  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false },
   open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false },
   toolsDock: null,
   tabbed: { left: false, right: false },
@@ -155,6 +162,10 @@ function load(): Layout {
     const col = obj['collapsed'] as Record<DockPanelId, boolean> | undefined;
     if (col && typeof col === 'object') {
       for (const id of ids) if (typeof col[id] === 'boolean') out.collapsed[id] = col[id];
+    }
+    const fcol = obj['floatCollapsed'] as Record<DockPanelId, boolean> | undefined;
+    if (fcol && typeof fcol === 'object') {
+      for (const id of ids) if (typeof fcol[id] === 'boolean') out.floatCollapsed[id] = fcol[id];
     }
     const op = obj['open'] as Record<DockPanelId, boolean> | undefined;
     if (op && typeof op === 'object') {
@@ -440,6 +451,16 @@ export function toggleDockCollapsed(id: DockPanelId): void {
   persist();
 }
 
+/** Is this floating panel folded to its title bar? */
+export function isFloatCollapsed(id: DockPanelId): boolean {
+  return layout.floatCollapsed[id];
+}
+
+export function toggleFloatCollapsed(id: DockPanelId): void {
+  setLayout('floatCollapsed', id, !layout.floatCollapsed[id]);
+  persist();
+}
+
 /** Persisted open/visible flag (the editor applies these at startup so
  *  docked/floating panels survive reloads; home placements stay transient). */
 export function panelOpenSaved(id: DockPanelId): boolean {
@@ -507,7 +528,8 @@ export function panelSizeStyle(id: DockPanelId): Record<string, string> {
     width: `${s.w}px`,
     'max-width': 'calc(100vw - 8px)',
   };
-  if (FLOAT_RESIZE[id].axes === 'both') {
+  // Folded to its title: the saved height waits for the panel to expand.
+  if (FLOAT_RESIZE[id].axes === 'both' && !layout.floatCollapsed[id]) {
     out.height = `${s.h}px`;
     out['max-height'] = 'calc(100vh - 8px)';
   }

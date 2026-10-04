@@ -260,7 +260,10 @@ const Docs: Component = () => {
               picker grows with it. A wider brush library shows more columns. Sections work like an{' '}
               <strong>accordion</strong>: the chevron in a docked panel's
               title collapses it to a slim strip (click the strip to expand),
-              and its space flows to the other panels. A docked brush library
+              and its space flows to the other panels. A{' '}
+              <strong>floating</strong> panel folds the same way: its chevron
+              (or a double-click on its title bar) shrinks it to just the title,
+              where you left it, and the same again opens it at its old size. A docked brush library
               stays open
               while you paint — pick brushes without reopening it. Layout
               persists across sessions;{' '}
@@ -1263,12 +1266,17 @@ const Docs: Component = () => {
           <h3>Rulers and guides</h3>
           <p>
             <strong>Shift + R</strong> puts tick bars along the top and left
-            edges of the drawing. <strong>Drag from a bar onto the canvas to pull
-            out a guide</strong> — from the top bar a horizontal one, from the
-            left bar a vertical one. The bars sit just outside the artwork and
-            turn with it, so the numbers always measure the drawing rather than
-            the screen: rotate the canvas 30° and the ruler still reads along the
-            edge of your paper.
+            edges of the workspace. <strong>Drag from a bar onto the canvas to
+            pull out a guide</strong> — from the top bar a horizontal one, from
+            the left bar a vertical one. The bars stay on screen however far you
+            zoom in and read the drawing's coordinates under them (past its
+            edges too, where they go negative), so you can place a guide at an
+            exact measurement without zooming out to find the corner. The stretch
+            of each bar over the drawing is shaded a little lighter. Once you
+            rotate the canvas, the bars move onto the drawing's own top and left
+            edges and turn with it, so the numbers still measure the paper rather
+            than the screen. Straighten it again and they return to the
+            workspace edges.
           </p>
           <PropTable
             rows={[
@@ -1276,7 +1284,7 @@ const Docs: Component = () => {
               { k: 'Edit guides', v: 'Shift+G (or “Edit guides” in the panel) turns on the mode where guides are draggable. Painting is suspended while it is on, so a stroke is never eaten by a guide lying across your artwork. Escape leaves the mode.' },
               { k: 'Move a guide', v: 'In Edit guides, drag it.' },
               { k: 'Any angle', v: 'In Edit guides, drag on empty canvas to draw a guide along the drag — press where you want it anchored and pull in the direction you want it to run. Alt+drag an existing guide to swing it about its anchor. Hold Shift either way to lock to 15° steps, and the status bar shows the angle live as you set it.' },
-              { k: 'Delete a guide', v: 'Drag it off the drawing while moving guides — the universal gesture. “Clear” in the panel removes them all at once.' },
+              { k: 'Delete a guide', v: 'Drag it back onto a ruler, or off the drawing, while moving guides — the universal gesture. “Clear” in the panel removes them all at once.' },
               { k: 'Undo', v: 'Guides are on the same undo stack as your painting, so Ctrl/⌘+Z takes back an accidental nudge or a Clear. A whole drag counts as one step, not one per pixel moved.' },
               { k: 'Lock', v: '“Lock all” makes guides un-draggable while they keep snapping — useful once a layout is settled and you are painting over it. Locked guides draw dashed, in the same colour.' },
               { k: 'Guide colour', v: 'Pick one in the Guides panel. The default blue disappears over blue-heavy artwork, which is exactly when you need to see the guide — set it to something that contrasts with what you are painting. Saved per drawing, like the guides themselves.' },

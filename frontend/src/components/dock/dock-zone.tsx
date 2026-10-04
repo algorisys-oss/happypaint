@@ -129,7 +129,7 @@ const DockedPanelBody: Component<{ id: DockPanelId }> = (props) => (
     </Show>
     <Show when={props.id === 'align'}>
       <div ref={setAlignPanelEl} class="align-panel--docked">
-        <AlignPanelBody />
+        <AlignPanelBody docked />
       </div>
     </Show>
   </>

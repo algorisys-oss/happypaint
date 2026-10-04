@@ -40,6 +40,7 @@ import {
   type AlignItem,
   type AlignMode,
 } from '../../utils/layer-align';
+import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import './align-panel.css';
 
 /**
@@ -120,7 +121,7 @@ const ALIGN_BUTTONS: { mode: AlignMode; label: string; icon: Component }[] = [
   { mode: 'bottom', label: 'Align bottom edges', icon: () => <AlignEndHorizontal size={ICON} /> },
 ];
 
-export const AlignPanelBody: Component = () => {
+export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
   /** The layers this panel acts on — the Move tool's set, so they agree. */
   const subjects = createMemo(() => transformableIds(documentState.layers, selectedLayerIds()));
 
@@ -181,10 +182,17 @@ export const AlignPanelBody: Component = () => {
 
   return (
     <>
-      <div class="align-panel__title panel-title" onPointerDown={alignDrag.down}>
+      <div
+        class="align-panel__title panel-title"
+        onPointerDown={alignDrag.down}
+        onDblClick={onFloatTitleDblClick('align', () => !props.docked)}
+      >
         <GripHorizontal size={14} class="align-panel__grip panel-title__grip" />
         <span class="panel-title__name">Align</span>
         <div class="align-panel__title-actions">
+          <Show when={!props.docked}>
+            <FloatCollapseButton id="align" />
+          </Show>
           <button
             class="button button--icon panel-title__close"
             data-tip="Close"
@@ -294,6 +302,7 @@ const AlignPanel: Component = () => (
   <div
     ref={setAlignPanelEl}
     class="align-panel"
+    classList={floatCollapsedClass('align', true)}
     style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('align') }}
     role="dialog"
     aria-label="Align"

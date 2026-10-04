@@ -21,6 +21,7 @@ import {
   beginGuideEdit,
   commitGuideEdit,
   pruneGuidesOutside,
+  removeGuide,
   registerGuideHistory,
   setGuideAngle,
   setPerspectiveEditing,
@@ -37,6 +38,8 @@ import {
   snapGuideAngle,
   measureBetween,
   nearestGuide,
+  pinnedRulerBandAt,
+  rulersPinned,
   snapPointToGuides,
 } from '../../state/guide-lines';
 import { applyTransform, buildSymmetryTransforms } from '../../engine/brush/symmetry';
@@ -758,6 +761,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      * leaves no phantom guide to undo.
      */
     let guidePending: { x: number; y: number } | null = null;
+    /**
+     * The dragged guide is over a ruler bar: dropping it there deletes it, as in
+     * Photoshop. Needed since the bars were pinned (round 23) — zoomed in, a bar
+     * lies over the document, so "dragged off the canvas" no longer covers it.
+     */
+    let guideOverRuler = false;
     /** Live measure drag in doc space; drawn by the overlay, read by the status bar. */
     let measureDrag: { ax: number; ay: number; bx: number; by: number } | null = null;
     // Canvas-resize session: which edge/corner is being dragged, the rect it
@@ -4688,14 +4697,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     /**
      * Which ruler band, if any, a doc-space point falls in.
      *
-     * The bands hug the OUTSIDE of the document's top and left edges, so a
-     * press here can never be a brush stroke — which is what lets the
-     * drag-out-a-guide gesture work without an explicit mode. The corner square
-     * belongs to neither band (Photoshop puts the origin control there; we just
-     * ignore it rather than guessing which axis was meant).
+     * Unrotated, the bars are pinned to the view's edges (round 23), so the
+     * test is in screen space. Rotated, the bands hug the OUTSIDE of the
+     * document's top and left edges, so a press there can never be a brush
+     * stroke. The corner square belongs to neither band (Photoshop puts the
+     * origin control there; we just ignore it rather than guessing which axis
+     * was meant).
      */
     const rulerBandAt = (p: { x: number; y: number }): 'top' | 'left' | null => {
       if (!guidesState.rulers) return null;
+      if (rulersPinned(viewportState.rotation)) {
+        const s = documentToScreen(p, viewportState, viewSize(), docSize());
+        return pinnedRulerBandAt(s, viewSize(), RULER_PX);
+      }
       const w = RULER_PX / viewportState.scale;
       const { width: dw, height: dh } = docSize();
       if (p.y >= -w && p.y <= 0 && p.x >= 0 && p.x <= dw) return 'top';
@@ -4704,26 +4718,33 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     /**
-     * Start a guide interaction on pointerdown; true if it consumed the event.
+     * Drag a new guide out of a ruler bar; true if the press was on one.
      *
-     * Two ways in, deliberately: dragging out of a ruler band (always available,
-     * because the band is off-document), and grabbing an existing guide while
-     * the guides edit mode is on. Edit mode is what makes guides reachable when
-     * you are zoomed in far enough that the document edges — and so the rulers —
-     * are off screen.
+     * Checked near the top of `begin`, ahead of every tool: a pinned bar can
+     * lie over the artwork when zoomed in, and a press on the ruler is always
+     * a ruler press, never a stroke or a text box.
+     */
+    const tryRulerPull = (e: PointerEvent): boolean => {
+      const p = toDocRaw(e.clientX, e.clientY);
+      const band = rulerBandAt(p);
+      if (!band) return false;
+      // A guide is created immediately and then dragged, so it follows the
+      // pointer out of the ruler the way every app with rulers behaves.
+      beginGuideEdit();
+      const id = band === 'top' ? addGuide(p.x, p.y, 0) : addGuide(p.x, p.y, Math.PI / 2);
+      guideDrag = { kind: 'move', id };
+      guideOverRuler = true; // a tap that never leaves the bar leaves no guide
+      markDirty();
+      return true;
+    };
+
+    /**
+     * Grab an existing guide while the guides edit mode is on; true if it
+     * consumed the event. Edit mode is what makes guides reachable with the
+     * rulers hidden, and lets a guide be dragged from anywhere along it.
      */
     const tryGuideInteraction = (e: PointerEvent): boolean => {
       const p = toDocRaw(e.clientX, e.clientY);
-      const band = rulerBandAt(p);
-      if (band) {
-        // A guide is created immediately and then dragged, so it follows the
-        // pointer out of the ruler the way every app with rulers behaves.
-        beginGuideEdit();
-        const id = band === 'top' ? addGuide(p.x, p.y, 0) : addGuide(p.x, p.y, Math.PI / 2);
-        guideDrag = { kind: 'move', id };
-        markDirty();
-        return true;
-      }
       if (guidesState.linesEditing) {
         const hit = nearestGuide(guidesState.lines, p, guideHitDoc());
         beginGuideEdit();
@@ -4775,6 +4796,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       if (!guideDrag) return;
+      guideOverRuler = guideDrag.kind === 'move' && rulerBandAt(p) !== null;
       if (guideDrag.kind === 'rotate') {
         const g = guidesState.lines.find((l) => l.id === guideDrag!.id);
         if (!g) return;
@@ -4794,6 +4816,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      */
     const endGuideDrag = (): void => {
       if (!guideDrag && !guidePending) return;
+      if (guideDrag && guideOverRuler) removeGuide(guideDrag.id); // inside the transaction
+      guideOverRuler = false;
       guideDrag = null;
       guidePending = null; // a press too short to be a direction simply does nothing
       setMeasureReadout(null);
@@ -5273,6 +5297,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           beginPan(e.clientX, e.clientY);
           return;
         }
+        // A press on a ruler bar pulls out a guide, whatever the tool.
+        if (tryRulerPull(e)) return;
         // Filter handles (Blur Gallery, Light Rays, a twirl's centre…). An open
         // session owns every press — nothing paints under a filter preview —
         // and a press off the handles moves the centre or adds a Field Blur
@@ -5388,9 +5414,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           beginMeasure(e);
           return;
         }
-        // Guides: drag one out of a ruler band, or grab one in edit mode. Checked
-        // before the other guide modes because the ruler bands sit outside the
-        // document, where nothing else wants the event anyway.
+        // Guides: grab one in edit mode (ruler pulls were claimed above).
         if (tryGuideInteraction(e)) return;
         // Editing a guide suspends painting (drag the axis / VP handles instead).
         if (guidesState.symmetry.editing && guidesState.symmetry.mode !== 'off') {

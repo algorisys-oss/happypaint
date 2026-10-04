@@ -260,6 +260,77 @@ export function rulerTicks(
   return ticks;
 }
 
+/**
+ * Whether the rulers sit on the view's edges (true) or hug the document's
+ * (false). Artist feedback round 23: zoomed in, the document's edges are off
+ * screen and the v0.171.0 rulers went with them, so placing a guide took a
+ * zoom-out → place → zoom-in round trip. Unrotated, a screen axis *is* a
+ * document axis, so the bars pin to the view, as in Photoshop and Krita. Once
+ * the canvas is turned that stops being true and the document-attached band,
+ * which turns with the artwork, is the only ruler that measures anything.
+ */
+export function rulersPinned(rotation: number): boolean {
+  const a = Math.atan2(Math.sin(rotation), Math.cos(rotation));
+  return Math.abs(a) < 1e-4;
+}
+
+/**
+ * Ticks over an arbitrary doc-px span `[from, to]` — the part of an axis a
+ * pinned ruler currently shows, which may run past either document edge
+ * (negative coordinates included, as in Photoshop). Ticks sit on multiples of
+ * the step, so they stay put while the view pans under them. Same step choice
+ * and same tick cap as `rulerTicks`.
+ */
+export function rulerTicksSpan(
+  from: number,
+  to: number,
+  scale: number,
+  units: GuideUnits,
+  dpi: number,
+  maxTicks = 2000,
+): RulerTick[] {
+  const length = to - from;
+  if (!(length >= 0) || !Number.isFinite(length)) return [];
+  const u = unitSize(units, dpi);
+  const cap = Math.max(1, maxTicks);
+  let { minor, major } = tickSteps(scale, units, dpi);
+  if (length / major > cap) {
+    major = niceStep(length / cap);
+    minor = major;
+  }
+  const step = length / minor > cap ? major : minor;
+  const ticks: RulerTick[] = [];
+  const first = Math.ceil(from / step - 1e-6);
+  const last = Math.floor(to / step + 1e-6);
+  for (let i = first; i <= last; i++) {
+    const pos = i * step;
+    const m = ((pos % major) + major) % major;
+    const isMajor = m < major * 1e-6 || major - m < major * 1e-6;
+    const t: RulerTick = { pos, major: isMajor };
+    if (isMajor) {
+      const v = pos / u;
+      const r = units === 'px' ? Math.round(v) : Math.round(v * 100) / 100;
+      t.label = String(r === 0 ? 0 : r); // -0 → "0"
+    }
+    ticks.push(t);
+  }
+  return ticks;
+}
+
+/**
+ * Which pinned ruler bar, if any, a view-local screen point is on. The corner
+ * square belongs to neither (same rule as the document-attached band).
+ */
+export function pinnedRulerBandAt(
+  p: Pt,
+  view: { width: number; height: number },
+  thickness: number,
+): 'top' | 'left' | null {
+  if (p.y >= 0 && p.y <= thickness && p.x > thickness && p.x <= view.width) return 'top';
+  if (p.x >= 0 && p.x <= thickness && p.y > thickness && p.y <= view.height) return 'left';
+  return null;
+}
+
 // ── Angles ─────────────────────────────────────────────────────────────────
 
 /** Default increment for snapped guide rotation, degrees. */

@@ -20,6 +20,7 @@ import { toggleReference } from '../../state/ui-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, placement, setDockPreview, setPlacement } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
+import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import './reference-window.css';
 
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
@@ -221,10 +222,17 @@ export const ReferenceBody: Component<{ docked?: boolean }> = (props) => {
 
   return (
     <>
-      <div class="ref-window__title panel-title" onPointerDown={refDrag.down}>
+      <div
+        class="ref-window__title panel-title"
+        onPointerDown={refDrag.down}
+        onDblClick={onFloatTitleDblClick('reference', () => !props.docked)}
+      >
         <GripHorizontal size={14} class="ref-window__grip panel-title__grip" />
         <span class="panel-title__name">Reference</span>
         <div class="ref-window__title-actions">
+          <Show when={!props.docked}>
+            <FloatCollapseButton id="reference" />
+          </Show>
           <button
             class="button button--icon"
             classList={{ 'is-active': mode() === 'pick' }}
@@ -316,6 +324,7 @@ const ReferenceWindow: Component = () => {
     <div
       ref={setRefPanelEl}
       class="ref-window"
+      classList={floatCollapsedClass('reference', true)}
       style={{
         left: `${referenceState.pos.x}px`,
         top: `${referenceState.pos.y}px`,

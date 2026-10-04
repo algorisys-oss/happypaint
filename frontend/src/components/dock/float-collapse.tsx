@@ -1,0 +1,38 @@
+import type { Component } from 'solid-js';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
+import { isFloatCollapsed, toggleFloatCollapsed, type DockPanelId } from '../../state/dock-store';
+
+/**
+ * Fold a FLOATING panel to its title bar (artist feedback round 23) — the
+ * docked accordion's chevron, for panels that float over the canvas. The
+ * panel root carries `panel-float--collapsed` (see `floatCollapsedClass`), and
+ * one CSS rule hides everything after its `.panel-title` row, plus the
+ * resize grips, so no panel needs its own collapsed layout.
+ */
+export const FloatCollapseButton: Component<{ id: DockPanelId; size?: number; class?: string }> = (props) => (
+  <button
+    class={`${props.class ?? 'button button--icon'} panel-title__collapse`}
+    data-tip={isFloatCollapsed(props.id) ? 'Expand panel' : 'Collapse to title (double-click the title)'}
+    aria-label={isFloatCollapsed(props.id) ? 'Expand panel' : 'Collapse panel to its title'}
+    aria-expanded={!isFloatCollapsed(props.id)}
+    onClick={() => toggleFloatCollapsed(props.id)}
+  >
+    {isFloatCollapsed(props.id) ? <ChevronRight size={props.size ?? 14} /> : <ChevronDown size={props.size ?? 14} />}
+  </button>
+);
+
+/** classList entry for a floating panel's root element. */
+export const floatCollapsedClass = (id: DockPanelId, floating: boolean): Record<string, boolean> => ({
+  'panel-float--collapsed': floating && isFloatCollapsed(id),
+});
+
+/**
+ * Double-click on a floating panel's title folds it, as in Photoshop. Clicks
+ * that land on the title's own buttons/fields are theirs, not the title's.
+ */
+export const onFloatTitleDblClick = (id: DockPanelId, floating: () => boolean) => (e: MouseEvent): void => {
+  if (!floating()) return;
+  if ((e.target as HTMLElement).closest('button, input, select, textarea')) return;
+  toggleFloatCollapsed(id);
+};

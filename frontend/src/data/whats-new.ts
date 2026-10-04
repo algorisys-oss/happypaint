@@ -23,6 +23,24 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.187.2',
+    date: '2026-10-04',
+    title: 'Brush panel back on screen',
+    items: [
+      'The Brush settings panel opens fully on screen again instead of hanging off the left edge.',
+      'With rulers on, the tool strip steps clear of them so the numbers stay readable.',
+    ],
+  },
+  {
+    version: '0.187.1',
+    date: '2026-10-04',
+    title: 'Rulers that stay put, panels that fold',
+    items: [
+      'Rulers now stay on the edges of the workspace however far you zoom in, and show where you are in the drawing, so you can pull out a guide at an exact measurement without zooming out first. Drag a guide back onto a ruler to delete it.',
+      'Floating panels fold to just their title bar: tap the chevron or double-click the title. Do it again to open the panel at its old size.',
+    ],
+  },
+  {
     version: '0.186.1',
     date: '2026-09-29',
     title: 'Back on the web',

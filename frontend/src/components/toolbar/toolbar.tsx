@@ -267,6 +267,7 @@ import {
   selectionToLayer,
 } from '../../state/clipboard-store';
 import { setPathMenuAt } from '../../state/path-ops-store';
+import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, dockTabDropSide, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -1483,11 +1484,21 @@ export const colorDrag = createFloatDrag(
 );
 
 /** Title + picker — shared by the anchored/floating popover and a dock section. */
+/** The colour picker is a free-floating window (dragged off the toolbar). */
+const colorFloating = (): boolean => !!colorState.pickerPos && !isCompact();
+
 export const ColorPanelBody: Component<{ docked?: boolean }> = (props) => (
   <>
-    <div class="toolbar__color-title panel-title" onPointerDown={colorDrag.down}>
+    <div
+      class="toolbar__color-title panel-title"
+      onPointerDown={colorDrag.down}
+      onDblClick={onFloatTitleDblClick('color', () => !props.docked && colorFloating())}
+    >
       <GripHorizontal size={14} class="toolbar__color-grip panel-title__grip" />
       <span class="panel-title__name">Color</span>
+      <Show when={!props.docked && colorFloating()}>
+        <FloatCollapseButton id="color" />
+      </Show>
       <Show when={!props.docked && colorState.pickerPos}>
         <button
           class="button button--icon toolbar__color-redock"
@@ -1529,6 +1540,9 @@ export const brushDrag = createFloatDrag(
  * floating window, and dock zones alike (`BrushPanelBody` is what makes the
  * brush panel dockable).
  */
+/** The brush panel is a free-floating window (not the toolbar popover, not docked). */
+const brushFloating = (): boolean => placement('brush').kind === 'float' && !isCompact();
+
 export const BrushPanelBody: Component = () => (
   <>
     <header
@@ -1536,6 +1550,7 @@ export const BrushPanelBody: Component = () => (
       onPointerDown={(e) => {
         if (!isCompact()) brushDrag.down(e); // compact keeps the popover
       }}
+      onDblClick={onFloatTitleDblClick('brush', brushFloating)}
     >
       <span class="brush-panel__title panel-title__name">Brush</span>
       <Show when={placement('brush').kind === 'dock' && !isCompact()}>
@@ -1547,6 +1562,9 @@ export const BrushPanelBody: Component = () => (
         >
           <ChevronDown size={15} />
         </button>
+      </Show>
+      <Show when={brushFloating()}>
+        <FloatCollapseButton id="brush" size={15} class="brush-panel__icon" />
       </Show>
       <Show when={placement('brush').kind !== 'home' && !isCompact()}>
         <button
@@ -1802,6 +1820,9 @@ const Toolbar: Component<{
         'toolbar--rail': !!railSide(),
         'toolbar--rail-left': railSide() === 'left',
         'toolbar--rail-right': railSide() === 'right',
+        // Rulers on: the default spot steps clear of both bars (round 23). A
+        // position the user dragged to is theirs and stays where it is.
+        'toolbar--clear-rulers': guidesState.rulers && !tb().pos && !railSide() && !isCompact(),
       }}
       style={railSide() ? { width: tb().size ? `${tb().size}px` : undefined } : tbStyle()}
     >
@@ -2840,7 +2861,7 @@ const Toolbar: Component<{
           <div
             ref={setColorPanelEl}
             class="toolbar__color-popover"
-            classList={{ 'toolbar__color-popover--float': !!colorState.pickerPos }}
+            classList={{ 'toolbar__color-popover--float': !!colorState.pickerPos, ...floatCollapsedClass('color', colorFloating()) }}
             style={
               colorState.pickerPos
                 ? { left: `${colorState.pickerPos.x}px`, top: `${colorState.pickerPos.y}px`, ...panelSizeStyle('color') }
@@ -2887,7 +2908,7 @@ const Toolbar: Component<{
           <div
             ref={setBrushPanelEl}
             class="brush-panel"
-            classList={{ 'brush-panel--float': placement('brush').kind === 'float' && !isCompact() }}
+            classList={{ 'brush-panel--float': brushFloating(), ...floatCollapsedClass('brush', brushFloating()) }}
             style={
               panelFloat('brush') && !isCompact()
                 ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px`, ...panelSizeStyle('brush') }

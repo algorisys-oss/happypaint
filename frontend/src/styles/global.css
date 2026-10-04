@@ -1276,6 +1276,12 @@ select.toolbar__fill-select {
 .toolbar--floating {
   top: auto;
 }
+/* Rulers on, strip at its default spot: step clear of the top and left bars
+   (18px = RULER_PX in guides-overlay.ts) so they stay readable under it. */
+.toolbar--clear-rulers {
+  top: calc(var(--topbar-h, 52px) + var(--doc-tabs-h, 0px) + var(--page-bar-h, 0px) + 4px + 18px);
+  left: calc(10px + 18px + var(--left-dock-w, 0px));
+}
 
 /* Contextual option controls (sliders) take a full line in the grid — scoped to
    the dock so the topbar's brush strip keeps its compact inline layout. */
@@ -1769,9 +1775,14 @@ select.toolbar__fill-select {
 .brush-panel {
   position: absolute;
   top: calc(100% + 8px);
-  right: 0;
+  /* Opens rightward from its button, like the colour popover beside it. It
+     used to hang leftward (`right: 0`) from when the button sat at the right
+     of the bar; with the button near the left edge that put most of the panel
+     off screen (round 23). */
+  left: 0;
   z-index: 50;
   width: 288px;
+  max-width: calc(100vw - 16px);
   max-height: min(80vh, 640px);
   overflow-y: auto;
   overflow-x: hidden; /* a too-wide row must never pan the panel sideways */
@@ -1806,12 +1817,13 @@ select.toolbar__fill-select {
 .brush-panel__head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 0.25rem;
 }
 
 .brush-panel__title {
   font-size: 0.85rem;
   font-weight: 600;
+  margin-right: auto; /* the icons group at the right, however many show */
 }
 
 .brush-panel__icon {
@@ -3715,6 +3727,23 @@ select.toolbar__fill-select {
   height: 1px;
   background: var(--border);
 }
+/* A floating panel folded to its title bar (round 23). Everything after the
+   `.panel-title` row is hidden wherever the row sits (the brush panel nests it
+   in a scroller), and so are the resize grips: a title bar has no height to
+   drag. `!important` beats the inline size a panel carries for its expanded
+   state — the reference window keeps its own, outside `panelSizeStyle`. */
+.panel-float--collapsed {
+  height: auto !important;
+  min-height: 0 !important;
+}
+.panel-float--collapsed .panel-title ~ *,
+.panel-float--collapsed .float-resize {
+  display: none !important;
+}
+.panel-float--collapsed .panel-title {
+  border-bottom: none;
+}
+
 /* Accordion: a collapsed section is just its title strip; its share of the
    dock's height flows to the expanded sections. */
 .dock__section--collapsed {
