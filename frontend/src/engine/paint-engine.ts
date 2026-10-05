@@ -2116,6 +2116,11 @@ export class PaintEngine {
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    // Overflow FIRST, canvas over it. Both writes replace rather than blend, and
+    // an overflow's rect can straddle the canvas with zeros there (a ring left by
+    // a scale-up covers all of it) — uploaded last, those zeros erased the canvas
+    // pixels, so moving the layer back in brought only the off-canvas part.
+    this.uploadIntoRect(texture, rect, ov.rect, ov.pixels);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, contentFramebuffer);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
     gl.blitFramebuffer(
@@ -2124,7 +2129,6 @@ export class PaintEngine {
       gl.COLOR_BUFFER_BIT, gl.NEAREST,
     );
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.uploadIntoRect(texture, rect, ov.rect, ov.pixels);
     return { texture, framebuffer, rect };
   }
 

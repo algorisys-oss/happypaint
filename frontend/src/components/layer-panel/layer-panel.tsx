@@ -84,6 +84,7 @@ import {
   flattenImage,
   previewAdjustmentParams,
   commitAdjustmentParams,
+  findLayerMeta,
 } from '../../state/document-store';
 import { selectionState } from '../../state/selection-store';
 import {
@@ -844,7 +845,8 @@ function resolveDrop(clientY: number, dragNode: LayerMeta): DropTarget | null {
 }
 
 function onDragMove(e: PointerEvent): void {
-  const node = findMeta(documentState.layers, dragId());
+  const id = dragId();
+  const node = id ? findLayerMeta(id) : null;
   if (!node) return;
   setDropTarget(resolveDrop(e.clientY, node));
 }
@@ -1944,15 +1946,6 @@ const LayerMenu: Component = () => {
   );
 };
 
-function findMeta(nodes: LayerMeta[], id: string | null): LayerMeta | undefined {
-  for (const n of nodes) {
-    if (n.id === id) return n;
-    const hit = n.children?.find((c) => c.id === id);
-    if (hit) return hit;
-  }
-  return undefined;
-}
-
 // Dockable chrome at MODULE scope: tearing the panel off re-mounts it (dock
 // host → floating host), so the drag state and the "current element" ref must
 // outlive any single component instance — each mount re-points panelEl.
@@ -1993,7 +1986,9 @@ export const layersDrag = createFloatDrag(
 );
 
 const LayerPanel: Component = () => {
-  const active = () => findMeta(documentState.layers, documentState.activeLayerId);
+  // Any depth: a shallower lookup lost the whole footer (opacity, blend, …) for
+  // a layer two groups deep (artist round 24).
+  const active = () => (documentState.activeLayerId ? findLayerMeta(documentState.activeLayerId) : null);
   // Opacity the slider held when the current drag began — committed as one undo
   // step on release (onChange), while onInput updates live without history.
   let opacityBaseline: number | null = null;
