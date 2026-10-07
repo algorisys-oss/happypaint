@@ -32,11 +32,12 @@ import type { Rect } from '../history/history';
  * records the *number of steps* per frame (like the airbrush records dab
  * counts), so replay reproduces drying pixel-identically.
  *
- * Slice-1 simplifications (tracked in todo.md): pigment transport and the
- * settle blend are linear (mass transport); Kubelka–Munk applies when wet
- * paint composites over dry via the `pigment` blend mode, but suspended
- * mixing here is premultiplied-linear. Selection masks don't clip deposits
- * yet.
+ * Slice-1 simplifications (tracked in todo.md): pigment MASS moves linearly,
+ * while colour mixes through Kubelka–Munk at deposit (dab vs. the wet paint
+ * under it) and in the diffusion fold. The settle blend into the layer is
+ * plain premultiplied source-over, and the live preview composites as
+ * 'normal', so wet paint over previously DRIED paint mixes linearly, not KM.
+ * Selection masks don't clip deposits yet.
  *
  * **Wet-rect allocation (v0.133.5):** the sim textures are sized to the wet
  * region, not the document — a small wash on a large canvas no longer costs
@@ -182,19 +183,43 @@ const DEPOSIT_VERT = `#version 300 es
 in vec2 a_corner;              // unit quad
 in vec4 a_dab;                 // cx, cy (doc px), radius, amount
 in vec4 a_color;               // STRAIGHT pigment rgb, unused w
+in vec2 a_gate;                // dry-brush strength, paper-height threshold
 uniform vec2 u_docSize;
 out vec2 v_local;
 out vec2 v_docUv;
 out float v_amount;
 out vec4 v_color;
+out vec2 v_gate;
 void main() {
   v_local = a_corner;
   v_amount = a_dab.w;
   v_color = a_color;
+  v_gate = a_gate;
   vec2 pos = a_dab.xy + a_corner * a_dab.z;
   v_docUv = pos / u_docSize;
   gl_Position = vec4(pos / u_docSize * 2.0 - 1.0, 0.0, 1.0);
 }`;
+
+const DRY_GATE_GLSL = `
+uniform vec2 u_docSize;
+// Dry brush (v0.195.2): an emptying brush only touches the paper's ridges.
+// Height is the document paper grain (high = ridge, as the dry-media tooth
+// reads it), doc-anchored like the sim's own paper sampling; smooth paper
+// (strength 0) never gates.
+uniform sampler2D u_paper;
+uniform float u_paperStrength;
+uniform float u_paperTexel;
+uniform vec2 u_simOrigin;
+// The threshold slides in (rather than the gate fading in) so every dense,
+// overlapping dab skips the SAME pixels: a partial gate was refilled by the
+// ~13 dabs over each pixel and only left speckles.
+float dryGate(vec2 docUv, vec2 gate) {
+  if (gate.x <= 0.0 || u_paperStrength <= 0.0) return 1.0;
+  float h = texture(u_paper, (docUv * u_docSize + u_simOrigin) * u_paperTexel).r;
+  float thr = gate.y - 0.6 * (1.0 - gate.x * u_paperStrength);
+  return smoothstep(thr - 0.08, thr + 0.08, h);
+}
+`;
 
 const DEPOSIT_WATER_FRAG = `#version 300 es
 precision highp float;
@@ -202,11 +227,16 @@ in vec2 v_local;
 in vec2 v_docUv;
 in float v_amount;
 in vec4 v_color;
+in vec2 v_gate;
 out vec4 outColor;
+${DRY_GATE_GLSL}
 void main() {
   float d = length(v_local);
-  float cov = (1.0 - smoothstep(0.55, 1.0, d)) * v_amount;
-  outColor = vec4(cov, 0.0, 0.0, 0.0); // additive: only water accumulates
+  float cov = (1.0 - smoothstep(0.55, 1.0, d)) * v_amount * dryGate(v_docUv, v_gate);
+  // MAX blend, red only (v0.195.2): a dab raises the paper TO its water level.
+  // Additive deposits piled up under the dense dab spacing, so every stroke
+  // saturated the clamp and a tap barely wet the paper.
+  outColor = vec4(cov, 0.0, 0.0, 0.0);
 }`;
 
 const DEPOSIT_PIGMENT_FRAG = `#version 300 es
@@ -217,12 +247,14 @@ in vec2 v_local;
 in vec2 v_docUv;
 in float v_amount;
 in vec4 v_color;
+in vec2 v_gate;
 out vec4 outColor;
 ${SRGB_GLSL}
 ${PIGMENT_GLSL}
+${DRY_GATE_GLSL}
 void main() {
   float d = length(v_local);
-  float cov = (1.0 - smoothstep(0.45, 1.0, d)) * v_amount;
+  float cov = (1.0 - smoothstep(0.45, 1.0, d)) * v_amount * dryGate(v_docUv, v_gate);
   // KM at deposit: pre-mix the dab's colour with the wet paint already under
   // it, weighted by their masses — painting yellow INTO wet blue makes green
   // right away instead of linearly repainting toward yellow. Dabs then stack
@@ -613,6 +645,24 @@ void main() {
   outColor = colNew;
 }`;
 
+// ── Live preview (v0.195.2): the suspended paint over a faint cool-dark veil
+// wherever the paper is wet, so damp paper reads as damp (it lightens again
+// as it dries). Display only: the sim state and the layer are untouched. The
+// veil is premultiplied, ~12% darker on white, slightly less in blue. ──
+const PREVIEW_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_sim;
+uniform sampler2D u_color;
+uniform float u_veil;          // veil alpha at full wetness (0 = off, e.g. oils)
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec4 col = texture(u_color, v_uv);
+  float a = u_veil * smoothstep(0.02, 0.5, texture(u_sim, v_uv).r);
+  vec4 veil = vec4(vec3(0.0, 0.08, 0.33) * a, a);
+  outColor = col + (1.0 - col.a) * veil;
+}`;
+
 /** One fluid dab (doc px; color premultiplied by nothing — straight rgb). */
 export interface WetDab {
   x: number;
@@ -628,6 +678,9 @@ export interface WetDab {
   /** Re-wet lift fraction (0 = plain dab): this share of the settled layer
    *  paint under the dab moves back into suspension (see LIFT/ERASE). */
   rewet?: number;
+  /** Dry-brush strength (0 = off) and the paper height it must reach. */
+  dry?: number;
+  grainThr?: number;
 }
 
 export class WetRenderer {
@@ -643,6 +696,15 @@ export class WetRenderer {
   private eraseProgram!: WebGLProgram;
   private settleProgram!: WebGLProgram;
   private updateProgram!: WebGLProgram;
+  private previewProgram!: WebGLProgram;
+  private uPrevSim: WebGLUniformLocation | null = null;
+  private uPrevColor: WebGLUniformLocation | null = null;
+  private uPrevVeil: WebGLUniformLocation | null = null;
+  /** Preview target, sim-sized (reallocated when the sim regrows). */
+  private prevTex: WebGLTexture | null = null;
+  private prevFbo: WebGLFramebuffer | null = null;
+  private prevW = 0;
+  private prevH = 0;
   private quadVao!: WebGLVertexArrayObject;
   private dabVao!: WebGLVertexArrayObject;
   /** Own VAOs for the drag passes — attribute locations are per-program, and
@@ -658,6 +720,14 @@ export class WetRenderer {
   private uPigDoc: WebGLUniformLocation | null = null;
   private uPigUnder: WebGLUniformLocation | null = null;
   private uPigLinear: WebGLUniformLocation | null = null;
+  /** Paper uniforms of the two deposit programs (dry-brush gate). */
+  private depositPaperLocs: {
+    program: WebGLProgram;
+    paper: WebGLUniformLocation | null;
+    strength: WebGLUniformLocation | null;
+    texel: WebGLUniformLocation | null;
+    origin: WebGLUniformLocation | null;
+  }[] = [];
   private uDragSimDoc: WebGLUniformLocation | null = null;
   private uDragSimUnder: WebGLUniformLocation | null = null;
   private uDragColDoc: WebGLUniformLocation | null = null;
@@ -717,7 +787,7 @@ export class WetRenderer {
   private docW = 0;
   private docH = 0;
 
-  private static readonly DAB_FLOATS = 8; // cx, cy, radius, amount, r, g, b, pad
+  private static readonly DAB_FLOATS = 10; // cx, cy, radius, amount, r, g, b, pad, dry, grainThr
   private static readonly DAB_BATCH = 256;
   private dabData = new Float32Array(WetRenderer.DAB_BATCH * WetRenderer.DAB_FLOATS);
 
@@ -735,10 +805,21 @@ export class WetRenderer {
     this.eraseProgram = createProgram(gl, DEPOSIT_VERT, ERASE_FRAG);
     this.settleProgram = createProgram(gl, QUAD_VERT, SETTLE_FRAG);
     this.updateProgram = createProgram(gl, QUAD_VERT, UPDATE_FRAG);
+    this.previewProgram = createProgram(gl, QUAD_VERT, PREVIEW_FRAG);
+    this.uPrevSim = gl.getUniformLocation(this.previewProgram, 'u_sim');
+    this.uPrevColor = gl.getUniformLocation(this.previewProgram, 'u_color');
+    this.uPrevVeil = gl.getUniformLocation(this.previewProgram, 'u_veil');
     this.uWaterDoc = gl.getUniformLocation(this.depositWaterProgram, 'u_docSize');
     this.uPigDoc = gl.getUniformLocation(this.depositPigmentProgram, 'u_docSize');
     this.uPigUnder = gl.getUniformLocation(this.depositPigmentProgram, 'u_under');
     this.uPigLinear = gl.getUniformLocation(this.depositPigmentProgram, 'u_linear');
+    this.depositPaperLocs = [this.depositWaterProgram, this.depositPigmentProgram].map((program) => ({
+      program,
+      paper: gl.getUniformLocation(program, 'u_paper'),
+      strength: gl.getUniformLocation(program, 'u_paperStrength'),
+      texel: gl.getUniformLocation(program, 'u_paperTexel'),
+      origin: gl.getUniformLocation(program, 'u_simOrigin'),
+    }));
     this.uDragSimDoc = gl.getUniformLocation(this.dragSimProgram, 'u_docSize');
     this.uDragSimUnder = gl.getUniformLocation(this.dragSimProgram, 'u_under');
     this.uDragColDoc = gl.getUniformLocation(this.dragColProgram, 'u_docSize');
@@ -785,7 +866,7 @@ export class WetRenderer {
     gl.bindVertexArray(quadVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    for (const prog of [this.settleProgram, this.updateProgram]) {
+    for (const prog of [this.settleProgram, this.updateProgram, this.previewProgram]) {
       const loc = gl.getAttribLocation(prog, 'a_corner');
       if (loc >= 0) {
         gl.enableVertexAttribArray(loc);
@@ -817,6 +898,7 @@ export class WetRenderer {
     for (const prog of [this.depositWaterProgram, this.depositPigmentProgram]) {
       const dabLoc = gl.getAttribLocation(prog, 'a_dab');
       const colLoc = gl.getAttribLocation(prog, 'a_color');
+      const gateLoc = gl.getAttribLocation(prog, 'a_gate');
       if (dabLoc >= 0) {
         gl.enableVertexAttribArray(dabLoc);
         gl.vertexAttribPointer(dabLoc, 4, gl.FLOAT, false, stride, 0);
@@ -826,6 +908,11 @@ export class WetRenderer {
         gl.enableVertexAttribArray(colLoc);
         gl.vertexAttribPointer(colLoc, 4, gl.FLOAT, false, stride, 16);
         gl.vertexAttribDivisor(colLoc, 1);
+      }
+      if (gateLoc >= 0) {
+        gl.enableVertexAttribArray(gateLoc);
+        gl.vertexAttribPointer(gateLoc, 2, gl.FLOAT, false, stride, 32);
+        gl.vertexAttribDivisor(gateLoc, 1);
       }
     }
     gl.bindVertexArray(null);
@@ -886,9 +973,68 @@ export class WetRenderer {
     this.tiltY = y * k;
   }
 
-  /** The suspended-pigment texture for the live preview (null when dry). */
+  /** The suspended-pigment texture (null when dry). */
   get suspendedTexture(): WebGLTexture | null {
     return this.colTex[this.cur];
+  }
+
+  /**
+   * Render and return the live preview: suspended paint plus the wet-paper
+   * veil (see PREVIEW_FRAG), covering `suspendedRect`. Null when dry. Falls
+   * back to the bare suspended texture if the preview target can't be made.
+   */
+  previewTexture(): WebGLTexture | null {
+    const col = this.colTex[this.cur];
+    if (!col) return null;
+    const gl = this.gl;
+    if (!this.prevTex || this.prevW !== this.width || this.prevH !== this.height) {
+      this.releasePreview();
+      const tex = gl.createTexture();
+      const fbo = gl.createFramebuffer();
+      if (!tex || !fbo) return col;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, this.width, this.height, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      this.prevTex = tex;
+      this.prevFbo = fbo;
+      this.prevW = this.width;
+      this.prevH = this.height;
+    }
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.prevFbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.previewProgram);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.simTex[this.cur]);
+    gl.uniform1i(this.uPrevSim, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, col);
+    gl.uniform1i(this.uPrevColor, 1);
+    // Oils don't look damp; a float doc composites linearly, where the same
+    // visible darkening needs a stronger veil (0.88^2.2 ≈ 0.76).
+    gl.uniform1f(this.uPrevVeil, this.oilMode ? 0 : this.linearDocs ? 0.24 : 0.12);
+    gl.bindVertexArray(this.quadVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return this.prevTex;
+  }
+
+  private releasePreview(): void {
+    const gl = this.gl;
+    if (this.prevFbo) gl.deleteFramebuffer(this.prevFbo);
+    if (this.prevTex) gl.deleteTexture(this.prevTex);
+    this.prevFbo = null;
+    this.prevTex = null;
+    this.prevW = this.prevH = 0;
   }
 
   /** Doc-space rect the suspended texture covers (the sim allocation). */
@@ -1231,6 +1377,18 @@ export class WetRenderer {
     // OTHER ping-pong texture: the pigment pass reads it as "what's under the
     // dab" for the KM pre-mix (a shader can't read its own render target).
     if (region) blitRegion(this.colFbo, this.colFbo);
+    // Paper for the dry-brush gate (unit 2 — the pigment pass reads its
+    // snapshot on unit 1).
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.paperTex ?? this.fallbackPaper);
+    gl.activeTexture(gl.TEXTURE0);
+    for (const loc of this.depositPaperLocs) {
+      gl.useProgram(loc.program);
+      gl.uniform1i(loc.paper, 2);
+      gl.uniform1f(loc.strength, this.paperStrength);
+      gl.uniform1f(loc.texel, this.paperTexel);
+      gl.uniform2f(loc.origin, ox, oy);
+    }
     gl.bindVertexArray(this.dabVao);
     for (let start = 0; start < dabs.length; start += WetRenderer.DAB_BATCH) {
       const n = Math.min(WetRenderer.DAB_BATCH, dabs.length - start);
@@ -1250,18 +1408,24 @@ export class WetRenderer {
         this.dabData[o + 5] = d.color[1];
         this.dabData[o + 6] = d.color[2];
         this.dabData[o + 7] = 0;
+        this.dabData[o + 8] = d.dry ?? 0;
+        this.dabData[o + 9] = d.grainThr ?? 0;
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.dabBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.dabData.subarray(0, n * WetRenderer.DAB_FLOATS));
 
       gl.viewport(0, 0, this.width, this.height);
-      // Water: additive into the sim texture's red channel.
+      // Water: MAX into the sim texture's red channel only — the mask keeps
+      // MAX off vorticity and velocity (it would clamp negative velocities).
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.simFbo[this.cur]);
       gl.useProgram(this.depositWaterProgram);
       gl.uniform2f(this.uWaterDoc, this.width, this.height);
       gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.blendEquation(gl.MAX);
+      gl.colorMask(true, false, false, false);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+      gl.colorMask(true, true, true, true);
+      gl.blendEquation(gl.FUNC_ADD);
       // Pigment: premultiplied source-over into the suspended-color texture,
       // amount = pigment load (acts as the dab's alpha). The instance buffer
       // carries water in a_dab.w for the water pass; re-upload with pigment.
@@ -1388,6 +1552,7 @@ export class WetRenderer {
   /** Free the sim textures (fully dry, document closed, or context lost). */
   release(): void {
     this.releaseTextures();
+    this.releasePreview();
     this.width = this.height = 0;
     this.ox = this.oy = 0;
   }
@@ -1400,8 +1565,11 @@ export class WetRenderer {
     gl.deleteProgram(this.depositPigmentProgram);
     gl.deleteProgram(this.dragSimProgram);
     gl.deleteProgram(this.dragColProgram);
+    gl.deleteProgram(this.liftProgram);
+    gl.deleteProgram(this.eraseProgram);
     gl.deleteProgram(this.settleProgram);
     gl.deleteProgram(this.updateProgram);
+    gl.deleteProgram(this.previewProgram);
     gl.deleteVertexArray(this.quadVao);
     gl.deleteVertexArray(this.dabVao);
     gl.deleteVertexArray(this.dragSimVao);
@@ -1418,8 +1586,10 @@ export class WetClock {
   /** Post-water settling countdown. */
   tail = 0;
 
+  /** Dabs SET water with MAX blending (v0.195.2), so the per-pixel bound is
+   *  the largest level deposited, not a sum. */
   depositWater(amount: number): void {
-    this.level = Math.min(WATER_MAX, this.level + amount);
+    this.level = Math.min(WATER_MAX, Math.max(this.level, amount));
     this.tail = TAIL_STEPS;
   }
 

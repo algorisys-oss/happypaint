@@ -9,6 +9,7 @@ import { pigmentOpacity } from './brush/paint-medium';
 import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
 import { WetRenderer, WetClock, SIM_DT_MS, type WetDab } from './wet/wet-renderer';
+import { dryBrush, dryGrainThreshold, wetDabAmounts, wetReservoir } from './wet/wet-dab';
 import { HeightRenderer, type HeightDab } from './wet/height-renderer';
 import { bevelFieldFromAlpha, DEFAULT_BEVEL, type BevelOptions } from './wet/bevel-field';
 import { encodeHeightPng } from './wet/height-codec';
@@ -3087,6 +3088,8 @@ export class PaintEngine {
     transforms: SymmetryTransform[] | null;
     /** Previous stamp position — per-dab impulse direction (Phase 4). */
     last: { x: number; y: number } | null;
+    /** Path length so far (px): the brush's reservoir empties with it. */
+    travel: number;
   } | null = null;
   /** Live wet session on a layer (deposits not yet dried into history). */
   private wetSession: {
@@ -3243,6 +3246,7 @@ export class PaintEngine {
       smoother,
       transforms: symmetry && symmetry.length > 0 ? symmetry : null,
       last: null,
+      travel: 0,
     };
     this.depositWetDabs([p]);
     this.record('beginWet', { first, size, fluid, color, symmetry, impasto });
@@ -3299,21 +3303,17 @@ export class PaintEngine {
     let dirY = 0;
     for (const stamp of stamps) {
       const p = Math.max(0, Math.min(1, stamp.pressure ?? 0.5));
-      // Pressure: light touch = watery wash, firm = more pigment.
-      const water = ws.fluid.water * (0.45 + 0.55 * p) * 0.26;
-      // Re-wet: the lift fraction per dab. Dabs are dense (spacing = 6% of
-      // size), so a single pass lifts a strong share of the settled paint —
-      // firm pressure dissolves faster, exactly like scrubbing with water.
-      const rewet = (ws.fluid.rewet ?? 0) * (0.35 + 0.65 * p) * 0.08;
-      // Diffusion spreads this mass over ~3x the stroke area, so deposits
-      // must be concentrated or every wash dries pale — a loaded dark colour
-      // should dry to a rich dark wash, not 25% grey. (Per-dab amounts are
-      // halved-ish against the 2x dab density above.)
-      const pigment = ws.fluid.pigment * (0.3 + 0.7 * p) * 0.55;
-      maxWater = Math.max(maxWater, water);
       const dx = stamp.x - px;
       const dy = stamp.y - py;
       const dl = Math.hypot(dx, dy);
+      // The brush empties as it travels and turns into a dry brush that skips
+      // the paper's valleys (wet-dab.ts). Oils keep a full brush.
+      ws.travel += dl;
+      const reservoir = ws.fluid.oil ? 1 : wetReservoir(ws.travel, ws.size, ws.fluid.water);
+      const { water, pigment, rewet } = wetDabAmounts(ws.fluid, p, reservoir);
+      const dry = dryBrush(reservoir);
+      const grainThr = dryGrainThreshold(p, ws.fluid.water);
+      maxWater = Math.max(maxWater, water);
       if (dl > 1e-3) {
         dirX = dx / dl;
         dirY = dy / dl;
@@ -3323,7 +3323,7 @@ export class PaintEngine {
       const vx = dirX * speed;
       const vy = dirY * speed;
       const push = (x: number, y: number, pvx: number, pvy: number) => {
-        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy, rewet });
+        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy, rewet, dry, grainThr });
         if (ws.impasto > 0) heightDabs.push({ x, y, radius, amount: ws.impasto * 0.12 * (0.4 + 0.6 * p) });
         s.bounds.minX = Math.min(s.bounds.minX, x - radius - 2);
         s.bounds.minY = Math.min(s.bounds.minY, y - radius - 2);
@@ -3350,8 +3350,8 @@ export class PaintEngine {
       layer ? { texture: layer.texture, framebuffer: layer.framebuffer } : undefined,
     );
     if (heightDabs.length > 0) this.heightRenderer.stamp(s.layerId, heightDabs);
-    // Overlapping dabs stack: bound the added water by a few dabs' worth.
-    this.wetClock.depositWater(maxWater * Math.min(stamps.length, 6));
+    // Dabs set water levels (MAX blend), so the largest one bounds the paper.
+    this.wetClock.depositWater(maxWater);
   }
 
   /**
@@ -8578,7 +8578,8 @@ export class PaintEngine {
     // layer. A real active stroke wins the single overlay slot; suspended
     // paint reappears on lift (rare to overlap, and settle keeps running).
     if (!this.activeStroke) {
-      const suspended = this.wetRenderer.suspendedTexture;
+      // Preview = suspended paint + the wet-paper veil (display only).
+      const suspended = this.wetSession ? this.wetRenderer.previewTexture() : null;
       if (this.wetSession && suspended) {
         return {
           texture: suspended,

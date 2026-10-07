@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.195.2',
+    date: '2026-10-08',
+    title: 'Live watercolor feels more like a real brush',
+    items: [
+      'Live watercolor brushes run out on a long stroke: the wash narrows, then turns into a dry brush that catches only the ridges of a textured paper. Press harder to reach the valleys; start a new stroke to reload.',
+      'A single tap now leaves a proper wet dab instead of a speck, and going over the same spot no longer floods it.',
+      'Wet paper looks a shade darker while it is damp, so you can see what is still workable.',
+    ],
+  },
+  {
     version: '0.195.1',
     date: '2026-10-07',
     title: 'Transform fix',

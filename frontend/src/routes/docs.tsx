@@ -640,7 +640,14 @@ const Docs: Component = () => {
             watercolors (Watercolor Live, Wet-on-Wet Live, Water) go further:
             the paint <strong>stays wet after you lift the pen</strong> —
             washes keep spreading, bloom into other wet strokes, and settle
-            into the layer as they dry over a few seconds. A <strong>💧 Dry</strong>{' '}
+            into the layer as they dry over a few seconds. Wet paper looks a
+            shade <strong>darker while it&rsquo;s damp</strong> and lightens as
+            it dries, so you can see what is still workable. Like a real brush,
+            a Live brush <strong>runs out</strong> on a long stroke: the wash
+            narrows as the water goes, then turns into a{' '}
+            <strong>dry brush</strong> that catches only the ridges of a
+            textured paper (press harder to reach into the valleys). Lift and
+            start a new stroke to reload. A <strong>💧 Dry</strong>{' '}
             chip appears at the bottom of the canvas while paint is wet; tap it
             to settle everything at once. Next to it, the round{' '}
             <strong>tilt pad</strong> tips the canvas: drag the dot and wet
@@ -660,7 +667,7 @@ const Docs: Component = () => {
             currently wet along your stroke, like blowing through a straw on
             wet ink (it does nothing on a dry canvas). Every Live brush also
             has <strong>Water</strong> and <strong>Pigment</strong> sliders in
-            the brush panel's Fluid section (wetness per dab vs paint load;
+            the brush panel's Fluid section (how wet a stroke leaves the paper vs paint load;
             pigment 0 turns any Live brush into a water brush). The document's{' '}
             <strong>paper</strong> (chosen in the New-drawing dialog) shapes
             all of it: rough tooth drinks water so washes dry unevenly, slows

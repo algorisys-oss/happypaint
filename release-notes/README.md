@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.195.2](0.195.2.md) — Live watercolor brushes run dry; damp paper shows
 - [0.195.1](0.195.1.md) — Untouched transforms no longer fade a soft selection
 - [0.195.0](0.195.0.md) — Soft selection
 - [0.194.0](0.194.0.md) — Saved selections and Sample all layers

@@ -70,7 +70,7 @@ function inv3(m: number[][]): number[][] {
   ];
 }
 
-/** T = (BᵀB)⁻¹Bᵀ — 3×7 left pseudo-inverse (spectrum → linear RGB). */
+/** T = (BᵀB)⁻¹Bᵀ — 3×SPECTRAL_BINS left pseudo-inverse (spectrum → linear RGB). */
 function buildT(B: number[][]): number[][] {
   // BtB (3×3)
   const BtB: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
@@ -78,7 +78,7 @@ function buildT(B: number[][]): number[][] {
     for (let c = 0; c < 3; c++)
       for (let k = 0; k < SPECTRAL_BINS; k++) BtB[r][c] += B[k][r] * B[k][c];
   const inv = inv3(BtB);
-  // T = inv · Bᵀ  →  3×7
+  // T = inv · Bᵀ  →  3×SPECTRAL_BINS
   const T: number[][] = [];
   for (let r = 0; r < 3; r++) {
     const row: number[] = [];
