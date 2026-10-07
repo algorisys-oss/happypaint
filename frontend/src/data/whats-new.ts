@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.191.0',
+    date: '2026-10-07',
+    title: 'Solid Color and Pattern fill layers',
+    items: [
+      'New fill layers: Solid Color, and Pattern with eight built-in patterns in your colours, or your own image as the tile.',
+      'Scale, angle and a draggable origin let you set the pattern exactly; it stays editable until you merge it down.',
+      'Undo now works after changing a colour or curve on an adjustment layer.',
+    ],
+  },
+  {
     version: '0.190.0',
     date: '2026-10-07',
     title: 'Floating panels dock into each other',

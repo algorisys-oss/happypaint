@@ -17,7 +17,7 @@ import { MAX_BLUR_PINS, type AdjustmentKind, type AdjustmentParams, type BlurPin
  *  - reaches are fractions of the shorter side (`extent` of HALF of it).
  */
 
-export type HandleId = 'center' | 'reach' | 'focus' | 'falloff' | 'rotate' | 'rx' | 'ry' | 'inner' | 'start' | 'end' | `pin:${number}`;
+export type HandleId = 'center' | 'reach' | 'focus' | 'falloff' | 'rotate' | 'rx' | 'ry' | 'inner' | 'start' | 'end' | 'origin' | `pin:${number}`;
 
 export interface FilterHandle {
   id: HandleId;
@@ -44,7 +44,7 @@ const ELLIPTIC = new Set<AdjustmentKind>(['iris-blur', 'spin-blur']);
 const ROTATE_SCREEN_PX = 120;
 
 export function hasHandles(kind: AdjustmentKind): boolean {
-  return CENTRED.has(kind) || kind === 'field-blur' || kind === 'gradient-fill';
+  return CENTRED.has(kind) || kind === 'field-blur' || kind === 'gradient-fill' || kind === 'pattern-fill';
 }
 
 /** A gradient fill's ramp ends in doc px (params are doc fractions). */
@@ -96,6 +96,10 @@ export function filterHandles(kind: AdjustmentKind, p: AdjustmentParams, doc: Si
   if (kind === 'gradient-fill') {
     const { a, b } = gradEnds(p, doc);
     return [{ id: 'start', ...a }, { id: 'end', ...b }];
+  }
+  if (kind === 'pattern-fill') {
+    // Where the tiling starts: drag it to slide the pattern.
+    return [{ id: 'origin', x: (p.patternOffX ?? 0) * doc.width, y: (p.patternOffY ?? 0) * doc.height }];
   }
   if (!CENTRED.has(kind)) return [];
   const { c, u, n, minSide, half } = frame(p, doc);
@@ -161,6 +165,7 @@ export function dragFilterHandle(
   if (id === 'center') return { centerX: clamp01(pt.x / doc.width), centerY: clamp01(pt.y / doc.height) };
   if (id === 'start') return { gradAX: clampEnd(pt.x / doc.width), gradAY: clampEnd(pt.y / doc.height) };
   if (id === 'end') return { gradBX: clampEnd(pt.x / doc.width), gradBY: clampEnd(pt.y / doc.height) };
+  if (id === 'origin') return { patternOffX: clamp01(pt.x / doc.width), patternOffY: clamp01(pt.y / doc.height) };
   const { c, u, n, minSide, half } = frame(p, doc);
   const d = { x: pt.x - c.x, y: pt.y - c.y };
   switch (id) {

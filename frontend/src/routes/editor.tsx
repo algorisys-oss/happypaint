@@ -59,7 +59,7 @@ import {
 import StatusBar from '../components/status-bar/status-bar';
 import Toolbar from '../components/toolbar/toolbar';
 import type { InitialNode } from '../engine/paint-engine';
-import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
+import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, fillsReady, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
@@ -635,6 +635,8 @@ const Editor: Component = () => {
   const exportImage = async (type: 'png' | 'jpeg', scalePct = 100, quality = 92) => {
     // `surface: true` — an image export is what the artist sees, paper tooth
     // and impasto relief included (v0.155.0; they used to be screen-only).
+    // A pattern fill whose imported image hasn't decoded would export as nothing.
+    if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
     const composite = compositeToCanvas({ surface: true });
     if (!composite) return;
     const scale = scalePct / 100;
@@ -676,6 +678,8 @@ const Editor: Component = () => {
   // compression) — what graphics/CV tooling and course assignments read. No
   // alpha, so flatten onto white like the print path does.
   const exportPpm = (scalePct = 100, ascii = false) => {
+    // A pattern fill whose imported image hasn't decoded would export as nothing.
+    if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
     const composite = compositeToCanvas({ surface: true });
     if (!composite) return;
     const scale = scalePct / 100;
@@ -697,6 +701,8 @@ const Editor: Component = () => {
   // CMYK TIFF for print hand-off: flatten onto white (print has no alpha),
   // separate through engine/color/cmyk (GCR + 300% ink limit), wrap in TIFF.
   const exportCmykTiff = (scalePct = 100) => {
+    // A pattern fill whose imported image hasn't decoded would export as nothing.
+    if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
     const composite = compositeToCanvas({ surface: true });
     if (!composite) return;
     const scale = scalePct / 100;

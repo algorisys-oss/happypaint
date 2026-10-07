@@ -260,3 +260,27 @@ describe('unknown adjustment kinds', () => {
     expect(renderer).toMatch(/if \(!isKnownAdjustmentKind\(kind\)\)/);
   });
 });
+
+/**
+ * Every fill kind (v0.188.0 Gradient, v0.191.0 Solid Color and Pattern)
+ * follows the same rules: a layer, not a filter.
+ */
+describe('fill kinds are layers, not filters', () => {
+  const renderer = read('engine/adjustments/adjustment-renderer.ts');
+  const FILLS = ['gradient-fill', 'solid-fill', 'pattern-fill'] as const;
+  for (const k of FILLS) {
+    test(`${k}: fill kind, known, generated, own program, never a filter`, () => {
+      const p = defaultParams(k);
+      expect(isFillKind(k)).toBe(true);
+      expect(isKnownAdjustmentKind(k)).toBe(true);
+      expect(readsBackdrop(k, p)).toBe(false);
+      expect(isIdentity(k, p)).toBe(false);
+      expect(ADJUSTMENT_KINDS).not.toContain(k);
+      expect(isSmartFilterKind(k)).toBe(false);
+      expect(renderer.includes(`'${k}': createProgram(`)).toBe(true);
+    });
+  }
+  test('solid fill defaults to black (the UI seeds the foreground colour)', () => {
+    expect(defaultParams('solid-fill').fillColor).toEqual([0, 0, 0]);
+  });
+});

@@ -715,6 +715,8 @@ export class PaintEngine {
     this.history = new History(() => this.historyChanged());
     this.compositor = new Compositor(gl);
     this.adjustRenderer = new AdjustmentRenderer(gl);
+    // An imported fill pattern decodes asynchronously: redraw when it lands.
+    this.adjustRenderer.onAsyncReady = () => this.options.onNeedsRender?.();
     // Let the compositor run adjustment-layer passes through the same renderer.
     this.compositor.adjust = this.adjustRenderer;
     // Tag the display canvas with the document's colour space (P3 falls back to
@@ -4407,6 +4409,8 @@ export class PaintEngine {
   }
 
   private adjustmentLayerName(kind: AdjustmentKind): string {
+    // Photoshop's names for its fill layers (a 'solid-fill' is a "Color Fill").
+    if (kind === 'solid-fill') return 'Color Fill';
     // Title-case the kind id, e.g. 'brightness-contrast' → 'Brightness Contrast'.
     return kind.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
   }
@@ -6973,6 +6977,9 @@ export class PaintEngine {
     if (isGroup(below)) return; // merging into groups comes later
     // Can't merge a pixel/text layer down INTO an adjustment layer (no pixels).
     if (isAdjustmentLayer(below)) return;
+    // A pattern fill whose imported image is still decoding would bake as
+    // nothing: refuse rather than lose it (the UI says why, `fillsReady`).
+    if (upper.adjustmentKind === 'pattern-fill' && !this.adjustRenderer.isPatternReady(upper.adjustmentParams ?? {})) return;
     // Smart filters are part of how both layers look, and the merge works on
     // raw pixels: bake them first (the rule text and paths already follow),
     // all in one undo step.
@@ -8510,6 +8517,24 @@ export class PaintEngine {
     }
   }
 
+  /** Pattern fill layers in the document (their params), visible or not. */
+  private patternFillParams(): AdjustmentParams[] {
+    return flattenPaintLayers(this.doc.layers)
+      .filter((l) => l.adjustmentKind === 'pattern-fill')
+      .map((l) => l.adjustmentParams ?? {});
+  }
+
+  /** Every pattern fill's image decoded? Bakes and exports wait for this:
+   *  before then a pattern renders as nothing. */
+  fillsReady(): boolean {
+    return this.patternFillParams().every((p) => this.adjustRenderer.isPatternReady(p));
+  }
+
+  /** Resolve once every pattern fill's image has decoded (starts the decodes). */
+  async patternsReady(): Promise<void> {
+    await this.adjustRenderer.patternsReady(this.patternFillParams());
+  }
+
   /** A fill layer's own pixels (no mask, full opacity), in the layer pixel
    *  format — for exporting it to formats that can't carry the recipe. */
   private renderFillPixels(layer: Layer): Uint8Array | Float32Array | null {
@@ -8578,6 +8603,8 @@ export class PaintEngine {
     this.liquifyState = null;
     this.compositor = new Compositor(gl);
     this.adjustRenderer = new AdjustmentRenderer(gl);
+    // An imported fill pattern decodes asynchronously: redraw when it lands.
+    this.adjustRenderer.onAsyncReady = () => this.options.onNeedsRender?.();
     // Let the compositor run adjustment-layer passes through the same renderer.
     this.compositor.adjust = this.adjustRenderer;
     this.activeColorSpace = applyColorSpace(gl, this.options.colorSpace ?? DEFAULT_COLOR_SPACE);

@@ -116,11 +116,13 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     title: 'Layers panel',
     rows: [
       ['Search button (header)', 'Search & filter the layer list — by name, kind or attribute'],
-      ['⋯ (header)', 'Everything the header used to spell out as icons: Adjustments · Add adjustment layer · New fill layer: Gradient · Merge visible · Dock back to the right edge (floating only)'],
+      ['⋯ (header)', 'Everything the header used to spell out as icons: Adjustments · Add adjustment layer · New fill layer (Solid Color, Gradient, Pattern) · Merge visible · Dock back to the right edge (floating only)'],
       ['⋯ → Adjustments', 'Applied to THIS layer\u2019s pixels — the same menu as the tool strip\u2019s wand, without leaving the panel'],
       ['⋯ → Add adjustment layer', 'An adjustment LAYER above the active one \u2014 re-editable forever, nothing baked. Its settings open in Properties'],
       ['Edit settings… (footer)', 'With an adjustment layer selected: open its settings in the Properties panel'],
+      ['⋯ → New fill layer: Solid Color', 'One colour, starting as your foreground colour \u2014 change it in Properties'],
       ['⋯ → New fill layer: Gradient', 'A Gradient fill layer above the active one, from the Gradient tool\u2019s stops \u2014 its ends are handles on the canvas, its colours are edited in the Colour panel'],
+      ['⋯ → New fill layer: Pattern', 'A tiled pattern: eight built-ins in two colours, or Import image… \u2014 scale and angle in Properties, drag the round handle on the canvas to slide the tiling'],
       ['Double-click a fill layer\u2019s thumbnail', 'Open the Colour panel on it'],
       ['Filter ▼ (funnel)', 'Kind: paint / text / vector path / adjustment / group / has-a-mask. Attribute: locked, hidden, clipped, alpha-locked, masked, blend ≠ Normal, selected'],
       ['Esc (in the search box)', 'Clear the filter and close the bar'],
@@ -277,7 +279,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Properties',
     rows: [
-      ['What it shows', 'The selected adjustment layer\u2019s settings (sliders, curve, gradient stops, colour samples…) — moved out of the Layers panel so the layer list keeps its room'],
+      ['What it shows', 'The selected adjustment layer\u2019s settings (sliders, curve, gradient stops, colour samples…) — moved out of the Layers panel so the layer list keeps its room. Also a Solid Color or Pattern fill layer\u2019s settings'],
       ['Open it', 'View menu → Properties · Edit settings… in the Layers panel footer · double-click an adjustment layer\u2019s thumbnail · it opens on its own when you add an adjustment layer'],
       ['Where it lives', 'Docked on the right, under Layers. Drag its title to float it, dock it on either side, or drop it on a panel header to share a tab strip'],
       ['Other layers', 'For a paint, text or path layer it says so; a Gradient fill\u2019s colours are edited in the Colour panel'],

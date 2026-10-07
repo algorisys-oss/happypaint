@@ -72,6 +72,8 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   // A fill layer, not an adjustment: kept out of ADJUSTMENT_SECTIONS/KINDS so it
   // never shows in the destructive menu. Listed here for layer names and titles.
   'gradient-fill': 'Gradient Fill',
+  'solid-fill': 'Solid Color Fill',
+  'pattern-fill': 'Pattern Fill',
 };
 
 /**

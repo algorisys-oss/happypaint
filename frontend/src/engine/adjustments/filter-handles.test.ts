@@ -232,3 +232,15 @@ describe('gradient fill', () => {
     expect(filterGuides('gradient-fill', { ...p, gradShape: 'radial' }, DOC)).toHaveLength(2);
   });
 });
+
+/** Pattern fill (v0.191.0): one handle, the tiling origin, in doc fractions. */
+describe('pattern fill', () => {
+  test('has an origin handle at the tiling origin', () => {
+    expect(hasHandles('pattern-fill')).toBe(true);
+    expect(filterHandles('pattern-fill', { patternOffX: 0.25, patternOffY: 0.5 }, DOC, 1)).toEqual([{ id: 'origin', x: 250, y: 400 }]);
+  });
+  test('dragging it moves the origin, kept on the canvas', () => {
+    expect(dragFilterHandle({}, DOC, 'origin', { x: 500, y: 200 })).toEqual({ patternOffX: 0.5, patternOffY: 0.25 });
+    expect(dragFilterHandle({}, DOC, 'origin', { x: -50, y: 9000 })).toEqual({ patternOffX: 0, patternOffY: 1 });
+  });
+});

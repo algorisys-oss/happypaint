@@ -1,0 +1,30 @@
+/* Pattern fill: the built-in tiles (and an imported one) as a swatch grid. */
+.pattern-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+  gap: 4px;
+}
+.pattern-picker__swatch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+}
+.pattern-picker__swatch.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.pattern-picker__canvas {
+  width: 36px;
+  height: 36px;
+  border-radius: 3px;
+}
+.pattern-picker__row {
+  display: flex;
+  gap: 6px;
+}

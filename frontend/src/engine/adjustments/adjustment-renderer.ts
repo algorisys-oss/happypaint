@@ -1,11 +1,12 @@
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
 import type { CurvePoint, CurveInterp } from '../brush/dynamics';
 import { evalCurve } from '../brush/dynamics';
-import { rgb01ToHsv, SRGB_GLSL } from '../color/color';
+import { rgb01ToHsv, rgbToLinear, SRGB_GLSL } from '../color/color';
 import { MAX_COLOR_SAMPLES, SELECTIVE_COLOR_GLSL, type ColorSample } from './selective-color';
 import type { Size } from '../../utils/coords';
 import { ENGINE_DEFAULT_DPI } from '../document';
 import { reverseStops, type GradientShape, type ResolvedStop } from '../../utils/gradient';
+import { patternPixels, type PatternId } from '../../utils/patterns';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from '../renderer/gradient-ramp';
 
 /**
@@ -67,7 +68,9 @@ export type AdjustmentKind =
   | 'lightning'
   // Fill layers (Photoshop's New Fill Layer): a layer that IS a picture, not a
   // filter. Never a destructive adjustment or a smart filter (see isFillKind).
-  | 'gradient-fill';
+  | 'gradient-fill'
+  | 'solid-fill'
+  | 'pattern-fill';
 
 /**
  * Is this a kind this build can render? A file saved by a newer version may
@@ -86,7 +89,7 @@ export function isKnownAdjustmentKind(kind: string | undefined): kind is Adjustm
 /** Fill-layer kinds: generated content that composites like paint (they do
  *  not read or tint the layers below, they cover them). */
 export function isFillKind(kind: AdjustmentKind | undefined): boolean {
-  return kind === 'gradient-fill';
+  return kind === 'gradient-fill' || kind === 'solid-fill' || kind === 'pattern-fill';
 }
 
 /** Screentone dot shape. `sand` is the stochastic one (no grid, so no moiré). */
@@ -117,6 +120,8 @@ export function readsBackdrop(kind: AdjustmentKind, params: AdjustmentParams): b
     case 'lightning':
     case 'lens-flare':
     case 'gradient-fill':
+    case 'solid-fill':
+    case 'pattern-fill':
       return false; // generated, never filtered: the source is not read
     case 'tone':
       // Flat and gradient tones are pure pattern — only "tonalize" reads the
@@ -280,6 +285,22 @@ export interface AdjustmentParams {
   gradBX?: number;
   gradBY?: number;
   gradReverse?: boolean;
+  // solid-fill (v0.191.0): one colour, sRGB 0..1.
+  fillColor?: [number, number, number];
+  // pattern-fill (v0.191.0). A built-in pattern (recoloured with A/B) or an
+  // imported image (a PNG data URL, at most 512 px a side, stored right here
+  // so the document carries it everywhere params go).
+  patternId?: PatternId;
+  patternImage?: string;
+  patternColorA?: [number, number, number];
+  patternColorB?: [number, number, number];
+  /** 1 = 100% (one tile = PATTERN_TILE px, or the image's own size). */
+  patternScale?: number;
+  /** Degrees, counter-clockwise on screen. */
+  patternAngle?: number;
+  /** Tiling origin, doc fractions (the on-canvas handle). */
+  patternOffX?: number;
+  patternOffY?: number;
 }
 
 /** Resolve a gradient-map's stops, lifting the legacy shadow/highlight pair. */
@@ -405,6 +426,17 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { centerX: 0.5, centerY: 0.3, threshold: 0.6, amount: 0.6, extent: 0.5, tint: [1, 0.96, 0.88] };
     case 'lens-flare':
       return { centerX: 0.3, centerY: 0.3, amount: 0.8, extent: 0.5, tint: [1, 0.9, 0.75], flareStreak: true };
+    case 'solid-fill':
+      // The UI seeds it from the foreground colour; this is the fallback.
+      return { fillColor: [0, 0, 0] };
+    case 'pattern-fill':
+      // The UI seeds colours from the foreground / background swatches.
+      return {
+        patternId: 'checker', patternColorA: [0, 0, 0], patternColorB: [1, 1, 1],
+        // Tiling starts at the canvas centre: its handle is then in plain
+        // sight (at the corner it sat under the rulers, hard to grab).
+        patternScale: 1, patternAngle: 0, patternOffX: 0.5, patternOffY: 0.5,
+      };
     case 'gradient-fill':
       // Top to bottom, black to white. The UI seeds a new fill layer from the
       // Gradient tool's current stops and shape instead; this is the fallback.
@@ -544,6 +576,8 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return (p.amount ?? 0) <= 0;
     case 'lens-flare':
     case 'gradient-fill':
+    case 'solid-fill':
+    case 'pattern-fill':
       return false; // a generator: "identity" would copy the source into its new layer
     case 'tone': {
       // A tone lays down nothing only when every level it can reach is zero.
@@ -1631,6 +1665,46 @@ void main() {
   outColor = vec4(c.rgb * c.a, c.a) * m;
 }`;
 
+// ── Solid Color fill layer: one colour, times the mask (same contract as the
+// gradient fill: the mask is multiplied in, so merge-down matches the live view).
+const SOLID_FILL_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_mask;
+uniform float u_maskMode;
+uniform vec3 u_color; // already linear for scene-linear docs
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  float m = u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0;
+  outColor = vec4(u_color, 1.0) * m;
+}`;
+
+// ── Pattern fill layer: a tile repeated across the canvas, scaled, rotated and
+// offset. The tile texture holds sRGB bytes (a built-in baked by
+// utils/patterns.ts, or an imported image), so scene-linear docs linearise here.
+const PATTERN_FILL_SRC = `#version 300 es
+precision highp float;
+${SRGB_GLSL}
+uniform sampler2D u_mask;
+uniform float u_maskMode;
+uniform sampler2D u_pat;   // REPEAT-wrapped, mipmapped
+uniform vec2 u_size;       // doc px
+uniform vec2 u_origin;     // tiling origin, doc px
+uniform vec2 u_tile;       // one tile on the canvas, doc px (size × scale)
+uniform vec2 u_rot;        // (cos, sin) of the angle
+uniform float u_linear;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec2 d = v_uv * u_size - u_origin;
+  // Standard rotation in y-down doc space = counter-clockwise on screen.
+  vec2 r = vec2(u_rot.x * d.x - u_rot.y * d.y, u_rot.y * d.x + u_rot.x * d.y);
+  vec4 t = texture(u_pat, r / u_tile);
+  vec3 c = u_linear > 0.5 ? srgb2lin(t.rgb) : t.rgb;
+  float m = u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0;
+  outColor = vec4(c * t.a, t.a) * m;
+}`;
+
 // Bloom bright-pass — keep only pixels brighter than the threshold, as a
 // straight-colour light map (alpha = 1) that the separable blur then spreads.
 const BLOOM_BRIGHT_SRC = `#version 300 es
@@ -1818,6 +1892,8 @@ export class AdjustmentRenderer {
       xdog: createProgram(gl, VERTEX_SRC, XDOG_SRC),
       clouds: createProgram(gl, VERTEX_SRC, CLOUDS_SRC),
       'gradient-fill': createProgram(gl, VERTEX_SRC, GRADIENT_FILL_SRC),
+      'solid-fill': createProgram(gl, VERTEX_SRC, SOLID_FILL_SRC),
+      'pattern-fill': createProgram(gl, VERTEX_SRC, PATTERN_FILL_SRC),
     };
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('gl.createVertexArray returned null');
@@ -1910,6 +1986,12 @@ export class AdjustmentRenderer {
         break;
       case 'gradient-fill':
         this.runGradientFill(dstFbo, doc, params, mask);
+        break;
+      case 'solid-fill':
+        this.runSolidFill(dstFbo, doc, params, mask);
+        break;
+      case 'pattern-fill':
+        this.runPatternFill(dstFbo, doc, params, mask);
         break;
       default:
         this.runColor(kind, params, src, dstFbo, doc, mask, ctx);
@@ -2492,6 +2574,142 @@ export class AdjustmentRenderer {
     this.drawTo(dstFbo, doc);
   }
 
+  // ── Pattern textures ──
+  // Keyed by what they show: a built-in's id + colours, or the image data URL
+  // itself. A few small textures; a handful of imported 512² images at most.
+  private patternTex = new Map<string, { tex: WebGLTexture; w: number; h: number }>();
+  private patternPending = new Map<string, Promise<void>>();
+  /** Images that would not decode: not retried every frame, not waited for. */
+  private patternFailed = new Set<string>();
+  private static readonly PATTERN_CACHE = 16;
+  /** Called when an imported pattern finishes decoding (the engine redraws). */
+  onAsyncReady: (() => void) | null = null;
+
+  private patternKey(p: AdjustmentParams): string {
+    if (p.patternImage) return p.patternImage;
+    const a = p.patternColorA ?? [0, 0, 0];
+    const b = p.patternColorB ?? [1, 1, 1];
+    return `builtin:${p.patternId ?? 'checker'}:${a.join(',')}:${b.join(',')}`;
+  }
+
+  private uploadPattern(key: string, w: number, h: number, src: TexImageSource | Uint8ClampedArray): void {
+    const gl = this.gl;
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    if (src instanceof Uint8ClampedArray) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(src.buffer, src.byteOffset, src.byteLength));
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.patternTex.set(key, { tex, w, h });
+    // Small LRU: drop the oldest beyond the cap (Map keeps insertion order).
+    while (this.patternTex.size > AdjustmentRenderer.PATTERN_CACHE) {
+      const [oldKey, old] = this.patternTex.entries().next().value as [string, { tex: WebGLTexture }];
+      gl.deleteTexture(old.tex);
+      this.patternTex.delete(oldKey);
+    }
+  }
+
+  /** The pattern texture for these params, or null while an imported image is
+   *  still decoding (it starts the decode). */
+  private patternTexture(p: AdjustmentParams): { tex: WebGLTexture; w: number; h: number } | null {
+    const key = this.patternKey(p);
+    const hit = this.patternTex.get(key);
+    if (hit) {
+      this.patternTex.delete(key); // refresh its LRU position
+      this.patternTex.set(key, hit);
+      return hit;
+    }
+    if (!p.patternImage) {
+      const t = patternPixels(p.patternId ?? 'checker', p.patternColorA ?? [0, 0, 0], p.patternColorB ?? [1, 1, 1]);
+      this.uploadPattern(key, t.width, t.height, t.data);
+      return this.patternTex.get(key)!;
+    }
+    if (this.patternFailed.has(key)) return null;
+    if (!this.patternPending.has(key)) {
+      const url = p.patternImage;
+      const job = fetch(url)
+        .then((r) => r.blob())
+        .then((b) => createImageBitmap(b))
+        .then((bmp) => {
+          this.uploadPattern(key, bmp.width, bmp.height, bmp);
+          bmp.close();
+          this.onAsyncReady?.();
+        })
+        .catch(() => {
+          // Undecodable image: the layer stays empty rather than crashing.
+          this.patternFailed.add(key);
+        })
+        .finally(() => this.patternPending.delete(key));
+      this.patternPending.set(key, job);
+    }
+    return null;
+  }
+
+  /** Is this pattern layer's texture ready? (Bakes must not run before.) */
+  isPatternReady(p: AdjustmentParams): boolean {
+    const key = this.patternKey(p);
+    return !p.patternImage || this.patternTex.has(key) || this.patternFailed.has(key);
+  }
+
+  /** Start decoding (if needed) and resolve once every pending pattern is in. */
+  async patternsReady(params: AdjustmentParams[] = []): Promise<void> {
+    for (const p of params) if (p.patternImage) this.patternTexture(p);
+    await Promise.all([...this.patternPending.values()]);
+  }
+
+  /** Pattern fill — a tile repeated, scaled, rotated and offset. */
+  private runPatternFill(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null): void {
+    const gl = this.gl;
+    const pat = this.patternTexture(params);
+    if (!pat) {
+      // Still decoding: nothing yet (onAsyncReady will redraw).
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
+      gl.viewport(0, 0, doc.width, doc.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return;
+    }
+    const program = this.programs['pattern-fill'];
+    gl.useProgram(program);
+    this.bindMask(program, mask, this.whiteTex());
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, pat.tex);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniform1i(u('u_pat'), 5);
+    const scale = Math.max(0.05, params.patternScale ?? 1);
+    gl.uniform2f(u('u_size'), doc.width, doc.height);
+    gl.uniform2f(u('u_origin'), (params.patternOffX ?? 0) * doc.width, (params.patternOffY ?? 0) * doc.height);
+    gl.uniform2f(u('u_tile'), pat.w * scale, pat.h * scale);
+    const a = ((params.patternAngle ?? 0) * Math.PI) / 180;
+    gl.uniform2f(u('u_rot'), Math.cos(a), Math.sin(a));
+    gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);
+    this.drawTo(dstFbo, doc);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  /** Solid Color fill — one colour, no source read. */
+  private runSolidFill(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null): void {
+    const gl = this.gl;
+    const program = this.programs['solid-fill'];
+    gl.useProgram(program);
+    this.bindMask(program, mask, this.whiteTex());
+    const c = params.fillColor ?? [0, 0, 0];
+    const lc = isFloatColor(gl) ? rgbToLinear(c) : c;
+    gl.uniform3f(gl.getUniformLocation(program, 'u_color'), lc[0], lc[1], lc[2]);
+    this.drawTo(dstFbo, doc);
+  }
+
   /** Gradient fill — the stops baked into a lookup texture, no source read. */
   private runGradientFill(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null): void {
     const gl = this.gl;
@@ -2637,6 +2855,8 @@ export class AdjustmentRenderer {
     if (this.lutTexture) gl.deleteTexture(this.lutTexture);
     if (this.gradTexture) gl.deleteTexture(this.gradTexture);
     if (this.fillLutTexture) gl.deleteTexture(this.fillLutTexture);
+    for (const p of this.patternTex.values()) gl.deleteTexture(p.tex);
+    this.patternTex.clear();
     this.disposeScratch();
     this.disposeXDoGBuffers();
     this.disposeGallery();

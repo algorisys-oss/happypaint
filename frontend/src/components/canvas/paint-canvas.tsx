@@ -253,6 +253,10 @@ import {
 import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
 import { registerPathOpsHandler, setPathMenuAt, type StrokePathTool } from '../../state/path-ops-store';
 
+/** Said when a bake or export is asked for before an imported fill pattern
+ *  has decoded (it would bake as nothing). */
+const PATTERN_LOADING = 'A pattern fill is still loading — try again in a moment';
+
 /**
  * PaintCanvas — mounts the display <canvas>, owns the render loop, and wires
  * navigation input to the viewport store.
@@ -1790,7 +1794,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       moveLayer: (id, delta) => engine.moveLayer(id, delta),
       moveNodeTo: (id, parentId, index) => engine.moveNodeTo(id, parentId, index),
       moveNodesTo: (ids, parentId, index) => engine.moveNodesTo(ids, parentId, index),
-      mergeDown: (id) => engine.mergeDown(id),
+      mergeDown: (id) => {
+        if (!engine.fillsReady()) return flashNotice(PATTERN_LOADING);
+        engine.mergeDown(id);
+      },
       clearLayer: (id) => {
         finalizeMoveSession?.(); // else an armed Move session blocks the clear
         engine.clearLayer(id);
@@ -1853,6 +1860,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       layerThumbnail: (id, w, h, mask) => engine.layerThumbnail(id, w, h, mask),
       setGroupCollapsed: (id, collapsed) => engine.setGroupCollapsed(id, collapsed),
       compositeToCanvas: (opts) => engine.compositeToCanvas(opts),
+      fillsReady: () => engine.fillsReady(),
       captureBrushTip: (invert) => engine.captureBrushTip(invert),
       createTextLayer: (spec) => engine.createTextLayer(spec),
       addTextObject: (id, spec) => engine.addTextObject(id, spec),
@@ -1875,11 +1883,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       commitPathEdit: (id, index) => engine.commitPathEdit(id, index),
       cancelPathEdit: (id) => engine.cancelPathEdit(id),
       stampVisible: () => {
+        if (!engine.fillsReady()) {
+          flashNotice(PATTERN_LOADING);
+          return null;
+        }
         const id = engine.stampVisible();
         markDirty();
         return id;
       },
       flattenImage: () => {
+        if (!engine.fillsReady()) {
+          flashNotice(PATTERN_LOADING);
+          return null;
+        }
         const id = engine.flattenImage();
         markDirty();
         return id;
@@ -2011,6 +2027,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         );
       },
       exportPsd: async () => {
+        // Pattern fills are written as pixels: wait for imported images.
+        await engine.patternsReady();
         const nodes = await engine.serializeLayersForFile({ bakeFilters: true });
         return serializeToPsd(
           { width: engine.width, height: engine.height },

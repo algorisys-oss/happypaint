@@ -120,10 +120,12 @@ import { backgroundHex, currentHex } from '../../state/color-store';
 import { toolState } from '../../state/tool-store';
 import { revealColorPanel, revealPropertiesPanel } from '../../state/reveal-color-panel';
 import { defaultEnds, fillParamsFromTool } from '../../utils/gradient-fill';
-import { drawGradientFillThumb } from '../color-picker/gradient-preview';
+import { drawFillThumb } from '../color-picker/gradient-preview';
+import { defaultParams, isFillKind } from '../../engine/adjustments/adjustment-renderer';
+import { hexToRgb01 } from '../../engine/color/color';
 import type { SmartFilter } from '../../engine/layer';
 import CategoryMenu, { type MenuSection, adjustmentSections } from '../adjustments/adjustment-menu';
-import { ADJUSTMENT_LAYERS } from '../properties-panel/adjustment-editor';
+import { ADJUSTMENT_LAYERS, FILL_LAYERS } from '../properties-panel/adjustment-editor';
 
 
 /**
@@ -162,6 +164,18 @@ const ADJUSTMENT_LAYER_SECTIONS = ADJUSTMENT_SECTIONS.map((s) => ({
  * current shape, stops and Reverse, spanning the canvas (`defaultEnds`). The
  * Colour panel opens on it, since that is where its stops are edited.
  */
+/** A Solid Color fill layer in the foreground colour; Properties opens on it. */
+function addSolidFillLayer(): void {
+  if (createFillLayer('solid-fill', { fillColor: hexToRgb01(currentHex()) })) revealPropertiesPanel();
+}
+
+/** A Pattern fill layer (Checker, in the foreground / background colours);
+ *  Properties opens on it to pick a pattern or import an image. */
+function addPatternFillLayer(): void {
+  const params = { ...defaultParams('pattern-fill'), patternColorA: hexToRgb01(currentHex()), patternColorB: hexToRgb01(backgroundHex()) };
+  if (createFillLayer('pattern-fill', params)) revealPropertiesPanel();
+}
+
 function addGradientFillLayer(): void {
   const shape = gradientState.shape;
   const params = {
@@ -697,10 +711,10 @@ const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
     void documentState.contentVersion; // re-run when pixels change
     void props.node.hasMask; // …and when a mask is added or removed
     const { width, height } = thumbSize();
-    // A Gradient fill has no pixels of its own (it is generated): draw its ramp.
-    if (isGradientFill() && !props.mask) {
+    // A fill layer has no pixels of its own (it is generated): draw what it makes.
+    if (!props.mask && isFillKind(props.node.adjustmentKind)) {
       const ctx = ref?.getContext('2d');
-      if (ctx) drawGradientFillThumb(ctx, width, height, JSON.parse(JSON.stringify(props.node.adjustmentParams ?? {})));
+      if (ctx) drawFillThumb(ctx, width, height, props.node.adjustmentKind, JSON.parse(JSON.stringify(props.node.adjustmentParams ?? {})), documentState.docWidth);
       return;
     }
     const pixels = layerThumbnail(props.node.id, width, height, !!props.mask);
@@ -750,7 +764,7 @@ const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
           : isGradientFill()
             ? 'Gradient fill — double-click to edit its stops in the Colour panel · drag its ends on the canvas'
             : props.node.adjustmentKind
-              ? 'Adjustment layer — double-click to edit its settings in Properties'
+              ? `${isFillKind(props.node.adjustmentKind) ? 'Fill' : 'Adjustment'} layer — double-click to edit its settings in Properties`
               : props.node.hasMask
               ? 'Layer content — click to paint on the layer · Ctrl/⌘-click: select layer pixels'
                 : 'Ctrl/⌘-click: select layer pixels (+Shift add · +Alt subtract)'
@@ -1664,8 +1678,18 @@ const LayerPanel: Component = () => {
                     >
                       Add adjustment layer…
                     </button>
-                    {/* Photoshop's New Fill Layer › Gradient, seeded from the
-                        Gradient tool's shape and stops; edited in the Colour panel. */}
+                    {/* Photoshop's New Fill Layer. Solid Color takes the
+                        foreground colour and opens Properties; Gradient is seeded
+                        from the Gradient tool and edited in the Colour panel. */}
+                    <button
+                      class="layer-panel__adjust-menu-item"
+                      onClick={() => {
+                        setMoreMenu(false);
+                        addSolidFillLayer();
+                      }}
+                    >
+                      New fill layer: Solid Color
+                    </button>
                     <button
                       class="layer-panel__adjust-menu-item"
                       onClick={() => {
@@ -1674,6 +1698,15 @@ const LayerPanel: Component = () => {
                       }}
                     >
                       New fill layer: Gradient
+                    </button>
+                    <button
+                      class="layer-panel__adjust-menu-item"
+                      onClick={() => {
+                        setMoreMenu(false);
+                        addPatternFillLayer();
+                      }}
+                    >
+                      New fill layer: Pattern
                     </button>
                     <div class="layer-panel__adjust-menu-divider" />
                     <button
@@ -1915,7 +1948,7 @@ const LayerPanel: Component = () => {
                       destructive filter's ("Hue / Saturation", not "Hue, Saturation,
                       Brightness"). */}
                   <span class="layer-panel__adjust-title">
-                    {ADJUSTMENT_LAYERS.find((a) => a.kind === kind())?.label ?? ADJUSTMENT_LABELS[kind()] ?? 'Unknown adjustment'}
+                    {[...ADJUSTMENT_LAYERS, ...FILL_LAYERS].find((a) => a.kind === kind())?.label ?? ADJUSTMENT_LABELS[kind()] ?? 'Unknown adjustment'}
                   </span>
                   <button
                     class="button layer-panel__fill-edit"

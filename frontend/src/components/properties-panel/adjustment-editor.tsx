@@ -1,4 +1,9 @@
-import { type Component, For, Show } from 'solid-js';
+import { type Component, createEffect, For, Show } from 'solid-js';
+import { PATTERNS } from '../../utils/patterns';
+import { imageFileToPatternUrl, PATTERN_IMPORT_MAX } from '../../utils/pattern-import';
+import { patternTileSource } from '../color-picker/gradient-preview';
+import { flashNotice } from '../../state/ui-store';
+import './adjustment-editor.css';
 import type { LayerMeta } from '../../state/document-store';
 import { commitAdjustmentParams, previewAdjustmentParams } from '../../state/document-store';
 import type { AdjustmentKind, AdjustmentParams } from '../../engine/adjustments/adjustment-renderer';
@@ -6,6 +11,8 @@ import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
 import { ADJUSTMENT_LABELS } from '../../state/adjustments-store';
 import { revealColorPanel } from '../../state/reveal-color-panel';
+import { currentHex } from '../../state/color-store';
+import { hexToRgb01 } from '../../engine/color/color';
 import BlurPins from '../adjustments/blur-pins';
 import { hasHandles } from '../../engine/adjustments/filter-handles';
 import GradientStops, { gradientStopsOf } from '../adjustments/gradient-stops';
@@ -54,6 +61,24 @@ const BOKEH_FIELDS: AdjField[] = [
   { key: 'bokeh', label: 'Light bokeh', min: 0, max: 100, scale: 0.01 },
   { key: 'bokehRange', label: 'Bokeh range', min: 0, max: 100, scale: 0.01 },
 ];
+/**
+ * Fill layers' editable settings (v0.191.0). Kept apart from ADJUSTMENT_LAYERS
+ * so they never appear in the "Add adjustment layer" menu; they are made from
+ * Layers ⋯ → New fill layer. Gradient fill edits in the Colour panel instead.
+ */
+export const FILL_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField[] }[] = [
+  { kind: 'solid-fill', label: 'Solid Color', fields: [{ type: 'color', key: 'fillColor', label: 'Colour' }] },
+  {
+    kind: 'pattern-fill',
+    label: 'Pattern',
+    // The pattern picker, import and colours are the custom block above the fields.
+    fields: [
+      { key: 'patternScale', label: 'Scale %', min: 10, max: 1000, scale: 0.01 },
+      { key: 'patternAngle', label: 'Angle', min: 0, max: 360, scale: 1 },
+    ],
+  },
+];
+
 export const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: AdjField[] }[] = [
   {
     kind: 'brightness-contrast',
@@ -363,14 +388,42 @@ export const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: A
   { kind: 'invert', label: 'Invert', fields: [] },
 ];
 
+/** A pattern tile, repeated 2×2, for the picker. */
+const PatternSwatch: Component<{ params: AdjustmentParams }> = (props) => {
+  let c!: HTMLCanvasElement;
+  createEffect(() => {
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    const tile = patternTileSource(props.params);
+    if (!tile) return;
+    const pat = ctx.createPattern(tile, 'repeat');
+    if (!pat) return;
+    // Two tiles across the swatch, whatever the tile's own size.
+    const tw = (tile as { width: number }).width || 32;
+    pat.setTransform(new DOMMatrix().scale(c.width / 2 / tw));
+    ctx.fillStyle = pat;
+    ctx.fillRect(0, 0, c.width, c.height);
+  });
+  return <canvas ref={c} width={36} height={36} class="pattern-picker__canvas" />;
+};
+
 /** Re-editable parameters for the selected adjustment layer. Every edit previews
  *  live (no history); each gesture commits once (one undo step). `before` is
  *  captured at gesture start so undo restores the pre-drag state. */
 export const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) => {
-  const spec = () => ADJUSTMENT_LAYERS.find((a) => a.kind === props.node().adjustmentKind);
+  const spec = () =>
+    ADJUSTMENT_LAYERS.find((a) => a.kind === props.node().adjustmentKind) ??
+    FILL_LAYERS.find((a) => a.kind === props.node().adjustmentKind);
   const params = (): AdjustmentParams => props.node().adjustmentParams ?? {};
   let before: AdjustmentParams | null = null;
-  const begin = () => (before = { ...params() });
+  let patternFile!: HTMLInputElement;
+  // A DEEP snapshot: params come from the layer store, and a shallow copy keeps
+  // nested arrays (colours, curve points, gradient stops) as live references,
+  // so by commit time "before" already read as "after" and undo did nothing
+  // for any colour or curve edit (v0.191.0).
+  const snapshot = (): AdjustmentParams => JSON.parse(JSON.stringify(params())) as AdjustmentParams;
+  const begin = () => (before = snapshot());
   // The baseline is taken on the first preview of a gesture too, not only on
   // pointerdown: a keyboard change (arrow keys on a focused slider) has no
   // pointerdown, and its commit used to record before = after, so undo did
@@ -389,7 +442,7 @@ export const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) =>
   };
   // Discrete change (colour-picker close, mode toggle): one self-contained step.
   const commitPatch = (patch: Partial<AdjustmentParams>) => {
-    const prev = { ...params() };
+    const prev = snapshot();
     commitAdjustmentParams(props.node().id, prev, { ...prev, ...patch });
   };
 
@@ -404,6 +457,83 @@ export const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) =>
       <Show when={props.node().adjustmentKind === 'gradient-fill'}>
         <button class="button layer-panel__fill-edit" onClick={() => revealColorPanel()}>
           Edit gradient…
+        </button>
+      </Show>
+
+      {/* Pattern: built-ins in the layer's two colours, or an imported image. */}
+      <Show when={props.node().adjustmentKind === 'pattern-fill'}>
+        <div class="pattern-picker" role="radiogroup" aria-label="Pattern">
+          <For each={PATTERNS}>
+            {(pt) => (
+              <button
+                class="pattern-picker__swatch"
+                classList={{ 'is-active': !params().patternImage && (params().patternId ?? 'checker') === pt.id }}
+                role="radio"
+                aria-checked={!params().patternImage && (params().patternId ?? 'checker') === pt.id}
+                aria-label={pt.label}
+                data-tip={pt.label}
+                onClick={() => commitPatch({ patternId: pt.id, patternImage: undefined })}
+              >
+                <PatternSwatch params={{ ...params(), patternId: pt.id, patternImage: undefined }} />
+              </button>
+            )}
+          </For>
+          <Show when={params().patternImage}>
+            <button class="pattern-picker__swatch is-active" role="radio" aria-checked="true" aria-label="Imported image" data-tip="Imported image">
+              <PatternSwatch params={params()} />
+            </button>
+          </Show>
+        </div>
+        <div class="pattern-picker__row">
+          <button
+            class="button layer-panel__fill-edit"
+            data-tip={`Use an image as the tile (scaled to fit ${PATTERN_IMPORT_MAX} px and kept in this document)`}
+            onClick={() => patternFile.click()}
+          >
+            Import image…
+          </button>
+          <input
+            ref={patternFile}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={async (e) => {
+              const f = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              if (!f) return;
+              try {
+                commitPatch({ patternImage: await imageFileToPatternUrl(f) });
+              } catch {
+                flashNotice('That image could not be read');
+              }
+            }}
+          />
+        </div>
+        <Show when={!params().patternImage}>
+          <For each={[['patternColorA', 'Colour A'], ['patternColorB', 'Colour B']] as const}>
+            {([key, label]) => (
+              <label class="layer-panel__control" data-tip={`Pattern ${label.toLowerCase()}`}>
+                {label}
+                <input
+                  type="color"
+                  value={toHex(params()[key])}
+                  onInput={(e) => preview({ [key]: fromHex(e.currentTarget.value) })}
+                  onChange={() => commit()}
+                />
+              </label>
+            )}
+          </For>
+        </Show>
+      </Show>
+
+      {/* Solid Color: the swatch below, or take the colour you paint with. */}
+      <Show when={props.node().adjustmentKind === 'solid-fill'}>
+        <button
+          class="button layer-panel__fill-edit"
+          data-tip="Set the fill to the current foreground colour"
+          onClick={() => commitPatch({ fillColor: hexToRgb01(currentHex()) })}
+        >
+          Use foreground colour
         </button>
       </Show>
 

@@ -1054,13 +1054,17 @@ const Docs: Component = () => {
           <h2>Fill layers</h2>
           <p>
             A layer that <strong>is</strong> a picture rather than a filter, and
-            stays editable: Photoshop’s New Fill Layer. The first kind is
-            <strong>Gradient</strong> — a gradient you can re-drag, re-colour or
-            change the shape of long after you made it.
+            stays editable: Photoshop’s New Fill Layer. Three kinds, all from
+            Layers panel ⋯ → New fill layer: <strong>Solid Color</strong> (one
+            colour), <strong>Gradient</strong> (a gradient you can re-drag,
+            re-colour or reshape long after you made it) and{' '}
+            <strong>Pattern</strong> (a tile repeated across the canvas).
           </p>
           <PropTable
             rows={[
-              { k: 'Make one', v: 'Gradient tool with the tool strip’s output set to Fill layer: drag on the canvas, and the drag becomes a Gradient fill layer above the active layer. Or Layers panel ⋯ → New fill layer: Gradient, which spans the canvas. Either way it starts from the Gradient tool’s current shape, stops and Reverse, and the colours are copied in: a fill layer keeps its colours, it does not follow the swatches later.' },
+              { k: 'Solid Color', v: 'Starts in your foreground colour; Properties opens on it with a colour swatch and Use foreground colour. Double-click its thumbnail to get back there.' },
+              { k: 'Pattern', v: 'Properties shows eight built-in patterns — Checker, Stripes, Dots, Grid, Brick, Crosshatch, Halftone, Canvas weave — drawn in two colours you choose (they start as your foreground and background). Import image… uses your own picture as the tile instead: it is scaled down to fit 512 px and kept inside the document, so the file carries it. Scale (10–1000%) and Angle turn and size the tiles; the round handle on the canvas is where the tiling starts — drag it to slide the pattern. An imported pattern takes a moment to appear after a document opens; merging, flattening or exporting waits until it has.' },
+              { k: 'Make a gradient one', v: 'Gradient tool with the tool strip’s output set to Fill layer: drag on the canvas, and the drag becomes a Gradient fill layer above the active layer. Or Layers panel ⋯ → New fill layer: Gradient, which spans the canvas. Either way it starts from the Gradient tool’s current shape, stops and Reverse, and the colours are copied in: a fill layer keeps its colours, it does not follow the swatches later.' },
               { k: 'Selection', v: 'With a selection active, the new fill layer gets it as a mask (and the selection is used up), as in Photoshop.' },
               { k: 'Move its ends', v: 'Select the fill layer: its start and end show as handles on the canvas. Drag either one. With the Gradient tool active, a drag on empty canvas redraws the whole ramp. Each drag is one undo step.' },
               { k: 'Edit its colours', v: 'With the fill layer selected, the Colour panel’s Gradient section edits it: shape, stops, midpoints, opacity per stop, Reverse, presets. Double-click its thumbnail (or Edit gradient… in the Layers panel) to open the Colour panel on it. Fg / Bg on a stop copy the swatch colour once.' },
@@ -1069,8 +1073,9 @@ const Docs: Component = () => {
             ]}
           />
           <p class="docs__note">
-            You can’t paint on a fill layer (only on its mask). Gradient is the
-            first fill layer; Solid Colour and Pattern are planned.
+            You can’t paint on a fill layer (only on its mask). Solid Color and
+            Pattern are edited in the Properties panel; Gradient in the Colour
+            panel.
           </p>
         </section>
 

@@ -89,6 +89,8 @@ export interface DocumentHandler {
   layerThumbnail(id: string, width: number, height: number, mask?: boolean): Uint8ClampedArray | null;
   /** Flattened document as a 2D canvas (export). */
   compositeToCanvas(opts?: { surface?: boolean }): HTMLCanvasElement | null;
+  /** Every pattern fill's image decoded? (Bakes / exports wait for it.) */
+  fillsReady(): boolean;
   /** Capture a 128² coverage mask from the active layer for a custom brush tip. */
   captureBrushTip(invert: boolean): { size: number; data: Uint8Array } | null;
   /** Encode the live document to a native .happypaint Blob. */
@@ -380,6 +382,7 @@ export const exportHappyPaint = (): Promise<Blob | null> =>
  * to say so.
  */
 export const flushSaves = (): Promise<void> => handler?.flushSaves() ?? Promise.resolve();
+export const fillsReady = (): boolean => handler?.fillsReady() ?? true;
 export const setSmartFilters = (id: string, filters: SmartFilter[]): void => handler?.setSmartFilters(id, filters);
 export const bakeSmartFilters = (id: string): void => handler?.bakeSmartFilters(id);
 
