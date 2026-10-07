@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.193.0](0.193.0.md) — Photoshop round trips keep adjustments and fills
+- [0.192.1](0.192.1.md) — What's New catches up
 - [0.192.0](0.192.0.md) — Canvas scrollbars
 - [0.191.0](0.191.0.md) — Solid Color and Pattern fill layers
 - [0.190.0](0.190.0.md) — Floating panels dock into each other

@@ -2,6 +2,7 @@ import type { Layer as PsdLayer, Psd } from 'ag-psd';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { StoredNode } from './document-db';
 import { blendFromPsd, blendToPsd } from '../engine/psd-blend';
+import { adjustmentFromPsd, adjustmentToPsd, fillFromPsd, fillToPsd } from './psd-map';
 
 /**
  * PSD export — map happypaint's serialized layer tree (`FileLayerData[]` from
@@ -23,7 +24,7 @@ async function blobToCanvas(blob: Blob): Promise<HTMLCanvasElement> {
   return c;
 }
 
-async function toPsdLayer(n: FileLayerData): Promise<PsdLayer> {
+async function toPsdLayer(n: FileLayerData, doc: { width: number; height: number }): Promise<PsdLayer> {
   const common = {
     name: n.name,
     hidden: !n.visible,
@@ -32,7 +33,7 @@ async function toPsdLayer(n: FileLayerData): Promise<PsdLayer> {
   };
   if (n.children) {
     const children: PsdLayer[] = [];
-    for (const c of n.children) children.push(await toPsdLayer(c));
+    for (const c of n.children) children.push(await toPsdLayer(c, doc));
     return { ...common, opened: true, children };
   }
   const layer: PsdLayer = { ...common, clipping: !!n.clipped };
@@ -49,8 +50,20 @@ async function toPsdLayer(n: FileLayerData): Promise<PsdLayer> {
     layer.right = 0;
     layer.bottom = 0;
   }
+  // Adjustment and fill layers go out LIVE where Photoshop has the same kind
+  // (v0.193.0, storage/psd-map.ts); others stay as before (an empty layer for
+  // an adjustment, pixels for a pattern fill).
+  if (n.adjustmentKind) {
+    const fill = fillToPsd(n.adjustmentKind, n.adjustmentParams ?? {}, doc);
+    if (fill) layer.vectorFill = fill;
+    else {
+      const adj = adjustmentToPsd(n.adjustmentKind, n.adjustmentParams ?? {});
+      if (adj) layer.adjustment = adj;
+    }
+  }
   if (n.maskPng) {
-    layer.mask = { canvas: await blobToCanvas(n.maskPng), left: 0, top: 0, defaultColor: 255 };
+    // A disabled mask stays disabled (it used to be written as active).
+    layer.mask = { canvas: await blobToCanvas(n.maskPng), left: 0, top: 0, defaultColor: 255, disabled: n.maskEnabled === false };
   }
   return layer;
 }
@@ -62,7 +75,7 @@ export async function serializeToPsd(
   composite?: HTMLCanvasElement | null,
 ): Promise<Blob> {
   const children: PsdLayer[] = [];
-  for (const n of nodes) children.push(await toPsdLayer(n));
+  for (const n of nodes) children.push(await toPsdLayer(n, meta));
   const psd: Psd = { width: meta.width, height: meta.height, children };
   // A flattened canvas helps apps that show the merged preview before parsing layers.
   if (composite) psd.canvas = composite;
@@ -153,18 +166,36 @@ export async function psdToStored(buffer: ArrayBuffer, fallbackName: string): Pr
       }
       return { ...common, children };
     }
-    if (isFlattenedKind(layer)) flattened = true;
     const node: StoredNode = { ...common, clipped: !!layer.clipping };
-    const img = layer.imageData;
-    if (img && img.width > 0 && img.height > 0) {
-      node.png = await pixelDataToBlob(img, layer.left ?? 0, layer.top ?? 0, w, h);
-    } else {
-      return node; // empty layer (no pixels) — kept for structure
+    // Adjustment and fill layers whose kind we have come in LIVE (v0.193.0).
+    // A fill WITH a vector mask is a shape layer: as a plain fill it would
+    // cover the whole canvas, so those keep their rendered pixels.
+    const live =
+      layer.vectorFill && !layer.vectorStroke && !layer.vectorMask
+        ? fillFromPsd(layer.vectorFill, { width: w, height: h })
+        : layer.adjustment
+          ? adjustmentFromPsd(layer.adjustment)
+          : null;
+    if (live) {
+      node.adjustmentKind = live.kind;
+      node.adjustmentParams = live.params;
+    } else if (isFlattenedKind(layer)) {
+      flattened = true;
     }
+    const img = layer.imageData;
+    // An empty layer (no pixels) is kept for structure; a live layer is a recipe.
+    if (!live && img && img.width > 0 && img.height > 0) {
+      node.png = await pixelDataToBlob(img, layer.left ?? 0, layer.top ?? 0, w, h);
+    }
+    // The mask is read for EVERY layer, pixels or not: an adjustment or fill
+    // layer usually has no pixels of its own, and returning before this line
+    // dropped every one of their masks (fixed v0.193.0). A disabled mask comes
+    // in disabled rather than not at all.
     const mask = layer.mask;
-    if (mask?.imageData && !mask.disabled) {
+    if (mask?.imageData) {
       const def = mask.defaultColor === 0 ? '#000000' : '#ffffff';
       node.maskPng = await pixelDataToBlob(mask.imageData, mask.left ?? 0, mask.top ?? 0, w, h, def);
+      if (mask.disabled) node.maskEnabled = false;
     }
     return node;
   };

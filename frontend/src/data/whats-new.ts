@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.193.0',
+    date: '2026-10-07',
+    title: 'Photoshop round trips keep adjustments and fills',
+    items: [
+      'PSD export and import now keep Levels, Curves, Hue/Saturation, Brightness/Contrast, Gradient Map, Invert, Posterize and Threshold as live adjustment layers.',
+      'Solid Color and Gradient fill layers stay editable through Photoshop too.',
+      'Layer masks on adjustment and fill layers are no longer lost when opening a PSD, and switched-off masks stay off.',
+    ],
+  },
+  {
     version: '0.192.0',
     date: '2026-10-07',
     title: 'Canvas scrollbars',
@@ -69,6 +79,15 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       'Its colours live in the Colour panel while the tool is active: add, move and delete stops, slide midpoints, and give each stop its own opacity.',
       'Gradient fill layers: switch the tool to Fill layer and drag, and the gradient stays editable. Drag its ends on the canvas or change its colours any time.',
       'Save your own gradient presets next to the built-in Foreground to Transparent and Foreground to Background.',
+    ],
+  },
+  {
+    version: '0.187.3',
+    date: '2026-10-05',
+    title: 'Off-canvas art comes back whole',
+    items: [
+      'Moving a layer back onto the canvas brings all of it back, not just the part that had been off the edge.',
+      'Layer options stay visible for layers nested inside groups within groups.',
     ],
   },
   {

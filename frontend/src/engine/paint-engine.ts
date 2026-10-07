@@ -7286,12 +7286,17 @@ export class PaintEngine {
       // nothing else can rebuild our gradient, and as a bare recipe it would
       // arrive as an empty layer. Its mask still travels as the layer mask.
       if (node.adjustmentKind && opts.bakeFilters && isFillKind(node.adjustmentKind)) {
+        // Solid and gradient fills keep their recipe too: the PSD writer turns
+        // it into a live Photoshop fill layer, with these pixels alongside for
+        // readers that don't render fills (v0.193.0). A pattern goes as pixels.
+        const live = node.adjustmentKind === 'solid-fill' || node.adjustmentKind === 'gradient-fill';
+        const recipe = live ? {} : { adjustmentKind: undefined, adjustmentParams: undefined };
         const fill = this.renderFillPixels(node);
         const rect = fill ? contentBounds(fill, w, h) : null;
-        if (!fill || !rect) return { ...base, adjustmentKind: undefined, adjustmentParams: undefined };
+        if (!fill || !rect) return { ...base, ...recipe };
         const region = extractRegion(fill, w, rect);
         const png = await canvasToBlob(pixelsToCanvas(region, rect.width, rect.height), 'image/png');
-        return { ...base, adjustmentKind: undefined, adjustmentParams: undefined, bbox: rect, png };
+        return { ...base, ...recipe, bbox: rect, png };
       }
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;

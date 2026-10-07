@@ -179,7 +179,7 @@ const Gallery: Component = () => {
       { id, layers: psd.layers },
     );
     if (psd.flattened) {
-      alert('Imported. Note: text / adjustment / smart-object layers were flattened to pixels.');
+      alert('Imported. Note: some layers were flattened to pixels — text, smart objects, and adjustments or fills HappyPaint has no match for.');
     }
     navigate(`/editor/${id}`);
   };
