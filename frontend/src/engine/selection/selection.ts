@@ -1,7 +1,13 @@
 /**
  * selection — CPU-side selection mask math. The mask is a document-sized
- * Uint8Array (1 = selected); every selection tool produces a polygon which is
- * rasterized into the mask (even-odd scanline fill).
+ * Uint8Array of COVERAGE, 0..255 (v0.195.0 — before that it was binary, 1 =
+ * selected): 255 is fully selected, 0 not at all, anything between is partly
+ * selected, the way a Photoshop or Krita selection is a greyscale mask. The
+ * shape tools still rasterize hard polygons (even-odd scanline fill, 0/255);
+ * soft coverage comes from layer alpha, layer masks and saved selections.
+ *
+ * Every operation here reduces to the old binary one on a 0/255 mask, so a
+ * hard selection behaves exactly as it did.
  */
 
 export interface SelPoint {
@@ -25,13 +31,75 @@ export function resolveSelMode(sticky: SelMode, shift: boolean, alt: boolean): S
   return sticky;
 }
 
-/** Rasterize a closed polygon into `mask`, writing `value` (1=add, 0=subtract). */
+/**
+ * Combine a new selection `src` (coverage) with the committed `base` by mode —
+ * the one place every selection source (shapes, wand, layer alpha, masks,
+ * paths, saved selections) does it:
+ *   replace   → src
+ *   add       → max(base, src)
+ *   subtract  → base × (1 − src)
+ *   intersect → min(base, src)
+ * On 0/255 masks these are exactly the binary union / difference /
+ * intersection. Subtract or intersect with no base is empty. Returns a fresh
+ * mask; neither input is changed.
+ */
+export function combineCoverage(base: Uint8Array | null, src: Uint8Array, mode: SelMode): Uint8Array {
+  const n = src.length;
+  if (mode === 'replace' || (mode === 'add' && !base)) return src.slice();
+  const out = new Uint8Array(n);
+  if (!base) return out; // subtract / intersect against nothing
+  if (mode === 'add') {
+    for (let i = 0; i < n; i++) out[i] = base[i] > src[i] ? base[i] : src[i];
+  } else if (mode === 'intersect') {
+    for (let i = 0; i < n; i++) out[i] = base[i] < src[i] ? base[i] : src[i];
+  } else {
+    for (let i = 0; i < n; i++) {
+      const b = src[i];
+      out[i] = b === 0 ? base[i] : b === 255 ? 0 : Math.round((base[i] * (255 - b)) / 255);
+    }
+  }
+  return out;
+}
+
+/**
+ * One channel of an RGBA pixel buffer as coverage 0..255 — layer alpha
+ * (channel 3) or a layer mask's grey (channel 0). Byte buffers copy straight
+ * across; float buffers (0..1) scale and round.
+ */
+export function coverageFromChannel(px: Uint8Array | Float32Array, channel: number, n: number): Uint8Array {
+  const out = new Uint8Array(n);
+  if (px instanceof Float32Array) {
+    for (let i = 0; i < n; i++) {
+      const v = px[i * 4 + channel];
+      out[i] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
+    }
+  } else {
+    for (let i = 0; i < n; i++) out[i] = px[i * 4 + channel];
+  }
+  return out;
+}
+
+/** Invert a coverage mask (255 − v). Self-inverse. */
+export function invertCoverage(mask: Uint8Array): Uint8Array {
+  const out = new Uint8Array(mask.length);
+  for (let i = 0; i < mask.length; i++) out[i] = 255 - mask[i];
+  return out;
+}
+
+/** True when every pixel is fully selected (a Select All, in effect). */
+export function isFullCoverage(mask: Uint8Array): boolean {
+  for (let i = 0; i < mask.length; i++) if (mask[i] !== 255) return false;
+  return true;
+}
+
+/** Rasterize a closed polygon into `mask`, writing `value` (255 = add, 0 =
+ *  subtract; the selection tools write 255). */
 export function rasterizePolygon(
   mask: Uint8Array,
   width: number,
   height: number,
   points: SelPoint[],
-  value: 0 | 1,
+  value: number,
 ): void {
   if (points.length < 3) return;
   let minY = Infinity;
@@ -302,12 +370,12 @@ export function ellipsePolygon(a: SelPoint, b: SelPoint, segments = 64): SelPoin
 }
 
 /**
- * Feather a binary mask into a soft-edged 0..255 mask via a separable box blur
+ * Feather a coverage mask into a softer 0..255 mask via a separable box blur
  * of the given pixel radius. Returns a fresh Uint8Array (the input is unchanged
- * so boolean ops can keep operating on the crisp binary selection).
+ * — feather is a live radius applied on top of the stored selection).
  */
 export function featherMask(
-  binary: Uint8Array,
+  coverage: Uint8Array,
   width: number,
   height: number,
   radius: number,
@@ -317,7 +385,7 @@ export function featherMask(
   const clamp = (v: number, hi: number) => (v < 0 ? 0 : v > hi ? hi : v);
 
   const src = new Float32Array(width * height);
-  for (let i = 0; i < binary.length; i++) src[i] = binary[i] ? 1 : 0;
+  for (let i = 0; i < coverage.length; i++) src[i] = coverage[i] / 255;
 
   const tmp = new Float32Array(width * height);
   for (let y = 0; y < height; y++) {
@@ -343,54 +411,63 @@ export function featherMask(
 }
 
 /**
- * Separable box **dilation** (grow) of a binary mask by `radius` px: a pixel is
- * set if any pixel within the square window is set. Running-window OR (a count
- * of set pixels in the window), the same sliding technique as featherMask, so
- * it stays O(width·height) regardless of radius. Edge samples clamp to the
- * border (so a selection touching the canvas edge grows cleanly).
+ * One pass of a running window max (or min) along a line of `n` samples at
+ * `stride` from `offset`: out = extreme of src over [i − r, i + r] clipped to
+ * the line. A monotonic deque keeps it O(n) whatever the radius.
  */
-export function dilateMask(binary: Uint8Array, width: number, height: number, radius: number): Uint8Array {
-  const r = Math.max(1, Math.round(radius));
-  const clamp = (v: number, hi: number) => (v < 0 ? 0 : v > hi ? hi : v);
+function slideExtreme(src: Uint8Array, out: Uint8Array, offset: number, stride: number, n: number, r: number, max: boolean, dq: Int32Array): void {
+  let head = 0;
+  let tail = 0;
+  const better = (a: number, b: number) => (max ? a >= b : a <= b);
+  // Feed indices 0..min(r, n−1) before the first output.
+  let next = 0;
+  for (let i = 0; i < n; i++) {
+    const hi = Math.min(n - 1, i + r);
+    while (next <= hi) {
+      const v = src[offset + next * stride];
+      while (tail > head && better(v, src[offset + dq[tail - 1] * stride])) tail--;
+      dq[tail++] = next++;
+    }
+    while (dq[head] < i - r) head++;
+    out[offset + i * stride] = src[offset + dq[head] * stride];
+  }
+}
+
+/** Separable square max / min filter of radius `r` (window clipped to the canvas). */
+function squareExtreme(mask: Uint8Array, width: number, height: number, r: number, max: boolean): Uint8Array {
   const tmp = new Uint8Array(width * height);
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    let cnt = 0;
-    for (let k = -r; k <= r; k++) cnt += binary[row + clamp(k, width - 1)] ? 1 : 0;
-    for (let x = 0; x < width; x++) {
-      tmp[row + x] = cnt > 0 ? 1 : 0;
-      cnt += (binary[row + clamp(x + r + 1, width - 1)] ? 1 : 0) - (binary[row + clamp(x - r, width - 1)] ? 1 : 0);
-    }
-  }
   const out = new Uint8Array(width * height);
-  for (let x = 0; x < width; x++) {
-    let cnt = 0;
-    for (let k = -r; k <= r; k++) cnt += tmp[clamp(k, height - 1) * width + x] ? 1 : 0;
-    for (let y = 0; y < height; y++) {
-      out[y * width + x] = cnt > 0 ? 1 : 0;
-      cnt += (tmp[clamp(y + r + 1, height - 1) * width + x] ? 1 : 0) - (tmp[clamp(y - r, height - 1) * width + x] ? 1 : 0);
-    }
-  }
+  const dq = new Int32Array(Math.max(width, height));
+  for (let y = 0; y < height; y++) slideExtreme(mask, tmp, y * width, 1, width, r, max, dq);
+  for (let x = 0; x < width; x++) slideExtreme(tmp, out, x, width, height, r, max, dq);
   return out;
 }
 
-/** Box **erosion** (shrink) by `radius` px — dilation of the complement. Treats
- *  outside-canvas as selected, so the canvas edge isn't eaten away. */
-export function erodeMask(binary: Uint8Array, width: number, height: number, radius: number): Uint8Array {
-  const inv = new Uint8Array(binary.length);
-  for (let i = 0; i < inv.length; i++) inv[i] = binary[i] ? 0 : 1;
-  const dil = dilateMask(inv, width, height, radius);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < out.length; i++) out[i] = dil[i] ? 0 : 1;
-  return out;
+/**
+ * **Grow** (Photoshop's Expand) a coverage mask by `radius` px: each pixel
+ * takes the highest coverage within the square window around it — a greyscale
+ * dilation, so a soft edge moves outward keeping its softness. On a 0/255 mask
+ * it is the binary "any pixel in the window is set". O(width·height) at any
+ * radius.
+ */
+export function dilateMask(mask: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  return squareExtreme(mask, width, height, Math.max(1, Math.round(radius)), true);
 }
 
-/** **Smooth** a binary mask: box-blur its coverage and re-threshold at 50%,
- *  rounding jagged corners and filling small nicks. */
-export function smoothMask(binary: Uint8Array, width: number, height: number, radius: number): Uint8Array {
-  const soft = featherMask(binary, width, height, radius); // 0..255 coverage
+/** **Shrink** (Contract) by `radius` px: the lowest coverage in the window — a
+ *  greyscale erosion. Outside the canvas counts as selected (the window is
+ *  clipped), so the canvas edge isn't eaten away. */
+export function erodeMask(mask: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  return squareExtreme(mask, width, height, Math.max(1, Math.round(radius)), false);
+}
+
+/** **Smooth** a selection: box-blur its coverage and re-threshold at 50%,
+ *  rounding jagged corners and filling small nicks. The result is hard (0/255)
+ *  — Smooth is an edge clean-up, so a soft selection comes out hard-edged. */
+export function smoothMask(mask: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  const soft = featherMask(mask, width, height, radius); // 0..255 coverage
   const out = new Uint8Array(width * height);
-  for (let i = 0; i < out.length; i++) out[i] = soft[i] >= 128 ? 1 : 0;
+  for (let i = 0; i < out.length; i++) out[i] = soft[i] >= 128 ? 255 : 0;
   return out;
 }
 

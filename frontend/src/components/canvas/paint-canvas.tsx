@@ -1874,7 +1874,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       toggleMaskEnabled: (id) => engine.toggleMaskEnabled(id),
       invertMask: (id) => engine.invertMask(id),
       maskFromSelection: (id) => engine.maskFromSelection(id),
-      selectFromMask: (id) => engine.selectFromMask(id),
+      selectFromMask: (id, mode) => engine.selectFromMask(id, mode),
       selectLayerOpaque: (id, mode) => engine.selectFromLayerAlpha(id, mode),
       layerThumbnail: (id, w, h, mask) => engine.layerThumbnail(id, w, h, mask),
       setGroupCollapsed: (id, collapsed) => engine.setGroupCollapsed(id, collapsed),

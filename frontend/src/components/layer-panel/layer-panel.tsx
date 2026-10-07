@@ -723,18 +723,15 @@ const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
   });
   /** This thumbnail is the paint target (only marked when there's a choice). */
   const targeted = () => !!props.node.hasMask && !!props.node.maskActive === !!props.mask;
-  // Ctrl/Cmd+click selects the layer's opaque pixels (Krita-style). +Shift adds,
-  // +Alt subtracts, +Shift+Alt intersects — or on the mask thumbnail, loads the
-  // mask as the selection (Photoshop). A plain click falls through to the row
+  // Ctrl/Cmd+click loads the layer's alpha as the selection (Photoshop / Krita's
+  // Select Opaque) — or on the mask thumbnail, the mask's greys. Both are soft:
+  // partly opaque / grey pixels are partly selected. +Shift adds, +Alt
+  // subtracts, +Shift+Alt intersects. A plain click falls through to the row
   // (selects the layer) after pointing painting at this thumbnail.
   const onClick = (e: MouseEvent) => {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       e.stopPropagation();
-      if (props.mask) {
-        selectFromMask(props.node.id);
-        return;
-      }
       const mode =
         e.shiftKey && e.altKey
           ? 'intersect'
@@ -743,7 +740,8 @@ const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
             : e.shiftKey
               ? 'add'
               : 'replace';
-      selectLayerOpaque(props.node.id, mode);
+      if (props.mask) selectFromMask(props.node.id, mode);
+      else selectLayerOpaque(props.node.id, mode);
       return;
     }
     if (props.node.hasMask && !!props.node.maskActive !== !!props.mask) toggleMaskActive(props.node.id);

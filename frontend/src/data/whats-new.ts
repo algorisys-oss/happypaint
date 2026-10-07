@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.195.0',
+    date: '2026-10-07',
+    title: 'Soft selection',
+    items: [
+      'Selections can now be soft: a pixel can be partly selected, as in Photoshop and Krita. Fills, copies, clears and strokes act in proportion.',
+      'Ctrl/⌘-click a layer to select it by its opacity, so faint brush edges stay faint when you copy or fill them.',
+      'Ctrl/⌘-click a layer mask to load its greys as a selection, with Shift to add, Alt to subtract and Shift+Alt to intersect.',
+    ],
+  },
+  {
     version: '0.194.0',
     date: '2026-10-07',
     title: 'Saved selections and Sample all layers',

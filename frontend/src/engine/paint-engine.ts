@@ -83,7 +83,7 @@ import {
   type ColorSpace,
 } from './renderer/gl-utils';
 import type { SelMode, SelPoint } from './selection/selection';
-import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, rasterizePolygonCoverage, rasterizeContoursCoverage, smoothMask } from './selection/selection';
+import { combineCoverage, coverageFromChannel, dilateMask, erodeMask, featherMask, invertCoverage, isFullCoverage, maskHasContent, rasterizePolygon, rasterizePolygonCoverage, rasterizeContoursCoverage, smoothMask } from './selection/selection';
 import { decodeMaskRle, encodeMaskRle, resampleMask, shiftMask, type StoredSavedSelection } from './selection/saved-selection';
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
@@ -1037,7 +1037,8 @@ export class PaintEngine {
 
   // ── Selection ──
 
-  /** Committed selection mask (1 = selected). */
+  /** Committed selection: coverage 0..255 per pixel (255 = fully selected;
+   *  between = partly — soft selection, v0.195.0). */
   private selectionBase: Uint8Array | null = null;
   /** Pending preview (base ± the shape being dragged). */
   private selectionWorking: Uint8Array | null = null;
@@ -1061,20 +1062,9 @@ export class PaintEngine {
     if (this.contextLost) return;
     this.lastSelPreview = { points, mode };
     const { width: w, height: h } = this.doc;
-    const mask = new Uint8Array(w * h);
-    if (mode === 'intersect') {
-      // base ∩ polygon — rasterize the polygon alone, then keep only the
-      // pixels already in the committed selection (empty if nothing selected).
-      if (this.selectionBase) {
-        const poly = new Uint8Array(w * h);
-        rasterizePolygon(poly, w, h, points, 1);
-        const base = this.selectionBase;
-        for (let i = 0; i < mask.length; i++) mask[i] = base[i] && poly[i] ? 1 : 0;
-      }
-    } else {
-      if (mode !== 'replace' && this.selectionBase) mask.set(this.selectionBase);
-      rasterizePolygon(mask, w, h, points, mode === 'subtract' ? 0 : 1);
-    }
+    const poly = new Uint8Array(w * h);
+    rasterizePolygon(poly, w, h, points, 255);
+    const mask = combineCoverage(this.selectionBase, poly, mode);
     this.selectionWorking = mask;
     this.uploadSelectionMask(mask);
     this.options.onNeedsRender?.();
@@ -1105,7 +1095,7 @@ export class PaintEngine {
     this.record('selectAll', {});
     const before = this.snapshotMask();
     const { width: w, height: h } = this.doc;
-    const mask = new Uint8Array(w * h).fill(1);
+    const mask = new Uint8Array(w * h).fill(255);
     this.selectionBase = mask;
     this.selectionWorking = null;
     this.uploadSelectionMask(mask, true);
@@ -1115,11 +1105,13 @@ export class PaintEngine {
   }
 
   /**
-   * Build a selection from a layer's opaque pixels (Krita's Ctrl+click the
-   * thumbnail). `mode`: replace = just this layer's alpha; add/subtract combine
-   * with the current committed selection. Binary (alpha > 0) — feather afterward
-   * for soft edges. Returns false when there's nothing to do (empty layer, group,
-   * or lost context).
+   * Build a selection from a layer's alpha (Photoshop's Ctrl/⌘-click the
+   * thumbnail, Krita's Select Opaque). `mode`: replace = just this layer's
+   * alpha; add/subtract/intersect combine with the committed selection. Soft
+   * (v0.195.0): each pixel is selected as much as it is opaque, so a 30%
+   * brush edge is 30% selected — before, anything above zero alpha was fully
+   * selected, which gave copies and fills a hard halo. Returns false when
+   * there's nothing to do (empty layer, group, or lost context).
    */
   selectFromLayerAlpha(id: string, mode: SelMode = 'replace'): boolean {
     if (this.contextLost) return false;
@@ -1127,21 +1119,9 @@ export class PaintEngine {
     if (!node || isGroup(node)) return false;
     const { width: w, height: h } = this.doc;
     const pixels = this.readLayerRegion(node, this.fullRect());
-    const mask = new Uint8Array(w * h);
-    const base = mode !== 'replace' ? this.selectionBase : null;
-    if (base && mode !== 'intersect') mask.set(base);
-    let anyOpaque = false;
-    for (let m = 0; m < mask.length; m++) {
-      const opaque = pixels[m * 4 + 3] > 0;
-      if (opaque) anyOpaque = true;
-      if (mode === 'intersect') {
-        // base ∩ layer-alpha: keep pixels both selected and opaque.
-        mask[m] = base && base[m] && opaque ? 1 : 0;
-      } else if (opaque) {
-        mask[m] = mode === 'subtract' ? 0 : 1;
-      }
-    }
-    if (!anyOpaque) return false; // empty layer — nothing to add/subtract/replace with
+    const alpha = coverageFromChannel(pixels, 3, w * h);
+    if (!maskHasContent(alpha)) return false; // empty layer — nothing to add/subtract/replace with
+    const mask = combineCoverage(this.selectionBase, alpha, mode);
     this.record('selectFromLayerAlpha', { id, mode });
 
     const before = this.snapshotMask();
@@ -1235,7 +1215,7 @@ export class PaintEngine {
     const cov =
       this.featherRadius > 0
         ? featherMask(this.selectionBase, w, h, this.featherRadius)
-        : Uint8Array.from(this.selectionBase, (v) => (v ? 255 : 0));
+        : this.selectionBase.slice();
     this.record('maskFromSelection', { id });
     // Snapshot prior state so the op is undoable: whether a mask already existed,
     // its pixels (to restore an overwrite), and the active/enabled flags.
@@ -1291,34 +1271,23 @@ export class PaintEngine {
   }
 
   /**
-   * Replace the current selection with the layer's mask coverage (mask →
-   * selection). Binary (coverage > 50%). Returns false if the layer has no mask
-   * or the mask is empty.
+   * Load the layer's mask as the selection (Ctrl/⌘-click the mask thumbnail),
+   * combined with the committed one by `mode`. Soft (v0.195.0): the mask's
+   * greys become partial selection, so selection → mask → selection
+   * round-trips exactly — before, it was cut at 50%. Returns false if the
+   * layer has no mask or the mask is empty.
    */
-  selectFromMask(id: string): boolean {
+  selectFromMask(id: string, mode: SelMode = 'replace'): boolean {
     if (this.contextLost) return false;
     const node = this.findNode(id)?.node;
     if (!node || isGroup(node) || !node.maskTexture) return false;
     const { width: w, height: h } = this.doc;
     const px = this.readLayerRegion(node, this.fullRect(), true); // read the mask fb
-    const thr = px instanceof Float32Array ? 0.5 : 127;
-    const mask = new Uint8Array(w * h);
-    let any = false;
-    for (let m = 0; m < mask.length; m++) {
-      if (px[m * 4] > thr) {
-        mask[m] = 1;
-        any = true;
-      }
-    }
-    if (!any) return false;
-    this.record('selectFromMask', { id });
-    const before = this.snapshotMask();
-    this.selectionBase = mask;
-    this.selectionWorking = null;
-    this.uploadSelectionMask(mask, true);
-    this.options.onSelectionChanged?.(true);
-    this.pushSelectionHistory(before, this.snapshotMask());
-    this.options.onNeedsRender?.();
+    const cov = coverageFromChannel(px, 0, w * h);
+    if (!maskHasContent(cov)) return false;
+    // `mode` only when it isn't replace, so older recordings replay as before.
+    this.record('selectFromMask', mode === 'replace' ? { id } : { id, mode });
+    this.replaceSelection(combineCoverage(this.selectionBase, cov, mode), this.snapshotMask());
     return true;
   }
 
@@ -1341,7 +1310,6 @@ export class PaintEngine {
     if (this.contextLost) return false;
     const layer = this.activeLayer();
     if (!sampleAll && (!layer || !layer.visible)) return false;
-    const { width: w, height: h } = this.doc;
     const sx = Math.floor(point.x);
     const sy = Math.floor(point.y);
     const pixels = sampleAll ? this.readCompositePixels() : this.readLayerRegion(layer!, this.fullRect());
@@ -1350,17 +1318,9 @@ export class PaintEngine {
 
     // Combine the matched region with the committed selection per mode — mirrors
     // selectFromLayerAlpha so the wand obeys the same Shift/Alt add/subtract rules.
-    const base = mode !== 'replace' ? this.selectionBase : null;
-    const mask = new Uint8Array(w * h);
-    if (base && mode !== 'intersect') mask.set(base);
-    let any = false;
-    for (let m = 0; m < mask.length; m++) {
-      const hit = region[m] === 1;
-      if (hit) any = true;
-      if (mode === 'intersect') mask[m] = base && base[m] && hit ? 1 : 0;
-      else if (hit) mask[m] = mode === 'subtract' ? 0 : 1;
-    }
-    if (!any) return false;
+    if (!maskHasContent(region)) return false;
+    for (let m = 0; m < region.length; m++) if (region[m]) region[m] = 255; // the wand is hard
+    const mask = combineCoverage(this.selectionBase, region, mode);
     // `sampleAll` only when on, so recordings made before it replay byte-for-byte.
     this.record('selectByColor', sampleAll ? { point, tolerance, mode, contiguous, sampleAll } : { point, tolerance, mode, contiguous });
 
@@ -1385,9 +1345,7 @@ export class PaintEngine {
     if (this.contextLost || !this.selectionBase) return;
     this.record('invertSelection', {});
     const before = this.snapshotMask();
-    const base = this.selectionBase;
-    const inv = new Uint8Array(base.length);
-    for (let i = 0; i < base.length; i++) inv[i] = base[i] ? 0 : 1;
+    const inv = invertCoverage(this.selectionBase);
     if (!maskHasContent(inv)) {
       this.selectionBase = null; // inverting a full-document selection clears it
       this.options.onSelectionChanged?.(false);
@@ -1524,14 +1482,8 @@ export class PaintEngine {
     }
     gl.bindTexture(gl.TEXTURE_2D, this.selectionTexture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    // Feathered → continuous 0..255; otherwise 0/1 mask → 0/255 (shader .r 0..1).
-    let bytes: Uint8Array;
-    if (feather && this.featherRadius > 0) {
-      bytes = featherMask(mask, w, h, this.featherRadius);
-    } else {
-      bytes = new Uint8Array(mask.length);
-      for (let i = 0; i < mask.length; i++) bytes[i] = mask[i] ? 255 : 0;
-    }
+    // Coverage 0..255 → shader .r 0..1, feathered on top when a radius is set.
+    const bytes = feather && this.featherRadius > 0 ? featherMask(mask, w, h, this.featherRadius) : mask;
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.UNSIGNED_BYTE, bytes);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -1695,6 +1647,21 @@ export class PaintEngine {
         }
       }
     }
+    // A partly selected pixel takes the fill only as much as it is selected:
+    // after = before + (filled − before) × coverage. Fully selected pixels
+    // (every pixel of a hard selection) are left exactly as filled above.
+    if (sel) {
+      for (let y = 0; y < rect.height; y++) {
+        for (let x = 0; x < rect.width; x++) {
+          const m = (rect.y + y) * w + (rect.x + x);
+          const c = sel[m];
+          if (!mask[m] || c === 255) continue;
+          const k = c / 255;
+          const i = (y * rect.width + x) * 4;
+          for (let ch = 0; ch < 4; ch++) after[i + ch] = enc(before[i + ch] + (after[i + ch] - before[i + ch]) * k);
+        }
+      }
+    }
     return { rect, before, after };
   }
 
@@ -1837,9 +1804,10 @@ export class PaintEngine {
       for (let x = 0; x < w; x++) {
         const m = y * w + x;
         if (!mask[m]) continue;
-        if (sel && !sel[m]) {
-          mask[m] = 0;
-          continue;
+        if (sel && sel[m] !== 255) {
+          // Shape coverage × selection coverage (unselected → 0).
+          mask[m] = Math.round((mask[m] * sel[m]) / 255);
+          if (!mask[m]) continue;
         }
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
@@ -3734,7 +3702,7 @@ export class PaintEngine {
       case 'growSelection': this.growSelection(a.deltaPx as number); break;
       case 'smoothSelection': this.smoothSelection(a.px as number); break;
       case 'maskFromSelection': this.maskFromSelection(a.id as string); break;
-      case 'selectFromMask': this.selectFromMask(a.id as string); break;
+      case 'selectFromMask': this.selectFromMask(a.id as string, (a.mode as SelMode | undefined) ?? 'replace'); break;
       case 'setSmartFilters': this.setSmartFilters(a.id as string, a.filters as SmartFilter[]); break;
       case 'bakeSmartFilters': this.bakeSmartFilters(a.id as string); break;
       case 'selectFromPaths': this.selectFromPaths(a.id as string, a.mode as SelMode); break;
@@ -3961,7 +3929,7 @@ export class PaintEngine {
     // A full-document selection (e.g. Ctrl+A) clears the whole layer — take the
     // simple gl.clear path rather than the masked blit, so "select all + delete"
     // reliably empties the canvas.
-    const fullSelection = this.selectionBase ? !this.selectionBase.some((v) => v === 0) : false;
+    const fullSelection = this.selectionBase ? isFullCoverage(this.selectionBase) : false;
     const mask = this.selectionBase && !fullSelection ? this.activeSelectionTexture() : null;
     if (mask) {
       // Keep only the unselected pixels: scratch = layer × (1 − mask) → layer.
@@ -5148,16 +5116,9 @@ export class PaintEngine {
     if (!layer || !isPathLayer(layer)) return false;
     const cov = this.pathCoverage(layer);
     if (!cov) return false;
-    const { width: w, height: h } = this.doc;
-    const base = mode !== 'replace' ? this.selectionBase : null;
-    const mask = new Uint8Array(w * h);
-    if (base && mode !== 'intersect') mask.set(base);
-    for (let i = 0; i < mask.length; i++) {
-      const inPath = cov[i] >= 128;
-      if (mode === 'subtract') { if (inPath) mask[i] = 0; }
-      else if (mode === 'intersect') mask[i] = base && base[i] && inPath ? 1 : 0;
-      else if (inPath) mask[i] = 1;
-    }
+    // Hard (50% of the anti-aliased area), as it has always been.
+    for (let i = 0; i < cov.length; i++) cov[i] = cov[i] >= 128 ? 255 : 0;
+    const mask = combineCoverage(this.selectionBase, cov, mode);
     this.record('selectFromPaths', { id, mode });
     const before = this.snapshotMask();
     if (maskHasContent(mask)) {
@@ -5192,7 +5153,10 @@ export class PaintEngine {
       for (let x = 0; x < w; x++) {
         const m = y * w + x;
         if (!mask[m]) continue;
-        if (sel && !sel[m]) { mask[m] = 0; continue; }
+        if (sel && sel[m] !== 255) {
+          mask[m] = Math.round((mask[m] * sel[m]) / 255); // path × selection coverage
+          if (!mask[m]) continue;
+        }
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -5478,14 +5442,23 @@ export class PaintEngine {
       }
       return any ? { rect: this.fullRect(), pixels: full } : null;
     }
-    // Selection: bounding box + mask out unselected pixels (same indexing as fill).
+    // Selection: bounding box + mask out unselected pixels (same indexing as
+    // fill). A partly selected pixel is copied at its coverage — premultiplied,
+    // so all four channels scale together.
+    const float = full instanceof Float32Array;
     let minX = w, minY = h, maxX = -1, maxY = -1;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        if (!sel[y * w + x]) {
+        const c = sel[y * w + x];
+        if (!c) {
           const i = (y * w + x) * 4;
           full[i] = full[i + 1] = full[i + 2] = full[i + 3] = 0;
         } else {
+          if (c !== 255) {
+            const i = (y * w + x) * 4;
+            const k = c / 255;
+            for (let ch = 0; ch < 4; ch++) full[i + ch] = float ? full[i + ch] * k : Math.round(full[i + ch] * k);
+          }
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
@@ -7519,20 +7492,13 @@ export class PaintEngine {
     return this.applySelectionRegion(entry.mask, mode, entry.rle);
   }
 
-  /** Combine `region` (binary, doc-sized) with the selection by `mode` and
+  /** Combine `region` (coverage, doc-sized) with the selection by `mode` and
    *  commit it as one undo step. Recorded with its run lengths so a replay
    *  doesn't depend on the saved list. */
   private applySelectionRegion(region: Uint8Array, mode: SelMode, rle?: string): boolean {
     const { width: w, height: h } = this.doc;
     if (region.length !== w * h) return false;
-    const base = mode !== 'replace' ? this.selectionBase : null;
-    const mask = new Uint8Array(w * h);
-    if (base && mode !== 'intersect') mask.set(base);
-    for (let m = 0; m < mask.length; m++) {
-      const hit = region[m] === 1;
-      if (mode === 'intersect') mask[m] = base && base[m] && hit ? 1 : 0;
-      else if (hit) mask[m] = mode === 'subtract' ? 0 : 1;
-    }
+    const mask = combineCoverage(this.selectionBase, region, mode);
     const code = rle ?? encodeMaskRle(region);
     if (code) this.record('loadSelection', { rle: code, mode });
     const before = this.snapshotMask();

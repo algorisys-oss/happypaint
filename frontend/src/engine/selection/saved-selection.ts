@@ -2,15 +2,21 @@
  * saved-selection — named selections kept with the document (v0.194.0;
  * Photoshop's Select › Save Selection / Load Selection). Pure.
  *
- * The selection is a binary mask (`Uint8Array`, 1 = selected), so a saved one
- * is stored as RUN LENGTHS in the document's JSON metadata — the same place
+ * The selection is a coverage mask (`Uint8Array`, 0..255 — see selection.ts),
+ * stored as RUN LENGTHS in the document's JSON metadata — the same place
  * guides live — and so it goes everywhere that metadata goes (autosave, the
  * .happypaint file, import, export) with no blob handling. A lasso or wand
  * selection is a few runs per row; a noise-like one could be millions, so
  * encoding refuses past MAX_RLE_RUNS rather than bloat every save.
  *
- * Format: base-36 run lengths separated by ',', alternating unselected /
- * selected, starting with unselected (a leading 0 when the mask starts on).
+ * Two formats, and the encoder picks:
+ *   - hard (only 0 and 255): base-36 run lengths separated by ',',
+ *     alternating unselected / selected, starting with unselected (a leading
+ *     0 when the mask starts on). This is the v0.194.0 format unchanged, so a
+ *     hard selection saves to the same string it always did.
+ *   - soft (v0.195.0): 'b:' then ',' separated `length.value` pairs, both
+ *     base 36 — one per run of equal coverage.
+ * Decoding gives coverage either way (the hard format's "selected" is 255).
  */
 
 /** Past this many runs a selection is too detailed to store. */
@@ -25,8 +31,13 @@ export interface StoredSavedSelection {
   rle: string;
 }
 
-/** Run-length encode a binary mask, or null when it is too detailed. */
+const SOFT_TAG = 'b:';
+
+/** Run-length encode a coverage mask, or null when it is too detailed. */
 export function encodeMaskRle(mask: Uint8Array): string | null {
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] !== 0 && mask[i] !== 255) return encodeSoft(mask);
+  }
   const runs: number[] = [];
   let cur = 0;
   let len = 0;
@@ -45,10 +56,41 @@ export function encodeMaskRle(mask: Uint8Array): string | null {
   return runs.map((r) => r.toString(36)).join(',');
 }
 
-/** Decode for a w×h canvas; null if it doesn't describe exactly w·h pixels. */
+function encodeSoft(mask: Uint8Array): string | null {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < mask.length) {
+    const v = mask[i];
+    let j = i + 1;
+    while (j < mask.length && mask[j] === v) j++;
+    parts.push(`${(j - i).toString(36)}.${v.toString(36)}`);
+    if (parts.length > MAX_RLE_RUNS) return null;
+    i = j;
+  }
+  return SOFT_TAG + parts.join(',');
+}
+
+function decodeSoft(body: string, n: number): Uint8Array | null {
+  const out = new Uint8Array(n);
+  let i = 0;
+  for (const part of body.split(',')) {
+    const m = /^([0-9a-z]+)\.([0-9a-z]+)$/.exec(part);
+    if (!m) return null;
+    const len = parseInt(m[1], 36);
+    const v = parseInt(m[2], 36);
+    if (!Number.isFinite(len) || v > 255 || i + len > n) return null;
+    if (v) out.fill(v, i, i + len);
+    i += len;
+  }
+  return i === n ? out : null;
+}
+
+/** Decode for a w×h canvas into coverage (0..255); null if it doesn't
+ *  describe exactly w·h pixels. */
 export function decodeMaskRle(rle: string, w: number, h: number): Uint8Array | null {
   if (!rle) return null;
   const n = w * h;
+  if (rle.startsWith(SOFT_TAG)) return decodeSoft(rle.slice(SOFT_TAG.length), n);
   const out = new Uint8Array(n);
   let i = 0;
   let v = 0;
@@ -56,7 +98,7 @@ export function decodeMaskRle(rle: string, w: number, h: number): Uint8Array | n
     if (!/^[0-9a-z]+$/.test(part)) return null;
     const len = parseInt(part, 36);
     if (!Number.isFinite(len) || i + len > n) return null;
-    if (v) out.fill(1, i, i + len);
+    if (v) out.fill(255, i, i + len);
     i += len;
     v ^= 1;
   }
@@ -80,7 +122,7 @@ export function shiftMask(mask: Uint8Array, w: number, h: number, nw: number, nh
   return out;
 }
 
-/** Image Size: nearest-neighbour resample (the mask is binary). */
+/** Image Size: nearest-neighbour resample (keeps a hard mask hard). */
 export function resampleMask(mask: Uint8Array, w: number, h: number, nw: number, nh: number): Uint8Array {
   if (nw === w && nh === h) return mask.slice();
   const out = new Uint8Array(nw * nh);
