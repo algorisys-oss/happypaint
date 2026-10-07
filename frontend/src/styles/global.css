@@ -5705,3 +5705,58 @@ select.toolbar__fill-select {
 .smart-filters__name:hover {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
+
+/* Saved selections list (v0.194.0): a small popover under its strip button. */
+.saved-sel__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+.saved-sel__menu {
+  position: fixed;
+  min-width: 200px;
+  max-width: 240px;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px var(--shadow);
+}
+.saved-sel__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.saved-sel__name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.82rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.saved-sel__name:hover {
+  background: var(--surface-hover);
+}
+.saved-sel__delete {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+}
+.saved-sel__hint {
+  padding: 6px 8px 4px;
+  color: var(--fg-muted);
+  font-size: 0.7rem;
+  border-top: 1px solid var(--border);
+  margin-top: 2px;
+}

@@ -358,3 +358,17 @@ describe('off-canvas pixels survive the file', () => {
     expect(out.nodes[0].overflow).toBeUndefined();
   });
 });
+
+/** Saved selections (v0.194.0) are document metadata, like guides. */
+describe('saved selections survive the file', () => {
+  test('names and run-length masks come back', async () => {
+    const saved = [{ id: 's1', name: 'Hair', w: 4, h: 2, rle: '1,2,5' }];
+    const blob = await encodeHappyPaint({ ...meta(), savedSelections: saved }, [leaf('a')], null, '0.0.0-test');
+    const out = await decodeHappyPaint(blob);
+    expect(out.meta.savedSelections).toEqual(saved);
+  });
+  test('a document without any stays without the key', async () => {
+    const out = await decodeHappyPaint(await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'));
+    expect(out.meta.savedSelections).toBeUndefined();
+  });
+});

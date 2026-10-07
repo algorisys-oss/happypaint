@@ -84,6 +84,7 @@ import {
 } from './renderer/gl-utils';
 import type { SelMode, SelPoint } from './selection/selection';
 import { dilateMask, erodeMask, featherMask, maskHasContent, rasterizePolygon, rasterizePolygonCoverage, rasterizeContoursCoverage, smoothMask } from './selection/selection';
+import { decodeMaskRle, encodeMaskRle, resampleMask, shiftMask, type StoredSavedSelection } from './selection/saved-selection';
 import { createSmoother } from './stroke/smoothing';
 import type { StampPoint } from './stroke/stroke';
 import { createStrokeSampler } from './stroke/stroke';
@@ -245,6 +246,8 @@ export interface PaintEngineOptions {
   onContextRestored?: () => void;
   /** Called whenever a committed selection appears or is cleared. */
   onSelectionChanged?: (hasSelection: boolean) => void;
+  /** Called when the document's saved selections change (v0.194.0). */
+  onSavedSelectionsChanged?: (list: { id: string; name: string }[]) => void;
   /** Called when the document's pixel dimensions change (canvas resize). */
   onDocSizeChanged?: (width: number, height: number) => void;
 }
@@ -1331,14 +1334,17 @@ export class PaintEngine {
     tolerance: number,
     mode: SelMode = 'replace',
     contiguous = true,
+    /** Photoshop's "Sample All Layers": match the visible picture rather than
+     *  the active layer's own pixels (v0.194.0). */
+    sampleAll = false,
   ): boolean {
     if (this.contextLost) return false;
     const layer = this.activeLayer();
-    if (!layer || !layer.visible) return false;
+    if (!sampleAll && (!layer || !layer.visible)) return false;
     const { width: w, height: h } = this.doc;
     const sx = Math.floor(point.x);
     const sy = Math.floor(point.y);
-    const pixels = this.readLayerRegion(layer, this.fullRect());
+    const pixels = sampleAll ? this.readCompositePixels() : this.readLayerRegion(layer!, this.fullRect());
     const region = this.colorMatchMask(pixels, sx, sy, tolerance, null, contiguous);
     if (!region) return false;
 
@@ -1355,7 +1361,8 @@ export class PaintEngine {
       else if (hit) mask[m] = mode === 'subtract' ? 0 : 1;
     }
     if (!any) return false;
-    this.record('selectByColor', { point, tolerance, mode, contiguous });
+    // `sampleAll` only when on, so recordings made before it replay byte-for-byte.
+    this.record('selectByColor', sampleAll ? { point, tolerance, mode, contiguous, sampleAll } : { point, tolerance, mode, contiguous });
 
     const before = this.snapshotMask();
     if (maskHasContent(mask)) {
@@ -3712,9 +3719,14 @@ export class PaintEngine {
         break;
       case 'selectAll': this.selectAll(); break;
       case 'selectFromLayerAlpha': this.selectFromLayerAlpha(a.id as string, a.mode as SelMode); break;
+      case 'loadSelection': {
+        const m = decodeMaskRle(a.rle as string, this.doc.width, this.doc.height);
+        if (m) this.applySelectionRegion(m, a.mode as SelMode, a.rle as string);
+        break;
+      }
       case 'selectByColor':
         this.selectByColor(a.point as { x: number; y: number }, a.tolerance as number,
-          a.mode as SelMode, a.contiguous as boolean);
+          a.mode as SelMode, a.contiguous as boolean, (a.sampleAll as boolean | undefined) ?? false);
         break;
       case 'invertSelection': this.invertSelection(); break;
       case 'deselect': this.deselect(); break;
@@ -5664,10 +5676,22 @@ export class PaintEngine {
       this.clearSelectionState();
     };
 
+    // Saved selections move with the canvas (computed once; undo restores).
+    const savedBefore = this.savedSelections;
+    const savedAfter = savedBefore.map((s) => ({ id: s.id, name: s.name, mask: shiftMask(s.mask, ow, oh, nw, nh, dx, dy) }));
+
     // The extension colour belongs to the forward op only: undo reframes back to
     // the original bounds, where there is no exposed area to fill.
-    const forward = () => apply(nw, nh, dx, dy, dx, dy, extend);
-    const backward = () => apply(ow, oh, 0, 0, 0, 0);
+    const forward = () => {
+      apply(nw, nh, dx, dy, dx, dy, extend);
+      this.savedSelections = savedAfter;
+      this.savedSelectionsChanged();
+    };
+    const backward = () => {
+      apply(ow, oh, 0, 0, 0, 0);
+      this.savedSelections = savedBefore;
+      this.savedSelectionsChanged();
+    };
 
     forward();
     this.history.push({
@@ -5837,11 +5861,17 @@ export class PaintEngine {
     // redo hands back the same immutable overflow.
     const scaledOverflow = snaps.map((s) => (s.overflow ? this.scaleOverflow(s.overflow, sx, sy, nw, nh) : null));
 
+    // Saved selections scale with the image (computed once; undo restores).
+    const savedBefore = this.savedSelections;
+    const savedAfter = savedBefore.map((s) => ({ id: s.id, name: s.name, mask: resampleMask(s.mask, ow, oh, nw, nh) }));
+
     const finish = (tw: number, th: number) => {
       this.doc.width = tw;
       this.doc.height = th;
       this.reallocAuxTextures();
       this.clearSelectionState();
+      this.savedSelections = tw === nw && th === nh ? savedAfter : savedBefore;
+      this.savedSelectionsChanged();
     };
 
     const forward = () => {
@@ -7419,6 +7449,140 @@ export class PaintEngine {
    * adjustment source) must not have. Off by default: sampling is the path
    * that breaks silently when it's wrong.
    */
+  // ── Saved selections (v0.194.0; Photoshop's Select › Save / Load Selection) ──
+  // Named binary masks kept with the document. `rle` caches the stored form
+  // (cleared when a canvas change rewrites the mask).
+  private savedSelections: { id: string; name: string; mask: Uint8Array; rle?: string }[] = [];
+
+  /** Names and ids, in save order (the UI list). */
+  savedSelectionList(): { id: string; name: string }[] {
+    return this.savedSelections.map(({ id, name }) => ({ id, name }));
+  }
+
+  private savedSelectionsChanged(): void {
+    this.options.onSavedSelectionsChanged?.(this.savedSelectionList());
+  }
+
+  /**
+   * Save the current selection under `name`. 'none' without a selection,
+   * 'too-detailed' when it can't be stored compactly. One undo step.
+   */
+  saveSelection(name: string): 'ok' | 'none' | 'too-detailed' {
+    if (!this.selectionBase || !maskHasContent(this.selectionBase)) return 'none';
+    const rle = encodeMaskRle(this.selectionBase);
+    if (rle === null) return 'too-detailed';
+    const entry = { id: `sel-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, mask: this.selectionBase.slice(), rle };
+    this.savedSelections = [...this.savedSelections, entry];
+    this.history.push({
+      bytes: entry.mask.byteLength,
+      undo: () => {
+        this.savedSelections = this.savedSelections.filter((s) => s.id !== entry.id);
+        this.savedSelectionsChanged();
+      },
+      redo: () => {
+        this.savedSelections = [...this.savedSelections, entry];
+        this.savedSelectionsChanged();
+      },
+    });
+    this.savedSelectionsChanged();
+    return 'ok';
+  }
+
+  /** Delete a saved selection. One undo step. */
+  deleteSavedSelection(id: string): void {
+    const idx = this.savedSelections.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    const entry = this.savedSelections[idx];
+    this.savedSelections = this.savedSelections.filter((s) => s.id !== id);
+    this.history.push({
+      bytes: 64,
+      undo: () => {
+        const list = [...this.savedSelections];
+        list.splice(Math.min(idx, list.length), 0, entry);
+        this.savedSelections = list;
+        this.savedSelectionsChanged();
+      },
+      redo: () => {
+        this.savedSelections = this.savedSelections.filter((s) => s.id !== id);
+        this.savedSelectionsChanged();
+      },
+    });
+    this.savedSelectionsChanged();
+  }
+
+  /** Load a saved selection, combined with the current one by `mode` (the
+   *  selection strip's New / Add / Subtract / Intersect). One undo step. */
+  loadSelection(id: string, mode: SelMode = 'replace'): boolean {
+    const entry = this.savedSelections.find((s) => s.id === id);
+    if (!entry || this.contextLost) return false;
+    if (!entry.rle) entry.rle = encodeMaskRle(entry.mask) ?? undefined;
+    return this.applySelectionRegion(entry.mask, mode, entry.rle);
+  }
+
+  /** Combine `region` (binary, doc-sized) with the selection by `mode` and
+   *  commit it as one undo step. Recorded with its run lengths so a replay
+   *  doesn't depend on the saved list. */
+  private applySelectionRegion(region: Uint8Array, mode: SelMode, rle?: string): boolean {
+    const { width: w, height: h } = this.doc;
+    if (region.length !== w * h) return false;
+    const base = mode !== 'replace' ? this.selectionBase : null;
+    const mask = new Uint8Array(w * h);
+    if (base && mode !== 'intersect') mask.set(base);
+    for (let m = 0; m < mask.length; m++) {
+      const hit = region[m] === 1;
+      if (mode === 'intersect') mask[m] = base && base[m] && hit ? 1 : 0;
+      else if (hit) mask[m] = mode === 'subtract' ? 0 : 1;
+    }
+    const code = rle ?? encodeMaskRle(region);
+    if (code) this.record('loadSelection', { rle: code, mode });
+    const before = this.snapshotMask();
+    if (maskHasContent(mask)) {
+      this.selectionBase = mask;
+      this.selectionWorking = null;
+      this.uploadSelectionMask(mask, true);
+      this.options.onSelectionChanged?.(true);
+    } else {
+      this.selectionBase = null;
+      this.selectionWorking = null;
+      this.options.onSelectionChanged?.(false);
+    }
+    this.pushSelectionHistory(before, this.snapshotMask());
+    this.options.onNeedsRender?.();
+    return true;
+  }
+
+  /** Saved selections in their stored form (document metadata). */
+  savedSelectionsForSave(): StoredSavedSelection[] | undefined {
+    if (this.savedSelections.length === 0) return undefined;
+    const { width: w, height: h } = this.doc;
+    const out: StoredSavedSelection[] = [];
+    for (const s of this.savedSelections) {
+      if (!s.rle) s.rle = encodeMaskRle(s.mask) ?? undefined;
+      if (s.rle) out.push({ id: s.id, name: s.name, w, h, rle: s.rle });
+    }
+    return out;
+  }
+
+  /** Restore saved selections from a document (no undo step). Entries saved
+   *  at another canvas size are skipped rather than misplaced. */
+  setSavedSelections(stored: readonly StoredSavedSelection[] | undefined): void {
+    const { width: w, height: h } = this.doc;
+    this.savedSelections = [];
+    for (const s of stored ?? []) {
+      if (s.w !== w || s.h !== h) continue;
+      const mask = decodeMaskRle(s.rle, w, h);
+      if (mask) this.savedSelections.push({ id: s.id, name: s.name, mask, rle: s.rle });
+    }
+    this.savedSelectionsChanged();
+  }
+
+  /** The visible picture as raw pixels in the layer pixel format (premultiplied,
+   *  doc orientation) — what the wand's "Sample all layers" matches against. */
+  private readCompositePixels(surface = false): Uint8Array | Float32Array {
+    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, surface);
+    return this.readFramebuffer(this.scratchFramebuffer, this.doc.width, this.doc.height);
+  }
+
   compositeToCanvas(opts?: { surface?: boolean }): HTMLCanvasElement | null {
     if (this.contextLost) return null;
     this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, opts?.surface ?? false);

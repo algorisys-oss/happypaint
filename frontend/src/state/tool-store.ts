@@ -96,6 +96,9 @@ const [state, setState] = createStore<{
   /** Magic wand: flood the connected region (true) vs every matching pixel in
    *  the layer (false). */
   selectContiguous: boolean;
+  /** Magic wand: match the visible composite (Photoshop's Sample All Layers)
+   *  instead of the active layer (v0.194.0). */
+  selectSampleAll: boolean;
   /** Paint the gradient the other way round (Photoshop's Reverse checkbox). */
   gradientReverse: boolean;
   /** What a Gradient drag makes (v0.188.0): 'pixels' paints into the layer
@@ -167,6 +170,7 @@ const [state, setState] = createStore<{
   fillShapeMode: false,
   selectTolerance: 0.15,
   selectContiguous: true,
+  selectSampleAll: false,
   selectMode: 'replace',
   gradientReverse: false,
   // Pixels by default: the tool keeps doing what it always did until asked.
@@ -350,4 +354,9 @@ export function setSelectTolerance(tolerance: number): void {
 
 export function toggleSelectContiguous(on?: boolean): void {
   setState('selectContiguous', (current) => on ?? !current);
+}
+
+/** Magic wand: sample all layers (the visible picture) vs the active layer. */
+export function toggleSelectSampleAll(on?: boolean): void {
+  setState('selectSampleAll', (current) => on ?? !current);
 }

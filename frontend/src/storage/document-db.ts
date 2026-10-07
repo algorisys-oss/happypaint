@@ -1,5 +1,6 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode, LayerColor, SmartFilter } from '../engine/layer';
+import type { StoredSavedSelection } from '../engine/selection/saved-selection';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
@@ -204,6 +205,8 @@ export interface StoredDocMeta {
   animation?: StoredAnimation;
   /** Drawing guides (docs/rulers-guides-spec.md); absent = never set up. */
   guides?: StoredGuides;
+  /** Saved selections (v0.194.0): named binary masks as run lengths. */
+  savedSelections?: StoredSavedSelection[];
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */

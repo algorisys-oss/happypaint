@@ -1,5 +1,6 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode, LayerColor, SmartFilter } from '../engine/layer';
+import type { StoredSavedSelection } from '../engine/selection/saved-selection';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
@@ -67,6 +68,8 @@ export interface HappyPaintMeta {
   /** Drawing guides (docs/rulers-guides-spec.md); absent = never set up.
    *  Additive JSON — older readers ignore it (no format version bump). */
   guides?: StoredGuides;
+  /** Saved selections (v0.194.0); additive JSON, no version bump. */
+  savedSelections?: StoredSavedSelection[];
   createdAt?: number;
   updatedAt: number;
 }
@@ -151,6 +154,8 @@ interface Manifest {
     /** Drawing guides (docs/rulers-guides-spec.md); additive JSON, no version
      *  bump — an older reader simply ignores the key. */
     guides?: StoredGuides;
+    /** Saved selections (v0.194.0); additive JSON. */
+    savedSelections?: StoredSavedSelection[];
     createdAt: number;
     updatedAt: number;
   };
@@ -294,7 +299,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, animation: meta.animation, guides: meta.guides,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections,
       createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
     },
     thumbnail: thumb,
@@ -363,7 +368,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, animation: d.animation, guides: d.guides,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections,
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
       createdAt: d.createdAt, updatedAt: d.updatedAt,
     },

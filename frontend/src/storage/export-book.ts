@@ -47,6 +47,7 @@ export async function exportBook(
         paper: meta.paper,
         animation: meta.animation,
         guides: meta.guides,
+        savedSelections: meta.savedSelections,
         updatedAt: meta.updatedAt,
       },
       nodes,

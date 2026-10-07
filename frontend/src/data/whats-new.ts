@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.194.0',
+    date: '2026-10-07',
+    title: 'Saved selections and Sample all layers',
+    items: [
+      'Save a selection under a name and load it back any time, alone or combined with the current one. Saved selections stay with the document.',
+      'The Magic Wand can now Sample all layers, selecting by the picture as you see it.',
+    ],
+  },
+  {
     version: '0.193.0',
     date: '2026-10-07',
     title: 'Photoshop round trips keep adjustments and fills',

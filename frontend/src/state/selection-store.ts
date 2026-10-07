@@ -16,6 +16,10 @@ export interface SelectionHandler {
   /** Round jagged edges by N doc px. */
   smooth(px: number): void;
   clear(): void;
+  /** Saved selections (v0.194.0): store / recall / forget a named selection. */
+  save(name: string): 'ok' | 'none' | 'too-detailed';
+  load(id: string, mode: 'replace' | 'add' | 'subtract' | 'intersect'): void;
+  deleteSaved(id: string): void;
 }
 
 /** Default Expand/Contract/Smooth amount, doc px. */
@@ -25,6 +29,8 @@ export const SELECTION_REFINE_MAX = 200;
 
 const [state, setState] = createStore({
   active: false,
+  /** Saved selections of the open document (v0.194.0), names only. */
+  saved: [] as { id: string; name: string }[],
   feather: 0,
   /**
    * How far Expand / Contract / Smooth move the edge, in document pixels.
@@ -49,6 +55,14 @@ export function registerSelectionHandler(h: SelectionHandler | null): void {
 export function setSelectionActive(active: boolean): void {
   setState('active', active);
 }
+
+/** The document's saved selections (names), pushed by the engine. */
+export function setSavedSelectionList(list: { id: string; name: string }[]): void {
+  setState('saved', list);
+}
+export const saveSelection = (name: string): 'ok' | 'none' | 'too-detailed' => handler?.save(name) ?? 'none';
+export const loadSavedSelection = (id: string, mode: 'replace' | 'add' | 'subtract' | 'intersect'): void => handler?.load(id, mode);
+export const deleteSavedSelection = (id: string): void => handler?.deleteSaved(id);
 
 export function selectAll(): void {
   handler?.selectAll();

@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.194.0](0.194.0.md) — Saved selections and Sample all layers
 - [0.193.0](0.193.0.md) — Photoshop round trips keep adjustments and fills
 - [0.192.1](0.192.1.md) — What's New catches up
 - [0.192.0](0.192.0.md) — Canvas scrollbars

@@ -198,7 +198,7 @@ import type { RecordingMeta } from '../../storage/recording-db';
 import { fileLayersToInitial, prepareCommands } from '../../storage/recording-replay';
 import { canExportMp4, ExportAborted, renderToGif, renderToMp4, renderToWebm } from '../../storage/video-export';
 import { patchReplay, registerReplayController, replayState } from '../../state/replay-store';
-import { registerSelectionHandler, setSelectionActive } from '../../state/selection-store';
+import { registerSelectionHandler, setSavedSelectionList, setSelectionActive } from '../../state/selection-store';
 import {
   adjustmentsState,
   applySampledColor,
@@ -297,6 +297,8 @@ interface PaintCanvasProps {
   /** Persistence identity; strokes autosave to this IndexedDB document. */
   documentId: string;
   initialLayers?: InitialNode[];
+  /** The document's saved selections (v0.194.0), restored after the engine starts. */
+  savedSelections?: import('../../engine/selection/saved-selection').StoredSavedSelection[];
   /** Fired after a canvas resize so the editor can reflow its size props. */
   onDocResized?: (width: number, height: number) => void;
   /**
@@ -844,6 +846,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      */
     let restoringPixels = false;
 
+    let restoringSavedSelections = false;
     const engine = new PaintEngine(canvas, {
       // Read ONCE, at construction — this engine belongs to this document for
       // its whole life, and every save addresses `engine.documentId`. See the
@@ -902,6 +905,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         })();
       },
       onSelectionChanged: setSelectionActive,
+      onSavedSelectionsChanged: (list) => {
+        setSavedSelectionList(list);
+        if (!restoringSavedSelections) scheduleSave();
+      },
       onDocSizeChanged: (w, h) => {
         // Bubble the new dimensions up so the editor reflows its size props
         // (status bar, overlays, save meta), then re-fit the reframed canvas.
@@ -911,6 +918,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
     });
     registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo() });
+    // Saved selections come back with the document; restoring them is not an
+    // edit, so it must not schedule a save.
+    restoringSavedSelections = true;
+    engine.setSavedSelections(props.savedSelections);
+    restoringSavedSelections = false;
 
     setActiveColorDepth(engine.colorDepth);
     onCleanup(() => setActiveColorDepth(null));
@@ -1181,6 +1193,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       grow: (deltaPx) => engine.growSelection(deltaPx),
       smooth: (px) => engine.smoothSelection(px),
       clear: () => engine.deselect(),
+      save: (name) => engine.saveSelection(name),
+      load: (id, mode) => {
+        engine.loadSelection(id, mode);
+        markDirty();
+      },
+      deleteSaved: (id) => engine.deleteSavedSelection(id),
     });
     // ── Recording mode: start/stop the engine's command log; persist on stop. ──
     let recPollTimer: ReturnType<typeof setInterval> | undefined;
@@ -2020,6 +2038,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             paper: ownMeta.paper,
             animation: animationMetaForSave(),
             guides: guidesForSave(),
+            savedSelections: engine.savedSelectionsForSave(),
             updatedAt: Date.now(),
           },
           nodes,
@@ -2186,6 +2205,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             thumbnail,
             animation: animationMetaForSave(),
             guides: guidesForSave(),
+            savedSelections: engine.savedSelectionsForSave(),
             workspace: captureWorkspace(),
           },
           { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
@@ -4606,7 +4626,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (tool === 'select-wand') {
         // Magic wand: one tap selects the matching colour region on the active
         // layer. Shift/Alt add/subtract via the same modifier rules as marquees.
-        engine.selectByColor(p, toolState.selectTolerance, selModeFrom(e), toolState.selectContiguous);
+        engine.selectByColor(p, toolState.selectTolerance, selModeFrom(e), toolState.selectContiguous, toolState.selectSampleAll);
         markDirty();
         return;
       }

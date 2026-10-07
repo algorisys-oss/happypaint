@@ -161,6 +161,8 @@ interface LoadedDoc {
   animation?: import('../storage/document-db').StoredAnimation;
   /** Drawing guides (absent = never set up). */
   guides?: import('../storage/document-db').StoredGuides;
+  /** Saved selections (v0.194.0). */
+  savedSelections?: import('../engine/selection/saved-selection').StoredSavedSelection[];
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -315,6 +317,7 @@ async function applyLoadedDoc(
     background: stored.meta.background,
     animation: stored.meta.animation,
     guides: stored.meta.guides,
+    savedSelections: stored.meta.savedSelections,
     layers,
     workspace: stored.meta.workspace,
     projectId: stored.meta.projectId ?? undefined,
@@ -1318,6 +1321,7 @@ const Editor: Component = () => {
                   background={doc().background}
                   documentId={doc().id}
                   initialLayers={doc().layers}
+                  savedSelections={doc().savedSelections}
                   workspace={doc().workspace}
                   onDocResized={(w, h) => {
                     const id = loaded()?.id;

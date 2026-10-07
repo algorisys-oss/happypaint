@@ -19,6 +19,8 @@ import ClipboardCopy from 'lucide-solid/icons/clipboard-copy';
 import Scissors from 'lucide-solid/icons/scissors';
 import LayersPlus from 'lucide-solid/icons/layers-plus';
 import Trash2 from 'lucide-solid/icons/trash-2';
+import Bookmark from 'lucide-solid/icons/bookmark';
+import BookmarkPlus from 'lucide-solid/icons/bookmark-plus';
 import BoxSelect from 'lucide-solid/icons/box-select';
 import Contrast from 'lucide-solid/icons/contrast';
 import Droplet from 'lucide-solid/icons/droplet';
@@ -183,6 +185,9 @@ import {
 import { historyState, redo, undo } from '../../state/history-store';
 import {
   clearSelection,
+  deleteSavedSelection,
+  loadSavedSelection,
+  saveSelection,
   contractSelection,
   expandSelection,
   invertSelection,
@@ -223,6 +228,7 @@ import {
   togglePenSnap,
   setGradientOutput,
   toggleSelectContiguous,
+  toggleSelectSampleAll,
   toggleTransformFromCenter,
   toggleTransformUniform,
   toolState,
@@ -1617,6 +1623,9 @@ const Toolbar: Component<{
   docWidth?: number;
   docHeight?: number;
 }> = (props) => {
+  // The saved-selections list (a small popover under its button).
+  const [savedSelOpen, setSavedSelOpen] = createSignal(false);
+  let savedSelBtn: HTMLButtonElement | undefined;
   // Brush panel open-state lives in the ui-store (single source of truth) so the
   // View menu and recording replay can drive it too; `maximized` stays local
   // (purely a toolbar-internal display concern).
@@ -2587,6 +2596,22 @@ const Toolbar: Component<{
         >
           {toolState.selectContiguous ? <Workflow size={ICON_SIZE} /> : <Grid2x2 size={ICON_SIZE} />}
         </button>
+        {/* Photoshop's "Sample All Layers": match what you see, not just the
+            active layer (v0.194.0). */}
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.selectSampleAll }}
+          data-tip={
+            toolState.selectSampleAll
+              ? 'Sample all layers — matching the visible picture (tap for the active layer only)'
+              : 'Active layer only (tap to sample all layers, as you see them)'
+          }
+          aria-label="Sample all layers"
+          aria-pressed={toolState.selectSampleAll}
+          onClick={() => toggleSelectSampleAll()}
+        >
+          <Layers size={ICON_SIZE} />
+        </button>
       </Show>
 
       {/* Gradient — the shape as a labeled dropdown (the old three bare icons
@@ -2717,6 +2742,77 @@ const Toolbar: Component<{
           >
             <X size={ICON_SIZE} />
           </button>
+          {/* Photoshop's Select › Save / Load Selection (v0.194.0): named
+              selections kept with the document. */}
+          <button
+            class="button button--icon"
+            data-tip="Save selection — keep it under a name, with this document"
+            aria-label="Save selection"
+            disabled={!selectionState.active}
+            onClick={() => {
+              const name = prompt('Save selection as', `Selection ${selectionState.saved.length + 1}`)?.trim();
+              if (!name) return;
+              const r = saveSelection(name);
+              if (r === 'too-detailed') flashNotice('That selection is too detailed to save');
+              else if (r === 'ok') flashNotice(`Saved “${name}”`);
+            }}
+          >
+            <BookmarkPlus size={ICON_SIZE} />
+          </button>
+          <button
+            ref={savedSelBtn}
+            class="button button--icon"
+            classList={{ 'is-active': savedSelOpen() }}
+            data-tip="Saved selections — load one (with the New / Add / Subtract / Intersect mode above)"
+            aria-label="Saved selections"
+            aria-haspopup="menu"
+            disabled={selectionState.saved.length === 0}
+            onClick={() => setSavedSelOpen(!savedSelOpen())}
+          >
+            <Bookmark size={ICON_SIZE} />
+          </button>
+          <Show when={savedSelOpen()}>
+            <Portal>
+              <div class="saved-sel__backdrop" onClick={() => setSavedSelOpen(false)}>
+                <div
+                  class="saved-sel__menu"
+                  role="menu"
+                  aria-label="Saved selections"
+                  style={(() => {
+                    const r = savedSelBtn?.getBoundingClientRect();
+                    return r ? { left: `${Math.min(r.left, window.innerWidth - 240)}px`, top: `${r.bottom + 6}px` } : {};
+                  })()}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <For each={selectionState.saved}>
+                    {(sel) => (
+                      <div class="saved-sel__row">
+                        <button
+                          class="saved-sel__name"
+                          role="menuitem"
+                          onClick={() => {
+                            loadSavedSelection(sel.id, toolState.selectMode);
+                            setSavedSelOpen(false);
+                          }}
+                        >
+                          {sel.name}
+                        </button>
+                        <button
+                          class="button button--icon saved-sel__delete"
+                          aria-label={`Delete saved selection ${sel.name}`}
+                          data-tip="Delete"
+                          onClick={() => deleteSavedSelection(sel.id)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                  <div class="saved-sel__hint">Loads with the selection mode: {toolState.selectMode === 'replace' ? 'New' : toolState.selectMode.charAt(0).toUpperCase() + toolState.selectMode.slice(1)}</div>
+                </div>
+              </div>
+            </Portal>
+          </Show>
         </div>
         {/* What to DO with the selection (round 21: copy/paste a lasso'd part
             "still hasn't been added" — it had, but only as Ctrl+C/V and the
