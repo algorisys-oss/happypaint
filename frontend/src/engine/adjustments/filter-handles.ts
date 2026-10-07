@@ -17,7 +17,7 @@ import { MAX_BLUR_PINS, type AdjustmentKind, type AdjustmentParams, type BlurPin
  *  - reaches are fractions of the shorter side (`extent` of HALF of it).
  */
 
-export type HandleId = 'center' | 'reach' | 'focus' | 'falloff' | 'rotate' | 'rx' | 'ry' | 'inner' | `pin:${number}`;
+export type HandleId = 'center' | 'reach' | 'focus' | 'falloff' | 'rotate' | 'rx' | 'ry' | 'inner' | 'start' | 'end' | `pin:${number}`;
 
 export interface FilterHandle {
   id: HandleId;
@@ -44,8 +44,20 @@ const ELLIPTIC = new Set<AdjustmentKind>(['iris-blur', 'spin-blur']);
 const ROTATE_SCREEN_PX = 120;
 
 export function hasHandles(kind: AdjustmentKind): boolean {
-  return CENTRED.has(kind) || kind === 'field-blur';
+  return CENTRED.has(kind) || kind === 'field-blur' || kind === 'gradient-fill';
 }
+
+/** A gradient fill's ramp ends in doc px (params are doc fractions). */
+function gradEnds(p: AdjustmentParams, doc: Size): { a: Pt; b: Pt } {
+  return {
+    a: { x: (p.gradAX ?? 0.5) * doc.width, y: (p.gradAY ?? 0) * doc.height },
+    b: { x: (p.gradBX ?? 0.5) * doc.width, y: (p.gradBY ?? 1) * doc.height },
+  };
+}
+
+/** Ramp ends may sit off the canvas (a gradient that starts outside it), but
+ *  not absurdly far: a doc fraction in −1..2. */
+const clampEnd = (v: number) => Math.max(-1, Math.min(2, v));
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const rad = (deg: number) => (deg * Math.PI) / 180;
@@ -80,6 +92,10 @@ function irisRadii(p: AdjustmentParams, half: number) {
 export function filterHandles(kind: AdjustmentKind, p: AdjustmentParams, doc: Size, docPerScreen: number): FilterHandle[] {
   if (kind === 'field-blur') {
     return (p.pins ?? []).map((q, i) => ({ id: `pin:${i}` as HandleId, x: q.x * doc.width, y: q.y * doc.height }));
+  }
+  if (kind === 'gradient-fill') {
+    const { a, b } = gradEnds(p, doc);
+    return [{ id: 'start', ...a }, { id: 'end', ...b }];
   }
   if (!CENTRED.has(kind)) return [];
   const { c, u, n, minSide, half } = frame(p, doc);
@@ -143,6 +159,8 @@ export function dragFilterHandle(
     return { pins };
   }
   if (id === 'center') return { centerX: clamp01(pt.x / doc.width), centerY: clamp01(pt.y / doc.height) };
+  if (id === 'start') return { gradAX: clampEnd(pt.x / doc.width), gradAY: clampEnd(pt.y / doc.height) };
+  if (id === 'end') return { gradBX: clampEnd(pt.x / doc.width), gradBY: clampEnd(pt.y / doc.height) };
   const { c, u, n, minSide, half } = frame(p, doc);
   const d = { x: pt.x - c.x, y: pt.y - c.y };
   switch (id) {
@@ -203,6 +221,14 @@ export function pressEmpty(
     const pin = { x: clamp01(pt.x / doc.width), y: clamp01(pt.y / doc.height), blur };
     return { patch: { pins: [...pins, pin] }, handle: `pin:${pins.length}` };
   }
+  if (kind === 'gradient-fill') {
+    // Re-drag the ramp from here, as the Gradient tool would: both ends start
+    // at the press and the end follows the drag.
+    return {
+      patch: { ...dragFilterHandle(p, doc, 'start', pt), ...dragFilterHandle(p, doc, 'end', pt) },
+      handle: 'end',
+    };
+  }
   if (!CENTRED.has(kind)) return null;
   return { patch: dragFilterHandle(p, doc, 'center', pt), handle: 'center' };
 }
@@ -219,6 +245,17 @@ function ellipse(c: Pt, u: Pt, n: Pt, rx: number, ry: number): Pt[] {
 
 /** Lines and outlines that show the filter's shape, in document px. */
 export function filterGuides(kind: AdjustmentKind, p: AdjustmentParams, doc: Size): Guide[] {
+  if (kind === 'gradient-fill') {
+    const { a, b } = gradEnds(p, doc);
+    const out: Guide[] = [{ type: 'poly', pts: [a, b], closed: false, dashed: false }];
+    // Radial, Angle and Diamond are about the start point: show their reach.
+    const shape = p.gradShape ?? 'linear';
+    if (shape === 'radial' || shape === 'angle' || shape === 'diamond') {
+      const r = Math.hypot(b.x - a.x, b.y - a.y);
+      out.push({ type: 'poly', pts: ellipse(a, { x: 1, y: 0 }, { x: 0, y: 1 }, r, r), closed: true, dashed: true });
+    }
+    return out;
+  }
   const { c, u, n, minSide, half } = frame(p, doc);
   if (kind === 'twirl' || kind === 'pinch') {
     const r = (p.extent ?? 0.8) * half;

@@ -117,7 +117,9 @@ import {
   setCanvasResizeRect,
 } from '../../state/canvas-resize-store';
 import { canvasHandlePoints, dragCanvasRect, type CanvasHandle, type CanvasRect } from '../../utils/canvas-resize';
-import { gradientColors, gradientEndpoints } from '../../utils/gradient';
+import { resolveStops, reverseStops } from '../../utils/gradient';
+import { defaultEnds, fillParamsFromTool, MIN_RAMP_PX, rampLength } from '../../utils/gradient-fill';
+import { gradientState } from '../../state/gradient-store';
 import {
   activeLayerClearBlock,
   addPathObject,
@@ -145,6 +147,8 @@ import {
   setDocumentSize,
   previewAdjustmentParams,
   commitAdjustmentParams,
+  createFillLayer,
+  settleAdjustmentParams,
 } from '../../state/document-store';
 import { allFonts, ensureFontReady, setTextStyle, textState } from '../../state/text-store';
 import { htmlToRuns, plainToHtml, runsToHtml } from '../../utils/rich-text-html';
@@ -781,6 +785,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       handle: HandleId;
       cur: AdjustmentParams;
       before: AdjustmentParams;
+      /** The Gradient tool's Fill-layer mode made this layer on press: its
+       *  creation is the undo step, so the release settles, not commits. */
+      created?: boolean;
     } | null = null;
     const applyFilterPatch = (patch: Partial<AdjustmentParams>) => {
       if (!filterDrag) return;
@@ -1881,6 +1888,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const id = engine.createAdjustmentLayer(kind);
         markDirty();
         return id;
+      },
+      createFillLayer: (kind, params) => {
+        const id = engine.createFillLayer(kind, params);
+        markDirty();
+        return id;
+      },
+      settleAdjustmentParams: (id, params) => {
+        engine.settleAdjustmentParams(id, params);
+        markDirty();
       },
       previewAdjustmentParams: (id, params) => {
         engine.previewAdjustmentParams(id, params);
@@ -4487,14 +4503,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     /**
-     * Push the live gradient to the engine, resolving the toolbar's preset and
-     * Reverse toggle. Reverse simply swaps the endpoints — the shader's ramp
-     * inverts on its own (see `utils/gradient.ts`).
+     * Push the live gradient to the engine: the Colour panel's shape and stops
+     * (Fg/Bg stops resolved against the header swatches now), and the toolbar's
+     * Reverse. Reverse mirrors the stops rather than swapping the endpoints, so
+     * a radial's centre stays where the drag started (see `utils/gradient.ts`).
      */
     const paintGradient = (from: SelPoint, to: SelPoint) => {
-      const { color, color2 } = gradientColors(toolState.gradientMode, currentHex(), backgroundHex());
-      const [a, b] = gradientEndpoints(from, to, toolState.gradientReverse);
-      engine.updateGradient(a, b, color, color2);
+      const stops = toolState.gradientReverse ? reverseStops(gradientState.stops) : gradientState.stops;
+      engine.updateGradient(from, to, gradientState.shape, resolveStops(stops, currentHex(), backgroundHex()));
     };
 
     /**
@@ -5319,7 +5335,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             }
             return;
           }
-          const empty = hit ? null : ft.layerId && ft.kind !== 'field-blur' ? null : pressEmpty(ft.kind, ft.params, docSize(), at);
+          // A selected Gradient fill under the Gradient tool re-drags its ramp
+          // from an empty press (Photoshop's live gradient), as Field Blur adds a pin.
+          const claimsEmpty = ft.kind === 'field-blur' || (ft.kind === 'gradient-fill' && toolState.tool === 'gradient');
+          const empty = hit ? null : ft.layerId && !claimsEmpty ? null : pressEmpty(ft.kind, ft.params, docSize(), at);
           const handle = hit ?? empty?.handle;
           if (handle) {
             filterDrag = { layerId: ft.layerId, handle, cur: { ...ft.params }, before: { ...ft.params } };
@@ -5567,6 +5586,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             shapeCtx = { kind: 'smudge', size: smSize, opacity: strength, color: null, dab, sym };
             shapePts = [p];
             armShapeHold();
+          }
+          markDirty();
+          return;
+        }
+        if (tool === 'gradient' && toolState.gradientOutput === 'fill') {
+          // Fill-layer mode: the press makes a Gradient fill layer from the
+          // tool's shape and stops, and the drag sets its end — the same
+          // handle drag that edits it afterwards.
+          const at = toDocRaw(e.clientX, e.clientY);
+          const params = fillParamsFromTool(
+            { shape: gradientState.shape, stops: gradientState.stops, reverse: toolState.gradientReverse },
+            currentHex(), backgroundHex(), at, at, docSize(),
+          );
+          const id = createFillLayer('gradient-fill', params);
+          if (id) {
+            const cur = JSON.parse(JSON.stringify(params)) as AdjustmentParams;
+            filterDrag = { layerId: id, handle: 'end', cur, before: cur, created: true };
+            pushRecent(currentHex());
           }
           markDirty();
           return;
@@ -5978,7 +6015,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (filterDrag) {
           // A session commits on Apply; an adjustment layer takes one undo
           // step per drag, like its sliders.
-          if (filterDrag.layerId) commitAdjustmentParams(filterDrag.layerId, filterDrag.before, filterDrag.cur);
+          if (filterDrag.layerId && filterDrag.created) {
+            // A click, not a drag: give the new fill a ramp across the canvas.
+            let cur = filterDrag.cur;
+            if (rampLength(cur, docSize()) < MIN_RAMP_PX) cur = { ...cur, ...defaultEnds(cur.gradShape ?? 'linear') };
+            settleAdjustmentParams(filterDrag.layerId, cur);
+          } else if (filterDrag.layerId) {
+            commitAdjustmentParams(filterDrag.layerId, filterDrag.before, filterDrag.cur);
+          }
           filterDrag = null;
           return;
         }

@@ -80,6 +80,7 @@ import {
   maskFromSelection,
   selectFromMask,
   createAdjustmentLayer,
+  createFillLayer,
   stampVisible,
   flattenImage,
   previewAdjustmentParams,
@@ -119,6 +120,12 @@ import { nodeContains } from '../../engine/layer-tree';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
 import { ADJUSTMENT_LABELS, ADJUSTMENT_SECTIONS, adjustmentSectionOf, adjustmentsState, editSmartFilter, startAdjustment } from '../../state/adjustments-store';
+import { gradientState } from '../../state/gradient-store';
+import { backgroundHex, currentHex } from '../../state/color-store';
+import { toolState } from '../../state/tool-store';
+import { revealColorPanel } from '../../state/reveal-color-panel';
+import { defaultEnds, fillParamsFromTool } from '../../utils/gradient-fill';
+import { drawGradientFillThumb } from '../color-picker/gradient-preview';
 import type { SmartFilter } from '../../engine/layer';
 import CategoryMenu, { type MenuSection, adjustmentSections } from '../adjustments/adjustment-menu';
 import BlurPins from '../adjustments/blur-pins';
@@ -505,6 +512,23 @@ const ADJUSTMENT_LAYER_SECTIONS = ADJUSTMENT_SECTIONS.map((s) => ({
 /** Re-editable parameters for the selected adjustment layer. Every edit previews
  *  live (no history); each gesture commits once (one undo step). `before` is
  *  captured at gesture start so undo restores the pre-drag state. */
+/**
+ * A Gradient fill layer above the active layer, from the Gradient tool's
+ * current shape, stops and Reverse, spanning the canvas (`defaultEnds`). The
+ * Colour panel opens on it, since that is where its stops are edited.
+ */
+function addGradientFillLayer(): void {
+  const shape = gradientState.shape;
+  const params = {
+    ...fillParamsFromTool(
+      { shape, stops: gradientState.stops, reverse: toolState.gradientReverse },
+      currentHex(), backgroundHex(), { x: 0, y: 0 }, { x: 0, y: 0 }, { width: 1, height: 1 },
+    ),
+    ...defaultEnds(shape),
+  };
+  if (createFillLayer('gradient-fill', params)) revealColorPanel();
+}
+
 const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) => {
   const spec = () => ADJUSTMENT_LAYERS.find((a) => a.kind === props.node().adjustmentKind);
   const params = (): AdjustmentParams => props.node().adjustmentParams ?? {};
@@ -522,7 +546,17 @@ const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) => {
 
   return (
     <div class="layer-panel__adjust">
-      <div class="layer-panel__adjust-title">{spec()?.label ?? 'Adjustment'}</div>
+      <div class="layer-panel__adjust-title">
+        {spec()?.label ?? (props.node().adjustmentKind ? ADJUSTMENT_LABELS[props.node().adjustmentKind!] : undefined) ?? 'Unknown adjustment'}
+      </div>
+
+      {/* Gradient fill: its stops, shape and Reverse are edited in the Colour
+          panel (the gradient's home), keeping this panel about layers. */}
+      <Show when={props.node().adjustmentKind === 'gradient-fill'}>
+        <button class="button layer-panel__fill-edit" onClick={() => revealColorPanel()}>
+          Edit gradient…
+        </button>
+      </Show>
 
       {/* Curves: reuse the brush response-curve editor (commit on drag release). */}
       <Show when={props.node().adjustmentKind === 'curves'}>
@@ -1184,10 +1218,17 @@ function deleteSelected(): void {
  */
 const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
   let ref: HTMLCanvasElement | undefined;
+  const isGradientFill = () => props.node.adjustmentKind === 'gradient-fill';
   createEffect(() => {
     void documentState.contentVersion; // re-run when pixels change
     void props.node.hasMask; // …and when a mask is added or removed
     const { width, height } = thumbSize();
+    // A Gradient fill has no pixels of its own (it is generated): draw its ramp.
+    if (isGradientFill() && !props.mask) {
+      const ctx = ref?.getContext('2d');
+      if (ctx) drawGradientFillThumb(ctx, width, height, JSON.parse(JSON.stringify(props.node.adjustmentParams ?? {})));
+      return;
+    }
     const pixels = layerThumbnail(props.node.id, width, height, !!props.mask);
     const ctx = ref?.getContext('2d');
     if (pixels && ctx) ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
@@ -1232,13 +1273,19 @@ const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
       title={
         props.mask
           ? 'Layer mask — click to paint on the mask (black hides, white reveals) · Ctrl/⌘-click: selection from mask'
-          : props.node.hasMask
-            ? 'Layer content — click to paint on the layer · Ctrl/⌘-click: select layer pixels'
-            : 'Ctrl/⌘-click: select layer pixels (+Shift add · +Alt subtract)'
+          : isGradientFill()
+            ? 'Gradient fill — double-click to edit its stops in the Colour panel · drag its ends on the canvas'
+            : props.node.hasMask
+              ? 'Layer content — click to paint on the layer · Ctrl/⌘-click: select layer pixels'
+              : 'Ctrl/⌘-click: select layer pixels (+Shift add · +Alt subtract)'
       }
       aria-label={props.mask ? 'Layer mask thumbnail' : 'Layer thumbnail'}
       aria-pressed={props.node.hasMask ? targeted() : undefined}
       onClick={onClick}
+      onDblClick={() => {
+        // Photoshop: double-click a fill layer's thumbnail to edit it.
+        if (isGradientFill() && !props.mask) revealColorPanel();
+      }}
     />
   );
 };
@@ -2135,6 +2182,17 @@ const LayerPanel: Component = () => {
                       }}
                     >
                       Add adjustment layer…
+                    </button>
+                    {/* Photoshop's New Fill Layer › Gradient, seeded from the
+                        Gradient tool's shape and stops; edited in the Colour panel. */}
+                    <button
+                      class="layer-panel__adjust-menu-item"
+                      onClick={() => {
+                        setMoreMenu(false);
+                        addGradientFillLayer();
+                      }}
+                    >
+                      New fill layer: Gradient
                     </button>
                     <div class="layer-panel__adjust-menu-divider" />
                     <button

@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.188.0](0.188.0.md) — Gradient shapes, stops, presets and fill layers
 - [0.187.3](0.187.3.md) — Off-canvas art comes back whole
 - [0.187.2](0.187.2.md) — Brush panel back on screen
 - [0.187.1](0.187.1.md) — Pinned rulers, folding floating panels

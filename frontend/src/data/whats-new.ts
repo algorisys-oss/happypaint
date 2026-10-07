@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.188.0',
+    date: '2026-10-07',
+    title: 'Gradient shapes, stops and fill layers',
+    items: [
+      'The Gradient tool now paints Linear, Radial, Angle, Reflected and Diamond gradients.',
+      'Its colours live in the Colour panel while the tool is active: add, move and delete stops, slide midpoints, and give each stop its own opacity.',
+      'Gradient fill layers: switch the tool to Fill layer and drag, and the gradient stays editable. Drag its ends on the canvas or change its colours any time.',
+      'Save your own gradient presets next to the built-in Foreground to Transparent and Foreground to Background.',
+    ],
+  },
+  {
     version: '0.187.2',
     date: '2026-10-04',
     title: 'Brush panel back on screen',

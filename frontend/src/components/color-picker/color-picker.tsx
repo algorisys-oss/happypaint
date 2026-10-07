@@ -15,6 +15,9 @@ import type { HarmonyType, PickerMode } from '../../state/color-store';
 import { hsvToHex, hsvToRgb01 } from '../../engine/color/color';
 import { PaletteSwatchGrid } from '../palette-panel/palette-panel';
 import { togglePalettes } from '../../state/ui-store';
+import { toolState } from '../../state/tool-store';
+import GradientSection from './gradient-section';
+import { activeGradientFillId } from '../../state/gradient-target';
 
 /**
  * ColorPicker — switchable HSV pickers (Square SV+hue, hue Wheel, Sliders) plus
@@ -278,6 +281,12 @@ const ColorPicker: Component = () => {
 
   return (
     <div class="color-picker">
+      {/* The Gradient tool's options live here, not in another panel (round 25):
+          shown first while that tool is active, gone the moment you switch —
+          and whenever a Gradient fill layer is selected, which it then edits. */}
+      <Show when={toolState.tool === 'gradient' || activeGradientFillId() !== null}>
+        <GradientSection />
+      </Show>
       <div class="color-picker__modes" role="group" aria-label="Picker style">
         <For each={MODES}>
           {(m) => (

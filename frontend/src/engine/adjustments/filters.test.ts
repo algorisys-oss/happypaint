@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultParams, fieldBlurMax, isIdentity, readsBackdrop, type AdjustmentKind } from './adjustment-renderer';
+import { defaultParams, fieldBlurMax, isFillKind, isIdentity, isKnownAdjustmentKind, readsBackdrop, type AdjustmentKind } from './adjustment-renderer';
+import { isSmartFilterKind } from '../layer';
 import {
   ADJUSTMENT_KINDS,
   ADJUSTMENT_LABELS,
@@ -142,8 +143,10 @@ describe('sectioned filter menu', () => {
     expect(ADJUSTMENT_KINDS).toEqual(seen);
   });
 
-  test('the menu lists every kind except Screentone (an adjustment layer only)', () => {
-    const all = Object.keys(ADJUSTMENT_LABELS).filter((k) => k !== 'tone').sort();
+  test('the menu lists every kind except Screentone (an adjustment layer only) and the fill layers', () => {
+    const all = Object.keys(ADJUSTMENT_LABELS)
+      .filter((k) => k !== 'tone' && !isFillKind(k as AdjustmentKind))
+      .sort();
     expect([...ADJUSTMENT_KINDS].sort()).toEqual(all);
   });
 
@@ -203,5 +206,57 @@ describe('every menu kind is wired end to end', () => {
   test('a lens flare lands on a Screen layer', () => {
     const engine = read('engine/paint-engine.ts');
     expect(engine).toMatch(/kind === 'lens-flare'\) newLayer\.blendMode = 'screen'/);
+  });
+});
+
+/**
+ * Fill layers (v0.188.0) are layers, not filters: they must never surface as a
+ * destructive adjustment or a smart filter, never read the backdrop, and never
+ * count as an identity (a generator's "identity" would copy the source).
+ */
+describe('gradient fill is a fill layer, not a filter', () => {
+  const renderer = read('engine/adjustments/adjustment-renderer.ts');
+
+  test('classified as a fill kind', () => {
+    expect(isFillKind('gradient-fill')).toBe(true);
+    expect(isFillKind('gradient-map')).toBe(false);
+  });
+
+  test('not in the destructive menu, not a smart filter', () => {
+    expect(ADJUSTMENT_KINDS).not.toContain('gradient-fill');
+    expect(isSmartFilterKind('gradient-fill')).toBe(false);
+  });
+
+  test('generated: no backdrop read, never an identity, compiles its own program', () => {
+    const p = defaultParams('gradient-fill');
+    expect(readsBackdrop('gradient-fill', p)).toBe(false);
+    expect(isIdentity('gradient-fill', p)).toBe(false);
+    expect(renderer.includes(`'gradient-fill': createProgram(`)).toBe(true);
+  });
+
+  test('its default is a full-canvas black-to-white ramp, top to bottom', () => {
+    const p = defaultParams('gradient-fill');
+    expect([p.gradAX, p.gradAY, p.gradBX, p.gradBY]).toEqual([0.5, 0, 0.5, 1]);
+    expect(p.fillStops?.map((s) => s.color)).toEqual([[0, 0, 0], [1, 1, 1]]);
+  });
+});
+
+/**
+ * Forward compatibility (v0.188.0): a file from a NEWER version can hold an
+ * adjustment kind this build doesn't know. It must be recognised as unknown,
+ * so the renderer outputs nothing for it (the layer reads as "no change")
+ * instead of running an undefined program.
+ */
+describe('unknown adjustment kinds', () => {
+  test('every kind this build ships is known', () => {
+    for (const k of Object.keys(ADJUSTMENT_LABELS)) expect(isKnownAdjustmentKind(k)).toBe(true);
+  });
+  test('a kind from a future version is not', () => {
+    expect(isKnownAdjustmentKind('pattern-fill-from-the-future')).toBe(false);
+    expect(isKnownAdjustmentKind(undefined)).toBe(false);
+  });
+  test('the renderer bails out on an unknown kind before choosing a program', () => {
+    const renderer = read('engine/adjustments/adjustment-renderer.ts');
+    expect(renderer).toMatch(/if \(!isKnownAdjustmentKind\(kind\)\)/);
   });
 });

@@ -200,3 +200,35 @@ describe('guides drawn on the overlay', () => {
     expect(g.every((s) => s.type === 'poly' && s.closed)).toBe(true);
   });
 });
+
+/**
+ * Gradient fill (v0.188.0): a start and an end handle on the ramp, in doc
+ * fractions. Ends may sit off the canvas (−1..2) — a gradient that starts
+ * outside the picture is normal — but not absurdly far.
+ */
+describe('gradient fill', () => {
+  const p: AdjustmentParams = { gradAX: 0.1, gradAY: 0.25, gradBX: 0.9, gradBY: 0.5 };
+
+  test('has start and end handles at the ramp ends', () => {
+    expect(hasHandles('gradient-fill')).toBe(true);
+    const hs = filterHandles('gradient-fill', p, DOC, 1);
+    expect(hs.map((h) => [h.id, h.x, h.y])).toEqual([['start', 100, 200], ['end', 900, 400]]);
+  });
+
+  test('dragging an end writes doc fractions, allowed a little off the canvas', () => {
+    expect(dragFilterHandle(p, DOC, 'end', { x: 500, y: 200 })).toEqual({ gradBX: 0.5, gradBY: 0.25 });
+    expect(dragFilterHandle(p, DOC, 'start', { x: -200, y: 1000 })).toEqual({ gradAX: -0.2, gradAY: 1.25 });
+    expect(dragFilterHandle(p, DOC, 'start', { x: -5000, y: 9000 })).toEqual({ gradAX: -1, gradAY: 2 });
+  });
+
+  test('a press off the handles restarts the ramp there and drags its end', () => {
+    const r = pressEmpty('gradient-fill', p, DOC, { x: 300, y: 400 })!;
+    expect(r.handle).toBe('end');
+    expect(r.patch).toEqual({ gradAX: 0.3, gradAY: 0.5, gradBX: 0.3, gradBY: 0.5 });
+  });
+
+  test('guides: the ramp line, plus the reach circle for the shapes centred on the start', () => {
+    expect(filterGuides('gradient-fill', { ...p, gradShape: 'linear' }, DOC)).toHaveLength(1);
+    expect(filterGuides('gradient-fill', { ...p, gradShape: 'radial' }, DOC)).toHaveLength(2);
+  });
+});

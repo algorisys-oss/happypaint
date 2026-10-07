@@ -199,7 +199,6 @@ import {
   toggleFillTone,
   setLiquifyMode,
   setLiquifyStrength,
-  setGradientMode,
   setSelectMode,
   setSelectTolerance,
   setSmudgeStrength,
@@ -222,13 +221,13 @@ import {
   togglePenConstrain,
   togglePenFill,
   togglePenSnap,
-  toggleGradientReverse,
+  setGradientOutput,
   toggleSelectContiguous,
   toggleTransformFromCenter,
   toggleTransformUniform,
   toolState,
 } from '../../state/tool-store';
-import type { LiquifyMode } from '../../state/tool-store';
+import type { GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { MAX_SIDES, MIN_SIDES } from '../../engine/stroke/shape-tool';
 import {
   combosFor,
@@ -269,6 +268,9 @@ import {
 import { setPathMenuAt } from '../../state/path-ops-store';
 import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, dockTabDropSide, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
+import { gradientTarget } from '../../state/gradient-target';
+import { revealColorPanel } from '../../state/reveal-color-panel';
+import { GRADIENT_SHAPE_LABELS, GRADIENT_SHAPES, type GradientShape } from '../../utils/gradient';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
@@ -1906,7 +1908,7 @@ const Toolbar: Component<{
         <button
           class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'gradient' }}
-          data-tip="Gradient (drag from color to transparent)"
+          data-tip="Gradient — drag to paint a gradient (shape, stops and presets: Colour panel)"
           aria-label="Gradient"
           onClick={() => setTool('gradient')}
         >
@@ -2581,40 +2583,53 @@ const Toolbar: Component<{
         </button>
       </Show>
 
-      {/* Gradient presets — Photoshop's two stock gradients, plus its Reverse
-          checkbox. The second stop is the parked background colour, so this is
-          the payoff for the foreground/background pair (v0.173.3). */}
+      {/* Gradient — the shape as a labeled dropdown (the old three bare icons
+          "blended into" the brush strip, round 25), Reverse, and Options, which
+          brings up the Colour panel where the stops and presets live. */}
       <Show when={toolState.tool === 'gradient'}>
         <div class="toolbar__group" role="group" aria-label="Gradient">
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.gradientMode === 'to-transparent' }}
-            data-tip="Foreground → transparent — the colour fades out"
-            aria-label="Gradient: foreground to transparent"
-            aria-pressed={toolState.gradientMode === 'to-transparent'}
-            onClick={() => setGradientMode('to-transparent')}
+          {/* A full row of the rail, truncating rather than overhanging the
+              canvas (the toolbar__fill-select rule; v0.171.3's trap). */}
+          {/* Photoshop's Classic | Live: paint into the layer, or make an
+              editable Gradient fill layer. */}
+          <select
+            class="brush-panel__select toolbar__fill-select"
+            value={toolState.gradientOutput}
+            title="Pixels: paint the gradient into the layer. Fill layer: make a Gradient fill layer whose ends, stops and shape stay editable"
+            aria-label="Gradient output"
+            onChange={(e) => setGradientOutput(e.currentTarget.value as GradientOutput)}
           >
-            <GradientIcon size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.gradientMode === 'to-background' }}
-            data-tip="Foreground → background — ramps between the two header swatches (X swaps them)"
-            aria-label="Gradient: foreground to background"
-            aria-pressed={toolState.gradientMode === 'to-background'}
-            onClick={() => setGradientMode('to-background')}
+            <option value="pixels">Pixels</option>
+            <option value="fill">Fill layer</option>
+          </select>
+          <select
+            class="brush-panel__select toolbar__fill-select"
+            value={gradientTarget().shape}
+            title="Gradient shape — Linear, Radial, Angle, Reflected or Diamond (edits the selected Gradient fill layer, if any)"
+            aria-label="Gradient shape"
+            onChange={(e) => gradientTarget().setShape(e.currentTarget.value as GradientShape)}
           >
-            <Blend size={ICON_SIZE} />
-          </button>
+            <For each={GRADIENT_SHAPES}>
+              {(shape) => <option value={shape}>{GRADIENT_SHAPE_LABELS[shape]}</option>}
+            </For>
+          </select>
           <button
             class="button button--icon"
-            classList={{ 'is-active': toolState.gradientReverse }}
+            classList={{ 'is-active': gradientTarget().reverse }}
             data-tip="Reverse — paint the gradient the other way round"
             aria-label="Reverse the gradient"
-            aria-pressed={toolState.gradientReverse}
-            onClick={() => toggleGradientReverse()}
+            aria-pressed={gradientTarget().reverse}
+            onClick={() => gradientTarget().toggleReverse()}
           >
             <ArrowLeftRight size={ICON_SIZE} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Gradient options — stops, colours and presets, in the Colour panel"
+            aria-label="Gradient options"
+            onClick={() => revealColorPanel()}
+          >
+            <SlidersHorizontal size={ICON_SIZE} />
           </button>
         </div>
       </Show>

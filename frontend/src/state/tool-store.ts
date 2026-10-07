@@ -3,7 +3,6 @@ import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
 import { clampSides } from '../engine/stroke/shape-tool';
 import type { ShapeKind } from '../engine/stroke/shape-tool';
 import type { SelMode } from '../engine/selection/selection';
-import type { GradientMode } from '../utils/gradient';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
 
@@ -15,6 +14,9 @@ import { syncBrushMemoryOnToolChange } from './brush-store';
 
 /** Pen tool output (round 21): shape = path layer with stroke/fill, path =
  *  an editable path with neither, pixels = straight onto the active layer. */
+/** What a Gradient drag makes. */
+export type GradientOutput = 'pixels' | 'fill';
+
 export type PenOutput = 'shape' | 'path' | 'pixels';
 
 export type Tool =
@@ -94,11 +96,12 @@ const [state, setState] = createStore<{
   /** Magic wand: flood the connected region (true) vs every matching pixel in
    *  the layer (false). */
   selectContiguous: boolean;
-  /** Gradient preset (v0.173.3): fade the colour out, or ramp foreground →
-   *  background. Photoshop's two stock gradients. */
-  gradientMode: GradientMode;
   /** Paint the gradient the other way round (Photoshop's Reverse checkbox). */
   gradientReverse: boolean;
+  /** What a Gradient drag makes (v0.188.0): 'pixels' paints into the layer
+   *  (Photoshop's Classic gradient), 'fill' makes a Gradient fill layer whose
+   *  ends and stops stay editable (Photoshop's Live gradient). */
+  gradientOutput: GradientOutput;
   /** Sticky boolean mode every selection tool commits with (v0.173.0). Shift/Alt
    *  still override it per-gesture (`resolveSelMode`); this is what a pen-only
    *  tablet, which has no modifiers, sets instead. */
@@ -165,8 +168,9 @@ const [state, setState] = createStore<{
   selectTolerance: 0.15,
   selectContiguous: true,
   selectMode: 'replace',
-  gradientMode: 'to-transparent',
   gradientReverse: false,
+  // Pixels by default: the tool keeps doing what it always did until asked.
+  gradientOutput: 'pixels',
   transformUniform: false,
   transformFromCenter: false,
   activeText: null,
@@ -216,9 +220,9 @@ export function setActiveText(sel: { layerId: string; objIndex: number } | null)
   setState('activeText', sel);
 }
 
-/** Set the gradient preset (fade out vs foreground → background). */
-export function setGradientMode(mode: GradientMode): void {
-  setState('gradientMode', mode);
+/** Pixels (paint into the layer) or Fill layer (an editable gradient layer). */
+export function setGradientOutput(output: GradientOutput): void {
+  setState('gradientOutput', output);
 }
 
 /** Flip the gradient's direction. */

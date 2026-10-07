@@ -1,13 +1,15 @@
 import type { AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
 import { ENGINE_DEFAULT_DPI } from './document';
-import { readsBackdrop } from './adjustments/adjustment-renderer';
+import { isFillKind, readsBackdrop } from './adjustments/adjustment-renderer';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind } from './layer';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { PIGMENT_GLSL } from './color/pigment';
-import { P3_GLSL, rgbToLinear, SRGB_GLSL } from './color/color';
+import { P3_GLSL, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
+import type { GradientShape, ResolvedStop } from '../utils/gradient';
+import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
 
 /**
  * Compositor — draws the document's visible layers onto the display canvas
@@ -270,23 +272,19 @@ const GRADIENT_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 uniform vec2 u_a;             // gradient start, doc px
 uniform vec2 u_b;             // gradient end, doc px
-uniform vec3 u_color;         // first stop; already linearized JS-side for scene-linear docs
-uniform vec3 u_color2;         // second stop (equals u_color when fading out)
-uniform float u_endAlpha;      // 0 = fade to transparent, 1 = fade to u_color2
+uniform int u_shape;          // GRADIENT_SHAPES index: linear radial angle reflected diamond
+uniform highp sampler2D u_lut; // N×1 RGBA32F straight-alpha ramp, texel i at t = i/(N-1)
 uniform vec2 u_docSize;
 uniform sampler2D u_tex;      // selection mask
 uniform float u_useMask;
 in vec2 v_uv;
 out vec4 outColor;
+${GRADIENT_RAMP_GLSL}
 void main() {
-  vec2 pos = v_uv * u_docSize;
-  vec2 ab = u_b - u_a;
-  float t = clamp(dot(pos - u_a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);
-  // One path for both presets: foreground→transparent is u_endAlpha 0 with the
-  // second stop equal to the first, so the hue mix is a no-op and only alpha
-  // ramps — byte-identical to the single-colour shader this replaced.
-  float a = mix(1.0, u_endAlpha, t) * mix(1.0, texture(u_tex, v_uv).r, u_useMask);
-  outColor = vec4(mix(u_color, u_color2, t), 1.0) * a; // premultiplied
+  // Shape maths + ramp read shared with the Gradient fill layer (renderer/gradient-ramp.ts).
+  vec4 c = sampleRamp(u_lut, gradientT(v_uv * u_docSize, u_a, u_b, u_shape));
+  float a = c.a * mix(1.0, texture(u_tex, v_uv).r, u_useMask);
+  outColor = vec4(c.rgb * a, a); // premultiplied
 }`;
 
 const ANTS_FRAGMENT_SRC = `#version 300 es
@@ -775,9 +773,10 @@ export class Compositor {
   private readonly uGradMatrix: WebGLUniformLocation | null;
   private readonly uGradA: WebGLUniformLocation | null;
   private readonly uGradB: WebGLUniformLocation | null;
-  private readonly uGradColor: WebGLUniformLocation | null;
-  private readonly uGradColor2: WebGLUniformLocation | null;
-  private readonly uGradEndAlpha: WebGLUniformLocation | null;
+  private readonly uGradShape: WebGLUniformLocation | null;
+  private readonly uGradLut: WebGLUniformLocation | null;
+  /** The Gradient tool's ramp (LUT_SIZE×1 RGBA32F), created on first use. */
+  private gradientLut: WebGLTexture | null = null;
   private readonly uGradDocSize: WebGLUniformLocation | null;
   private readonly uGradUseMask: WebGLUniformLocation | null;
   private readonly checkerProgram: WebGLProgram;
@@ -870,9 +869,8 @@ export class Compositor {
     this.uGradMatrix = gl.getUniformLocation(this.gradientProgram, 'u_matrix');
     this.uGradA = gl.getUniformLocation(this.gradientProgram, 'u_a');
     this.uGradB = gl.getUniformLocation(this.gradientProgram, 'u_b');
-    this.uGradColor = gl.getUniformLocation(this.gradientProgram, 'u_color');
-    this.uGradColor2 = gl.getUniformLocation(this.gradientProgram, 'u_color2');
-    this.uGradEndAlpha = gl.getUniformLocation(this.gradientProgram, 'u_endAlpha');
+    this.uGradShape = gl.getUniformLocation(this.gradientProgram, 'u_shape');
+    this.uGradLut = gl.getUniformLocation(this.gradientProgram, 'u_lut');
     this.uGradDocSize = gl.getUniformLocation(this.gradientProgram, 'u_docSize');
     this.uGradUseMask = gl.getUniformLocation(this.gradientProgram, 'u_useMask');
 
@@ -2020,6 +2018,24 @@ export class Compositor {
     for (const layer of clipped) {
       // A clipped adjustment layer filters the family-so-far, staying within the
       // base's alpha (clip-to-layer-below scope) instead of drawing pixels.
+      // A clipped FILL layer covers rather than filters, so it composites like a
+      // clipped paint layer: render it, mask it, src·dstA over the family.
+      if (isAdjustmentLayer(layer) && isFillKind(layer.adjustmentKind)) {
+        if (this.adjust && layer.adjustmentKind && layer.visible && layer.opacity > 0 && this.contentFramebuffer) {
+          this.adjust.apply(
+            layer.adjustmentKind, layer.adjustmentParams ?? {},
+            this.familyTexture!, this.contentFramebuffer, doc, null,
+          );
+          gl.bindVertexArray(this.vao);
+          gl.useProgram(this.program);
+          const ftex = this.applyMask(this.contentTexture!, layer, doc);
+          this.bindTarget(familyTarget, doc);
+          gl.enable(gl.BLEND);
+          clipBlend();
+          this.drawQuad(ftex, DOC_SPACE_MATRIX, layer.opacity);
+        }
+        continue;
+      }
       if (isAdjustmentLayer(layer)) {
         if (this.adjust && layer.adjustmentKind && layer.visible && layer.opacity > 0) {
           const clipParams = layer.adjustmentParams ?? {};
@@ -2328,19 +2344,24 @@ export class Compositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  /** Render a linear gradient (color → transparent) into a doc-sized target. */
+  /**
+   * Render the Gradient tool's ramp into a doc-sized target: `shape` maps each
+   * pixel to t, the stops map t to colour (see utils/gradient.ts).
+   */
   renderGradientInto(
     framebuffer: WebGLFramebuffer,
     doc: Size,
     a: { x: number; y: number },
     b: { x: number; y: number },
-    color: [number, number, number],
+    shape: GradientShape,
+    stops: readonly ResolvedStop[],
     mask: WebGLTexture | null,
-    /** Second stop. Null = fade `color` out to transparent (the original
-     *  behaviour, and Photoshop's "Foreground to Transparent"). */
-    color2: [number, number, number] | null = null,
   ): void {
     const gl = this.gl;
+    // Scene-linear docs store linear-light; stop colours arrive sRGB.
+    gl.activeTexture(gl.TEXTURE2);
+    this.gradientLut = uploadGradientLut(gl, this.gradientLut, stops, isFloatColor(gl));
+
     gl.useProgram(this.gradientProgram);
     gl.bindVertexArray(this.vao);
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
@@ -2349,18 +2370,17 @@ export class Compositor {
     gl.uniformMatrix3fv(this.uGradMatrix, false, DOC_SPACE_MATRIX);
     gl.uniform2f(this.uGradA, a.x, a.y);
     gl.uniform2f(this.uGradB, b.x, b.y);
-    // Scene-linear docs store linear-light; the gradient colour arrives sRGB.
-    const gc = isFloatColor(gl) ? rgbToLinear(color) : color;
-    gl.uniform3f(this.uGradColor, gc[0], gc[1], gc[2]);
-    const gc2 = color2 ? (isFloatColor(gl) ? rgbToLinear(color2) : color2) : gc;
-    gl.uniform3f(this.uGradColor2, gc2[0], gc2[1], gc2[2]);
-    gl.uniform1f(this.uGradEndAlpha, color2 ? 1 : 0);
+    gl.uniform1i(this.uGradShape, shapeUniform(shape));
+    gl.uniform1i(this.uGradLut, 2);
     gl.uniform2f(this.uGradDocSize, doc.width, doc.height);
     gl.uniform1f(this.uGradUseMask, mask ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, mask);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.enable(gl.BLEND);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -2381,6 +2401,7 @@ export class Compositor {
     gl.deleteProgram(this.program);
     gl.deleteProgram(this.antsProgram);
     gl.deleteProgram(this.gradientProgram);
+    if (this.gradientLut) gl.deleteTexture(this.gradientLut);
     gl.deleteProgram(this.blendProgram);
     gl.deleteProgram(this.checkerProgram);
     gl.deleteProgram(this.srgbDecodeProgram);

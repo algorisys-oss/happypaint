@@ -5,6 +5,8 @@ import { rgb01ToHsv, SRGB_GLSL } from '../color/color';
 import { MAX_COLOR_SAMPLES, SELECTIVE_COLOR_GLSL, type ColorSample } from './selective-color';
 import type { Size } from '../../utils/coords';
 import { ENGINE_DEFAULT_DPI } from '../document';
+import { reverseStops, type GradientShape, type ResolvedStop } from '../../utils/gradient';
+import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from '../renderer/gradient-ramp';
 
 /**
  * AdjustmentRenderer — GPU shader passes for layer adjustments. Each runs over a
@@ -62,7 +64,30 @@ export type AdjustmentKind =
   | 'smoke'
   | 'nebula'
   | 'starfield'
-  | 'lightning';
+  | 'lightning'
+  // Fill layers (Photoshop's New Fill Layer): a layer that IS a picture, not a
+  // filter. Never a destructive adjustment or a smart filter (see isFillKind).
+  | 'gradient-fill';
+
+/**
+ * Is this a kind this build can render? A file saved by a newer version may
+ * carry one it can't; every known kind has defaults (the switch is
+ * exhaustive), so an unknown one is exactly a kind with none.
+ */
+export function isKnownAdjustmentKind(kind: string | undefined): kind is AdjustmentKind {
+  if (!kind) return false;
+  try {
+    return defaultParams(kind as AdjustmentKind) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** Fill-layer kinds: generated content that composites like paint (they do
+ *  not read or tint the layers below, they cover them). */
+export function isFillKind(kind: AdjustmentKind | undefined): boolean {
+  return kind === 'gradient-fill';
+}
 
 /** Screentone dot shape. `sand` is the stochastic one (no grid, so no moiré). */
 export type ToneShape = 'dot' | 'line' | 'cross' | 'sand';
@@ -91,6 +116,7 @@ export function readsBackdrop(kind: AdjustmentKind, params: AdjustmentParams): b
     case 'starfield':
     case 'lightning':
     case 'lens-flare':
+    case 'gradient-fill':
       return false; // generated, never filtered: the source is not read
     case 'tone':
       // Flat and gradient tones are pure pattern — only "tonalize" reads the
@@ -242,6 +268,18 @@ export interface AdjustmentParams {
   lgtBranch?: number;  // 0..1 branchiness
   lgtGlow?: number;    // 0..1 glow radius
   lgtWidth?: number;   // core width, doc px
+  // gradient-fill (v0.188.0): the Gradient tool's model, frozen into the layer.
+  gradShape?: GradientShape;
+  /** Stops with their colours resolved (a fill layer doesn't follow the
+   *  swatches, as in Photoshop). Midpoints carried as on the tool. */
+  fillStops?: ResolvedStop[];
+  /** Start / end of the ramp, doc fractions (stretch with the canvas, like
+   *  every other positional param). */
+  gradAX?: number;
+  gradAY?: number;
+  gradBX?: number;
+  gradBY?: number;
+  gradReverse?: boolean;
 }
 
 /** Resolve a gradient-map's stops, lifting the legacy shadow/highlight pair. */
@@ -367,6 +405,17 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
       return { centerX: 0.5, centerY: 0.3, threshold: 0.6, amount: 0.6, extent: 0.5, tint: [1, 0.96, 0.88] };
     case 'lens-flare':
       return { centerX: 0.3, centerY: 0.3, amount: 0.8, extent: 0.5, tint: [1, 0.9, 0.75], flareStreak: true };
+    case 'gradient-fill':
+      // Top to bottom, black to white. The UI seeds a new fill layer from the
+      // Gradient tool's current stops and shape instead; this is the fallback.
+      return {
+        gradShape: 'linear',
+        fillStops: [
+          { pos: 0, color: [0, 0, 0], opacity: 1 },
+          { pos: 1, color: [1, 1, 1], opacity: 1 },
+        ],
+        gradAX: 0.5, gradAY: 0, gradBX: 0.5, gradBY: 1, gradReverse: false,
+      };
     case 'line-art':
       // Default to XDoG (inkier, single clean contours); Sobel re-seeds its own
       // defaults when picked in the panel.
@@ -494,6 +543,7 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
     case 'light-rays':
       return (p.amount ?? 0) <= 0;
     case 'lens-flare':
+    case 'gradient-fill':
       return false; // a generator: "identity" would copy the source into its new layer
     case 'tone': {
       // A tone lays down nothing only when every level it can reach is zero.
@@ -1559,6 +1609,28 @@ void main() {
   outColor = vec4(col, cov) * m;
 }`;
 
+// ── Gradient fill layer: the Gradient tool's ramp as a live layer ──
+// Shape maths and the lookup read are shared with the tool (gradient-ramp.ts).
+// Premultiplied, times the mask so a merge-down bake (which passes the layer
+// mask here) matches the live composite (which applies it afterwards).
+const GRADIENT_FILL_SRC = `#version 300 es
+precision highp float;
+uniform sampler2D u_mask;
+uniform float u_maskMode;
+uniform vec2 u_size;
+uniform vec2 u_a;
+uniform vec2 u_b;
+uniform int u_shape;
+uniform highp sampler2D u_lut;
+in vec2 v_uv;
+out vec4 outColor;
+${GRADIENT_RAMP_GLSL}
+void main() {
+  vec4 c = sampleRamp(u_lut, gradientT(v_uv * u_size, u_a, u_b, u_shape));
+  float m = u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0;
+  outColor = vec4(c.rgb * c.a, c.a) * m;
+}`;
+
 // Bloom bright-pass — keep only pixels brighter than the threshold, as a
 // straight-colour light map (alpha = 1) that the separable blur then spreads.
 const BLOOM_BRIGHT_SRC = `#version 300 es
@@ -1680,6 +1752,8 @@ export class AdjustmentRenderer {
   private scratchSize: Size | null = null;
   private lutTexture: WebGLTexture | null = null;
   private gradTexture: WebGLTexture | null = null;
+  /** Gradient fill's ramp (RGBA32F), re-uploaded per draw. */
+  private fillLutTexture: WebGLTexture | null = null;
 
   // XDoG line-art needs three extra doc-sized buffers: a luminance copy and the
   // two Gaussian-blurred results (σ and k·σ). Allocated lazily, resized with doc.
@@ -1743,6 +1817,7 @@ export class AdjustmentRenderer {
       lum: createProgram(gl, VERTEX_SRC, LUM_SRC),
       xdog: createProgram(gl, VERTEX_SRC, XDOG_SRC),
       clouds: createProgram(gl, VERTEX_SRC, CLOUDS_SRC),
+      'gradient-fill': createProgram(gl, VERTEX_SRC, GRADIENT_FILL_SRC),
     };
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('gl.createVertexArray returned null');
@@ -1766,6 +1841,16 @@ export class AdjustmentRenderer {
     ctx?: { dpi?: number; viewScale?: number },
   ): void {
     const gl = this.gl;
+    // A kind from a newer version's file: output nothing. Transparent reads as
+    // "no change" to every consumer (layer composite, clipped mix, merge-down).
+    if (!isKnownAdjustmentKind(kind)) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
+      gl.viewport(0, 0, doc.width, doc.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
     gl.bindVertexArray(this.vao);
     gl.disable(gl.BLEND);
 
@@ -1822,6 +1907,9 @@ export class AdjustmentRenderer {
         break;
       case 'lens-flare':
         this.runLensFlare(dstFbo, doc, params, mask);
+        break;
+      case 'gradient-fill':
+        this.runGradientFill(dstFbo, doc, params, mask);
         break;
       default:
         this.runColor(kind, params, src, dstFbo, doc, mask, ctx);
@@ -2404,6 +2492,28 @@ export class AdjustmentRenderer {
     this.drawTo(dstFbo, doc);
   }
 
+  /** Gradient fill — the stops baked into a lookup texture, no source read. */
+  private runGradientFill(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null): void {
+    const gl = this.gl;
+    const program = this.programs['gradient-fill'];
+    gl.useProgram(program);
+    this.bindMask(program, mask, this.whiteTex());
+    const raw = params.fillStops && params.fillStops.length > 0 ? params.fillStops : defaultParams('gradient-fill').fillStops!;
+    const stops = params.gradReverse ? reverseStops(raw) : raw;
+    gl.activeTexture(gl.TEXTURE5);
+    this.fillLutTexture = uploadGradientLut(gl, this.fillLutTexture, stops, isFloatColor(gl));
+    gl.uniform1i(gl.getUniformLocation(program, 'u_lut'), 5);
+    const u = (name: string) => gl.getUniformLocation(program, name);
+    gl.uniform2f(u('u_size'), doc.width, doc.height);
+    gl.uniform2f(u('u_a'), (params.gradAX ?? 0.5) * doc.width, (params.gradAY ?? 0) * doc.height);
+    gl.uniform2f(u('u_b'), (params.gradBX ?? 0.5) * doc.width, (params.gradBY ?? 1) * doc.height);
+    gl.uniform1i(u('u_shape'), shapeUniform(params.gradShape));
+    this.drawTo(dstFbo, doc);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
   /** Allocate (or resize) the five half-resolution gallery buffers. */
   private ensureGallery(doc: Size): Size {
     const hs = { width: Math.max(1, Math.ceil(doc.width / 2)), height: Math.max(1, Math.ceil(doc.height / 2)) };
@@ -2526,6 +2636,7 @@ export class AdjustmentRenderer {
     gl.deleteVertexArray(this.vao);
     if (this.lutTexture) gl.deleteTexture(this.lutTexture);
     if (this.gradTexture) gl.deleteTexture(this.gradTexture);
+    if (this.fillLutTexture) gl.deleteTexture(this.fillLutTexture);
     this.disposeScratch();
     this.disposeXDoGBuffers();
     this.disposeGallery();

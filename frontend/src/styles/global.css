@@ -4776,6 +4776,13 @@ select.toolbar__fill-select {
   letter-spacing: 0.04em;
   color: var(--fg-muted);
 }
+
+/* A Gradient fill's settings live in the Colour panel; this opens it. */
+.layer-panel__fill-edit {
+  align-self: flex-start;
+  padding: 3px 10px;
+  font-size: 0.78rem;
+}
 .layer-panel__adjust-empty {
   font-size: 12px;
   color: var(--fg-muted);

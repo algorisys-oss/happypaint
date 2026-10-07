@@ -141,6 +141,10 @@ export interface DocumentHandler {
   flattenImage(): string | null;
   /** Create a non-destructive adjustment layer above the active node; returns its id. */
   createAdjustmentLayer(kind: AdjustmentKind): string | null;
+  /** A fill layer (Gradient Fill) seeded with `params`; masked from the selection. */
+  createFillLayer(kind: AdjustmentKind, params?: AdjustmentParams): string | null;
+  /** Set + record params with no undo step (see PaintEngine.settleAdjustmentParams). */
+  settleAdjustmentParams(id: string, params: AdjustmentParams): void;
   /** Live preview of an adjustment layer's params during a drag (no undo step). */
   previewAdjustmentParams(id: string, params: AdjustmentParams): void;
   /** Commit an adjustment-param change as one undo step (drag release). */
@@ -435,6 +439,10 @@ export const stampVisible = (): string | null => handler?.stampVisible() ?? null
 export const flattenImage = (): string | null => handler?.flattenImage() ?? null;
 export const createAdjustmentLayer = (kind: AdjustmentKind): string | null =>
   handler?.createAdjustmentLayer(kind) ?? null;
+export const createFillLayer = (kind: AdjustmentKind, params?: AdjustmentParams): string | null =>
+  handler?.createFillLayer(kind, params) ?? null;
+export const settleAdjustmentParams = (id: string, params: AdjustmentParams): void =>
+  handler?.settleAdjustmentParams(id, params);
 export const previewAdjustmentParams = (id: string, params: AdjustmentParams): void =>
   handler?.previewAdjustmentParams(id, params);
 export const commitAdjustmentParams = (

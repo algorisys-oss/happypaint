@@ -13,7 +13,7 @@ import { HeightRenderer, type HeightDab } from './wet/height-renderer';
 import { bevelFieldFromAlpha, DEFAULT_BEVEL, type BevelOptions } from './wet/bevel-field';
 import { encodeHeightPng } from './wet/height-codec';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
-import { AdjustmentRenderer, defaultParams, isIdentity } from './adjustments/adjustment-renderer';
+import { AdjustmentRenderer, defaultParams, isFillKind, isIdentity } from './adjustments/adjustment-renderer';
 import type { LiquifyMode } from './liquify/liquify-renderer';
 import { LiquifyRenderer } from './liquify/liquify-renderer';
 import type { ActiveStrokeState, DocTransform } from './compositor';
@@ -98,6 +98,7 @@ import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPoly
 const PANEL_BORDER_LAYER = 'Panel borders';
 import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
 import type { Size, ViewportState } from '../utils/coords';
+import { legacyStops, type GradientShape, type ResolvedStop } from '../utils/gradient';
 
 export type { DocTransform };
 
@@ -547,6 +548,16 @@ export class EnginePixelsUnavailableError extends Error {
     super(`${op}: the paint engine cannot read pixels (GL context lost or engine disposed)`);
     this.name = 'EnginePixelsUnavailableError';
   }
+}
+
+/**
+ * A deep, plain copy of adjustment params. Params arrive from the UI and can
+ * carry Solid store proxies in nested arrays (stops, curve points, pins);
+ * IndexedDB's structured clone rejects a proxy (DataCloneError) on autosave,
+ * and a shallow `{...p}` would also let a later UI edit reach into history.
+ */
+function plainParams(p: AdjustmentParams): AdjustmentParams {
+  return JSON.parse(JSON.stringify(p ?? {})) as AdjustmentParams;
 }
 
 export class PaintEngine {
@@ -3454,16 +3465,15 @@ export class PaintEngine {
   // ── Gradient tool ──
 
   private gradientActive = false;
-  /** Last gradient params, recorded as one command on commit. */
+  /** Last gradient params, recorded as one command on commit. Before v0.188.0
+   *  the record was `{opacity, a, b, color, color2}` (linear only, two stops);
+   *  replay still reads that form through `legacyStops`. */
   private gradientParams: {
     opacity: number;
     a: { x: number; y: number };
     b: { x: number; y: number };
-    color: Rgb;
-    /** Second stop, or null for the fade-to-transparent preset. Optional in the
-     *  recorded params so replays made before v0.173.3 still read as they were
-     *  painted. */
-    color2?: Rgb | null;
+    shape: GradientShape;
+    stops: ResolvedStop[];
   } | null = null;
 
   beginGradient(opacity: number): void {
@@ -3474,20 +3484,22 @@ export class PaintEngine {
     // Reuses the active-stroke overlay for live preview + flatten.
     this.activeStroke = { opacity, erase: false, layerId: layer.id, blendMode: 'normal' };
     this.gradientActive = true;
-    this.gradientParams = { opacity, a: { x: 0, y: 0 }, b: { x: 0, y: 0 }, color: [0, 0, 0], color2: null };
+    this.gradientParams = null;
   }
 
+  /** Repaint the live gradient: `shape` maps position to t, `stops` (already
+   *  resolved to colours, sRGB) map t to colour. */
   updateGradient(
     a: { x: number; y: number },
     b: { x: number; y: number },
-    color: Rgb,
-    /** Second stop; null fades `color` out instead (the original behaviour). */
-    color2: Rgb | null = null,
+    shape: GradientShape,
+    stops: ResolvedStop[],
   ): void {
-    if (!this.gradientActive || this.contextLost) return;
-    if (this.gradientParams) this.gradientParams = { opacity: this.gradientParams.opacity, a, b, color, color2 };
+    if (!this.gradientActive || this.contextLost || !this.activeStroke) return;
+    if (stops.length === 0) return;
+    this.gradientParams = { opacity: this.activeStroke.opacity, a, b, shape, stops };
     this.compositor.renderGradientInto(
-      this.strokeFramebuffer, this.doc, a, b, color, this.activeSelectionTexture(), color2,
+      this.strokeFramebuffer, this.doc, a, b, shape, stops, this.activeSelectionTexture(),
     );
     this.options.onNeedsRender?.();
   }
@@ -3645,9 +3657,11 @@ export class PaintEngine {
       case 'gradient':
         this.beginGradient(a.opacity as number);
         this.updateGradient(
-          a.a as { x: number; y: number }, a.b as { x: number; y: number }, a.color as Rgb,
-          // Absent in recordings made before v0.173.3 → the fade-out preset.
-          (a.color2 as Rgb | null | undefined) ?? null,
+          a.a as { x: number; y: number }, a.b as { x: number; y: number },
+          (a.shape as GradientShape | undefined) ?? 'linear',
+          // Recordings made before v0.188.0 carry {color, color2} instead.
+          (a.stops as ResolvedStop[] | undefined) ??
+            legacyStops(a.color as Rgb, (a.color2 as Rgb | null | undefined) ?? null),
         );
         this.endGradient();
         break;
@@ -4331,7 +4345,7 @@ export class PaintEngine {
   previewAdjustmentParams(id: string, params: AdjustmentParams): void {
     const layer = this.paintLayerById(id);
     if (!layer || !isAdjustmentLayer(layer)) return;
-    layer.adjustmentParams = { ...params };
+    layer.adjustmentParams = plainParams(params);
     this.layersChanged();
   }
 
@@ -4339,20 +4353,57 @@ export class PaintEngine {
   commitAdjustmentParams(id: string, before: AdjustmentParams, after: AdjustmentParams): void {
     const layer = this.paintLayerById(id);
     if (!layer || !isAdjustmentLayer(layer)) return;
-    layer.adjustmentParams = { ...after };
+    const b = plainParams(before);
+    const a = plainParams(after);
+    layer.adjustmentParams = plainParams(a);
     this.record('updateAdjustmentParams', { id, params: layer.adjustmentParams });
     this.history.push({
       bytes: 64,
       undo: () => {
-        layer.adjustmentParams = { ...before };
+        layer.adjustmentParams = plainParams(b);
         this.layersChanged();
       },
       redo: () => {
-        layer.adjustmentParams = { ...after };
+        layer.adjustmentParams = plainParams(a);
         this.layersChanged();
       },
     });
     this.layersChanged();
+  }
+
+  /**
+   * Set an adjustment layer's params and record them for replay WITHOUT an
+   * undo step. For a change that belongs to an undo step already on the stack:
+   * the Gradient tool's Fill-layer mode creates the layer on press (one step)
+   * and drags its ramp; the creation's redo revives the same layer object, so
+   * it comes back with these final params.
+   */
+  settleAdjustmentParams(id: string, params: AdjustmentParams): void {
+    const layer = this.paintLayerById(id);
+    if (!layer || !isAdjustmentLayer(layer)) return;
+    layer.adjustmentParams = plainParams(params);
+    this.record('updateAdjustmentParams', { id, params: layer.adjustmentParams });
+    this.layersChanged();
+  }
+
+  /**
+   * Create a fill layer (Photoshop's New Fill Layer) above the active node.
+   * With a selection, the selection becomes its mask — Photoshop does the same
+   * — and the layer, not the mask, stays the edit target so its on-canvas
+   * handles work straight away. One undo step for both.
+   */
+  createFillLayer(kind: AdjustmentKind, params?: AdjustmentParams): string | null {
+    if (this.contextLost || this.activeStroke || !isFillKind(kind)) return null;
+    let id: string | null = null;
+    this.history.transact(() => {
+      id = this.createAdjustmentLayer(kind, undefined, params ? plainParams(params) : undefined);
+      if (id && this.selectionBase && this.maskFromSelection(id)) {
+        const layer = this.paintLayerById(id);
+        if (layer) layer.maskActive = false;
+      }
+    });
+    this.layersChanged();
+    return id;
   }
 
   private adjustmentLayerName(kind: AdjustmentKind): string {
@@ -7224,6 +7275,17 @@ export class PaintEngine {
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters, maskPng,
         maskEnabled: node.maskEnabled,
       };
+      // A fill layer exported for another app (PSD) goes out as its pixels:
+      // nothing else can rebuild our gradient, and as a bare recipe it would
+      // arrive as an empty layer. Its mask still travels as the layer mask.
+      if (node.adjustmentKind && opts.bakeFilters && isFillKind(node.adjustmentKind)) {
+        const fill = this.renderFillPixels(node);
+        const rect = fill ? contentBounds(fill, w, h) : null;
+        if (!fill || !rect) return { ...base, adjustmentKind: undefined, adjustmentParams: undefined };
+        const region = extractRegion(fill, w, rect);
+        const png = await canvasToBlob(pixelsToCanvas(region, rect.width, rect.height), 'image/png');
+        return { ...base, adjustmentKind: undefined, adjustmentParams: undefined, bbox: rect, png };
+      }
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
       const baked = opts.bakeFilters ? this.readFilteredPixels(node) : null;
@@ -8442,6 +8504,22 @@ export class PaintEngine {
     try {
       if (!this.compositor.bakeFilteredInto(layer, this.doc, fbo)) return null;
       return this.readLayerRegion({ ...layer, framebuffer: fbo }, this.fullRect());
+    } finally {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+  }
+
+  /** A fill layer's own pixels (no mask, full opacity), in the layer pixel
+   *  format — for exporting it to formats that can't carry the recipe. */
+  private renderFillPixels(layer: Layer): Uint8Array | Float32Array | null {
+    if (!layer.adjustmentKind || !isFillKind(layer.adjustmentKind)) return null;
+    const gl = this.gl;
+    const tex = createTexture(gl, this.doc.width, this.doc.height);
+    const fbo = createFramebuffer(gl, tex);
+    try {
+      this.adjustRenderer.apply(layer.adjustmentKind, layer.adjustmentParams ?? {}, tex, fbo, this.doc, null);
+      return this.readFramebuffer(fbo, this.doc.width, this.doc.height);
     } finally {
       gl.deleteFramebuffer(fbo);
       gl.deleteTexture(tex);

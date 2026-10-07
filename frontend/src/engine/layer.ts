@@ -68,6 +68,8 @@ export interface SmartFilter {
  */
 const NOT_SMART: ReadonlySet<AdjustmentKind> = new Set<AdjustmentKind>([
   'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lightning', 'lens-flare', 'line-art',
+  // Fill layers are layers, not filters.
+  'gradient-fill',
 ]);
 export function isSmartFilterKind(kind: AdjustmentKind): boolean {
   return !NOT_SMART.has(kind);

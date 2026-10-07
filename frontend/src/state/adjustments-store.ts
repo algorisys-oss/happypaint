@@ -69,6 +69,9 @@ export const ADJUSTMENT_LABELS: Record<AdjustmentKind, string> = {
   nebula: 'Nebula (→ new layer)',
   starfield: 'Starfield (→ new layer)',
   lightning: 'Lightning (→ new layer)',
+  // A fill layer, not an adjustment: kept out of ADJUSTMENT_SECTIONS/KINDS so it
+  // never shows in the destructive menu. Listed here for layer names and titles.
+  'gradient-fill': 'Gradient Fill',
 };
 
 /**

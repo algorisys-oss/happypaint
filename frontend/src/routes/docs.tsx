@@ -49,6 +49,7 @@ const TOC = [
   ['align', 'Align & distribute'],
   ['masks', 'Masks & clipping'],
   ['adjustment-layers', 'Adjustment layers'],
+  ['fill-layers', 'Fill layers'],
   ['smart-filters', 'Smart filters'],
   ['selections', 'Selections & transform'],
   ['adjustments', 'Adjustments & filters'],
@@ -359,7 +360,7 @@ const Docs: Component = () => {
               { k: 'Pan (H)', v: 'Drags the canvas around — no pixels are touched, so it works on any layer (including text and path layers, where painting is blocked). Hold Space with any tool for a temporary pan, or drag with the middle mouse button; the wheel and a two-finger drag pan too.' },
               { k: 'Smudge (S)', v: 'Picks up paint under the brush and drags it, smearing colors into each other (blending, soft shading, hair/fur). Strength sets how much it pulls. It smears with its own brush, the way Procreate’s Smudge does: pick a brush while Smudge is active and your painting brush is untouched. A soft brush blends softly, a hard brush drags a crisp edge, and a textured brush (Bristle, Chalk, Spatter…) leaves its texture in the smear. Pen pressure changes its size and strength as the brush’s pressure settings say.' },
               { k: 'Mixer brush (Shift+B)', v: 'Photoshop’s Mixer Brush: it paints your colour AND picks up the colour already on the canvas, mixing the two as you drag (pigment-style, so blue into yellow goes green). Its options sit in the tool strip. The preset menu at the top holds Photoshop’s combinations — Dry, Moist, Wet and Very Wet, each with a light and heavy variant — and sets the three sliders in one pick; move a slider and it reads Custom. Wet is how much canvas colour it picks up and drags. Load is how much paint is on the brush; it runs out along the stroke. Mix is canvas colour vs your colour in what goes down (100 = all canvas). They belong to the tool, not the brush, so any brush can mix: its tip, size, opacity, hardness and pressure still apply, and a textured brush mixes with its texture. Keep colour (the pin) makes the brush hold the colour it picked up from one stroke to the next, like a dirty real brush. Picking a new colour, or Clean (the brush icon), loads fresh paint. With Keep colour off, every stroke starts clean. Load from the canvas: Alt-click (or press the swatch in the strip, then tap the canvas — the tablet way) and the brush loads the whole brush-sized area under it, not one colour, like Photoshop’s multi-colour load. Sample a gradient with a 100 px brush and the stroke paints that gradient back across its width. The swatch shows what the brush holds. It loads what you see (all layers), keeps the orientation it was taken in, and reloads at the start of every stroke — Photoshop’s “Load the brush after each stroke” — unless Keep colour is on. Picking a colour or Clean unloads it. Like Smudge, it keeps its own brush.' },
-              { k: 'Gradient', v: 'Drag a line to lay a linear gradient; the drag sets its direction and length, and anything past either end is solid. Two presets, the same two Photoshop puts at the top of its gradient picker: Foreground → transparent (the colour fades out) and Foreground → background (a ramp between the two header swatches — so X, which swaps them, flips the ramp). Reverse paints it the other way round without re-dragging. Confined to the selection if one exists.' },
+              { k: 'Gradient', v: 'Drag a line to lay a gradient; the drag sets its direction and length, and anything past the end is solid. The tool strip has two dropdowns: what the drag makes, Pixels (painted into the layer) or Fill layer (an editable gradient layer, see Fill layers), and the shape: Linear ramps along the drag; Radial makes circles around where you started; Angle sweeps around the start point, beginning along the drag; Reflected mirrors the linear ramp behind the start point; Diamond makes a square on its corner, a corner pointing where you let go. Its colours are in the Colour panel, which shows a Gradient section while the tool is active (the sliders button in the tool strip opens it, wherever the panel is docked or floating). The stop bar: click it to add a stop, drag a stop to move it, double-click it or use the bin to delete it (a gradient keeps at least two). The diamonds above the bar are midpoints: drag one to move where its two colours are half and half, double-click it to centre it. Each stop takes its colour from the foreground (Fg, marked F on the handle), the background (Bg, marked B) or its own colour, and has its own opacity, so a stop at 0% fades out. Fg and Bg stops follow the header swatches, so X, which swaps them, flips the ramp. Presets: Foreground → Transparent and Foreground → Background are built in (the same two Photoshop puts first); + saves the current stops as a preset of your own, and × on one of yours deletes it. Presets and the current gradient are remembered between sessions. Reverse paints it the other way round without re-dragging. With a Gradient fill layer selected, the section and the tool strip edit that layer instead. Confined to the selection if one exists.' },
               { k: 'Liquify', v: 'Warps existing pixels like wet paint — Push shoves them along the drag, Twirl swirls, Pinch/Expand pull in or push out, Reconstruct eases them back. Size sets the radius; Strength the intensity.' },
               { k: 'Text (T)', v: 'Editable, resolution-independent text layers (see the Text section).' },
               { k: 'Pen (P)', v: 'Draws editable vector paths (a path layer, re-strokeable with any brush). Two modes (the Anchor | Curve pill in the options row): Anchor — click to drop corner points, click-drag for smooth Bézier curves; Curvature — just tap a series of points and a smooth curve is fitted through them. Finish the path the same way in both modes: click back on the first point to close it, double-tap (or press Enter) to finish it open, Backspace removes the last point, Esc cancels. Options: Fill the closed path, Snap anchors to the grid/guides, Constrain handles to 45° (the keyboard-free stand-in for Shift), and a tablet edit mode (move / add / delete / corner⇄smooth points). Convert to paint layer to bake it to pixels.' },
@@ -836,7 +837,7 @@ const Docs: Component = () => {
               { k: 'Swap (X)', v: 'Exchange the two colours. Clicking the background swatch does the same thing — that is how it comes to the front where the picker can edit it.' },
               { k: 'Reset (D)', v: 'Back to the default pair: black foreground, white background. The mini black-and-white square next to the swatches is the same action.' },
               { k: 'Which one the picker edits', v: 'Always the foreground. Swap first if you want to change the background.' },
-              { k: 'Where the background is used', v: 'Ctrl/\u2318+Backspace fills with it, the Gradient tool\u2019s "Foreground \u2192 background" preset ramps to it, and the canvas-resize "New area" picker can fill a grown canvas with it. Everywhere else, the foreground is the colour that paints.' },
+              { k: 'Where the background is used', v: 'Ctrl/\u2318+Backspace fills with it, the Gradient tool\u2019s "Foreground \u2192 Background" preset and any stop set to Bg ramp to it, and the canvas-resize "New area" picker can fill a grown canvas with it. Everywhere else, the foreground is the colour that paints.' },
               { k: 'Fill with a colour', v: 'Alt+Backspace fills with the foreground, Ctrl/\u2318+Backspace with the background (Photoshop\u2019s Edit \u25b8 Fill shortcuts). With a selection they fill inside it; without one they flood the whole layer. Full opacity, one undo step, and they respect Alpha lock \u2014 so a locked-alpha layer recolours its existing pixels instead of filling the empty space around them.' },
             ]}
           />
@@ -1027,6 +1028,30 @@ const Docs: Component = () => {
             Glitch. The generators (Lens Flare, Clouds…) and Line Art make a new layer instead,
             so they are in the Adjustments menu only. You can’t paint on an
             adjustment layer (only on its mask).
+          </p>
+        </section>
+
+        <section id="fill-layers">
+          <h2>Fill layers</h2>
+          <p>
+            A layer that <strong>is</strong> a picture rather than a filter, and
+            stays editable: Photoshop’s New Fill Layer. The first kind is
+            <strong>Gradient</strong> — a gradient you can re-drag, re-colour or
+            change the shape of long after you made it.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Make one', v: 'Gradient tool with the tool strip’s output set to Fill layer: drag on the canvas, and the drag becomes a Gradient fill layer above the active layer. Or Layers panel ⋯ → New fill layer: Gradient, which spans the canvas. Either way it starts from the Gradient tool’s current shape, stops and Reverse, and the colours are copied in: a fill layer keeps its colours, it does not follow the swatches later.' },
+              { k: 'Selection', v: 'With a selection active, the new fill layer gets it as a mask (and the selection is used up), as in Photoshop.' },
+              { k: 'Move its ends', v: 'Select the fill layer: its start and end show as handles on the canvas. Drag either one. With the Gradient tool active, a drag on empty canvas redraws the whole ramp. Each drag is one undo step.' },
+              { k: 'Edit its colours', v: 'With the fill layer selected, the Colour panel’s Gradient section edits it: shape, stops, midpoints, opacity per stop, Reverse, presets. Double-click its thumbnail (or Edit gradient… in the Layers panel) to open the Colour panel on it. Fg / Bg on a stop copy the swatch colour once.' },
+              { k: 'Opacity, blend, mask, clipping', v: 'All behave as for a paint layer: clipped, it only covers the pixels of the layer beneath, and its transparent stops show that layer through.' },
+              { k: 'Bake', v: '“Merge down (bake)” paints it into the layer below. Exported to PSD, it is written as pixels.' },
+            ]}
+          />
+          <p class="docs__note">
+            You can’t paint on a fill layer (only on its mask). Gradient is the
+            first fill layer; Solid Colour and Pattern are planned.
           </p>
         </section>
 
