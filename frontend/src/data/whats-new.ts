@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.192.0',
+    date: '2026-10-07',
+    title: 'Canvas scrollbars',
+    items: [
+      'Scrollbars along the canvas show where you are when zoomed in: drag one to pan, or click its track to jump.',
+      'They work at any rotation and can be turned off in View → Scrollbars.',
+    ],
+  },
+  {
     version: '0.191.0',
     date: '2026-10-07',
     title: 'Solid Color and Pattern fill layers',

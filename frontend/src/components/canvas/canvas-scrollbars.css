@@ -1,0 +1,39 @@
+/* Canvas scrollbars (round 23): thin, quiet bars on the canvas's bottom and
+   right edges that turn more opaque on hover. Over the canvas, under every panel. */
+.canvas-scroll {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  background: color-mix(in srgb, var(--bg) 35%, transparent);
+  transition: background 0.12s;
+}
+.canvas-scroll--h {
+  bottom: 0;
+}
+.canvas-scroll--v {
+  right: 0;
+}
+.canvas-scroll:hover {
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+.canvas-scroll__thumb {
+  position: absolute;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fg) 32%, transparent);
+  cursor: default;
+  transition: background 0.12s;
+}
+.canvas-scroll--h .canvas-scroll__thumb {
+  top: 2px;
+  bottom: 2px;
+}
+.canvas-scroll--v .canvas-scroll__thumb {
+  left: 2px;
+  right: 2px;
+}
+.canvas-scroll:hover .canvas-scroll__thumb {
+  background: color-mix(in srgb, var(--fg) 50%, transparent);
+}
+.canvas-scroll__thumb:active {
+  background: var(--accent);
+}

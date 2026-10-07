@@ -252,6 +252,7 @@ import {
 } from '../../engine/stroke/bezier-path';
 import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
 import { registerPathOpsHandler, setPathMenuAt, type StrokePathTool } from '../../state/path-ops-store';
+import CanvasScrollbars from './canvas-scrollbars';
 
 /** Said when a bake or export is asked for before an imported fill pattern
  *  has decoded (it would bake as nothing). */
@@ -7122,6 +7123,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
   return (
     <>
+      {/* Desktop scrollbars over the canvas edges (round 23); DOM, so they never
+          take a press meant for painting. */}
+      <CanvasScrollbars docWidth={props.docWidth} docHeight={props.docHeight} />
       <canvas
         ref={canvasRef}
         class="paint-canvas"

@@ -12,6 +12,7 @@ import {
   toggleProofBlackInk,
   toggleProofPaperWhite,
   togglePropertiesPanel,
+  toggleScrollbars,
   toggleReference,
   toggleSettings,
   toggleSoftProof,
@@ -147,6 +148,11 @@ const ViewMenu: Component = () => {
       active: guidesState.rulers,
       shortcut: shortcutFor('toggle-rulers'),
       onClick: () => toggleRulers(),
+    },
+    {
+      label: 'Scrollbars',
+      active: uiState.scrollbars,
+      onClick: () => toggleScrollbars(),
     },
     {
       label: 'Edit guides (draw / move / angle)',

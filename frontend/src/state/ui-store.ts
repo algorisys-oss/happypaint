@@ -60,6 +60,16 @@ export type Theme = 'light' | 'dark';
 export type ToolbarOrientation = 'vertical' | 'horizontal';
 
 const THEME_KEY = 'happypaint-theme';
+// Declared before the store: its initial state calls loadScrollbars(), and a
+// `const` read before its line throws (the catch then always said "on").
+const SCROLLBARS_KEY = 'happypaint-scrollbars';
+function loadScrollbars(): boolean {
+  try {
+    return localStorage.getItem(SCROLLBARS_KEY) !== '0'; // on unless turned off
+  } catch {
+    return true;
+  }
+}
 const TOOLBAR_KEY = 'happypaint-toolbar';
 
 function loadTheme(): Theme {
@@ -139,6 +149,8 @@ interface UiState {
   alignOpen: boolean;
   /** The Properties panel: the selected adjustment layer's settings (v0.189.0). */
   propertiesOpen: boolean;
+  /** Canvas scrollbars (round 23, v0.192.0). Desktop only; remembered. */
+  scrollbars: boolean;
   /** Procreate-style copy/cut/paste pill menu (three-finger swipe down). */
   copyPasteOpen: boolean;
   toolbar: ToolbarLayout;
@@ -168,6 +180,7 @@ const [state, setState] = createStore<UiState>({
   palettesOpen: false,
   alignOpen: false,
   propertiesOpen: false,
+  scrollbars: loadScrollbars(),
   copyPasteOpen: false,
   toolbar: loadToolbar(),
   notice: null,
@@ -276,6 +289,15 @@ export function togglePalettes(open?: boolean): void {
 
 export function toggleAlignPanel(open?: boolean): void {
   setState('alignOpen', (current) => open ?? !current);
+}
+
+export function toggleScrollbars(on?: boolean): void {
+  setState('scrollbars', (c) => on ?? !c);
+  try {
+    localStorage.setItem(SCROLLBARS_KEY, state.scrollbars ? '1' : '0');
+  } catch {
+    /* non-fatal */
+  }
 }
 
 export function togglePropertiesPanel(open?: boolean): void {
