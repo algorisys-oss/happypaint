@@ -2301,6 +2301,7 @@ export class PaintEngine {
     const s = this.transformState;
     if (!s) return;
     this.transformState = null;
+    let moved = this.contextLost; // a lost context keeps the old behaviour
     if (!this.contextLost) {
       const { dx, dy, scale, scaleY, rotation } = s.t;
       const nonUniform =
@@ -2309,6 +2310,15 @@ export class PaintEngine {
       const warpMoved = !!s.warp && this.warpMovedFrom(s.bounds, s.warp);
       const affineMoved =
         dx !== 0 || dy !== 0 || scale !== 1 || rotation !== 0 || (scaleY !== undefined && scaleY !== 1);
+      moved = quadMoved || warpMoved || affineMoved;
+      if (!moved) {
+        // Nothing moved: put every layer back exactly as it was. The preview
+        // redraws content OVER the lifted remainder, which only recombines
+        // exactly for a hard selection — under a soft or feathered one it
+        // lost a little alpha, and with no history entry that loss couldn't
+        // be undone (v0.195.1).
+        for (const target of s.targets) this.writeLayerRegion(target.layer, this.fullRect(), target.before);
+      }
       // One gesture ⇒ one undo step, however many layers moved.
       if (quadMoved || warpMoved) {
         // Distort/warp always bake to pixels (no resolution-independent text path).
@@ -2338,8 +2348,9 @@ export class PaintEngine {
       this.disposeTransformTargets(s);
     }
     // Keep the moved height field (its own version bump lets autosave re-encode);
-    // the wrapped history entry above carries the field for undo/redo.
-    this.heightRenderer.endFieldTransform(true);
+    // the wrapped history entry above carries the field for undo/redo. Nothing
+    // moved ⇒ restore it, like the pixels.
+    this.heightRenderer.endFieldTransform(moved);
     this.contentChanged();
   }
 
@@ -2502,6 +2513,12 @@ export class PaintEngine {
   private redrawTransformedTarget(target: TransformTarget): void {
     const s = this.transformState;
     if (!s) return;
+    if (!s.quad && !s.warp && isIdentityTransform(s.t)) {
+      // At rest the layer is exactly its snapshot. Drawing content over the
+      // remainder would show a faint hole under a soft selection.
+      this.writeLayerRegion(target.layer, this.fullRect(), target.before);
+      return;
+    }
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.layer.framebuffer);
     gl.viewport(0, 0, this.doc.width, this.doc.height);
@@ -8854,4 +8871,9 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number)
       quality,
     );
   });
+}
+
+/** A transform that leaves every pixel where it was. */
+function isIdentityTransform(t: DocTransform): boolean {
+  return t.dx === 0 && t.dy === 0 && t.scale === 1 && t.rotation === 0 && (t.scaleY === undefined || t.scaleY === 1);
 }

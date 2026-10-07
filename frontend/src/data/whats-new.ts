@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.195.1',
+    date: '2026-10-07',
+    title: 'Transform fix',
+    items: [
+      'Opening a transform on a soft or feathered selection and committing it without moving anything no longer fades the selected area.',
+    ],
+  },
+  {
     version: '0.195.0',
     date: '2026-10-07',
     title: 'Soft selection',
