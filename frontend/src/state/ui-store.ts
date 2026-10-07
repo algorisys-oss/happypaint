@@ -137,6 +137,8 @@ interface UiState {
   palettesOpen: boolean;
   /** Align & distribute panel (moves whole layers by their content bounds). */
   alignOpen: boolean;
+  /** The Properties panel: the selected adjustment layer's settings (v0.189.0). */
+  propertiesOpen: boolean;
   /** Procreate-style copy/cut/paste pill menu (three-finger swipe down). */
   copyPasteOpen: boolean;
   toolbar: ToolbarLayout;
@@ -165,6 +167,7 @@ const [state, setState] = createStore<UiState>({
   referenceOpen: false,
   palettesOpen: false,
   alignOpen: false,
+  propertiesOpen: false,
   copyPasteOpen: false,
   toolbar: loadToolbar(),
   notice: null,
@@ -273,6 +276,10 @@ export function togglePalettes(open?: boolean): void {
 
 export function toggleAlignPanel(open?: boolean): void {
   setState('alignOpen', (current) => open ?? !current);
+}
+
+export function togglePropertiesPanel(open?: boolean): void {
+  setState('propertiesOpen', (current) => open ?? !current);
 }
 
 export function toggleCopyPaste(open?: boolean): void {

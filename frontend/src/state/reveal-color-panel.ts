@@ -7,22 +7,35 @@ import {
   setActiveDockTab,
   toggleDockCollapsed,
   toggleFloatCollapsed,
+  type DockPanelId,
 } from './dock-store';
+import { togglePropertiesPanel } from './ui-store';
 
 /**
- * Bring the Colour panel into view wherever it lives: open it, unfold it if it
- * is folded to its title (floating) or collapsed (docked), and pick its tab in
- * a tabbed dock. The Gradient tool's Options button and a Gradient fill
- * layer's thumbnail (double-click) use this: gradient stops live in that panel.
+ * Bring a panel into view wherever it lives: open it, unfold it if it is
+ * folded to its title (floating) or collapsed (docked), and pick its tab in a
+ * tabbed dock. For the "take me to the settings" buttons, where opening a
+ * panel that then sits folded or behind another tab would look like nothing
+ * happened.
  */
-export function revealColorPanel(): void {
-  togglePicker(true);
-  const at = placement('color');
+export function revealPanel(id: DockPanelId, open: () => void): void {
+  open();
+  const at = placement(id);
   if (at.kind === 'dock') {
-    if (isDockTabbed(at.side)) setActiveDockTab(at.side, 'color');
-    if (isDockCollapsed('color')) toggleDockCollapsed('color');
-  } else if (isFloatCollapsed('color')) {
-    toggleFloatCollapsed('color');
+    if (isDockTabbed(at.side)) setActiveDockTab(at.side, id);
+    if (isDockCollapsed(id)) toggleDockCollapsed(id);
+  } else if (isFloatCollapsed(id)) {
+    toggleFloatCollapsed(id);
   }
 }
 
+/** The Colour panel — where gradient stops live (the Gradient tool's Options
+ *  button, a Gradient fill layer's thumbnail). */
+export function revealColorPanel(): void {
+  revealPanel('color', () => togglePicker(true));
+}
+
+/** The Properties panel — an adjustment layer's settings (v0.189.0). */
+export function revealPropertiesPanel(): void {
+  revealPanel('properties', () => togglePropertiesPanel(true));
+}

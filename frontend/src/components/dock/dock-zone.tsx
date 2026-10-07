@@ -9,6 +9,7 @@ import { BrushLibraryBody, brushLibraryOpen, closeBrushLibrary, libDrag } from '
 import { refDrag, ReferenceBody, setRefPanelEl } from '../reference-window/reference-window';
 import { palDrag, PalettePanelBody, setPalettePanelEl } from '../palette-panel/palette-panel';
 import { alignDrag, AlignPanelBody, setAlignPanelEl } from '../align-panel/align-panel';
+import { propertiesDrag, PropertiesPanelBody, setPropertiesPanelEl } from '../properties-panel/properties-panel';
 import type { DockPanelId, DockSide } from '../../state/dock-store';
 import {
   activeDockTab,
@@ -29,6 +30,7 @@ import {
   setLayersPanelOpen,
   toggleAlignPanel,
   togglePalettes,
+  togglePropertiesPanel,
   toggleReference,
   uiState,
 } from '../../state/ui-store';
@@ -57,6 +59,7 @@ const PANEL_LABEL: Record<DockPanelId, string> = {
   color: 'Color',
   palettes: 'Palettes',
   align: 'Align',
+  properties: 'Properties',
 };
 
 /** Each panel's own tear-off drag, so a tab drags exactly like its title bar. */
@@ -68,6 +71,7 @@ const PANEL_DRAG: Record<DockPanelId, { begin: (e: PointerEvent) => void }> = {
   color: colorDrag,
   palettes: palDrag,
   align: alignDrag,
+  properties: propertiesDrag,
 };
 
 /** Closing a panel from its tab — the counterpart of `isOpen` below. */
@@ -79,22 +83,22 @@ const CLOSE_PANEL: Record<DockPanelId, () => void> = {
   color: () => togglePicker(false),
   palettes: () => togglePalettes(false),
   align: () => toggleAlignPanel(false),
+  properties: () => togglePropertiesPanel(false),
 };
 
-const isOpen = (id: DockPanelId): boolean =>
-  id === 'layers'
-    ? uiState.layersPanelOpen
-    : id === 'brush'
-      ? uiState.brushPanelOpen && !brushMaximized()
-      : id === 'reference'
-        ? uiState.referenceOpen
-        : id === 'color'
-          ? colorState.pickerOpen
-          : id === 'palettes'
-            ? uiState.palettesOpen
-            : id === 'align'
-              ? uiState.alignOpen
-              : brushLibraryOpen();
+// A Record, not a ternary chain: the chain's last branch was a fallback, so a
+// new panel id silently took the brush library's open state (v0.189.0).
+const PANEL_OPEN: Record<DockPanelId, () => boolean> = {
+  layers: () => uiState.layersPanelOpen,
+  brush: () => uiState.brushPanelOpen && !brushMaximized(),
+  library: () => brushLibraryOpen(),
+  reference: () => uiState.referenceOpen,
+  color: () => colorState.pickerOpen,
+  palettes: () => uiState.palettesOpen,
+  align: () => uiState.alignOpen,
+  properties: () => uiState.propertiesOpen,
+};
+const isOpen = (id: DockPanelId): boolean => PANEL_OPEN[id]();
 
 /** One docked panel's body, keyed by id — shared by the section and tab layouts. */
 const DockedPanelBody: Component<{ id: DockPanelId }> = (props) => (
@@ -130,6 +134,11 @@ const DockedPanelBody: Component<{ id: DockPanelId }> = (props) => (
     <Show when={props.id === 'align'}>
       <div ref={setAlignPanelEl} class="align-panel--docked">
         <AlignPanelBody docked />
+      </div>
+    </Show>
+    <Show when={props.id === 'properties'}>
+      <div ref={setPropertiesPanelEl} class="properties-panel--docked">
+        <PropertiesPanelBody docked />
       </div>
     </Show>
   </>

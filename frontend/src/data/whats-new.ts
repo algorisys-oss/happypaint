@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.189.0',
+    date: '2026-10-07',
+    title: 'Properties panel',
+    items: [
+      'Adjustment-layer settings now open in their own Properties panel, so the Layers panel keeps its room for your layers.',
+      'It opens when you add an adjustment layer, from Edit settings… in the Layers panel, from the View menu, or by double-clicking the layer\u2019s thumbnail. Float it or dock it like any panel.',
+      'Keyboard changes to adjustment sliders can now be undone.',
+    ],
+  },
+  {
     version: '0.188.0',
     date: '2026-10-07',
     title: 'Gradient shapes, stops and fill layers',

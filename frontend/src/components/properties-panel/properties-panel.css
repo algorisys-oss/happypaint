@@ -1,0 +1,74 @@
+/* Properties panel (artist feedback round 25): the selected adjustment layer's
+   settings. Same dockable shell as Align and Palettes — a floating window by
+   default, filling its section when docked. */
+
+.properties-panel {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: 260px;
+  max-height: min(78vh, 620px);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px var(--shadow);
+  overflow: hidden;
+}
+
+.properties-panel__title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--fg-muted);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+}
+.properties-panel__title:active {
+  cursor: grabbing;
+}
+.properties-panel__grip {
+  flex-shrink: 0;
+}
+.properties-panel__title-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The editor brings its own layout (.layer-panel__adjust); this only scrolls. */
+.properties-panel__body {
+  display: flex;
+  flex-direction: column;
+  padding: 0.6rem;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.properties-panel__empty {
+  margin: 0.4rem 0;
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+/* Docked section: fill the section, no fixed positioning/width. */
+.properties-panel--docked {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.properties-panel--docked .properties-panel__body {
+  flex: 1;
+}

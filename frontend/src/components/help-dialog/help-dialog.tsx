@@ -118,7 +118,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Search button (header)', 'Search & filter the layer list — by name, kind or attribute'],
       ['⋯ (header)', 'Everything the header used to spell out as icons: Adjustments · Add adjustment layer · New fill layer: Gradient · Merge visible · Dock back to the right edge (floating only)'],
       ['⋯ → Adjustments', 'Applied to THIS layer\u2019s pixels — the same menu as the tool strip\u2019s wand, without leaving the panel'],
-      ['⋯ → Add adjustment layer', 'An adjustment LAYER above the active one \u2014 re-editable forever, nothing baked'],
+      ['⋯ → Add adjustment layer', 'An adjustment LAYER above the active one \u2014 re-editable forever, nothing baked. Its settings open in Properties'],
+      ['Edit settings… (footer)', 'With an adjustment layer selected: open its settings in the Properties panel'],
       ['⋯ → New fill layer: Gradient', 'A Gradient fill layer above the active one, from the Gradient tool\u2019s stops \u2014 its ends are handles on the canvas, its colours are edited in the Colour panel'],
       ['Double-click a fill layer\u2019s thumbnail', 'Open the Colour panel on it'],
       ['Filter ▼ (funnel)', 'Kind: paint / text / vector path / adjustment / group / has-a-mask. Attribute: locked, hidden, clipped, alpha-locked, masked, blend ≠ Normal, selected'],
@@ -271,6 +272,16 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Art is clipped', "Anything painted on a panel's layers stops at its frame"],
       ['Borders', 'One editable path layer for the page; it redraws whenever panels change'],
       ['Grid (tool options)', 'Ready-made layouts (1×2 … 4×2) if you would rather not draw them — shown whenever the Panel tool is picked'],
+    ],
+  },
+  {
+    title: 'Properties',
+    rows: [
+      ['What it shows', 'The selected adjustment layer\u2019s settings (sliders, curve, gradient stops, colour samples…) — moved out of the Layers panel so the layer list keeps its room'],
+      ['Open it', 'View menu → Properties · Edit settings… in the Layers panel footer · double-click an adjustment layer\u2019s thumbnail · it opens on its own when you add an adjustment layer'],
+      ['Where it lives', 'Docked on the right, under Layers. Drag its title to float it, dock it on either side, or drop it on a panel header to share a tab strip'],
+      ['Other layers', 'For a paint, text or path layer it says so; a Gradient fill\u2019s colours are edited in the Colour panel'],
+      ['Editing', 'Live as you drag; each slider drag or change is one undo step'],
     ],
   },
   {

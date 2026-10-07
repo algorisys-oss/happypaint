@@ -11,6 +11,7 @@ import {
   toggleLayersPanel,
   toggleProofBlackInk,
   toggleProofPaperWhite,
+  togglePropertiesPanel,
   toggleReference,
   toggleSettings,
   toggleSoftProof,
@@ -172,6 +173,11 @@ const ViewMenu: Component = () => {
       active: uiState.layersPanelOpen,
       shortcut: shortcutFor('toggle-layers-panel'),
       onClick: () => toggleLayersPanel(),
+    },
+    {
+      label: 'Properties',
+      active: uiState.propertiesOpen,
+      onClick: () => togglePropertiesPanel(),
     },
     {
       label: 'Brush settings',

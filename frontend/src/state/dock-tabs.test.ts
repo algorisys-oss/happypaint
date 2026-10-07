@@ -3,6 +3,7 @@ import {
   activeDockTab,
   DOCK_PANEL_IDS,
   isDockTabbed,
+  parseLayout,
   resetPanelLayout,
   setActiveDockTab,
   setDockTabbed,
@@ -79,6 +80,51 @@ describe('panel ids', () => {
 
   test('every id is unique — a duplicate would make two sections share a slot', () => {
     expect(new Set(DOCK_PANEL_IDS).size).toBe(DOCK_PANEL_IDS.length);
+  });
+});
+
+/**
+ * Properties (v0.189.0) — docked right, under Layers, closed until used. A
+ * layout saved before the panel existed must open with it at those defaults
+ * and everything the artist arranged left exactly as it was.
+ */
+describe('properties panel', () => {
+  test('is a dockable panel, listed right after Layers (so it docks under it)', () => {
+    expect(DOCK_PANEL_IDS).toContain('properties');
+    expect(DOCK_PANEL_IDS.indexOf('properties')).toBe(DOCK_PANEL_IDS.indexOf('layers') + 1);
+  });
+
+  test('defaults: docked right, closed, not folded', () => {
+    const l = parseLayout(null);
+    expect(l.properties).toEqual({ kind: 'dock', side: 'right' });
+    expect(l.open.properties).toBe(false);
+    expect(l.collapsed.properties).toBe(false);
+    expect(l.floatCollapsed.properties).toBe(false);
+  });
+
+  test('a layout saved before Properties existed keeps everything else', () => {
+    const old = JSON.stringify({
+      layers: { kind: 'float', x: 900, y: 80 },
+      align: { kind: 'dock', side: 'left' },
+      order: { left: ['align'], right: [] },
+      open: { layers: true, align: true },
+      floatCollapsed: { layers: true },
+      tabbed: { left: true, right: false },
+    });
+    const l = parseLayout(old);
+    expect(l.layers).toEqual({ kind: 'float', x: 900, y: 80 });
+    expect(l.align).toEqual({ kind: 'dock', side: 'left' });
+    expect(l.open.align).toBe(true);
+    expect(l.floatCollapsed.layers).toBe(true);
+    expect(l.tabbed.left).toBe(true);
+    // …and Properties arrives at its defaults.
+    expect(l.properties).toEqual({ kind: 'dock', side: 'right' });
+    expect(l.open.properties).toBe(false);
+  });
+
+  test("a newer build's unknown panel id is dropped, not trusted", () => {
+    const l = parseLayout(JSON.stringify({ order: { left: ['from-the-future', 'align'], right: [] } }));
+    expect(l.order.left).toEqual(['align']);
   });
 });
 

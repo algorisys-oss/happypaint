@@ -1,0 +1,145 @@
+import { type Component, createSignal, Show } from 'solid-js';
+import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
+import X from 'lucide-solid/icons/x';
+import { createFloatDrag } from '../../utils/float-drag';
+import { documentState, findLayerMeta } from '../../state/document-store';
+import {
+  applyPanelDrop,
+  FLOAT_RESIZE,
+  panelDropPreview,
+  panelSizeStyle,
+  placement,
+  setDockPreview,
+  setPanelSize,
+  setPlacement,
+} from '../../state/dock-store';
+import { togglePropertiesPanel } from '../../state/ui-store';
+import { FloatResizeHandles } from '../dock/float-resize-handles';
+import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { AdjustmentEditor } from './adjustment-editor';
+import './properties-panel.css';
+
+/**
+ * Properties — the selected adjustment layer's settings, in a panel of their
+ * own (artist feedback round 25, v0.189.0; Photoshop's Properties panel). They
+ * used to fill the Layers panel's footer, which crowded the layer list as soon
+ * as an adjustment had a curve or a few sliders. Same dockable shell as Align:
+ * floats, docks, tabs, folds, resizes.
+ */
+
+// Module scope, like every dockable panel: docking re-mounts the component
+// and the drag has to outlive that.
+let propertiesPanelEl: HTMLElement | undefined;
+export const setPropertiesPanelEl = (el: HTMLElement): void => {
+  propertiesPanelEl = el;
+};
+
+const POS_KEY = 'happypaint:properties-panel-pos';
+
+function loadPos(): { x: number; y: number } {
+  try {
+    const raw = localStorage.getItem(POS_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as { x: number; y: number };
+      if (typeof p?.x === 'number' && typeof p?.y === 'number') return p;
+    }
+  } catch {
+    /* non-fatal — the panel just opens at its default spot */
+  }
+  // Left of where the Layers panel usually sits.
+  return { x: Math.max(16, (typeof window !== 'undefined' ? window.innerWidth : 1280) - 560), y: 120 };
+}
+
+const [panelPos, setPanelPosSignal] = createSignal(loadPos());
+function setPanelPos(p: { x: number; y: number }): void {
+  setPanelPosSignal(p);
+  try {
+    localStorage.setItem(POS_KEY, JSON.stringify(p));
+  } catch {
+    /* non-fatal */
+  }
+}
+
+export const propertiesDrag = createFloatDrag(
+  () => propertiesPanelEl,
+  (p) => {
+    if (placement('properties').kind === 'dock') setPlacement('properties', { kind: 'home' });
+    setPanelPos(p);
+  },
+  {
+    onMove: (e) => setDockPreview(panelDropPreview(e, propertiesPanelEl)),
+    onDrop: (e) => {
+      setDockPreview(null);
+      applyPanelDrop('properties', e, propertiesPanelEl);
+    },
+  },
+);
+
+/** The selected layer, if it is an adjustment (or fill) layer. */
+const activeAdjustment = () => {
+  const id = documentState.activeLayerId;
+  const m = id ? findLayerMeta(id) : null;
+  return m && m.adjustmentKind ? m : null;
+};
+
+export const PropertiesPanelBody: Component<{ docked?: boolean }> = (props) => (
+  <>
+    <div
+      class="properties-panel__title panel-title"
+      onPointerDown={propertiesDrag.down}
+      onDblClick={onFloatTitleDblClick('properties', () => !props.docked)}
+    >
+      <GripHorizontal size={14} class="properties-panel__grip panel-title__grip" />
+      <span class="panel-title__name">Properties</span>
+      <div class="properties-panel__title-actions">
+        <Show when={!props.docked}>
+          <FloatCollapseButton id="properties" />
+        </Show>
+        <button
+          class="button button--icon panel-title__close"
+          data-tip="Close"
+          aria-label="Close properties panel"
+          onClick={() => togglePropertiesPanel(false)}
+        >
+          <X size={14} />
+        </button>
+      </div>
+    </div>
+
+    <div class="properties-panel__body" data-testid="properties-body">
+      <Show
+        when={activeAdjustment()?.id}
+        keyed
+        fallback={<p class="properties-panel__empty">Select an adjustment layer to edit its settings.</p>}
+      >
+        {/* Keyed on the layer id: switching layers mounts a fresh editor, so
+            one layer's undo baseline never leaks into the next. */}
+        {(id) => <AdjustmentEditor node={() => findLayerMeta(id)!} />}
+      </Show>
+    </div>
+  </>
+);
+
+/** The floating window (placement 'home'/'float'); docked form lives in DockZone. */
+const PropertiesPanel: Component = () => (
+  <div
+    ref={setPropertiesPanelEl}
+    class="properties-panel"
+    classList={floatCollapsedClass('properties', true)}
+    style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('properties') }}
+    role="dialog"
+    aria-label="Properties"
+  >
+    <PropertiesPanelBody />
+    <FloatResizeHandles
+      getEl={() => propertiesPanelEl}
+      min={FLOAT_RESIZE.properties.min}
+      onResize={(r) => {
+        setPanelPos({ x: r.x, y: r.y });
+        setPanelSize('properties', { w: r.w, h: r.h });
+      }}
+    />
+  </div>
+);
+
+export default PropertiesPanel;

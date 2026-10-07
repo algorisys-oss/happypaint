@@ -50,6 +50,7 @@ const TOC = [
   ['masks', 'Masks & clipping'],
   ['adjustment-layers', 'Adjustment layers'],
   ['fill-layers', 'Fill layers'],
+  ['properties', 'Properties panel'],
   ['smart-filters', 'Smart filters'],
   ['selections', 'Selections & transform'],
   ['adjustments', 'Adjustments & filters'],
@@ -331,7 +332,7 @@ const Docs: Component = () => {
               { k: 'Print preview', v: 'View → Print preview (CMYK proof) shows your artwork as the press prints it: separated into C/M/Y/K inks with realistic (impure) ink colours and dot gain, then printed back. Colours the press can reach are left alone — a muted sky or a skin tone should barely move — and only genuinely unprintable ones shift, which is what makes the preview worth trusting. Saturated screen greens and blues are the ones that dull. Non-destructive: toggle it off and the screen is back to normal.' },
               { k: 'Proof options', v: 'Under Print preview, once it is on. Press names the press being simulated — the built-in generic coated model, or click to load your own .icc. Simulate paper white tints the whole preview with the stock’s own colour, and Simulate black ink shows ink black as the dark grey it really is instead of screen black. Both are off by default (as in other proofing apps): they make the preview look washed out, which reads as a broken preview rather than as information. Turn them on when you want the absolute rendering — what the printed sheet will look like next to your monitor.' },
               { k: 'Non-printable colours', v: 'View → Non-printable colours paints every pixel the press cannot reproduce in flat red — the gamut warning proofing apps show. Click again to tighten the threshold from ΔE 5 (visibly different) to ΔE 2 (strict), and once more to turn it off. It works with or without Print preview: the preview shows what a colour becomes, this shows where the press had to move it.' },
-              { k: 'View menu', v: 'The eye button in the header collects non-destructive toggles — Grayscale, Print preview (with its press and proof options), Non-printable colours, Fill mode, and Symmetry mirrors — for one-tap access on tablets (kept separate from Adjustments, which bakes pixels). Its Panels group shows/hides Layers, Brush settings, Reference, Settings and Shortcuts & gestures; the Workspace group holds Zen mode and the toolbar orientation; and the App group at the end opens About HappyPaint.' },
+              { k: 'View menu', v: 'The eye button in the header collects non-destructive toggles — Grayscale, Print preview (with its press and proof options), Non-printable colours, Fill mode, and Symmetry mirrors — for one-tap access on tablets (kept separate from Adjustments, which bakes pixels). Its Panels group shows/hides Layers, Properties, Brush settings, Reference, Settings and Shortcuts & gestures; the Workspace group holds Zen mode and the toolbar orientation; and the App group at the end opens About HappyPaint.' },
               { k: 'Transparency', v: 'Transparent areas show a checkerboard so you can see the canvas bounds.' },
             ]}
           />
@@ -1010,7 +1011,7 @@ const Docs: Component = () => {
           <PropTable
             rows={[
               { k: 'Add', v: 'Layers panel ⋯ → Add adjustment layer… opens the kinds under the same categories as the Adjustments menu (Color, Blur, Distort, Pixelate, Stylize…) — open a category, then pick one to drop an adjustment layer above the active layer.' },
-              { k: 'Edit', v: 'Select the adjustment layer; its parameters appear in the panel footer. Drag to re-tune live (one undo step per drag).' },
+              { k: 'Edit', v: 'Select the adjustment layer; its settings appear in the Properties panel (it opens when you add one; otherwise Edit settings… in the Layers panel footer, or double-click the layer\u2019s thumbnail). Drag to re-tune live (one undo step per drag).' },
               { k: 'Scope', v: 'By default it affects the whole stack below. Turn on its Clipping mask to scope the effect to just the layer beneath (and whatever else is clipped to it below the adjustment) — right out to its soft edges, and a blur or generator stays inside that layer.' },
               { k: 'Mask it', v: 'Add a mask to the adjustment layer and paint it to limit where the effect applies (e.g. brighten only a face).' },
               { k: 'Opacity', v: 'Acts as effect strength — dial the adjustment back without changing its parameters.' },
@@ -1053,6 +1054,24 @@ const Docs: Component = () => {
             You can’t paint on a fill layer (only on its mask). Gradient is the
             first fill layer; Solid Colour and Pattern are planned.
           </p>
+        </section>
+
+        <section id="properties">
+          <h2>Properties panel</h2>
+          <p>
+            The selected adjustment layer’s settings, in a panel of their own
+            (Photoshop’s Properties panel). They used to sit at the bottom of the
+            Layers panel, where a curve or a column of sliders pushed the layer
+            list into a corner.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Open it', v: 'View menu → Properties; Edit settings… in the Layers panel footer; double-click an adjustment layer’s thumbnail. It also opens by itself when you add an adjustment layer.' },
+              { k: 'Where it lives', v: 'Docked on the right, under Layers. Like every panel, drag its title to float it, dock it to either side, or drop it on another docked panel’s header to share a tab strip; fold it to its title with its chevron.' },
+              { k: 'What it shows', v: 'The settings of whichever adjustment layer is selected — select another and it follows. For a paint, text or path layer it says there is nothing to edit. A Gradient fill layer’s colours and shape are edited in the Colour panel (its Edit gradient… button takes you there).' },
+              { k: 'Editing', v: 'Changes show live; each slider drag, keyboard change or curve edit is one undo step.' },
+            ]}
+          />
         </section>
 
         <section id="smart-filters">

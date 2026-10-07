@@ -174,7 +174,7 @@ describe('sectioned filter menu', () => {
 
 describe('every menu kind is wired end to end', () => {
   const panel = read('components/adjustments/adjustments.tsx');
-  const layerPanel = read('components/layer-panel/layer-panel.tsx');
+  const layerSpecs = read('components/properties-panel/adjustment-editor.tsx');
   const renderer = read('engine/adjustments/adjustment-renderer.ts');
 
   test('the destructive panel has controls for every kind', () => {
@@ -185,7 +185,7 @@ describe('every menu kind is wired end to end', () => {
   });
 
   test('the new kinds can be added as adjustment layers', () => {
-    for (const k of NEW_KINDS) expect(layerPanel.includes(`kind: '${k}'`)).toBe(true);
+    for (const k of NEW_KINDS) expect(layerSpecs.includes(`kind: '${k}'`)).toBe(true);
   });
 
   test('the new kinds each compile a program', () => {
@@ -197,10 +197,10 @@ describe('every menu kind is wired end to end', () => {
   });
 
   test('the gallery and light rays can be adjustment layers; the flare cannot', () => {
-    for (const k of [...GALLERY, 'light-rays']) expect(layerPanel.includes(`kind: '${k}'`)).toBe(true);
+    for (const k of [...GALLERY, 'light-rays']) expect(layerSpecs.includes(`kind: '${k}'`)).toBe(true);
     // A generator makes its own layer; as an adjustment layer it would replace
     // the art under it with a flare.
-    expect(layerPanel.includes(`kind: 'lens-flare'`)).toBe(false);
+    expect(layerSpecs.includes(`kind: 'lens-flare'`)).toBe(false);
   });
 
   test('a lens flare lands on a Screen layer', () => {

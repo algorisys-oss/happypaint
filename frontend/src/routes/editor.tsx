@@ -30,6 +30,7 @@ import Adjustments from '../components/adjustments/adjustments';
 import ViewMenu from '../components/view-menu/view-menu';
 import ToolMenu from '../components/tool-menu/tool-menu';
 import AlignPanel from '../components/align-panel/align-panel';
+import PropertiesPanel from '../components/properties-panel/properties-panel';
 import AppLogo from '../components/app-logo/app-logo';
 import BrushHud from '../components/brush-hud/brush-hud';
 import ColorDropHud from '../components/color-drop/color-drop-hud';
@@ -73,7 +74,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
-import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, toggleChrome, toggleDocProps, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleChrome, toggleDocProps, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
 import { dockPreview, dockWidth, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen } from '../components/brush-panel/brush-library';
 import DockZone from '../components/dock/dock-zone';
@@ -408,6 +409,7 @@ const Editor: Component = () => {
     if (placement('color').kind === 'dock' && panelOpenSaved('color')) togglePicker(true);
     if (placement('palettes').kind !== 'home' && panelOpenSaved('palettes')) togglePalettes(true);
     if (placement('align').kind !== 'home' && panelOpenSaved('align')) toggleAlignPanel(true);
+    if (placement('properties').kind !== 'home' && panelOpenSaved('properties')) togglePropertiesPanel(true);
   });
   createEffect(() => savePanelOpen('layers', uiState.layersPanelOpen));
   createEffect(() => savePanelOpen('brush', uiState.brushPanelOpen));
@@ -416,6 +418,7 @@ const Editor: Component = () => {
   createEffect(() => savePanelOpen('color', colorState.pickerOpen));
   createEffect(() => savePanelOpen('palettes', uiState.palettesOpen));
   createEffect(() => savePanelOpen('align', uiState.alignOpen));
+  createEffect(() => savePanelOpen('properties', uiState.propertiesOpen));
   // The guided tour is opt-in only (v0.176.5). It used to auto-start on the
   // first editor visit, which meant every new canvas opened behind a dimmed
   // overlay the artist had to dismiss before drawing — the one thing they came
@@ -1328,6 +1331,12 @@ const Editor: Component = () => {
                 {/* Floating palettes panel; when docked, DockZone hosts it. */}
                 <Show when={uiState.palettesOpen && placement('palettes').kind !== 'dock'}>
                   <PalettePanel />
+                </Show>
+                {/* Floating properties panel; when docked, DockZone hosts it. */}
+                {/* Docked by default, but phones render no dock zones: there it
+                    shows as a bottom sheet instead (the colour picker's rule). */}
+                <Show when={uiState.propertiesOpen && (placement('properties').kind !== 'dock' || isCompact())}>
+                  <PropertiesPanel />
                 </Show>
                 {/* Floating align panel; when docked, DockZone hosts it. */}
                 <Show when={uiState.alignOpen && placement('align').kind !== 'dock'}>

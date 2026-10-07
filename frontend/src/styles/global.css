@@ -4777,6 +4777,25 @@ select.toolbar__fill-select {
   color: var(--fg-muted);
 }
 
+/* The footer's adjustment row: its name, and a button to its settings
+   (Properties, or the Colour panel for a Gradient fill). */
+.layer-panel__adjust-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.layer-panel__adjust-link .layer-panel__adjust-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layer-panel__adjust-link .layer-panel__fill-edit {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 /* A Gradient fill's settings live in the Colour panel; this opens it. */
 .layer-panel__fill-edit {
   align-self: flex-start;
@@ -5294,7 +5313,8 @@ select.toolbar__fill-select {
   .toolbar__guides-panel,
   .text-panel,
   .adj-panel,
-  .palette-panel {
+  .palette-panel,
+  .properties-panel {
     position: fixed !important;
     left: 0 !important;
     right: 0 !important;

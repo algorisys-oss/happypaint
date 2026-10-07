@@ -16,7 +16,9 @@ import { setPickerPos } from './color-store';
  * pre-existing persistence in color-store).
  */
 
-export const DOCK_PANEL_IDS = ['layers', 'brush', 'library', 'reference', 'color', 'palettes', 'align'] as const;
+// Order breaks ties when docked panels have no saved order: 'properties' right
+// after 'layers' puts it under Layers in the right dock, as in Photoshop.
+export const DOCK_PANEL_IDS = ['layers', 'properties', 'brush', 'library', 'reference', 'color', 'palettes', 'align'] as const;
 export type DockPanelId = (typeof DOCK_PANEL_IDS)[number];
 export type DockSide = 'left' | 'right';
 
@@ -39,7 +41,7 @@ const DOCK_DEFAULT_W = 280;
 // (the docked layer panel was too narrow to show every row option on a tablet).
 const LEGACY_DOCK_DEFAULT_W = 232;
 
-interface Layout {
+export interface Layout {
   layers: Placement;
   brush: Placement;
   library: Placement;
@@ -47,6 +49,7 @@ interface Layout {
   color: Placement;
   palettes: Placement;
   align: Placement;
+  properties: Placement;
   width: Record<DockSide, number>;
   /** Vertical order of panels within each side dock (top → bottom). */
   order: Record<DockSide, DockPanelId[]>;
@@ -96,6 +99,7 @@ export const FLOAT_RESIZE: Record<DockPanelId, { min: Size; axes: 'both' | 'x' }
   color: { min: { w: 210, h: 0 }, axes: 'x' },
   palettes: { min: { w: 220, h: 180 }, axes: 'both' },
   align: { min: { w: 200, h: 160 }, axes: 'both' },
+  properties: { min: { w: 220, h: 160 }, axes: 'both' },
 };
 
 const DEFAULTS: Layout = {
@@ -106,21 +110,27 @@ const DEFAULTS: Layout = {
   color: { kind: 'home' }, // anchored toolbar popover / floating via pickerPos
   palettes: { kind: 'home' }, // its floating window (palette-panel pos)
   align: { kind: 'home' }, // its floating window, until docked
+  properties: { kind: 'dock', side: 'right' }, // under Layers, as in Photoshop (closed until used)
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
   order: { left: [], right: [] },
-  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1 },
-  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false },
-  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false },
-  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false },
+  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1, properties: 1 },
+  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
+  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
+  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
   toolsDock: null,
   tabbed: { left: false, right: false },
   activeTab: { left: null, right: null },
   sizes: {},
 };
 
-function load(): Layout {
+/**
+ * A saved layout, read back. Pure (exported for tests): it starts from
+ * DEFAULTS and copies only the ids it finds, so a layout saved before a panel
+ * existed opens with that panel at its defaults, and unknown ids (a newer
+ * build's) are dropped.
+ */
+export function parseLayout(raw: string | null): Layout {
   try {
-    const raw = localStorage.getItem(KEY);
     if (!raw) return structuredClone(DEFAULTS);
     const obj = JSON.parse(raw) as Record<string, unknown>;
     if (typeof obj !== 'object' || obj === null) return structuredClone(DEFAULTS);
@@ -195,6 +205,14 @@ function load(): Layout {
     return out;
   } catch {
     return structuredClone(DEFAULTS);
+  }
+}
+
+function load(): Layout {
+  try {
+    return parseLayout(localStorage.getItem(KEY));
+  } catch {
+    return structuredClone(DEFAULTS); // storage blocked
   }
 }
 
