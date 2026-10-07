@@ -15,7 +15,7 @@ import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
 import { encodeHappyBrush } from '../../storage/happybrush';
 import type { BrushSettings } from '../../engine/brush/brush-presets';
-import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -102,7 +102,10 @@ export const closeBrushLibrary = (): void => {
   setOpen(false);
 };
 let libEl: HTMLDivElement | undefined;
-const setLibEl = (el: HTMLDivElement): void => {
+// Exported for DockZone: the docked library must register its element too, or
+// tearing it off a dock measures the modal/float element that is no longer on
+// the page (the pin-at-current-rect in createFloatDrag reads a detached node).
+export const setLibEl = (el: HTMLDivElement): void => {
   libEl = el;
 };
 export const libDrag = createFloatDrag(
@@ -522,13 +525,13 @@ const BrushLibrary: Component = () => {
   // modal so the library never becomes unreachable on a rotated tablet.
   const effectiveKind = () => (isCompact() ? 'home' : placement('library').kind);
   createEffect(() => {
-    if (open() && effectiveKind() !== 'dock') {
+    if (open() && effectiveKind() !== 'dock' && effectiveKind() !== 'group') {
       onCleanup(pushEscape(() => setOpen(false)));
     }
   });
   return (
     <Portal>
-      <Show when={open() && effectiveKind() !== 'dock'}>
+      <Show when={open() && effectiveKind() !== 'dock' && effectiveKind() !== 'group'}>
         <Show
           when={effectiveKind() === 'float'}
           fallback={
@@ -541,7 +544,8 @@ const BrushLibrary: Component = () => {
         >
           <div
             class="brush-lib brush-lib--float"
-            classList={floatCollapsedClass('library', true)}
+            data-float-panel="library"
+            classList={{ ...floatCollapsedClass('library', true), ...floatDropClass('library') }}
             ref={setLibEl}
             style={{ left: `${panelFloat('library')!.x}px`, top: `${panelFloat('library')!.y}px`, ...panelSizeStyle('library') }}
           >

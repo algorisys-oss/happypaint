@@ -6,16 +6,16 @@ import { documentState, findLayerMeta } from '../../state/document-store';
 import {
   applyPanelDrop,
   FLOAT_RESIZE,
+  floatHome,
   panelDropPreview,
   panelSizeStyle,
-  placement,
+  registerFloatPositioner,
   setDockPreview,
   setPanelSize,
-  setPlacement,
 } from '../../state/dock-store';
 import { togglePropertiesPanel } from '../../state/ui-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
-import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { AdjustmentEditor } from './adjustment-editor';
 import './properties-panel.css';
 
@@ -59,11 +59,13 @@ function setPanelPos(p: { x: number; y: number }): void {
     /* non-fatal */
   }
 }
+// A floating group dissolving down to this panel floats it where the group was.
+registerFloatPositioner('properties', (p) => setPanelPos(p));
 
 export const propertiesDrag = createFloatDrag(
   () => propertiesPanelEl,
   (p) => {
-    if (placement('properties').kind === 'dock') setPlacement('properties', { kind: 'home' });
+    floatHome('properties'); // leave a dock or a floating group first
     setPanelPos(p);
   },
   {
@@ -125,7 +127,8 @@ const PropertiesPanel: Component = () => (
   <div
     ref={setPropertiesPanelEl}
     class="properties-panel"
-    classList={floatCollapsedClass('properties', true)}
+    data-float-panel="properties"
+    classList={{ ...floatCollapsedClass('properties', true), ...floatDropClass('properties') }}
     style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('properties') }}
     role="dialog"
     aria-label="Properties"

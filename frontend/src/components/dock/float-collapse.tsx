@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import ChevronRight from 'lucide-solid/icons/chevron-right';
-import { isFloatCollapsed, toggleFloatCollapsed, type DockPanelId } from '../../state/dock-store';
+import { floatDropPreview, isFloatCollapsed, toggleFloatCollapsed, type DockPanelId } from '../../state/dock-store';
 
 /**
  * Fold a FLOATING panel to its title bar (artist feedback round 23) — the
@@ -36,3 +36,12 @@ export const onFloatTitleDblClick = (id: DockPanelId, floating: () => boolean) =
   if ((e.target as HTMLElement).closest('button, input, select, textarea')) return;
   toggleFloatCollapsed(id);
 };
+
+/**
+ * A floating panel's window, as a drop target for another panel (v0.190.0):
+ * spread onto its root. `data-float-panel` is what the drop hit-test looks
+ * for; the class lights the window up while a dragged panel hovers its title.
+ */
+export const floatDropClass = (id: DockPanelId): Record<string, boolean> => ({
+  'float-drop-target': floatDropPreview() === `panel:${id}`,
+});

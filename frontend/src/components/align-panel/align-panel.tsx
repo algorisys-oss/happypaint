@@ -21,13 +21,13 @@ import {
 import { selectedLayerIds, transformableIds } from '../../state/layer-selection';
 import {
   applyPanelDrop,
-  panelDropPreview,
   FLOAT_RESIZE,
+  floatHome,
+  panelDropPreview,
   panelSizeStyle,
-  placement,
+  registerFloatPositioner,
   setDockPreview,
   setPanelSize,
-  setPlacement,
 } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { flashNotice, toggleAlignPanel } from '../../state/ui-store';
@@ -40,7 +40,7 @@ import {
   type AlignItem,
   type AlignMode,
 } from '../../utils/layer-align';
-import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import './align-panel.css';
 
 /**
@@ -93,6 +93,8 @@ function setPanelPos(pos: { x: number; y: number }): void {
     /* non-fatal */
   }
 }
+// A floating group dissolving down to this panel floats it where the group was.
+registerFloatPositioner('align', (p) => setPanelPos(p));
 
 // Align-to outlives a dock↔float re-mount, same as the drag state does.
 const [target, setTarget] = createSignal<AlignTarget>('canvas');
@@ -100,7 +102,7 @@ const [target, setTarget] = createSignal<AlignTarget>('canvas');
 export const alignDrag = createFloatDrag(
   () => alignPanelEl,
   (pos) => {
-    if (placement('align').kind === 'dock') setPlacement('align', { kind: 'home' });
+    floatHome('align'); // leave a dock or a floating group first
     setPanelPos(pos);
   },
   {
@@ -302,7 +304,8 @@ const AlignPanel: Component = () => (
   <div
     ref={setAlignPanelEl}
     class="align-panel"
-    classList={floatCollapsedClass('align', true)}
+    data-float-panel="align"
+    classList={{ ...floatCollapsedClass('align', true), ...floatDropClass('align') }}
     style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('align') }}
     role="dialog"
     aria-label="Align"

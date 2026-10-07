@@ -1,7 +1,16 @@
 import { createSignal } from 'solid-js';
-import { createStore } from 'solid-js/store';
+import { createStore, reconcile } from 'solid-js/store';
 import { clampFloatSize, type Size } from '../utils/float-resize';
-import { setPickerPos } from './color-store';
+import { colorState, setPickerPos } from './color-store';
+import {
+  joinGroup,
+  leaveGroup,
+  repairGroups,
+  floatTargetAt,
+  type FloatGroup,
+  type GroupState,
+  type Groups,
+} from './float-groups';
 
 /**
  * dock-store — where each dockable panel lives (dockable-panels epic,
@@ -25,7 +34,9 @@ export type DockSide = 'left' | 'right';
 export type Placement =
   | { kind: 'home' }
   | { kind: 'dock'; side: DockSide }
-  | { kind: 'float'; x: number; y: number };
+  | { kind: 'float'; x: number; y: number }
+  /** A tab in a floating panel group (v0.190.0; `state/float-groups.ts`). */
+  | { kind: 'group'; group: string };
 
 export interface FloatPos {
   x: number;
@@ -82,6 +93,9 @@ export interface Layout {
    * dock's own width/splitter model and leaves this untouched for next time.
    */
   sizes: Partial<Record<DockPanelId, Size>>;
+  /** Floating panel groups (v0.190.0): panels dropped on each other's title
+   *  bars, shown as one window with tabs. See `state/float-groups.ts`. */
+  groups: Groups;
 }
 
 /**
@@ -121,7 +135,14 @@ const DEFAULTS: Layout = {
   tabbed: { left: false, right: false },
   activeTab: { left: null, right: null },
   sizes: {},
+  groups: {},
 };
+
+function placementsOf(l: Layout): Record<DockPanelId, Placement> {
+  const out = {} as Record<DockPanelId, Placement>;
+  for (const id of DOCK_PANEL_IDS) out[id] = JSON.parse(JSON.stringify(l[id])) as Placement;
+  return out;
+}
 
 /**
  * A saved layout, read back. Pure (exported for tests): it starts from
@@ -137,7 +158,10 @@ export function parseLayout(raw: string | null): Layout {
     const out = structuredClone(DEFAULTS);
     for (const id of DOCK_PANEL_IDS) {
       const v = obj[id];
-      if (v && typeof v === 'object' && 'kind' in (v as object)) {
+      if (v && typeof v === 'object' && (v as { kind?: unknown }).kind === 'group') {
+        const g = (v as { group?: unknown }).group;
+        if (typeof g === 'string') out[id] = { kind: 'group', group: g }; // checked against `groups` below
+      } else if (v && typeof v === 'object' && 'kind' in (v as object)) {
         out[id] = v as Placement; // v2 format
       } else if (v && typeof v === 'object' && 'x' in (v as object)) {
         // v1 format (v0.130.0): FloatPos | null → float placement
@@ -200,6 +224,29 @@ export function parseLayout(raw: string | null): Layout {
         if (v) out.sizes[id] = v;
       }
     }
+    const gs = obj['groups'] as Record<string, Partial<FloatGroup>> | undefined;
+    if (gs && typeof gs === 'object') {
+      for (const [gid, g] of Object.entries(gs)) {
+        if (!g || typeof g.x !== 'number' || typeof g.y !== 'number' || !Array.isArray(g.members)) continue;
+        const grp: FloatGroup = {
+          x: g.x,
+          y: g.y,
+          members: g.members.filter((m): m is DockPanelId => typeof m === 'string') as DockPanelId[],
+          active: typeof g.active === 'string' ? (g.active as DockPanelId) : null,
+          collapsed: g.collapsed === true,
+        };
+        if (typeof g.w === 'number' && typeof g.h === 'number') {
+          grp.w = g.w;
+          grp.h = g.h;
+        }
+        out.groups[gid] = grp;
+      }
+    }
+    // Members, group pointers and sizes must agree (a hand-edited or partly
+    // written layout must not leave a panel pointing at nothing).
+    const fixed = repairGroups({ placements: placementsOf(out), groups: out.groups });
+    for (const id of ids) out[id] = fixed.placements[id];
+    out.groups = fixed.groups;
     // (v0.130.1's `active` key predates `activeTab` and used the same idea;
     //  it is ignored rather than migrated — those layouts are two years stale.)
     return out;
@@ -264,6 +311,7 @@ function writePlacement(id: DockPanelId, p: Placement): void {
     side: p.kind === 'dock' ? p.side : undefined,
     x: p.kind === 'float' ? p.x : undefined,
     y: p.kind === 'float' ? p.y : undefined,
+    group: p.kind === 'group' ? p.group : undefined,
   } as Placement);
 }
 
@@ -401,6 +449,11 @@ export function setDockPreview(p: DockPreview | null): void {
  *  or a tab join when the pointer is over a docked panel's header (index −1,
  *  so no insertion line is drawn between sections). */
 export function panelDropPreview(e: PointerEvent, el?: HTMLElement | null): DockPreview | null {
+  // A floating panel's title / a group's tab strip is drawn over everything
+  // else, so it wins; then a docked header; then the edge band.
+  const float = floatDropTarget(e, el);
+  setFloatDropPreview(float?.key ?? null);
+  if (float) return null;
   const join = dockTabDropSide(e);
   if (join) return { side: join, index: -1, tab: true };
   const side = dropDockSide(e, el);
@@ -447,6 +500,12 @@ export function setActiveDockTab(side: DockSide, id: DockPanelId): void {
  * docked there — a lone panel in a tab strip is a title bar that costs a row.
  */
 export function applyPanelDrop(id: DockPanelId, e: PointerEvent, el?: HTMLElement | null): void {
+  const float = floatDropTarget(e, el);
+  setFloatDropPreview(null);
+  if (float) {
+    joinFloatGroup(id, float.target);
+    return;
+  }
   const join = dockTabDropSide(e);
   if (join) {
     const others = panelsDockedTo(join).filter((p) => p !== id);
@@ -503,8 +562,181 @@ export function setToolsDock(side: DockSide | null): void {
 
 /** Float a panel at fixed screen coords (drag). */
 export function setPanelFloat(id: DockPanelId, pos: FloatPos): void {
+  if (layout[id].kind === 'group') detachFromGroup(id);
   writePlacement(id, { kind: 'float', x: pos.x, y: pos.y });
   persist();
+}
+
+// ── Floating panel groups (v0.190.0) ─────────────────────────────────────────
+
+/**
+ * Is this panel a floating window right now (a valid thing to drop onto, or
+ * to drop)? "Floating" is per panel: Layers, Brush and the Brushes library
+ * float as `kind: 'float'` (their `home` is the right dock / a toolbar
+ * popover / a modal); Reference, Palettes, Align and Properties float at
+ * `home` with their own saved position; Colour floats only once dragged off
+ * the toolbar (`pickerPos`).
+ */
+export function isFloatingWindow(id: DockPanelId): boolean {
+  const p = layout[id];
+  if (p.kind === 'float') return true;
+  if (p.kind !== 'home') return false;
+  if (id === 'layers' || id === 'brush' || id === 'library') return false;
+  if (id === 'color') return colorState.pickerPos != null;
+  return true;
+}
+
+/** Docked or grouped: some other window renders this panel's body. */
+export function hostedElsewhere(id: DockPanelId): boolean {
+  const k = layout[id].kind;
+  return k === 'dock' || k === 'group';
+}
+
+/** The group a panel is in, or null. */
+export function groupOfPanel(id: DockPanelId): string | null {
+  const p = layout[id];
+  return p.kind === 'group' && layout.groups[p.group] ? p.group : null;
+}
+
+export function floatGroups(): Groups {
+  return layout.groups;
+}
+
+/**
+ * Panels that keep their own floating position (Reference, Palettes, Align,
+ * Properties, Colour) register how to float at a point, so the last member of
+ * a dissolving group lands where the group was. Layers / Brush / Brushes float
+ * through this store (`setPanelFloat`) and need no entry.
+ */
+const floatPositioners: Partial<Record<DockPanelId, (pos: FloatPos) => void>> = {};
+export function registerFloatPositioner(id: DockPanelId, fn: (pos: FloatPos) => void): void {
+  floatPositioners[id] = fn;
+}
+function floatAt(id: DockPanelId, pos: FloatPos): void {
+  const fn = floatPositioners[id];
+  if (fn) fn(pos);
+  else writePlacement(id, { kind: 'float', x: pos.x, y: pos.y });
+}
+
+function groupStateNow(): GroupState {
+  return { placements: placementsOf(layout), groups: JSON.parse(JSON.stringify(layout.groups)) as Groups };
+}
+
+function applyGroupState(next: GroupState): void {
+  for (const id of DOCK_PANEL_IDS) {
+    if (JSON.stringify(next.placements[id]) === JSON.stringify(layout[id])) continue;
+    writePlacement(id, next.placements[id]);
+    // Out of any dock's section order (a grouped panel is not docked).
+    for (const side of ['left', 'right'] as const) {
+      if (layout.order[side].includes(id)) setLayout('order', side, layout.order[side].filter((x) => x !== id));
+    }
+  }
+  setLayout('groups', reconcile(next.groups));
+  persist();
+}
+
+let groupSeq = 0;
+const newGroupId = () => `g${Date.now().toString(36)}${(groupSeq++).toString(36)}`;
+
+/** `id` joins a floating panel (starting a group) or an existing group. */
+export function joinFloatGroup(id: DockPanelId, target: { panel: DockPanelId; rect: { x: number; y: number; w: number; h: number } } | { group: string }): void {
+  if (layout[id].kind === 'group') detachFromGroup(id);
+  applyGroupState(joinGroup(groupStateNow(), id, target, newGroupId));
+}
+
+/**
+ * Take `id` out of its group (a tab being torn out). Its placement becomes
+ * `home`; the caller's drag then puts it where it goes. A group left with one
+ * member dissolves, and that member floats where the group was, at its size.
+ */
+export function detachFromGroup(id: DockPanelId): void {
+  const r = leaveGroup(groupStateNow(), id);
+  applyGroupState(r.state);
+  if (r.dissolved) {
+    const { survivor, rect } = r.dissolved;
+    floatAt(survivor, { x: rect.x, y: rect.y });
+    if (rect.w !== undefined && rect.h !== undefined) setPanelSize(survivor, { w: rect.w, h: rect.h });
+    persist();
+  }
+}
+
+/**
+ * The common first step of every panel's "float me at pos": leave a dock or a
+ * group. Panels that float at `home` call this before writing their own
+ * position (it replaces each one's `kind === 'dock'` check).
+ */
+export function floatHome(id: DockPanelId): void {
+  const k = layout[id].kind;
+  if (k === 'group') detachFromGroup(id);
+  else if (k === 'dock') setPlacement(id, { kind: 'home' });
+}
+
+export function setGroupPos(gid: string, pos: FloatPos): void {
+  if (!layout.groups[gid]) return;
+  setLayout('groups', gid, { x: Math.round(pos.x), y: Math.round(pos.y) });
+  persist();
+}
+
+export function setGroupRect(gid: string, r: { x: number; y: number; w: number; h: number }): void {
+  if (!layout.groups[gid]) return;
+  setLayout('groups', gid, { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) });
+  persist();
+}
+
+export function setGroupActive(gid: string, id: DockPanelId): void {
+  if (!layout.groups[gid]?.members.includes(id)) return;
+  setLayout('groups', gid, 'active', id);
+  persist();
+}
+
+export function toggleGroupCollapsed(gid: string, collapsed?: boolean): void {
+  if (!layout.groups[gid]) return;
+  setLayout('groups', gid, 'collapsed', (c) => collapsed ?? !c);
+  persist();
+}
+
+/** The largest member minimum: the group window must fit every tab. */
+export function groupMinSize(gid: string): Size {
+  const g = layout.groups[gid];
+  let w = 200;
+  let h = 160;
+  for (const m of g?.members ?? []) {
+    w = Math.max(w, FLOAT_RESIZE[m].min.w);
+    h = Math.max(h, FLOAT_RESIZE[m].min.h);
+  }
+  return { w, h };
+}
+
+/** Title bar / tab strip under the pointer, if it belongs to another floating
+ *  window (the dragged panel's own window is never a target). */
+const [floatDropPreviewSig, setFloatDropPreview] = createSignal<string | null>(null);
+export const floatDropPreview = floatDropPreviewSig;
+
+function floatDropTarget(
+  e: PointerEvent,
+  el?: HTMLElement | null,
+): { key: string; target: { panel: DockPanelId; rect: { x: number; y: number; w: number; h: number } } | { group: string } } | null {
+  if (typeof document === 'undefined') return null;
+  const entries: { key: string; rect: DOMRect; target: { panel: DockPanelId; rect: { x: number; y: number; w: number; h: number } } | { group: string } }[] = [];
+  const mine = (root: Element) => !!el && (root.contains(el) || el.contains(root));
+  for (const root of document.querySelectorAll<HTMLElement>('[data-float-panel]')) {
+    const id = root.dataset.floatPanel as DockPanelId;
+    if (mine(root) || !(DOCK_PANEL_IDS as readonly string[]).includes(id) || !isFloatingWindow(id)) continue;
+    const head = root.querySelector('.panel-title');
+    if (!head) continue;
+    const r = root.getBoundingClientRect();
+    entries.push({ key: `panel:${id}`, rect: head.getBoundingClientRect(), target: { panel: id, rect: { x: r.left, y: r.top, w: r.width, h: r.height } } });
+  }
+  for (const root of document.querySelectorAll<HTMLElement>('[data-float-group]')) {
+    const gid = root.dataset.floatGroup!;
+    if (mine(root) || !layout.groups[gid]) continue;
+    const head = root.querySelector('.float-group__strip');
+    if (!head) continue;
+    entries.push({ key: `group:${gid}`, rect: head.getBoundingClientRect(), target: { group: gid } });
+  }
+  const key = floatTargetAt(e.clientX, e.clientY, entries);
+  const hit = key ? entries.find((t) => t.key === key)! : null;
+  return hit ? { key: hit.key, target: hit.target } : null;
 }
 
 export function dockWidth(side: DockSide): number {

@@ -106,7 +106,7 @@ import {
 } from '../../state/layer-filter';
 import { setPathMenuAt } from '../../state/path-ops-store';
 import { clipboardNode, copyLayer, pasteClipboard, pasteImageFromSystem, pasteSource } from '../../state/clipboard-store';
-import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -1583,7 +1583,8 @@ const LayerPanel: Component = () => {
         panelEl = el; // module-level: survives dock↔float re-mounts mid-drag
       }}
       class="layer-panel"
-      classList={{ 'layer-panel--float': !!floating(), ...floatCollapsedClass('layers', !!floating()) }}
+      data-float-panel="layers"
+      classList={{ 'layer-panel--float': !!floating(), ...floatCollapsedClass('layers', !!floating()), ...floatDropClass('layers') }}
       style={floating() ? { left: `${floating()!.x}px`, top: `${floating()!.y}px`, ...panelSizeStyle('layers') } : undefined}
       aria-label="Layers"
     >

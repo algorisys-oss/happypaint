@@ -302,6 +302,24 @@ const Docs: Component = () => {
               stands back down to a plain section.
             </li>
             <li>
+              <strong>Floating panels into each other</strong> — the same tab
+              arrangement without a dock. Drag a floating panel and drop it{' '}
+              <strong>on another floating panel's title bar</strong>: the title
+              bar lights up while you hover, and on release the two become one
+              floating window with a tab each, the panel you dropped showing.
+              Drop more panels on that window's tab strip to add them. Drag a tab
+              out to float that panel on its own again; when only one panel is
+              left the group dissolves and that panel stays where the group
+              was. Drag the strip's empty space to move the whole window; its
+              chevron (or a double-click on the strip) folds it to the strip,
+              and its ✕ closes every panel in it. A closed tab keeps its place:
+              open that panel again and it comes back in the group. Groups are
+              remembered between sessions. Only real floating windows join —
+              the colour picker once dragged off the toolbar, Brush once
+              floated, Layers once torn off its dock; on a phone each panel
+              keeps its usual phone form.
+            </li>
+            <li>
               <strong>Pick up where you left off</strong> — each document
               remembers its working state: zoom/pan/rotation, active tool and
               layer, the brush (with your tweaks) and color. Reopen the

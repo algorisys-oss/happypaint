@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.190.0',
+    date: '2026-10-07',
+    title: 'Floating panels dock into each other',
+    items: [
+      'Drop a floating panel on another floating panel\u2019s title bar and they become one window with tabs.',
+      'Drag a tab out to float it alone again; move, fold or resize the group like any panel, and it is remembered next time.',
+    ],
+  },
+  {
     version: '0.189.0',
     date: '2026-10-07',
     title: 'Properties panel',

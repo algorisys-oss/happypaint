@@ -31,6 +31,8 @@ import ViewMenu from '../components/view-menu/view-menu';
 import ToolMenu from '../components/tool-menu/tool-menu';
 import AlignPanel from '../components/align-panel/align-panel';
 import PropertiesPanel from '../components/properties-panel/properties-panel';
+import FloatGroupWindow from '../components/dock/float-group-window';
+import { rendersOwnWindow } from '../state/panel-host';
 import AppLogo from '../components/app-logo/app-logo';
 import BrushHud from '../components/brush-hud/brush-hud';
 import ColorDropHud from '../components/color-drop/color-drop-hud';
@@ -75,7 +77,7 @@ import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
 import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleChrome, toggleDocProps, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
-import { dockPreview, dockWidth, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
+import { dockPreview, dockWidth, floatGroups, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen } from '../components/brush-panel/brush-library';
 import DockZone from '../components/dock/dock-zone';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
@@ -406,7 +408,7 @@ const Editor: Component = () => {
     if (placement('brush').kind !== 'home' && panelOpenSaved('brush')) setBrushPanelOpen(true);
     if (placement('library').kind !== 'home' && panelOpenSaved('library')) openBrushLibrary();
     if (placement('reference').kind !== 'home' && panelOpenSaved('reference')) toggleReference(true);
-    if (placement('color').kind === 'dock' && panelOpenSaved('color')) togglePicker(true);
+    if ((placement('color').kind === 'dock' || placement('color').kind === 'group') && panelOpenSaved('color')) togglePicker(true);
     if (placement('palettes').kind !== 'home' && panelOpenSaved('palettes')) togglePalettes(true);
     if (placement('align').kind !== 'home' && panelOpenSaved('align')) toggleAlignPanel(true);
     if (placement('properties').kind !== 'home' && panelOpenSaved('properties')) togglePropertiesPanel(true);
@@ -1325,21 +1327,27 @@ const Editor: Component = () => {
                   <TextPanel />
                 </Show>
                 {/* Floating reference window; when docked, DockZone hosts it. */}
-                <Show when={uiState.referenceOpen && placement('reference').kind !== 'dock'}>
+                <Show when={uiState.referenceOpen && rendersOwnWindow('reference')}>
                   <ReferenceWindow />
                 </Show>
                 {/* Floating palettes panel; when docked, DockZone hosts it. */}
-                <Show when={uiState.palettesOpen && placement('palettes').kind !== 'dock'}>
+                <Show when={uiState.palettesOpen && rendersOwnWindow('palettes')}>
                   <PalettePanel />
+                </Show>
+                {/* Floating panel groups (v0.190.0): panels dropped on each other's
+                    title bars. Desktop only — on a phone each panel shows its
+                    own phone form (rendersOwnWindow). */}
+                <Show when={!isCompact()}>
+                  <For each={Object.keys(floatGroups())}>{(gid) => <FloatGroupWindow gid={gid} />}</For>
                 </Show>
                 {/* Floating properties panel; when docked, DockZone hosts it. */}
                 {/* Docked by default, but phones render no dock zones: there it
                     shows as a bottom sheet instead (the colour picker's rule). */}
-                <Show when={uiState.propertiesOpen && (placement('properties').kind !== 'dock' || isCompact())}>
+                <Show when={uiState.propertiesOpen && (rendersOwnWindow('properties') || isCompact())}>
                   <PropertiesPanel />
                 </Show>
                 {/* Floating align panel; when docked, DockZone hosts it. */}
-                <Show when={uiState.alignOpen && placement('align').kind !== 'dock'}>
+                <Show when={uiState.alignOpen && rendersOwnWindow('align')}>
                   <AlignPanel />
                 </Show>
                 {/* Procreate-style copy/cut/paste pill (three-finger swipe ↓). */}

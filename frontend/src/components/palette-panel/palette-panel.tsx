@@ -29,16 +29,16 @@ import { flashNotice, togglePalettes } from '../../state/ui-store';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   applyPanelDrop,
-  panelDropPreview,
   FLOAT_RESIZE,
+  floatHome,
+  panelDropPreview,
   panelSizeStyle,
-  placement,
+  registerFloatPositioner,
   setDockPreview,
   setPanelSize,
-  setPlacement,
 } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
-import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import './palette-panel.css';
 
 /**
@@ -70,6 +70,8 @@ function setPanelPos(pos: { x: number; y: number }): void {
     /* non-fatal */
   }
 }
+// A floating group dissolving down to this panel floats it where the group was.
+registerFloatPositioner('palettes', (p) => setPanelPos(p));
 
 // Dockable chrome at module scope (yappy float-drag pattern): tearing the
 // docked section off re-mounts the panel, so drag state must outlive it.
@@ -80,7 +82,7 @@ export const setPalettePanelEl = (el: HTMLElement): void => {
 export const palDrag = createFloatDrag(
   () => palPanelEl,
   (pos) => {
-    if (placement('palettes').kind === 'dock') setPlacement('palettes', { kind: 'home' });
+    floatHome('palettes'); // leave a dock or a floating group first
     setPanelPos(pos);
   },
   {
@@ -400,7 +402,8 @@ const PalettePanel: Component = () => (
   <div
     ref={setPalettePanelEl}
     class="palette-panel"
-    classList={floatCollapsedClass('palettes', true)}
+    data-float-panel="palettes"
+    classList={{ ...floatCollapsedClass('palettes', true), ...floatDropClass('palettes') }}
     style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('palettes') }}
     role="dialog"
     aria-label="Palettes"

@@ -18,9 +18,12 @@ import {
 import { pushRecent, setHex } from '../../state/color-store';
 import { toggleReference } from '../../state/ui-store';
 import { createFloatDrag } from '../../utils/float-drag';
-import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, placement, setDockPreview, setPlacement } from '../../state/dock-store';
+import { applyPanelDrop, FLOAT_RESIZE, floatHome, panelDropPreview, registerFloatPositioner, setDockPreview } from '../../state/dock-store';
+
+// A floating group dissolving down to the reference window floats it where the group was.
+registerFloatPositioner('reference', (p) => setReferencePos(p));
 import { FloatResizeHandles } from '../dock/float-resize-handles';
-import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import './reference-window.css';
 
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
@@ -49,7 +52,7 @@ export const refDrag = createFloatDrag(
   () => refPanelEl,
   (pos) => {
     // Pointer-down on a DOCKED title pins + undocks back to the floating home.
-    if (placement('reference').kind === 'dock') setPlacement('reference', { kind: 'home' });
+    floatHome('reference'); // leave a dock or a floating group first
     setReferencePos(pos);
   },
   {
@@ -324,7 +327,8 @@ const ReferenceWindow: Component = () => {
     <div
       ref={setRefPanelEl}
       class="ref-window"
-      classList={floatCollapsedClass('reference', true)}
+      data-float-panel="reference"
+    classList={{ ...floatCollapsedClass('reference', true), ...floatDropClass('reference') }}
       style={{
         left: `${referenceState.pos.x}px`,
         top: `${referenceState.pos.y}px`,

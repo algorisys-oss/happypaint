@@ -266,8 +266,9 @@ import {
   selectionToLayer,
 } from '../../state/clipboard-store';
 import { setPathMenuAt } from '../../state/path-ops-store';
-import { FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
-import { applyPanelDrop, dockTabDropSide, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide } from '../../state/dock-store';
+import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { applyPanelDrop, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide, floatHome, registerFloatPositioner } from '../../state/dock-store';
+import { rendersOwnWindow } from '../../state/panel-host';
 import { gradientTarget } from '../../state/gradient-target';
 import { revealColorPanel } from '../../state/reveal-color-panel';
 import { GRADIENT_SHAPE_LABELS, GRADIENT_SHAPES, type GradientShape } from '../../utils/gradient';
@@ -1470,20 +1471,25 @@ export const setColorPanelEl = (el: HTMLElement): void => {
 export const colorDrag = createFloatDrag(
   () => colorPanelEl,
   (pos) => {
-    if (placement('color').kind === 'dock') setPlacement('color', { kind: 'home' });
+    floatHome('color');
     setPickerPos(pos);
   },
   {
     onMove: (e) => setDockPreview(panelDropPreview(e, colorPanelEl)),
     onDrop: (e) => {
       setDockPreview(null);
-      // Docked ⇒ not floating (the picker keeps its own position store), for a
-      // tab join onto a panel header just as much as for an edge drop.
-      if (dockTabDropSide(e) || dropDockSide(e, colorPanelEl)) setPickerPos(null);
       applyPanelDrop('color', e, colorPanelEl);
+      // Docked ⇒ not floating (the picker keeps its own position store), for a
+      // tab join onto a panel header just as much as for an edge drop. Read
+      // the outcome, not the pointer: a floating title over a dock header wins
+      // the drop (v0.190.0), and a grouped picker keeps its position for when
+      // it is torn out again.
+      if (placement('color').kind === 'dock') setPickerPos(null);
     },
   },
 );
+// A floating group dissolving down to the picker floats it where the group was.
+registerFloatPositioner('color', (p) => setPickerPos(p));
 
 /** Title + picker — shared by the anchored/floating popover and a dock section. */
 /** The colour picker is a free-floating window (dragged off the toolbar). */
@@ -1656,7 +1662,7 @@ const Toolbar: Component<{
   // Only the anchored popover auto-closes on an outside click — once floated
   // or DOCKED it stays put so you can keep it open and paint.
   closeOnOutsidePointer(
-    () => colorState.pickerOpen && !colorState.pickerPos && placement('color').kind !== 'dock',
+    () => colorState.pickerOpen && !colorState.pickerPos && placement('color').kind === 'home',
     '.toolbar__color',
     () => togglePicker(false),
   );
@@ -1675,7 +1681,7 @@ const Toolbar: Component<{
     if (guidesPanelOpen()) onCleanup(pushEscape(() => setGuidesPanelOpen(false)));
   });
   createEffect(() => {
-    if (colorState.pickerOpen && placement('color').kind !== 'dock')
+    if (colorState.pickerOpen && rendersOwnWindow('color'))
       onCleanup(pushEscape(() => togglePicker(false)));
   });
 
@@ -2872,11 +2878,12 @@ const Toolbar: Component<{
             onClick={() => resetColors()}
           />
         </div>
-        <Show when={colorState.pickerOpen && (placement('color').kind !== 'dock' || isCompact())}>
+        <Show when={colorState.pickerOpen && (rendersOwnWindow('color') || isCompact())}>
           <div
             ref={setColorPanelEl}
             class="toolbar__color-popover"
-            classList={{ 'toolbar__color-popover--float': !!colorState.pickerPos, ...floatCollapsedClass('color', colorFloating()) }}
+            data-float-panel="color"
+            classList={{ 'toolbar__color-popover--float': !!colorState.pickerPos, ...floatCollapsedClass('color', colorFloating()), ...floatDropClass('color') }}
             style={
               colorState.pickerPos
                 ? { left: `${colorState.pickerPos.x}px`, top: `${colorState.pickerPos.y}px`, ...panelSizeStyle('color') }
@@ -2917,13 +2924,14 @@ const Toolbar: Component<{
             // Compact has no dock zones — a docked placement falls back to
             // the anchored popover so the panel never becomes unreachable
             // (docked in landscape, then rotated to portrait).
-            (placement('brush').kind !== 'dock' || isCompact())
+            (rendersOwnWindow('brush') || isCompact())
           }
         >
           <div
             ref={setBrushPanelEl}
             class="brush-panel"
-            classList={{ 'brush-panel--float': brushFloating(), ...floatCollapsedClass('brush', brushFloating()) }}
+            data-float-panel="brush"
+            classList={{ 'brush-panel--float': brushFloating(), ...floatCollapsedClass('brush', brushFloating()), ...floatDropClass('brush') }}
             style={
               panelFloat('brush') && !isCompact()
                 ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px`, ...panelSizeStyle('brush') }
