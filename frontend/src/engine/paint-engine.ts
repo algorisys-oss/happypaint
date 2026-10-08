@@ -690,6 +690,8 @@ export class PaintEngine {
   /** Print resolution, kept live so DPI-relative sizing (screentone LPI) follows
    *  a change in Document Properties rather than sticking at the open value. */
   private docDpi: number;
+  /** The paper last applied (setDocDpi re-sizes a physical one). */
+  private docPaperSettings: PaperSettings | null = null;
 
   /**
    * The size of THIS engine's pixels — what a save must record, for the same
@@ -765,7 +767,7 @@ export class PaintEngine {
     this.wetRenderer = new WetRenderer(gl);
     this.heightRenderer = new HeightRenderer(gl);
     this.panelRenderer = new PanelRenderer(gl);
-    this.doc = createDocument(gl, options.docWidth, options.docHeight, options.background);
+    this.doc = createDocument(gl, options.docWidth, options.docHeight, this.backgroundFill());
     this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
     if (options.initialLayers && options.initialLayers.length > 0) {
       this.restoreLayers(options.initialLayers);
@@ -3167,6 +3169,7 @@ export class PaintEngine {
    * doc px → grain uv. Deterministic: static tile, doc-anchored sampling.
    */
   setPaper(paper: PaperSettings | null): void {
+    this.docPaperSettings = paper;
     // Recorded: papers are changeable mid-document (v0.136.4) and the wet sim
     // behaves differently per paper, so replay must switch at the same point.
     this.record('setPaper', { paper });
@@ -3179,7 +3182,10 @@ export class PaintEngine {
       return;
     }
     const tex = this.brushEngine.grainTexture(paper.grainId);
-    const size = grainTile(pattern).size;
+    // Physical papers: one tile texel is `unitMm`, so a texel spans
+    // dpi·unitMm/25.4 doc px (2.13 at 300 dpi); the Texture scale multiplies.
+    const physical = pattern.unitMm ? (this.docDpi * pattern.unitMm) / 25.4 : 1;
+    const size = grainTile(pattern).size * physical;
     const texel = 1 / (size * (paper.scale ?? 1));
     if (this.wetRenderer.supported) this.wetRenderer.setPaper(tex, texel, paper.strength);
     // The *visible* tooth is independent of the wet sim: a device without the
@@ -3684,6 +3690,7 @@ export class PaintEngine {
       case 'addLayer': this.addLayer(a.id as string); break;
       case 'deleteLayer': this.deleteLayer(a.id as string); break;
       case 'clearLayer': this.clearLayer(a.id as string); break;
+      case 'fillLayerSolid': this.fillLayerSolid(a.id as string, a.color as Rgb); break;
       case 'setActiveLayer': this.setActiveLayer(a.id as string); break;
       case 'setLayerProps': this.setLayerProps(a.id as string, a.props as Partial<LayerMeta> & { locked?: boolean; colorLabel?: LayerColor | null }); break;
       case 'undo': this.undo(); break;
@@ -4064,6 +4071,62 @@ export class PaintEngine {
     this.contentChanged();
   }
 
+  /**
+   * Fill a whole paint layer with one opaque colour, ignoring the selection —
+   * "Apply paper colour" (v0.197.0) repaints the Background layer with the
+   * paper's sheet colour. One undo step; recorded for replay. Pixels past the
+   * canvas edge are dropped (the layer is now a plain sheet).
+   */
+  fillLayerSolid(id: string, color: Rgb): void {
+    if (this.contextLost || this.interactionActive) return;
+    this.dryWet();
+    const layer = this.paintLayerById(id);
+    if (!layer || layer.locked) return;
+    this.record('fillLayerSolid', { id, color });
+    const gl = this.gl;
+    const rect = this.fullRect();
+    const before = this.readLayerRegion(layer, rect);
+    const hadHeight = !!this.heightRenderer.get(id);
+    const heightBefore = hadHeight ? this.heightRenderer.readField(id) : null;
+    const c = isFloatColor(gl) ? rgbToLinear(color) : color; // scene-linear docs store linear light
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+    gl.viewport(0, 0, this.doc.width, this.doc.height);
+    gl.clearColor(c[0], c[1], c[2], 1); // opaque, so premultiplied = straight
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clearColor(0, 0, 0, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.heightRenderer.release(id);
+    const after = this.readLayerRegion(layer, rect);
+    const base = this.buildRegionEntry(layer, rect, before, after);
+    const withHeight = hadHeight ? this.withHeightHistory(base, id, heightBefore) : base;
+    this.history.push(this.withOverflowHistory(withHeight, layer, layer.overflow ?? null, null));
+    this.contentChanged();
+  }
+
+  /**
+   * The new document's Background fill in the texture's colour space. The
+   * option is sRGB (a hex from the New-drawing dialog); scene-linear (float)
+   * documents store linear light, so convert — before v0.197.0 a coloured
+   * Background came out lighter than picked in 16-bit float documents.
+   */
+  private backgroundFill(): [number, number, number, number] | null | undefined {
+    const bg = this.options.background;
+    if (!bg || !isFloatColor(this.gl)) return bg;
+    const [r, g, b] = rgbToLinear([bg[0], bg[1], bg[2]]);
+    return [r, g, b, bg[3]];
+  }
+
+  /**
+   * The document's Background: the bottom-most top-level node when it is a
+   * plain paint layer (not a group, text, path, adjustment or fill layer).
+   * Null when the bottom of the stack is anything else.
+   */
+  backgroundLayerId(): string | null {
+    const node = this.doc.layers[0];
+    if (!node || isGroup(node) || isTextLayer(node) || isPathLayer(node) || isAdjustmentLayer(node)) return null;
+    return node.id;
+  }
+
   /** Toggle clipping mask: clip to the nearest non-clipped layer below. */
   toggleClipped(id: string): void {
     const loc = this.findNode(id);
@@ -4125,6 +4188,9 @@ export class PaintEngine {
   setDocDpi(dpi: number): void {
     if (!(dpi > 0) || dpi === this.docDpi) return;
     this.docDpi = dpi;
+    // A physical paper is sized in mm, so its tile size in px follows DPI.
+    const paper = this.docPaperSettings;
+    if (paper && getGrain(paper.grainId)?.unitMm) this.setPaper(paper);
     this.contentChanged();
   }
 
@@ -7379,9 +7445,18 @@ export class PaintEngine {
       // Un-premultiply → straight 0..255. Divisor is 255/a for both depths:
       // float a∈[0,1] & rgb∈[0,1], byte a∈[0,255] & rgb∈[0,255] both give 255·rgb/a.
       const k = a > 0 ? 255 / a : 0;
-      out[i] = pixels[i] * k;
-      out[i + 1] = pixels[i + 1] * k;
-      out[i + 2] = pixels[i + 2] * k;
+      if (float && a > 0) {
+        // Scene-linear documents store linear light; ImageData is sRGB. Before
+        // v0.197.0 the thumbnail skipped this, so every float-document
+        // thumbnail was darker than the canvas in the midtones.
+        out[i] = linearToSrgb(pixels[i] / a) * 255;
+        out[i + 1] = linearToSrgb(pixels[i + 1] / a) * 255;
+        out[i + 2] = linearToSrgb(pixels[i + 2] / a) * 255;
+      } else {
+        out[i] = pixels[i] * k;
+        out[i + 1] = pixels[i + 1] * k;
+        out[i + 2] = pixels[i + 2] * k;
+      }
       out[i + 3] = a * scale;
     }
     return out;
@@ -9040,7 +9115,7 @@ export class PaintEngine {
     // Panel masks are derived, so a lost context needs no recovery — just a
     // fresh cache. They rebuild from each group's outline on the next frame.
     this.panelRenderer = new PanelRenderer(gl);
-    this.doc = createDocument(gl, this.options.docWidth, this.options.docHeight, this.options.background);
+    this.doc = createDocument(gl, this.options.docWidth, this.options.docHeight, this.backgroundFill());
     this.strokeTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
     this.scratchTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);

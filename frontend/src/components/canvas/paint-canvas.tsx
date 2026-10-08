@@ -1830,6 +1830,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         finalizeMoveSession?.(); // else an armed Move session blocks the clear
         engine.clearLayer(id);
       },
+      fillBackground: (hex) => {
+        const id = engine.backgroundLayerId();
+        if (!id) return false;
+        finalizeMoveSession?.();
+        engine.fillLayerSolid(id, hexToRgb01(hex));
+        markDirty();
+        return true;
+      },
       groupLayer: (id) => engine.groupLayer(id),
       groupLayers: (ids) => engine.groupLayers(ids),
       ungroupLayer: (id) => engine.ungroupLayer(id),

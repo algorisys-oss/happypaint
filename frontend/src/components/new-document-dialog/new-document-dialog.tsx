@@ -18,7 +18,8 @@ import RectangleVertical from 'lucide-solid/icons/rectangle-vertical';
  * hint points them at the soft-proof and CMYK TIFF export instead.
  */
 
-import { PAPER_PRESETS } from '../../utils/paper-presets';
+import { PAPER_PRESETS, type PaperPreset } from '../../utils/paper-presets';
+import PaperPicker from '../paper-picker/paper-picker';
 import type { SizePreset } from './saved-presets';
 import { addSavedPreset, removeSavedPreset, renameSavedPreset, savedPresetId } from './saved-presets';
 
@@ -198,6 +199,13 @@ const NewDocumentDialog: Component<{
   const [colorSpace, setColorSpace] = createSignal<ColorSpace>(DEFAULT_COLOR_SPACE);
   const [bgColor, setBgColor] = createSignal('#ffffff');
   const [bgTransparent, setBgTransparent] = createSignal(false);
+  // The Background follows the paper's sheet colour until the artist picks a
+  // colour of their own (v0.197.0).
+  const [bgFromPaper, setBgFromPaper] = createSignal(true);
+  const pickPaper = (p: PaperPreset) => {
+    setPaper(p.id);
+    if (bgFromPaper()) setBgColor(p.tint ?? '#ffffff');
+  };
   let nameInput: HTMLInputElement | undefined;
   onMount(() => {
     onCleanup(pushEscape(() => props.onClose()));
@@ -553,18 +561,14 @@ const NewDocumentDialog: Component<{
           profile.
         </p>
 
-        <label class="dialog__field">
+        <div class="dialog__field">
           Paper
-          <select value={paper()} onChange={(e) => setPaper(e.currentTarget.value)}>
-            <For each={PAPER_PRESETS}>
-              {(pp) => <option value={pp.id}>{pp.label}</option>}
-            </For>
-          </select>
-        </label>
+          <PaperPicker value={paper()} onPick={pickPaper} />
+        </div>
         <p class="dialog__hint">
           {PAPER_PRESETS.find((x) => x.id === paper())?.hint ?? ''} · You'll see
           the surface on the canvas, and wet media spreads and granulates into
-          its tooth.
+          its tooth. Picking a paper also sets the Background to its colour.
         </p>
 
         <label class="dialog__field">
@@ -575,7 +579,10 @@ const NewDocumentDialog: Component<{
               value={bgColor()}
               disabled={bgTransparent()}
               aria-label="Background colour"
-              onInput={(e) => setBgColor(e.currentTarget.value)}
+              onInput={(e) => {
+                setBgColor(e.currentTarget.value);
+                setBgFromPaper(false);
+              }}
             />
             <label class="dialog__bg-check">
               <input

@@ -9,9 +9,18 @@ export interface GrainPattern {
   id: string;
   name: string;
   generate: () => { size: number; data: Uint8Array };
+  /**
+   * Physical size of one tile texel (mm). Set on the procedural papers
+   * (paper-field.ts): the engine sizes the tile through the document DPI, so
+   * the tooth is the same size in millimetres at any resolution, and the GL
+   * texture gets mipmaps (a low-DPI document minifies it). Absent = a classic
+   * grain, sized in doc px and sampled exactly as before.
+   */
+  unitMm?: number;
 }
 
 import { mulberry32 } from '../util/rng';
+import { PAPER_UNIT_MM, paperTile, type PaperKind } from './paper-field';
 
 const SIZE = 256;
 
@@ -197,6 +206,31 @@ export const BRUSH_GRAINS: GrainPattern[] = [
   { id: 'halftone', name: 'Halftone', generate: halftoneDots },
 ];
 
+/**
+ * The procedural papers (v0.197.0, docs/procedural-papers-spec.md): document
+ * paper only — kept out of BRUSH_GRAINS so they don't crowd the brush Texture
+ * picker. Ids are `paper-<kind>` so they never collide with a brush grain.
+ */
+const paperGrain = (kind: PaperKind, name: string): GrainPattern => ({
+  id: `paper-${kind}`,
+  name,
+  generate: () => paperTile(kind),
+  unitMm: PAPER_UNIT_MM,
+});
+
+export const PAPER_GRAINS: GrainPattern[] = [
+  paperGrain('cold', 'Cold Press'),
+  paperGrain('hot', 'Hot Press'),
+  paperGrain('rough', 'Rough'),
+  paperGrain('khadi', 'Khadi'),
+  paperGrain('washi', 'Washi'),
+  paperGrain('laid', 'Laid'),
+  paperGrain('canvas', 'Canvas'),
+  paperGrain('toned', 'Toned Sand'),
+  paperGrain('kraft', 'Kraft'),
+  paperGrain('student', 'Student'),
+];
+
 // ── Custom (imported) grain textures ──────────────────────────────────────
 // Registered at runtime from an imported image, mirroring custom image tips:
 // the SIZE² grayscale bytes are stored as base64 and decoded lazily on first
@@ -254,7 +288,7 @@ export function imageToGrain(src: CanvasImageSource, w: number, h: number): Uint
 }
 
 export function getGrain(id: string): GrainPattern | null {
-  return BRUSH_GRAINS.find((g) => g.id === id) ?? customGrains.get(id) ?? null;
+  return BRUSH_GRAINS.find((g) => g.id === id) ?? PAPER_GRAINS.find((g) => g.id === id) ?? customGrains.get(id) ?? null;
 }
 
 const tileCache = new Map<string, { size: number; data: Uint8Array }>();

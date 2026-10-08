@@ -1,7 +1,8 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { PAPER_PRESETS, PAPER_SCALE_MAX, PAPER_SCALE_MIN, paperPresetId } from '../../utils/paper-presets';
-import { artworkBounds, documentState, resizeCanvas, scaleImage } from '../../state/document-store';
+import { artworkBounds, documentState, fillBackground, resizeCanvas, scaleImage } from '../../state/document-store';
+import PaperPicker from '../paper-picker/paper-picker';
 import {
   beginCanvasResize,
   canvasExtendFill,
@@ -192,19 +193,38 @@ const DocumentProperties: Component<{
                 when={props.onChangePaper}
                 fallback={PAPER_PRESETS.find((x) => x.id === paperPresetId(props.paper))?.label ?? 'Smooth'}
               >
-                <select
-                  aria-label="Document paper"
-                  value={paperPresetId(props.paper)}
-                  onChange={(e) => {
-                    const preset = PAPER_PRESETS.find((x) => x.id === e.currentTarget.value);
-                    props.onChangePaper?.(preset?.paper);
-                  }}
-                >
-                  <For each={PAPER_PRESETS}>{(pp) => <option value={pp.id}>{pp.label}</option>}</For>
-                </select>
+                {PAPER_PRESETS.find((x) => x.id === paperPresetId(props.paper))?.label ?? 'Smooth'}
               </Show>
             </dd>
           </div>
+          <Show when={props.onChangePaper}>
+            <div class="docprops__paper">
+              <PaperPicker
+                value={paperPresetId(props.paper)}
+                onPick={(preset) => props.onChangePaper?.(preset.paper)}
+              />
+              {(() => {
+                const tint = () => PAPER_PRESETS.find((x) => x.id === paperPresetId(props.paper))?.tint;
+                return (
+                  <Show when={tint()}>
+                    <button
+                      type="button"
+                      class="docprops__paper-apply"
+                      data-tip="Fill the Background layer with this paper's sheet colour (one undo step)"
+                      onClick={() => {
+                        if (!fillBackground(tint()!)) {
+                          flashNotice('The bottom layer is not a plain paint layer, so there is no Background to fill.');
+                        }
+                      }}
+                    >
+                      <span class="docprops__paper-chip" style={{ background: tint() }} />
+                      Apply paper colour to Background
+                    </button>
+                  </Show>
+                );
+              })()}
+            </div>
+          </Show>
           {/* Texture scale only means something once the document has a paper,
               so the slider is hidden on Smooth. Keep the labelled row visible
               either way — with the slider gone AND the label gone, artists went
@@ -249,15 +269,15 @@ const DocumentProperties: Component<{
           when={props.paper}
           fallback={
             <p class="dialog__hint">
-              Smooth is a flat surface with no tooth. Pick Rough, Fine grain,
-              Canvas or Linen above to paint on a texture — the Texture scale
-              slider appears with it.
+              Smooth is a flat surface with no tooth. Pick a paper above to
+              paint on a texture — the Texture scale slider appears with it.
             </p>
           }
         >
           <p class="dialog__hint">
-            Texture scale sizes the tooth. Lower it for a finer, tighter grain
-            (sketching paper); raise it for coarse, blotchy cold-press. Only new
+            Texture scale sizes the tooth. The papers are sized in millimetres
+            (they follow the DPI), so 1× is the real sheet; lower it for a finer
+            grain, raise it for a coarser one. Only new
             strokes pick up the change — paint already down keeps the tooth it
             was laid with.
           </p>

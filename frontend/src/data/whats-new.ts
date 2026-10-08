@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.197.0',
+    date: '2026-10-08',
+    title: 'Ten real papers',
+    items: [
+      'Pick your paper from swatches: Cold Press, Hot Press, Rough, Khadi, Washi, Laid, Canvas, Toned Sand, Kraft and Student, plus Smooth and Linen. Each swatch shows how a wash sits in its tooth.',
+      'Papers are sized in millimetres, so a sheet looks the same at any resolution, and each one changes how pencil bites and how watercolour granulates.',
+      'Picking a paper sets the Background to its colour (Kraft is brown, Toned Sand is tan). Document properties can apply it to an existing drawing.',
+      'Fixed: in 16-bit drawings a coloured Background came out lighter than the colour you picked, and layer thumbnails looked darker than the canvas.',
+    ],
+  },
+  {
     version: '0.196.8',
     date: '2026-10-08',
     title: 'Photoshop style libraries',

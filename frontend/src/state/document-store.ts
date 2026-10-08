@@ -60,6 +60,8 @@ export interface DocumentHandler {
   moveNodesTo(ids: string[], parentId: string | null, index: number): void;
   mergeDown(id: string): void;
   clearLayer(id: string): void;
+  /** Fill the Background layer with a colour (paper colour); false = none. */
+  fillBackground(hex: string): boolean;
   groupLayer(id: string): void;
   /** Group several paint layers into one new group at the topmost's position. */
   groupLayers(ids: string[]): void;
@@ -303,6 +305,7 @@ export const moveNodesTo = (ids: string[], parentId: string | null, index: numbe
   handler?.moveNodesTo(ids, parentId, index);
 export const mergeDown = (id: string) => handler?.mergeDown(id);
 export const clearLayer = (id: string) => handler?.clearLayer(id);
+export const fillBackground = (hex: string): boolean => handler?.fillBackground(hex) ?? false;
 export const groupLayer = (id: string) => handler?.groupLayer(id);
 export const groupLayers = (ids: string[]) => handler?.groupLayers(ids);
 export const ungroupLayer = (id: string) => handler?.ungroupLayer(id);
