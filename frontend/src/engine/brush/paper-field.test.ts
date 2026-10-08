@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { PAPER_KINDS, TILE_UNITS, paperHeights, paperTile, period } from './paper-field';
+import { PAPER_KINDS, TILE_UNITS, paperHeights, paperLooks, paperTile, period } from './paper-field';
 
 // Small tiles keep the suite fast; the recipes are size-agnostic.
 const T = 140;
@@ -77,5 +77,34 @@ describe('paper tiles', () => {
     const { size, data } = paperTile('laid');
     expect(size).toBe(TILE_UNITS);
     expect(data.length).toBe(TILE_UNITS * TILE_UNITS);
+  });
+});
+
+describe('paper looks (mottle, fleck)', () => {
+  test('seamless and in range for every paper', () => {
+    for (const kind of PAPER_KINDS) {
+      const l = paperLooks(kind, 0, 0, T, T, T);
+      for (const v of l) {
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThanOrEqual(1);
+      }
+      const past = paperLooks(kind, T, 0, 2, T, T);
+      for (let y = 0; y < T; y++) {
+        expect(past[(y * 2) * 2]).toBeCloseTo(l[(y * T) * 2], 5);
+        expect(past[(y * 2) * 2 + 1]).toBeCloseTo(l[(y * T) * 2 + 1], 5);
+      }
+    }
+  });
+
+  test('papers with inclusions have dark flecks; plain ones none', () => {
+    const minFleck = (k: 'khadi' | 'kraft' | 'cold') => {
+      const l = paperLooks(k, 0, 0, T, T, T);
+      let m = 1;
+      for (let i = 1; i < l.length; i += 2) m = Math.min(m, l[i]);
+      return m;
+    };
+    expect(minFleck('khadi')).toBeLessThan(0.4);
+    expect(minFleck('kraft')).toBeLessThan(0.4);
+    expect(minFleck('cold')).toBe(0.5);
   });
 });

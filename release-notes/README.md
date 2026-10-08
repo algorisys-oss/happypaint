@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.198.2](0.198.2.md) — Papers with character
 - [0.198.1](0.198.1.md) — Wet-in-wet with a water wash
 - [0.198.0](0.198.0.md) — Wash fill
 - [0.197.0](0.197.0.md) — Ten real papers

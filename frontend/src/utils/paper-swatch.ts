@@ -8,6 +8,7 @@
  */
 
 import { getGrain, grainTile } from '../engine/brush/brush-grain';
+import { paperLooks } from '../engine/brush/paper-field';
 import { paperHeights, PAPER_KINDS, type PaperKind } from '../engine/brush/paper-field';
 import type { PaperPreset } from './paper-presets';
 
@@ -76,6 +77,16 @@ export function swatchPixels(preset: PaperPreset, w = SWATCH_W, h = SWATCH_H): U
   const base = hexRgb(preset.tint ?? '#ffffff');
   const hts = swatchHeights(preset, w, h);
   const strength = preset.paper?.strength ?? 0;
+  // The sheet's mottle and flecks (procedural papers, v0.198.2).
+  const grainId = preset.paper?.grainId ?? '';
+  const pattern = grainId ? getGrain(grainId) : null;
+  const kind = grainId.startsWith('paper-') ? (grainId.slice(6) as PaperKind) : null;
+  let looks: Float32Array | null = null;
+  let lw = 0;
+  if (pattern?.look && kind && PAPER_KINDS.includes(kind)) {
+    lw = Math.ceil(w * UNITS_PER_PX) + 2;
+    looks = paperLooks(kind, 0, 0, lw, Math.ceil(h * UNITS_PER_PX) + 2);
+  }
   const px = new Uint8ClampedArray(w * h * 4);
   // light from the upper left (y down), toward the viewer
   const L = [-0.5, -0.6, 0.62];
@@ -103,8 +114,17 @@ export function swatchPixels(preset: PaperPreset, w = SWATCH_W, h = SWATCH_H): U
       if (hts) wash *= Math.max(0, 1 + 0.9 * strength * (1 - 2 * g));
       wash = Math.min(1, wash);
       const o = (y * w + x) * 4;
+      const tone = [lit, lit, lit];
+      if (looks && pattern?.look) {
+        const li = (Math.floor(y * UNITS_PER_PX) * lw + Math.floor(x * UNITS_PER_PX)) * 2;
+        const m = 1 + (looks[li] - 0.5) * pattern.look.mottle * 2 * strength;
+        const fl = (looks[li + 1] - 0.5) * 2 * strength;
+        for (let c = 0; c < 3; c++) {
+          tone[c] *= m * (fl < 0 ? 1 + (pattern.look.fleck[c] - 1) * -fl : 1 + 0.12 * fl);
+        }
+      }
       for (let c = 0; c < 3; c++) {
-        const paper = base[c] * lit;
+        const paper = Math.min(1, base[c] * tone[c]);
         px[o + c] = Math.round(255 * paper * (1 - wash + wash * WASH[c]));
       }
       px[o + 3] = 255;

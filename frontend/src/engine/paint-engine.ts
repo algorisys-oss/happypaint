@@ -29,7 +29,7 @@ import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect } from './history/tile-grid';
-import { getGrain, grainTile } from './brush/brush-grain';
+import { getGrain, grainTile, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
 import {
@@ -3207,6 +3207,7 @@ export class PaintEngine {
     if (!paper || !pattern) {
       if (this.wetRenderer.supported) this.wetRenderer.setPaper(null, 1, 0);
       this.compositor.setPaper(null, 1, 0);
+      this.compositor.setPaperLook(null);
       this.brushEngine.setDocPaper(null);
       this.options.onNeedsRender?.();
       return;
@@ -3221,6 +3222,13 @@ export class PaintEngine {
     // The *visible* tooth is independent of the wet sim: a device without the
     // wet renderer still gets a paper it can see (v0.152.0).
     this.compositor.setPaper(tex, texel, paper.strength);
+    // The sheet's flecks and mottle (procedural papers only; v0.198.2).
+    const lookTile = paperLook(pattern);
+    this.compositor.setPaperLook(
+      lookTile && pattern.look
+        ? { id: pattern.id, tile: lookTile, mottle: pattern.look.mottle, fleck: pattern.look.fleck }
+        : null,
+    );
     // ...and dry media is bitten by it too (v0.153.0), which is what makes the
     // paper a surface rather than a backdrop.
     this.brushEngine.setDocPaper({

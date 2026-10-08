@@ -17,10 +17,16 @@ export interface GrainPattern {
    * grain, sized in doc px and sampled exactly as before.
    */
   unitMm?: number;
+  /**
+   * A procedural paper's sheet look (v0.198.2): mottle and fleck tile (RG8,
+   * same size as the height tile), how strongly the sheet mottles, and the
+   * colour of its dark specks relative to the sheet colour (per channel, ≤ 1).
+   */
+  look?: { generate: () => { size: number; data: Uint8Array }; mottle: number; fleck: [number, number, number] };
 }
 
 import { mulberry32 } from '../util/rng';
-import { PAPER_UNIT_MM, paperTile, type PaperKind } from './paper-field';
+import { PAPER_UNIT_MM, paperLookTile, paperTile, type PaperKind } from './paper-field';
 
 const SIZE = 256;
 
@@ -211,25 +217,51 @@ export const BRUSH_GRAINS: GrainPattern[] = [
  * paper only — kept out of BRUSH_GRAINS so they don't crowd the brush Texture
  * picker. Ids are `paper-<kind>` so they never collide with a brush grain.
  */
-const paperGrain = (kind: PaperKind, name: string): GrainPattern => ({
+const hex = (h: string): [number, number, number] => {
+  const n = parseInt(h.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+};
+/** Fleck colour as a ratio of the sheet colour (the composite multiplies). */
+const fleckRatio = (fleck: string, tint: string): [number, number, number] => {
+  const f = hex(fleck);
+  const t = hex(tint);
+  return [Math.min(1, f[0] / t[0]), Math.min(1, f[1] / t[1]), Math.min(1, f[2] / t[2])];
+};
+// Sheet tint, fleck colour and mottle after the Watercolor Playground's paper
+// list (MIT); the tints match utils/paper-presets.ts.
+const paperGrain = (kind: PaperKind, name: string, tint: string, fleck: string, mottle: number): GrainPattern => ({
   id: `paper-${kind}`,
   name,
   generate: () => paperTile(kind),
   unitMm: PAPER_UNIT_MM,
+  look: { generate: () => paperLookTile(kind), mottle, fleck: fleckRatio(fleck, tint) },
 });
 
 export const PAPER_GRAINS: GrainPattern[] = [
-  paperGrain('cold', 'Cold Press'),
-  paperGrain('hot', 'Hot Press'),
-  paperGrain('rough', 'Rough'),
-  paperGrain('khadi', 'Khadi'),
-  paperGrain('washi', 'Washi'),
-  paperGrain('laid', 'Laid'),
-  paperGrain('canvas', 'Canvas'),
-  paperGrain('toned', 'Toned Sand'),
-  paperGrain('kraft', 'Kraft'),
-  paperGrain('student', 'Student'),
+  paperGrain('cold', 'Cold Press', '#f6f3ec', '#8a8070', 0.05),
+  paperGrain('hot', 'Hot Press', '#f8f7f3', '#8a8478', 0.04),
+  paperGrain('rough', 'Rough', '#f5f1e8', '#857a68', 0.06),
+  paperGrain('khadi', 'Khadi', '#efe7d6', '#6d5f4a', 0.12),
+  paperGrain('washi', 'Washi', '#f1ece0', '#7a6a52', 0.14),
+  paperGrain('laid', 'Laid', '#f2ebdb', '#8a7c64', 0.05),
+  paperGrain('canvas', 'Canvas', '#f3efe6', '#8a8070', 0.04),
+  paperGrain('toned', 'Toned Sand', '#d9c8a6', '#6e5f45', 0.06),
+  paperGrain('kraft', 'Kraft', '#b99872', '#4e3b28', 0.12),
+  paperGrain('student', 'Student', '#f7f7f4', '#8a8a84', 0.03),
 ];
+
+const lookCache = new Map<string, { size: number; data: Uint8Array }>();
+
+/** A procedural paper's look tile (mottle, fleck), generated once per id. */
+export function paperLook(pattern: GrainPattern): { size: number; data: Uint8Array } | null {
+  if (!pattern.look) return null;
+  let t = lookCache.get(pattern.id);
+  if (!t) {
+    t = pattern.look.generate();
+    lookCache.set(pattern.id, t);
+  }
+  return t;
+}
 
 // ── Custom (imported) grain textures ──────────────────────────────────────
 // Registered at runtime from an imported image, mirroring custom image tips:

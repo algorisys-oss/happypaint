@@ -454,6 +454,93 @@ const RECIPES: Record<PaperKind, Recipe> = {
 export const PAPER_KINDS = Object.keys(RECIPES) as PaperKind[];
 
 /**
+ * The sheet's LOOK beside its height (v0.198.2): `out[0]` = mottle 0..1 (0.5
+ * neutral; cloudy fibre formation, felt marks), `out[1]` = fleck 0..1 (0.5
+ * none; below = dark speck or inclusion, above = light fibre). The original's
+ * paperFieldFS y/z channels. Kept apart from RECIPES so the height tiles —
+ * and everything v0.197.0 papers already do — stay byte-identical.
+ */
+type Look = (f: Field, x: number, y: number, out: Float64Array) => void;
+
+const LOOKS: Record<PaperKind, Look> = {
+  cold: (f, x, y, o) => { o[0] = f.fbm(x, y, 1 / 0.012, 1 / 0.012, 4, 140); o[1] = 0.5; },
+  hot: (f, x, y, o) => { o[0] = f.fbm(x, y, 100, 100, 4, 230); o[1] = 0.5; },
+  rough: (f, x, y, o) => { o[0] = f.fbm(x, y, 100, 100, 4, 330); o[1] = 0.5; },
+  khadi: (f, x, y, o) => {
+    const [wx, wy] = f.warp(x, y, 0.05, 8, 430);
+    const fib = f.fibres(wx, wy, 9, 3, 1.1, 0.6, 0, 440);
+    const [vx, vy] = f.warp(x, y, 0.06, 10, 465);
+    const dark = Math.max(f.specks(x, y, 60, 2, 0.3, 460), f.fibres(vx, vy, 110, 0.4, 0.9, 0.3, 0, 470) * 0.6);
+    o[0] = f.fbm(x, y, 1 / 0.006, 1 / 0.006, 4, 480) * 0.7 + fib * 0.25;
+    o[1] = 0.5 - dark * 0.35 + fib * 0.06;
+  },
+  washi: (f, x, y, o) => {
+    const [qx, qy] = f.warp(x, y, 0.025, 28, 500);
+    const longF = f.fibres(qx, qy, 42, 3.4, 1.3, 0.4, 0, 510) * (0.6 + 0.4 * f.vnoise(x, y, 20, 20, 512));
+    const [wx, wy] = f.warp(x, y, 0.05, 10, 515);
+    const fineF = f.fibres(wx, wy, 14, 3, 0.6, 0.45, 0, 520);
+    const cloud = f.fbm(x, y, 200, 200, 5, 540);
+    const bark = f.specks(x, y, 70, 1.6, 0.18, 550);
+    o[0] = cloud * 0.85 + longF * 0.15;
+    o[1] = 0.5 + longF * 0.16 + fineF * 0.05 - bark * 0.4;
+  },
+  laid: (f, x, y, o) => {
+    const wob = (f.fbm(x, y, 250, 50, 3, 600) - 0.5) * 6;
+    const lineP = f.T / period(5.6, f.T);
+    const lines = Math.pow(0.5 + 0.5 * Math.cos((2 * Math.PI * (y + wob)) / lineP), 2);
+    const cx = x + (f.fbm(x, y, 50, 250, 3, 610) - 0.5) * 8;
+    const chainP = f.T / period(140, f.T);
+    const dc = Math.abs(mod(cx / chainP, 1) - 0.5) * chainP;
+    // the sheet runs a touch thicker beside each chain line, and the laid
+    // lines read faintly in the tone
+    o[0] = 0.5 - 0.12 * Math.exp(-dc / 12) - 0.06 * lines + (f.fbm(x, y, 100, 100, 3, 630) - 0.5) * 0.6;
+    o[1] = 0.5;
+  },
+  canvas: (f, x, y, o) => { o[0] = f.fbm(x, y, 100, 100, 3, 707); o[1] = 0.5; },
+  toned: (f, x, y, o) => {
+    o[0] = f.fbm(x, y, 1 / 0.012, 1 / 0.012, 4, 830);
+    o[1] = 0.5 - f.specks(x, y, 60, 1.2, 0.2, 840) * 0.3;
+  },
+  kraft: (f, x, y, o) => {
+    const streak = f.fbm(x, y, 250, 1 / 0.03, 5, 930);
+    const [ax, ay] = f.warp(x, y, 0.08, 10, 935);
+    const dark = Math.max(f.fibres(ax, ay, 60, 0.35, 0.7, 0.2, 0.6, 940) * 0.6, f.specks(x, y, 40, 1.3, 0.35, 950));
+    const [bx, by] = f.warp(x, y, 0.08, 10, 955);
+    const light = f.fibres(bx, by, 70, 0.4, 1.0, 0.25, 0.5, 960);
+    o[0] = streak * 0.8 + f.fbm(x, y, 100, 100, 3, 970) * 0.2;
+    o[1] = 0.5 - dark * 0.28 + light * 0.12;
+  },
+  student: (f, x, y, o) => { o[0] = f.fbm(x, y, 1 / 0.015, 1 / 0.015, 3, 1020); o[1] = 0.5; },
+};
+
+/** Look samples (mottle, fleck interleaved) over a window of the tile. */
+export function paperLooks(
+  kind: PaperKind, x0 = 0, y0 = 0, w = TILE_UNITS, h = TILE_UNITS, tile = TILE_UNITS,
+): Float32Array {
+  const f = new Field(tile);
+  const look = LOOKS[kind];
+  const o = new Float64Array(2);
+  const out = new Float32Array(w * h * 2);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      look(f, x0 + x + 0.5, y0 + y + 0.5, o);
+      const i = (y * w + x) * 2;
+      out[i] = Math.min(1, Math.max(0, o[0]));
+      out[i + 1] = Math.min(1, Math.max(0, o[1]));
+    }
+  }
+  return out;
+}
+
+/** The whole seamless look tile as RG8 bytes (mottle, fleck). */
+export function paperLookTile(kind: PaperKind, tile = TILE_UNITS): { size: number; data: Uint8Array } {
+  const v = paperLooks(kind, 0, 0, tile, tile, tile);
+  const data = new Uint8Array(v.length);
+  for (let i = 0; i < v.length; i++) data[i] = Math.round(v[i] * 255);
+  return { size: tile, data };
+}
+
+/**
  * Height samples of a paper over a `w` × `h` window of the tile starting at
  * (x0, y0) units, one sample per unit (wraps). Float 0..1.
  */

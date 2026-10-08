@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.198.2',
+    date: '2026-10-08',
+    title: 'Papers with character',
+    items: [
+      'The handmade and recycled papers now look the part: Khadi shows its cotton fibres and dark inclusions, Washi its long silky fibres, Kraft its streaks and flecks, and most sheets a gentle cloudy tone.',
+    ],
+  },
+  {
     version: '0.198.1',
     date: '2026-10-08',
     title: 'Wet-in-wet with a water wash',

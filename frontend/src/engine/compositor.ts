@@ -134,6 +134,14 @@ uniform vec2 u_lightRot;      // cos/sin of the canvas rotation (glints shimmer)
 uniform vec2 u_metalDoc;      // doc size in px (flake noise is doc-anchored)
 uniform float u_paperVis;     // 1 = draw the document paper's tooth (final present only)
 uniform sampler2D u_paperTex; // paper grain tile (R8, REPEAT) on unit 5
+// Sheet look (v0.198.2): mottle (r) and fleck (g) tile on unit 8, same uv as
+// the grain. Mottle swings the sheet's tone, fleck < 0.5 tints toward the
+// paper's speck colour (u_paperFleck, a ratio of the sheet colour), > 0.5 is
+// a light fibre. Folded into the same multiplicative factor as the relief.
+uniform float u_paperLookOn;
+uniform sampler2D u_paperLook;
+uniform float u_paperMottle;
+uniform vec3 u_paperFleck;
 uniform float u_paperTexel;   // 1 / (tile px × scale): doc px → grain uv
 uniform float u_paperAmt;     // visible-tooth strength 0..1
 uniform vec2 u_paperDoc;      // doc size in px (the tooth is doc-anchored)
@@ -228,11 +236,21 @@ void main() {
     // is locally flat, which is what stops a fine weave reading as pure noise.
     float h = texture(u_paperTex, pUv).r;
     float shade = mix(1.0, 0.55 + 0.45 * (0.35 + 0.65 * lambert) * (0.4 + 0.6 * h), u_paperAmt);
+    vec3 look = vec3(shade);
+    if (u_paperLookOn > 0.5) {
+      vec2 lk = texture(u_paperLook, pUv).rg;
+      float amt = u_paperAmt / ${VISIBLE_PAPER_SCALE.toFixed(3)};
+      look *= 1.0 + (lk.r - 0.5) * u_paperMottle * 2.0 * amt;
+      float fl = (lk.g - 0.5) * 2.0 * amt;
+      look *= fl < 0.0 ? mix(vec3(1.0), u_paperFleck, -fl) : vec3(1.0 + 0.12 * fl);
+    }
     // On screen the tooth shades the sRGB-encoded present. The export pass
     // shades a scene-linear stage instead (a float document is encoded to sRGB
     // afterwards, JS-side), so raise the factor to the sRGB exponent there —
     // otherwise the same paper reads weaker in the file than on the canvas.
-    outColor.rgb *= u_paperLinear > 0.5 ? pow(shade, 2.2) : shade;
+    outColor.rgb *= u_paperLinear > 0.5 ? pow(look, vec3(2.2)) : look;
+    // A light fibre or mottle can brighten: keep premultiplied rgb ≤ alpha.
+    outColor.rgb = min(outColor.rgb, vec3(outColor.a));
   }
   // CMYK soft-proof (print preview). A print has no transparency, so composite
   // over white, then sample the press LUT — built-in model or loaded ICC
@@ -687,6 +705,13 @@ export class Compositor {
   private uPaperAmt: WebGLUniformLocation | null = null;
   private uPaperDoc: WebGLUniformLocation | null = null;
   private uPaperLinear: WebGLUniformLocation | null = null;
+  private uPaperLookOn: WebGLUniformLocation | null = null;
+  private uPaperLook: WebGLUniformLocation | null = null;
+  private uPaperMottle: WebGLUniformLocation | null = null;
+  private uPaperFleck: WebGLUniformLocation | null = null;
+  /** The paper's sheet look (v0.198.2): RG8 texture + how it applies. */
+  private paperLook: { tex: WebGLTexture; mottle: number; fleck: [number, number, number] } | null = null;
+  private paperLookTextures = new Map<string, WebGLTexture>();
 
   /**
    * Set the document paper's visible tooth. `texel` is 1/(tile px × scale) and
@@ -694,6 +719,51 @@ export class Compositor {
    * full value for its physics, but at full strength the *visible* tooth reads
    * as noise over the artwork rather than paper under it.
    */
+  /**
+   * The paper's sheet look (mottle + flecks), or null for none. The tile is
+   * uploaded once per id (RG8, REPEAT, mipmapped like the physical papers).
+   */
+  setPaperLook(
+    look: { id: string; tile: { size: number; data: Uint8Array }; mottle: number; fleck: [number, number, number] } | null,
+  ): void {
+    if (!look) {
+      this.paperLook = null;
+      return;
+    }
+    const gl = this.gl;
+    let tex = this.paperLookTextures.get(look.id);
+    if (!tex) {
+      const t = gl.createTexture();
+      if (!t) return;
+      tex = t;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, look.tile.size, look.tile.size, 0, gl.RG, gl.UNSIGNED_BYTE, look.tile.data);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.paperLookTextures.set(look.id, tex);
+    }
+    this.paperLook = { tex, mottle: look.mottle, fleck: look.fleck };
+  }
+
+  /** Bind the sheet look for a paper pass (unit 8), or switch it off. */
+  private bindPaperLook(on: boolean): void {
+    const gl = this.gl;
+    const look = on ? this.paperLook : null;
+    gl.uniform1f(this.uPaperLookOn, look ? 1 : 0);
+    if (!look) return;
+    gl.uniform1f(this.uPaperMottle, look.mottle);
+    gl.uniform3f(this.uPaperFleck, look.fleck[0], look.fleck[1], look.fleck[2]);
+    gl.activeTexture(gl.TEXTURE8);
+    gl.bindTexture(gl.TEXTURE_2D, look.tex);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
   setPaper(tex: WebGLTexture | null, texel: number, strength: number): void {
     this.paperTex = tex;
     this.paperTexel = texel;
@@ -799,6 +869,12 @@ export class Compositor {
     this.uPaperAmt = gl.getUniformLocation(this.program, 'u_paperAmt');
     this.uPaperDoc = gl.getUniformLocation(this.program, 'u_paperDoc');
     this.uPaperLinear = gl.getUniformLocation(this.program, 'u_paperLinear');
+    this.uPaperLookOn = gl.getUniformLocation(this.program, 'u_paperLookOn');
+    this.uPaperLook = gl.getUniformLocation(this.program, 'u_paperLook');
+    this.uPaperMottle = gl.getUniformLocation(this.program, 'u_paperMottle');
+    this.uPaperFleck = gl.getUniformLocation(this.program, 'u_paperFleck');
+    gl.uniform1i(this.uPaperLook, 8);
+    gl.uniform1f(this.uPaperLookOn, 0);
     gl.uniform1f(this.uPaperVis, 0);
     gl.uniform1f(this.uPaperLinear, 0);
     gl.uniform1i(this.uSelMask, 1); // mask always lives on unit 1
@@ -936,6 +1012,7 @@ export class Compositor {
       gl.activeTexture(gl.TEXTURE5);
       gl.bindTexture(gl.TEXTURE_2D, this.paperTex);
       gl.activeTexture(gl.TEXTURE0);
+      this.bindPaperLook(true);
     }
     // Scene-linear doc: encode linear→sRGB only on this final blit to the screen.
     // The stage was composited in linear (correct "over"); intermediate draws
@@ -945,7 +1022,10 @@ export class Compositor {
     // P3 document on a P3-tagged canvas: re-encode sRGB→Display-P3 on this blit.
     if (this.displayP3) gl.uniform1f(this.uGamut, 1);
     this.drawQuad(this.stageTexture!, matrix, 1);
-    if (paper) gl.uniform1f(this.uPaperVis, 0);
+    if (paper) {
+      gl.uniform1f(this.uPaperVis, 0);
+      this.bindPaperLook(false);
+    }
     if (this.displayP3) gl.uniform1f(this.uGamut, 0);
     if (oetf) gl.uniform1f(this.uOetf, 0);
     if (proof) gl.uniform1f(this.uProof, 0);
@@ -1015,9 +1095,11 @@ export class Compositor {
       gl.activeTexture(gl.TEXTURE5);
       gl.bindTexture(gl.TEXTURE_2D, this.paperTex);
       gl.activeTexture(gl.TEXTURE0);
+      this.bindPaperLook(true);
       this.drawQuad(this.stageTexture!, DOC_SPACE_MATRIX, 1);
       gl.uniform1f(this.uPaperVis, 0);
       gl.uniform1f(this.uPaperLinear, 0);
+      this.bindPaperLook(false);
     }
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -2467,6 +2549,9 @@ export class Compositor {
   dispose(): void {
     const gl = this.gl;
     this.styler.dispose();
+    for (const t of this.paperLookTextures.values()) gl.deleteTexture(t);
+    this.paperLookTextures.clear();
+    this.paperLook = null;
     for (const c of this.filterCache.values()) {
       gl.deleteFramebuffer(c.framebuffer);
       gl.deleteTexture(c.texture);
