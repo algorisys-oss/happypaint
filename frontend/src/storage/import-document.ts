@@ -85,6 +85,7 @@ export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'
       // re-imported as sRGB); carry it and the paper across.
       colorSpace: decoded.meta.colorSpace,
       paper: decoded.meta.paper,
+      wetModel: decoded.meta.wetModel,
       animation: decoded.meta.animation,
       guides: decoded.meta.guides,
       savedSelections: decoded.meta.savedSelections,
@@ -132,6 +133,7 @@ export async function importBookBlob(
       depth: first?.meta.depth,
       colorSpace: first?.meta.colorSpace,
       paper: first?.meta.paper,
+      wetModel: first?.meta.wetModel,
     },
     readingDirection: manifest.readingDirection,
     startsOn: manifest.startsOn,

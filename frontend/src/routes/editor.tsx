@@ -158,6 +158,7 @@ interface LoadedDoc {
   depth: ColorDepth;
   colorSpace: ColorSpace;
   paper?: { grainId: string; scale?: number; strength: number };
+  wetModel?: number;
   /** New-doc background (hex or 'transparent'); used only on first open. */
   background?: string;
   /** Animation Assist settings (absent = never used). */
@@ -318,6 +319,7 @@ async function applyLoadedDoc(
     depth: stored.meta.depth ?? DEFAULT_COLOR_DEPTH,
     colorSpace: stored.meta.colorSpace ?? DEFAULT_COLOR_SPACE,
     paper: stored.meta.paper,
+    wetModel: stored.meta.wetModel,
     background: stored.meta.background,
     animation: stored.meta.animation,
     guides: stored.meta.guides,
@@ -1352,6 +1354,7 @@ const Editor: Component = () => {
                   depth={doc().depth}
                   colorSpace={doc().colorSpace}
                   paper={effectivePaper()}
+                  wetModel={doc().wetModel}
                   background={doc().background}
                   documentId={doc().id}
                   initialLayers={doc().layers}

@@ -235,6 +235,9 @@ export interface PaintEngineOptions {
   background?: [number, number, number, number] | null;
   /** Document paper for the wet sim (undefined = smooth). */
   paper?: PaperSettings;
+  /** Live-watercolour physics generation (v0.199.0): 2 = paper absorbs.
+   *  Absent = the original physics (every drawing made before it). */
+  wetModel?: number;
   /** Called when the engine needs the UI to schedule a redraw. */
   onNeedsRender?: () => void;
   /** Called whenever undo/redo availability (or what history holds) changes. */
@@ -796,6 +799,7 @@ export class PaintEngine {
       this.restoreLayers(options.initialLayers);
     }
     if (options.paper) this.setPaper(options.paper);
+    this.wetRenderer.dryPaper = (options.wetModel ?? 1) >= 2;
     this.strokeTexture = createTexture(gl, options.docWidth, options.docHeight);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
     this.scratchTexture = createTexture(gl, options.docWidth, options.docHeight);
@@ -3778,6 +3782,9 @@ export class PaintEngine {
       { width: this.doc.width, height: this.doc.height, activeLayerId: this.activeLayerId, layers },
       () => performance.now(),
     );
+    // The physics is a document setting the snapshot doesn't carry: replay it
+    // first so the recording paints with the same water.
+    this.record('wetModel', { model: this.wetRenderer.dryPaper ? 2 : 1 });
   }
 
   /** Stop recording and return the captured log (or null if not recording). */
@@ -3841,6 +3848,7 @@ export class PaintEngine {
       case 'addLayer': this.addLayer(a.id as string); break;
       case 'deleteLayer': this.deleteLayer(a.id as string); break;
       case 'clearLayer': this.clearLayer(a.id as string); break;
+      case 'wetModel': if (this.wetRenderer.supported) this.wetRenderer.dryPaper = (a.model as number) >= 2; break;
       case 'fillLayerSolid': this.fillLayerSolid(a.id as string, a.color as Rgb); break;
       case 'setActiveLayer': this.setActiveLayer(a.id as string); break;
       case 'setLayerProps': this.setLayerProps(a.id as string, a.props as Partial<LayerMeta> & { locked?: boolean; colorLabel?: LayerColor | null }); break;

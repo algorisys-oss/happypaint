@@ -45,6 +45,7 @@ export async function exportBook(
         depth: meta.depth,
         colorSpace: meta.colorSpace,
         paper: meta.paper,
+        wetModel: meta.wetModel,
         animation: meta.animation,
         guides: meta.guides,
         savedSelections: meta.savedSelections,

@@ -29,6 +29,7 @@ export async function createProjectPage(
       depth: spec.depth,
       colorSpace: spec.colorSpace,
       paper: spec.paper,
+      wetModel: spec.wetModel,
       background: spec.background,
       projectId: project.id,
       updatedAt: Date.now(),

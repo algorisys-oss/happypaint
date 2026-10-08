@@ -300,6 +300,8 @@ interface PaintCanvasProps {
   colorSpace: ColorSpace;
   /** Document paper for the wet sim (v0.135.1); undefined = smooth. */
   paper?: { grainId: string; scale?: number; strength: number };
+  /** Live-watercolour physics (v0.199.0): 2 = paper absorbs. */
+  wetModel?: number;
   /** New-doc background: hex or 'transparent'; only used when initialLayers
    *  is empty (the engine then creates the default layer set). */
   background?: string;
@@ -867,6 +869,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       colorSpace: props.colorSpace,
       dpi: props.dpi,
       paper: props.paper,
+      wetModel: props.wetModel,
       initialLayers: props.initialLayers,
       background:
         props.background === 'transparent'
@@ -1550,6 +1553,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               dpi: ownMeta.dpi,
               depth: ownMeta.depth,
               colorSpace: ownMeta.colorSpace,
+              wetModel: ownMeta.wetModel,
               updatedAt: Date.now(),
               thumbnail,
             },
@@ -1794,6 +1798,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       depth: props.depth,
       colorSpace: props.colorSpace,
       paper: props.paper,
+      wetModel: props.wetModel,
     };
     // Debounced paper persistence — see setDocumentPaper. Flushed on unmount so
     // a change made just before leaving the editor still lands.
@@ -2064,6 +2069,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             depth: ownMeta.depth,
             colorSpace: ownMeta.colorSpace,
             paper: ownMeta.paper,
+            wetModel: ownMeta.wetModel,
             animation: animationMetaForSave(),
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
@@ -2231,6 +2237,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             depth: ownMeta.depth,
             colorSpace: ownMeta.colorSpace,
             paper: ownMeta.paper,
+            wetModel: ownMeta.wetModel,
             updatedAt: Date.now(),
             thumbnail,
             animation: animationMetaForSave(),

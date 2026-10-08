@@ -201,6 +201,8 @@ export interface StoredDocMeta {
   colorSpace?: ColorSpace;
   /** Document paper for the wet sim (v0.135.1); absent = smooth. */
   paper?: { grainId: string; scale?: number; strength: number };
+  /** Live-watercolour physics (v0.199.0): 2 = paper absorbs; absent = original. */
+  wetModel?: number;
   /** New-document background: hex colour or 'transparent'; undefined = white.
    *  Only consulted while `data.layers` is empty (first open creates them). */
   background?: string;
@@ -504,6 +506,7 @@ export interface StoredProject {
     depth?: ColorDepth;
     colorSpace?: ColorSpace;
     paper?: { grainId: string; scale?: number; strength: number };
+    wetModel?: number;
     background?: string;
   };
   /** Reading direction — mirrors spreads without changing which pages pair. */

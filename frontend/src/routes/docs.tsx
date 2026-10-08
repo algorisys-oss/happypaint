@@ -646,7 +646,13 @@ const Docs: Component = () => {
             watercolors (Watercolor Live, Wet-on-Wet Live, Water) go further:
             the paint <strong>stays wet after you lift the pen</strong> —
             washes keep spreading, bloom into other wet strokes, and settle
-            into the layer as they dry over a few seconds. Wet paper looks a
+            into the layer as they dry over a few seconds. Paint behaves like it
+            does on real paper: on <strong>dry paper</strong> a stroke stays where
+            you put it and dries with a crisp, slightly darker edge, while on{' '}
+            <strong>wet paper</strong> (a wet stroke, or a water wash) colour
+            flows and blooms softly. Tip the canvas and a very wet stroke still
+            runs downhill. Drawings made before version 0.199 keep the looser
+            spreading they were painted with. Wet paper looks a
             shade <strong>darker while it&rsquo;s damp</strong> and lightens as
             it dries, so you can see what is still workable. Like a real brush,
             a Live brush <strong>runs out</strong> on a long stroke: the wash

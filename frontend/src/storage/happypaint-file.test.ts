@@ -404,3 +404,15 @@ describe('saved selections survive the file', () => {
     expect(out.meta.savedSelections).toBeUndefined();
   });
 });
+
+describe('watercolour physics (wetModel, v0.199.0)', () => {
+  test('a drawing keeps the physics it was painted with across save and open', async () => {
+    const blob = await encodeHappyPaint({ ...meta(), wetModel: 2 }, [leaf('a')], null, '0.0.0-test');
+    expect((await decodeHappyPaint(blob)).meta.wetModel).toBe(2);
+  });
+
+  test('a file from before it opens with the original physics', async () => {
+    const blob = await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test');
+    expect((await decodeHappyPaint(blob)).meta.wetModel).toBeUndefined();
+  });
+});
