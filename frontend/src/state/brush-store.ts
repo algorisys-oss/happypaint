@@ -136,6 +136,10 @@ interface BrushUiState {
   fluidBlow: number;
   /** LIVE OILS: the wet session is viscous and non-drying. */
   fluidOil: boolean;
+  /** Water halo (v0.199.2): water is laid this many times wider than the
+   *  pigment, so the stroke wets its own surroundings and feathers into them
+   *  (1 = no halo). */
+  fluidHalo: number;
   /** Opacity linearization 0..1 (spacing-independent buildup); default 0.9. */
   opaqueLinearize: number;
   /** Stroke-end taper lengths in doc px (0 = off); the inker feel. */
@@ -266,6 +270,7 @@ const [state, setState] = createStore<BrushUiState>({
   fluidRewet: firstFluid.rewet ?? 0,
   fluidBlow: firstFluid.blow ?? 0,
   fluidOil: firstFluid.oil ?? false,
+  fluidHalo: firstFluid.halo ?? 1,
   opaqueLinearize: first.opaqueLinearize ?? 0.9,
   taperEntry: first.taper?.entry ?? 0,
   taperExit: first.taper?.exit ?? 0,
@@ -328,6 +333,7 @@ export function setPreset(presetId: string): void {
     fluidRewet: preset.fluid?.rewet ?? 0,
     fluidBlow: preset.fluid?.blow ?? 0,
     fluidOil: preset.fluid?.oil ?? false,
+    fluidHalo: preset.fluid?.halo ?? 1,
     ...colorFrom(preset),
     scatter: preset.dynamics?.scatter ?? 0,
     angleJitter: preset.dynamics?.rotation?.jitter ?? 0,
@@ -406,6 +412,7 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     fluidRewet: b.fluid?.rewet ?? 0,
     fluidBlow: b.fluid?.blow ?? 0,
     fluidOil: b.fluid?.oil ?? false,
+    fluidHalo: b.fluid?.halo ?? 1,
     opaqueLinearize: b.opaqueLinearize ?? 0.9,
     taperEntry: b.taper?.entry ?? 0,
     taperExit: b.taper?.exit ?? 0,
@@ -764,6 +771,11 @@ export function setFluidWater(v: number): void {
   setState('fluidWater', Math.min(2, Math.max(0, v)));
 }
 
+/** Water halo 1..3 (v0.199.2): how far the water reaches past the pigment. */
+export function setFluidHalo(v: number): void {
+  setState('fluidHalo', Math.min(3, Math.max(1, v)));
+}
+
 export function setFluidPigment(v: number): void {
   setState('fluidPigment', Math.min(1, Math.max(0, v)));
 }
@@ -1003,6 +1015,7 @@ export function effectiveBrush(): BrushSettings {
             rewet: state.fluidRewet > 0 ? state.fluidRewet : undefined,
             blow: state.fluidBlow > 0 ? state.fluidBlow : undefined,
             oil: state.fluidOil || undefined,
+            halo: state.fluidHalo > 1 ? state.fluidHalo : undefined,
           }
         : undefined,
     opaqueLinearize: state.opaqueLinearize,

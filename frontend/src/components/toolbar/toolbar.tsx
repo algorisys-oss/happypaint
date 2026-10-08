@@ -144,6 +144,7 @@ import {
   setWetLoad,
   setWetMix,
   setFluidWater,
+  setFluidHalo,
   setFluidPigment,
   setWetness,
   toggleWash,
@@ -1261,6 +1262,18 @@ const BrushControls: Component = () => {
               onInput={(e) => setFluidPigment(Number(e.currentTarget.value) / 100)}
             />
             <span class="toolbar__value">{Math.round(brushState.fluidPigment * 100)}%</span>
+          </label>
+          <label class="brush-panel__row" data-tip="Halo — the water reaches this far past the colour, so the stroke wets the paper around itself and feathers into it (1× = a crisp edge on dry paper)">
+            <span class="brush-panel__name">Halo</span>
+            <input
+              type="range"
+              min="100"
+              max="300"
+              step="10"
+              value={Math.round(brushState.fluidHalo * 100)}
+              onInput={(e) => setFluidHalo(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{brushState.fluidHalo.toFixed(1)}×</span>
           </label>
         </section>
       </Show>

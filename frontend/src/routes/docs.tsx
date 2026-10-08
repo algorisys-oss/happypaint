@@ -683,7 +683,11 @@ const Docs: Component = () => {
             wet ink (it does nothing on a dry canvas). Every Live brush also
             has <strong>Water</strong> and <strong>Pigment</strong> sliders in
             the brush panel's Fluid section (how wet a stroke leaves the paper vs paint load;
-            pigment 0 turns any Live brush into a water brush). The document's{' '}
+            pigment 0 turns any Live brush into a water brush), plus{' '}
+            <strong>Halo</strong>: how far the stroke's water reaches past its
+            colour. At 1× a stroke on dry paper keeps a crisp edge; higher, it
+            wets the paper around itself and the colour feathers out into it —
+            Wet-on-Wet Live uses 1.5×. The document's{' '}
             <strong>paper</strong> (chosen in the New-drawing dialog) shapes
             all of it: rough tooth drinks water so washes dry unevenly, slows
             the spreading front into ragged fingers, and granulates — pigment

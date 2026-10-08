@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.199.2',
+    date: '2026-10-09',
+    title: 'Wet-on-Wet Live feathers again',
+    items: [
+      'Wet-on-Wet Live strokes wet the paper around themselves, so their colour feathers out softly instead of stopping at a crisp edge.',
+      'New Halo slider for every Live brush (brush panel → Fluid): how far the water reaches past the colour.',
+    ],
+  },
+  {
     version: '0.199.1',
     date: '2026-10-09',
     title: 'One watercolour for every drawing',

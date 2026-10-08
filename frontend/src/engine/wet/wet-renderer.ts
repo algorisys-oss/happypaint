@@ -878,6 +878,8 @@ export interface WetDab {
   grainThr?: number;
   /** Tip rotation (radians, y-down doc space); 0 = unrotated. */
   rot?: number;
+  /** Water reaches `halo` × radius (≥ 1); pigment stays at radius. */
+  halo?: number;
 }
 
 /** The stroke's tip for the deposit passes (see TIP_GLSL). */
@@ -1471,10 +1473,11 @@ export class WetRenderer {
     // then work in SIM-LOCAL coordinates (dab positions minus the origin).
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
     for (const d of dabs) {
-      bx0 = Math.min(bx0, d.x - d.radius - 2);
-      by0 = Math.min(by0, d.y - d.radius - 2);
-      bx1 = Math.max(bx1, d.x + d.radius + 2);
-      by1 = Math.max(by1, d.y + d.radius + 2);
+      const r = d.radius * Math.max(1, d.halo ?? 1);
+      bx0 = Math.min(bx0, d.x - r - 2);
+      by0 = Math.min(by0, d.y - r - 2);
+      bx1 = Math.max(bx1, d.x + r + 2);
+      by1 = Math.max(by1, d.y + r + 2);
     }
     this.ensureRect({ x: bx0, y: by0, width: bx1 - bx0, height: by1 - by0 });
     const ox = this.ox;
@@ -1651,7 +1654,8 @@ export class WetRenderer {
         const o = i * WetRenderer.DAB_FLOATS;
         this.dabData[o] = d.x - ox;
         this.dabData[o + 1] = d.y - oy;
-        this.dabData[o + 2] = d.radius;
+        // The water pass reaches the halo; the pigment pass resets this below.
+        this.dabData[o + 2] = d.radius * Math.max(1, d.halo ?? 1);
         this.dabData[o + 3] = d.water;
         // STRAIGHT colour — the shader premultiplies by cov (falloff ×
         // pigment). Multiplying by pigment here too darkened every wash's
@@ -1685,6 +1689,7 @@ export class WetRenderer {
       // carries water in a_dab.w for the water pass; re-upload with pigment.
       for (let i = 0; i < n; i++) {
         const d = dabs[start + i];
+        this.dabData[i * WetRenderer.DAB_FLOATS + 2] = d.radius;
         this.dabData[i * WetRenderer.DAB_FLOATS + 3] = d.pigment;
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.dabBuffer);

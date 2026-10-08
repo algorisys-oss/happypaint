@@ -3144,7 +3144,7 @@ export class PaintEngine {
   /** In-progress fluid stroke (pointer down → up). */
   private wetStroke: {
     size: number;
-    fluid: { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean };
+    fluid: { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean; halo?: number };
     /** Impasto height per dab (live oils build relief). */
     impasto: number;
     color: Rgb;
@@ -3263,7 +3263,7 @@ export class PaintEngine {
   beginWetStroke(
     first: StampPoint,
     size: number,
-    fluid: { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean },
+    fluid: { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean; halo?: number },
     color: Rgb,
     symmetry?: SymmetryTransform[],
     impasto = 0,
@@ -3497,6 +3497,9 @@ export class PaintEngine {
     const s = this.wetSession;
     if (!ws || !s || stamps.length === 0) return;
     const radius = ws.size / 2;
+    // Water halo (v0.199.2): the water reaches `halo` × the pigment's radius.
+    const halo = Math.min(3, Math.max(1, ws.fluid.halo ?? 1));
+    const reach = radius * halo;
     const dabs: WetDab[] = [];
     const heightDabs: HeightDab[] = [];
     let maxWater = 0;
@@ -3549,12 +3552,12 @@ export class PaintEngine {
       const vx = dirX * speed;
       const vy = dirY * speed;
       const push = (x: number, y: number, pvx: number, pvy: number, prot: number) => {
-        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy, rewet, dry, grainThr, rot: prot });
+        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy, rewet, dry, grainThr, rot: prot, halo });
         if (ws.impasto > 0) heightDabs.push({ x, y, radius, amount: ws.impasto * 0.12 * (0.4 + 0.6 * p) });
-        s.bounds.minX = Math.min(s.bounds.minX, x - radius - 2);
-        s.bounds.minY = Math.min(s.bounds.minY, y - radius - 2);
-        s.bounds.maxX = Math.max(s.bounds.maxX, x + radius + 2);
-        s.bounds.maxY = Math.max(s.bounds.maxY, y + radius + 2);
+        s.bounds.minX = Math.min(s.bounds.minX, x - reach - 2);
+        s.bounds.minY = Math.min(s.bounds.minY, y - reach - 2);
+        s.bounds.maxX = Math.max(s.bounds.maxX, x + reach + 2);
+        s.bounds.maxY = Math.max(s.bounds.maxY, y + reach + 2);
       };
       if (ws.transforms) {
         for (const tf of ws.transforms) {
@@ -3876,7 +3879,7 @@ export class PaintEngine {
         break;
       case 'beginWet':
         this.beginWetStroke(a.first as StampPoint, a.size as number,
-          a.fluid as { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean }, a.color as Rgb,
+          a.fluid as { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean; halo?: number }, a.color as Rgb,
           a.symmetry as SymmetryTransform[] | undefined, (a.impasto as number | undefined) ?? 0,
           a.tip as WetStrokeTip | undefined);
         break;

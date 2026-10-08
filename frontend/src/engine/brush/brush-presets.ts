@@ -226,6 +226,10 @@ export interface BrushSettings {
     /** LIVE OILS: viscous, non-drying wet session — paint stays workable
      *  (push it with brushes/Blow) until dried with 💧 Dry. */
     oil?: boolean;
+    /** Water halo (v0.199.2): water is laid `halo` times wider than the
+     *  pigment (1 = none), so the stroke wets the paper around itself and the
+     *  colour feathers out into it — wet-on-wet in a single stroke. */
+    halo?: number;
   };
   /**
    * Impasto (wet-engine Phase 3): thick paint. Each wet dab also builds up
@@ -1916,7 +1920,10 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0,
     pressureCurve: 1.0,
     tipId: 'round',
-    fluid: { water: 1.6, pigment: 0.65 },
+    // Halo (v0.199.2): its water reaches 1.5× past its colour, so a stroke
+    // wets the paper around itself and feathers into it — the wet-on-wet
+    // look that the old spread-into-dry-paper physics used to give it.
+    fluid: { water: 1.6, pigment: 0.65, halo: 1.5 },
   },
   {
     // Pure water: no pigment — re-wets suspended paint so it blooms further,

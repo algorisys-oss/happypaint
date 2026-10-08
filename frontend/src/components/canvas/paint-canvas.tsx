@@ -5759,6 +5759,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             rewet: eb.fluid.rewet !== undefined ? eb.fluid.rewet * eb.opacity : undefined,
             blow: eb.fluid.blow,
             oil: eb.fluid.oil,
+            halo: eb.fluid.halo,
           };
           // The brush's own tip shapes the live dabs (v0.195.3).
           const tip = {
