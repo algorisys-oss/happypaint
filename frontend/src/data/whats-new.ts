@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.198.1',
+    date: '2026-10-08',
+    title: 'Wet-in-wet with a water wash',
+    items: [
+      'Wash → Water only: wet an area with clear water, then paint into it with a Live watercolour brush. The colour blooms out softly across the wet area and stops at its edge.',
+      'Colour washes now flow more naturally inside their area while they dry.',
+    ],
+  },
+  {
     version: '0.198.0',
     date: '2026-10-08',
     title: 'Wash fill',

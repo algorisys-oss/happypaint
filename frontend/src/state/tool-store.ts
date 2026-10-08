@@ -63,7 +63,7 @@ const [state, setState] = createStore<{
    *  and dries. Same tap, tolerance and grow as a fill; exclusive with Tone. */
   fillWash: boolean;
   /** Wash settings, all 0..1 (see washFillOptions for the mapping). */
-  wash: { water: number; pigment: number; grade: number; soft: number; speed: number; sampleAll: boolean };
+  wash: { water: number; pigment: number; grade: number; soft: number; speed: number; sampleAll: boolean; waterOnly: boolean };
   liquifyMode: LiquifyMode;
   liquifyStrength: number;
   /** Smudge-tool smear strength (0..1). Decoupled from brush opacity so the
@@ -162,7 +162,7 @@ const [state, setState] = createStore<{
   fillGrow: 1,
   fillTone: false,
   fillWash: false,
-  wash: { water: 0.6, pigment: 0.7, grade: 0, soft: 0.2, speed: 0.5, sampleAll: true },
+  wash: { water: 0.6, pigment: 0.7, grade: 0, soft: 0.2, speed: 0.5, sampleAll: true, waterOnly: false },
   liquifyMode: 'push',
   liquifyStrength: 0.5,
   smudgeStrength: 0.4,
@@ -277,10 +277,11 @@ export function setWash(patch: Partial<ToolStateWash>): void {
     soft: clamp01(next.soft),
     speed: clamp01(next.speed),
     sampleAll: !!next.sampleAll,
+    waterOnly: !!next.waterOnly,
   });
 }
 
-type ToolStateWash = { water: number; pigment: number; grade: number; soft: number; speed: number; sampleAll: boolean };
+type ToolStateWash = { water: number; pigment: number; grade: number; soft: number; speed: number; sampleAll: boolean; waterOnly: boolean };
 
 /**
  * The engine's wash options from the 0..1 UI settings: Soft is 0..24 px of
@@ -297,7 +298,8 @@ export function washFillOptions(): {
     grow: state.fillGrow,
     sampleAll: w.sampleAll,
     water: w.water,
-    pigment: w.pigment,
+    // Water only (v0.198.1): wet the area for wet-in-wet, no colour.
+    pigment: w.waterOnly ? 0 : w.pigment,
     grade: w.grade,
     soft: w.soft * 24,
     speed: 2 * Math.pow(25, w.speed),

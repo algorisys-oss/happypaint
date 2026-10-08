@@ -2719,9 +2719,19 @@ const Toolbar: Component<{
             );
             return (
               <>
+                <label class="toolbar__control" data-tip="Wet the area with clear water, then paint into it wet-in-wet: colour blooms across the wet area and stops at its edge">
+                  <input
+                    type="checkbox"
+                    checked={toolState.wash.waterOnly}
+                    onChange={(e) => setWash({ waterOnly: e.currentTarget.checked })}
+                  />
+                  Water only
+                </label>
                 {slider('water', 'Water', 'How wet the wash is: wetter spreads and blooms more')}
-                {slider('pigment', 'Pigment', 'How strong the colour is at the tap')}
-                {slider('grade', 'Graded', 'Fade the wash out towards the far side of the area (a graded wash)')}
+                <Show when={!toolState.wash.waterOnly}>
+                  {slider('pigment', 'Pigment', 'How strong the colour is at the tap')}
+                  {slider('grade', 'Graded', 'Fade the wash out towards the far side of the area (a graded wash)')}
+                </Show>
                 {slider('soft', 'Soft', 'Feather the wash inside the edge of the area')}
                 {slider('speed', 'Speed', 'How fast the wash spreads')}
                 <label class="toolbar__control" data-tip="Find the area in everything you can see (line art on another layer), not only this layer">

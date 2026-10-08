@@ -165,6 +165,11 @@ const TAIL_STEPS = 90;
  * ridges shed it — speckled granulation). Grain is a static doc-anchored
  * tile, so replays stay deterministic.
  */
+/** Extra pigment drift on pre-wetted wash paper (wet-in-wet, v0.198.1); see
+ *  the update pass. Capped by stability: DIFF_P × (1 + WASH_BLOOM) < 1. */
+const WASH_BLOOM = 0.8;
+/** Extra deep→shallow push on wash paper, so dropped-in water floods out. */
+const WASH_FLOW = 2.0;
 const PAPER_ABSORB = 1.6;
 const PAPER_RESIST = 0.5;
 const GRAN_SWING = 1.2;
@@ -606,15 +611,21 @@ float valueNoise(vec2 p) {
 }
 ${SETTLE_RATE_GLSL}
 
-float wallAt(vec2 uv) {
+vec2 wallInfo(vec2 uv) {
   vec2 d = clamp(floor(uv / u_texel + u_simOrigin), vec2(0.0), u_docPx - 1.0);
-  return texelFetch(u_wall, ivec2(d), 0).r;
+  return texelFetch(u_wall, ivec2(d), 0).rg;
 }
+float wallAt(vec2 uv) { return wallInfo(uv).r; }
 
 void main() {
   vec2 t = u_texel;
   bool walled = u_wallOn > 0.5;
-  float wallSelf = walled ? wallAt(v_uv) : 0.0;
+  vec2 wi = walled ? wallInfo(v_uv) : vec2(0.0);
+  float wallSelf = wi.r;
+  // Only pixels within a few px of a wall boundary (wi.g, precomputed on the
+  // CPU) need the careful path; wash interiors run the ordinary sim, so
+  // water and colour flow freely inside a wash (v0.198.1).
+  bool guard = walled && wi.g > 0.5;
   // Momentum (Phase 4): sim.ba is a velocity field in px/step. Pull the whole
   // state semi-Lagrangian from upstream along it — velocity included, which
   // is the (u·∇)u momentum-advection term. A cell just ahead of a running
@@ -639,7 +650,7 @@ void main() {
   vec2 origin = v_uv - vTrace * t;
   // Never advect paint in from the other side of a wash wall. The sample is
   // bilinear, so all four texels it blends must be on this side.
-  if (walled) {
+  if (guard) {
     vec2 c0 = (floor(origin / t - 0.5) + 0.5) * t;
     if (wallAt(c0) != wallSelf || wallAt(c0 + vec2(t.x, 0.0)) != wallSelf ||
         wallAt(c0 + vec2(0.0, t.y)) != wallSelf || wallAt(c0 + t) != wallSelf) origin = v_uv;
@@ -673,12 +684,12 @@ void main() {
   float mass = col.a;
   // With walls the taps sit on this pixel's own texel grid (exact texels the
   // wall test can judge); a fractional origin would blend across the wall.
-  vec2 tapBase = walled ? v_uv : origin;
+  vec2 tapBase = guard ? v_uv : origin;
   for (int i = 0; i < 8; i++) {
     vec4 snb = texture(u_sim, tapBase + offs[i]);
     vec4 cn = texture(u_color, tapBase + offs[i]);
     // Across a wash wall a neighbour reads as this pixel: no exchange.
-    if (walled && wallAt(tapBase + offs[i]) != wallSelf) {
+    if (guard && wallAt(tapBase + offs[i]) != wallSelf) {
       snb = sim;
       cn = col;
     }
@@ -691,6 +702,12 @@ void main() {
     // never by diffusion — even a few % per step visibly blurs a stroke over
     // seconds of idle sim. Advection still transports it when the field moves.
     float lam = ${DIFF_P.toFixed(3)} * 0.125 * smoothstep(0.0, 0.04, min(w, wn)) * (1.0 - u_oil);
+    // Wet-in-wet inside a wash (v0.198.1): on pre-wetted paper pigment
+    // drifts faster the deeper the water, so colour dropped into a water wash
+    // blooms out softly and stops at the wash's wall. Up to ×${(1 + WASH_BLOOM).toFixed(1)}, which
+    // keeps the 8-tap relaxation stable (Σλ = ${DIFF_P} × ${(1 + WASH_BLOOM).toFixed(1)} < 1). Outside washes
+    // (wall id 0, or no walls bound) nothing changes.
+    if (walled && wallSelf > 0.0) lam *= 1.0 + ${WASH_BLOOM.toFixed(2)} * smoothstep(0.2, 1.5, min(w, wn));
     aNew += lam * (cn.a - col.a);
     if (cn.a > 0.0005) {
       float inc = lam * cn.a;
@@ -767,7 +784,10 @@ void main() {
   // feeds only on existing eddies, so idle paint is untouched).
   float thick = mix(1.0, 0.15, u_oil);
   float fingerEff = mix(finger, 1.0, u_oil);
-  vNew += (u_tilt * ${G_TILT.toFixed(3)} * thick - grad * ${G_SLOPE.toFixed(3)} * (1.0 - u_oil)) * (smoothstep(0.1, 0.8, w) * fingerEff)
+  // Wet-in-wet inside a wash (v0.198.1): fresh water dropped into a damp wash
+  // floods outward, carrying its colour (the bloom). Outside washes: ×1.
+  float washFlow = (walled && wallSelf > 0.0) ? ${(1 + WASH_FLOW).toFixed(2)} : 1.0;
+  vNew += (u_tilt * ${G_TILT.toFixed(3)} * thick - grad * ${G_SLOPE.toFixed(3)} * washFlow * (1.0 - u_oil)) * (smoothstep(0.1, 0.8, w) * fingerEff)
          + fVort * smoothstep(0.1, 0.8, w);
   vNew *= mix(${DAMP.toFixed(3)}, 0.84, u_oil) * smoothstep(0.005, 0.04, wNew);
   vNew = clamp(vNew, vec2(-${V_MAX.toFixed(1)}), vec2(${V_MAX.toFixed(1)}));
@@ -928,6 +948,7 @@ export class WetRenderer {
    *  Allocated by the session's first wash, freed with the session. */
   private wallTex: WebGLTexture | null = null;
   private wallCpu: Uint8Array | null = null;
+  private wallBand: Uint8Array | null = null;
   private wallNext = 1;
   private uSetOil: WebGLUniformLocation | null = null;
   /** Document paper (null = smooth: strength 0 + 1×1 fallback bound). */
@@ -1803,12 +1824,13 @@ export class WetRenderer {
     if (dw <= 0 || dh <= 0) return;
     if (!this.wallCpu || this.wallCpu.length !== dw * dh) {
       this.wallCpu = new Uint8Array(dw * dh);
+      this.wallBand = new Uint8Array(dw * dh);
       this.wallNext = 1;
       if (this.wallTex) gl.deleteTexture(this.wallTex);
       this.wallTex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, this.wallTex);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, dw, dh, 0, gl.RED, gl.UNSIGNED_BYTE, this.wallCpu);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, dw, dh, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(dw * dh * 2));
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -1816,18 +1838,54 @@ export class WetRenderer {
     }
     const id = this.wallNext;
     this.wallNext = this.wallNext >= 255 ? 1 : this.wallNext + 1;
-    const sub = new Uint8Array(w * h);
+    const ids = this.wallCpu;
     for (let y = 0; y < h; y++) {
       const row = (field.y0 + y) * dw + field.x0;
-      for (let x = 0; x < w; x++) {
-        const o = y * w + x;
-        if (field.data[o * 4] >= 0) this.wallCpu[row + x] = id;
-        sub[o] = this.wallCpu[row + x];
+      for (let x = 0; x < w; x++) if (field.data[(y * w + x) * 4] >= 0) ids[row + x] = id;
+    }
+    // The guard band: every pixel within BAND px (Chebyshev) of a boundary
+    // between different ids. Recomputed over the stamped rect plus a margin;
+    // the sim's reads reach V_MAX (2) + the 2-px taps + 1 px of bilinear.
+    const BAND = 6;
+    const rx0 = Math.max(0, field.x0 - BAND - 1);
+    const ry0 = Math.max(0, field.y0 - BAND - 1);
+    const rx1 = Math.min(dw, field.x0 + w + BAND + 1);
+    const ry1 = Math.min(dh, field.y0 + h + BAND + 1);
+    const rw = rx1 - rx0;
+    const rh = ry1 - ry0;
+    const edge = new Uint8Array(rw * rh);
+    for (let y = ry0; y < ry1; y++) {
+      for (let x = rx0; x < rx1; x++) {
+        const i = y * dw + x;
+        const v = ids[i];
+        if ((x > 0 && ids[i - 1] !== v) || (x < dw - 1 && ids[i + 1] !== v) ||
+            (y > 0 && ids[i - dw] !== v) || (y < dh - 1 && ids[i + dw] !== v)) edge[(y - ry0) * rw + (x - rx0)] = 1;
+      }
+    }
+    // Separable dilation by BAND (max filter): rows, then columns.
+    const tmp = new Uint8Array(rw * rh);
+    for (let y = 0; y < rh; y++) {
+      for (let x = 0; x < rw; x++) {
+        let m = 0;
+        for (let k = Math.max(0, x - BAND); k <= Math.min(rw - 1, x + BAND) && !m; k++) m = edge[y * rw + k];
+        tmp[y * rw + x] = m;
+      }
+    }
+    const rg = new Uint8Array(rw * rh * 2);
+    for (let y = 0; y < rh; y++) {
+      for (let x = 0; x < rw; x++) {
+        let m = 0;
+        for (let k = Math.max(0, y - BAND); k <= Math.min(rh - 1, y + BAND) && !m; k++) m = tmp[k * rw + x];
+        const o = (y * rw + x) * 2;
+        rg[o] = ids[(ry0 + y) * dw + rx0 + x];
+        // OR with the band already stored there (an earlier wash's edge)
+        rg[o + 1] = m || (this.wallBand![(ry0 + y) * dw + rx0 + x]) ? 255 : 0;
+        this.wallBand![(ry0 + y) * dw + rx0 + x] = rg[o + 1];
       }
     }
     gl.bindTexture(gl.TEXTURE_2D, this.wallTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, field.x0, field.y0, w, h, gl.RED, gl.UNSIGNED_BYTE, sub);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, rx0, ry0, rw, rh, gl.RG, gl.UNSIGNED_BYTE, rg);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
@@ -1882,6 +1940,14 @@ export class WetRenderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.colorMask(true, true, true, true);
     gl.blendEquation(gl.FUNC_ADD);
+    if (b.pigment <= 0) {
+      // A water-only wash: no colour to lay down.
+      gl.disable(gl.BLEND);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
     // Pigment: snapshot what's under (a shader can't read its own target),
     // then premultiplied source-over.
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.colFbo[this.cur]);
@@ -1906,6 +1972,7 @@ export class WetRenderer {
     if (this.wallTex) this.gl.deleteTexture(this.wallTex);
     this.wallTex = null;
     this.wallCpu = null;
+    this.wallBand = null;
     this.releaseTextures();
     this.releasePreview();
     this.width = this.height = 0;

@@ -5602,7 +5602,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 flashNotice(engine.wetStrokeActive ? 'Wait for the stroke to finish' : 'Nothing to fill here — this layer can’t take a wash, or the area is too small.');
                 return;
               }
-              pushRecent(hex);
+              if (!toolState.wash.waterOnly) pushRecent(hex);
               markDirty();
             };
             if (big) setTimeout(run, 30);
