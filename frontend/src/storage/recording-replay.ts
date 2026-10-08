@@ -40,7 +40,7 @@ export async function fileLayersToInitial(
       for (const c of n.children) children.push(await conv(c));
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children,
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), styles: n.styles, children,
       };
     }
     const node: InitialNode = {

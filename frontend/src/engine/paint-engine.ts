@@ -3900,7 +3900,7 @@ export class PaintEngine {
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
       adjustmentParams: isGroup(n) ? undefined : n.adjustmentParams,
       filters: isGroup(n) ? undefined : n.filters,
-      styles: isGroup(n) ? undefined : n.styles,
+      styles: n.styles,
     });
     return this.doc.layers.map(meta);
   }
@@ -5167,12 +5167,14 @@ export class PaintEngine {
 
   // ── Layer styles (round 26: Photoshop's Blending Options) ──
 
-  /** A layer that can carry styles: any pixel, text or path layer, not a
-   *  group or an adjustment/fill layer (those have no pixels of their own). */
-  private styleLayer(id: string): Layer | null {
-    const layer = this.paintLayerById(id);
-    if (!layer || isAdjustmentLayer(layer)) return null;
-    return layer;
+  /** A node that can carry styles: a pixel, text or path layer, or a group
+   *  (styled as one composite, as in Photoshop) — not an adjustment/fill
+   *  layer, which has no pixels of its own. */
+  private styleLayer(id: string): Layer | LayerGroup | null {
+    const node = this.findNode(id)?.node;
+    if (!node) return null;
+    if (isGroup(node)) return node;
+    return isAdjustmentLayer(node) ? null : node;
   }
 
   /** The styles as they were when a live edit began (see previewLayerStyles). */
@@ -5235,7 +5237,8 @@ export class PaintEngine {
   bakeLayerStyles(id: string): void {
     if (this.contextLost || this.interactionActive) return;
     const layer = this.styleLayer(id);
-    if (!layer || !layer.styles) return;
+    // A group has no pixels to bake into (Photoshop can't either).
+    if (!layer || isGroup(layer) || !layer.styles) return;
     if (!hasActiveStyles(layer.styles)) {
       // Nothing visible to bake (all effects off): just drop the recipe.
       this.setLayerStyles(id, undefined);
@@ -6654,6 +6657,7 @@ export class PaintEngine {
     // panel recipe, the colour label, the collapsed fold. Spread from the
     // one-place helpers for the same reason a layer's are.
     Object.assign(copy, animMetaOf(source), panelMetaOf(source), labelMetaOf(source));
+    copy.styles = cloneStyles(source.styles);
   }
 
   /**
@@ -7464,6 +7468,7 @@ export class PaintEngine {
         ...animMetaOf(node),
         ...panelMetaOf(node),
         ...labelMetaOf(node),
+        styles: node.styles,
         children,
       };
     };
@@ -7495,7 +7500,7 @@ export class PaintEngine {
           // A TRACK is a group, so the animation fields ride on groups too —
           // without them a saved exposure sheet reopens as a flipbook. Panels
           // are group-only for the same structural reason.
-          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), children,
+          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), styles: node.styles, children,
         };
       }
       const maskPng = await this.maskToBlob(node);
@@ -7607,7 +7612,7 @@ export class PaintEngine {
           // Same as above: the track group carries the row's identity, so it
           // has to survive the file or the timeline reopens flattened. Panels
           // ride the same branch.
-          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), children,
+          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), styles: node.styles, children,
         };
       }
       const maskTiles = node.maskTexture ? await this.layerTiles(node, true) : undefined;
@@ -7938,6 +7943,7 @@ export class PaintEngine {
     const buildNode = (s: InitialNode): LayerNode => {
       if (!s.children) return buildLayer(s);
       const group = createGroup(s.name, s.id);
+      if (s.styles) group.styles = sanitizeStyles(s.styles);
       group.visible = s.visible;
       group.opacity = s.opacity;
       group.blendMode = s.blendMode;

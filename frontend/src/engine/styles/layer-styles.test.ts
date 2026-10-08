@@ -2,8 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import {
   activeEffects,
   CONTOUR_IDS,
+  EFFECT_BLEND_MODES,
   contourValue,
   type BevelEffect,
+  type PatternOverlayEffect,
+  type SatinEffect,
   defaultEffect,
   effectReach,
   EFFECT_KINDS,
@@ -156,5 +159,82 @@ describe('Bevel & Emboss (phase 2)', () => {
     expect(b.contour.on).toBe(false);
     expect(b.texture.on).toBe(false);
     expect(b.style).toBe('inner');
+  });
+});
+
+describe('Satin and Pattern Overlay (phase 2)', () => {
+  test("Photoshop's order: Satin above the overlays, Pattern Overlay the lowest of them", () => {
+    const i = (k: string) => EFFECT_KINDS.indexOf(k as never);
+    expect(i('satin')).toBeLessThan(i('color-overlay'));
+    expect(i('gradient-overlay')).toBeLessThan(i('pattern-overlay'));
+    expect(i('pattern-overlay')).toBeLessThan(i('outer-glow'));
+  });
+
+  test("satin's reach is its offset plus its blur; a pattern overlay needs no field", () => {
+    const sat = { ...defaultEffect('satin'), distance: 11, size: 14 } as SatinEffect;
+    expect(effectReach({ fillOpacity: 1, effects: [sat] })).toBe(25);
+    expect(effectReach({ fillOpacity: 1, effects: [defaultEffect('pattern-overlay')] })).toBe(0);
+  });
+
+  test('sanitize clamps satin and keeps a known pattern, falling back on junk', () => {
+    const s = sanitizeStyles({
+      fillOpacity: 1,
+      effects: [
+        { kind: 'satin', angle: -30, distance: 999, size: -1, contour: 'ring', invert: true },
+        { kind: 'pattern-overlay', pattern: 'not-a-pattern', scale: 50, colorB: '#123456' },
+      ],
+    })!;
+    const sat = s.effects.find((e) => e.kind === 'satin') as SatinEffect;
+    expect(sat.angle).toBe(330);
+    expect(sat.distance).toBe(250);
+    expect(sat.size).toBe(0);
+    expect(sat.contour).toBe('ring');
+    expect(sat.invert).toBe(true);
+    const pat = s.effects.find((e) => e.kind === 'pattern-overlay') as PatternOverlayEffect;
+    expect(pat.pattern).toBe(defaultEffect('pattern-overlay').pattern);
+    expect(pat.scale).toBe(10);
+    expect(pat.colorB).toBe('#123456');
+  });
+});
+
+describe('per-effect blend modes', () => {
+  test("new effects take Photoshop's defaults", () => {
+    expect(defaultEffect('drop-shadow').blendMode).toBe('multiply');
+    expect(defaultEffect('inner-shadow').blendMode).toBe('multiply');
+    expect(defaultEffect('satin').blendMode).toBe('multiply');
+    expect(defaultEffect('outer-glow').blendMode).toBe('screen');
+    expect(defaultEffect('inner-glow').blendMode).toBe('screen');
+    expect(defaultEffect('stroke').blendMode).toBe('normal');
+    expect(defaultEffect('color-overlay').blendMode).toBe('normal');
+    const b = defaultEffect('bevel') as BevelEffect;
+    expect(b.highlightMode).toBe('screen');
+    expect(b.shadowMode).toBe('multiply');
+  });
+
+  test('effects saved before modes existed read as Normal, so old drawings look the same', () => {
+    const s = sanitizeStyles({
+      fillOpacity: 1,
+      effects: [{ kind: 'drop-shadow' }, { kind: 'outer-glow' }, { kind: 'bevel' }],
+    })!;
+    expect(s.effects.map((e) => e.blendMode)).toEqual(['normal', 'normal', 'normal']);
+    const b = s.effects.find((e) => e.kind === 'bevel') as BevelEffect;
+    expect([b.highlightMode, b.shadowMode]).toEqual(['normal', 'normal']);
+  });
+
+  test('a known mode survives, an unknown or non-separable one becomes Normal', () => {
+    const s = sanitizeStyles({
+      fillOpacity: 1,
+      effects: [
+        { kind: 'stroke', blendMode: 'overlay' },
+        { kind: 'color-overlay', blendMode: 'hue' },
+        { kind: 'satin', blendMode: 'sparkly' },
+      ],
+    })!;
+    expect(s.effects.map((e) => [e.kind, e.blendMode])).toEqual([
+      ['stroke', 'overlay'],
+      ['color-overlay', 'normal'],
+      ['satin', 'normal'],
+    ]);
+    expect(EFFECT_BLEND_MODES).toContain('multiply');
   });
 });

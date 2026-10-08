@@ -351,6 +351,11 @@ describe('layer styles survive the file', () => {
     expect(out.nodes[0].styles).toEqual(styles);
   });
 
+  test('a styled group keeps its styles (v0.196.4)', async () => {
+    const out = await roundTrip([{ ...group('g', [leaf('a')]), styles }]);
+    expect(out.nodes[0].styles).toEqual(styles);
+  });
+
   test('inside a group too, and an unstyled layer gains no key', async () => {
     const out = await roundTrip([group('g', [leaf('a', { styles }), leaf('b')])]);
     expect(out.nodes[0].children![0].styles).toEqual(styles);

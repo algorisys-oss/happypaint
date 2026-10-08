@@ -5,6 +5,9 @@ import {
   CONTOUR_LABELS,
   contourValue,
   type BevelEffect,
+  EFFECT_BLEND_LABELS,
+  EFFECT_BLEND_MODES,
+  type EffectBlend,
   type ContourId,
   defaultEffect,
   EFFECT_KINDS,
@@ -176,33 +179,17 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
                 <Slider label="Soften" min={0} max={16} unit="px" value={effect('bevel').soften} onInput={(v) => update('bevel', { soften: v })} />
                 <Slider label="Angle" min={0} max={360} unit="°" value={Math.round(effect('bevel').angle)} onInput={(v) => update('bevel', { angle: v })} />
                 <Slider label="Altitude" min={0} max={90} unit="°" value={Math.round(effect('bevel').altitude)} onInput={(v) => update('bevel', { altitude: v })} />
-                <ColorRow label="Highlight" value={effect('bevel').highlightColor} onInput={(c) => update('bevel', { highlightColor: c })} />
+                <BlendChoice label="Highlight" value={effect('bevel').highlightMode} onChange={(m) => update('bevel', { highlightMode: m })} />
+                <ColorRow label="Color" aria="Highlight colour" value={effect('bevel').highlightColor} onInput={(c) => update('bevel', { highlightColor: c })} />
                 <Slider label="Opacity" min={0} max={100} unit="%" value={Math.round(effect('bevel').highlightOpacity * 100)} onInput={(v) => update('bevel', { highlightOpacity: v / 100 })} />
-                <ColorRow label="Shadow" value={effect('bevel').shadowColor} onInput={(c) => update('bevel', { shadowColor: c })} />
+                <BlendChoice label="Shadow" value={effect('bevel').shadowMode} onChange={(m) => update('bevel', { shadowMode: m })} />
+                <ColorRow label="Color" aria="Shadow colour" value={effect('bevel').shadowColor} onInput={(c) => update('bevel', { shadowColor: c })} />
                 <Slider label="Opacity" min={0} max={100} unit="%" value={Math.round(effect('bevel').shadowOpacity * 100)} onInput={(v) => update('bevel', { shadowOpacity: v / 100 })} />
                 <p class="layer-style__note">Contour shapes the slope; Texture presses a pattern into the surface (both under Bevel &amp; Emboss in the list).</p>
               </Match>
               <Match when={page() === 'bevel-contour'}>
                 <h3 class="layer-style__page-title">Contour</h3>
-                <div class="layer-style__contours" role="radiogroup" aria-label="Contour">
-                  <For each={CONTOUR_IDS}>
-                    {(id) => (
-                      <button
-                        class="layer-style__contour"
-                        classList={{ 'is-active': effect('bevel').contour.shape === id }}
-                        role="radio"
-                        aria-checked={effect('bevel').contour.shape === id}
-                        title={CONTOUR_LABELS[id]}
-                        onClick={() => setSub('contour', { on: true, shape: id })}
-                      >
-                        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
-                          <polyline points={contourPoints(id)} />
-                        </svg>
-                        <span>{CONTOUR_LABELS[id]}</span>
-                      </button>
-                    )}
-                  </For>
-                </div>
+                <ContourPicker value={effect('bevel').contour.shape} onPick={(id) => setSub('contour', { on: true, shape: id })} />
                 <p class="layer-style__note">The slope's profile from its foot (left) to its top (right). Off, the bevel is a smooth rounded slope.</p>
               </Match>
               <Match when={page() === 'bevel-texture'}>
@@ -273,12 +260,51 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
                   );
                 })()}
               </Match>
+              <Match when={page() === 'satin'}>
+                <h3 class="layer-style__page-title">Satin</h3>
+                <Common kind="satin" effect={effect('satin')} update={(p) => update('satin', p)} />
+                <Slider label="Angle" min={0} max={360} unit="°" value={Math.round(effect('satin').angle)} onInput={(v) => update('satin', { angle: v })} />
+                <Slider label="Distance" min={0} max={100} unit="px" value={effect('satin').distance} onInput={(v) => update('satin', { distance: v })} />
+                <Slider label="Size" min={0} max={100} unit="px" value={effect('satin').size} onInput={(v) => update('satin', { size: v })} />
+                <div class="layer-style__field">
+                  <span class="layer-style__label">Contour</span>
+                  <ContourPicker value={effect('satin').contour} onPick={(id) => update('satin', { contour: id })} />
+                </div>
+                <label class="layer-style__check">
+                  <input type="checkbox" checked={effect('satin').invert} onChange={(e) => update('satin', { invert: e.currentTarget.checked })} />
+                  Invert
+                </label>
+              </Match>
+              <Match when={page() === 'pattern-overlay'}>
+                <h3 class="layer-style__page-title">Pattern Overlay</h3>
+                <BlendChoice value={effect('pattern-overlay').blendMode} onChange={(m) => update('pattern-overlay', { blendMode: m })} />
+                <Slider
+                  label="Opacity" min={0} max={100} unit="%"
+                  value={Math.round(effect('pattern-overlay').opacity * 100)}
+                  onInput={(v) => update('pattern-overlay', { opacity: v / 100 })}
+                />
+                <Choice
+                  label="Pattern"
+                  value={effect('pattern-overlay').pattern}
+                  options={PATTERNS.map((p) => [p.id, p.label] as [string, string])}
+                  onChange={(v) => update('pattern-overlay', { pattern: v as PatternId })}
+                />
+                <ColorRow label="Color A" value={effect('pattern-overlay').color} onInput={(c) => update('pattern-overlay', { color: c })} />
+                <ColorRow label="Color B" value={effect('pattern-overlay').colorB} onInput={(c) => update('pattern-overlay', { colorB: c })} />
+                <Slider
+                  label="Scale" min={25} max={1000} unit="%"
+                  value={Math.round(effect('pattern-overlay').scale * 100)}
+                  onInput={(v) => update('pattern-overlay', { scale: v / 100 })}
+                />
+                <p class="layer-style__note">The pattern is fixed to the canvas, so it stays put when the layer moves.</p>
+              </Match>
               <Match when={page() === 'color-overlay'}>
                 <h3 class="layer-style__page-title">Color Overlay</h3>
                 <Common kind="color-overlay" effect={effect('color-overlay')} update={(p) => update('color-overlay', p)} />
               </Match>
               <Match when={page() === 'gradient-overlay'}>
                 <h3 class="layer-style__page-title">Gradient Overlay</h3>
+                <BlendChoice value={effect('gradient-overlay').blendMode} onChange={(m) => update('gradient-overlay', { blendMode: m })} />
                 <Slider
                   label="Opacity" min={0} max={100} unit="%"
                   value={Math.round(effect('gradient-overlay').opacity * 100)}
@@ -330,9 +356,10 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
 const Common: Component<{
   kind: EffectKind;
   effect: LayerEffect;
-  update: (patch: { color?: string; opacity?: number }) => void;
+  update: (patch: { color?: string; opacity?: number; blendMode?: EffectBlend }) => void;
 }> = (props) => (
   <>
+    <BlendChoice value={props.effect.blendMode} onChange={(m) => props.update({ blendMode: m })} />
     <label class="layer-style__field layer-style__field--row">
       <span class="layer-style__label">Color</span>
       <input
@@ -350,11 +377,44 @@ const Common: Component<{
   </>
 );
 
-const ColorRow: Component<{ label: string; value: string; onInput: (hex: string) => void }> = (props) => (
+/** An effect's blend mode (Photoshop's per-effect Blend Mode). */
+const BlendChoice: Component<{ label?: string; value: EffectBlend; onChange: (m: EffectBlend) => void }> = (props) => (
+  <Choice
+    label={props.label ?? 'Blend'}
+    value={props.value}
+    options={EFFECT_BLEND_MODES.map((m) => [m, EFFECT_BLEND_LABELS[m]] as [string, string])}
+    onChange={(v) => props.onChange(v as EffectBlend)}
+  />
+);
+
+const ColorRow: Component<{ label: string; value: string; aria?: string; onInput: (hex: string) => void }> = (props) => (
   <label class="layer-style__field layer-style__field--row">
     <span class="layer-style__label">{props.label}</span>
-    <input type="color" value={props.value} aria-label={`${props.label} colour`} onInput={(e) => props.onInput(e.currentTarget.value)} />
+    <input type="color" value={props.value} aria-label={props.aria ?? `${props.label} colour`} onInput={(e) => props.onInput(e.currentTarget.value)} />
   </label>
+);
+
+/** The contour presets as little curves (Bevel's Contour, Satin). */
+const ContourPicker: Component<{ value: ContourId; onPick: (id: ContourId) => void }> = (props) => (
+  <div class="layer-style__contours" role="radiogroup" aria-label="Contour">
+    <For each={CONTOUR_IDS}>
+      {(id) => (
+        <button
+          class="layer-style__contour"
+          classList={{ 'is-active': props.value === id }}
+          role="radio"
+          aria-checked={props.value === id}
+          title={CONTOUR_LABELS[id]}
+          onClick={() => props.onPick(id)}
+        >
+          <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+            <polyline points={contourPoints(id)} />
+          </svg>
+          <span>{CONTOUR_LABELS[id]}</span>
+        </button>
+      )}
+    </For>
+  </div>
 );
 
 /** A contour's curve as SVG points in a 40×40 box (4 px margin). */

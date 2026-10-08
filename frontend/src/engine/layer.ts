@@ -226,6 +226,8 @@ export interface LayerGroup {
   panel?: PanelSpec;
   /** Organisational colour label; absent = none. Never affects rendering. */
   colorLabel?: LayerColor;
+  /** Layer styles on the group's composite (v0.196.4), as on a layer. */
+  styles?: LayerStyles;
   /**
    * Panel-only: the group's children are hidden in the Layers panel. Pure view
    * state — the compositor never reads it — but it is persisted with the

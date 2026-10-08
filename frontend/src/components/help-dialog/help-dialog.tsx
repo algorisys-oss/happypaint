@@ -422,7 +422,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Adjustments (wand)', 'Categories: Color · Blur · Sharpen & Noise · Distort · Pixelate · Stylize · Render · Effect lines'],
       ['Smart Filter (in the filter panel)', 'Keep the filter live instead of baking it — listed under the layer: eye hides it, click the name to edit, arrows reorder, ✕ deletes'],
       ['Layer ⋯ → Bake smart filters', 'Make the filtered look the layer’s pixels (merge down and PSD export bake automatically)'],
-      ['Layer ⋯ → Blending options…', 'Layer styles: Bevel & Emboss (with Contour and Texture), Stroke, Drop / Inner Shadow, Outer / Inner Glow, Color / Gradient Overlay, Fill opacity — live, editable, non-destructive'],
+      ['Layer ⋯ → Blending options…', 'Layer styles: Bevel & Emboss (with Contour and Texture), Stroke, Drop / Inner Shadow, Outer / Inner Glow, Satin, Color / Gradient / Pattern Overlay, Fill opacity — each with its own blend mode; live, editable, non-destructive. On groups too (styled as one picture)'],
       ['Layer ⋯ → Remove relief', 'Clear a layer’s relief: impasto, or a bevel made with the old Bevel slider'],
       ['fx badge on a layer', 'Click to edit its layer style · Layer ⋯ → Copy / Paste / Bake / Clear layer style'],
       ['Open a category', 'Hover (mouse) or tap (touch / pen) · keyboard: ↑/↓ move, → open, ← / Esc back · Recent = your last picks'],

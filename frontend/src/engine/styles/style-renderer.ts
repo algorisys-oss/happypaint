@@ -28,7 +28,8 @@
 
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from '../renderer/gradient-ramp';
-import { hexToRgb01, rgbToLinear } from '../color/color';
+import { hexToRgb01, rgbToLinear, SRGB_GLSL } from '../color/color';
+import { BLEND_MODE_INDEX, SEPARABLE_BLEND_GLSL } from '../renderer/blend-glsl';
 import { activeEffects, CONTOUR_IDS, effectOf, effectReach, shadowOffset, type LayerStyles } from './layer-styles';
 import { PATTERN_TILE, patternPixels, type PatternId } from '../../utils/patterns';
 
@@ -126,9 +127,26 @@ uniform vec3 u_bvLight;      // unit vector towards the light, doc space (y down
 uniform vec4 u_bvHi;         // highlight rgb + opacity
 uniform vec4 u_bvSh;         // shadow rgb + opacity
 uniform vec4 u_bvTex;        // on, tile px, depth, ±1 invert
+uniform sampler2D u_pattern2; // pattern overlay tile (grey = coverage of A)
+uniform float u_poOn;        // opacity, 0 = off
+uniform vec3 u_poA; uniform vec3 u_poB;
+uniform float u_poTile;      // tile size, doc px
+uniform vec4 u_saColor;      // satin rgb + opacity
+uniform vec2 u_saOff;
+uniform float u_saSize;
+uniform sampler2D u_backdrop;
+uniform int u_hasBackdrop;
+uniform float u_linearBlend;
+// BLEND_MODE_INDEX per effect: 0 shadow, 1 outer glow, 2 stroke, 3 pattern,
+// 4 gradient, 5 colour, 6 satin, 7 inner glow, 8 inner shadow, 9 bevel
+// highlight, 10 bevel shadow.
+uniform int u_mode[11];
+uniform int u_saContour;
+uniform int u_saInvert;
 in vec2 v_uv;
 out vec4 o;
 ${GRADIENT_RAMP_GLSL}
+${SRGB_GLSL}
 float sdf(vec2 docPx) {
   vec2 uv = docPx / u_size;
   // Off the canvas is outside the art.
@@ -174,41 +192,73 @@ float bevelHeight(vec2 q) {
 }
 vec4 over(vec4 top, vec4 bottom) { return top + bottom * (1.0 - top.a); }
 vec4 paint(vec3 rgb, float k) { return vec4(rgb * k, k); }
+${SEPARABLE_BLEND_GLSL}
+vec4 g_backdrop;
+// An effect's colour after its blend mode, against what's under it: the
+// layers below (the backdrop copy) with "stack" (this layer so far) over them.
+// Normal, or no backdrop (a bake, a clip family), leaves the colour as is.
+// Like the layer blend shader, the maths runs in sRGB for a linear document.
+vec3 eff(int m, vec3 c, vec4 stack) {
+  if (m == 0 || u_hasBackdrop == 0) return c;
+  vec4 u = over(stack, g_backdrop);
+  if (u.a <= 0.0) return c;
+  vec3 b = u.rgb / u.a;
+  vec3 sc = c;
+  if (u_linearBlend > 0.5) { b = lin2srgb(b); sc = lin2srgb(c); }
+  vec3 B = vec3(bc(m, b.r, sc.r), bc(m, b.g, sc.g), bc(m, b.b, sc.b));
+  if (u_linearBlend > 0.5) B = srgb2lin(B);
+  return mix(c, B, u.a);
+}
 void main() {
   vec2 p = v_uv * u_size;
   vec4 c = texture(u_content, v_uv);
   float a = c.a;
   float s = sdf(p);
   vec4 r = vec4(0.0);
+  g_backdrop = u_hasBackdrop == 1 ? texture(u_backdrop, v_uv) : vec4(0.0);
   // Behind the pixels. The layer knocks its own shadow and glow out (Photoshop's
   // default), so a Fill of 0 leaves them outside the shape only.
   // "outside" is the same knockout read from the field, which also keeps a
   // hole erased by a stroke still in progress from showing the shadow behind.
   float outside = clamp(s + 1.5, 0.0, 1.0);
-  if (u_dsColor.a > 0.0) r = over(paint(u_dsColor.rgb, fall(sdf(p - u_dsOff), u_dsFall) * u_dsColor.a * (1.0 - a) * outside), r);
-  if (u_ogColor.a > 0.0) r = over(paint(u_ogColor.rgb, fall(s, u_ogFall) * u_ogColor.a * (1.0 - a) * outside), r);
+  if (u_dsColor.a > 0.0) r = over(paint(eff(u_mode[0], u_dsColor.rgb, r), fall(sdf(p - u_dsOff), u_dsFall) * u_dsColor.a * (1.0 - a) * outside), r);
+  if (u_ogColor.a > 0.0) r = over(paint(eff(u_mode[1], u_ogColor.rgb, r), fall(s, u_ogFall) * u_ogColor.a * (1.0 - a) * outside), r);
   if (u_stColor.a > 0.0 && u_stMode == 0) {
     // Under the pixels so their anti-aliased edge lands on the stroke; the ring
     // stops a pixel inside so a faded Fill doesn't show it through the middle.
     float k = clamp(u_stSize + 0.5 - s, 0.0, 1.0) * clamp(s + 1.5, 0.0, 1.0);
-    r = over(paint(u_stColor.rgb, k * u_stColor.a), r);
+    r = over(paint(eff(u_mode[2], u_stColor.rgb, r), k * u_stColor.a), r);
   }
   // The pixels, then everything drawn inside them.
   vec4 body = c * u_fill;
+  if (u_poOn > 0.0) {
+    float cov = texture(u_pattern2, p / u_poTile).r;
+    body = over(paint(eff(u_mode[3], mix(u_poB, u_poA, cov), over(body, r)), a * u_poOn), body);
+  }
   if (u_goOpacity > 0.0) {
     float t = gradientT(p, u_goA, u_goB, u_goShape);
     vec4 g = sampleRamp(u_lut, u_goReverse == 1 ? 1.0 - t : t);
-    body = over(paint(g.rgb, g.a * a * u_goOpacity), body);
+    body = over(paint(eff(u_mode[4], g.rgb, over(body, r)), g.a * a * u_goOpacity), body);
   }
-  if (u_coColor.a > 0.0) body = over(paint(u_coColor.rgb, a * u_coColor.a), body);
+  if (u_coColor.a > 0.0) body = over(paint(eff(u_mode[5], u_coColor.rgb, over(body, r)), a * u_coColor.a), body);
   // Inner effects only where the field knows the shape (its edge included):
   // paint from a stroke still in progress lies outside the field until the
   // stroke lands, and would otherwise read as "all edge" and flood with glow.
   float known = clamp(1.5 - s, 0.0, 1.0);
-  if (u_igColor.a > 0.0) body = over(paint(u_igColor.rgb, fall(-s, u_igFall) * a * known * u_igColor.a), body);
-  if (u_isColor.a > 0.0) body = over(paint(u_isColor.rgb, fall(-sdf(p - u_isOff), u_isFall) * a * known * u_isColor.a), body);
+  // Satin: the shape softened by its size, offset both ways along the angle;
+  // where the two copies disagree is the sheen. Contoured, optionally inverted.
+  if (u_saColor.a > 0.0) {
+    float S = max(u_saSize, 0.5);
+    float m1 = 1.0 - smoothstep(-S, S, sdf(p + u_saOff));
+    float m2 = 1.0 - smoothstep(-S, S, sdf(p - u_saOff));
+    float v = contour(u_saContour, abs(m1 - m2));
+    if (u_saInvert == 1) v = 1.0 - v;
+    body = over(paint(eff(u_mode[6], u_saColor.rgb, over(body, r)), v * a * known * u_saColor.a), body);
+  }
+  if (u_igColor.a > 0.0) body = over(paint(eff(u_mode[7], u_igColor.rgb, over(body, r)), fall(-s, u_igFall) * a * known * u_igColor.a), body);
+  if (u_isColor.a > 0.0) body = over(paint(eff(u_mode[8], u_isColor.rgb, over(body, r)), fall(-sdf(p - u_isOff), u_isFall) * a * known * u_isColor.a), body);
   if (u_stColor.a > 0.0 && u_stMode == 1) {
-    body = over(paint(u_stColor.rgb, clamp(u_stSize + 0.5 + s, 0.0, 1.0) * a * known * u_stColor.a), body);
+    body = over(paint(eff(u_mode[2], u_stColor.rgb, over(body, r)), clamp(u_stSize + 0.5 + s, 0.0, 1.0) * a * known * u_stColor.a), body);
   }
   r = over(body, r);
   // Bevel & Emboss — top of Photoshop's stack. The slope of the height makes
@@ -232,12 +282,12 @@ void main() {
     float inside = u_bvStyle == 1 ? 0.0 : a * known;
     float ring = u_bvStyle == 0 ? 0.0 : (1.0 - a) * clamp(u_bvSize + 0.5 - s, 0.0, 1.0) * outside;
     float cover = (inside + ring) * u_bvOn;
-    r = over(paint(u_bvSh.rgb, max(-lit, 0.0) * u_bvSh.a * cover), r);
-    r = over(paint(u_bvHi.rgb, max(lit, 0.0) * u_bvHi.a * cover), r);
+    r = over(paint(eff(u_mode[10], u_bvSh.rgb, r), max(-lit, 0.0) * u_bvSh.a * cover), r);
+    r = over(paint(eff(u_mode[9], u_bvHi.rgb, r), max(lit, 0.0) * u_bvHi.a * cover), r);
   }
   if (u_stColor.a > 0.0 && u_stMode == 2) {
     float k = clamp(u_stSize * 0.5 + 0.5 - abs(s), 0.0, 1.0);
-    r = over(paint(u_stColor.rgb, k * u_stColor.a), r);
+    r = over(paint(eff(u_mode[2], u_stColor.rgb, r), k * u_stColor.a), r);
   }
   o = r;
 }`;
@@ -304,6 +354,8 @@ export class StyleRenderer {
       'u_ogColor', 'u_ogFall', 'u_igColor', 'u_igFall', 'u_stColor', 'u_stSize', 'u_stMode', 'u_coColor',
       'u_goOpacity', 'u_goA', 'u_goB', 'u_goShape', 'u_goReverse',
       'u_bvOn', 'u_bvStyle', 'u_bvContour', 'u_bvSize', 'u_bvSlope', 'u_bvStep', 'u_bvLight', 'u_bvHi', 'u_bvSh', 'u_bvTex',
+      'u_hasBackdrop', 'u_linearBlend', 'u_mode',
+      'u_poOn', 'u_poA', 'u_poB', 'u_poTile', 'u_saColor', 'u_saOff', 'u_saSize', 'u_saContour', 'u_saInvert',
     ]) {
       this.u[name] = gl.getUniformLocation(this.styleProgram, name);
     }
@@ -312,6 +364,8 @@ export class StyleRenderer {
     gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_field'), 1);
     gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_lut'), 2);
     gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_pattern'), 3);
+    gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_pattern2'), 4);
+    gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_backdrop'), 5);
     this.vao = gl.createVertexArray();
     const buf = gl.createBuffer();
     gl.bindVertexArray(this.vao);
@@ -404,9 +458,26 @@ export class StyleRenderer {
    * it stands (see `updateField`). Leaves BLEND enabled and the program/VAO
    * changed — callers restore their own.
    */
-  render(layerId: string, styles: LayerStyles, content: WebGLTexture, w: number, h: number): WebGLTexture {
+  /**
+   * `backdrop`: a doc-space copy of what is under the layer, for effects with
+   * a blend mode; without one (a bake, a clip family) every effect draws
+   * Normal. Callers pass it only when `needsBackdrop` says so.
+   */
+  render(
+    layerId: string,
+    styles: LayerStyles,
+    content: WebGLTexture,
+    w: number,
+    h: number,
+    backdrop: WebGLTexture | null = null,
+  ): WebGLTexture {
     const gl = this.gl;
     const out = this.ensureOut(w, h);
+    // This pass binds its own textures on units 0-5. The compositor keeps
+    // state on some of them (selection on 1, paper on 5) and must get them
+    // back: a leftover binding there either reads the wrong texture or, if
+    // the compositor then renders into it, is a feedback loop WebGL drops.
+    const saved = this.saveUnits(6);
     const linear = isFloatColor(gl);
     const rgb = (hex: string): [number, number, number] => {
       const c = hexToRgb01(hex);
@@ -422,6 +493,11 @@ export class StyleRenderer {
     gl.disable(gl.BLEND);
     gl.uniform2f(u.u_size, w, h);
     gl.uniform1f(u.u_fill, styles.fillOpacity);
+    gl.uniform1i(u.u_hasBackdrop, backdrop ? 1 : 0);
+    gl.uniform1f(u.u_linearBlend, linear ? 1 : 0);
+    gl.uniform1iv(u.u_mode, effectModes(styles));
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, backdrop ?? this.ensureFlatField());
     gl.uniform1f(u.u_cap, (field?.reach ?? 0) + 4);
     const on = activeEffects(styles);
     const has = (k: string) => on.some((e) => e.kind === k);
@@ -460,6 +536,27 @@ export class StyleRenderer {
     }
     const co = has('color-overlay') ? effectOf(styles, 'color-overlay') : undefined;
     color4('u_coColor', co?.color, co?.opacity ?? 0);
+    const sa = fieldOk && has('satin') ? effectOf(styles, 'satin') : undefined;
+    color4('u_saColor', sa?.color, sa?.opacity ?? 0);
+    if (sa) {
+      // Photoshop's satin angle runs the same way as its light angle.
+      const [dx, dy] = shadowOffset(sa.angle, sa.distance);
+      gl.uniform2f(u.u_saOff, dx, dy);
+      gl.uniform1f(u.u_saSize, sa.size);
+      gl.uniform1i(u.u_saContour, CONTOUR_IDS.indexOf(sa.contour));
+      gl.uniform1i(u.u_saInvert, sa.invert ? 1 : 0);
+    }
+    const po = has('pattern-overlay') ? effectOf(styles, 'pattern-overlay') : undefined;
+    gl.uniform1f(u.u_poOn, po?.opacity ?? 0);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.patternTex(po?.pattern ?? 'brick'));
+    if (po) {
+      const pa = rgb(po.color);
+      const pb = rgb(po.colorB);
+      gl.uniform3f(u.u_poA, pa[0], pa[1], pa[2]);
+      gl.uniform3f(u.u_poB, pb[0], pb[1], pb[2]);
+      gl.uniform1f(u.u_poTile, PATTERN_TILE * po.scale);
+    }
     const bv = fieldOk && has('bevel') ? effectOf(styles, 'bevel') : undefined;
     gl.uniform1f(u.u_bvOn, bv ? bv.opacity : 0);
     gl.activeTexture(gl.TEXTURE3);
@@ -513,7 +610,28 @@ export class StyleRenderer {
     gl.bindTexture(gl.TEXTURE_2D, content);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.enable(gl.BLEND);
+    this.restoreUnits(saved);
     return out.texture;
+  }
+
+  private saveUnits(n: number): (WebGLTexture | null)[] {
+    const gl = this.gl;
+    const saved: (WebGLTexture | null)[] = [];
+    for (let i = 0; i < n; i++) {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      saved.push(gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    return saved;
+  }
+
+  private restoreUnits(saved: (WebGLTexture | null)[]): void {
+    const gl = this.gl;
+    saved.forEach((t, i) => {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+    });
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   /** Drop a layer's field (it was built from pixels the display doesn't use). */
@@ -609,6 +727,35 @@ export class StyleRenderer {
     if (!this.flatField) this.flatField = this.floatTexture(1, 1, this.gl.R16F, this.gl.RED, this.gl.NEAREST);
     return this.flatField;
   }
+}
+
+/** Does any visible effect blend in a mode other than Normal? */
+export function needsBackdrop(styles: LayerStyles | undefined): boolean {
+  return effectModes(styles).some((m) => m !== 0);
+}
+
+/** The shader's per-effect mode array (order in STYLE_SRC's u_mode). */
+function effectModes(styles: LayerStyles | undefined): Int32Array {
+  const modes = new Int32Array(11);
+  const idx = (m: string | undefined) => BLEND_MODE_INDEX[m ?? 'normal'] ?? 0;
+  for (const e of activeEffects(styles)) {
+    switch (e.kind) {
+      case 'drop-shadow': modes[0] = idx(e.blendMode); break;
+      case 'outer-glow': modes[1] = idx(e.blendMode); break;
+      case 'stroke': modes[2] = idx(e.blendMode); break;
+      case 'pattern-overlay': modes[3] = idx(e.blendMode); break;
+      case 'gradient-overlay': modes[4] = idx(e.blendMode); break;
+      case 'color-overlay': modes[5] = idx(e.blendMode); break;
+      case 'satin': modes[6] = idx(e.blendMode); break;
+      case 'inner-glow': modes[7] = idx(e.blendMode); break;
+      case 'inner-shadow': modes[8] = idx(e.blendMode); break;
+      case 'bevel':
+        modes[9] = idx(e.highlightMode);
+        modes[10] = idx(e.shadowMode);
+        break;
+    }
+  }
+  return modes;
 }
 
 /**

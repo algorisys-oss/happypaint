@@ -273,7 +273,7 @@ export async function encodeHappyPaint(
         blendMode: n.blendMode,
         // The decoder reads these off groups (a TRACK is a group); writing them
         // is what makes an exposure sheet survive a save (docs/animation-tracks-spec.md).
-        ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children: n.children.map(toManifestNode),
+        ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), styles: n.styles, children: n.children.map(toManifestNode),
       };
     }
     const m: ManifestNode = {
@@ -345,7 +345,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children: n.children.map(toDecoded),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), styles: n.styles, children: n.children.map(toDecoded),
       };
     }
     const png = slice(n.chunk, 'image/png');

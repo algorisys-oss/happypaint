@@ -23,6 +23,34 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.196.4',
+    date: '2026-10-08',
+    title: 'Layer styles on groups',
+    items: [
+      'Give a whole group one outline or shadow: Blending options now works on groups, styling everything inside as one picture.',
+      'Inherit-alpha layers can have layer styles too.',
+    ],
+  },
+  {
+    version: '0.196.3',
+    date: '2026-10-08',
+    title: 'Blend modes for layer effects',
+    items: [
+      'Each layer effect now has its own blend mode: a Multiply shadow darkens a coloured background, a Screen glow brightens it.',
+      'New shadows start on Multiply and glows on Screen, as in Photoshop. Effects you made earlier keep their look.',
+    ],
+  },
+  {
+    version: '0.196.2',
+    date: '2026-10-08',
+    title: 'Satin and Pattern Overlay',
+    items: [
+      'Satin adds a silky sheen inside a shape; shape its bands with the same Contour curves as Bevel & Emboss.',
+      'Pattern Overlay fills a layer with dots, brick, weave and more, in two colours of your choice.',
+      'Blending Options now has every effect from Photoshop’s Layer Style list.',
+    ],
+  },
+  {
     version: '0.196.1',
     date: '2026-10-08',
     title: 'Bevel & Emboss',

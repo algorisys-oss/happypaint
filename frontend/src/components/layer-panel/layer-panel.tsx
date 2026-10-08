@@ -121,7 +121,7 @@ import { gradientState } from '../../state/gradient-store';
 import { backgroundHex, currentHex } from '../../state/color-store';
 import { toolState } from '../../state/tool-store';
 import { hasActiveStyles, hasStyles } from '../../engine/styles/layer-styles';
-import { copyLayerStyle, openLayerStyle, pasteLayerStyle, styleClipboard } from '../../state/layer-style-store';
+import { canStyle, copyLayerStyle, openLayerStyle, pasteLayerStyle, styleClipboard } from '../../state/layer-style-store';
 import { revealColorPanel, revealPropertiesPanel } from '../../state/reveal-color-panel';
 import { defaultEnds, fillParamsFromTool } from '../../utils/gradient-fill';
 import { drawFillThumb } from '../color-picker/gradient-preview';
@@ -1289,7 +1289,7 @@ const LayerMenu: Component = () => {
                 </Show>
                 {/* Layer styles (round 26) — Photoshop's Blending Options and
                     its Copy / Paste / Clear / Rasterize Layer Style. */}
-                <Show when={node().kind === 'layer' && !node().adjustmentKind}>
+                <Show when={canStyle(node())}>
                   <MenuItem
                     icon={<span class="layer-menu__fx">fx</span>}
                     label={hasStyles(node().styles) ? 'Edit layer style…' : 'Blending options…'}
@@ -1309,12 +1309,15 @@ const LayerMenu: Component = () => {
                       onSelect={() => pasteLayerStyle(node().id)}
                     />
                   </Show>
-                  <Show when={hasStyles(node().styles)}>
+                  {/* A group has no pixels of its own to bake into. */}
+                  <Show when={hasStyles(node().styles) && node().kind === 'layer'}>
                     <MenuItem
                       icon={<Sparkles size={ICON} />}
                       label="Bake layer style"
                       onSelect={() => bakeLayerStyles(node().id)}
                     />
+                  </Show>
+                  <Show when={hasStyles(node().styles)}>
                     <MenuItem
                       icon={<X size={ICON} />}
                       label="Clear layer style"

@@ -24,8 +24,10 @@ export type EffectKind =
   | 'outer-glow'
   | 'inner-glow'
   | 'stroke'
+  | 'satin'
   | 'color-overlay'
-  | 'gradient-overlay';
+  | 'gradient-overlay'
+  | 'pattern-overlay';
 
 /** Photoshop's dialog order, top to bottom (also the order the UI lists). */
 export const EFFECT_KINDS: readonly EffectKind[] = [
@@ -33,8 +35,10 @@ export const EFFECT_KINDS: readonly EffectKind[] = [
   'stroke',
   'inner-shadow',
   'inner-glow',
+  'satin',
   'color-overlay',
   'gradient-overlay',
+  'pattern-overlay',
   'outer-glow',
   'drop-shadow',
 ];
@@ -44,15 +48,49 @@ export const EFFECT_LABELS: Record<EffectKind, string> = {
   stroke: 'Stroke',
   'inner-shadow': 'Inner Shadow',
   'inner-glow': 'Inner Glow',
+  satin: 'Satin',
   'color-overlay': 'Color Overlay',
   'gradient-overlay': 'Gradient Overlay',
+  'pattern-overlay': 'Pattern Overlay',
   'outer-glow': 'Outer Glow',
   'drop-shadow': 'Drop Shadow',
+};
+
+/**
+ * How an effect's colour combines with what is under it (the backdrop, and
+ * for inner effects the layer itself). Only the separable modes: their maths
+ * is shared with the compositor (engine/renderer/blend-glsl.ts).
+ */
+export type EffectBlend =
+  | 'normal' | 'multiply' | 'screen' | 'overlay' | 'soft-light' | 'hard-light'
+  | 'darken' | 'lighten' | 'color-dodge' | 'color-burn' | 'linear-burn' | 'add'
+  | 'difference' | 'exclusion';
+export const EFFECT_BLEND_MODES: readonly EffectBlend[] = [
+  'normal', 'multiply', 'screen', 'overlay', 'soft-light', 'hard-light', 'darken', 'lighten',
+  'color-dodge', 'color-burn', 'linear-burn', 'add', 'difference', 'exclusion',
+];
+export const EFFECT_BLEND_LABELS: Record<EffectBlend, string> = {
+  normal: 'Normal',
+  multiply: 'Multiply',
+  screen: 'Screen',
+  overlay: 'Overlay',
+  'soft-light': 'Soft Light',
+  'hard-light': 'Hard Light',
+  darken: 'Darken',
+  lighten: 'Lighten',
+  'color-dodge': 'Color Dodge',
+  'color-burn': 'Color Burn',
+  'linear-burn': 'Linear Burn',
+  add: 'Linear Dodge (Add)',
+  difference: 'Difference',
+  exclusion: 'Exclusion',
 };
 
 interface EffectBase {
   /** Off keeps the settings (Photoshop's checkbox). */
   enabled: boolean;
+  /** Absent in styles saved before v0.196.2, which read as Normal. */
+  blendMode: EffectBlend;
   /** 0..1. */
   opacity: number;
   /** sRGB hex, `#rrggbb`. */
@@ -173,15 +211,43 @@ export interface BevelEffect extends EffectBase {
   altitude: number;
   highlightColor: string;
   highlightOpacity: number;
+  highlightMode: EffectBlend;
   shadowColor: string;
   shadowOpacity: number;
+  shadowMode: EffectBlend;
   /** Contour sub-effect (Photoshop's indented "Contour"). */
   contour: { on: boolean; shape: ContourId };
   /** Texture sub-effect: a pattern pressed into the surface. */
   texture: { on: boolean; pattern: PatternId; scale: number; depth: number; invert: boolean };
 }
 
-export type LayerEffect = BevelEffect | ShadowEffect | GlowEffect | StrokeEffect | ColorOverlayEffect | GradientOverlayEffect;
+/**
+ * Satin: the silky interior sheen — the layer's softened shape offset both
+ * ways along `angle` and differenced, shaped by a contour. `color` is the
+ * sheen colour (Photoshop's default is black at 50%).
+ */
+export interface SatinEffect extends EffectBase {
+  kind: 'satin';
+  angle: number;
+  /** Offset each way, doc px. */
+  distance: number;
+  /** Softness of the shape being offset, doc px. */
+  size: number;
+  contour: ContourId;
+  invert: boolean;
+}
+
+/** Pattern Overlay: one of the fill patterns over the shape, A where the
+ *  pattern covers (`color`) and B elsewhere, tiles doc-anchored. */
+export interface PatternOverlayEffect extends EffectBase {
+  kind: 'pattern-overlay';
+  pattern: PatternId;
+  colorB: string;
+  /** 1 = one tile per PATTERN_TILE px. */
+  scale: number;
+}
+
+export type LayerEffect = SatinEffect | PatternOverlayEffect | BevelEffect | ShadowEffect | GlowEffect | StrokeEffect | ColorOverlayEffect | GradientOverlayEffect;
 
 export interface LayerStyles {
   /** 0..1: Photoshop's Fill Opacity — fades the layer's own pixels and leaves
@@ -190,33 +256,53 @@ export interface LayerStyles {
   effects: LayerEffect[];
 }
 
+/** Photoshop's default blend per effect: shadows and satin darken, glows lighten. */
+const DEFAULT_MODE: Record<EffectKind, EffectBlend> = {
+  bevel: 'normal',
+  'drop-shadow': 'multiply',
+  'inner-shadow': 'multiply',
+  satin: 'multiply',
+  'outer-glow': 'screen',
+  'inner-glow': 'screen',
+  stroke: 'normal',
+  'color-overlay': 'normal',
+  'gradient-overlay': 'normal',
+  'pattern-overlay': 'normal',
+};
+
 /** Photoshop's defaults, near enough: black multiply-ish shadow, pale glow. */
 export function defaultEffect(kind: EffectKind): LayerEffect {
   switch (kind) {
     case 'bevel':
       return {
-        kind, enabled: true, opacity: 1, color: '#ffffff',
+        kind, enabled: true, blendMode: 'normal', opacity: 1, color: '#ffffff',
         style: 'inner', depth: 1, direction: 'up', size: 6, soften: 0, angle: 120, altitude: 30,
-        highlightColor: '#ffffff', highlightOpacity: 0.75, shadowColor: '#000000', shadowOpacity: 0.75,
+        highlightColor: '#ffffff', highlightOpacity: 0.75, highlightMode: 'screen',
+        shadowColor: '#000000', shadowOpacity: 0.75, shadowMode: 'multiply',
         contour: { on: false, shape: 'linear' },
         texture: { on: false, pattern: 'brick', scale: 1, depth: 0.5, invert: false },
       };
     case 'drop-shadow':
-      return { kind, enabled: true, opacity: 0.75, color: '#000000', angle: 120, distance: 8, spread: 0, size: 8 };
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#000000', angle: 120, distance: 8, spread: 0, size: 8 };
     case 'inner-shadow':
-      return { kind, enabled: true, opacity: 0.75, color: '#000000', angle: 120, distance: 5, spread: 0, size: 5 };
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#000000', angle: 120, distance: 5, spread: 0, size: 5 };
     case 'outer-glow':
-      return { kind, enabled: true, opacity: 0.75, color: '#ffffbe', spread: 0, size: 12 };
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#ffffbe', spread: 0, size: 12 };
     case 'inner-glow':
-      return { kind, enabled: true, opacity: 0.75, color: '#ffffbe', spread: 0, size: 8 };
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#ffffbe', spread: 0, size: 8 };
     case 'stroke':
-      return { kind, enabled: true, opacity: 1, color: '#000000', size: 3, position: 'outside' };
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 1, color: '#000000', size: 3, position: 'outside' };
     case 'color-overlay':
-      return { kind, enabled: true, opacity: 1, color: '#ff0000' };
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 1, color: '#ff0000' };
+    case 'satin':
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.5, color: '#000000', angle: 19, distance: 11, size: 14, contour: 'gaussian', invert: true };
+    case 'pattern-overlay':
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 1, color: '#000000', pattern: 'dots', colorB: '#ffffff', scale: 1 };
     case 'gradient-overlay':
       return {
         kind,
         enabled: true,
+        blendMode: 'normal',
         opacity: 1,
         color: '#000000',
         stops: [
@@ -257,6 +343,8 @@ export interface EffectByKind {
   stroke: StrokeEffect;
   'color-overlay': ColorOverlayEffect;
   'gradient-overlay': GradientOverlayEffect;
+  satin: SatinEffect;
+  'pattern-overlay': PatternOverlayEffect;
 }
 
 /** The effect of a kind, if configured. */
@@ -272,7 +360,7 @@ export function effectOf<K extends EffectKind>(s: LayerStyles | undefined, kind:
 export function effectReach(s: LayerStyles | undefined): number {
   let r = 0;
   for (const e of activeEffects(s)) {
-    if (e.kind === 'drop-shadow' || e.kind === 'inner-shadow') r = Math.max(r, e.distance + e.size);
+    if (e.kind === 'drop-shadow' || e.kind === 'inner-shadow' || e.kind === 'satin') r = Math.max(r, e.distance + e.size);
     // +1: the shading samples the height one step past the soften radius.
     else if (e.kind === 'bevel') r = Math.max(r, e.size + e.soften + 1);
     else if (e.kind === 'outer-glow' || e.kind === 'inner-glow' || e.kind === 'stroke') r = Math.max(r, e.size);
@@ -320,6 +408,9 @@ function sanitizeEffect(raw: unknown): LayerEffect | null {
   const d = defaultEffect(kind as EffectKind);
   const base = {
     enabled: r.enabled !== false,
+    // Not the kind's default: a style saved before modes existed was drawn
+    // Normal, and must still look the way it was saved.
+    blendMode: oneOf(r.blendMode, EFFECT_BLEND_MODES, 'normal'),
     opacity: num(r.opacity, d.opacity, 0, 1),
     color: hex(r.color, d.color),
   };
@@ -339,6 +430,8 @@ function sanitizeEffect(raw: unknown): LayerEffect | null {
         altitude: num(r.altitude, d.altitude, 0, 90),
         highlightColor: hex(r.highlightColor, d.highlightColor),
         highlightOpacity: num(r.highlightOpacity, d.highlightOpacity, 0, 1),
+        highlightMode: oneOf(r.highlightMode, EFFECT_BLEND_MODES, 'normal'),
+        shadowMode: oneOf(r.shadowMode, EFFECT_BLEND_MODES, 'normal'),
         shadowColor: hex(r.shadowColor, d.shadowColor),
         shadowOpacity: num(r.shadowOpacity, d.shadowOpacity, 0, 1),
         contour: { on: c.on === true, shape: oneOf(c.shape, CONTOUR_IDS, d.contour.shape) },
@@ -373,6 +466,24 @@ function sanitizeEffect(raw: unknown): LayerEffect | null {
       };
     case 'color-overlay':
       return { ...base, kind: 'color-overlay' };
+    case 'satin':
+      return {
+        ...base,
+        kind: 'satin',
+        angle: isNum(r.angle) ? (((r.angle % 360) + 360) % 360) : d.angle,
+        distance: num(r.distance, d.distance, 0, MAX_EFFECT_PX),
+        size: num(r.size, d.size, 0, MAX_EFFECT_PX),
+        contour: oneOf(r.contour, CONTOUR_IDS, d.contour),
+        invert: typeof r.invert === 'boolean' ? r.invert : d.invert,
+      };
+    case 'pattern-overlay':
+      return {
+        ...base,
+        kind: 'pattern-overlay',
+        pattern: oneOf(r.pattern, PATTERNS.map((p) => p.id), d.pattern),
+        colorB: hex(r.colorB, d.colorB),
+        scale: num(r.scale, d.scale, 0.25, 10),
+      };
     case 'gradient-overlay': {
       const stops = Array.isArray(r.stops) ? r.stops.map(sanitizeStop).filter((s): s is ResolvedStop => !!s) : [];
       return {

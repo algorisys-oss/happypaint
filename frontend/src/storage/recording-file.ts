@@ -95,7 +95,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children: n.children.map(toNode),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), styles: n.styles, children: n.children.map(toNode),
       };
     }
     const m: ManifestNode = {
@@ -162,7 +162,7 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
     n.children
       ? {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-          blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), children: n.children.map(toLayer),
+          blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), styles: n.styles, children: n.children.map(toLayer),
         }
       : {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,

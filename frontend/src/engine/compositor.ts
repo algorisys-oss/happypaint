@@ -10,8 +10,9 @@ import { P3_GLSL, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
 import type { GradientShape, ResolvedStop } from '../utils/gradient';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
-import { StyleRenderer } from './styles/style-renderer';
-import { hasActiveStyles } from './styles/layer-styles';
+import { needsBackdrop, StyleRenderer } from './styles/style-renderer';
+import { BLEND_MODE_INDEX, SEPARABLE_BLEND_GLSL } from './renderer/blend-glsl';
+import { hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 
 /**
  * Compositor — draws the document's visible layers onto the display canvas
@@ -337,27 +338,7 @@ vec4 premSrgb2Lin(vec4 p) {
   vec3 s = p.a > 0.0 ? p.rgb / p.a : p.rgb;
   return vec4(srgb2lin(s) * p.a, p.a);
 }
-float bc(int m, float b, float s) {
-  if (m == 1) return b * s;                                          // multiply
-  if (m == 2) return b + s - b * s;                                  // screen
-  if (m == 3) return b <= 0.5 ? 2.0*b*s : 1.0-2.0*(1.0-b)*(1.0-s);   // overlay
-  if (m == 4) return min(b, s);                                      // darken
-  if (m == 5) return max(b, s);                                      // lighten
-  if (m == 6) return s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s));       // color-dodge
-  if (m == 7) return s <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s); // color-burn
-  if (m == 8) return s <= 0.5 ? 2.0*b*s : 1.0-2.0*(1.0-b)*(1.0-s);   // hard-light
-  if (m == 9) {                                                      // soft-light (W3C)
-    if (s <= 0.5) return b - (1.0 - 2.0*s) * b * (1.0 - b);
-    float d = b <= 0.25 ? ((16.0*b - 12.0)*b + 4.0)*b : sqrt(b);
-    return b + (2.0*s - 1.0) * (d - b);
-  }
-  if (m == 10) return abs(b - s);                                    // difference
-  if (m == 11) return b + s - 2.0*b*s;                               // exclusion
-  if (m == 12) return max(0.0, b + s - 1.0);                         // linear-burn
-  if (m == 13) return s <= 0.0 ? 1.0 : min(1.0, b / s);              // divide
-  if (m == 18) return b + s;                                         // add
-  return s;                                                          // normal
-}
+${SEPARABLE_BLEND_GLSL}
 float lumf(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
 vec3 clipColor(vec3 c) {
   float l = lumf(c);
@@ -449,28 +430,6 @@ void main() {
 const FIXED_MODES = new Set<BlendMode>(['normal', 'add', 'multiply', 'screen']);
 
 /** Shader mode index for the backdrop-based blend program. */
-const BLEND_MODE_INDEX: Record<string, number> = {
-  multiply: 1,
-  screen: 2,
-  overlay: 3,
-  darken: 4,
-  lighten: 5,
-  'color-dodge': 6,
-  'color-burn': 7,
-  'hard-light': 8,
-  'soft-light': 9,
-  difference: 10,
-  exclusion: 11,
-  'linear-burn': 12,
-  divide: 13,
-  hue: 14,
-  saturation: 15,
-  color: 16,
-  luminosity: 17,
-  add: 18,
-  pigment: 19,
-  normal: 0,
-};
 
 /** Unit quad → full framebuffer in document orientation (no y-flip). */
 const DOC_SPACE_MATRIX = new Float32Array([2, 0, 0, 0, 2, 0, -1, -1, 1]);
@@ -1258,10 +1217,9 @@ export class Compositor {
 
   // ── Layer styles (round 26) ──
 
-  /** Does this layer composite through the styles pass? (Inherit-alpha layers
-   *  draw unstyled for now: their content is already clipped to the stack.) */
+  /** Does this layer composite through the styles pass? */
   private styledLayer(layer: Layer): boolean {
-    return hasActiveStyles(layer.styles) && this.styler.available && !layer.inheritAlpha;
+    return hasActiveStyles(layer.styles) && this.styler.available;
   }
 
   /** Make sure the layer's distance field reflects its pixels as they stand
@@ -1276,11 +1234,45 @@ export class Compositor {
 
   /** `content` (masked) with the layer's styles drawn in, or `content` itself
    *  for an unstyled layer. The field must be current (ensureStyleField). */
-  private styledTex(layer: Layer, content: WebGLTexture, doc: Size): WebGLTexture {
+  private styledTex(layer: Layer, content: WebGLTexture, doc: Size, backdrop: WebGLTexture | null = null): WebGLTexture {
     if (!this.styledLayer(layer)) return content;
-    const out = this.styler.render(layer.id, layer.styles!, content, doc.width, doc.height);
+    const out = this.styler.render(layer.id, layer.styles!, content, doc.width, doc.height, backdrop);
     this.restoreQuadState();
     return out;
+  }
+
+  /** A group's composite with its styles drawn in (or as is, unstyled). The
+   *  field is built from the composite itself, live stroke included only when
+   *  the cache happens to rebuild mid-stroke. */
+  private styledGroupTex(
+    group: LayerGroup,
+    tex: WebGLTexture,
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: Size,
+  ): WebGLTexture {
+    const s = group.styles;
+    if (!hasActiveStyles(s) || !this.styler.available) return tex;
+    this.styler.updateField(group.id, s!, tex, doc.width, doc.height);
+    this.restoreQuadState();
+    const out = this.styler.render(group.id, s!, tex, doc.width, doc.height, this.copyBackdrop(s, target, doc));
+    this.restoreQuadState();
+    return out;
+  }
+
+  /** A doc-space copy of `target` for effects with a blend mode, or null when
+   *  none needs one (or the target isn't a framebuffer we can read). */
+  private copyBackdrop(
+    styles: LayerStyles | undefined,
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: Size,
+  ): WebGLTexture | null {
+    if (!target.fbo || !needsBackdrop(styles) || !this.backdropFramebuffer) return null;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+    gl.blitFramebuffer(0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return this.backdropTexture;
   }
 
   /** The layer as it composites when idle: filters, relief, mask, styles. */
@@ -1614,10 +1606,13 @@ export class Compositor {
         // its own — only a mask to hand it.
         const panelTex = this.panels?.(node.id) ?? null;
         const framed = panelTex ? this.applyMaskTex(tex, panelTex, doc) : tex;
+        // A styled group is styled as one composite (Photoshop), and layers
+        // clipped to it clip to the styled shape, as on a layer.
+        const styled = this.styledGroupTex(node, framed, target, doc);
         const visibleRiders = riders.filter((l) => l.visible && l.opacity > 0);
         const result = visibleRiders.length
-          ? this.buildFamilyOver(framed, visibleRiders, doc, stroke)
-          : framed;
+          ? this.buildFamilyOver(styled, visibleRiders, doc, stroke)
+          : styled;
         this.compositeResult(result, node.blendMode, node.opacity, target, doc);
         continue;
       }
@@ -1724,7 +1719,7 @@ export class Compositor {
     // (live stroke, erase, alpha lock, mask edit), then draw the styles around
     // it and composite the result once with the layer's own mode and opacity —
     // so a Multiply layer multiplies its stroke and shadow too (spec rule 4).
-    if (this.styledLayer(layer)) {
+    if (this.styledLayer(layer) && !layer.inheritAlpha) {
       this.ensureStyleField(layer, doc);
       const live = activeAny && !stroke!.maskTarget;
       let content: WebGLTexture;
@@ -1740,7 +1735,10 @@ export class Compositor {
       } else {
         content = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
       }
-      this.compositeResult(this.styledTex(layer, content, doc), layer.blendMode, layer.opacity, target, doc);
+      // An effect with a blend mode needs what's under the layer: copy the
+      // target as compositeResult does for an advanced layer mode.
+      const backdrop = this.copyBackdrop(layer.styles, target, doc);
+      this.compositeResult(this.styledTex(layer, content, doc, backdrop), layer.blendMode, layer.opacity, target, doc);
       return;
     }
     // Mask edit in progress on this layer: the live stroke modifies the MASK, not
@@ -1764,11 +1762,17 @@ export class Compositor {
     // Inherit alpha: composite the layer (with its live stroke folded in) masked
     // by the alpha of everything below it in this container.
     if (layer.inheritAlpha) {
-      const content = this.applyMask(
+      // A styled layer is styled first and the result clipped to the stack,
+      // as Photoshop styles a layer inside a clipping mask. The field must be
+      // built before the content: both use the mask scratch.
+      const styled = this.styledLayer(layer);
+      if (styled) this.ensureStyleField(layer, doc);
+      let content = this.applyMask(
         this.layerContentTexture(layer, stroke, doc, !!active),
         layer,
         doc,
       );
+      if (styled) content = this.styledTex(layer, content, doc, this.copyBackdrop(layer.styles, target, doc));
       this.compositeInheritAlpha(content, layer.blendMode, layer.opacity, target, doc);
       return;
     }

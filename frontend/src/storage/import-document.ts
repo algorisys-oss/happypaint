@@ -25,7 +25,7 @@ export async function decodedToStored(
     if (n.children) {
       out.push({
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), styles: n.styles,
         children: await decodedToStored(n.children, width, height),
       });
       continue;

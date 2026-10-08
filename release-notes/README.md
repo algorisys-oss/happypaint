@@ -33,6 +33,9 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.196.4](0.196.4.md) — Layer styles on groups
+- [0.196.3](0.196.3.md) — A blend mode per layer effect
+- [0.196.2](0.196.2.md) — Satin and Pattern Overlay
 - [0.196.1](0.196.1.md) — Bevel & Emboss layer style
 - [0.196.0](0.196.0.md) — Layer styles (Blending Options)
 - [0.195.4](0.195.4.md) — Brush angle in the top strip

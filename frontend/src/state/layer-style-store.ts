@@ -15,10 +15,15 @@ export type StylePage = 'blending' | EffectKind | 'bevel-contour' | 'bevel-textu
 const [open, setOpen] = createSignal<{ layerId: string; page: StylePage } | null>(null);
 export const layerStyleOpen = open;
 
-/** Open the dialog on a layer (only pixel, text and path layers carry styles). */
+/** Can this node carry styles? Pixel, text and path layers, and groups — not
+ *  adjustment or fill layers, which have no pixels of their own. */
+export function canStyle(meta: { kind: string; adjustmentKind?: unknown } | null | undefined): boolean {
+  return !!meta && (meta.kind === 'group' || (meta.kind === 'layer' && !meta.adjustmentKind));
+}
+
+/** Open the dialog on a layer or group. */
 export function openLayerStyle(layerId: string, page: StylePage = 'blending'): void {
-  const meta = findLayerMeta(layerId);
-  if (!meta || meta.kind !== 'layer' || meta.adjustmentKind) return;
+  if (!canStyle(findLayerMeta(layerId))) return;
   setOpen({ layerId, page });
 }
 
@@ -39,7 +44,6 @@ export function copyLayerStyle(layerId: string): void {
 /** Paste onto a layer, replacing its own styles (Photoshop's rule). */
 export function pasteLayerStyle(layerId: string): void {
   const c = clip();
-  const meta = findLayerMeta(layerId);
-  if (!c || !meta || meta.kind !== 'layer' || meta.adjustmentKind) return;
+  if (!c || !canStyle(findLayerMeta(layerId))) return;
   setLayerStyles(layerId, cloneStyles(c));
 }
