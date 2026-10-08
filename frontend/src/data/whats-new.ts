@@ -23,13 +23,20 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.199.1',
+    date: '2026-10-09',
+    title: 'One watercolour for every drawing',
+    items: [
+      'Every drawing now paints with the new watercolour behaviour, including ones made before 0.199.',
+    ],
+  },
+  {
     version: '0.199.0',
     date: '2026-10-09',
     title: 'Watercolour that behaves like paper',
     items: [
       'Live watercolour now acts like real paper: on dry paper a stroke stays where you put it and dries with a crisp edge, and on wet paper colour flows and blooms softly.',
       'Tip the canvas and a very wet stroke still runs downhill.',
-      'Drawings you made before keep the looser spreading they were painted with.',
     ],
   },
   {

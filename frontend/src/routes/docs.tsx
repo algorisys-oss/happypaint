@@ -651,8 +651,7 @@ const Docs: Component = () => {
             you put it and dries with a crisp, slightly darker edge, while on{' '}
             <strong>wet paper</strong> (a wet stroke, or a water wash) colour
             flows and blooms softly. Tip the canvas and a very wet stroke still
-            runs downhill. Drawings made before version 0.199 keep the looser
-            spreading they were painted with. Wet paper looks a
+            runs downhill. Wet paper looks a
             shade <strong>darker while it&rsquo;s damp</strong> and lightens as
             it dries, so you can see what is still workable. Like a real brush,
             a Live brush <strong>runs out</strong> on a long stroke: the wash

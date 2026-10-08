@@ -170,6 +170,18 @@ const TAIL_STEPS = 90;
 const WASH_BLOOM = 0.8;
 /** Extra deep→shallow push on wash paper, so dropped-in water floods out. */
 const WASH_FLOW = 2.0;
+/**
+ * Paper absorbs (v0.199.0): spreading follows how wet the paper already is.
+ * WET_RAMP is the water range over which paper goes from "dry" (water barely
+ * crosses into it) to "wet" (flows freely); DRY_ACCEPT is how much a dry
+ * pixel still pulls the flow into itself (gravity-driven drips are exempt);
+ * on wet paper pigment drift is boosted by up to ×(1 + WET_BLOOM) — capped by
+ * stability like WASH_BLOOM — and the deep→shallow push by ×(1 + WET_FLOW).
+ */
+const WET_RAMP: [number, number] = [0.3, 1.0];
+const DRY_ACCEPT = 0.05;
+const WET_BLOOM = 0.8;
+const WET_FLOW = 3.0;
 const PAPER_ABSORB = 1.6;
 const PAPER_RESIST = 0.5;
 const GRAN_SWING = 1.2;
@@ -588,12 +600,6 @@ uniform vec2 u_tilt;           // canvas tilt (unit dir × strength 0..1); (0,0)
 // between pixels of different ids, so a wash dries inside the line art it
 // filled instead of bleeding past it. Off (u_wallOn 0) until a session has a
 // wash, so ordinary strokes run the exact pre-wash code.
-// Dry paper resists (prototype): water creeps into DRY paper only slightly
-// (it soaks in where it lands — a hard edge) while wet paper lets it flow.
-// 0 = the original physics, 1 = the prototype.
-uniform float u_dryPaper;
-uniform vec4 u_dryK;   // x = water exchange with dry paper, y = dry advection, z/w = wetness ramp
-uniform vec2 u_wetK;   // x = pigment drift boost on wet paper, y = push boost on wet paper
 uniform float u_wallOn;
 uniform highp sampler2D u_wall;
 uniform vec2 u_docPx;
@@ -653,13 +659,14 @@ void main() {
       vTrace = sn.ba;
     }
   }
-  // Dry paper resists: a dry cell barely pulls the flow into itself.
+  // Paper absorbs (v0.199.0): a dry cell barely pulls the flow into itself —
+  // water soaks in where it lands, so strokes on dry paper keep their shape.
   float wHere = texture(u_sim, v_uv).r;
   // ...except gravity: on a tilted canvas, flow running downhill breaks
   // through dry paper, so a heavy bead still drips.
   float downhill = dot(vTrace, u_tilt) / max(length(u_tilt), 1e-4);
-  float accept = max(smoothstep(u_dryK.z, u_dryK.w, wHere), smoothstep(0.15, 0.6, downhill));
-  vTrace *= mix(1.0, mix(u_dryK.y, 1.0, accept), u_dryPaper);
+  float accept = max(smoothstep(${WET_RAMP[0].toFixed(2)}, ${WET_RAMP[1].toFixed(2)}, wHere), smoothstep(0.15, 0.6, downhill));
+  vTrace *= mix(${DRY_ACCEPT.toFixed(2)}, 1.0, accept);
   vec2 origin = v_uv - vTrace * t;
   // Never advect paint in from the other side of a wash wall. The sample is
   // bilinear, so all four texels it blends must be on this side.
@@ -685,7 +692,6 @@ void main() {
   // side and blue from the other must KM-mix the pair (green), not mix
   // toward their pre-averaged colour (grey murk). Repeated small-step KM
   // mixing integrates along the K/S path, so the seam blooms green.
-  float wAvg = 0.0;
   float wFlux = 0.0;     // Σ k·(wn − w): water exchange, dry-paper weighted
   float aNew = col.a;
   vec4 w1px = vec4(0.0); // 1-px ring water (x=left, y=right, z=down, w=up) for ∇w
@@ -708,8 +714,8 @@ void main() {
       cn = col;
     }
     float wn = snb.r;
-    wAvg += wn;
-    wFlux += mix(1.0, mix(u_dryK.x, 1.0, smoothstep(u_dryK.z, u_dryK.w, min(w, wn))), u_dryPaper) * (wn - w);
+    // Water only relaxes between pixels that are both properly wet.
+    wFlux += smoothstep(${WET_RAMP[0].toFixed(2)}, ${WET_RAMP[1].toFixed(2)}, min(w, wn)) * (wn - w);
     if (i < 4) { w1px[i] = wn; n1[i] = snb; }
     // Pigment blooms only through water: each exchange is gated by the
     // wetness of the pair, so pigment never crawls across dry paper.
@@ -723,7 +729,7 @@ void main() {
     // keeps the 8-tap relaxation stable (Σλ = ${DIFF_P} × ${(1 + WASH_BLOOM).toFixed(1)} < 1). Outside washes
     // (wall id 0, or no walls bound) nothing changes.
     if (walled && wallSelf > 0.0) lam *= 1.0 + ${WASH_BLOOM.toFixed(2)} * smoothstep(0.2, 1.5, min(w, wn));
-    else lam *= 1.0 + u_dryPaper * u_wetK.x * smoothstep(0.2, 1.5, min(w, wn));
+    else lam *= 1.0 + ${WET_BLOOM.toFixed(2)} * smoothstep(0.2, 1.5, min(w, wn));
     aNew += lam * (cn.a - col.a);
     if (cn.a > 0.0005) {
       float inc = lam * cn.a;
@@ -735,7 +741,6 @@ void main() {
       mass += inc;
     }
   }
-  wAvg *= 0.125;
 
   // Water: relax toward the neighbour average, evaporate, clamp.
   // Textured paper: the tooth drinks water (absorption — uneven drying) and
@@ -749,7 +754,7 @@ void main() {
   // the artist dries it — and it doesn't self-spread (water diffusion ~0, so
   // no blooms; puddles keep their shape). Paper absorption is moot with
   // evaporation off; granulation still applies at settle time.
-  float wNew = w + ${DIFF_W.toFixed(3)} * resist * mix(1.0, 0.06, u_oil) * (u_dryPaper > 0.5 ? wFlux * 0.125 : wAvg - w)
+  float wNew = w + ${DIFF_W.toFixed(3)} * resist * mix(1.0, 0.06, u_oil) * wFlux * 0.125
              - ${EVAP.toFixed(4)} * soak * (1.0 - u_oil);
   wNew = clamp(wNew, 0.0, ${WATER_MAX.toFixed(1)});
 
@@ -802,7 +807,7 @@ void main() {
   float fingerEff = mix(finger, 1.0, u_oil);
   // Wet-in-wet inside a wash (v0.198.1): fresh water dropped into a damp wash
   // floods outward, carrying its colour (the bloom). Outside washes: ×1.
-  float washFlow = (walled && wallSelf > 0.0) ? ${(1 + WASH_FLOW).toFixed(2)} : 1.0 + u_dryPaper * u_wetK.y;
+  float washFlow = (walled && wallSelf > 0.0) ? ${(1 + WASH_FLOW).toFixed(2)} : ${(1 + WET_FLOW).toFixed(2)};
   vNew += (u_tilt * ${G_TILT.toFixed(3)} * thick - grad * ${G_SLOPE.toFixed(3)} * washFlow * (1.0 - u_oil)) * (smoothstep(0.1, 0.8, w) * fingerEff)
          + fVort * smoothstep(0.1, 0.8, w);
   vNew *= mix(${DAMP.toFixed(3)}, 0.84, u_oil) * smoothstep(0.005, 0.04, wNew);
@@ -958,13 +963,6 @@ export class WetRenderer {
   private oilMode = false;
   private uUpdOil: WebGLUniformLocation | null = null;
   private uUpdWallOn: WebGLUniformLocation | null = null;
-  private uUpdDryPaper: WebGLUniformLocation | null = null;
-  private uUpdDryK: WebGLUniformLocation | null = null;
-  private uUpdWetK: WebGLUniformLocation | null = null;
-  /** Dry-paper prototype switch (A/B) and its knobs. */
-  dryPaper = false;
-  dryK: [number, number, number, number] = [0.0, 0.05, 0.3, 1.0];
-  wetK: [number, number] = [0.8, 3.0];
   private uUpdWall: WebGLUniformLocation | null = null;
   private uUpdDocPx: WebGLUniformLocation | null = null;
   /** Wash walls: doc-sized R8 region ids (0 = no wash), CPU mirror + texture.
@@ -1078,9 +1076,6 @@ export class WetRenderer {
     this.uUpdOrigin = gl.getUniformLocation(this.updateProgram, 'u_simOrigin');
     this.uUpdOil = gl.getUniformLocation(this.updateProgram, 'u_oil');
     this.uUpdWallOn = gl.getUniformLocation(this.updateProgram, 'u_wallOn');
-    this.uUpdDryPaper = gl.getUniformLocation(this.updateProgram, 'u_dryPaper');
-    this.uUpdDryK = gl.getUniformLocation(this.updateProgram, 'u_dryK');
-    this.uUpdWetK = gl.getUniformLocation(this.updateProgram, 'u_wetK');
     this.uUpdWall = gl.getUniformLocation(this.updateProgram, 'u_wall');
     this.uUpdDocPx = gl.getUniformLocation(this.updateProgram, 'u_docPx');
     this.uSetOrigin = gl.getUniformLocation(this.settleProgram, 'u_simOrigin');
@@ -1778,9 +1773,6 @@ export class WetRenderer {
     gl.uniform1f(this.uUpdPaperStrength, this.paperStrength);
     gl.uniform1f(this.uUpdPaperTexel, this.paperTexel);
     gl.uniform1f(this.uUpdWallOn, this.wallTex ? 1 : 0);
-    gl.uniform1f(this.uUpdDryPaper, this.dryPaper ? 1 : 0);
-    gl.uniform4f(this.uUpdDryK, this.dryK[0], this.dryK[1], this.dryK[2], this.dryK[3]);
-    gl.uniform2f(this.uUpdWetK, this.wetK[0], this.wetK[1]);
     gl.uniform2f(this.uUpdDocPx, this.docW, this.docH);
     gl.uniform1i(this.uUpdWall, 4);
     gl.activeTexture(gl.TEXTURE4);
