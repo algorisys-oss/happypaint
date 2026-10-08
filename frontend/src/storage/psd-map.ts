@@ -41,7 +41,7 @@ const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi 
 const to255 = (v: number | undefined, d = 0) => Math.round(clamp(v ?? d, 0, 1) * 255);
 const from255 = (v: number | undefined, d = 0) => clamp((v ?? d * 255) / 255, 0, 1);
 const pct = (v: number) => (v > 1 ? v / 100 : v);
-const rgbOut = (c: Rgb) => ({ r: to255(c[0]), g: to255(c[1]), b: to255(c[2]) });
+export const rgbOut = (c: Rgb) => ({ r: to255(c[0]), g: to255(c[1]), b: to255(c[2]) });
 
 /** A Photoshop colour → sRGB 0..1, or null for a model we can't convert faithfully. */
 export function colorFromPsd(c: Color | undefined): Rgb | null {
@@ -211,6 +211,57 @@ const halfExtent = (deg: number, doc: Size) => {
   return (Math.abs(doc.width * Math.cos(t)) + Math.abs(doc.height * Math.sin(t))) / 2;
 };
 
+/** Our stops → Photoshop's separate colour and opacity stops (gradient fills
+ *  and the Gradient Overlay effect). */
+export function stopsToPsd(stops: readonly ResolvedStop[]): { colorStops: ColorStop[]; opacityStops: OpacityStop[] } {
+  const sorted = [...stops].sort((a, b) => a.pos - b.pos);
+  // Midpoint convention: Photoshop keeps it on the stop RIGHT of the segment.
+  const mids = sorted.map((_, i) => (i > 0 ? sorted[i - 1].mid ?? 0.5 : 0.5));
+  return {
+    colorStops: sorted.map((s, i) => ({ color: rgbOut(s.color), location: s.pos, midpoint: mids[i] })),
+    opacityStops: sorted.map((s, i) => ({ opacity: s.opacity, location: s.pos, midpoint: mids[i] })),
+  };
+}
+
+/**
+ * Photoshop's colour + opacity stops → ours, or null when there are no colour
+ * stops or a colour can't be converted. The two lists are separate in
+ * Photoshop; ours carry both, so they merge at every position either list has,
+ * sampling the other list there.
+ */
+export function stopsFromPsd(
+  colorStops: readonly ColorStop[] | undefined,
+  opacityStops: readonly OpacityStop[] | undefined,
+): ResolvedStop[] | null {
+  const cs = [...(colorStops ?? [])].sort((a, b) => a.location - b.location);
+  const os = [...(opacityStops ?? [])].sort((a, b) => a.location - b.location);
+  if (cs.length === 0) return null;
+  const colorList: ResolvedStop[] = [];
+  for (let i = 0; i < cs.length; i++) {
+    const c = colorFromPsd(cs[i].color);
+    if (!c) return null;
+    const r: ResolvedStop = { pos: cs[i].location, color: c, opacity: 1 };
+    const nextMid = cs[i + 1]?.midpoint;
+    if (nextMid !== undefined && Math.abs(nextMid - 0.5) > 1e-6) r.mid = nextMid;
+    colorList.push(r);
+  }
+  const opacityList: ResolvedStop[] = os.map((s, i) => {
+    const r: ResolvedStop = { pos: s.location, color: [0, 0, 0], opacity: clamp(s.opacity, 0, 1) };
+    const nextMid = os[i + 1]?.midpoint;
+    if (nextMid !== undefined && Math.abs(nextMid - 0.5) > 1e-6) r.mid = nextMid;
+    return r;
+  });
+  const positions = [...new Set([...colorList.map((s) => s.pos), ...opacityList.map((s) => s.pos)])].sort((a, b) => a - b);
+  return positions.map((pos) => {
+    const c = sampleStops(colorList, pos);
+    const o = opacityList.length ? sampleStops(opacityList, pos)[3] : 1;
+    const stop: ResolvedStop = { pos, color: [c[0], c[1], c[2]], opacity: o };
+    const mid = colorList.find((s) => s.pos === pos)?.mid ?? opacityList.find((s) => s.pos === pos)?.mid;
+    if (mid !== undefined) stop.mid = mid;
+    return stop;
+  });
+}
+
 /** Our fill layer → Photoshop's vector fill, or null (Pattern: exported as pixels). */
 export function fillToPsd(kind: AdjustmentKind, p: AdjustmentParams, doc: Size): VectorContent | null {
   if (kind === 'solid-fill') return { type: 'color', color: rgbOut(p.fillColor ?? [0, 0, 0]) };
@@ -226,11 +277,7 @@ export function fillToPsd(kind: AdjustmentKind, p: AdjustmentParams, doc: Size):
   const len = Math.hypot(bx - ax, by - ay) / (centred ? 1 : 2);
   const angle = (Math.atan2(-(by - ay), bx - ax) * 180) / Math.PI; // y-up, as Photoshop
   const h = halfExtent(angle, doc);
-  const stops = [...(p.fillStops ?? [])].sort((a, b) => a.pos - b.pos);
-  // Midpoint convention: Photoshop keeps it on the stop RIGHT of the segment.
-  const mids = stops.map((_, i) => (i > 0 ? stops[i - 1].mid ?? 0.5 : 0.5));
-  const colorStops: ColorStop[] = stops.map((s, i) => ({ color: rgbOut(s.color), location: s.pos, midpoint: mids[i] }));
-  const opacityStops: OpacityStop[] = stops.map((s, i) => ({ opacity: s.opacity, location: s.pos, midpoint: mids[i] }));
+  const { colorStops, opacityStops } = stopsToPsd(p.fillStops ?? []);
   return {
     type: 'solid',
     name: 'Custom',
@@ -256,35 +303,8 @@ export function fillFromPsd(v: VectorContent, doc: Size): { kind: AdjustmentKind
   const shape: GradientShape = (['linear', 'radial', 'angle', 'reflected', 'diamond'] as const).includes(v.style as GradientShape)
     ? (v.style as GradientShape)
     : 'linear';
-  // Colour and opacity stops are separate in Photoshop; ours carry both. Merge
-  // at every position either list has, sampling the other list there.
-  const cs = [...(v.colorStops ?? [])].sort((a, b) => a.location - b.location);
-  const os = [...(v.opacityStops ?? [])].sort((a, b) => a.location - b.location);
-  if (cs.length === 0) return null;
-  const colorList: ResolvedStop[] = [];
-  for (let i = 0; i < cs.length; i++) {
-    const c = colorFromPsd(cs[i].color);
-    if (!c) return null;
-    const r: ResolvedStop = { pos: cs[i].location, color: c, opacity: 1 };
-    const nextMid = cs[i + 1]?.midpoint;
-    if (nextMid !== undefined && Math.abs(nextMid - 0.5) > 1e-6) r.mid = nextMid;
-    colorList.push(r);
-  }
-  const opacityList: ResolvedStop[] = os.map((s, i) => {
-    const r: ResolvedStop = { pos: s.location, color: [0, 0, 0], opacity: clamp(s.opacity, 0, 1) };
-    const nextMid = os[i + 1]?.midpoint;
-    if (nextMid !== undefined && Math.abs(nextMid - 0.5) > 1e-6) r.mid = nextMid;
-    return r;
-  });
-  const positions = [...new Set([...colorList.map((s) => s.pos), ...opacityList.map((s) => s.pos)])].sort((a, b) => a - b);
-  const fillStops: ResolvedStop[] = positions.map((pos) => {
-    const c = sampleStops(colorList, pos);
-    const o = opacityList.length ? sampleStops(opacityList, pos)[3] : 1;
-    const stop: ResolvedStop = { pos, color: [c[0], c[1], c[2]], opacity: o };
-    const mid = colorList.find((s) => s.pos === pos)?.mid ?? opacityList.find((s) => s.pos === pos)?.mid;
-    if (mid !== undefined) stop.mid = mid;
-    return stop;
-  });
+  const fillStops = stopsFromPsd(v.colorStops, v.opacityStops);
+  if (!fillStops) return null;
   const angle = v.angle ?? 90;
   const len = (v.scale ?? 1) * halfExtent(angle, doc);
   const cx = ((v.offset?.x ?? 0) + 0.5) * doc.width;

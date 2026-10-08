@@ -23,6 +23,42 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.196.8',
+    date: '2026-10-08',
+    title: 'Photoshop style libraries',
+    items: [
+      'Import your Photoshop styles: Layer Style ▸ Styles ▸ Import Photoshop styles (.asl) adds every style in the library to yours.',
+      'Effects can now use Color, Hue, Saturation and Luminosity, so a Color Overlay can recolour art and keep its shading.',
+    ],
+  },
+  {
+    version: '0.196.7',
+    date: '2026-10-08',
+    title: 'Saved layer styles',
+    items: [
+      'Layer Style has a Styles page: apply Sticker, Ink Outline, Soft Shadow, Neon, Embossed or Gold in one click.',
+      'Save any style you make with New Style and reuse it in every drawing.',
+    ],
+  },
+  {
+    version: '0.196.6',
+    date: '2026-10-08',
+    title: 'Two strokes, and Global Light',
+    items: [
+      'Press + beside Stroke, Drop Shadow, Inner Shadow or an Overlay to add another: a white stroke inside a dark one, or two shadows at once.',
+      'Use Global Light ties shadows and bevels to one light: turn one and every linked effect in the drawing turns with it.',
+    ],
+  },
+  {
+    version: '0.196.5',
+    date: '2026-10-08',
+    title: 'Layer styles in Photoshop files',
+    items: [
+      'Exporting to PSD keeps your layer styles as live Photoshop effects you can edit there.',
+      'Opening a PSD brings its layer effects in as editable styles: strokes, shadows, glows, bevels, satin and overlays.',
+    ],
+  },
+  {
     version: '0.196.4',
     date: '2026-10-08',
     title: 'Layer styles on groups',

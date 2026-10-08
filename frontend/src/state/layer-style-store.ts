@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
-import { cloneStyles, hasStyles, type EffectKind, type LayerStyles } from '../engine/styles/layer-styles';
-import { findLayerMeta, setLayerStyles } from './document-store';
+import { cloneStyles, globalLightOf, hasStyles, type EffectKind, type GlobalLight, type LayerStyles } from '../engine/styles/layer-styles';
+import { documentState, findLayerMeta, setLayerStyles, type LayerMeta } from './document-store';
 import { flashNotice } from './ui-store';
 
 /**
@@ -10,7 +10,7 @@ import { flashNotice } from './ui-store';
  */
 
 /** A page of the dialog; Contour and Texture are Bevel's indented sub-pages. */
-export type StylePage = 'blending' | EffectKind | 'bevel-contour' | 'bevel-texture';
+export type StylePage = 'styles' | 'blending' | EffectKind | 'bevel-contour' | 'bevel-texture';
 
 const [open, setOpen] = createSignal<{ layerId: string; page: StylePage } | null>(null);
 export const layerStyleOpen = open;
@@ -29,6 +29,14 @@ export function openLayerStyle(layerId: string, page: StylePage = 'blending'): v
 
 export function closeLayerStyle(): void {
   setOpen(null);
+}
+
+/** The document's Global Light, read off its linked effects (layers and groups). */
+export function documentGlobalLight(): GlobalLight {
+  const all: (LayerStyles | undefined)[] = [];
+  const walk = (ns: LayerMeta[]) => ns.forEach((n) => { all.push(n.styles); if (n.children) walk(n.children); });
+  walk(documentState.layers);
+  return globalLightOf(all);
 }
 
 const [clip, setClip] = createSignal<LayerStyles | null>(null);

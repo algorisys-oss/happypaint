@@ -3,6 +3,11 @@ import {
   activeEffects,
   CONTOUR_IDS,
   EFFECT_BLEND_MODES,
+  effectsOf,
+  globalLightOf,
+  withGlobalLight,
+  MAX_INSTANCES,
+  MULTI_KINDS,
   contourValue,
   type BevelEffect,
   type PatternOverlayEffect,
@@ -75,7 +80,7 @@ describe('layer styles model', () => {
     expect(uy).toBeCloseTo(4, 5);
   });
 
-  test('sanitize drops junk, unknown kinds and duplicates, and clamps numbers', () => {
+  test('sanitize drops junk and unknown kinds, and clamps numbers', () => {
     expect(sanitizeStyles(null)).toBeUndefined();
     expect(sanitizeStyles({ effects: 'nope' })).toBeUndefined();
     const s = sanitizeStyles({
@@ -88,13 +93,14 @@ describe('layer styles model', () => {
       ],
     })!;
     expect(s.fillOpacity).toBe(1);
-    expect(s.effects.map((e) => e.kind)).toEqual(['stroke', 'outer-glow']);
+    // Two strokes are two strokes now (v0.196.6, Photoshop's "+").
+    expect(s.effects.map((e) => e.kind)).toEqual(['stroke', 'stroke', 'outer-glow']);
     const stroke = s.effects[0] as StrokeEffect;
     expect(stroke.opacity).toBe(1);
     expect(stroke.size).toBe(1);
     expect(stroke.color).toBe(defaultEffect('stroke').color);
     expect(stroke.position).toBe('outside');
-    expect(s.effects[1].enabled).toBe(true); // absent enabled = on
+    expect(s.effects[2].enabled).toBe(true); // absent enabled = on
   });
 
   test('a gradient overlay with fewer than two stops falls back to the default ramp', () => {
@@ -221,20 +227,77 @@ describe('per-effect blend modes', () => {
     expect([b.highlightMode, b.shadowMode]).toEqual(['normal', 'normal']);
   });
 
-  test('a known mode survives, an unknown or non-separable one becomes Normal', () => {
+  test('a known mode survives (Hue and friends too, v0.196.8), an unknown one becomes Normal', () => {
     const s = sanitizeStyles({
       fillOpacity: 1,
       effects: [
         { kind: 'stroke', blendMode: 'overlay' },
         { kind: 'color-overlay', blendMode: 'hue' },
+        { kind: 'outer-glow', blendMode: 'vivid-light' },
         { kind: 'satin', blendMode: 'sparkly' },
       ],
     })!;
     expect(s.effects.map((e) => [e.kind, e.blendMode])).toEqual([
       ['stroke', 'overlay'],
-      ['color-overlay', 'normal'],
+      ['color-overlay', 'hue'],
+      ['outer-glow', 'normal'],
       ['satin', 'normal'],
     ]);
     expect(EFFECT_BLEND_MODES).toContain('multiply');
+  });
+});
+
+describe('several of one effect (Photoshop\'s "+")', () => {
+  test('stroke, both shadows and the colour/gradient overlays can repeat; the rest stay single', () => {
+    expect([...MULTI_KINDS].sort()).toEqual(['color-overlay', 'drop-shadow', 'gradient-overlay', 'inner-shadow', 'stroke']);
+    const s = sanitizeStyles({
+      fillOpacity: 1,
+      effects: [
+        { kind: 'stroke', size: 2 }, { kind: 'stroke', size: 8 },
+        { kind: 'satin' }, { kind: 'satin' },
+        { kind: 'drop-shadow' }, { kind: 'drop-shadow' }, { kind: 'drop-shadow' }, { kind: 'drop-shadow' }, { kind: 'drop-shadow' },
+      ],
+    })!;
+    expect(effectsOf(s, 'stroke').map((e) => e.size)).toEqual([2, 8]);
+    expect(effectsOf(s, 'satin').length).toBe(1);
+    expect(effectsOf(s, 'drop-shadow').length).toBe(MAX_INSTANCES);
+  });
+
+  test('reach covers every instance, not only the first', () => {
+    const s: LayerStyles = { fillOpacity: 1, effects: [{ ...defaultEffect('stroke'), size: 3 } as StrokeEffect, { ...defaultEffect('stroke'), size: 40 } as StrokeEffect] };
+    expect(effectReach(s)).toBe(40);
+  });
+});
+
+describe('Global Light', () => {
+  test('new shadows and bevels use it, as in Photoshop; styles saved earlier keep their own angle', () => {
+    expect((defaultEffect('drop-shadow') as ShadowEffect).useGlobalLight).toBe(true);
+    expect((defaultEffect('bevel') as BevelEffect).useGlobalLight).toBe(true);
+    const s = sanitizeStyles({ fillOpacity: 1, effects: [{ kind: 'drop-shadow', angle: 30 }, { kind: 'bevel' }] })!;
+    expect((s.effects[0] as ShadowEffect).useGlobalLight).toBe(false);
+    expect((s.effects[1] as BevelEffect).useGlobalLight).toBe(false);
+  });
+
+  test("the document's light is the one its linked effects share, 120°/30° when none", () => {
+    expect(globalLightOf([])).toEqual({ angle: 120, altitude: 30 });
+    const linked: LayerStyles = { fillOpacity: 1, effects: [{ ...(defaultEffect('bevel') as BevelEffect), angle: 60, altitude: 45 }] };
+    const own: LayerStyles = { fillOpacity: 1, effects: [{ ...(defaultEffect('drop-shadow') as ShadowEffect), angle: 10, useGlobalLight: false }] };
+    expect(globalLightOf([own, linked])).toEqual({ angle: 60, altitude: 45 });
+  });
+
+  test('applying a light turns every linked effect and leaves the rest', () => {
+    const s: LayerStyles = {
+      fillOpacity: 1,
+      effects: [
+        { ...(defaultEffect('drop-shadow') as ShadowEffect), angle: 120 },
+        { ...(defaultEffect('inner-shadow') as ShadowEffect), angle: 10, useGlobalLight: false },
+        { ...(defaultEffect('bevel') as BevelEffect), angle: 120, altitude: 30 },
+      ],
+    };
+    const out = withGlobalLight(s, { angle: 45, altitude: 60 })!;
+    expect((out.effects[0] as ShadowEffect).angle).toBe(45);
+    expect((out.effects[1] as ShadowEffect).angle).toBe(10);
+    expect([(out.effects[2] as BevelEffect).angle, (out.effects[2] as BevelEffect).altitude]).toEqual([45, 60]);
+    expect(withGlobalLight({ fillOpacity: 1, effects: [defaultEffect('stroke')] }, { angle: 1, altitude: 1 })).toBeNull();
   });
 });

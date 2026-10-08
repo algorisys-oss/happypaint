@@ -3,6 +3,8 @@ import type { FileLayerData } from '../engine/paint-engine';
 import type { StoredNode } from './document-db';
 import { blendFromPsd, blendToPsd } from '../engine/psd-blend';
 import { adjustmentFromPsd, adjustmentToPsd, fillFromPsd, fillToPsd } from './psd-map';
+import { psdToStyles, stylesToPsd } from './psd-effects';
+import { globalLightOf } from '../engine/styles/layer-styles';
 
 /**
  * PSD export — map happypaint's serialized layer tree (`FileLayerData[]` from
@@ -25,12 +27,17 @@ async function blobToCanvas(blob: Blob): Promise<HTMLCanvasElement> {
 }
 
 async function toPsdLayer(n: FileLayerData, doc: { width: number; height: number }): Promise<PsdLayer> {
-  const common = {
+  const common: PsdLayer = {
     name: n.name,
     hidden: !n.visible,
     opacity: n.opacity ?? 1, // ag-psd opacity is 0..1
     blendMode: blendToPsd(n.blendMode) as PsdLayer['blendMode'],
   };
+  // Layer styles go out as live Photoshop effects, on groups as on layers;
+  // Fill Opacity is a layer property beside them (storage/psd-effects.ts).
+  const effects = stylesToPsd(n.styles);
+  if (effects) common.effects = effects;
+  if (n.styles && n.styles.fillOpacity < 1) common.fillOpacity = n.styles.fillOpacity;
   if (n.children) {
     const children: PsdLayer[] = [];
     for (const c of n.children) children.push(await toPsdLayer(c, doc));
@@ -77,6 +84,13 @@ export async function serializeToPsd(
   const children: PsdLayer[] = [];
   for (const n of nodes) children.push(await toPsdLayer(n, meta));
   const psd: Psd = { width: meta.width, height: meta.height, children };
+  // The effects that "Use Global Light" share one light; Photoshop keeps it
+  // on the document (storage/psd-effects.ts).
+  const styles: FileLayerData['styles'][] = [];
+  const collect = (ns: FileLayerData[]) => ns.forEach((n) => { styles.push(n.styles); if (n.children) collect(n.children); });
+  collect(nodes);
+  const light = globalLightOf(styles);
+  psd.imageResources = { globalAngle: light.angle, globalAltitude: light.altitude };
   // A flattened canvas helps apps that show the merged preview before parsing layers.
   if (composite) psd.canvas = composite;
   // Lazy-load ag-psd so its ~270KB only loads when someone actually uses PSD.
@@ -149,14 +163,20 @@ export async function psdToStored(buffer: ArrayBuffer, fallbackName: string): Pr
   const h = psd.height;
   let flattened = false;
 
+  // Effects with "Use Global Light" take the document's light (v0.196.5).
+  const res = psd.imageResources as { globalAngle?: number; globalAltitude?: number } | undefined;
+  const light = { angle: res?.globalAngle ?? 120, altitude: res?.globalAltitude ?? 30 };
+
   const walk = async (layer: PsdLayer): Promise<StoredNode | null> => {
     const id = crypto.randomUUID();
+    const styles = psdToStyles(layer.effects, layer.fillOpacity, { width: w, height: h }, light);
     const common = {
       id,
       name: layer.name ?? 'Layer',
       visible: !layer.hidden,
       opacity: layer.opacity ?? 1, // ag-psd opacity is already 0..1
       blendMode: blendFromPsd(layer.blendMode),
+      ...(styles ? { styles } : {}),
     };
     if (layer.children) {
       const children: StoredNode[] = [];

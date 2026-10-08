@@ -4287,6 +4287,12 @@ select.toolbar__fill-select {
 .layer-row__fx {
   flex-shrink: 0;
   min-width: 1.4rem;
+  /* The row's icon buttons inherit line-height: 0 (they hold SVGs); this one
+     holds text, which left it 0 px tall and only clickable on the glyphs. */
+  min-height: 1.4rem;
+  line-height: 1;
+  align-items: center;
+  justify-content: center;
   padding: 0 0.2rem;
   font-size: 0.72rem;
   font-style: italic;

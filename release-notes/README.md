@@ -33,6 +33,10 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.196.8](0.196.8.md) — Import Photoshop style libraries
+- [0.196.7](0.196.7.md) — Saved layer styles
+- [0.196.6](0.196.6.md) — More than one of an effect, and Global Light
+- [0.196.5](0.196.5.md) — Layer styles in Photoshop files
 - [0.196.4](0.196.4.md) — Layer styles on groups
 - [0.196.3](0.196.3.md) — A blend mode per layer effect
 - [0.196.2](0.196.2.md) — Satin and Pattern Overlay

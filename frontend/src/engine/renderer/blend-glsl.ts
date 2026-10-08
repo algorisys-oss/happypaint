@@ -4,8 +4,10 @@
  * Multiply shadow and a Multiply layer use the same maths.
  *
  * `bc(mode, backdrop, source)` blends one channel (W3C compositing spec);
- * `mode` is the BLEND_MODE_INDEX value. Hue/Saturation/Color/Luminosity and
- * Pigment are not separable and live in the compositor's shader only.
+ * `blendRgb(mode, backdrop, source)` blends a colour, adding the
+ * non-separable Hue / Saturation / Color / Luminosity. `mode` is the
+ * BLEND_MODE_INDEX value. Pigment needs the pigment model and stays in the
+ * compositor's shader.
  */
 
 export const BLEND_MODE_INDEX: Record<string, number> = {
@@ -54,3 +56,29 @@ float bc(int m, float b, float s) {
   return s;                                                          // normal
 }
 `;
+
+/** BLEND_GLSL = bc() + the non-separable modes + blendRgb(). */
+export const BLEND_GLSL = `${SEPARABLE_BLEND_GLSL}
+float lumf(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+vec3 clipColor(vec3 c) {
+  float l = lumf(c);
+  float n = min(min(c.r, c.g), c.b);
+  float x = max(max(c.r, c.g), c.b);
+  if (n < 0.0) c = l + (c - l) * l / max(l - n, 1e-6);
+  if (x > 1.0) c = l + (c - l) * (1.0 - l) / max(x - l, 1e-6);
+  return c;
+}
+vec3 setLum(vec3 c, float l) { return clipColor(c + (l - lumf(c))); }
+float satf(vec3 c) { return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b); }
+vec3 setSat(vec3 c, float s) {
+  float mn = min(min(c.r, c.g), c.b);
+  float mx = max(max(c.r, c.g), c.b);
+  return mx > mn ? (c - mn) * s / (mx - mn) : vec3(0.0);
+}
+vec3 blendRgb(int m, vec3 b, vec3 s) {
+  if (m == 14) return setLum(setSat(s, satf(b)), lumf(b)); // hue
+  if (m == 15) return setLum(setSat(b, satf(s)), lumf(b)); // saturation
+  if (m == 16) return setLum(s, lumf(b));                  // color
+  if (m == 17) return setLum(b, lumf(s));                  // luminosity
+  return vec3(bc(m, b.r, s.r), bc(m, b.g, s.g), bc(m, b.b, s.b));
+}`;

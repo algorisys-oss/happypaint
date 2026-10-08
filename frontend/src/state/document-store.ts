@@ -1,5 +1,5 @@
 import type { SmartFilter } from '../engine/layer';
-import type { LayerStyles } from '../engine/styles/layer-styles';
+import type { GlobalLight, LayerStyles } from '../engine/styles/layer-styles';
 import { createStore, reconcile } from 'solid-js/store';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { LayerMeta } from '../engine/paint-engine';
@@ -104,7 +104,7 @@ export interface DocumentHandler {
   bakeSmartFilters(id: string): void;
   /** Layer styles (round 26): commit (one undo step; undefined clears), live
    *  preview without history, cancel the preview, bake into the pixels. */
-  setLayerStyles(id: string, styles: LayerStyles | undefined): void;
+  setLayerStyles(id: string, styles: LayerStyles | undefined, globalLight?: GlobalLight): void;
   previewLayerStyles(id: string, styles: LayerStyles | undefined): void;
   cancelLayerStylePreview(id: string): void;
   bakeLayerStyles(id: string): void;
@@ -395,7 +395,8 @@ export const flushSaves = (): Promise<void> => handler?.flushSaves() ?? Promise.
 export const fillsReady = (): boolean => handler?.fillsReady() ?? true;
 export const setSmartFilters = (id: string, filters: SmartFilter[]): void => handler?.setSmartFilters(id, filters);
 export const bakeSmartFilters = (id: string): void => handler?.bakeSmartFilters(id);
-export const setLayerStyles = (id: string, styles: LayerStyles | undefined): void => handler?.setLayerStyles(id, styles);
+export const setLayerStyles = (id: string, styles: LayerStyles | undefined, globalLight?: GlobalLight): void =>
+  handler?.setLayerStyles(id, styles, globalLight);
 export const previewLayerStyles = (id: string, styles: LayerStyles | undefined): void =>
   handler?.previewLayerStyles(id, styles);
 export const cancelLayerStylePreview = (id: string): void => handler?.cancelLayerStylePreview(id);

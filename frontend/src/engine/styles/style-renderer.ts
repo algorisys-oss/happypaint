@@ -27,10 +27,22 @@
  */
 
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
-import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from '../renderer/gradient-ramp';
+import { GRADIENT_RAMP_GLSL, shapeUniform } from '../renderer/gradient-ramp';
+import { gradientLut, LUT_SIZE, type ResolvedStop } from '../../utils/gradient';
 import { hexToRgb01, rgbToLinear, SRGB_GLSL } from '../color/color';
-import { BLEND_MODE_INDEX, SEPARABLE_BLEND_GLSL } from '../renderer/blend-glsl';
-import { activeEffects, CONTOUR_IDS, effectOf, effectReach, shadowOffset, type LayerStyles } from './layer-styles';
+import { BLEND_GLSL, BLEND_MODE_INDEX } from '../renderer/blend-glsl';
+import {
+  activeEffects,
+  CONTOUR_IDS,
+  effectOf,
+  effectReach,
+  MAX_INSTANCES,
+  shadowOffset,
+  type EffectByKind,
+  type EffectKind,
+  type LayerStyles,
+  type ShadowEffect,
+} from './layer-styles';
 import { PATTERN_TILE, patternPixels, type PatternId } from '../../utils/patterns';
 
 const VERTEX_SRC = `#version 300 es
@@ -109,13 +121,16 @@ uniform highp sampler2D u_lut;
 uniform vec2 u_size;
 uniform float u_fill;
 uniform float u_cap;
-uniform vec4 u_dsColor; uniform vec2 u_dsOff; uniform vec2 u_dsFall;
-uniform vec4 u_isColor; uniform vec2 u_isOff; uniform vec2 u_isFall;
+// The kinds Photoshop lets you repeat (MULTI_KINDS) come as arrays of up to
+// MAX_INSTANCES, index 0 = first in the list = drawn on top.
+uniform int u_dsN; uniform vec4 u_dsColor[4]; uniform vec2 u_dsOff[4]; uniform vec2 u_dsFall[4]; uniform int u_dsMode[4];
+uniform int u_isN; uniform vec4 u_isColor[4]; uniform vec2 u_isOff[4]; uniform vec2 u_isFall[4]; uniform int u_isMode[4];
 uniform vec4 u_ogColor; uniform vec2 u_ogFall;
 uniform vec4 u_igColor; uniform vec2 u_igFall;
-uniform vec4 u_stColor; uniform float u_stSize; uniform int u_stMode;
-uniform vec4 u_coColor;
-uniform float u_goOpacity; uniform vec2 u_goA; uniform vec2 u_goB; uniform int u_goShape; uniform int u_goReverse;
+uniform int u_stN; uniform vec4 u_stColor[4]; uniform float u_stSize[4]; uniform int u_stPos[4]; uniform int u_stMode[4];
+uniform int u_coN; uniform vec4 u_coColor[4]; uniform int u_coMode[4];
+uniform int u_goN; uniform float u_goOpacity[4]; uniform vec2 u_goA[4]; uniform vec2 u_goB[4];
+uniform int u_goShape[4]; uniform int u_goReverse[4]; uniform int u_goMode[4];
 uniform sampler2D u_pattern;
 uniform float u_bvOn;        // master opacity, 0 = no bevel
 uniform int u_bvStyle;       // 0 inner, 1 outer, 2 emboss, 3 pillow
@@ -137,16 +152,23 @@ uniform float u_saSize;
 uniform sampler2D u_backdrop;
 uniform int u_hasBackdrop;
 uniform float u_linearBlend;
-// BLEND_MODE_INDEX per effect: 0 shadow, 1 outer glow, 2 stroke, 3 pattern,
-// 4 gradient, 5 colour, 6 satin, 7 inner glow, 8 inner shadow, 9 bevel
-// highlight, 10 bevel shadow.
-uniform int u_mode[11];
+// BLEND_MODE_INDEX for the single effects: 0 outer glow, 1 pattern, 2 satin,
+// 3 inner glow, 4 bevel highlight, 5 bevel shadow. (Multi kinds: per array.)
+uniform int u_mode[6];
 uniform int u_saContour;
 uniform int u_saInvert;
 in vec2 v_uv;
 out vec4 o;
 ${GRADIENT_RAMP_GLSL}
 ${SRGB_GLSL}
+// One row of the gradient lookup per Gradient Overlay instance.
+vec4 sampleRampRow(highp sampler2D lut, float t, int row) {
+  int n = textureSize(lut, 0).x;
+  float x = t * float(n - 1);
+  int i0 = int(floor(x));
+  int i1 = min(i0 + 1, n - 1);
+  return mix(texelFetch(lut, ivec2(i0, row), 0), texelFetch(lut, ivec2(i1, row), 0), x - float(i0));
+}
 float sdf(vec2 docPx) {
   vec2 uv = docPx / u_size;
   // Off the canvas is outside the art.
@@ -192,7 +214,7 @@ float bevelHeight(vec2 q) {
 }
 vec4 over(vec4 top, vec4 bottom) { return top + bottom * (1.0 - top.a); }
 vec4 paint(vec3 rgb, float k) { return vec4(rgb * k, k); }
-${SEPARABLE_BLEND_GLSL}
+${BLEND_GLSL}
 vec4 g_backdrop;
 // An effect's colour after its blend mode, against what's under it: the
 // layers below (the backdrop copy) with "stack" (this layer so far) over them.
@@ -205,7 +227,7 @@ vec3 eff(int m, vec3 c, vec4 stack) {
   vec3 b = u.rgb / u.a;
   vec3 sc = c;
   if (u_linearBlend > 0.5) { b = lin2srgb(b); sc = lin2srgb(c); }
-  vec3 B = vec3(bc(m, b.r, sc.r), bc(m, b.g, sc.g), bc(m, b.b, sc.b));
+  vec3 B = blendRgb(m, b, sc);
   if (u_linearBlend > 0.5) B = srgb2lin(B);
   return mix(c, B, u.a);
 }
@@ -221,26 +243,34 @@ void main() {
   // "outside" is the same knockout read from the field, which also keeps a
   // hole erased by a stroke still in progress from showing the shadow behind.
   float outside = clamp(s + 1.5, 0.0, 1.0);
-  if (u_dsColor.a > 0.0) r = over(paint(eff(u_mode[0], u_dsColor.rgb, r), fall(sdf(p - u_dsOff), u_dsFall) * u_dsColor.a * (1.0 - a) * outside), r);
-  if (u_ogColor.a > 0.0) r = over(paint(eff(u_mode[1], u_ogColor.rgb, r), fall(s, u_ogFall) * u_ogColor.a * (1.0 - a) * outside), r);
-  if (u_stColor.a > 0.0 && u_stMode == 0) {
+  for (int i = 3; i >= 0; i--) {
+    if (i >= u_dsN) continue;
+    r = over(paint(eff(u_dsMode[i], u_dsColor[i].rgb, r), fall(sdf(p - u_dsOff[i]), u_dsFall[i]) * u_dsColor[i].a * (1.0 - a) * outside), r);
+  }
+  if (u_ogColor.a > 0.0) r = over(paint(eff(u_mode[0], u_ogColor.rgb, r), fall(s, u_ogFall) * u_ogColor.a * (1.0 - a) * outside), r);
+  for (int i = 3; i >= 0; i--) {
+    if (i >= u_stN || u_stPos[i] != 0) continue;
     // Under the pixels so their anti-aliased edge lands on the stroke; the ring
     // stops a pixel inside so a faded Fill doesn't show it through the middle.
-    float k = clamp(u_stSize + 0.5 - s, 0.0, 1.0) * clamp(s + 1.5, 0.0, 1.0);
-    r = over(paint(eff(u_mode[2], u_stColor.rgb, r), k * u_stColor.a), r);
+    float k = clamp(u_stSize[i] + 0.5 - s, 0.0, 1.0) * clamp(s + 1.5, 0.0, 1.0);
+    r = over(paint(eff(u_stMode[i], u_stColor[i].rgb, r), k * u_stColor[i].a), r);
   }
   // The pixels, then everything drawn inside them.
   vec4 body = c * u_fill;
   if (u_poOn > 0.0) {
     float cov = texture(u_pattern2, p / u_poTile).r;
-    body = over(paint(eff(u_mode[3], mix(u_poB, u_poA, cov), over(body, r)), a * u_poOn), body);
+    body = over(paint(eff(u_mode[1], mix(u_poB, u_poA, cov), over(body, r)), a * u_poOn), body);
   }
-  if (u_goOpacity > 0.0) {
-    float t = gradientT(p, u_goA, u_goB, u_goShape);
-    vec4 g = sampleRamp(u_lut, u_goReverse == 1 ? 1.0 - t : t);
-    body = over(paint(eff(u_mode[4], g.rgb, over(body, r)), g.a * a * u_goOpacity), body);
+  for (int i = 3; i >= 0; i--) {
+    if (i >= u_goN) continue;
+    float t = gradientT(p, u_goA[i], u_goB[i], u_goShape[i]);
+    vec4 g = sampleRampRow(u_lut, u_goReverse[i] == 1 ? 1.0 - t : t, i);
+    body = over(paint(eff(u_goMode[i], g.rgb, over(body, r)), g.a * a * u_goOpacity[i]), body);
   }
-  if (u_coColor.a > 0.0) body = over(paint(eff(u_mode[5], u_coColor.rgb, over(body, r)), a * u_coColor.a), body);
+  for (int i = 3; i >= 0; i--) {
+    if (i >= u_coN) continue;
+    body = over(paint(eff(u_coMode[i], u_coColor[i].rgb, over(body, r)), a * u_coColor[i].a), body);
+  }
   // Inner effects only where the field knows the shape (its edge included):
   // paint from a stroke still in progress lies outside the field until the
   // stroke lands, and would otherwise read as "all edge" and flood with glow.
@@ -253,12 +283,16 @@ void main() {
     float m2 = 1.0 - smoothstep(-S, S, sdf(p - u_saOff));
     float v = contour(u_saContour, abs(m1 - m2));
     if (u_saInvert == 1) v = 1.0 - v;
-    body = over(paint(eff(u_mode[6], u_saColor.rgb, over(body, r)), v * a * known * u_saColor.a), body);
+    body = over(paint(eff(u_mode[2], u_saColor.rgb, over(body, r)), v * a * known * u_saColor.a), body);
   }
-  if (u_igColor.a > 0.0) body = over(paint(eff(u_mode[7], u_igColor.rgb, over(body, r)), fall(-s, u_igFall) * a * known * u_igColor.a), body);
-  if (u_isColor.a > 0.0) body = over(paint(eff(u_mode[8], u_isColor.rgb, over(body, r)), fall(-sdf(p - u_isOff), u_isFall) * a * known * u_isColor.a), body);
-  if (u_stColor.a > 0.0 && u_stMode == 1) {
-    body = over(paint(eff(u_mode[2], u_stColor.rgb, over(body, r)), clamp(u_stSize + 0.5 + s, 0.0, 1.0) * a * known * u_stColor.a), body);
+  if (u_igColor.a > 0.0) body = over(paint(eff(u_mode[3], u_igColor.rgb, over(body, r)), fall(-s, u_igFall) * a * known * u_igColor.a), body);
+  for (int i = 3; i >= 0; i--) {
+    if (i >= u_isN) continue;
+    body = over(paint(eff(u_isMode[i], u_isColor[i].rgb, over(body, r)), fall(-sdf(p - u_isOff[i]), u_isFall[i]) * a * known * u_isColor[i].a), body);
+  }
+  for (int i = 3; i >= 0; i--) {
+    if (i >= u_stN || u_stPos[i] != 1) continue;
+    body = over(paint(eff(u_stMode[i], u_stColor[i].rgb, over(body, r)), clamp(u_stSize[i] + 0.5 + s, 0.0, 1.0) * a * known * u_stColor[i].a), body);
   }
   r = over(body, r);
   // Bevel & Emboss — top of Photoshop's stack. The slope of the height makes
@@ -282,12 +316,13 @@ void main() {
     float inside = u_bvStyle == 1 ? 0.0 : a * known;
     float ring = u_bvStyle == 0 ? 0.0 : (1.0 - a) * clamp(u_bvSize + 0.5 - s, 0.0, 1.0) * outside;
     float cover = (inside + ring) * u_bvOn;
-    r = over(paint(eff(u_mode[10], u_bvSh.rgb, r), max(-lit, 0.0) * u_bvSh.a * cover), r);
-    r = over(paint(eff(u_mode[9], u_bvHi.rgb, r), max(lit, 0.0) * u_bvHi.a * cover), r);
+    r = over(paint(eff(u_mode[5], u_bvSh.rgb, r), max(-lit, 0.0) * u_bvSh.a * cover), r);
+    r = over(paint(eff(u_mode[4], u_bvHi.rgb, r), max(lit, 0.0) * u_bvHi.a * cover), r);
   }
-  if (u_stColor.a > 0.0 && u_stMode == 2) {
-    float k = clamp(u_stSize * 0.5 + 0.5 - abs(s), 0.0, 1.0);
-    r = over(paint(eff(u_mode[2], u_stColor.rgb, r), k * u_stColor.a), r);
+  for (int i = 3; i >= 0; i--) {
+    if (i >= u_stN || u_stPos[i] != 2) continue;
+    float k = clamp(u_stSize[i] * 0.5 + 0.5 - abs(s), 0.0, 1.0);
+    r = over(paint(eff(u_stMode[i], u_stColor[i].rgb, r), k * u_stColor[i].a), r);
   }
   o = r;
 }`;
@@ -350,9 +385,11 @@ export class StyleRenderer {
     this.distProgram = createProgram(gl, VERTEX_SRC, DIST_SRC, { a_pos: 0 });
     this.styleProgram = createProgram(gl, VERTEX_SRC, STYLE_SRC, { a_pos: 0 });
     for (const name of [
-      'u_size', 'u_fill', 'u_cap', 'u_dsColor', 'u_dsOff', 'u_dsFall', 'u_isColor', 'u_isOff', 'u_isFall',
-      'u_ogColor', 'u_ogFall', 'u_igColor', 'u_igFall', 'u_stColor', 'u_stSize', 'u_stMode', 'u_coColor',
-      'u_goOpacity', 'u_goA', 'u_goB', 'u_goShape', 'u_goReverse',
+      'u_size', 'u_fill', 'u_cap',
+      'u_dsN', 'u_dsColor', 'u_dsOff', 'u_dsFall', 'u_dsMode', 'u_isN', 'u_isColor', 'u_isOff', 'u_isFall', 'u_isMode',
+      'u_ogColor', 'u_ogFall', 'u_igColor', 'u_igFall',
+      'u_stN', 'u_stColor', 'u_stSize', 'u_stPos', 'u_stMode', 'u_coN', 'u_coColor', 'u_coMode',
+      'u_goN', 'u_goOpacity', 'u_goA', 'u_goB', 'u_goShape', 'u_goReverse', 'u_goMode',
       'u_bvOn', 'u_bvStyle', 'u_bvContour', 'u_bvSize', 'u_bvSlope', 'u_bvStep', 'u_bvLight', 'u_bvHi', 'u_bvSh', 'u_bvTex',
       'u_hasBackdrop', 'u_linearBlend', 'u_mode',
       'u_poOn', 'u_poA', 'u_poB', 'u_poTile', 'u_saColor', 'u_saOff', 'u_saSize', 'u_saContour', 'u_saInvert',
@@ -508,34 +545,44 @@ export class StyleRenderer {
     // A field that never got built (no float targets, or a stale-size race)
     // must not draw distance effects from garbage: treat them as off.
     const fieldOk = reach === 0 || !!field;
-    const ds = fieldOk && has('drop-shadow') ? effectOf(styles, 'drop-shadow') : undefined;
-    color4('u_dsColor', ds?.color, ds?.opacity ?? 0);
-    if (ds) {
-      const [dx, dy] = shadowOffset(ds.angle, ds.distance);
-      gl.uniform2f(u.u_dsOff, dx, dy);
-      gl.uniform2f(u.u_dsFall, ds.size * ds.spread, ds.size * (1 - ds.spread));
-    }
-    const is = fieldOk && has('inner-shadow') ? effectOf(styles, 'inner-shadow') : undefined;
-    color4('u_isColor', is?.color, is?.opacity ?? 0);
-    if (is) {
-      const [dx, dy] = shadowOffset(is.angle, is.distance);
-      gl.uniform2f(u.u_isOff, dx, dy);
-      gl.uniform2f(u.u_isFall, is.size * is.spread, is.size * (1 - is.spread));
-    }
+    // The repeatable kinds go up as arrays, first instance at index 0.
+    const list = <K extends EffectKind>(kind: K): EffectByKind[K][] =>
+      on.filter((e) => e.kind === kind).slice(0, MAX_INSTANCES) as EffectByKind[K][];
+    const colors = (es: { color: string; opacity: number }[]) =>
+      new Float32Array(es.flatMap((e) => [...rgb(e.color), e.opacity]).concat(Array(16).fill(0)).slice(0, 16));
+    const modes = (es: { blendMode: string }[]) =>
+      new Int32Array([...es.map((e) => BLEND_MODE_INDEX[e.blendMode] ?? 0), 0, 0, 0, 0].slice(0, 4));
+    const pad = (xs: number[], n: number) => new Float32Array(xs.concat(Array(n).fill(0)).slice(0, n));
+    const shadows = (prefix: 'u_ds' | 'u_is', es: ShadowEffect[]) => {
+      gl.uniform1i(u[`${prefix}N`], es.length);
+      if (!es.length) return;
+      gl.uniform4fv(u[`${prefix}Color`], colors(es));
+      gl.uniform2fv(u[`${prefix}Off`], pad(es.flatMap((e) => shadowOffset(e.angle, e.distance)), 8));
+      gl.uniform2fv(u[`${prefix}Fall`], pad(es.flatMap((e) => [e.size * e.spread, e.size * (1 - e.spread)]), 8));
+      gl.uniform1iv(u[`${prefix}Mode`], modes(es));
+    };
+    shadows('u_ds', fieldOk ? list('drop-shadow') : []);
+    shadows('u_is', fieldOk ? list('inner-shadow') : []);
     const og = fieldOk && has('outer-glow') ? effectOf(styles, 'outer-glow') : undefined;
     color4('u_ogColor', og?.color, og?.opacity ?? 0);
     if (og) gl.uniform2f(u.u_ogFall, og.size * og.spread, og.size * (1 - og.spread));
     const ig = fieldOk && has('inner-glow') ? effectOf(styles, 'inner-glow') : undefined;
     color4('u_igColor', ig?.color, ig?.opacity ?? 0);
     if (ig) gl.uniform2f(u.u_igFall, ig.size * ig.spread, ig.size * (1 - ig.spread));
-    const st = fieldOk && has('stroke') ? effectOf(styles, 'stroke') : undefined;
-    color4('u_stColor', st?.color, st?.opacity ?? 0);
-    if (st) {
-      gl.uniform1f(u.u_stSize, st.size);
-      gl.uniform1i(u.u_stMode, st.position === 'outside' ? 0 : st.position === 'inside' ? 1 : 2);
+    const strokes = fieldOk ? list('stroke') : [];
+    gl.uniform1i(u.u_stN, strokes.length);
+    if (strokes.length) {
+      gl.uniform4fv(u.u_stColor, colors(strokes));
+      gl.uniform1fv(u.u_stSize, pad(strokes.map((e) => e.size), 4));
+      gl.uniform1iv(u.u_stPos, new Int32Array([...strokes.map((e) => (e.position === 'outside' ? 0 : e.position === 'inside' ? 1 : 2)), 0, 0, 0, 0].slice(0, 4)));
+      gl.uniform1iv(u.u_stMode, modes(strokes));
     }
-    const co = has('color-overlay') ? effectOf(styles, 'color-overlay') : undefined;
-    color4('u_coColor', co?.color, co?.opacity ?? 0);
+    const cos = list('color-overlay');
+    gl.uniform1i(u.u_coN, cos.length);
+    if (cos.length) {
+      gl.uniform4fv(u.u_coColor, colors(cos));
+      gl.uniform1iv(u.u_coMode, modes(cos));
+    }
     const sa = fieldOk && has('satin') ? effectOf(styles, 'satin') : undefined;
     color4('u_saColor', sa?.color, sa?.opacity ?? 0);
     if (sa) {
@@ -581,28 +628,25 @@ export class StyleRenderer {
     } else {
       gl.bindTexture(gl.TEXTURE_2D, this.patternTex('brick'));
     }
-    const go = has('gradient-overlay') ? effectOf(styles, 'gradient-overlay') : undefined;
-    gl.uniform1f(u.u_goOpacity, go?.opacity ?? 0);
+    const gos = list('gradient-overlay');
+    gl.uniform1i(u.u_goN, gos.length);
     gl.activeTexture(gl.TEXTURE2);
-    if (go) {
-      const key = `${linear}|${JSON.stringify(go.stops)}`;
-      if (!this.lut || key !== this.lutKey) {
-        this.lut = uploadGradientLut(gl, this.lut, go.stops, linear);
-        this.lutKey = key;
-      }
-      gl.bindTexture(gl.TEXTURE_2D, this.lut);
-      const [a, b] = overlayEnds(go.shape, go.angle, go.scale, w, h);
-      gl.uniform2f(u.u_goA, a[0], a[1]);
-      gl.uniform2f(u.u_goB, b[0], b[1]);
-      gl.uniform1i(u.u_goShape, shapeUniform(go.shape));
-      gl.uniform1i(u.u_goReverse, go.reverse ? 1 : 0);
-    } else {
-      // The sampler must still point at a float texture (sampler type rules).
-      if (!this.lut) {
-        this.lut = uploadGradientLut(gl, null, [{ pos: 0, color: [0, 0, 0], opacity: 0 }, { pos: 1, color: [0, 0, 0], opacity: 0 }], false);
-        this.lutKey = '';
-      }
-      gl.bindTexture(gl.TEXTURE_2D, this.lut);
+    // One LUT row per instance (the sampler needs a float texture even when
+    // no gradient is on, so the texture always exists).
+    const key = `${linear}|${JSON.stringify(gos.map((g) => g.stops))}`;
+    if (!this.lut || key !== this.lutKey) {
+      this.lut = this.uploadLutRows(gos.map((g) => g.stops), linear);
+      this.lutKey = key;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.lut);
+    if (gos.length) {
+      const ends = gos.map((g) => overlayEnds(g.shape, g.angle, g.scale, w, h));
+      gl.uniform1fv(u.u_goOpacity, pad(gos.map((g) => g.opacity), 4));
+      gl.uniform2fv(u.u_goA, pad(ends.flatMap(([a]) => a), 8));
+      gl.uniform2fv(u.u_goB, pad(ends.flatMap(([, b]) => b), 8));
+      gl.uniform1iv(u.u_goShape, new Int32Array([...gos.map((g) => shapeUniform(g.shape)), 0, 0, 0, 0].slice(0, 4)));
+      gl.uniform1iv(u.u_goReverse, new Int32Array([...gos.map((g) => (g.reverse ? 1 : 0)), 0, 0, 0, 0].slice(0, 4)));
+      gl.uniform1iv(u.u_goMode, modes(gos));
     }
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, field?.texture ?? this.ensureFlatField());
@@ -612,6 +656,29 @@ export class StyleRenderer {
     gl.enable(gl.BLEND);
     this.restoreUnits(saved);
     return out.texture;
+  }
+
+  /** The Gradient Overlay lookup: LUT_SIZE × MAX_INSTANCES RGBA32F, one row
+   *  per instance (rows past the last are transparent). */
+  private uploadLutRows(rows: ResolvedStop[][], linear: boolean): WebGLTexture {
+    const gl = this.gl;
+    const data = new Float32Array(LUT_SIZE * MAX_INSTANCES * 4);
+    rows.slice(0, MAX_INSTANCES).forEach((stops, i) => {
+      data.set(gradientLut(stops, linear ? rgbToLinear : undefined), i * LUT_SIZE * 4);
+    });
+    let t = this.lut;
+    if (!t) {
+      t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, LUT_SIZE, MAX_INSTANCES, 0, gl.RGBA, gl.FLOAT, data);
+    return t;
   }
 
   private saveUnits(n: number): (WebGLTexture | null)[] {
@@ -731,27 +798,23 @@ export class StyleRenderer {
 
 /** Does any visible effect blend in a mode other than Normal? */
 export function needsBackdrop(styles: LayerStyles | undefined): boolean {
-  return effectModes(styles).some((m) => m !== 0);
+  return activeEffects(styles).some((e) =>
+    e.kind === 'bevel' ? e.highlightMode !== 'normal' || e.shadowMode !== 'normal' : e.blendMode !== 'normal');
 }
 
-/** The shader's per-effect mode array (order in STYLE_SRC's u_mode). */
+/** The shader's mode array for the single effects (order in STYLE_SRC's u_mode). */
 function effectModes(styles: LayerStyles | undefined): Int32Array {
-  const modes = new Int32Array(11);
+  const modes = new Int32Array(6);
   const idx = (m: string | undefined) => BLEND_MODE_INDEX[m ?? 'normal'] ?? 0;
   for (const e of activeEffects(styles)) {
     switch (e.kind) {
-      case 'drop-shadow': modes[0] = idx(e.blendMode); break;
-      case 'outer-glow': modes[1] = idx(e.blendMode); break;
-      case 'stroke': modes[2] = idx(e.blendMode); break;
-      case 'pattern-overlay': modes[3] = idx(e.blendMode); break;
-      case 'gradient-overlay': modes[4] = idx(e.blendMode); break;
-      case 'color-overlay': modes[5] = idx(e.blendMode); break;
-      case 'satin': modes[6] = idx(e.blendMode); break;
-      case 'inner-glow': modes[7] = idx(e.blendMode); break;
-      case 'inner-shadow': modes[8] = idx(e.blendMode); break;
+      case 'outer-glow': modes[0] = idx(e.blendMode); break;
+      case 'pattern-overlay': modes[1] = idx(e.blendMode); break;
+      case 'satin': modes[2] = idx(e.blendMode); break;
+      case 'inner-glow': modes[3] = idx(e.blendMode); break;
       case 'bevel':
-        modes[9] = idx(e.highlightMode);
-        modes[10] = idx(e.shadowMode);
+        modes[4] = idx(e.highlightMode);
+        modes[5] = idx(e.shadowMode);
         break;
     }
   }

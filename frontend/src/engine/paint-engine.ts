@@ -31,7 +31,15 @@ import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tile
 import { getGrain, grainTile } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
-import { cloneStyles, hasActiveStyles, hasStyles, sanitizeStyles, type LayerStyles } from './styles/layer-styles';
+import {
+  cloneStyles,
+  hasActiveStyles,
+  hasStyles,
+  sanitizeStyles,
+  withGlobalLight,
+  type GlobalLight,
+  type LayerStyles,
+} from './styles/layer-styles';
 import {
   boundsOfPoints,
   clampRenderRect,
@@ -3789,6 +3797,7 @@ export class PaintEngine {
       case 'bakeSmartFilters': this.bakeSmartFilters(a.id as string); break;
       case 'setLayerStyles': this.setLayerStyles(a.id as string, sanitizeStyles(a.styles)); break;
       case 'bakeLayerStyles': this.bakeLayerStyles(a.id as string); break;
+      case 'applyGlobalLight': this.applyGlobalLight(a.light as GlobalLight, (a.skipId as string | null) ?? undefined); break;
       case 'selectFromPaths': this.selectFromPaths(a.id as string, a.mode as SelMode); break;
       case 'fillPathsOnto': this.fillPathsOnto(a.id as string, a.targetId as string, a.color as Rgb, a.opacity as number); break;
       case 'maskFromPaths': this.maskFromPaths(a.id as string, a.targetId as string); break;
@@ -5185,10 +5194,19 @@ export class PaintEngine {
    * toggle, Clear). Undefined clears them. The pixels never change, so the
    * history entry is just the two recipes.
    */
-  setLayerStyles(id: string, styles: LayerStyles | undefined): void {
+  setLayerStyles(id: string, styles: LayerStyles | undefined, globalLight?: GlobalLight): void {
     if (this.contextLost) return;
     const layer = this.styleLayer(id);
     if (!layer) return;
+    // A linked effect's new angle is the document's new Global Light: every
+    // other linked effect turns with it, in the same undo step.
+    if (globalLight) {
+      this.history.transact(() => {
+        this.setLayerStyles(id, styles);
+        this.applyGlobalLight(globalLight, id);
+      });
+      return;
+    }
     const after = styles && hasStyles(styles) ? cloneStyles(styles) : undefined;
     const from =
       this.styleEditBefore?.layerId === id ? this.styleEditBefore.styles : cloneStyles(layer.styles);
@@ -5200,6 +5218,30 @@ export class PaintEngine {
     };
     apply(after);
     this.history.push({ bytes: 512, undo: () => apply(from), redo: () => apply(after) });
+  }
+
+  /**
+   * Turn every effect that uses Global Light (Photoshop's checkbox) to `light`,
+   * on every layer and group but `skipId`. One undo step. Effects with their
+   * own angle are left alone.
+   */
+  applyGlobalLight(light: GlobalLight, skipId?: string): void {
+    if (this.contextLost) return;
+    const nodes: (Layer | LayerGroup)[] = [...flattenPaintLayers(this.doc.layers), ...this.allGroups()];
+    const changes: { node: Layer | LayerGroup; before: LayerStyles | undefined; after: LayerStyles }[] = [];
+    for (const n of nodes) {
+      if (n.id === skipId) continue;
+      const next = withGlobalLight(n.styles, light);
+      if (next && JSON.stringify(next) !== JSON.stringify(n.styles)) changes.push({ node: n, before: cloneStyles(n.styles), after: next });
+    }
+    if (!changes.length) return;
+    this.record('applyGlobalLight', { light, skipId: skipId ?? null });
+    const apply = (which: 'before' | 'after') => {
+      for (const c of changes) c.node.styles = cloneStyles(c[which]);
+      this.layersChanged();
+    };
+    apply('after');
+    this.history.push({ bytes: 256 * changes.length, undo: () => apply('before'), redo: () => apply('after') });
   }
 
   /** Show changed styles WITHOUT history — the dialog's live preview. The next
@@ -7487,7 +7529,11 @@ export class PaintEngine {
    * PSD, which can't express our filters. `.happypaint` keeps the raw pixels
    * plus the stack (the default), so the filters stay editable.
    */
-  async serializeLayersForFile(opts: { bakeFilters?: boolean } = {}): Promise<FileLayerData[]> {
+  /**
+   * `keepStyles` (with `bakeFilters`): bake smart filters but leave layer styles
+   * as recipes — PSD export writes them as live Photoshop effects (v0.196.5).
+   */
+  async serializeLayersForFile(opts: { bakeFilters?: boolean; keepStyles?: boolean } = {}): Promise<FileLayerData[]> {
     if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayersForFile');
     const { width: w, height: h } = this.doc;
     const walk = async (node: LayerNode): Promise<FileLayerData> => {
@@ -7531,10 +7577,10 @@ export class PaintEngine {
       }
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
-      const baked = opts.bakeFilters ? this.readFilteredPixels(node) : null;
+      const baked = opts.bakeFilters ? this.readFilteredPixels(node, !opts.keepStyles) : null;
       if (baked) {
         base.filters = undefined;
-        base.styles = undefined;
+        if (!opts.keepStyles) base.styles = undefined;
       }
       const pixels = baked ?? this.readLayerRegion(node, this.fullRect());
       const rect = contentBounds(pixels, w, h);
@@ -8874,8 +8920,8 @@ export class PaintEngine {
    *  else Uint8Array (0..255) — readPixels can't return bytes from a float FBO. */
   /** A layer's pixels with its smart filters applied (full canvas), or null
    *  when it has none to run. */
-  private readFilteredPixels(layer: Layer): Uint8Array | Float32Array | null {
-    const styled = hasActiveStyles(layer.styles);
+  private readFilteredPixels(layer: Layer, withStyles = true): Uint8Array | Float32Array | null {
+    const styled = withStyles && hasActiveStyles(layer.styles);
     if (!layer.filters?.length && !styled) return null;
     const gl = this.gl;
     const tex = createTexture(gl, this.doc.width, this.doc.height);

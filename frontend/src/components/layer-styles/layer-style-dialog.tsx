@@ -1,6 +1,13 @@
 import { type Component, createSignal, For, type JSX, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
 import {
   cloneStyles,
+  hasStyles,
+  globalLightOf,
+  withGlobalLight,
+  type GlobalLight,
+  effectsOf,
+  MAX_INSTANCES,
+  MULTI_KINDS,
   CONTOUR_IDS,
   CONTOUR_LABELS,
   contourValue,
@@ -12,14 +19,17 @@ import {
   defaultEffect,
   EFFECT_KINDS,
   EFFECT_LABELS,
-  effectOf,
   type EffectByKind,
   type EffectKind,
   type LayerEffect,
   type LayerStyles,
 } from '../../engine/styles/layer-styles';
 import { cancelLayerStylePreview, findLayerMeta, previewLayerStyles, setLayerStyles } from '../../state/document-store';
-import { closeLayerStyle, layerStyleOpen, type StylePage } from '../../state/layer-style-store';
+import { closeLayerStyle, documentGlobalLight, layerStyleOpen, type StylePage } from '../../state/layer-style-store';
+import { allStylePresets, deleteStylePreset, saveStylePreset, userStylePresets } from '../../state/style-presets-store';
+import { styleSwatchCss } from '../../engine/styles/style-presets';
+import { ASL_EXT, readAsl } from '../../storage/asl-file';
+import { flashNotice } from '../../state/ui-store';
 import { pushEscape } from '../../utils/escape-stack';
 import GradientStops from '../adjustments/gradient-stops';
 import { PATTERNS, type PatternId } from '../../utils/patterns';
@@ -42,6 +52,12 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
   const original = cloneStyles(findLayerMeta(layerId)?.styles);
   const [draft, setDraft] = createSignal<LayerStyles>(cloneStyles(original) ?? cloneStyles(EMPTY)!);
   const [page, setPage] = createSignal<StylePage>(target.page);
+  /** Which instance of the page's kind is showing (Photoshop's "+" copies). */
+  const [inst, setInst] = createSignal(0);
+  const open = (p: StylePage, i = 0) => {
+    setPage(p);
+    setInst(i);
+  };
   const layerName = findLayerMeta(layerId)?.name ?? 'Layer';
 
   const push = (next: LayerStyles) => {
@@ -49,23 +65,103 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
     previewLayerStyles(layerId, next);
   };
 
-  /** Settings of one kind, creating its defaults the first time it's touched. */
-  const effect = <K extends EffectKind>(kind: K): EffectByKind[K] =>
-    effectOf(draft(), kind) ?? (defaultEffect(kind) as EffectByKind[K]);
+  /** The instance index a kind's settings refer to: the selected one on its
+   *  own page, the first anywhere else. */
+  const cur = (kind: EffectKind) => (page() === kind ? inst() : 0);
+  /** The document's Global Light when the dialog opened; `light()` is the one
+   *  this layer's linked effects now carry (it may have been moved here). */
+  const docLight = documentGlobalLight();
+  const light = (): GlobalLight =>
+    draft().effects.some((e) => 'useGlobalLight' in e && e.useGlobalLight) ? globalLightOf([draft()]) : docLight;
 
-  /** Replace (or add) one effect, keeping the dialog order. */
-  const putEffect = (e: LayerEffect) => {
-    const rest = draft().effects.filter((x) => x.kind !== e.kind);
-    const effects = [...rest, e].sort((a, b) => EFFECT_KINDS.indexOf(a.kind) - EFFECT_KINDS.indexOf(b.kind));
+  /** Settings of one instance, its defaults when not configured yet — a new
+   *  shadow or bevel starts at the document's light, as in Photoshop. */
+  const effect = <K extends EffectKind>(kind: K, i = cur(kind)): EffectByKind[K] => {
+    const have = effectsOf(draft(), kind)[i];
+    if (have) return have;
+    const d = defaultEffect(kind) as EffectByKind[K];
+    if (d.kind === 'bevel') return { ...d, angle: light().angle, altitude: light().altitude } as EffectByKind[K];
+    if (d.kind === 'drop-shadow' || d.kind === 'inner-shadow') return { ...d, angle: light().angle } as EffectByKind[K];
+    return d;
+  };
+
+  /** Replace (or add) the i-th instance of a kind, keeping the dialog order
+   *  (the sort is stable, so instances keep theirs). */
+  const putEffect = (e: LayerEffect, i = cur(e.kind)) => {
+    let seen = -1;
+    let at = -1;
+    draft().effects.forEach((x, j) => {
+      if (x.kind === e.kind && ++seen === i) at = j;
+    });
+    const list = at >= 0 ? draft().effects.map((x, j) => (j === at ? e : x)) : [...draft().effects, e];
+    const effects = list.sort((a, b) => EFFECT_KINDS.indexOf(a.kind) - EFFECT_KINDS.indexOf(b.kind));
     push({ ...draft(), effects });
   };
-  const update = <K extends EffectKind>(kind: K, patch: Partial<EffectByKind[K]>) =>
-    putEffect({ ...effect(kind), ...patch, enabled: true } as LayerEffect);
-  const isOn = (kind: EffectKind) => !!effectOf(draft(), kind)?.enabled;
+  const update = <K extends EffectKind>(kind: K, patch: Partial<EffectByKind[K]>) => {
+    const next = { ...effect(kind), ...patch, enabled: true } as LayerEffect;
+    putEffect(next);
+    // A linked effect's light is everyone's: the other linked effects here
+    // turn at once, the rest of the document on OK.
+    const moved = 'angle' in patch || 'altitude' in patch || 'useGlobalLight' in patch;
+    if (moved && 'useGlobalLight' in next && next.useGlobalLight) {
+      const l = { angle: next.angle, altitude: next.kind === 'bevel' ? next.altitude : light().altitude };
+      const synced = withGlobalLight(draft(), l);
+      if (synced) push(synced);
+    }
+  };
+  /** Photoshop's "Use Global Light" checkbox: on takes the shared light. */
+  const linkLight = (kind: 'drop-shadow' | 'inner-shadow' | 'bevel', on: boolean) =>
+    update(kind, (on
+      ? { useGlobalLight: true, angle: docLight.angle, ...(kind === 'bevel' ? { altitude: docLight.altitude } : {}) }
+      : { useGlobalLight: false }) as Partial<EffectByKind[typeof kind]>);
+  const isOn = (kind: EffectKind, i = 0) => !!effectsOf(draft(), kind)[i]?.enabled;
+  /** Photoshop's "+": a copy of the showing instance, added after the last. */
+  const addInstance = (kind: EffectKind) => {
+    const n = effectsOf(draft(), kind).length;
+    if (n >= MAX_INSTANCES) return;
+    const copy = { ...JSON.parse(JSON.stringify(effect(kind))), enabled: true } as LayerEffect;
+    putEffect(copy, n);
+    open(kind, n);
+  };
+  const removeInstance = (kind: EffectKind, i: number) => {
+    let seen = -1;
+    const effects = draft().effects.filter((x) => !(x.kind === kind && ++seen === i));
+    push({ ...draft(), effects });
+    open(kind, Math.max(0, Math.min(i, effectsOf({ ...draft(), effects }, kind).length - 1)));
+  };
   /** Change Bevel's Contour or Texture sub-settings (switches the bevel on). */
   const setSub = <K extends 'contour' | 'texture'>(key: K, patch: Partial<BevelEffect[K]>) =>
     update('bevel', { [key]: { ...effect('bevel')[key], ...patch } } as Partial<BevelEffect>);
-  const toggle = (kind: EffectKind) => putEffect({ ...effect(kind), enabled: !isOn(kind) } as LayerEffect);
+  const toggle = (kind: EffectKind, i = 0) =>
+    putEffect({ ...effect(kind, i), enabled: !isOn(kind, i) } as LayerEffect, i);
+  /** The rows a kind shows in the list: one per instance, at least one. */
+  const rows = (kind: EffectKind) => Array.from({ length: Math.max(1, effectsOf(draft(), kind).length) }, (_, i) => i);
+
+  const [newName, setNewName] = createSignal('');
+  /** Bring a Photoshop style library in: each style becomes a saved style. */
+  const importAsl = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = `${ASL_EXT},application/octet-stream`;
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const lib = await readAsl(await file.arrayBuffer());
+        for (const s of lib) saveStylePreset(s.name, s.styles);
+        flashNotice(lib.length ? `Imported ${lib.length} style${lib.length === 1 ? '' : 's'} from ${file.name}` : `No styles we can use in ${file.name}`);
+      } catch {
+        flashNotice(`${file.name} isn't a Photoshop style library (.asl)`);
+      }
+    };
+    input.click();
+  };
+  /** Photoshop: applying a style replaces the layer's. Linked effects take
+   *  this drawing's light rather than the one they were saved with. */
+  const applyPreset = (styles: LayerStyles) => {
+    const s = cloneStyles(styles)!;
+    push(withGlobalLight(s, light()) ?? s);
+  };
 
   const cancel = () => {
     cancelLayerStylePreview(layerId);
@@ -74,7 +170,14 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
   const ok = () => {
     const d = draft();
     if (JSON.stringify(d) === JSON.stringify(original ?? EMPTY)) cancelLayerStylePreview(layerId);
-    else setLayerStyles(layerId, d);
+    else {
+      // Send the light only when this layer moved it: then every linked
+      // effect elsewhere in the document follows (one undo step).
+      const l = globalLightOf([d]);
+      const linkedHere = d.effects.some((e) => 'useGlobalLight' in e && e.useGlobalLight);
+      const moved = linkedHere && (l.angle !== docLight.angle || l.altitude !== docLight.altitude);
+      setLayerStyles(layerId, d, moved ? l : undefined);
+    }
     closeLayerStyle();
   };
   onMount(() => onCleanup(pushEscape(cancel)));
@@ -90,33 +193,64 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
           <nav class="layer-style__list" aria-label="Effects">
             <button
               class="layer-style__item"
+              classList={{ 'is-active': page() === 'styles' }}
+              onClick={() => open('styles')}
+            >
+              <span class="layer-style__item-name">Styles</span>
+            </button>
+            <button
+              class="layer-style__item"
               classList={{ 'is-active': page() === 'blending' }}
-              onClick={() => setPage('blending')}
+              onClick={() => open('blending')}
             >
               <span class="layer-style__item-name">Blending Options</span>
             </button>
             <For each={EFFECT_KINDS}>
               {(kind) => (
                 <>
-                <div class="layer-style__item" classList={{ 'is-active': page() === kind }}>
-                  <input
-                    type="checkbox"
-                    checked={isOn(kind)}
-                    aria-label={`${EFFECT_LABELS[kind]} on`}
-                    onChange={() => toggle(kind)}
-                  />
-                  <button
-                    class="layer-style__item-name"
-                    onClick={() => {
-                      // Photoshop: clicking the name opens its page AND switches
-                      // it on the first time, so you see what you're editing.
-                      if (!effectOf(draft(), kind)) toggle(kind);
-                      setPage(kind);
-                    }}
-                  >
-                    {EFFECT_LABELS[kind]}
-                  </button>
-                </div>
+                <For each={rows(kind)}>
+                  {(i) => (
+                    <div class="layer-style__item" classList={{ 'is-active': page() === kind && inst() === i }}>
+                      <input
+                        type="checkbox"
+                        checked={isOn(kind, i)}
+                        aria-label={`${EFFECT_LABELS[kind]}${i ? ` ${i + 1}` : ''} on`}
+                        onChange={() => toggle(kind, i)}
+                      />
+                      <button
+                        class="layer-style__item-name"
+                        onClick={() => {
+                          // Photoshop: clicking the name opens its page AND switches
+                          // it on the first time, so you see what you're editing.
+                          if (!effectsOf(draft(), kind)[i]) toggle(kind, i);
+                          open(kind, i);
+                        }}
+                      >
+                        {EFFECT_LABELS[kind]}
+                      </button>
+                      <Show when={MULTI_KINDS.has(kind) && i === 0 && effectsOf(draft(), kind).length < MAX_INSTANCES}>
+                        <button
+                          class="layer-style__item-add"
+                          title={`Add another ${EFFECT_LABELS[kind]}`}
+                          aria-label={`Add another ${EFFECT_LABELS[kind]}`}
+                          onClick={() => addInstance(kind)}
+                        >
+                          +
+                        </button>
+                      </Show>
+                      <Show when={i > 0}>
+                        <button
+                          class="layer-style__item-add"
+                          title={`Remove this ${EFFECT_LABELS[kind]}`}
+                          aria-label={`Remove ${EFFECT_LABELS[kind]} ${i + 1}`}
+                          onClick={() => removeInstance(kind, i)}
+                        >
+                          −
+                        </button>
+                      </Show>
+                    </div>
+                  )}
+                </For>
                 <Show when={kind === 'bevel'}>
                   <For each={[['bevel-contour', 'Contour', 'contour'], ['bevel-texture', 'Texture', 'texture']] as const}>
                     {([sub, label, key]) => (
@@ -131,7 +265,7 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
                           class="layer-style__item-name"
                           onClick={() => {
                             if (!(isOn('bevel') && effect('bevel')[key].on)) setSub(key, { on: true });
-                            setPage(sub);
+                            open(sub);
                           }}
                         >
                           {label}
@@ -146,6 +280,61 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
           </nav>
           <section class="layer-style__page">
             <Switch>
+              <Match when={page() === 'styles'}>
+                <h3 class="layer-style__page-title">Styles</h3>
+                <div class="layer-style__presets">
+                  <For each={allStylePresets()}>
+                    {(p) => (
+                      <div class="layer-style__preset">
+                        <button
+                          class="layer-style__preset-btn"
+                          title={`Apply ${p.name} (replaces this layer's style)`}
+                          onClick={() => applyPreset(p.styles)}
+                        >
+                          <span class="layer-style__swatch" style={styleSwatchCss(p.styles)} />
+                          <span class="layer-style__preset-name">{p.name}</span>
+                        </button>
+                        <Show when={userStylePresets().some((u) => u.id === p.id)}>
+                          <button
+                            class="layer-style__preset-del"
+                            title={`Delete ${p.name}`}
+                            aria-label={`Delete style ${p.name}`}
+                            onClick={() => deleteStylePreset(p.id)}
+                          >
+                            ×
+                          </button>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
+                <form
+                  class="layer-style__new-style"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveStylePreset(newName(), draft());
+                    setNewName('');
+                  }}
+                >
+                  <input
+                    type="text"
+                    placeholder="Name"
+                    aria-label="New style name"
+                    value={newName()}
+                    onInput={(e) => setNewName(e.currentTarget.value)}
+                  />
+                  <button class="button" type="submit" disabled={!hasStyles(draft())}>
+                    New Style
+                  </button>
+                </form>
+                <button class="button layer-style__import" onClick={importAsl}>
+                  Import Photoshop styles (.asl)…
+                </button>
+                <p class="layer-style__note">
+                  Click a style to apply it (it replaces this layer’s style; shadows and bevels that use Global
+                  Light take this drawing’s light). New Style saves the current one for every drawing.
+                </p>
+              </Match>
               <Match when={page() === 'blending'}>
                 <h3 class="layer-style__page-title">Blending Options</h3>
                 <Slider
@@ -179,6 +368,7 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
                 <Slider label="Soften" min={0} max={16} unit="px" value={effect('bevel').soften} onInput={(v) => update('bevel', { soften: v })} />
                 <Slider label="Angle" min={0} max={360} unit="°" value={Math.round(effect('bevel').angle)} onInput={(v) => update('bevel', { angle: v })} />
                 <Slider label="Altitude" min={0} max={90} unit="°" value={Math.round(effect('bevel').altitude)} onInput={(v) => update('bevel', { altitude: v })} />
+                <GlobalLightCheck on={!!effect('bevel').useGlobalLight} onChange={(v) => linkLight('bevel', v)} />
                 <BlendChoice label="Highlight" value={effect('bevel').highlightMode} onChange={(m) => update('bevel', { highlightMode: m })} />
                 <ColorRow label="Color" aria="Highlight colour" value={effect('bevel').highlightColor} onInput={(c) => update('bevel', { highlightColor: c })} />
                 <Slider label="Opacity" min={0} max={100} unit="%" value={Math.round(effect('bevel').highlightOpacity * 100)} onInput={(v) => update('bevel', { highlightOpacity: v / 100 })} />
@@ -230,6 +420,7 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
                       <h3 class="layer-style__page-title">{EFFECT_LABELS[k()]}</h3>
                       <Common kind={k()} effect={effect(k())} update={(p) => update(k(), p)} />
                       <Slider label="Angle" min={0} max={360} unit="°" value={Math.round(effect(k()).angle)} onInput={(v) => update(k(), { angle: v })} />
+                      <GlobalLightCheck on={!!effect(k()).useGlobalLight} onChange={(v) => linkLight(k(), v)} />
                       <Slider label="Distance" min={0} max={100} unit="px" value={effect(k()).distance} onInput={(v) => update(k(), { distance: v })} />
                       <Slider
                         label={k() === 'drop-shadow' ? 'Spread' : 'Choke'}
@@ -375,6 +566,14 @@ const Common: Component<{
       onInput={(v) => props.update({ opacity: v / 100 })}
     />
   </>
+);
+
+/** Photoshop's "Use Global Light" checkbox. */
+const GlobalLightCheck: Component<{ on: boolean; onChange: (on: boolean) => void }> = (props) => (
+  <label class="layer-style__check" title="Share one light angle with every other shadow and bevel that uses it, on every layer">
+    <input type="checkbox" checked={props.on} onChange={(e) => props.onChange(e.currentTarget.checked)} />
+    Use Global Light
+  </label>
 );
 
 /** An effect's blend mode (Photoshop's per-effect Blend Mode). */

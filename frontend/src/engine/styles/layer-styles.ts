@@ -58,16 +58,18 @@ export const EFFECT_LABELS: Record<EffectKind, string> = {
 
 /**
  * How an effect's colour combines with what is under it (the backdrop, and
- * for inner effects the layer itself). Only the separable modes: their maths
- * is shared with the compositor (engine/renderer/blend-glsl.ts).
+ * for inner effects the layer itself). The maths is shared with the
+ * compositor's layer modes (engine/renderer/blend-glsl.ts); Hue, Saturation,
+ * Color and Luminosity since v0.196.8.
  */
 export type EffectBlend =
   | 'normal' | 'multiply' | 'screen' | 'overlay' | 'soft-light' | 'hard-light'
   | 'darken' | 'lighten' | 'color-dodge' | 'color-burn' | 'linear-burn' | 'add'
-  | 'difference' | 'exclusion';
+  | 'difference' | 'exclusion' | 'hue' | 'saturation' | 'color' | 'luminosity';
 export const EFFECT_BLEND_MODES: readonly EffectBlend[] = [
   'normal', 'multiply', 'screen', 'overlay', 'soft-light', 'hard-light', 'darken', 'lighten',
   'color-dodge', 'color-burn', 'linear-burn', 'add', 'difference', 'exclusion',
+  'hue', 'saturation', 'color', 'luminosity',
 ];
 export const EFFECT_BLEND_LABELS: Record<EffectBlend, string> = {
   normal: 'Normal',
@@ -84,6 +86,10 @@ export const EFFECT_BLEND_LABELS: Record<EffectBlend, string> = {
   add: 'Linear Dodge (Add)',
   difference: 'Difference',
   exclusion: 'Exclusion',
+  hue: 'Hue',
+  saturation: 'Saturation',
+  color: 'Color',
+  luminosity: 'Luminosity',
 };
 
 interface EffectBase {
@@ -110,6 +116,9 @@ export interface ShadowEffect extends EffectBase {
   spread: number;
   /** Blur extent, doc px. */
   size: number;
+  /** Photoshop's "Use Global Light": the angle follows the document's light
+   *  (and moving it moves every linked effect). Absent before v0.196.6. */
+  useGlobalLight?: boolean;
 }
 
 /** Outer / inner glow: a soft band hugging the edge. */
@@ -209,6 +218,8 @@ export interface BevelEffect extends EffectBase {
   angle: number;
   /** Light height above the canvas, degrees (90° = straight down). */
   altitude: number;
+  /** As on a shadow: angle and altitude follow the document's light. */
+  useGlobalLight?: boolean;
   highlightColor: string;
   highlightOpacity: number;
   highlightMode: EffectBlend;
@@ -276,16 +287,16 @@ export function defaultEffect(kind: EffectKind): LayerEffect {
     case 'bevel':
       return {
         kind, enabled: true, blendMode: 'normal', opacity: 1, color: '#ffffff',
-        style: 'inner', depth: 1, direction: 'up', size: 6, soften: 0, angle: 120, altitude: 30,
+        style: 'inner', depth: 1, direction: 'up', size: 6, soften: 0, angle: 120, altitude: 30, useGlobalLight: true,
         highlightColor: '#ffffff', highlightOpacity: 0.75, highlightMode: 'screen',
         shadowColor: '#000000', shadowOpacity: 0.75, shadowMode: 'multiply',
         contour: { on: false, shape: 'linear' },
         texture: { on: false, pattern: 'brick', scale: 1, depth: 0.5, invert: false },
       };
     case 'drop-shadow':
-      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#000000', angle: 120, distance: 8, spread: 0, size: 8 };
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#000000', angle: 120, distance: 8, spread: 0, size: 8, useGlobalLight: true };
     case 'inner-shadow':
-      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#000000', angle: 120, distance: 5, spread: 0, size: 5 };
+      return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#000000', angle: 120, distance: 5, spread: 0, size: 5, useGlobalLight: true };
     case 'outer-glow':
       return { kind, enabled: true, blendMode: DEFAULT_MODE[kind], opacity: 0.75, color: '#ffffbe', spread: 0, size: 12 };
     case 'inner-glow':
@@ -347,7 +358,23 @@ export interface EffectByKind {
   'pattern-overlay': PatternOverlayEffect;
 }
 
-/** The effect of a kind, if configured. */
+/**
+ * The kinds Photoshop lets you add more than once (its "+" button). The rest
+ * are one per layer. Instances are kept in list order; the first is drawn on
+ * top, as in Photoshop's dialog.
+ */
+export const MULTI_KINDS: ReadonlySet<EffectKind> = new Set<EffectKind>([
+  'stroke', 'drop-shadow', 'inner-shadow', 'color-overlay', 'gradient-overlay',
+]);
+/** Instances per multi kind — the renderer's per-kind uniform arrays. */
+export const MAX_INSTANCES = 4;
+
+/** Every configured instance of a kind, in list order. */
+export function effectsOf<K extends EffectKind>(s: LayerStyles | undefined, kind: K): EffectByKind[K][] {
+  return (s?.effects ?? []).filter((e) => e.kind === kind) as EffectByKind[K][];
+}
+
+/** The (first) effect of a kind, if configured. */
 export function effectOf<K extends EffectKind>(s: LayerStyles | undefined, kind: K): EffectByKind[K] | undefined {
   return s?.effects.find((e) => e.kind === kind) as EffectByKind[K] | undefined;
 }
@@ -366,6 +393,47 @@ export function effectReach(s: LayerStyles | undefined): number {
     else if (e.kind === 'outer-glow' || e.kind === 'inner-glow' || e.kind === 'stroke') r = Math.max(r, e.size);
   }
   return Math.ceil(r);
+}
+
+export interface GlobalLight {
+  angle: number;
+  altitude: number;
+}
+
+/** Photoshop's default Global Light. */
+export const DEFAULT_GLOBAL_LIGHT: GlobalLight = { angle: 120, altitude: 30 };
+
+const linked = (e: LayerEffect): e is ShadowEffect | BevelEffect =>
+  (e.kind === 'drop-shadow' || e.kind === 'inner-shadow' || e.kind === 'bevel') && e.useGlobalLight === true;
+
+/**
+ * The document's Global Light: the light its linked effects share. There is no
+ * separate setting to store; every linked effect carries the same angle (kept
+ * so by `withGlobalLight`), and a bevel adds the altitude.
+ */
+export function globalLightOf(all: readonly (LayerStyles | undefined)[]): GlobalLight {
+  let angle: number | undefined;
+  let altitude: number | undefined;
+  for (const s of all) {
+    for (const e of s?.effects ?? []) {
+      if (!linked(e)) continue;
+      angle ??= e.angle;
+      if (e.kind === 'bevel') altitude ??= e.altitude;
+    }
+  }
+  return { angle: angle ?? DEFAULT_GLOBAL_LIGHT.angle, altitude: altitude ?? DEFAULT_GLOBAL_LIGHT.altitude };
+}
+
+/** These styles with every linked effect turned to `light`, or null when
+ *  nothing in them is linked (so callers can skip the layer). */
+export function withGlobalLight(s: LayerStyles | undefined, light: GlobalLight): LayerStyles | null {
+  if (!s || !s.effects.some(linked)) return null;
+  return {
+    ...s,
+    effects: s.effects.map((e) =>
+      !linked(e) ? e : e.kind === 'bevel' ? { ...e, angle: light.angle, altitude: light.altitude } : { ...e, angle: light.angle },
+    ),
+  };
 }
 
 /** A shadow's offset in doc px (y down) for Photoshop's light angle. */
@@ -428,6 +496,7 @@ function sanitizeEffect(raw: unknown): LayerEffect | null {
         soften: num(r.soften, d.soften, 0, 16),
         angle: isNum(r.angle) ? (((r.angle % 360) + 360) % 360) : d.angle,
         altitude: num(r.altitude, d.altitude, 0, 90),
+        useGlobalLight: r.useGlobalLight === true,
         highlightColor: hex(r.highlightColor, d.highlightColor),
         highlightOpacity: num(r.highlightOpacity, d.highlightOpacity, 0, 1),
         highlightMode: oneOf(r.highlightMode, EFFECT_BLEND_MODES, 'normal'),
@@ -453,6 +522,8 @@ function sanitizeEffect(raw: unknown): LayerEffect | null {
         distance: num(r.distance, d.distance, 0, MAX_EFFECT_PX),
         spread: num(r.spread, d.spread, 0, 1),
         size: num(r.size, d.size, 0, MAX_EFFECT_PX),
+        // Absent = saved before Global Light existed: keep its own angle.
+        useGlobalLight: r.useGlobalLight === true,
       };
     case 'outer-glow':
     case 'inner-glow':
@@ -504,12 +575,14 @@ export function sanitizeStyles(raw: unknown): LayerStyles | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
   if (!Array.isArray(r.effects)) return undefined;
-  const seen = new Set<EffectKind>();
+  const count = new Map<EffectKind, number>();
   const effects: LayerEffect[] = [];
   for (const e of r.effects) {
     const s = sanitizeEffect(e);
-    if (!s || seen.has(s.kind)) continue;
-    seen.add(s.kind);
+    if (!s) continue;
+    const n = count.get(s.kind) ?? 0;
+    if (n >= (MULTI_KINDS.has(s.kind) ? MAX_INSTANCES : 1)) continue;
+    count.set(s.kind, n + 1);
     effects.push(s);
   }
   return { fillOpacity: num(r.fillOpacity, 1, 0, 1), effects };

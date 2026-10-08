@@ -1959,8 +1959,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.bakeSmartFilters(id);
         markDirty();
       },
-      setLayerStyles: (id, styles) => {
-        engine.setLayerStyles(id, styles);
+      setLayerStyles: (id, styles, light) => {
+        engine.setLayerStyles(id, styles, light);
         markDirty();
       },
       previewLayerStyles: (id, styles) => engine.previewLayerStyles(id, styles),
@@ -2069,7 +2069,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       exportPsd: async () => {
         // Pattern fills are written as pixels: wait for imported images.
         await engine.patternsReady();
-        const nodes = await engine.serializeLayersForFile({ bakeFilters: true });
+        // Smart filters bake (Photoshop can't run ours); layer styles go out as
+        // live Photoshop effects (storage/psd-effects.ts).
+        const nodes = await engine.serializeLayersForFile({ bakeFilters: true, keepStyles: true });
         return serializeToPsd(
           { width: engine.width, height: engine.height },
           nodes,
