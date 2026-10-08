@@ -1153,6 +1153,9 @@ const Docs: Component = () => {
           <PropTable
             rows={[
               { k: 'Open', v: 'Layer ⋯ ▸ Blending options…, or click the fx badge on a styled layer. The list on the left switches effects on and off; click a name to see its settings. Every change shows on the canvas as you make it. OK keeps them (one undo step), Cancel or Esc puts the layer back.' },
+              { k: 'Bevel & Emboss', v: 'Turns the edge into a lit slope: a highlight on the side facing the light, a shadow on the other. Style: Inner Bevel (the slope inside the shape), Outer Bevel (a ramp around it), Emboss (half each) or Pillow Emboss (pressed into the canvas). Depth is how steep it reads, Up / Down raises or sinks it, Size is how wide the slope is, Soften rounds it. Angle and Altitude place the light; Highlight and Shadow set each side’s colour and strength.' },
+              { k: 'Contour', v: 'Under Bevel & Emboss in the list: the slope’s profile, picked from little curves (Linear, Half Round, Gaussian, Cone, Cone – Inverted, Ring, Rolling Slope). Ring gives a double ridge, Cone a sharp crest. Off, the slope is smoothly rounded.' },
+              { k: 'Texture', v: 'Under Bevel & Emboss: presses a pattern (brick, weave, dots…) into the surface so it catches the same light. Scale and Depth size it; Invert pushes it out instead of in.' },
               { k: 'Stroke', v: 'An outline of any width and colour, Outside, Inside or Center on the edge.' },
               { k: 'Drop Shadow', v: 'The layer’s shape offset away from the light and softened. Angle is where the light comes from (120° = upper left, shadow down-right), Distance how far, Size how soft, Spread how much of the size stays solid.' },
               { k: 'Inner Shadow', v: 'The same, cast inside the shape from its edge. Choke is its Spread.' },
@@ -1164,7 +1167,8 @@ const Docs: Component = () => {
               { k: 'Painting on it', v: 'Allowed. Overlays colour new paint right away; the outline, glows and shadows catch up the moment the stroke lands.' },
               { k: 'Copy / paste', v: 'Layer ⋯ ▸ Copy layer style, then Paste layer style on other layers: the quick way to give a whole expression sheet the same outline.' },
               { k: 'Bake / clear', v: 'Layer ⋯ ▸ Bake layer style makes the effects the layer’s real pixels; Clear layer style removes them. Merge down bakes automatically, a PSD export writes the styled pixels, and PNG/JPEG exports show them as you see them.' },
-              { k: 'Not yet', v: 'Bevel & Emboss (with Contour and Texture), Satin and Pattern Overlay, and a blend mode per effect. Effects draw with their own soft falloff (Photoshop’s “Precise” technique) rather than a blur. Groups and Inherit-alpha layers show no effects yet.' },
+              { k: 'Relief from before', v: 'The Bevel slider that used to sit under the Layers panel is now Bevel & Emboss here. Drawings that used it keep their relief; Layer ⋯ ▸ Remove relief clears it (it also clears painted impasto relief).' },
+              { k: 'Not yet', v: 'Satin and Pattern Overlay, and a blend mode per effect. Effects draw with their own soft falloff (Photoshop’s “Precise” technique) rather than a blur. Groups and Inherit-alpha layers show no effects yet.' },
               { k: 'Saving', v: 'Styles save with the drawing and in .happypaint files; older versions of the app open such a file without them.' },
             ]}
           />

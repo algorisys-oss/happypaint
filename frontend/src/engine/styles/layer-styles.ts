@@ -15,8 +15,10 @@
  */
 
 import type { ResolvedStop } from '../../utils/gradient';
+import { PATTERNS, type PatternId } from '../../utils/patterns';
 
 export type EffectKind =
+  | 'bevel'
   | 'drop-shadow'
   | 'inner-shadow'
   | 'outer-glow'
@@ -27,6 +29,7 @@ export type EffectKind =
 
 /** Photoshop's dialog order, top to bottom (also the order the UI lists). */
 export const EFFECT_KINDS: readonly EffectKind[] = [
+  'bevel',
   'stroke',
   'inner-shadow',
   'inner-glow',
@@ -37,6 +40,7 @@ export const EFFECT_KINDS: readonly EffectKind[] = [
 ];
 
 export const EFFECT_LABELS: Record<EffectKind, string> = {
+  bevel: 'Bevel & Emboss',
   stroke: 'Stroke',
   'inner-shadow': 'Inner Shadow',
   'inner-glow': 'Inner Glow',
@@ -104,7 +108,80 @@ export interface GradientOverlayEffect extends EffectBase {
   reverse: boolean;
 }
 
-export type LayerEffect = ShadowEffect | GlowEffect | StrokeEffect | ColorOverlayEffect | GradientOverlayEffect;
+export type BevelStyle = 'inner' | 'outer' | 'emboss' | 'pillow';
+
+/**
+ * Contour presets — the height profile across the bevel, t = 0 at the outer
+ * end of the slope to 1 at the top (Photoshop's contour picker, by shape).
+ */
+export type ContourId = 'linear' | 'half-round' | 'gaussian' | 'cone' | 'cone-inverted' | 'ring' | 'rolling-slope';
+export const CONTOUR_IDS: readonly ContourId[] = [
+  'linear', 'half-round', 'gaussian', 'cone', 'cone-inverted', 'ring', 'rolling-slope',
+];
+export const CONTOUR_LABELS: Record<ContourId, string> = {
+  linear: 'Linear',
+  'half-round': 'Half Round',
+  gaussian: 'Gaussian',
+  cone: 'Cone',
+  'cone-inverted': 'Cone – Inverted',
+  ring: 'Ring',
+  'rolling-slope': 'Rolling Slope',
+};
+
+/** The contour as a function, 0..1 → 0..1. The shader's twin is
+ *  `contour()` in style-renderer.ts (same order: the index is its uniform). */
+export function contourValue(id: ContourId, t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  switch (id) {
+    case 'linear':
+      return x;
+    case 'half-round':
+      return Math.sqrt(1 - (1 - x) * (1 - x));
+    case 'gaussian':
+      return x * x * (3 - 2 * x);
+    case 'cone':
+      return 1 - Math.abs(2 * x - 1);
+    case 'cone-inverted':
+      return Math.abs(2 * x - 1);
+    case 'ring':
+      return 0.5 - 0.5 * Math.cos(4 * Math.PI * x);
+    case 'rolling-slope':
+      return Math.min(1, Math.max(0, x + 0.12 * Math.sin(2 * Math.PI * x)));
+  }
+}
+
+/**
+ * Bevel & Emboss: the layer's edge turned into a lit slope. A height is read
+ * off the distance field (shaped by `style` and the contour), its slope makes
+ * a surface normal, and a light from `angle`/`altitude` screens a highlight
+ * on the lit side and multiplies a shadow on the other. `color`/`opacity`
+ * from the base are the master (opacity scales both).
+ */
+export interface BevelEffect extends EffectBase {
+  kind: 'bevel';
+  style: BevelStyle;
+  /** 0.01..10 (1 = 100%): how steep the slope reads. */
+  depth: number;
+  direction: 'up' | 'down';
+  /** Width of the slope, doc px. */
+  size: number;
+  /** Rounds the slope's shading, doc px. */
+  soften: number;
+  /** Light, degrees counter-clockwise from the right (120° = upper left). */
+  angle: number;
+  /** Light height above the canvas, degrees (90° = straight down). */
+  altitude: number;
+  highlightColor: string;
+  highlightOpacity: number;
+  shadowColor: string;
+  shadowOpacity: number;
+  /** Contour sub-effect (Photoshop's indented "Contour"). */
+  contour: { on: boolean; shape: ContourId };
+  /** Texture sub-effect: a pattern pressed into the surface. */
+  texture: { on: boolean; pattern: PatternId; scale: number; depth: number; invert: boolean };
+}
+
+export type LayerEffect = BevelEffect | ShadowEffect | GlowEffect | StrokeEffect | ColorOverlayEffect | GradientOverlayEffect;
 
 export interface LayerStyles {
   /** 0..1: Photoshop's Fill Opacity — fades the layer's own pixels and leaves
@@ -116,6 +193,14 @@ export interface LayerStyles {
 /** Photoshop's defaults, near enough: black multiply-ish shadow, pale glow. */
 export function defaultEffect(kind: EffectKind): LayerEffect {
   switch (kind) {
+    case 'bevel':
+      return {
+        kind, enabled: true, opacity: 1, color: '#ffffff',
+        style: 'inner', depth: 1, direction: 'up', size: 6, soften: 0, angle: 120, altitude: 30,
+        highlightColor: '#ffffff', highlightOpacity: 0.75, shadowColor: '#000000', shadowOpacity: 0.75,
+        contour: { on: false, shape: 'linear' },
+        texture: { on: false, pattern: 'brick', scale: 1, depth: 0.5, invert: false },
+      };
     case 'drop-shadow':
       return { kind, enabled: true, opacity: 0.75, color: '#000000', angle: 120, distance: 8, spread: 0, size: 8 };
     case 'inner-shadow':
@@ -164,6 +249,7 @@ export function hasStyles(s: LayerStyles | undefined): boolean {
 
 /** The settings type of each kind (shadows share one, glows another). */
 export interface EffectByKind {
+  bevel: BevelEffect;
   'drop-shadow': ShadowEffect;
   'inner-shadow': ShadowEffect;
   'outer-glow': GlowEffect;
@@ -187,6 +273,8 @@ export function effectReach(s: LayerStyles | undefined): number {
   let r = 0;
   for (const e of activeEffects(s)) {
     if (e.kind === 'drop-shadow' || e.kind === 'inner-shadow') r = Math.max(r, e.distance + e.size);
+    // +1: the shading samples the height one step past the soften radius.
+    else if (e.kind === 'bevel') r = Math.max(r, e.size + e.soften + 1);
     else if (e.kind === 'outer-glow' || e.kind === 'inner-glow' || e.kind === 'stroke') r = Math.max(r, e.size);
   }
   return Math.ceil(r);
@@ -236,6 +324,33 @@ function sanitizeEffect(raw: unknown): LayerEffect | null {
     color: hex(r.color, d.color),
   };
   switch (d.kind) {
+    case 'bevel': {
+      const c = (r.contour && typeof r.contour === 'object' ? r.contour : {}) as Record<string, unknown>;
+      const t = (r.texture && typeof r.texture === 'object' ? r.texture : {}) as Record<string, unknown>;
+      return {
+        ...base,
+        kind: 'bevel',
+        style: oneOf(r.style, ['inner', 'outer', 'emboss', 'pillow'] as const, d.style),
+        depth: num(r.depth, d.depth, 0.01, 10),
+        direction: oneOf(r.direction, ['up', 'down'] as const, d.direction),
+        size: num(r.size, d.size, 1, MAX_EFFECT_PX),
+        soften: num(r.soften, d.soften, 0, 16),
+        angle: isNum(r.angle) ? (((r.angle % 360) + 360) % 360) : d.angle,
+        altitude: num(r.altitude, d.altitude, 0, 90),
+        highlightColor: hex(r.highlightColor, d.highlightColor),
+        highlightOpacity: num(r.highlightOpacity, d.highlightOpacity, 0, 1),
+        shadowColor: hex(r.shadowColor, d.shadowColor),
+        shadowOpacity: num(r.shadowOpacity, d.shadowOpacity, 0, 1),
+        contour: { on: c.on === true, shape: oneOf(c.shape, CONTOUR_IDS, d.contour.shape) },
+        texture: {
+          on: t.on === true,
+          pattern: oneOf(t.pattern, PATTERNS.map((p) => p.id), d.texture.pattern),
+          scale: num(t.scale, d.texture.scale, 0.25, 10),
+          depth: num(t.depth, d.texture.depth, 0, 1),
+          invert: t.invert === true,
+        },
+      };
+    }
     case 'drop-shadow':
     case 'inner-shadow':
       return {

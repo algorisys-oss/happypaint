@@ -1847,6 +1847,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.bevelFromAlpha(id, opts);
         markDirty();
       },
+      hasRelief: (id) => engine.hasRelief(id),
       clearBevel: (id) => {
         engine.clearBevel(id);
         markDirty();

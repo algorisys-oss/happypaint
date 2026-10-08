@@ -1210,6 +1210,11 @@ export class PaintEngine {
     return true;
   }
 
+  /** Does the layer carry a height field (impasto, or a pre-v0.196 bevel)? */
+  hasRelief(id: string): boolean {
+    return !!this.heightRenderer.get(id);
+  }
+
   /** Drop a layer's derived relief, returning it to flat. Undoable. */
   clearBevel(id: string): boolean {
     if (this.contextLost) return false;

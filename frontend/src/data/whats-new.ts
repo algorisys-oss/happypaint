@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.196.1',
+    date: '2026-10-08',
+    title: 'Bevel & Emboss',
+    items: [
+      'Bevel & Emboss is now a layer style: Inner and Outer Bevel, Emboss and Pillow Emboss, with your own light angle, highlight and shadow.',
+      'Shape the slope with a Contour (Ring, Cone, Gaussian…) and press a pattern into it with Texture.',
+      'It replaces the Bevel slider under the Layers panel; Layer ⋯ ▸ Remove relief clears a bevel made the old way.',
+    ],
+  },
+  {
     version: '0.196.0',
     date: '2026-10-08',
     title: 'Layer styles',

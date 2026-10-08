@@ -29,7 +29,8 @@
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from '../renderer/gradient-ramp';
 import { hexToRgb01, rgbToLinear } from '../color/color';
-import { activeEffects, effectOf, effectReach, shadowOffset, type LayerStyles } from './layer-styles';
+import { activeEffects, CONTOUR_IDS, effectOf, effectReach, shadowOffset, type LayerStyles } from './layer-styles';
+import { PATTERN_TILE, patternPixels, type PatternId } from '../../utils/patterns';
 
 const VERTEX_SRC = `#version 300 es
 in vec2 a_pos;
@@ -114,6 +115,17 @@ uniform vec4 u_igColor; uniform vec2 u_igFall;
 uniform vec4 u_stColor; uniform float u_stSize; uniform int u_stMode;
 uniform vec4 u_coColor;
 uniform float u_goOpacity; uniform vec2 u_goA; uniform vec2 u_goB; uniform int u_goShape; uniform int u_goReverse;
+uniform sampler2D u_pattern;
+uniform float u_bvOn;        // master opacity, 0 = no bevel
+uniform int u_bvStyle;       // 0 inner, 1 outer, 2 emboss, 3 pillow
+uniform int u_bvContour;     // CONTOUR_IDS index
+uniform float u_bvSize;
+uniform float u_bvSlope;     // size · depth · (±1 for up / down)
+uniform float u_bvStep;      // finite-difference step, px (1 + soften)
+uniform vec3 u_bvLight;      // unit vector towards the light, doc space (y down)
+uniform vec4 u_bvHi;         // highlight rgb + opacity
+uniform vec4 u_bvSh;         // shadow rgb + opacity
+uniform vec4 u_bvTex;        // on, tile px, depth, ±1 invert
 in vec2 v_uv;
 out vec4 o;
 ${GRADIENT_RAMP_GLSL}
@@ -121,12 +133,44 @@ float sdf(vec2 docPx) {
   vec2 uv = docPx / u_size;
   // Off the canvas is outside the art.
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return u_cap;
-  return texture(u_field, uv).r;
+  float f = texture(u_field, uv).r;
+  // On the edge pixels the field only knows "½ px in or out"; the art's own
+  // anti-aliased alpha says where inside that pixel the edge actually runs.
+  if (abs(f) < 1.0) f = clamp(0.5 - texture(u_content, uv).a, -0.5, 0.5);
+  return f;
 }
 // 1 up to f.x, fading to 0 at f.x + f.y (hard ½-px edge when f.y is ~0).
 float fall(float x, vec2 f) {
   if (f.y < 0.5) return clamp(f.x + 0.5 - x, 0.0, 1.0);
   return 1.0 - smoothstep(f.x, f.x + f.y, x);
+}
+// The contour presets, in CONTOUR_IDS order (twin of contourValue()).
+float contour(int id, float x) {
+  x = clamp(x, 0.0, 1.0);
+  if (id == 1) return sqrt(1.0 - (1.0 - x) * (1.0 - x));
+  if (id == 2) return x * x * (3.0 - 2.0 * x);
+  if (id == 3) return 1.0 - abs(2.0 * x - 1.0);
+  if (id == 4) return abs(2.0 * x - 1.0);
+  if (id == 5) return 0.5 - 0.5 * cos(12.5663706 * x);
+  if (id == 6) return clamp(x + 0.12 * sin(6.2831853 * x), 0.0, 1.0);
+  return x;
+}
+// Bevel height at a doc point, in units of the bevel's size (0..1, below 0
+// outside a pillow's edge), with the texture pressed in.
+float bevelHeight(vec2 q) {
+  float sd = sdf(q);
+  float S = u_bvSize;
+  float h;
+  if (u_bvStyle == 1) h = contour(u_bvContour, 1.0 - clamp(sd / S, 0.0, 1.0));
+  else if (u_bvStyle == 2) h = contour(u_bvContour, clamp(0.5 - sd / S, 0.0, 1.0));
+  else if (u_bvStyle == 3) h = sd <= 0.0 ? contour(u_bvContour, clamp(-sd / S, 0.0, 1.0))
+                                         : -contour(u_bvContour, 1.0 - clamp(sd / S, 0.0, 1.0));
+  else h = contour(u_bvContour, clamp(-sd / S, 0.0, 1.0));
+  if (u_bvTex.x > 0.5) {
+    float t = texture(u_pattern, q / u_bvTex.y).r;
+    h += u_bvTex.w * (t - 0.5) * u_bvTex.z * clamp(0.5 - sd, 0.0, 1.0) / max(S, 1.0) * 4.0;
+  }
+  return h;
 }
 vec4 over(vec4 top, vec4 bottom) { return top + bottom * (1.0 - top.a); }
 vec4 paint(vec3 rgb, float k) { return vec4(rgb * k, k); }
@@ -167,6 +211,30 @@ void main() {
     body = over(paint(u_stColor.rgb, clamp(u_stSize + 0.5 + s, 0.0, 1.0) * a * known * u_stColor.a), body);
   }
   r = over(body, r);
+  // Bevel & Emboss — top of Photoshop's stack. The slope of the height makes
+  // a normal; the light screens a highlight on the facing side and a shadow
+  // on the far side, painted over the art (so they show at Fill 0 too).
+  if (u_bvOn > 0.0) {
+    // Sobel over a 3×3 at the soften radius: the field's distances snap to
+    // pixel centres, and a two-tap slope turns that into stair-steps.
+    float d = u_bvStep;
+    float h00 = bevelHeight(p + vec2(-d, -d)), h10 = bevelHeight(p + vec2(0.0, -d)), h20 = bevelHeight(p + vec2(d, -d));
+    float h01 = bevelHeight(p + vec2(-d, 0.0)),                                       h21 = bevelHeight(p + vec2(d, 0.0));
+    float h02 = bevelHeight(p + vec2(-d, d)),  h12 = bevelHeight(p + vec2(0.0, d)),  h22 = bevelHeight(p + vec2(d, d));
+    float gx = ((h20 + 2.0 * h21 + h22) - (h00 + 2.0 * h01 + h02)) / (8.0 * d);
+    float gy = ((h02 + 2.0 * h12 + h22) - (h00 + 2.0 * h10 + h20)) / (8.0 * d);
+    vec3 n = normalize(vec3(-gx * u_bvSlope, -gy * u_bvSlope, 1.0));
+    // 0 on flat ground; ±1 at a strongly lit / turned-away slope.
+    float lit = clamp((dot(n, u_bvLight) - u_bvLight.z) * 2.5, -1.0, 1.0);
+    // Where it draws: inside the art (inner, emboss, pillow), and on the
+    // ring outside it (outer, emboss, pillow). Gated by the field like the
+    // inner effects, so a stroke in progress isn't shaded from a stale shape.
+    float inside = u_bvStyle == 1 ? 0.0 : a * known;
+    float ring = u_bvStyle == 0 ? 0.0 : (1.0 - a) * clamp(u_bvSize + 0.5 - s, 0.0, 1.0) * outside;
+    float cover = (inside + ring) * u_bvOn;
+    r = over(paint(u_bvSh.rgb, max(-lit, 0.0) * u_bvSh.a * cover), r);
+    r = over(paint(u_bvHi.rgb, max(lit, 0.0) * u_bvHi.a * cover), r);
+  }
   if (u_stColor.a > 0.0 && u_stMode == 2) {
     float k = clamp(u_stSize * 0.5 + 0.5 - abs(s), 0.0, 1.0);
     r = over(paint(u_stColor.rgb, k * u_stColor.a), r);
@@ -203,6 +271,25 @@ export class StyleRenderer {
   private lutKey = '';
   /** 1×1 field for styles that need none (overlays/fill only). */
   private flatField: WebGLTexture | null = null;
+  /** Bevel texture tiles (grey = height), one per pattern, made on first use. */
+  private patterns = new Map<PatternId, WebGLTexture>();
+
+  private patternTex(id: PatternId): WebGLTexture {
+    let t = this.patterns.get(id);
+    if (t) return t;
+    const gl = this.gl;
+    const tile = patternPixels(id, [1, 1, 1], [0, 0, 0]);
+    t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tile.width, tile.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, tile.data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    this.patterns.set(id, t);
+    return t;
+  }
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -216,6 +303,7 @@ export class StyleRenderer {
       'u_size', 'u_fill', 'u_cap', 'u_dsColor', 'u_dsOff', 'u_dsFall', 'u_isColor', 'u_isOff', 'u_isFall',
       'u_ogColor', 'u_ogFall', 'u_igColor', 'u_igFall', 'u_stColor', 'u_stSize', 'u_stMode', 'u_coColor',
       'u_goOpacity', 'u_goA', 'u_goB', 'u_goShape', 'u_goReverse',
+      'u_bvOn', 'u_bvStyle', 'u_bvContour', 'u_bvSize', 'u_bvSlope', 'u_bvStep', 'u_bvLight', 'u_bvHi', 'u_bvSh', 'u_bvTex',
     ]) {
       this.u[name] = gl.getUniformLocation(this.styleProgram, name);
     }
@@ -223,6 +311,7 @@ export class StyleRenderer {
     gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_content'), 0);
     gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_field'), 1);
     gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_lut'), 2);
+    gl.uniform1i(gl.getUniformLocation(this.styleProgram, 'u_pattern'), 3);
     this.vao = gl.createVertexArray();
     const buf = gl.createBuffer();
     gl.bindVertexArray(this.vao);
@@ -371,6 +460,30 @@ export class StyleRenderer {
     }
     const co = has('color-overlay') ? effectOf(styles, 'color-overlay') : undefined;
     color4('u_coColor', co?.color, co?.opacity ?? 0);
+    const bv = fieldOk && has('bevel') ? effectOf(styles, 'bevel') : undefined;
+    gl.uniform1f(u.u_bvOn, bv ? bv.opacity : 0);
+    gl.activeTexture(gl.TEXTURE3);
+    if (bv) {
+      const styleIdx = ['inner', 'outer', 'emboss', 'pillow'].indexOf(bv.style);
+      gl.uniform1i(u.u_bvStyle, styleIdx);
+      // Contour off = Photoshop's "Smooth" technique, a rounded slope.
+      gl.uniform1i(u.u_bvContour, bv.contour.on ? CONTOUR_IDS.indexOf(bv.contour.shape) : CONTOUR_IDS.indexOf('half-round'));
+      gl.uniform1f(u.u_bvSize, bv.size);
+      gl.uniform1f(u.u_bvSlope, bv.size * bv.depth * (bv.direction === 'up' ? 1 : -1));
+      gl.uniform1f(u.u_bvStep, 1 + bv.soften);
+      const az = (bv.angle * Math.PI) / 180;
+      const alt = (bv.altitude * Math.PI) / 180;
+      gl.uniform3f(u.u_bvLight, Math.cos(alt) * Math.cos(az), -Math.cos(alt) * Math.sin(az), Math.sin(alt));
+      const hi = rgb(bv.highlightColor);
+      const sh = rgb(bv.shadowColor);
+      gl.uniform4f(u.u_bvHi, hi[0], hi[1], hi[2], bv.highlightOpacity);
+      gl.uniform4f(u.u_bvSh, sh[0], sh[1], sh[2], bv.shadowOpacity);
+      const tx = bv.texture;
+      gl.uniform4f(u.u_bvTex, tx.on ? 1 : 0, PATTERN_TILE * tx.scale, tx.depth, tx.invert ? -1 : 1);
+      gl.bindTexture(gl.TEXTURE_2D, this.patternTex(tx.pattern));
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, this.patternTex('brick'));
+    }
     const go = has('gradient-overlay') ? effectOf(styles, 'gradient-overlay') : undefined;
     gl.uniform1f(u.u_goOpacity, go?.opacity ?? 0);
     gl.activeTexture(gl.TEXTURE2);
@@ -419,6 +532,8 @@ export class StyleRenderer {
 
   dispose(): void {
     const gl = this.gl;
+    for (const t of this.patterns.values()) gl.deleteTexture(t);
+    this.patterns.clear();
     for (const f of this.fields.values()) {
       gl.deleteFramebuffer(f.framebuffer);
       gl.deleteTexture(f.texture);

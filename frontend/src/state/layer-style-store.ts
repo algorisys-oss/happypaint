@@ -9,7 +9,8 @@ import { flashNotice } from './ui-store';
  * Photoshop user puts one outline on eight expression-sheet layers.
  */
 
-export type StylePage = 'blending' | EffectKind;
+/** A page of the dialog; Contour and Texture are Bevel's indented sub-pages. */
+export type StylePage = 'blending' | EffectKind | 'bevel-contour' | 'bevel-texture';
 
 const [open, setOpen] = createSignal<{ layerId: string; page: StylePage } | null>(null);
 export const layerStyleOpen = open;

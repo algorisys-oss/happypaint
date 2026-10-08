@@ -1,6 +1,11 @@
 import { type Component, createSignal, For, type JSX, Match, onCleanup, onMount, Show, Switch } from 'solid-js';
 import {
   cloneStyles,
+  CONTOUR_IDS,
+  CONTOUR_LABELS,
+  contourValue,
+  type BevelEffect,
+  type ContourId,
   defaultEffect,
   EFFECT_KINDS,
   EFFECT_LABELS,
@@ -14,6 +19,7 @@ import { cancelLayerStylePreview, findLayerMeta, previewLayerStyles, setLayerSty
 import { closeLayerStyle, layerStyleOpen, type StylePage } from '../../state/layer-style-store';
 import { pushEscape } from '../../utils/escape-stack';
 import GradientStops from '../adjustments/gradient-stops';
+import { PATTERNS, type PatternId } from '../../utils/patterns';
 import './layer-style-dialog.css';
 
 /**
@@ -53,6 +59,9 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
   const update = <K extends EffectKind>(kind: K, patch: Partial<EffectByKind[K]>) =>
     putEffect({ ...effect(kind), ...patch, enabled: true } as LayerEffect);
   const isOn = (kind: EffectKind) => !!effectOf(draft(), kind)?.enabled;
+  /** Change Bevel's Contour or Texture sub-settings (switches the bevel on). */
+  const setSub = <K extends 'contour' | 'texture'>(key: K, patch: Partial<BevelEffect[K]>) =>
+    update('bevel', { [key]: { ...effect('bevel')[key], ...patch } } as Partial<BevelEffect>);
   const toggle = (kind: EffectKind) => putEffect({ ...effect(kind), enabled: !isOn(kind) } as LayerEffect);
 
   const cancel = () => {
@@ -85,6 +94,7 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
             </button>
             <For each={EFFECT_KINDS}>
               {(kind) => (
+                <>
                 <div class="layer-style__item" classList={{ 'is-active': page() === kind }}>
                   <input
                     type="checkbox"
@@ -104,6 +114,30 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
                     {EFFECT_LABELS[kind]}
                   </button>
                 </div>
+                <Show when={kind === 'bevel'}>
+                  <For each={[['bevel-contour', 'Contour', 'contour'], ['bevel-texture', 'Texture', 'texture']] as const}>
+                    {([sub, label, key]) => (
+                      <div class="layer-style__item layer-style__item--sub" classList={{ 'is-active': page() === sub }}>
+                        <input
+                          type="checkbox"
+                          checked={isOn('bevel') && effect('bevel')[key].on}
+                          aria-label={`${label} on`}
+                          onChange={(e) => setSub(key, { on: e.currentTarget.checked })}
+                        />
+                        <button
+                          class="layer-style__item-name"
+                          onClick={() => {
+                            if (!(isOn('bevel') && effect('bevel')[key].on)) setSub(key, { on: true });
+                            setPage(sub);
+                          }}
+                        >
+                          {label}
+                        </button>
+                      </div>
+                    )}
+                  </For>
+                </Show>
+                </>
               )}
             </For>
           </nav>
@@ -122,6 +156,73 @@ const LayerStyleDialog: Component<{ key: string }> = () => {
                   The layer's Opacity and blend mode (in the Layers panel) apply to the
                   layer and its effects together.
                 </p>
+              </Match>
+              <Match when={page() === 'bevel'}>
+                <h3 class="layer-style__page-title">Bevel &amp; Emboss</h3>
+                <Choice
+                  label="Style"
+                  value={effect('bevel').style}
+                  options={[['inner', 'Inner Bevel'], ['outer', 'Outer Bevel'], ['emboss', 'Emboss'], ['pillow', 'Pillow Emboss']]}
+                  onChange={(v) => update('bevel', { style: v as BevelEffect['style'] })}
+                />
+                <Slider label="Depth" min={1} max={1000} unit="%" value={Math.round(effect('bevel').depth * 100)} onInput={(v) => update('bevel', { depth: v / 100 })} />
+                <Choice
+                  label="Direction"
+                  value={effect('bevel').direction}
+                  options={[['up', 'Up'], ['down', 'Down']]}
+                  onChange={(v) => update('bevel', { direction: v as 'up' | 'down' })}
+                />
+                <Slider label="Size" min={1} max={100} unit="px" value={effect('bevel').size} onInput={(v) => update('bevel', { size: v })} />
+                <Slider label="Soften" min={0} max={16} unit="px" value={effect('bevel').soften} onInput={(v) => update('bevel', { soften: v })} />
+                <Slider label="Angle" min={0} max={360} unit="°" value={Math.round(effect('bevel').angle)} onInput={(v) => update('bevel', { angle: v })} />
+                <Slider label="Altitude" min={0} max={90} unit="°" value={Math.round(effect('bevel').altitude)} onInput={(v) => update('bevel', { altitude: v })} />
+                <ColorRow label="Highlight" value={effect('bevel').highlightColor} onInput={(c) => update('bevel', { highlightColor: c })} />
+                <Slider label="Opacity" min={0} max={100} unit="%" value={Math.round(effect('bevel').highlightOpacity * 100)} onInput={(v) => update('bevel', { highlightOpacity: v / 100 })} />
+                <ColorRow label="Shadow" value={effect('bevel').shadowColor} onInput={(c) => update('bevel', { shadowColor: c })} />
+                <Slider label="Opacity" min={0} max={100} unit="%" value={Math.round(effect('bevel').shadowOpacity * 100)} onInput={(v) => update('bevel', { shadowOpacity: v / 100 })} />
+                <p class="layer-style__note">Contour shapes the slope; Texture presses a pattern into the surface (both under Bevel &amp; Emboss in the list).</p>
+              </Match>
+              <Match when={page() === 'bevel-contour'}>
+                <h3 class="layer-style__page-title">Contour</h3>
+                <div class="layer-style__contours" role="radiogroup" aria-label="Contour">
+                  <For each={CONTOUR_IDS}>
+                    {(id) => (
+                      <button
+                        class="layer-style__contour"
+                        classList={{ 'is-active': effect('bevel').contour.shape === id }}
+                        role="radio"
+                        aria-checked={effect('bevel').contour.shape === id}
+                        title={CONTOUR_LABELS[id]}
+                        onClick={() => setSub('contour', { on: true, shape: id })}
+                      >
+                        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+                          <polyline points={contourPoints(id)} />
+                        </svg>
+                        <span>{CONTOUR_LABELS[id]}</span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <p class="layer-style__note">The slope's profile from its foot (left) to its top (right). Off, the bevel is a smooth rounded slope.</p>
+              </Match>
+              <Match when={page() === 'bevel-texture'}>
+                <h3 class="layer-style__page-title">Texture</h3>
+                <Choice
+                  label="Pattern"
+                  value={effect('bevel').texture.pattern}
+                  options={PATTERNS.map((p) => [p.id, p.label] as [string, string])}
+                  onChange={(v) => setSub('texture', { pattern: v as PatternId })}
+                />
+                <Slider label="Scale" min={25} max={1000} unit="%" value={Math.round(effect('bevel').texture.scale * 100)} onInput={(v) => setSub('texture', { scale: v / 100 })} />
+                <Slider label="Depth" min={0} max={100} unit="%" value={Math.round(effect('bevel').texture.depth * 100)} onInput={(v) => setSub('texture', { depth: v / 100 })} />
+                <label class="layer-style__check">
+                  <input
+                    type="checkbox"
+                    checked={effect('bevel').texture.invert}
+                    onChange={(e) => setSub('texture', { invert: e.currentTarget.checked })}
+                  />
+                  Invert
+                </label>
               </Match>
               <Match when={page() === 'stroke'}>
                 <h3 class="layer-style__page-title">Stroke</h3>
@@ -248,6 +349,23 @@ const Common: Component<{
     />
   </>
 );
+
+const ColorRow: Component<{ label: string; value: string; onInput: (hex: string) => void }> = (props) => (
+  <label class="layer-style__field layer-style__field--row">
+    <span class="layer-style__label">{props.label}</span>
+    <input type="color" value={props.value} aria-label={`${props.label} colour`} onInput={(e) => props.onInput(e.currentTarget.value)} />
+  </label>
+);
+
+/** A contour's curve as SVG points in a 40×40 box (4 px margin). */
+function contourPoints(id: ContourId): string {
+  const pts: string[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24;
+    pts.push(`${(4 + t * 32).toFixed(1)},${(36 - contourValue(id, t) * 32).toFixed(1)}`);
+  }
+  return pts.join(' ');
+}
 
 const Slider: Component<{
   label: string;

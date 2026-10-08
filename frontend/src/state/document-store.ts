@@ -72,6 +72,8 @@ export interface DocumentHandler {
   bevelFromAlpha(id: string, opts?: { depth?: number; softness?: number }): void;
   /** Drop a layer's derived relief. */
   clearBevel(id: string): void;
+  /** Whether the layer has relief to remove (impasto or an old bevel). */
+  hasRelief(id: string): boolean;
   setDocumentPaper(paper: { grainId: string; scale?: number; strength: number } | undefined): void;
   setDocumentDpi(dpi: number): void;
   setNodeAnimMeta(id: string, meta: NodeAnimMeta): void;
@@ -323,6 +325,7 @@ export const setLayerMetallic = (id: string, strength: number) => handler?.setLa
 export const bevelFromAlpha = (id: string, opts?: { depth?: number; softness?: number }) =>
   handler?.bevelFromAlpha(id, opts);
 export const clearBevel = (id: string) => handler?.clearBevel(id);
+export const hasRelief = (id: string): boolean => handler?.hasRelief(id) ?? false;
 export const setDocumentPaper = (paper: { grainId: string; scale?: number; strength: number } | undefined) => handler?.setDocumentPaper(paper);
 export const setDocumentDpi = (dpi: number) => handler?.setDocumentDpi(dpi);
 export const setNodeAnimMeta = (id: string, meta: NodeAnimMeta) =>
