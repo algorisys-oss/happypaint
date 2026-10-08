@@ -52,6 +52,7 @@ const TOC = [
   ['fill-layers', 'Fill layers'],
   ['properties', 'Properties panel'],
   ['smart-filters', 'Smart filters'],
+  ['layer-styles', 'Layer styles (Blending Options)'],
   ['selections', 'Selections & transform'],
   ['adjustments', 'Adjustments & filters'],
   ['generate', 'Procedural FX (Render)'],
@@ -412,8 +413,12 @@ const Docs: Component = () => {
             brush</strong>, so you can tell which one is loaded without opening a
             panel. It shows the brush as saved; tweaks you make in the brush panel
             are not drawn into it. Next to it sit <strong>Size</strong>,{' '}
-            <strong>Opacity</strong> and the <strong>Stabilizer</strong>, each a
-            slider with a number you can click and type into. The Stabilizer
+            <strong>Opacity</strong>, <strong>Angle</strong> and the{' '}
+            <strong>Stabilizer</strong>, each a slider with a number you can click
+            and type into. Angle turns the brush tip, the same setting as Angle in
+            the brush panel; Shift+[ and Shift+] turn it 15° while you paint. It
+            is dimmed on a Mixer-style wet brush (Wet above 0), whose mixer ignores
+            it; Live watercolor and oil brushes use it. The Stabilizer
             slider is its own on/off switch: drag it above 0 to turn it on at that
             strength, or to 0 to turn it off. The curve button beside it toggles
             it and remembers the last strength.
@@ -647,7 +652,11 @@ const Docs: Component = () => {
             narrows as the water goes, then turns into a{' '}
             <strong>dry brush</strong> that catches only the ridges of a
             textured paper (press harder to reach into the valleys). Lift and
-            start a new stroke to reload. A <strong>💧 Dry</strong>{' '}
+            start a new stroke to reload. A Live brush paints with{' '}
+            <strong>its own tip</strong>: give one a Bristle or Chalk tip, a
+            flattened Roundness or an Angle in the brush editor and the wet
+            marks take that shape, turning with the stroke when the brush&rsquo;s
+            rotation follows its direction. A <strong>💧 Dry</strong>{' '}
             chip appears at the bottom of the canvas while paint is wet; tap it
             to settle everything at once. Next to it, the round{' '}
             <strong>tilt pad</strong> tips the canvas: drag the dot and wet
@@ -712,7 +721,7 @@ const Docs: Component = () => {
           <PropTable
             rows={[
               { k: 'Tip', v: 'The stamp’s shape: Round, Soft and Square are procedural (Hardness shapes their edge); the rest (Chalk, Spatter, Bristle, Leaf, Oil Daub, …) are image tips with their own texture. Picking a tip keeps the rest of the brush.' },
-              { k: 'Angle', v: 'Turns the tip, 0–360°, counter-clockwise like Photoshop (45° lays a flat nib along “/”). It adds to whatever the brush already follows, so on a brush with Tilt above 0 a tilted pen swings the nib with its lean. Set Tilt to 0 for a nib that stays put.' },
+              { k: 'Angle', v: 'Turns the tip, 0–360°, counter-clockwise like Photoshop (45° lays a flat nib along “/”). It adds to whatever the brush already follows, so on a brush with Tilt above 0 a tilted pen swings the nib with its lean. Set Tilt to 0 for a nib that stays put. Also in the top strip, and Shift+[ / Shift+] turn it 15° at a time.' },
               { k: 'Roundness', v: 'Flattens the tip into an ellipse or flat nib, 5–100%. The long side stays at the brush Size and only the short side thins, so Round becomes a calligraphy nib and Square a chisel. Works with image tips too. With Angle it gives thick-and-thin strokes from a mouse. Spacing follows the nib’s width along the stroke, so hairlines stay solid. No effect while Wet is above 0.' },
               { k: 'Spacing', v: 'Gap between stamps as a fraction of size (2–200%). Tight = a smooth solid line; wide = a dotted/stamped trail.' },
               { k: 'Hardness', v: 'Edge falloff (0–100). 0 is a soft airbrushed edge that fades to nothing; 100 is crisp.' },
@@ -1128,6 +1137,35 @@ const Docs: Component = () => {
               { k: 'Bake', v: 'Layer ⋯ ▸ Bake smart filters makes the filtered look the layer’s real pixels and removes the list (on a text or path layer this also turns it into pixels). Merge down bakes automatically; a PSD export writes the filtered pixels.' },
               { k: 'What can be one', v: 'Every colour adjustment, blur, sharpen/noise, distort, pixelate and stylize filter. Not the Render generators (clouds, fog, lens flare…) or Line Art — they create new content on a layer of their own.' },
               { k: 'Saving', v: 'The list saves with the drawing and in .happypaint files; older versions of the app open such a file without the filters.' },
+            ]}
+          />
+        </section>
+
+        <section id="layer-styles">
+          <h2>Layer styles (Blending Options)</h2>
+          <p>
+            Photoshop’s layer effects: an outline, shadows, glows and colour
+            overlays drawn from a layer’s own shape. They are settings, not
+            pixels, so they follow the art: paint, erase, move or transform the
+            layer and its stroke and shadow move with it, and you can change or
+            remove them at any time. Any paint, text or path layer can have them.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Open', v: 'Layer ⋯ ▸ Blending options…, or click the fx badge on a styled layer. The list on the left switches effects on and off; click a name to see its settings. Every change shows on the canvas as you make it. OK keeps them (one undo step), Cancel or Esc puts the layer back.' },
+              { k: 'Stroke', v: 'An outline of any width and colour, Outside, Inside or Center on the edge.' },
+              { k: 'Drop Shadow', v: 'The layer’s shape offset away from the light and softened. Angle is where the light comes from (120° = upper left, shadow down-right), Distance how far, Size how soft, Spread how much of the size stays solid.' },
+              { k: 'Inner Shadow', v: 'The same, cast inside the shape from its edge. Choke is its Spread.' },
+              { k: 'Outer / Inner Glow', v: 'A soft band of colour around the outside, or along the inside of the edge. Size is how far it reaches; Spread / Choke keeps more of it solid.' },
+              { k: 'Color Overlay', v: 'Paints the whole shape one colour, keeping its soft edges and transparency.' },
+              { k: 'Gradient Overlay', v: 'Paints the shape with a gradient: edit the stops on the bar, pick the style (Linear, Radial, Angle, Reflected, Diamond), angle and scale, or Reverse it. It spans the whole canvas.' },
+              { k: 'Fill opacity', v: 'Under Blending Options. Fades the layer’s own pixels but not its effects: at 0% only the stroke, glow and shadow show, which turns line art into an outline.' },
+              { k: 'Opacity and blend mode', v: 'The layer’s own Opacity and blend mode (Layers panel) apply to the layer and its effects together, so a Multiply layer multiplies its shadow too. A layer clipped to a styled layer is clipped to its styled shape, outline included.' },
+              { k: 'Painting on it', v: 'Allowed. Overlays colour new paint right away; the outline, glows and shadows catch up the moment the stroke lands.' },
+              { k: 'Copy / paste', v: 'Layer ⋯ ▸ Copy layer style, then Paste layer style on other layers: the quick way to give a whole expression sheet the same outline.' },
+              { k: 'Bake / clear', v: 'Layer ⋯ ▸ Bake layer style makes the effects the layer’s real pixels; Clear layer style removes them. Merge down bakes automatically, a PSD export writes the styled pixels, and PNG/JPEG exports show them as you see them.' },
+              { k: 'Not yet', v: 'Bevel & Emboss (with Contour and Texture), Satin and Pattern Overlay, and a blend mode per effect. Effects draw with their own soft falloff (Photoshop’s “Precise” technique) rather than a blur. Groups and Inherit-alpha layers show no effects yet.' },
+              { k: 'Saving', v: 'Styles save with the drawing and in .happypaint files; older versions of the app open such a file without them.' },
             ]}
           />
         </section>
@@ -1550,6 +1588,7 @@ const Docs: Component = () => {
                   { k: 'M / L / W', v: 'Rect select / Lasso / Magic wand.' },
                   { k: 'P / U', v: 'Pen (vector path) / Shape (line, ellipse, rectangle, polygon).' },
                   { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own brush, size and opacity.' },
+                  { k: 'Shift+[ / Shift+]', v: 'Brush angle −15° / +15°: turns the tip, shown on the canvas while it changes. No effect on a round tip unless it has Roundness below 100% or an image tip.' },
                   { k: 'F', v: 'Fill mode (silhouette) on/off.' },
                   { k: 'X / D', v: 'Swap foreground and background colour \u00b7 reset them to black on white.' },
                   { k: 'Alt+Backspace / Ctrl+Backspace', v: 'Fill the selection (or layer) with the foreground \u00b7 background colour.' },

@@ -90,6 +90,7 @@ describe('object-spec carriers', () => {
       adjustmentKind: /copy\.adjustmentKind =/,
       adjustmentParams: /copy\.adjustmentParams =/,
       filters: /copy\.filters =/,
+      styles: /copy\.styles =/,
       hasMask: /materializeMask\(copy,/,
       maskActive: /copy\.maskActive =/,
       maskEnabled: /copy\.maskEnabled =/,

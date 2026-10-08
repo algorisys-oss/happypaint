@@ -23,6 +23,34 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.196.0',
+    date: '2026-10-08',
+    title: 'Layer styles',
+    items: [
+      'Blending Options for any layer (Layer ⋯ ▸ Blending options…): Stroke, Drop and Inner Shadow, Outer and Inner Glow, Color and Gradient Overlay, and Fill opacity.',
+      'The effects follow your art: paint, erase or move the layer and its outline and shadow move with it. Change or remove them any time, or click the fx badge to reopen them.',
+      'Copy a layer style and paste it onto other layers to give a whole sheet the same outline.',
+    ],
+  },
+  {
+    version: '0.195.4',
+    date: '2026-10-08',
+    title: 'Brush angle at hand',
+    items: [
+      'Angle now sits in the top strip next to Size and Opacity: drag the little dial to turn the brush tip (Shift snaps to 15°, double-click resets), or type a number.',
+      'Shift+[ and Shift+] turn the tip 15° at a time while you paint, with the turned nib shown on the canvas.',
+    ],
+  },
+  {
+    version: '0.195.3',
+    date: '2026-10-08',
+    title: 'Live watercolor takes the brush tip',
+    items: [
+      'Live watercolor brushes now paint with their own tip. A Bristle or Chalk tip, a flattened Roundness or an Angle shapes the wet marks, and the tip turns with the stroke when the brush is set to follow direction.',
+      'On textured paper, live washes now granulate into the valleys of the paper instead of onto its ridges, as real pigment does.',
+    ],
+  },
+  {
     version: '0.195.2',
     date: '2026-10-08',
     title: 'Live watercolor feels more like a real brush',

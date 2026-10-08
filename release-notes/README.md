@@ -33,6 +33,9 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.196.0](0.196.0.md) — Layer styles (Blending Options)
+- [0.195.4](0.195.4.md) — Brush angle in the top strip
+- [0.195.3](0.195.3.md) — Live watercolor takes the brush tip
 - [0.195.2](0.195.2.md) — Live watercolor brushes run dry; damp paper shows
 - [0.195.1](0.195.1.md) — Untouched transforms no longer fade a soft selection
 - [0.195.0](0.195.0.md) — Soft selection

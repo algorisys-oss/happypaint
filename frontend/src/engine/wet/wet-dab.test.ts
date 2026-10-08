@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { dryBrush, dryGrainThreshold, wetDabAmounts, wetReservoir } from './wet-dab';
+import { dryBrush, dryGrainThreshold, wetDabAmounts, wetDabRotation, wetReservoir } from './wet-dab';
 import { WetClock } from './wet-renderer';
 
 describe('wetReservoir', () => {
@@ -124,5 +124,28 @@ describe('WetClock with level (MAX) deposits', () => {
     while (c.step() !== 'dry') steps++;
     expect(steps).toBeGreaterThan(90);
     expect(c.wet).toBe(false);
+  });
+});
+
+describe('wetDabRotation', () => {
+  const pen = { tiltX: 0.5, tiltY: 0.5, twist: 90 };
+  test('stroke-direction source follows the stroke, plus offset and static angle', () => {
+    expect(wetDabRotation({ source: 'angle', angle: 0, tiltStrength: 0 }, 1.2, pen)).toBeCloseTo(1.2, 9);
+    expect(wetDabRotation({ source: 'angle', offset: 0.3, angle: -0.5, tiltStrength: 0 }, 1.2, pen)).toBeCloseTo(1.0, 9);
+  });
+
+  test('twist source maps 0..360° onto a full turn', () => {
+    expect(wetDabRotation({ source: 'twist', angle: 0, tiltStrength: 0 }, 0, pen)).toBeCloseTo(Math.PI / 2, 9);
+    expect(wetDabRotation({ source: 'twist', angle: 0, tiltStrength: 0 }, 0, { twist: -90 })).toBeCloseTo(1.5 * Math.PI, 9);
+  });
+
+  test('default (tilt) source uses the azimuth only when tilt is on and present', () => {
+    expect(wetDabRotation({ angle: 0, tiltStrength: 0.5 }, 2, pen)).toBeCloseTo(Math.PI / 4, 9);
+    expect(wetDabRotation({ angle: 0, tiltStrength: 0 }, 2, pen)).toBe(0);
+    expect(wetDabRotation({ angle: 0.2, tiltStrength: 0.5 }, 2, {})).toBeCloseTo(0.2, 9);
+  });
+
+  test('none source keeps only the static angle', () => {
+    expect(wetDabRotation({ source: 'none', angle: 0.7, tiltStrength: 1 }, 2, pen)).toBeCloseTo(0.7, 9);
   });
 });

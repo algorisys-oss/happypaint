@@ -10,6 +10,8 @@ import { P3_GLSL, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
 import type { GradientShape, ResolvedStop } from '../utils/gradient';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
+import { StyleRenderer } from './styles/style-renderer';
+import { hasActiveStyles } from './styles/layer-styles';
 
 /**
  * Compositor — draws the document's visible layers onto the display canvas
@@ -916,6 +918,7 @@ export class Compositor {
     gl.enableVertexAttribArray(aPos);
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
+    this.styler = new StyleRenderer(gl);
   }
 
   /** Render the document to the default framebuffer. viewSize is in CSS px. */
@@ -1235,6 +1238,9 @@ export class Compositor {
   }>();
   private filterScratch: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number } | null = null;
   private filterEpoch = 0;
+  /** Layer styles (round 26): distance fields cached per layer, invalidated
+   *  with the smart-filter caches (same "any content change" signal). */
+  private styler!: StyleRenderer;
 
   /** Mark every smart-filter result stale, and free the caches of layers that
    *  weren't drawn since the last invalidation (deleted, or filters removed). */
@@ -1247,6 +1253,71 @@ export class Compositor {
       }
     }
     this.filterEpoch++;
+    this.styler.invalidate();
+  }
+
+  // ── Layer styles (round 26) ──
+
+  /** Does this layer composite through the styles pass? (Inherit-alpha layers
+   *  draw unstyled for now: their content is already clipped to the stack.) */
+  private styledLayer(layer: Layer): boolean {
+    return hasActiveStyles(layer.styles) && this.styler.available && !layer.inheritAlpha;
+  }
+
+  /** Make sure the layer's distance field reflects its pixels as they stand
+   *  (filters + mask, no live stroke — a stroke reaches the field on lift). */
+  private ensureStyleField(layer: Layer, doc: Size): void {
+    const s = layer.styles!;
+    if (this.styler.fieldFresh(layer.id, s, doc.width, doc.height)) return;
+    const src = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
+    this.styler.updateField(layer.id, s, src, doc.width, doc.height);
+    this.restoreQuadState();
+  }
+
+  /** `content` (masked) with the layer's styles drawn in, or `content` itself
+   *  for an unstyled layer. The field must be current (ensureStyleField). */
+  private styledTex(layer: Layer, content: WebGLTexture, doc: Size): WebGLTexture {
+    if (!this.styledLayer(layer)) return content;
+    const out = this.styler.render(layer.id, layer.styles!, content, doc.width, doc.height);
+    this.restoreQuadState();
+    return out;
+  }
+
+  /** The layer as it composites when idle: filters, relief, mask, styles. */
+  private maskedContent(layer: Layer, doc: Size): WebGLTexture {
+    if (this.styledLayer(layer)) this.ensureStyleField(layer, doc);
+    return this.styledTex(layer, this.applyMask(this.shadedLayerTex(layer, doc), layer, doc), doc);
+  }
+
+  private restoreQuadState(): void {
+    const gl = this.gl;
+    gl.bindVertexArray(this.vao);
+    gl.useProgram(this.program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.enable(gl.BLEND);
+  }
+
+  /**
+   * Bake: draw the layer's styled pixels into `fbo` (a doc-sized layer target).
+   * Styles are derived from the layer's own pixels WITHOUT its mask, so the
+   * mask still applies once to the result (not twice). Smart filters must be
+   * baked first (the engine does). Returns false when there's nothing to bake.
+   */
+  bakeStylesInto(layer: Layer, doc: Size, fbo: WebGLFramebuffer): boolean {
+    if (!hasActiveStyles(layer.styles) || !this.styler.available) return false;
+    const gl = this.gl;
+    const src = activeFilters(layer).length ? this.filteredTex(layer, doc) : layer.texture;
+    this.styler.updateField(layer.id, layer.styles!, src, doc.width, doc.height, true);
+    const out = this.styler.render(layer.id, layer.styles!, src, doc.width, doc.height);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.styler.outFramebuffer()!);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
+    gl.blitFramebuffer(0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    void out;
+    // The field now describes the unmasked pixels; let the next frame rebuild.
+    this.styler.forget(layer.id);
+    this.restoreQuadState();
+    return true;
   }
 
   /** Draw a layer's filtered pixels into `fbo` (a doc-sized layer target) —
@@ -1649,6 +1720,29 @@ export class Compositor {
     // preview), so it isn't an "active" stroke for this layer.
     const activeAny =
       stroke && stroke.layerId === layer.id && !(layer.alphaLock && stroke.erase);
+    // Styled layer: resolve the content exactly as the plain paths below would
+    // (live stroke, erase, alpha lock, mask edit), then draw the styles around
+    // it and composite the result once with the layer's own mode and opacity —
+    // so a Multiply layer multiplies its stroke and shadow too (spec rule 4).
+    if (this.styledLayer(layer)) {
+      this.ensureStyleField(layer, doc);
+      const live = activeAny && !stroke!.maskTarget;
+      let content: WebGLTexture;
+      if (activeAny && stroke!.maskTarget && layer.maskTexture && layer.maskEnabled !== false) {
+        const pmask = this.previewMask(layer, stroke!, doc);
+        content = this.applyMaskTex(this.shadedLayerTex(layer, doc), pmask, doc);
+      } else if (live && layer.alphaLock) {
+        content = this.applyMask(this.buildAlphaLockContent(layer, stroke!, doc), layer, doc);
+      } else if (live && stroke!.erase) {
+        content = this.applyMask(this.combineErasePreview(layer, stroke!, doc), layer, doc);
+      } else if (live) {
+        content = this.applyMask(this.buildLayerContent(layer, stroke!, doc), layer, doc);
+      } else {
+        content = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
+      }
+      this.compositeResult(this.styledTex(layer, content, doc), layer.blendMode, layer.opacity, target, doc);
+      return;
+    }
     // Mask edit in progress on this layer: the live stroke modifies the MASK, not
     // the colour. Composite the layer's own pixels through (mask ⊕ stroke). Only
     // the plain (non-inherit) case is preview-folded; inheritAlpha + mask edit is
@@ -1960,7 +2054,7 @@ export class Compositor {
       this.drawQuad(tex, DOC_SPACE_MATRIX, 1);
     } else {
       // Mask the base first (applyMask may rebind the FBO/program), then draw.
-      const baseTex = this.applyMask(this.shadedLayerTex(base, doc), base, doc);
+      const baseTex = this.maskedContent(base, doc);
       this.bindTarget(familyTarget, doc);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       this.drawQuad(baseTex, DOC_SPACE_MATRIX, 1);
@@ -2082,7 +2176,7 @@ export class Compositor {
         this.drawQuad(tex, DOC_SPACE_MATRIX, layer.opacity);
         continue;
       }
-      const ctex = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
+      const ctex = this.maskedContent(layer, doc);
       this.bindTarget(familyTarget, doc);
       clipBlend();
       this.drawQuad(ctex, DOC_SPACE_MATRIX, layer.opacity);
@@ -2388,6 +2482,7 @@ export class Compositor {
 
   dispose(): void {
     const gl = this.gl;
+    this.styler.dispose();
     for (const c of this.filterCache.values()) {
       gl.deleteFramebuffer(c.framebuffer);
       gl.deleteTexture(c.texture);

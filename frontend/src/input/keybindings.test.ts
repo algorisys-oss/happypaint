@@ -66,3 +66,19 @@ describe('Settings shortcut', () => {
     expect(formatCombo('ctrl+,')).toBe('Ctrl + ,');
   });
 });
+
+describe('Brush angle shortcut', () => {
+  // Artist round 26: turn the nib while painting without opening the panel.
+  test('Shift+[ / Shift+] (which arrive as { and }) turn the brush angle', () => {
+    expect(eventToCombo(key('{', { shift: true }))).toBe('{');
+    expect(eventToCombo(key('}', { shift: true }))).toBe('}');
+    expect(ACTION_BY_ID['brush-angle-down'].defaults).toContain('{');
+    expect(ACTION_BY_ID['brush-angle-up'].defaults).toContain('}');
+    expect(ACTION_BY_ID['brush-angle-up'].category).toBe('Brush');
+  });
+
+  test('plain [ and ] stay brush size', () => {
+    expect(ACTION_BY_ID['brush-size-down'].defaults).toEqual(['[']);
+    expect(ACTION_BY_ID['brush-size-up'].defaults).toEqual([']']);
+  });
+});

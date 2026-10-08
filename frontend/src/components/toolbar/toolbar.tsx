@@ -631,6 +631,29 @@ const BrushControls: Component = () => {
           />
           <span class="toolbar__value">{Math.round(brushState.opacity * 100)}%</span>
         </label>
+        <label class="brush-panel__row" data-tip="Tip angle — turns the tip (added to pen tilt or stroke direction when the brush follows them). Shift+[ / Shift+] turn it 15°">
+          <span class="brush-panel__name">Angle</span>
+          <input
+            type="range"
+            min="0"
+            max="360"
+            value={Math.round(brushState.tipAngleDeg)}
+            onInput={(e) => setTipAngleDeg(Number(e.currentTarget.value))}
+          />
+          <span class="toolbar__value">{Math.round(brushState.tipAngleDeg)}°</span>
+        </label>
+        <Show when={wetBypass() && brushState.tipAngleDeg !== 0}>
+          <p class="brush-section__note">
+            Wet is above 0, so the wet mixer shapes its own dab and ignores
+            Angle. Set Wet to 0 to use it.
+          </p>
+        </Show>
+        <Show when={!wetBypass() && tiltTurnsNib()}>
+          <p class="brush-section__note">
+            Tilt is above 0, so a tilted pen turns this nib with its lean. Set
+            Tilt to 0 for a fixed nib.
+          </p>
+        </Show>
         <label class="brush-panel__row" data-tip="How the stroke blends into the layer">
           <span class="brush-panel__name">Blend</span>
           <select
@@ -656,17 +679,6 @@ const BrushControls: Component = () => {
             )}
           </For>
         </div>
-        <label class="brush-panel__row" data-tip="Tip angle — turns the tip (added to pen tilt or stroke direction when the brush follows them)">
-          <span class="brush-panel__name">Angle</span>
-          <input
-            type="range"
-            min="0"
-            max="360"
-            value={Math.round(brushState.tipAngleDeg)}
-            onInput={(e) => setTipAngleDeg(Number(e.currentTarget.value))}
-          />
-          <span class="toolbar__value">{Math.round(brushState.tipAngleDeg)}°</span>
-        </label>
         <label class="brush-panel__row" data-tip="Tip roundness — flattens the tip into an ellipse or flat nib (100% = unchanged; the long side stays at the brush size)">
           <span class="brush-panel__name">Roundness</span>
           <input
@@ -678,16 +690,10 @@ const BrushControls: Component = () => {
           />
           <span class="toolbar__value">{Math.round(brushState.tipRoundness * 100)}%</span>
         </label>
-        <Show when={wetBypass() && (brushState.tipRoundness < 1 || brushState.tipAngleDeg !== 0)}>
+        <Show when={wetBypass() && brushState.tipRoundness < 1}>
           <p class="brush-section__note">
-            Angle and Roundness shape the tip stamp; while Wet is above 0 the wet
-            mixer shapes its own dab and ignores them. Set Wet to 0 to use them.
-          </p>
-        </Show>
-        <Show when={!wetBypass() && tiltTurnsNib()}>
-          <p class="brush-section__note">
-            Tilt is above 0, so a tilted pen turns this nib with its lean. Set
-            Tilt to 0 for a fixed nib.
+            Roundness shapes the tip stamp; while Wet is above 0 the wet mixer
+            shapes its own dab and ignores it. Set Wet to 0 to use it.
           </p>
         </Show>
         <Show when={isColorTip(brushState.tipId)}>

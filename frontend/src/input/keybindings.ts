@@ -34,6 +34,8 @@ export type ActionId =
   | 'tool-select-wand'
   | 'brush-size-down'
   | 'brush-size-up'
+  | 'brush-angle-down'
+  | 'brush-angle-up'
   | 'toggle-fill-shape'
   | 'color-swap'
   | 'color-reset'
@@ -118,6 +120,11 @@ export const KEY_ACTIONS: KeyAction[] = [
   },
   { id: 'brush-size-down', label: 'Brush size down', category: 'Brush', defaults: ['['] },
   { id: 'brush-size-up', label: 'Brush size up', category: 'Brush', defaults: [']'] },
+  // Shift+[ / Shift+] arrive as '{' / '}' on a US layout (eventToCombo keeps the
+  // symbol). Down turns the nib clockwise, up counter-clockwise, matching the
+  // Angle slider's Photoshop convention.
+  { id: 'brush-angle-down', label: 'Brush angle −15°', category: 'Brush', defaults: ['{'] },
+  { id: 'brush-angle-up', label: 'Brush angle +15°', category: 'Brush', defaults: ['}'] },
   { id: 'toggle-fill-shape', label: 'Fill mode (silhouette)', category: 'Brush', defaults: ['f'] },
   // Photoshop/Krita: X swaps the pair, D resets it to black-on-white. Both keys
   // were free (only ctrl+x / ctrl+d were taken, by cut and deselect).

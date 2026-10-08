@@ -4,6 +4,7 @@ import type { TextSpec } from './text/text-renderer';
 import type { PathSpec } from './stroke/bezier-path';
 import type { PanelSpec } from './panel/panel-meta';
 import type { LayerOverflow } from './layer-overflow';
+import type { LayerStyles } from './styles/layer-styles';
 
 /**
  * Layer — a single paintable bitmap, stored as a GPU texture with a
@@ -152,6 +153,13 @@ export interface Layer {
    * Bake to make the result the pixels.
    */
   filters?: SmartFilter[];
+  /**
+   * Layer styles (round 26; Photoshop's Blending Options): stroke, shadows,
+   * glows, overlays and Fill opacity, derived from the layer's alpha at
+   * composite time (engine/styles/). A recipe, never pixels: Bake makes them
+   * pixels, merge-down bakes them.
+   */
+  styles?: LayerStyles;
   texture: WebGLTexture;
   framebuffer: WebGLFramebuffer;
   /**

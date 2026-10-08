@@ -50,6 +50,7 @@ import HelpDialog from '../components/help-dialog/help-dialog';
 import OnboardingTour from '../components/onboarding-tour/onboarding-tour';
 import LayerPanel from '../components/layer-panel/layer-panel';
 import SettingsDialog from '../components/settings-dialog/settings-dialog';
+import LayerStyleHost from '../components/layer-styles/layer-style-dialog';
 import {
   combosFor,
   settingsState,
@@ -96,9 +97,11 @@ import {
   setSize,
   setStabilizer,
   setStabilizerAmount,
+  setTipAngleDeg,
 } from '../state/brush-store';
 import { resolveBrush } from '../components/brush-panel/brush-groups-section';
 import { brushThumbnail } from '../components/brush-panel/brush-thumbnail';
+import AngleDial from '../components/brush-panel/angle-dial';
 import type { BrushSettings } from '../engine/brush/brush-presets';
 import Spline from 'lucide-solid/icons/spline';
 import PenTool from 'lucide-solid/icons/pen-tool';
@@ -250,6 +253,7 @@ async function applyLoadedDoc(
       adjustmentKind: n.adjustmentKind,
       adjustmentParams: n.adjustmentParams,
       filters: n.filters,
+      styles: n.styles,
       maskEnabled: n.maskEnabled,
     };
     if (n.children) {
@@ -968,6 +972,36 @@ const Editor: Component = () => {
                         onInput={(e) => setOpacity(fieldNumber(e.currentTarget.value) / 100)}
                       />
                     </label>
+                    {/* Tip angle (artist round 26): turned while painting, so it
+                        sits with Size and Opacity rather than only in the panel.
+                        A dial, not a slider: a slider here cost 172px and wrapped
+                        the topbar on 1366px laptops. Dimmed while Wet > 0: the
+                        wet mixer ignores it. */}
+                    <div
+                      class="toolbar__control editor__angle-control"
+                      classList={{ 'is-inert': brushState.wetness > 0 }}
+                      data-tip={
+                        brushState.wetness > 0
+                          ? 'Brush angle — no effect while Wet is above 0 (the wet mixer shapes its own dab)'
+                          : 'Brush angle — drag the dial (Shift snaps 15°, double-click resets) or Shift+[ · Shift+]'
+                      }
+                    >
+                      Angle
+                      <AngleDial
+                        label="Brush angle"
+                        value={brushState.tipAngleDeg}
+                        onChange={setTipAngleDeg}
+                      />
+                      <input
+                        class="toolbar__value toolbar__value--edit"
+                        type="number"
+                        min="0"
+                        max="360"
+                        aria-label="Brush angle in degrees"
+                        value={Math.round(brushState.tipAngleDeg)}
+                        onInput={(e) => setTipAngleDeg(fieldNumber(e.currentTarget.value))}
+                      />
+                    </div>
                     <button
                       class="button button--icon editor__stab-toggle"
                       classList={{ 'is-active': brushState.stabilizer }}
@@ -1433,6 +1467,8 @@ const Editor: Component = () => {
             <Show when={uiState.settingsOpen}>
               <SettingsDialog />
             </Show>
+
+            <LayerStyleHost />
 
             <Show when={exportOpen()}>
               <div

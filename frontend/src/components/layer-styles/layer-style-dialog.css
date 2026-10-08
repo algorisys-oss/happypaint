@@ -1,0 +1,184 @@
+/* Layer Style dialog (round 26). A clear backdrop, not a dimmed one: the art
+   has to stay readable while the effects are tuned on it. */
+.layer-style-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-left: max(16px, 6vw);
+}
+
+.layer-style {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 1rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+  text-align: left;
+}
+
+.layer-style__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.layer-style__title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.layer-style__layer {
+  color: var(--fg-muted);
+  font-size: 0.85rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-style__body {
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+  gap: 0.9rem;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.layer-style__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  padding-right: 0.5rem;
+}
+.layer-style__item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.4rem;
+  border-radius: 6px;
+  background: none;
+  border: 0;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+.layer-style__item.is-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.layer-style__item-name {
+  flex: 1;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.layer-style__page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  overflow-y: auto;
+  min-width: 0;
+}
+.layer-style__page-title {
+  margin: 0 0 0.2rem;
+  font-size: 0.95rem;
+}
+.layer-style__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  color: var(--fg-muted);
+}
+.layer-style__field--row {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+.layer-style__label {
+  flex: none;
+  width: 5.5rem;
+}
+.layer-style__field--row input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+.layer-style__field select {
+  flex: 1;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.25rem 0.4rem;
+  font: inherit;
+}
+.layer-style__field input[type='color'] {
+  width: 2.6rem;
+  height: 1.6rem;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: none;
+}
+.layer-style__num {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  color: var(--fg-muted);
+}
+.layer-style__num input {
+  width: 3.4rem;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.15rem 0.3rem;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.layer-style__check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+}
+.layer-style__note {
+  margin: 0.2rem 0 0;
+  color: var(--fg-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+/* Phones: list above the page, full width. */
+@media (max-width: 600px) {
+  .layer-style-backdrop {
+    padding-left: 0;
+    justify-content: center;
+    align-items: flex-end;
+  }
+  .layer-style__body {
+    grid-template-columns: 1fr;
+  }
+  .layer-style__list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 0 0 0.5rem;
+    max-height: 7rem;
+  }
+}

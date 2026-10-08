@@ -5,11 +5,12 @@ import type { SymmetryTransform } from './brush/brush-engine';
 import { applyTransform } from './brush/symmetry';
 import type { BrushSettings } from './brush/brush-presets';
 import { getPreset } from './brush/brush-presets';
+import { tipAngleRadOf, tipRoundnessOf } from './brush/tip-form';
 import { pigmentOpacity } from './brush/paint-medium';
 import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
-import { WetRenderer, WetClock, SIM_DT_MS, type WetDab } from './wet/wet-renderer';
-import { dryBrush, dryGrainThreshold, wetDabAmounts, wetReservoir } from './wet/wet-dab';
+import { WetRenderer, WetClock, SIM_DT_MS, type WetDab, type WetTip } from './wet/wet-renderer';
+import { dryBrush, dryGrainThreshold, wetDabAmounts, wetDabRotation, wetReservoir, type WetTipForm } from './wet/wet-dab';
 import { HeightRenderer, type HeightDab } from './wet/height-renderer';
 import { bevelFieldFromAlpha, DEFAULT_BEVEL, type BevelOptions } from './wet/bevel-field';
 import { encodeHeightPng } from './wet/height-codec';
@@ -30,6 +31,7 @@ import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tile
 import { getGrain, grainTile } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
+import { cloneStyles, hasActiveStyles, hasStyles, sanitizeStyles, type LayerStyles } from './styles/layer-styles';
 import {
   boundsOfPoints,
   clampRenderRect,
@@ -170,6 +172,8 @@ export interface InitialNode {
   adjustmentParams?: AdjustmentParams;
   /** Smart filter stack (paint layers). */
   filters?: SmartFilter[];
+  /** Layer styles (round 26). */
+  styles?: LayerStyles;
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -263,6 +267,19 @@ interface NodeLoc {
 
 /** Plain node metadata snapshot for the UI (no GPU resources). */
 /** The plain smudge tool's brush shape (see `beginSmudge`). */
+/**
+ * A live wet stroke's tip, as plain data (it is recorded for replay): the
+ * brush's tip id, static Roundness / Angle, rotation source and tilt strength
+ * — the same knobs the dry stamp turns its nib with.
+ */
+export interface WetStrokeTip {
+  tipId: string;
+  roundness?: number;
+  angleDeg?: number;
+  rotation?: { source?: string; offset?: number };
+  tiltStrength?: number;
+}
+
 export interface SmudgeDab {
   /** Brush hardness 0..0.98 — the smear's edge for auto (round/square) tips. */
   hardness: number;
@@ -334,6 +351,8 @@ export interface LayerMeta {
   adjustmentParams?: AdjustmentParams;
   /** Smart filter stack (round 21). */
   filters?: SmartFilter[];
+  /** Layer styles (round 26). */
+  styles?: LayerStyles;
 }
 
 /** Serialized node for persistence (children ⇒ group, png ⇒ paint layer). */
@@ -383,6 +402,8 @@ export interface SerializedNode {
   adjustmentParams?: AdjustmentParams;
   /** Smart filter stack (paint layers). */
   filters?: SmartFilter[];
+  /** Layer styles (round 26). */
+  styles?: LayerStyles;
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -446,6 +467,8 @@ export interface FileLayerData {
   adjustmentParams?: AdjustmentParams;
   /** Smart filter stack (paint layers). */
   filters?: SmartFilter[];
+  /** Layer styles (round 26). */
+  styles?: LayerStyles;
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;
@@ -3090,6 +3113,11 @@ export class PaintEngine {
     last: { x: number; y: number } | null;
     /** Path length so far (px): the brush's reservoir empties with it. */
     travel: number;
+    /** The brush's tip (null = the classic round disc) and how it turns. */
+    tip: WetTip | null;
+    tipForm: WetTipForm | null;
+    /** Last stroke direction (radians), held through sub-pixel moves. */
+    dirAngle: number;
   } | null = null;
   /** Live wet session on a layer (deposits not yet dried into history). */
   private wetSession: {
@@ -3178,6 +3206,7 @@ export class PaintEngine {
     color: Rgb,
     symmetry?: SymmetryTransform[],
     impasto = 0,
+    tip?: WetStrokeTip,
   ): void {
     if (this.contextLost || this.interactionActive) return;
     if (this.activeStroke || this.smudgeState || this.transformState || this.wetStroke) return;
@@ -3247,9 +3276,11 @@ export class PaintEngine {
       transforms: symmetry && symmetry.length > 0 ? symmetry : null,
       last: null,
       travel: 0,
+      ...this.resolveWetTip(tip),
+      dirAngle: 0,
     };
     this.depositWetDabs([p]);
-    this.record('beginWet', { first, size, fluid, color, symmetry, impasto });
+    this.record('beginWet', { first, size, fluid, color, symmetry, impasto, tip });
   }
 
   continueWetStroke(points: StampPoint[]): void {
@@ -3267,6 +3298,27 @@ export class PaintEngine {
     this.record('endWet', {});
     this.wetStroke = null;
     // No history here — the session commits as one entry when it dries.
+  }
+
+  /**
+   * The live dab's tip (v0.195.3): image tips shape every dab through the
+   * deposit shaders; auto tips (round, square…) resolve to no texture and keep
+   * the radial disc, squashed by roundness. A plain round tip with no angle
+   * resolves to null — exactly the pre-v0.195.3 path, so old recordings (no
+   * `tip`) and the round presets replay unchanged.
+   */
+  private resolveWetTip(tip: WetStrokeTip | undefined): { tip: WetTip | null; tipForm: WetTipForm | null } {
+    if (!tip) return { tip: null, tipForm: null };
+    const image = tip.tipId ? this.brushEngine.tipTexture(tip.tipId) : null;
+    const roundness = tipRoundnessOf({ tipRoundness: tip.roundness });
+    const form: WetTipForm = {
+      source: tip.rotation?.source,
+      offset: tip.rotation?.offset,
+      angle: tipAngleRadOf({ tipAngleDeg: tip.angleDeg }),
+      tiltStrength: tip.tiltStrength ?? 0,
+    };
+    if (!image && roundness >= 1) return { tip: null, tipForm: null }; // a disc can't turn
+    return { tip: { texture: image?.texture ?? null, rgba: !!image?.rgba, roundness }, tipForm: form };
   }
 
   /** Turn sampled stamps into water+pigment dabs (with symmetry) and deposit. */
@@ -3318,12 +3370,16 @@ export class PaintEngine {
         dirX = dx / dl;
         dirY = dy / dl;
       } // zero-length segment: keep the previous direction
+      // Tip direction holds through sub-pixel moves (an atan2 of near-zero
+      // motion snaps to 0 and flicks the nib sideways — the mixer's rule).
+      if (dl > 0.25) ws.dirAngle = Math.atan2(dy, dx);
+      const rot = ws.tipForm ? wetDabRotation(ws.tipForm, ws.dirAngle, stamp) : 0;
       px = stamp.x;
       py = stamp.y;
       const vx = dirX * speed;
       const vy = dirY * speed;
-      const push = (x: number, y: number, pvx: number, pvy: number) => {
-        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy, rewet, dry, grainThr });
+      const push = (x: number, y: number, pvx: number, pvy: number, prot: number) => {
+        dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy, rewet, dry, grainThr, rot: prot });
         if (ws.impasto > 0) heightDabs.push({ x, y, radius, amount: ws.impasto * 0.12 * (0.4 + 0.6 * p) });
         s.bounds.minX = Math.min(s.bounds.minX, x - radius - 2);
         s.bounds.minY = Math.min(s.bounds.minY, y - radius - 2);
@@ -3336,10 +3392,12 @@ export class PaintEngine {
           // points), so mirrored strokes shove their paint the mirrored way.
           const t = applyTransform(tf, stamp.x, stamp.y);
           const t2 = applyTransform(tf, stamp.x + vx, stamp.y + vy);
-          push(t.x, t.y, t2.x - t.x, t2.y - t.y);
+          // The nib turns with its copy: transform the tip's axis too.
+          const t3 = applyTransform(tf, stamp.x + Math.cos(rot), stamp.y + Math.sin(rot));
+          push(t.x, t.y, t2.x - t.x, t2.y - t.y, ws.tipForm ? Math.atan2(t3.y - t.y, t3.x - t.x) : 0);
         }
       } else {
-        push(stamp.x, stamp.y, vx, vy);
+        push(stamp.x, stamp.y, vx, vy, rot);
       }
     }
     ws.last = { x: px, y: py };
@@ -3348,6 +3406,7 @@ export class PaintEngine {
     this.wetRenderer.deposit(
       dabs,
       layer ? { texture: layer.texture, framebuffer: layer.framebuffer } : undefined,
+      ws.tip,
     );
     if (heightDabs.length > 0) this.heightRenderer.stamp(s.layerId, heightDabs);
     // Dabs set water levels (MAX blend), so the largest one bounds the paper.
@@ -3639,7 +3698,8 @@ export class PaintEngine {
       case 'beginWet':
         this.beginWetStroke(a.first as StampPoint, a.size as number,
           a.fluid as { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean }, a.color as Rgb,
-          a.symmetry as SymmetryTransform[] | undefined, (a.impasto as number | undefined) ?? 0);
+          a.symmetry as SymmetryTransform[] | undefined, (a.impasto as number | undefined) ?? 0,
+          a.tip as WetStrokeTip | undefined);
         break;
       case 'continueWet': this.continueWetStroke(a.points as StampPoint[]); break;
       case 'endWet': this.endWetStroke(); break;
@@ -3722,6 +3782,8 @@ export class PaintEngine {
       case 'selectFromMask': this.selectFromMask(a.id as string, (a.mode as SelMode | undefined) ?? 'replace'); break;
       case 'setSmartFilters': this.setSmartFilters(a.id as string, a.filters as SmartFilter[]); break;
       case 'bakeSmartFilters': this.bakeSmartFilters(a.id as string); break;
+      case 'setLayerStyles': this.setLayerStyles(a.id as string, sanitizeStyles(a.styles)); break;
+      case 'bakeLayerStyles': this.bakeLayerStyles(a.id as string); break;
       case 'selectFromPaths': this.selectFromPaths(a.id as string, a.mode as SelMode); break;
       case 'fillPathsOnto': this.fillPathsOnto(a.id as string, a.targetId as string, a.color as Rgb, a.opacity as number); break;
       case 'maskFromPaths': this.maskFromPaths(a.id as string, a.targetId as string); break;
@@ -3833,6 +3895,7 @@ export class PaintEngine {
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
       adjustmentParams: isGroup(n) ? undefined : n.adjustmentParams,
       filters: isGroup(n) ? undefined : n.filters,
+      styles: isGroup(n) ? undefined : n.styles,
     });
     return this.doc.layers.map(meta);
   }
@@ -5097,6 +5160,132 @@ export class PaintEngine {
     this.layersChanged();
   }
 
+  // ── Layer styles (round 26: Photoshop's Blending Options) ──
+
+  /** A layer that can carry styles: any pixel, text or path layer, not a
+   *  group or an adjustment/fill layer (those have no pixels of their own). */
+  private styleLayer(id: string): Layer | null {
+    const layer = this.paintLayerById(id);
+    if (!layer || isAdjustmentLayer(layer)) return null;
+    return layer;
+  }
+
+  /** The styles as they were when a live edit began (see previewLayerStyles). */
+  private styleEditBefore: { layerId: string; styles: LayerStyles | undefined } | null = null;
+
+  /**
+   * Replace a layer's styles — the one undoable path (the dialog's OK, a
+   * toggle, Clear). Undefined clears them. The pixels never change, so the
+   * history entry is just the two recipes.
+   */
+  setLayerStyles(id: string, styles: LayerStyles | undefined): void {
+    if (this.contextLost) return;
+    const layer = this.styleLayer(id);
+    if (!layer) return;
+    const after = styles && hasStyles(styles) ? cloneStyles(styles) : undefined;
+    const from =
+      this.styleEditBefore?.layerId === id ? this.styleEditBefore.styles : cloneStyles(layer.styles);
+    this.styleEditBefore = null;
+    this.record('setLayerStyles', { id, styles: after ?? null });
+    const apply = (v: LayerStyles | undefined) => {
+      layer.styles = cloneStyles(v);
+      this.layersChanged();
+    };
+    apply(after);
+    this.history.push({ bytes: 512, undo: () => apply(from), redo: () => apply(after) });
+  }
+
+  /** Show changed styles WITHOUT history — the dialog's live preview. The next
+   *  `setLayerStyles` (OK) or `cancelLayerStylePreview` (Cancel) ends it. */
+  previewLayerStyles(id: string, styles: LayerStyles | undefined): void {
+    if (this.contextLost) return;
+    const layer = this.styleLayer(id);
+    if (!layer) return;
+    if (this.styleEditBefore?.layerId !== id) {
+      this.styleEditBefore = { layerId: id, styles: cloneStyles(layer.styles) };
+    }
+    layer.styles = cloneStyles(styles);
+    // Styles change how the layer looks, not its pixels: no cache to drop,
+    // just a redraw (the distance field re-checks its reach itself).
+    this.options.onNeedsRender?.();
+    this.emitLayers();
+  }
+
+  /** Abandon a live edit: back to the styles from before it. */
+  cancelLayerStylePreview(id: string): void {
+    const s = this.styleEditBefore;
+    if (!s || s.layerId !== id) return;
+    this.styleEditBefore = null;
+    const layer = this.styleLayer(id);
+    if (!layer) return;
+    layer.styles = s.styles;
+    this.layersChanged();
+  }
+
+  /**
+   * Bake: the styled result becomes the layer's pixels and the styles are
+   * dropped — Photoshop's Rasterize ▸ Layer Style. Smart filters bake first
+   * (styles are drawn around the filtered pixels). One undo step for all.
+   */
+  bakeLayerStyles(id: string): void {
+    if (this.contextLost || this.interactionActive) return;
+    const layer = this.styleLayer(id);
+    if (!layer || !layer.styles) return;
+    if (!hasActiveStyles(layer.styles)) {
+      // Nothing visible to bake (all effects off): just drop the recipe.
+      this.setLayerStyles(id, undefined);
+      return;
+    }
+    if (layer.filters?.length) {
+      this.history.transact(() => {
+        this.bakeSmartFilters(id);
+        this.bakeLayerStyles(id);
+      });
+      return;
+    }
+    this.record('bakeLayerStyles', { id });
+    const rect = this.fullRect();
+    const before = this.readLayerRegion(layer, rect);
+    const stylesBefore = cloneStyles(layer.styles);
+    // Render into a scratch first: the bake reads the layer's own texture.
+    const gl = this.gl;
+    const tex = createTexture(gl, this.doc.width, this.doc.height);
+    const fbo = createFramebuffer(gl, tex);
+    try {
+      if (!this.compositor.bakeStylesInto(layer, this.doc, fbo)) return;
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, layer.framebuffer);
+      gl.blitFramebuffer(0, 0, this.doc.width, this.doc.height, 0, 0, this.doc.width, this.doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    } finally {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+    const after = this.readLayerRegion(layer, rect);
+    layer.styles = undefined;
+    // Baked pixels on a text/path layer would be lost to the next re-rasterize.
+    const specs = cloneObjectSpecs(layer);
+    const hadSpecs = hasObjectSpecs(specs);
+    if (hadSpecs) clearObjectSpecs(layer);
+    const region = this.buildRegionEntry(layer, rect, before, after);
+    this.history.push({
+      bytes: region.bytes,
+      undo: () => {
+        region.undo();
+        layer.styles = cloneStyles(stylesBefore);
+        if (hadSpecs) setObjectSpecs(layer, specs);
+        this.layersChanged();
+      },
+      redo: () => {
+        region.redo();
+        layer.styles = undefined;
+        if (hadSpecs) clearObjectSpecs(layer);
+        this.layersChanged();
+      },
+    });
+    this.layersChanged();
+  }
+
   // ── Path operations (round 21: Photoshop's path menu) ──
 
   /**
@@ -6335,6 +6524,7 @@ export class PaintEngine {
     // Smart filters are part of how the layer looks — a copy has them too,
     // deep-copied so the two stacks edit independently.
     copy.filters = source.filters ? (JSON.parse(JSON.stringify(source.filters)) as SmartFilter[]) : undefined;
+    copy.styles = cloneStyles(source.styles);
   }
 
   /**
@@ -6368,6 +6558,7 @@ export class PaintEngine {
         props.adjustmentParams = JSON.parse(JSON.stringify(node.adjustmentParams)) as AdjustmentParams;
       }
       if (node.filters) props.filters = JSON.parse(JSON.stringify(node.filters)) as SmartFilter[];
+      if (node.styles) props.styles = cloneStyles(node.styles);
       let rect: Rect | null = null;
       let pixels: Uint8Array | Float32Array | null = null;
       if (!node.adjustmentKind) {
@@ -7011,6 +7202,15 @@ export class PaintEngine {
       });
       return;
     }
+    // Styles too (round 26): they are part of how each layer looks.
+    if (upper.styles || below.styles) {
+      this.history.transact(() => {
+        if (upper.styles) this.bakeLayerStyles(upper.id);
+        if (below.styles) this.bakeLayerStyles(below.id);
+        this.mergeDown(id);
+      });
+      return;
+    }
     this.record('mergeDown', { id });
     const lower = below;
     const parentId = loc.parent?.id ?? null;
@@ -7299,7 +7499,8 @@ export class PaintEngine {
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         ...animMetaOf(node), ...labelMetaOf(node),
-        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters, maskPng,
+        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters,
+        styles: node.styles, maskPng,
         maskEnabled: node.maskEnabled,
       };
       // A fill layer exported for another app (PSD) goes out as its pixels:
@@ -7321,7 +7522,10 @@ export class PaintEngine {
       // Adjustment layers carry no pixels — persist just the recipe.
       if (node.adjustmentKind) return base;
       const baked = opts.bakeFilters ? this.readFilteredPixels(node) : null;
-      if (baked) base.filters = undefined;
+      if (baked) {
+        base.filters = undefined;
+        base.styles = undefined;
+      }
       const pixels = baked ?? this.readLayerRegion(node, this.fullRect());
       const rect = contentBounds(pixels, w, h);
       if (!rect) return base; // empty layer — no bbox/png (mask, if any, still saved)
@@ -7355,6 +7559,7 @@ export class PaintEngine {
       adjustmentKind: layer.adjustmentKind,
       adjustmentParams: layer.adjustmentParams,
       filters: layer.filters,
+      styles: layer.styles,
       tiles,
       maskTiles,
       maskEnabled: layer.maskEnabled,
@@ -7406,7 +7611,8 @@ export class PaintEngine {
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
         ...animMetaOf(node), ...labelMetaOf(node),
-        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters, maskTiles,
+        adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters,
+        styles: node.styles, maskTiles,
         maskEnabled: node.maskEnabled,
       };
       // Adjustment layers carry no pixels — persist just the recipe.
@@ -7682,6 +7888,7 @@ export class PaintEngine {
         layer.adjustmentParams = s.adjustmentParams ?? defaultParams(s.adjustmentKind);
       }
       if (s.filters && s.filters.length > 0) layer.filters = s.filters;
+      if (s.styles && !s.adjustmentKind) layer.styles = sanitizeStyles(s.styles);
       if (s.tilePrime && s.tilePrime.length > 0) {
         // The loaded pixels came from exactly these tiles — prime the save
         // cache so the first autosave after open re-encodes nothing.
@@ -8657,12 +8864,17 @@ export class PaintEngine {
   /** A layer's pixels with its smart filters applied (full canvas), or null
    *  when it has none to run. */
   private readFilteredPixels(layer: Layer): Uint8Array | Float32Array | null {
-    if (!layer.filters?.length) return null;
+    const styled = hasActiveStyles(layer.styles);
+    if (!layer.filters?.length && !styled) return null;
     const gl = this.gl;
     const tex = createTexture(gl, this.doc.width, this.doc.height);
     const fbo = createFramebuffer(gl, tex);
     try {
-      if (!this.compositor.bakeFilteredInto(layer, this.doc, fbo)) return null;
+      // Styles are drawn around the filtered pixels, so their bake covers both.
+      const ok = styled
+        ? this.compositor.bakeStylesInto(layer, this.doc, fbo)
+        : this.compositor.bakeFilteredInto(layer, this.doc, fbo);
+      if (!ok) return null;
       return this.readLayerRegion({ ...layer, framebuffer: fbo }, this.fullRect());
     } finally {
       gl.deleteFramebuffer(fbo);

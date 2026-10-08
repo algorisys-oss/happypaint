@@ -184,14 +184,17 @@ in vec2 a_corner;              // unit quad
 in vec4 a_dab;                 // cx, cy (doc px), radius, amount
 in vec4 a_color;               // STRAIGHT pigment rgb, unused w
 in vec2 a_gate;                // dry-brush strength, paper-height threshold
+in float a_rot;                // tip rotation (radians); 0 for drag/lift
 uniform vec2 u_docSize;
 out vec2 v_local;
 out vec2 v_docUv;
 out float v_amount;
 out vec4 v_color;
 out vec2 v_gate;
+out vec2 v_rot;                // cos/sin of a_rot
 void main() {
   v_local = a_corner;
+  v_rot = vec2(cos(a_rot), sin(a_rot));
   v_amount = a_dab.w;
   v_color = a_color;
   v_gate = a_gate;
@@ -221,6 +224,29 @@ float dryGate(vec2 docUv, vec2 gate) {
 }
 `;
 
+// Brush tip (v0.195.3): live dabs take the brush's own tip — image mask,
+// static roundness, rotation — instead of a plain disc. The quad spans the
+// tip's long side, so rotating/flattening inside it never clips. Same local
+// frame and sampling as the mixer's textured dab (smudge-renderer.ts). Auto
+// tips (u_tipMode 0) keep the classic radial falloff, now squashed by
+// roundness.
+const TIP_GLSL = `
+uniform sampler2D u_tip;       // tip mask (R8, or RGBA colour tip: coverage in .a)
+uniform float u_tipMode;       // 1.0 = image tip
+uniform float u_tipRGBA;
+uniform float u_tipRound;      // minor/major, 1 = round
+float tipCoverage(vec2 local, vec2 rot, float soft) {
+  vec2 tl = vec2(local.x * rot.x + local.y * rot.y, -local.x * rot.y + local.y * rot.x);
+  tl.y /= max(u_tipRound, 0.05);
+  if (u_tipMode > 0.5) {
+    if (abs(tl.x) > 1.0 || abs(tl.y) > 1.0) return 0.0;
+    vec4 tx = texture(u_tip, tl * 0.5 + 0.5);
+    return u_tipRGBA > 0.5 ? tx.a : tx.r;
+  }
+  return 1.0 - smoothstep(soft, 1.0, length(tl));
+}
+`;
+
 const DEPOSIT_WATER_FRAG = `#version 300 es
 precision highp float;
 in vec2 v_local;
@@ -228,11 +254,12 @@ in vec2 v_docUv;
 in float v_amount;
 in vec4 v_color;
 in vec2 v_gate;
+in vec2 v_rot;
 out vec4 outColor;
 ${DRY_GATE_GLSL}
+${TIP_GLSL}
 void main() {
-  float d = length(v_local);
-  float cov = (1.0 - smoothstep(0.55, 1.0, d)) * v_amount * dryGate(v_docUv, v_gate);
+  float cov = tipCoverage(v_local, v_rot, 0.55) * v_amount * dryGate(v_docUv, v_gate);
   // MAX blend, red only (v0.195.2): a dab raises the paper TO its water level.
   // Additive deposits piled up under the dense dab spacing, so every stroke
   // saturated the clamp and a tap barely wet the paper.
@@ -248,13 +275,14 @@ in vec2 v_docUv;
 in float v_amount;
 in vec4 v_color;
 in vec2 v_gate;
+in vec2 v_rot;
 out vec4 outColor;
 ${SRGB_GLSL}
 ${PIGMENT_GLSL}
 ${DRY_GATE_GLSL}
+${TIP_GLSL}
 void main() {
-  float d = length(v_local);
-  float cov = (1.0 - smoothstep(0.45, 1.0, d)) * v_amount * dryGate(v_docUv, v_gate);
+  float cov = tipCoverage(v_local, v_rot, 0.45) * v_amount * dryGate(v_docUv, v_gate);
   // KM at deposit: pre-mix the dab's colour with the wet paint already under
   // it, weighted by their masses — painting yellow INTO wet blue makes green
   // right away instead of linearly repainting toward yellow. Dabs then stack
@@ -422,10 +450,12 @@ vec2 settleRate(float w, vec2 uv, vec2 texel) {
   // a dark ring at every mid-stroke pause (patchy strokes, harsh edges).
   dc *= 1.0 + ${EDGE_SETTLE.toFixed(2)} * front * (1.0 - wetLocal);
   // Granulation: heavy pigment lodges in the paper tooth — a signed swing
-  // around the average, so valleys collect extra pigment and ridges shed it
-  // (the speckled wash look). Same rate in both passes by construction.
+  // around the average, so valleys (LOW grain; high = ridge, as the dry-media
+  // tooth reads it) collect extra pigment and ridges shed it (the speckled
+  // wash look). Same rate in both passes by construction. v0.195.3 flipped
+  // the sign: it used to settle on the ridges.
   if (u_paperStrength > 0.0) {
-    dc *= 1.0 + u_paperStrength * ${GRAN_SWING.toFixed(2)} * (paperAt(uv, texel) * 2.0 - 1.0);
+    dc *= 1.0 + u_paperStrength * ${GRAN_SWING.toFixed(2)} * (1.0 - paperAt(uv, texel) * 2.0);
   }
   return vec2(clamp(dc, 0.0, 1.0), front);
 }`;
@@ -463,7 +493,7 @@ void main() {
   // density modulation (valleys collect, ridges shed). Suspension is
   // discarded after a force-dry, so per-pixel conservation isn't at stake —
   // exactly FORCE_RIM's contract.
-  s *= 1.0 + u_force * u_paperStrength * ${GRAN_SWING.toFixed(2)} * (paperAt(uv, u_texel) * 2.0 - 1.0);
+  s *= 1.0 + u_force * u_paperStrength * ${GRAN_SWING.toFixed(2)} * (1.0 - paperAt(uv, u_texel) * 2.0);
   s = clamp(s, 0.0, 1.0);
   s.rgb = min(s.rgb, vec3(s.a)); // keep premultiplied-valid after the boost
   outColor = s;
@@ -681,6 +711,17 @@ export interface WetDab {
   /** Dry-brush strength (0 = off) and the paper height it must reach. */
   dry?: number;
   grainThr?: number;
+  /** Tip rotation (radians, y-down doc space); 0 = unrotated. */
+  rot?: number;
+}
+
+/** The stroke's tip for the deposit passes (see TIP_GLSL). */
+export interface WetTip {
+  /** Image tip mask, or null for an auto (round) tip. */
+  texture: WebGLTexture | null;
+  rgba: boolean;
+  /** Static roundness, minor/major (1 = round). */
+  roundness: number;
 }
 
 export class WetRenderer {
@@ -727,6 +768,10 @@ export class WetRenderer {
     strength: WebGLUniformLocation | null;
     texel: WebGLUniformLocation | null;
     origin: WebGLUniformLocation | null;
+    tip: WebGLUniformLocation | null;
+    tipMode: WebGLUniformLocation | null;
+    tipRGBA: WebGLUniformLocation | null;
+    tipRound: WebGLUniformLocation | null;
   }[] = [];
   private uDragSimDoc: WebGLUniformLocation | null = null;
   private uDragSimUnder: WebGLUniformLocation | null = null;
@@ -787,7 +832,7 @@ export class WetRenderer {
   private docW = 0;
   private docH = 0;
 
-  private static readonly DAB_FLOATS = 10; // cx, cy, radius, amount, r, g, b, pad, dry, grainThr
+  private static readonly DAB_FLOATS = 11; // cx, cy, radius, amount, r, g, b, pad, dry, grainThr, rot
   private static readonly DAB_BATCH = 256;
   private dabData = new Float32Array(WetRenderer.DAB_BATCH * WetRenderer.DAB_FLOATS);
 
@@ -819,6 +864,10 @@ export class WetRenderer {
       strength: gl.getUniformLocation(program, 'u_paperStrength'),
       texel: gl.getUniformLocation(program, 'u_paperTexel'),
       origin: gl.getUniformLocation(program, 'u_simOrigin'),
+      tip: gl.getUniformLocation(program, 'u_tip'),
+      tipMode: gl.getUniformLocation(program, 'u_tipMode'),
+      tipRGBA: gl.getUniformLocation(program, 'u_tipRGBA'),
+      tipRound: gl.getUniformLocation(program, 'u_tipRound'),
     }));
     this.uDragSimDoc = gl.getUniformLocation(this.dragSimProgram, 'u_docSize');
     this.uDragSimUnder = gl.getUniformLocation(this.dragSimProgram, 'u_under');
@@ -899,6 +948,12 @@ export class WetRenderer {
       const dabLoc = gl.getAttribLocation(prog, 'a_dab');
       const colLoc = gl.getAttribLocation(prog, 'a_color');
       const gateLoc = gl.getAttribLocation(prog, 'a_gate');
+      const rotLoc = gl.getAttribLocation(prog, 'a_rot');
+      if (rotLoc >= 0) {
+        gl.enableVertexAttribArray(rotLoc);
+        gl.vertexAttribPointer(rotLoc, 1, gl.FLOAT, false, stride, 40);
+        gl.vertexAttribDivisor(rotLoc, 1);
+      }
       if (dabLoc >= 0) {
         gl.enableVertexAttribArray(dabLoc);
         gl.vertexAttribPointer(dabLoc, 4, gl.FLOAT, false, stride, 0);
@@ -1220,6 +1275,8 @@ export class WetRenderer {
     dabs: WetDab[],
     /** Active layer, required when any dab lifts (rewet > 0). */
     layer?: { texture: WebGLTexture; framebuffer: WebGLFramebuffer },
+    /** The stroke's tip; absent = the classic round disc. */
+    tip?: WetTip | null,
   ): void {
     if (!this.active || dabs.length === 0) return;
     const gl = this.gl;
@@ -1381,6 +1438,11 @@ export class WetRenderer {
     // snapshot on unit 1).
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.paperTex ?? this.fallbackPaper);
+    // Tip mask on unit 3 (bound to the fallback when unused, so the sampler
+    // never points at nothing).
+    const tipTex = tip?.texture ?? null;
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, tipTex ?? this.fallbackPaper);
     gl.activeTexture(gl.TEXTURE0);
     for (const loc of this.depositPaperLocs) {
       gl.useProgram(loc.program);
@@ -1388,6 +1450,10 @@ export class WetRenderer {
       gl.uniform1f(loc.strength, this.paperStrength);
       gl.uniform1f(loc.texel, this.paperTexel);
       gl.uniform2f(loc.origin, ox, oy);
+      gl.uniform1i(loc.tip, 3);
+      gl.uniform1f(loc.tipMode, tipTex ? 1 : 0);
+      gl.uniform1f(loc.tipRGBA, tipTex && tip?.rgba ? 1 : 0);
+      gl.uniform1f(loc.tipRound, Math.min(1, Math.max(0.05, tip?.roundness ?? 1)));
     }
     gl.bindVertexArray(this.dabVao);
     for (let start = 0; start < dabs.length; start += WetRenderer.DAB_BATCH) {
@@ -1410,6 +1476,7 @@ export class WetRenderer {
         this.dabData[o + 7] = 0;
         this.dabData[o + 8] = d.dry ?? 0;
         this.dabData[o + 9] = d.grainThr ?? 0;
+        this.dabData[o + 10] = d.rot ?? 0;
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.dabBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.dabData.subarray(0, n * WetRenderer.DAB_FLOATS));

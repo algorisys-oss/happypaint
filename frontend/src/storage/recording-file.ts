@@ -52,6 +52,7 @@ interface ManifestNode {
   adjustmentKind?: FileLayerData['adjustmentKind'];
   adjustmentParams?: FileLayerData['adjustmentParams'];
   filters?: FileLayerData['filters'];
+  styles?: FileLayerData['styles'];
   bbox?: FileLayerData['bbox'];
   chunk?: ChunkRef;
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. */
@@ -101,7 +102,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
-      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters,
+      adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
       metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n),
     };
     if (n.png && n.bbox) {
@@ -167,7 +168,7 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
           blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
           alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
-          adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters,
+          adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
           metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n),
           bbox: n.bbox, png: slice(n.chunk),
           maskPng: slice(n.mask), heightPng: slice(n.height),

@@ -104,8 +104,17 @@ import type { GestureSink, PaintSink } from '../../input/pointer-router';
 import { createPointerRouter } from '../../input/pointer-router';
 import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
-import { brushState, effectiveBrush, setSize, toolBrushes, toolOpacities, toolSizes } from '../../state/brush-store';
+import {
+  brushState,
+  effectiveBrush,
+  setSize,
+  setTipAngleDeg,
+  toolBrushes,
+  toolOpacities,
+  toolSizes,
+} from '../../state/brush-store';
 import { tipAngleRadOf, tipRoundnessOf } from '../../engine/brush/tip-form';
+import { DIAL_SNAP_DEG } from '../../utils/angle-dial';
 import { getTip } from '../../engine/brush/brush-tips';
 import { tipOutlinePath } from '../../engine/brush/tip-outline';
 import { pigmentBody } from '../../engine/brush/paint-medium';
@@ -1947,6 +1956,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       bakeSmartFilters: (id) => {
         engine.bakeSmartFilters(id);
+        markDirty();
+      },
+      setLayerStyles: (id, styles) => {
+        engine.setLayerStyles(id, styles);
+        markDirty();
+      },
+      previewLayerStyles: (id, styles) => engine.previewLayerStyles(id, styles),
+      cancelLayerStylePreview: (id) => engine.cancelLayerStylePreview(id),
+      bakeLayerStyles: (id) => {
+        engine.bakeLayerStyles(id);
         markDirty();
       },
       flushSaves: async () => {
@@ -5698,7 +5717,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             blow: eb.fluid.blow,
             oil: eb.fluid.oil,
           };
-          engine.beginWetStroke(fp, eb.size, fluid, hexToRgb01(hex), strokeSymmetry(), eb.impasto?.depth ?? 0);
+          // The brush's own tip shapes the live dabs (v0.195.3).
+          const tip = {
+            tipId: eb.tipId,
+            roundness: eb.tipRoundness,
+            angleDeg: eb.tipAngleDeg,
+            rotation: eb.dynamics?.rotation
+              ? { source: eb.dynamics.rotation.source, offset: eb.dynamics.rotation.offset }
+              : undefined,
+            tiltStrength: eb.tiltStrength,
+          };
+          engine.beginWetStroke(fp, eb.size, fluid, hexToRgb01(hex), strokeSymmetry(), eb.impasto?.depth ?? 0, tip);
           pushRecent(hex);
           markDirty();
           return;
@@ -6938,6 +6967,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         case 'brush-size-up':
           if (!brushy) return;
           setSize(brushState.size * 1.2);
+          break;
+        case 'brush-angle-down':
+          if (!brushy) return;
+          setTipAngleDeg(brushState.tipAngleDeg - DIAL_SNAP_DEG);
+          break;
+        case 'brush-angle-up':
+          if (!brushy) return;
+          setTipAngleDeg(brushState.tipAngleDeg + DIAL_SNAP_DEG);
           break;
         case 'zoom-in':
           zoomAt(center, 1.25, viewSize());

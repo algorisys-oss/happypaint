@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { FileLayerData } from '../engine/paint-engine';
 import { decodeHappyPaint, encodeHappyPaint, type HappyPaintMeta } from './happypaint-file';
+import { defaultEffect } from '../engine/styles/layer-styles';
 
 /**
  * The native `.happypaint` container, round-tripped headlessly.
@@ -328,6 +329,32 @@ describe('smart filters survive the file', () => {
   test('a layer without filters gains no key', async () => {
     const out = await roundTrip([leaf('a')]);
     expect(out.nodes[0].filters).toBeUndefined();
+  });
+});
+
+/**
+ * Layer styles (round 26) are a recipe like smart filters: dropping them would
+ * reopen a stroked, shadowed layer as bare pixels with no error.
+ */
+describe('layer styles survive the file', () => {
+  const styles = {
+    fillOpacity: 0.4,
+    effects: [
+      { ...defaultEffect('stroke'), size: 5, color: '#112233', position: 'center' as const },
+      { ...defaultEffect('drop-shadow'), enabled: false },
+      defaultEffect('gradient-overlay'),
+    ],
+  };
+
+  test('every effect comes back with its settings, off ones included', async () => {
+    const out = await roundTrip([leaf('a', { styles })]);
+    expect(out.nodes[0].styles).toEqual(styles);
+  });
+
+  test('inside a group too, and an unstyled layer gains no key', async () => {
+    const out = await roundTrip([group('g', [leaf('a', { styles }), leaf('b')])]);
+    expect(out.nodes[0].children![0].styles).toEqual(styles);
+    expect(out.nodes[0].children![1].styles).toBeUndefined();
   });
 });
 

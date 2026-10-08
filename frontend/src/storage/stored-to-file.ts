@@ -88,6 +88,7 @@ export function storedNodeToFile(
   if (node.adjustmentKind) out.adjustmentKind = node.adjustmentKind;
   if (node.adjustmentParams) out.adjustmentParams = node.adjustmentParams;
   if (node.filters?.length) out.filters = node.filters;
+  if (node.styles) out.styles = node.styles;
   if (node.panel) out.panel = node.panel;
 
   if (node.children) out.children = node.children.map((c) => storedNodeToFile(c, docWidth, docHeight));

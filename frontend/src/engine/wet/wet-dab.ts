@@ -81,3 +81,39 @@ export function wetDabAmounts(
     rewet: (fluid.rewet ?? 0) * (0.35 + 0.65 * p) * 0.08,
   };
 }
+
+/** The brush's tip orientation knobs, as the dry stamp reads them. */
+export interface WetTipForm {
+  /** Dynamics rotation source; absent = pen-tilt azimuth (the dry default). */
+  source?: 'angle' | 'twist' | 'none' | string;
+  /** Fixed offset added to the source (radians). */
+  offset?: number;
+  /** Static tip angle (radians, y-down; see tipAngleRadOf). */
+  angle: number;
+  /** Pen-tilt strength; 0 = tilt never turns the tip. */
+  tiltStrength: number;
+}
+
+/**
+ * A live dab's tip rotation (radians), matching the dry stamp's
+ * `BrushEngine.orientation`: the rotation source (stroke direction, barrel
+ * twist, pen-tilt azimuth, or none) plus its offset and the static tip angle.
+ * Random jitter/spin are left out — the sim is deterministic per recorded
+ * stroke, and a live wash has no use for a scattered nib.
+ */
+export function wetDabRotation(
+  form: WetTipForm,
+  dirAngle: number,
+  p: { twist?: number; tiltX?: number; tiltY?: number },
+): number {
+  let rot = 0;
+  if (form.source === 'angle') rot = dirAngle;
+  else if (form.source === 'twist') rot = ((((p.twist ?? 0) % 360) + 360) % 360) / 360 * Math.PI * 2;
+  else if (form.source !== 'none') {
+    const tx = p.tiltX ?? 0;
+    const ty = p.tiltY ?? 0;
+    if (form.tiltStrength > 0 && Math.hypot(tx, ty) >= 1e-4) rot = Math.atan2(ty, tx);
+  }
+  if (form.offset) rot += form.offset;
+  return rot + form.angle;
+}

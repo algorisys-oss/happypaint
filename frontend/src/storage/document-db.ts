@@ -1,5 +1,6 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode, LayerColor, SmartFilter } from '../engine/layer';
+import type { LayerStyles } from '../engine/styles/layer-styles';
 import type { StoredSavedSelection } from '../engine/selection/saved-selection';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
@@ -82,6 +83,8 @@ export interface StoredNode {
   adjustmentParams?: AdjustmentParams;
   /** Smart filter stack (round 21; additive — older readers ignore it). */
   filters?: SmartFilter[];
+  /** Layer styles (round 26; additive — older readers ignore them). */
+  styles?: LayerStyles;
   /** Panel/frame spec (docs/manga-spec.md P6); groups only. The clip mask is
    *  DERIVED from the outline and never stored — only the recipe travels. */
   panel?: PanelSpec;

@@ -1,4 +1,5 @@
 import type { SmartFilter } from '../engine/layer';
+import type { LayerStyles } from '../engine/styles/layer-styles';
 import { createStore, reconcile } from 'solid-js/store';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { LayerMeta } from '../engine/paint-engine';
@@ -99,6 +100,12 @@ export interface DocumentHandler {
   /** Replace a layer's smart-filter stack (one undo step) / bake it into the pixels. */
   setSmartFilters(id: string, filters: SmartFilter[]): void;
   bakeSmartFilters(id: string): void;
+  /** Layer styles (round 26): commit (one undo step; undefined clears), live
+   *  preview without history, cancel the preview, bake into the pixels. */
+  setLayerStyles(id: string, styles: LayerStyles | undefined): void;
+  previewLayerStyles(id: string, styles: LayerStyles | undefined): void;
+  cancelLayerStylePreview(id: string): void;
+  bakeLayerStyles(id: string): void;
   /** Write this document for the last time before the editor loads another
    *  one into the global stores; no autosave after it. False = the save failed. */
   leaveDocument(): Promise<boolean>;
@@ -385,6 +392,11 @@ export const flushSaves = (): Promise<void> => handler?.flushSaves() ?? Promise.
 export const fillsReady = (): boolean => handler?.fillsReady() ?? true;
 export const setSmartFilters = (id: string, filters: SmartFilter[]): void => handler?.setSmartFilters(id, filters);
 export const bakeSmartFilters = (id: string): void => handler?.bakeSmartFilters(id);
+export const setLayerStyles = (id: string, styles: LayerStyles | undefined): void => handler?.setLayerStyles(id, styles);
+export const previewLayerStyles = (id: string, styles: LayerStyles | undefined): void =>
+  handler?.previewLayerStyles(id, styles);
+export const cancelLayerStylePreview = (id: string): void => handler?.cancelLayerStylePreview(id);
+export const bakeLayerStyles = (id: string): void => handler?.bakeLayerStyles(id);
 
 /**
  * Leaving the open document for another one (round 21: switching files could

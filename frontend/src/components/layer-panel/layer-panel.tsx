@@ -56,6 +56,8 @@ import {
   rasterizePathLayer,
   setSmartFilters,
   bakeSmartFilters,
+  bakeLayerStyles,
+  setLayerStyles,
   rasterizeTextLayer,
   selectLayerOpaque,
   setActiveLayer,
@@ -118,6 +120,8 @@ import { ADJUSTMENT_LABELS, ADJUSTMENT_SECTIONS, adjustmentSectionOf, adjustment
 import { gradientState } from '../../state/gradient-store';
 import { backgroundHex, currentHex } from '../../state/color-store';
 import { toolState } from '../../state/tool-store';
+import { hasActiveStyles, hasStyles } from '../../engine/styles/layer-styles';
+import { copyLayerStyle, openLayerStyle, pasteLayerStyle, styleClipboard } from '../../state/layer-style-store';
 import { revealColorPanel, revealPropertiesPanel } from '../../state/reveal-color-panel';
 import { defaultEnds, fillParamsFromTool } from '../../utils/gradient-fill';
 import { drawFillThumb } from '../color-picker/gradient-preview';
@@ -998,6 +1002,21 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
             {node().name}
           </span>
         </Show>
+        <Show when={hasStyles(node().styles)}>
+          <button
+            class="button button--icon button--bare layer-row__fx"
+            classList={{ 'is-off': !hasActiveStyles(node().styles) }}
+            title="Layer style — click to edit (stroke, shadows, glows, overlays)"
+            aria-label="Edit layer style"
+            onClick={(e) => {
+              e.stopPropagation();
+              setActiveLayer(node().id);
+              openLayerStyle(node().id);
+            }}
+          >
+            fx
+          </button>
+        </Show>
         <Show when={isLayer()}>
           <button
             class="button button--icon button--bare layer-row__toggle"
@@ -1273,6 +1292,41 @@ const LayerMenu: Component = () => {
                     label="Bake smart filters"
                     onSelect={() => bakeSmartFilters(node().id)}
                   />
+                </Show>
+                {/* Layer styles (round 26) — Photoshop's Blending Options and
+                    its Copy / Paste / Clear / Rasterize Layer Style. */}
+                <Show when={node().kind === 'layer' && !node().adjustmentKind}>
+                  <MenuItem
+                    icon={<span class="layer-menu__fx">fx</span>}
+                    label={hasStyles(node().styles) ? 'Edit layer style…' : 'Blending options…'}
+                    onSelect={() => openLayerStyle(node().id)}
+                  />
+                  <Show when={hasStyles(node().styles)}>
+                    <MenuItem
+                      icon={<Copy size={ICON} />}
+                      label="Copy layer style"
+                      onSelect={() => copyLayerStyle(node().id)}
+                    />
+                  </Show>
+                  <Show when={styleClipboard()}>
+                    <MenuItem
+                      icon={<ClipboardPaste size={ICON} />}
+                      label="Paste layer style"
+                      onSelect={() => pasteLayerStyle(node().id)}
+                    />
+                  </Show>
+                  <Show when={hasStyles(node().styles)}>
+                    <MenuItem
+                      icon={<Sparkles size={ICON} />}
+                      label="Bake layer style"
+                      onSelect={() => bakeLayerStyles(node().id)}
+                    />
+                    <MenuItem
+                      icon={<X size={ICON} />}
+                      label="Clear layer style"
+                      onSelect={() => setLayerStyles(node().id, undefined)}
+                    />
+                  </Show>
                 </Show>
                 <MenuItem
                   icon={<ClipboardCopy size={ICON} />}
