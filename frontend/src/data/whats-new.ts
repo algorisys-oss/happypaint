@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.198.0',
+    date: '2026-10-08',
+    title: 'Wash fill',
+    items: [
+      'Fill tool → Wash: tap an area and a live watercolour wash spreads out from where you tapped, flows around anything in the way, then blooms, granulates into the paper and dries.',
+      'The wash stays inside your line art, while it is wet and after it dries. Tap an empty layer above the lines: it finds the area in everything you can see.',
+      'Water, Pigment, Graded (fades out across the area), Soft edge and Speed shape it.',
+    ],
+  },
+  {
     version: '0.197.0',
     date: '2026-10-08',
     title: 'Ten real papers',

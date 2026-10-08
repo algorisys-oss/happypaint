@@ -26,7 +26,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['B', 'Brush'],
       ['E', 'Eraser'],
-      ['G', 'Fill (bucket)'],
+      ['G', 'Fill (bucket) — tick Tone for a screentone, Wash for a live watercolour wash'],
       ['I', 'Eyedropper — drag the canvas to sample a colour (the toolbar pipette latches the same tool)'],
       ['V  (or Ctrl/⌘ + T)', 'Move / Transform — flip, rotate, scale, distort, warp. Ctrl+T only works in the installed app; browsers keep it for New Tab'],
       ['Move past the canvas edge', 'Nothing is deleted — the part outside is kept and comes back when you move it back or grow the canvas'],

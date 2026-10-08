@@ -202,6 +202,8 @@ import {
   isSelectTool,
   setFillTolerance,
   toggleFillTone,
+  toggleFillWash,
+  setWash,
   setLiquifyMode,
   setLiquifyStrength,
   setSelectMode,
@@ -2691,6 +2693,49 @@ const Toolbar: Component<{
           />
           Tone
         </label>
+        <label class="toolbar__control" data-tip="Flood a watercolour wash that spreads from where you tap, then blooms and dries">
+          <input
+            type="checkbox"
+            checked={toolState.fillWash}
+            onChange={(e) => toggleFillWash(e.currentTarget.checked)}
+          />
+          Wash
+        </label>
+        <Show when={toolState.fillWash}>
+          {(() => {
+            const slider = (key: 'water' | 'pigment' | 'grade' | 'soft' | 'speed', label: string, tip: string) => (
+              <label class="toolbar__control" data-tip={tip}>
+                {label}
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  aria-label={`Wash ${label.toLowerCase()}`}
+                  value={Math.round(toolState.wash[key] * 100)}
+                  onInput={(e) => setWash({ [key]: Number(e.currentTarget.value) / 100 })}
+                />
+                <span class="toolbar__value">{Math.round(toolState.wash[key] * 100)}</span>
+              </label>
+            );
+            return (
+              <>
+                {slider('water', 'Water', 'How wet the wash is: wetter spreads and blooms more')}
+                {slider('pigment', 'Pigment', 'How strong the colour is at the tap')}
+                {slider('grade', 'Graded', 'Fade the wash out towards the far side of the area (a graded wash)')}
+                {slider('soft', 'Soft', 'Feather the wash inside the edge of the area')}
+                {slider('speed', 'Speed', 'How fast the wash spreads')}
+                <label class="toolbar__control" data-tip="Find the area in everything you can see (line art on another layer), not only this layer">
+                  <input
+                    type="checkbox"
+                    checked={toolState.wash.sampleAll}
+                    onChange={(e) => setWash({ sampleAll: e.currentTarget.checked })}
+                  />
+                  All layers
+                </label>
+              </>
+            );
+          })()}
+        </Show>
       </Show>
 
       <Show when={isSelectTool(toolState.tool) || selectionState.active}>

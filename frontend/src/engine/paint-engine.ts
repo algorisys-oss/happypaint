@@ -9,7 +9,8 @@ import { tipAngleRadOf, tipRoundnessOf } from './brush/tip-form';
 import { pigmentOpacity } from './brush/paint-medium';
 import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
-import { WetRenderer, WetClock, SIM_DT_MS, type WetDab, type WetTip } from './wet/wet-renderer';
+import { WetRenderer, WetClock, SIM_DT_MS, type WashBand, type WetDab, type WetTip } from './wet/wet-renderer';
+import { washField } from './wet/wash-field';
 import { dryBrush, dryGrainThreshold, wetDabAmounts, wetDabRotation, wetReservoir, type WetTipForm } from './wet/wet-dab';
 import { HeightRenderer, type HeightDab } from './wet/height-renderer';
 import { bevelFieldFromAlpha, DEFAULT_BEVEL, type BevelOptions } from './wet/bevel-field';
@@ -280,6 +281,28 @@ interface NodeLoc {
  * brush's tip id, static Roundness / Angle, rotation source and tilt strength
  * — the same knobs the dry stamp turns its nib with.
  */
+/** Wash fill settings (Fill tool, Wash mode; v0.198.0). */
+export interface WashFillOptions {
+  /** Colour match 0..1 and grow (px), as the Fill tool. */
+  tolerance: number;
+  grow?: number;
+  /** Match the visible picture rather than the active layer. */
+  sampleAll?: boolean;
+  /** Wetness 0..1, pigment (alpha of one coat at the tap) 0..1. */
+  water: number;
+  pigment: number;
+  /** 0 = flat wash; 1 = graded to nothing at the far side. */
+  grade: number;
+  /** Feather inside the region's edge (px). */
+  soft: number;
+  /** Front speed (px per sim step). */
+  speed: number;
+}
+
+/** px the wash front starts before the tap / runs past the far edge, so its
+ *  24-px ramp and 6-px paper jitter cover everything. */
+const WASH_MARGIN = 32;
+
 export interface WetStrokeTip {
   tipId: string;
   roundness?: number;
@@ -3134,6 +3157,13 @@ export class PaintEngine {
     /** Last stroke direction (radians), held through sub-pixel moves. */
     dirAngle: number;
   } | null = null;
+  /** A spreading wash fill: the front's position (px from the tap). */
+  private washFill: {
+    from: number;
+    end: number;
+    speed: number;
+    band: WashBand;
+  } | null = null;
   /** Live wet session on a layer (deposits not yet dried into history). */
   private wetSession: {
     layerId: string;
@@ -3340,6 +3370,115 @@ export class PaintEngine {
     return { tip: { texture: image?.texture ?? null, rgba: !!image?.rgba, roundness }, tipForm: form };
   }
 
+  /**
+   * Wash fill (v0.198.0): tap a region and flood it with a watercolour wash
+   * that spreads out from the tap through the live wet sim, then blooms,
+   * granulates and dries like a brushed wash. The region is a contiguous
+   * colour match (the active layer, or the visible picture with `sampleAll`),
+   * inside the selection, grown by `grow` px. The front advances `speed` px
+   * per sim step, and the sim steps are what replay records, so a recorded
+   * wash reproduces exactly. The session commits as one undo step when it
+   * dries, like any wet paint. Returns false when nothing can be filled.
+   */
+  beginWashFill(point: { x: number; y: number }, color: Rgb, opts: WashFillOptions): boolean {
+    if (this.contextLost || this.interactionActive) return false;
+    if (this.activeStroke || this.smudgeState || this.transformState || this.wetStroke) return false;
+    if (!this.wetRenderer.supported) return false;
+    const layer = this.activeLayer();
+    if (!layer || !layer.visible || layer.locked || layer.alphaLock) return false;
+    if (isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return false;
+    if (layer.maskActive && layer.maskTexture) return false;
+    const { width: w, height: h } = this.doc;
+    const sx = Math.floor(point.x);
+    const sy = Math.floor(point.y);
+    if (sx < 0 || sy < 0 || sx >= w || sy >= h) return false;
+    // One session per layer and medium (a wash is watercolour). Dry the other
+    // one FIRST: its dry is recorded, so it must precede this wash in a
+    // replay, and settling it changes the pixels the region is found in.
+    if (this.wetSession && (this.wetSession.layerId !== layer.id || this.wetSession.oil)) this.dryWet();
+    const pixels = opts.sampleAll ? this.readCompositePixels() : this.readLayerRegion(layer, this.fullRect());
+    const mask = this.colorMatchMask(pixels, sx, sy, opts.tolerance, this.selectionBase, true);
+    if (!mask) return false;
+    // Grow (4-connected dilation, inside the selection) so the wash tucks
+    // under anti-aliased line art, like the Fill tool's Grow.
+    const sel = this.selectionBase;
+    for (let g = 0; g < Math.max(0, Math.round(opts.grow ?? 0)); g++) {
+      const add: number[] = [];
+      for (let i = 0; i < mask.length; i++) {
+        if (mask[i]) continue;
+        if (sel && !sel[i]) continue;
+        const x = i % w;
+        if ((x > 0 && mask[i - 1]) || (x < w - 1 && mask[i + 1]) || (i >= w && mask[i - w]) || (i < mask.length - w && mask[i + w])) add.push(i);
+      }
+      for (const i of add) mask[i] = 1;
+    }
+    const field = washField(mask, w, h, sx, sy, { weight: sel });
+    if (!field || field.count < 4) return false;
+
+    this.record('beginWashFill', { point, color, opts });
+    const rect = { x: field.x0, y: field.y0, width: field.x1 - field.x0, height: field.y1 - field.y0 };
+    if (!this.wetRenderer.ensure(w, h, rect)) return false;
+    if (!this.wetSession) {
+      this.wetRenderer.setOilMode(false);
+      this.wetSession = {
+        layerId: layer.id,
+        oil: false,
+        beforeFull: this.readLayerRegion(layer, this.fullRect()),
+        bounds: { minX: field.x0, minY: field.y0, maxX: field.x1, maxY: field.y1 },
+        timeAcc: 0,
+        lastNow: null,
+      };
+    } else {
+      const b = this.wetSession.bounds;
+      b.minX = Math.min(b.minX, field.x0);
+      b.minY = Math.min(b.minY, field.y0);
+      b.maxX = Math.max(b.maxX, field.x1);
+      b.maxY = Math.max(b.maxY, field.y1);
+    }
+    this.wetRenderer.setWashField(field);
+    const water = Math.min(1, Math.max(0, opts.water));
+    this.washFill = {
+      from: -WASH_MARGIN,
+      end: field.maxDist + WASH_MARGIN,
+      speed: Math.max(0.5, opts.speed),
+      band: {
+        from: 0,
+        to: 0,
+        level: 0.5 + 2 * water,
+        pigment: Math.min(1, Math.max(0, opts.pigment)),
+        soft: Math.max(0, opts.soft),
+        grade: Math.min(1, Math.max(0, opts.grade)),
+        maxDist: field.maxDist,
+        // Scene-linear docs paint in linear light, like a wet stroke.
+        color: isFloatColor(this.gl) ? rgbToLinear(color) : color,
+      },
+    };
+    this.options.onNeedsRender?.();
+    return true;
+  }
+
+  /** A wash fill is still spreading. */
+  get washFillActive(): boolean {
+    return this.washFill !== null;
+  }
+
+  /** Lay the next band of the wash fill (called once per sim step). */
+  private advanceWashFill(): void {
+    const wf = this.washFill;
+    if (!wf) return;
+    const to = wf.from + wf.speed;
+    this.wetRenderer.depositWash({ ...wf.band, from: wf.from, to });
+    this.wetClock.depositWater(wf.band.level);
+    wf.from = to;
+    if (wf.from >= wf.end) this.endWashFill();
+  }
+
+  private endWashFill(): void {
+    if (!this.washFill) return;
+    this.washFill = null;
+    this.wetRenderer.setWashField(null);
+  }
+
   /** Turn sampled stamps into water+pigment dabs (with symmetry) and deposit. */
   private depositWetDabs(stamps: StampPoint[]): void {
     const ws = this.wetStroke;
@@ -3492,12 +3631,14 @@ export class PaintEngine {
       s.bounds.minY -= g;
       s.bounds.maxX += g;
       s.bounds.maxY += g;
+      // A spreading wash lays its next band before the step moves the water.
+      this.advanceWashFill();
       const rect = this.clampToDoc(s.bounds);
       if (rect) this.wetRenderer.step(layer.framebuffer, rect);
       // LIVE OILS never auto-dry — the paint stays workable until the artist
       // dries it (💧 Dry) or an interaction forces a dry (undo, layer switch,
       // transform, export — the existing dryWet() call sites).
-      if (this.wetClock.step() === 'dry' && !this.wetStroke && !s.oil) {
+      if (this.wetClock.step() === 'dry' && !this.wetStroke && !this.washFill && !s.oil) {
         this.finishWetSession();
         return;
       }
@@ -3515,6 +3656,8 @@ export class PaintEngine {
   private finishWetSession(): void {
     const s = this.wetSession;
     if (!s) return;
+    // A wash still spreading stops where it is: what's down stays.
+    this.endWashFill();
     this.wetSession = null;
     this.wetClock.reset();
     const layer = this.paintLayerById(s.layerId);
@@ -3715,6 +3858,9 @@ export class PaintEngine {
       case 'clearMixerPatch': this.clearMixerPatch(); break;
 
       // Wet engine (fluid strokes + the drying simulation)
+      case 'beginWashFill':
+        this.beginWashFill(a.point as { x: number; y: number }, a.color as Rgb, a.opts as WashFillOptions);
+        break;
       case 'beginWet':
         this.beginWetStroke(a.first as StampPoint, a.size as number,
           a.fluid as { water: number; pigment: number; rewet?: number; blow?: number; oil?: boolean }, a.color as Rgb,

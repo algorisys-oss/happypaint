@@ -215,7 +215,7 @@ import {
   setAdjustmentParam,
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
-import { isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState } from '../../state/tool-store';
+import { isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, uiState } from '../../state/ui-store';
@@ -5582,6 +5582,31 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (toolState.fillTone) {
             engine.toneBucket(toDocRaw(e.clientX, e.clientY), toolState.fillTolerance, undefined, toolState.fillGrow);
             markDirty();
+            return;
+          }
+          // Wash mode (v0.198.0): flood a watercolour wash into the live wet
+          // sim. Finding the region is synchronous and takes a moment on a big
+          // canvas, so say so first and do it on the next frame.
+          if (toolState.fillWash) {
+            if (!engine.wetSupported) {
+              flashNotice('Wash needs float textures, which this device’s GPU does not offer.');
+              return;
+            }
+            const at = toDocRaw(e.clientX, e.clientY);
+            const hex = currentHex();
+            const { width, height } = docSize();
+            const big = width * height > 4_000_000;
+            if (big) flashNotice('Finding the area…');
+            const run = () => {
+              if (!engine.beginWashFill(at, hexToRgb01(hex), washFillOptions())) {
+                flashNotice(engine.wetStrokeActive ? 'Wait for the stroke to finish' : 'Nothing to fill here — this layer can’t take a wash, or the area is too small.');
+                return;
+              }
+              pushRecent(hex);
+              markDirty();
+            };
+            if (big) setTimeout(run, 30);
+            else run();
             return;
           }
           const hex = currentHex();

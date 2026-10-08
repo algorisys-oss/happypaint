@@ -58,6 +58,12 @@ const [state, setState] = createStore<{
    *  every way that matters — same click, same tolerance, same grow — so it
    *  rides the Fill tool rather than becoming a tool of its own. */
   fillTone: boolean;
+  /** Fill floods a WATERCOLOUR WASH into the live wet sim instead of solid
+   *  colour (v0.198.0): it spreads out from the tap, then blooms, granulates
+   *  and dries. Same tap, tolerance and grow as a fill; exclusive with Tone. */
+  fillWash: boolean;
+  /** Wash settings, all 0..1 (see washFillOptions for the mapping). */
+  wash: { water: number; pigment: number; grade: number; soft: number; speed: number; sampleAll: boolean };
   liquifyMode: LiquifyMode;
   liquifyStrength: number;
   /** Smudge-tool smear strength (0..1). Decoupled from brush opacity so the
@@ -155,6 +161,8 @@ const [state, setState] = createStore<{
   fillTolerance: 0.15,
   fillGrow: 1,
   fillTone: false,
+  fillWash: false,
+  wash: { water: 0.6, pigment: 0.7, grade: 0, soft: 0.2, speed: 0.5, sampleAll: true },
   liquifyMode: 'push',
   liquifyStrength: 0.5,
   smudgeStrength: 0.4,
@@ -248,7 +256,52 @@ export function setFillGrow(px: number): void {
 }
 
 export function toggleFillTone(on?: boolean): void {
-  setState('fillTone', on ?? !state.fillTone);
+  const next = on ?? !state.fillTone;
+  setState('fillTone', next);
+  if (next) setState('fillWash', false);
+}
+
+export function toggleFillWash(on?: boolean): void {
+  const next = on ?? !state.fillWash;
+  setState('fillWash', next);
+  if (next) setState('fillTone', false);
+}
+
+export function setWash(patch: Partial<ToolStateWash>): void {
+  const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+  const next = { ...state.wash, ...patch };
+  setState('wash', {
+    water: clamp01(next.water),
+    pigment: clamp01(next.pigment),
+    grade: clamp01(next.grade),
+    soft: clamp01(next.soft),
+    speed: clamp01(next.speed),
+    sampleAll: !!next.sampleAll,
+  });
+}
+
+type ToolStateWash = { water: number; pigment: number; grade: number; soft: number; speed: number; sampleAll: boolean };
+
+/**
+ * The engine's wash options from the 0..1 UI settings: Soft is 0..24 px of
+ * feather, Speed is 2..50 px of front travel per sim step (exponential, so the
+ * middle, 10 px/step ≈ 600 px/s, is a calm wash).
+ */
+export function washFillOptions(): {
+  tolerance: number; grow: number; sampleAll: boolean;
+  water: number; pigment: number; grade: number; soft: number; speed: number;
+} {
+  const w = state.wash;
+  return {
+    tolerance: state.fillTolerance,
+    grow: state.fillGrow,
+    sampleAll: w.sampleAll,
+    water: w.water,
+    pigment: w.pigment,
+    grade: w.grade,
+    soft: w.soft * 24,
+    speed: 2 * Math.pow(25, w.speed),
+  };
 }
 
 export function toggleFillShapeMode(on?: boolean): void {

@@ -300,6 +300,77 @@ void main() {
   outColor = vec4(brush * cov, cov); // premultiplied, source-over blend
 }`;
 
+// ── Wash fill (v0.198.0): one band of a bucket wash, after the Watercolor
+// Playground's fill pass (MIT). The field (doc px, bbox-sized RGBA16F) holds
+// per pixel the distance from the tap (r, −1 outside), to the region's edge
+// (g) and a weight (b, soft selection). Pixels between u_from and u_to get
+// their share of a ramp that telescopes: over all bands, each pixel ends at
+// exactly one coat, however many steps the front took to cross it — no rings.
+// Fullscreen quad over the sim, scissored to the field's rect. u_pass 0 =
+// water (MAX into red), 1 = pigment (premultiplied source-over, KM pre-mix
+// against the snapshot of what was under, like the dab deposit). ──
+const WASH_FRAG = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_field;
+uniform ivec4 u_fieldRect;     // x0, y0, w, h (doc px)
+uniform sampler2D u_under;     // suspended colour snapshot (pigment pass)
+uniform sampler2D u_paper;
+uniform float u_paperStrength;
+uniform float u_paperTexel;
+uniform vec2 u_simOrigin;
+uniform vec2 u_simSize;
+uniform float u_from;
+uniform float u_to;
+uniform float u_lead;          // water runs this far ahead of the pigment
+uniform float u_soft;          // px of feathering inside the region's edge
+uniform float u_pass;
+uniform float u_level;         // water level
+uniform float u_pigment;       // pigment alpha of one full coat (at the tap)
+uniform float u_grade;         // 0 = flat; 1 = fades to nothing at u_maxDist
+uniform float u_maxDist;
+uniform vec3 u_color;          // straight
+uniform float u_linear;
+out vec4 outColor;
+${SRGB_GLSL}
+${PIGMENT_GLSL}
+const float WIDTH = 24.0;      // px over which the front ramps up
+const float JITTER = 6.0;      // px the paper grain roughens the front
+float ramp(float x) { return smoothstep(0.0, 1.0, clamp(x / WIDTH, 0.0, 1.0)); }
+void main() {
+  vec2 doc = gl_FragCoord.xy - 0.5 + u_simOrigin;
+  ivec2 t = ivec2(floor(doc)) - u_fieldRect.xy;
+  if (t.x < 0 || t.y < 0 || t.x >= u_fieldRect.z || t.y >= u_fieldRect.w) discard;
+  vec4 f = texelFetch(u_field, t, 0);
+  if (f.r < 0.0 || f.b <= 0.0) discard;
+  float h = u_paperStrength > 0.0 ? texture(u_paper, (doc + 0.5) * u_paperTexel).r : 0.5;
+  float r = max(0.0, f.r + (h - 0.5) * JITTER * u_paperStrength);
+  float edge = u_soft > 0.0 ? smoothstep(0.0, u_soft, f.g + 0.5) : 1.0;
+  float k = edge * f.b;
+  if (u_pass < 0.5) {
+    float w = ramp(u_to + u_lead - r) * k;
+    if (w <= 0.0) discard;
+    outColor = vec4(u_level * w, 0.0, 0.0, 0.0);
+    return;
+  }
+  float p = u_pigment * k * (1.0 - u_grade * clamp(r / max(u_maxDist, 1.0), 0.0, 1.0));
+  float cNew = p * ramp(u_to - r);
+  float cPrev = p * ramp(u_from - r);
+  if (cNew <= cPrev) discard;
+  // The increment that takes a source-over stack from cPrev to cNew.
+  float a = clamp((cNew - cPrev) / max(1.0 - cPrev, 1e-4), 0.0, 1.0);
+  vec3 brush = u_color;
+  vec4 under = texture(u_under, gl_FragCoord.xy / u_simSize);
+  if (under.a > 0.001) {
+    vec3 uc = under.rgb / under.a;
+    float m = clamp(under.a / (under.a + p * 2.0), 0.0, 0.9);
+    vec3 bW = u_linear > 0.5 ? lin2srgb(brush) : brush;
+    vec3 uW = u_linear > 0.5 ? lin2srgb(uc) : uc;
+    vec3 mixed = pigmentMix(bW, uW, m);
+    brush = u_linear > 0.5 ? srgb2lin(mixed) : mixed;
+  }
+  outColor = vec4(brush * a, a);
+}`;
+
 // ── Drag/impulse: dabs shove the wet state along the brush's motion. ──
 // Two programs sharing the deposit vertex shader, both reading snapshots (a
 // shader can't read its own render target) and rewriting full texels with no
@@ -507,6 +578,14 @@ uniform sampler2D u_color;
 uniform vec2 u_texel;
 uniform float u_linear;        // 1.0 = scene-linear doc: mix in sRGB to match 8-bit
 uniform vec2 u_tilt;           // canvas tilt (unit dir × strength 0..1); (0,0) = flat
+// Wash walls (v0.198.0): each wash fill's region carries its own id in a
+// doc-sized R8 texture, and nothing — water, pigment, advected paint — crosses
+// between pixels of different ids, so a wash dries inside the line art it
+// filled instead of bleeding past it. Off (u_wallOn 0) until a session has a
+// wash, so ordinary strokes run the exact pre-wash code.
+uniform float u_wallOn;
+uniform highp sampler2D u_wall;
+uniform vec2 u_docPx;
 in vec2 v_uv;
 layout(location = 0) out vec4 outSim;
 layout(location = 1) out vec4 outColor;
@@ -527,8 +606,15 @@ float valueNoise(vec2 p) {
 }
 ${SETTLE_RATE_GLSL}
 
+float wallAt(vec2 uv) {
+  vec2 d = clamp(floor(uv / u_texel + u_simOrigin), vec2(0.0), u_docPx - 1.0);
+  return texelFetch(u_wall, ivec2(d), 0).r;
+}
+
 void main() {
   vec2 t = u_texel;
+  bool walled = u_wallOn > 0.5;
+  float wallSelf = walled ? wallAt(v_uv) : 0.0;
   // Momentum (Phase 4): sim.ba is a velocity field in px/step. Pull the whole
   // state semi-Lagrangian from upstream along it — velocity included, which
   // is the (u·∇)u momentum-advection term. A cell just ahead of a running
@@ -551,6 +637,13 @@ void main() {
     }
   }
   vec2 origin = v_uv - vTrace * t;
+  // Never advect paint in from the other side of a wash wall. The sample is
+  // bilinear, so all four texels it blends must be on this side.
+  if (walled) {
+    vec2 c0 = (floor(origin / t - 0.5) + 0.5) * t;
+    if (wallAt(c0) != wallSelf || wallAt(c0 + vec2(t.x, 0.0)) != wallSelf ||
+        wallAt(c0 + vec2(0.0, t.y)) != wallSelf || wallAt(c0 + t) != wallSelf) origin = v_uv;
+  }
   vec4 sim = texture(u_sim, origin);
   vec4 col = texture(u_color, origin);
   float w = sim.r;
@@ -578,10 +671,18 @@ void main() {
   vec3 c = col.a > 0.0005 ? col.rgb / col.a : vec3(1.0);
   if (u_linear > 0.5) c = lin2srgb(c);
   float mass = col.a;
+  // With walls the taps sit on this pixel's own texel grid (exact texels the
+  // wall test can judge); a fractional origin would blend across the wall.
+  vec2 tapBase = walled ? v_uv : origin;
   for (int i = 0; i < 8; i++) {
-    vec4 snb = texture(u_sim, origin + offs[i]);
+    vec4 snb = texture(u_sim, tapBase + offs[i]);
+    vec4 cn = texture(u_color, tapBase + offs[i]);
+    // Across a wash wall a neighbour reads as this pixel: no exchange.
+    if (walled && wallAt(tapBase + offs[i]) != wallSelf) {
+      snb = sim;
+      cn = col;
+    }
     float wn = snb.r;
-    vec4 cn = texture(u_color, origin + offs[i]);
     wAvg += wn;
     if (i < 4) { w1px[i] = wn; n1[i] = snb; }
     // Pigment blooms only through water: each exchange is gated by the
@@ -693,6 +794,29 @@ void main() {
   outColor = col + (1.0 - col.a) * veil;
 }`;
 
+/** A wash fill's field, as `washField` builds it (doc px, bbox-sized). */
+export interface WashFieldData {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  data: Float32Array;
+}
+
+/** One band of a wash fill (see WASH_FRAG). */
+export interface WashBand {
+  from: number;
+  to: number;
+  /** Water level (MAX), pigment alpha of one coat, edge feather (px). */
+  level: number;
+  pigment: number;
+  soft: number;
+  grade: number;
+  maxDist: number;
+  /** Straight colour, in the document's colour space. */
+  color: [number, number, number];
+}
+
 /** One fluid dab (doc px; color premultiplied by nothing — straight rgb). */
 export interface WetDab {
   x: number;
@@ -738,6 +862,10 @@ export class WetRenderer {
   private settleProgram!: WebGLProgram;
   private updateProgram!: WebGLProgram;
   private previewProgram!: WebGLProgram;
+  private washProgram!: WebGLProgram;
+  private washLoc: Record<string, WebGLUniformLocation | null> = {};
+  /** The active wash fill's field texture + rect (doc px). */
+  private wash: { tex: WebGLTexture; x0: number; y0: number; w: number; h: number } | null = null;
   private uPrevSim: WebGLUniformLocation | null = null;
   private uPrevColor: WebGLUniformLocation | null = null;
   private uPrevVeil: WebGLUniformLocation | null = null;
@@ -793,6 +921,14 @@ export class WetRenderer {
   /** LIVE OILS session mode (viscous, non-drying update pass). */
   private oilMode = false;
   private uUpdOil: WebGLUniformLocation | null = null;
+  private uUpdWallOn: WebGLUniformLocation | null = null;
+  private uUpdWall: WebGLUniformLocation | null = null;
+  private uUpdDocPx: WebGLUniformLocation | null = null;
+  /** Wash walls: doc-sized R8 region ids (0 = no wash), CPU mirror + texture.
+   *  Allocated by the session's first wash, freed with the session. */
+  private wallTex: WebGLTexture | null = null;
+  private wallCpu: Uint8Array | null = null;
+  private wallNext = 1;
   private uSetOil: WebGLUniformLocation | null = null;
   /** Document paper (null = smooth: strength 0 + 1×1 fallback bound). */
   private paperTex: WebGLTexture | null = null;
@@ -851,6 +987,12 @@ export class WetRenderer {
     this.settleProgram = createProgram(gl, QUAD_VERT, SETTLE_FRAG);
     this.updateProgram = createProgram(gl, QUAD_VERT, UPDATE_FRAG);
     this.previewProgram = createProgram(gl, QUAD_VERT, PREVIEW_FRAG);
+    this.washProgram = createProgram(gl, QUAD_VERT, WASH_FRAG);
+    for (const n of ['u_field', 'u_fieldRect', 'u_under', 'u_paper', 'u_paperStrength', 'u_paperTexel',
+      'u_simOrigin', 'u_simSize', 'u_from', 'u_to', 'u_lead', 'u_soft', 'u_pass', 'u_level', 'u_pigment',
+      'u_grade', 'u_maxDist', 'u_color', 'u_linear']) {
+      this.washLoc[n] = gl.getUniformLocation(this.washProgram, n);
+    }
     this.uPrevSim = gl.getUniformLocation(this.previewProgram, 'u_sim');
     this.uPrevColor = gl.getUniformLocation(this.previewProgram, 'u_color');
     this.uPrevVeil = gl.getUniformLocation(this.previewProgram, 'u_veil');
@@ -891,6 +1033,9 @@ export class WetRenderer {
     this.uUpdTilt = gl.getUniformLocation(this.updateProgram, 'u_tilt');
     this.uUpdOrigin = gl.getUniformLocation(this.updateProgram, 'u_simOrigin');
     this.uUpdOil = gl.getUniformLocation(this.updateProgram, 'u_oil');
+    this.uUpdWallOn = gl.getUniformLocation(this.updateProgram, 'u_wallOn');
+    this.uUpdWall = gl.getUniformLocation(this.updateProgram, 'u_wall');
+    this.uUpdDocPx = gl.getUniformLocation(this.updateProgram, 'u_docPx');
     this.uSetOrigin = gl.getUniformLocation(this.settleProgram, 'u_simOrigin');
     this.uSetOil = gl.getUniformLocation(this.settleProgram, 'u_oil');
     this.uSetPaper = gl.getUniformLocation(this.settleProgram, 'u_paper');
@@ -915,7 +1060,7 @@ export class WetRenderer {
     gl.bindVertexArray(quadVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-    for (const prog of [this.settleProgram, this.updateProgram, this.previewProgram]) {
+    for (const prog of [this.settleProgram, this.updateProgram, this.previewProgram, this.washProgram]) {
       const loc = gl.getAttribLocation(prog, 'a_corner');
       if (loc >= 0) {
         gl.enableVertexAttribArray(loc);
@@ -1585,6 +1730,11 @@ export class WetRenderer {
     gl.uniform1i(this.uUpdPaper, 2);
     gl.uniform1f(this.uUpdPaperStrength, this.paperStrength);
     gl.uniform1f(this.uUpdPaperTexel, this.paperTexel);
+    gl.uniform1f(this.uUpdWallOn, this.wallTex ? 1 : 0);
+    gl.uniform2f(this.uUpdDocPx, this.docW, this.docH);
+    gl.uniform1i(this.uUpdWall, 4);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.wallTex ?? this.fallbackPaper);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     gl.bindVertexArray(null);
@@ -1616,8 +1766,146 @@ export class WetRenderer {
     }
   }
 
+  /**
+   * Start (or with null, drop) a wash fill: upload its field as an RGBA16F
+   * texture and grow the sim over its rect. Half floats keep a 4000-px canvas
+   * at 8 bytes a pixel; distances past 2048 px quantize to 2-4 px, far under
+   * the 24-px ramp.
+   */
+  setWashField(field: WashFieldData | null): void {
+    const gl = this.gl;
+    if (this.wash) {
+      gl.deleteTexture(this.wash.tex);
+      this.wash = null;
+    }
+    if (!field || !this.supported) return;
+    const w = field.x1 - field.x0;
+    const h = field.y1 - field.y0;
+    const tex = gl.createTexture();
+    if (!tex || w <= 0 || h <= 0) return;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.FLOAT, field.data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.wash = { tex, x0: field.x0, y0: field.y0, w, h };
+    this.ensureRect({ x: field.x0, y: field.y0, width: w, height: h });
+    this.addWall(field, w, h);
+  }
+
+  /** Stamp a wash region into the walls under a fresh id (last wash wins). */
+  private addWall(field: WashFieldData, w: number, h: number): void {
+    const gl = this.gl;
+    const dw = this.docW;
+    const dh = this.docH;
+    if (dw <= 0 || dh <= 0) return;
+    if (!this.wallCpu || this.wallCpu.length !== dw * dh) {
+      this.wallCpu = new Uint8Array(dw * dh);
+      this.wallNext = 1;
+      if (this.wallTex) gl.deleteTexture(this.wallTex);
+      this.wallTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.wallTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, dw, dh, 0, gl.RED, gl.UNSIGNED_BYTE, this.wallCpu);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    const id = this.wallNext;
+    this.wallNext = this.wallNext >= 255 ? 1 : this.wallNext + 1;
+    const sub = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const row = (field.y0 + y) * dw + field.x0;
+      for (let x = 0; x < w; x++) {
+        const o = y * w + x;
+        if (field.data[o * 4] >= 0) this.wallCpu[row + x] = id;
+        sub[o] = this.wallCpu[row + x];
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.wallTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, field.x0, field.y0, w, h, gl.RED, gl.UNSIGNED_BYTE, sub);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /** Lay down one band of the active wash fill (water, then pigment). */
+  depositWash(b: WashBand): void {
+    const wf = this.wash;
+    if (!this.active || !wf) return;
+    const gl = this.gl;
+    const ox = this.ox;
+    const oy = this.oy;
+    // The field's rect in sim-local px, clipped to the allocation.
+    const sx0 = Math.max(0, wf.x0 - ox);
+    const sy0 = Math.max(0, wf.y0 - oy);
+    const sx1 = Math.min(this.width, wf.x0 + wf.w - ox);
+    const sy1 = Math.min(this.height, wf.y0 + wf.h - oy);
+    if (sx1 <= sx0 || sy1 <= sy0) return;
+    const L = this.washLoc;
+    gl.useProgram(this.washProgram);
+    gl.uniform1i(L.u_field, 0);
+    gl.uniform4i(L.u_fieldRect, wf.x0, wf.y0, wf.w, wf.h);
+    gl.uniform1i(L.u_under, 1);
+    gl.uniform1i(L.u_paper, 2);
+    gl.uniform1f(L.u_paperStrength, this.paperTex ? this.paperStrength : 0);
+    gl.uniform1f(L.u_paperTexel, this.paperTexel);
+    gl.uniform2f(L.u_simOrigin, ox, oy);
+    gl.uniform2f(L.u_simSize, this.width, this.height);
+    gl.uniform1f(L.u_from, b.from);
+    gl.uniform1f(L.u_to, b.to);
+    gl.uniform1f(L.u_lead, 10);
+    gl.uniform1f(L.u_soft, b.soft);
+    gl.uniform1f(L.u_level, Math.min(WATER_MAX, b.level));
+    gl.uniform1f(L.u_pigment, b.pigment);
+    gl.uniform1f(L.u_grade, b.grade);
+    gl.uniform1f(L.u_maxDist, b.maxDist);
+    gl.uniform3f(L.u_color, b.color[0], b.color[1], b.color[2]);
+    gl.uniform1f(L.u_linear, this.linearDocs ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, wf.tex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.paperTex ?? this.fallbackPaper);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(sx0, sy0, sx1 - sx0, sy1 - sy0);
+    gl.bindVertexArray(this.quadVao);
+    gl.enable(gl.BLEND);
+    // Water: MAX into red only (a level, as the dabs deposit it).
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.simFbo[this.cur]);
+    gl.uniform1f(L.u_pass, 0);
+    gl.blendEquation(gl.MAX);
+    gl.colorMask(true, false, false, false);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.colorMask(true, true, true, true);
+    gl.blendEquation(gl.FUNC_ADD);
+    // Pigment: snapshot what's under (a shader can't read its own target),
+    // then premultiplied source-over.
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.colFbo[this.cur]);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.colFbo[1 - this.cur]);
+    gl.blitFramebuffer(sx0, sy0, sx1, sy1, sx0, sy0, sx1, sy1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.colFbo[this.cur]);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.colTex[1 - this.cur]);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(L.u_pass, 1);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
   /** Free the sim textures (fully dry, document closed, or context lost). */
   release(): void {
+    this.setWashField(null);
+    if (this.wallTex) this.gl.deleteTexture(this.wallTex);
+    this.wallTex = null;
+    this.wallCpu = null;
     this.releaseTextures();
     this.releasePreview();
     this.width = this.height = 0;
@@ -1637,6 +1925,7 @@ export class WetRenderer {
     gl.deleteProgram(this.settleProgram);
     gl.deleteProgram(this.updateProgram);
     gl.deleteProgram(this.previewProgram);
+    gl.deleteProgram(this.washProgram);
     gl.deleteVertexArray(this.quadVao);
     gl.deleteVertexArray(this.dabVao);
     gl.deleteVertexArray(this.dragSimVao);

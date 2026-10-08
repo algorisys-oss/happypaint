@@ -7,8 +7,10 @@ license.
 
 The procedural paper recipes in `frontend/src/engine/brush/paper-field.ts`
 (cold press, hot press, rough, khadi, washi, laid, canvas, toned, kraft,
-student) and the paper colours and descriptions in
-`frontend/src/utils/paper-presets.ts` are adapted from
+student), the paper colours and descriptions in
+`frontend/src/utils/paper-presets.ts`, and the wash fill's region distance
+field and band deposit in `frontend/src/engine/wet/wash-field.ts` and
+`frontend/src/engine/wet/wet-renderer.ts` (`WASH_FRAG`) are adapted from
 [Watercolor Playground](https://github.com/msurguy/watercolor-playground).
 
 ```
