@@ -316,6 +316,7 @@ import {
 } from '../../state/guides-store';
 import type { SymmetryMode } from '../../state/guides-store';
 import type { SelMode } from '../../engine/selection/selection';
+import { askText } from '../ask-dialog/ask';
 
 /**
  * Toolbar — icon buttons with tooltips (lucide-solid, yappy's icon set).
@@ -2823,8 +2824,12 @@ const Toolbar: Component<{
             data-tip="Save selection — keep it under a name, with this document"
             aria-label="Save selection"
             disabled={!selectionState.active}
-            onClick={() => {
-              const name = prompt('Save selection as', `Selection ${selectionState.saved.length + 1}`)?.trim();
+            onClick={async () => {
+              const name = await askText({
+                title: 'Save selection as',
+                initial: `Selection ${selectionState.saved.length + 1}`,
+                confirmLabel: 'Save',
+              });
               if (!name) return;
               const r = saveSelection(name);
               if (r === 'too-detailed') flashNotice('That selection is too detailed to save');

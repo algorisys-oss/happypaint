@@ -39,6 +39,7 @@ import {
 } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { askConfirm } from '../ask-dialog/ask';
 import './palette-panel.css';
 
 /**
@@ -362,7 +363,14 @@ export const PalettePanelBody: Component<{ docked?: boolean }> = (props) => {
                       aria-label={`Delete ${pal.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (confirm(`Delete palette "${pal.name}"? This can't be undone.`)) deletePalette(pal.id);
+                        void askConfirm({
+                          title: `Delete palette "${pal.name}"?`,
+                          message: "This can't be undone.",
+                          confirmLabel: 'Delete',
+                          danger: true,
+                        }).then((ok) => {
+                          if (ok) deletePalette(pal.id);
+                        });
                       }}
                     >
                       <Trash2 size={11} />

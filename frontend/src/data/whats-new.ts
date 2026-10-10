@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.199.6',
+    date: '2026-10-10',
+    title: 'No more browser pop-ups',
+    items: [
+      'Deleting a palette and saving a selection now use HappyPaint’s own boxes, like Rename and Delete in the gallery. The browser’s pop-ups could be switched off, and then these did nothing.',
+    ],
+  },
+  {
     version: '0.199.5',
     date: '2026-10-10',
     title: 'Drawings open in a blink',
