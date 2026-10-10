@@ -1,5 +1,5 @@
 import type { VectorMaskSpec } from './vector-mask';
-import type { BlendIf } from './look-meta';
+import type { BlendIf, Knockout } from './look-meta';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { createFramebuffer, createTexture } from './renderer/gl-utils';
 import type { TextSpec } from './text/text-renderer';
@@ -128,6 +128,7 @@ export interface Layer {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   /** Alpha (transparency) lock: paint recolours only existing pixels; the
    * layer's own alpha/silhouette never changes ("preserve alpha"). */
   alphaLock: boolean;

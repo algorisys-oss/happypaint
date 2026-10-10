@@ -192,6 +192,11 @@ export async function importPsd(
     // A vector mask on an ordinary layer comes in live (phase 3e). A shape
     // layer's pixels are already cut to its path and stay as they are.
     if (ag.vectorMask && !ag.vectorFill && ag.vectorMask.paths.length) node.vectorMask = vectorMaskFromPsd(ag.vectorMask);
+    // Knockout (Blending Options): one byte, 1 shallow / 2 deep. Read raw —
+    // ag-psd folds it to a boolean.
+    const knko = rec.blocks.find((b) => b.key === 'knko')?.data[0];
+    if (knko === 1) node.knockout = 'shallow';
+    else if (knko === 2) node.knockout = 'deep';
     // Adjustment and fill layers we can rebuild come in live (psd-map.ts). A
     // fill with a vector mask is a shape layer: it keeps Photoshop's pixels.
     const live =

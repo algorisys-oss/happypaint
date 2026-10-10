@@ -74,6 +74,7 @@ export function storedNodeToFile(
   if (node.maskFeather !== undefined) out.maskFeather = node.maskFeather;
   if (node.blendIf !== undefined) out.blendIf = node.blendIf;
   if (node.vectorMask !== undefined) out.vectorMask = node.vectorMask;
+  if (node.knockout !== undefined) out.knockout = node.knockout;
   // A PSD-born layer's original record (engine/psd-meta.ts).
   if (node.psd !== undefined) out.psd = node.psd;
 

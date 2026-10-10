@@ -64,6 +64,8 @@ export function aboveFlattenable(
     if (!isGroup(n) && (isAdjustmentLayer(n) || n.inheritAlpha)) return false;
     // Blend If reads the tones under the layer (v0.202.0).
     if (!isGroup(n) && !blendIfIsOff(n.blendIf)) return false;
+    // Knockout rewrites what is under the layer (v0.202.2).
+    if (!isGroup(n) && n.knockout) return false;
   }
   return true;
 }

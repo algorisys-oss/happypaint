@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.202.2',
+    date: '2026-10-11',
+    title: 'Knockout',
+    items: [
+      'Knockout (Properties panel): punch a layer’s shape through the layers under it — Shallow to below its group, Deep to the Background. Lower the Fill to see the hole.',
+      'Photoshop files open with their knockout setting live, and save it back.',
+    ],
+  },
+  {
     version: '0.202.1',
     date: '2026-10-11',
     title: 'Vector masks',

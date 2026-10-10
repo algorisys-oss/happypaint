@@ -1,6 +1,6 @@
 import { type Component, createSignal, For, Show } from 'solid-js';
 import type { LayerMeta, LookPatch } from '../../engine/paint-engine';
-import { FULL_RANGE, type BlendIf, type BlendRange } from '../../engine/look-meta';
+import { FULL_RANGE, type BlendIf, type BlendRange, type Knockout } from '../../engine/look-meta';
 import type { VectorMaskSpec } from '../../engine/vector-mask';
 import { commitLayerLook, setLayerLook } from '../../state/document-store';
 import BlendIfBar from './blend-if-bar';
@@ -8,7 +8,8 @@ import BlendIfBar from './blend-if-bar';
 /**
  * LayerLookEditor — how a layer shows, beyond opacity and blend mode
  * (PSD parity 3e; Photoshop's Properties ▸ Masks and Blending Options):
- * the mask's Density and Feather, the vector mask's switches, and Blend If.
+ * the mask's Density and Feather, the vector mask's switches, Knockout, and
+ * Blend If.
  * Every drag previews live and lands as one undo step.
  */
 
@@ -31,7 +32,12 @@ export const LayerLookEditor: Component<{ node: () => LayerMeta }> = (props) => 
     maskFeather: props.node().maskFeather ?? 0,
     blendIf: props.node().blendIf ?? null,
     vectorMask: props.node().vectorMask ?? null,
+    knockout: props.node().knockout ?? null,
   });
+  const setKnockout = (next: Knockout | null) => {
+    const was = JSON.parse(JSON.stringify(look())) as LookPatch;
+    commitLayerLook(id(), was, { ...was, knockout: next });
+  };
   /** One-click vector mask edits: each its own undo step. Both sides are
    *  deep copies: `look()` holds store proxies, which the commit's own
    *  re-emit would rewrite in place, leaving "before" equal to "after". */
@@ -132,6 +138,19 @@ export const LayerLookEditor: Component<{ node: () => LayerMeta }> = (props) => 
           </>
         )}
       </Show>
+
+      <label class="layer-panel__control" data-tip="Punch the layer's shape through what is under it: Shallow to below its group, Deep to the Background (Photoshop's Knockout). Lower the Fill (layer styles) to see the hole">
+        Knockout
+        <select
+          aria-label="Knockout"
+          value={props.node().knockout ?? 'none'}
+          onChange={(e) => setKnockout(e.currentTarget.value === 'none' ? null : (e.currentTarget.value as Knockout))}
+        >
+          <option value="none">None</option>
+          <option value="shallow">Shallow</option>
+          <option value="deep">Deep</option>
+        </select>
+      </label>
 
       <div class="layer-panel__adjust-heading layer-look__bif-head">
         Blend If

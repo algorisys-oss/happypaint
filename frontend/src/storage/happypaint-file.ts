@@ -1,6 +1,6 @@
 import { lookMetaOf } from '../engine/look-meta';
 import type { VectorMaskSpec } from '../engine/vector-mask';
-import type { BlendIf } from '../engine/look-meta';
+import type { BlendIf, Knockout } from '../engine/look-meta';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode, LayerColor, SmartFilter } from '../engine/layer';
 import type { LayerStyles } from '../engine/styles/layer-styles';
@@ -160,6 +160,7 @@ interface ManifestNode {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   collapsed?: boolean;
   children?: ManifestNode[];
 }
@@ -223,6 +224,7 @@ export interface DecodedNode {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   collapsed?: boolean;
   /** Tiled mask coverage (v8+ files). */
   maskTiles?: Array<{ key: number; hash?: string; png: Blob }>;

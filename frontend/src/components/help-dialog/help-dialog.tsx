@@ -179,6 +179,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Ctrl/⌘ + click mask thumbnail', 'Load the mask as a soft selection — grey = partly selected (same modifiers)'],
       ['Properties ▸ Mask', 'Density (how strongly the mask hides) and Feather (soft edges) — non-destructive'],
       ['Properties ▸ Vector mask', 'Apply / Invert / Delete a vector mask (made with the Pen’s Create Vector Mask, or from a Photoshop file)'],
+      ['Properties ▸ Knockout', 'Punch the layer’s shape through the layers under it — Shallow to below its group, Deep to the Background; lower the Fill to see the hole'],
       ['Properties ▸ Blend If', 'Show a layer only where its own tones / the tones under it are in range; Alt-drag (or Split) a slider for a soft fade'],
       ['Corner handle (transform)', 'Scale uniformly — the opposite corner stays put'],
       ['Side handle (transform)', 'Stretch one axis — the opposite side stays put'],

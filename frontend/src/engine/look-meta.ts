@@ -8,6 +8,8 @@
  * - `blendIf` — "Blend If": per-pixel visibility from this layer's tones and
  *   the tones under it.
  * - `vectorMask` — bezier paths hiding everything outside them.
+ * - `knockout` — Photoshop's Knockout: the layer's shape punches through the
+ *   layers under it (to below its group, or to the Background).
  *
  * Same structural pattern as `label-meta.ts`: every carrier that spreads
  * `labelMetaOf` on a layer spreads `lookMetaOf` too (`look-carriers.test.ts`
@@ -34,9 +36,14 @@ export interface LookNodeMeta {
   blendIf?: BlendIf;
   /** Photoshop's vector mask: paths that hide outside them (engine/vector-mask.ts). */
   vectorMask?: VectorMaskSpec;
+  /** Photoshop's Knockout (Blending Options): the layer's shape reveals what
+   *  is under its group ('shallow') or the Background ('deep'). */
+  knockout?: Knockout;
 }
 
-export const LOOK_META_FIELDS = ['maskDensity', 'maskFeather', 'blendIf', 'vectorMask'] as const;
+export type Knockout = 'shallow' | 'deep';
+
+export const LOOK_META_FIELDS = ['maskDensity', 'maskFeather', 'blendIf', 'vectorMask', 'knockout'] as const;
 
 /**
  * Pick the look fields off a node for a carrier to spread. Absent stays
@@ -52,5 +59,6 @@ export function lookMetaOf(node: Partial<LookNodeMeta>): LookNodeMeta {
     out.blendIf = node.blendIf.map((r) => ({ src: [...r.src] as BlendRange, dst: [...r.dst] as BlendRange }));
   }
   if (node.vectorMask) out.vectorMask = cloneVectorMask(node.vectorMask);
+  if (node.knockout) out.knockout = node.knockout;
   return out;
 }

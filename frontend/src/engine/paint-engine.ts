@@ -1,6 +1,6 @@
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
-import type { BlendIf } from './look-meta';
+import type { BlendIf, Knockout } from './look-meta';
 import { patchCoverage, patchSwatch } from './brush/mixer-patch';
 import { animMetaOf } from './animation-meta';
 import { BrushEngine } from './brush/brush-engine';
@@ -141,6 +141,7 @@ export type LookPatch = {
   maskFeather?: number;
   blendIf?: LookNodeMeta['blendIf'] | null;
   vectorMask?: LookNodeMeta['vectorMask'] | null;
+  knockout?: Knockout | null;
 };
 
 export interface InitialNode {
@@ -170,6 +171,7 @@ export interface InitialNode {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   collapsed?: boolean;
   bitmap?: ImageBitmap;
   /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
@@ -397,6 +399,7 @@ export interface LayerMeta {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   /** Groups only: children hidden in the panel. View state, but persisted. */
   collapsed?: boolean;
   children?: LayerMeta[];
@@ -474,6 +477,7 @@ export interface SerializedNode {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   collapsed?: boolean;
   children?: SerializedNode[];
 }
@@ -549,6 +553,7 @@ export interface FileLayerData {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   collapsed?: boolean;
   children?: FileLayerData[];
 }
@@ -4401,6 +4406,7 @@ export class PaintEngine {
     if (look.maskFeather !== undefined) node.maskFeather = look.maskFeather > 0 ? look.maskFeather : undefined;
     if (look.blendIf !== undefined) node.blendIf = blendIfIsOff(look.blendIf) ? undefined : lookMetaOf({ blendIf: look.blendIf! }).blendIf;
     if (look.vectorMask !== undefined) node.vectorMask = look.vectorMask ? lookMetaOf({ vectorMask: look.vectorMask }).vectorMask : undefined;
+    if (look.knockout !== undefined) node.knockout = look.knockout ?? undefined;
     this.emitLayers();
     this.options.onMetaChanged?.();
     this.options.onNeedsRender?.();

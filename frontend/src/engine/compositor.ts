@@ -99,6 +99,25 @@ void main() {
  * Keeping the family's alpha also keeps a blur or a generator inside the base,
  * which is what clipping means (artist feedback round 21).
  */
+const KNOCKOUT_FRAGMENT_SRC = `#version 300 es
+precision highp float;
+// Knockout (PSD parity 3e, v0.202.2): where the layer's shape is, replace the
+// composite so far with what the hole reveals — transparent (the hole shows
+// what is under the group once the group lands) or the Background snapshot.
+//   out = mix(cur, bg, cov.a · opacity)
+uniform sampler2D u_cov;   // the layer's masked content: its shape is .a
+uniform sampler2D u_cur;   // the target so far (backdrop copy)
+uniform sampler2D u_bg;    // what the hole reveals
+uniform float u_hasBg;
+uniform float u_opacity;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  float k = texture(u_cov, v_uv).a * u_opacity;
+  vec4 bg = u_hasBg > 0.5 ? texture(u_bg, v_uv) : vec4(0.0);
+  outColor = mix(texture(u_cur, v_uv), bg, k);
+}`;
+
 const CLIP_ADJUST_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 uniform sampler2D u_base;
@@ -843,6 +862,16 @@ export class Compositor {
   private uBlendIf: WebGLUniformLocation | null = null;
   private uBifSrc: WebGLUniformLocation | null = null;
   private uBifDst: WebGLUniformLocation | null = null;
+  private knockoutProgram: WebGLProgram | null = null;
+  private uKnockoutMatrix: WebGLUniformLocation | null = null;
+  private uKnockoutHasBg: WebGLUniformLocation | null = null;
+  private uKnockoutOpacity: WebGLUniformLocation | null = null;
+  /** The Background snapshot a top-level knockout reveals (doc-sized). */
+  private knockoutBgTexture: WebGLTexture | null = null;
+  private knockoutBgFramebuffer: WebGLFramebuffer | null = null;
+  /** Per nesting depth, what a knockout layer at that depth reveals: null =
+   *  transparent (the hole shows what is under the group), else a texture. */
+  private knockoutStack: (WebGLTexture | null)[] = [null];
   /** Each layer's rasterized vector mask (R8), keyed by paths + render size. */
   private vectorMaskCache = new Map<string, { texture: WebGLTexture; key: string }>();
   /** A feathered copy of each mask that has a feather (PSD parity 3e). */
@@ -961,6 +990,15 @@ export class Compositor {
     gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_src'), 0); // unit 0
     gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_mask'), 5); // unit 5 (≠ selection unit 1)
     gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_vmask'), 4); // unit 4: the vector mask
+
+    this.knockoutProgram = createProgram(gl, VERTEX_SRC, KNOCKOUT_FRAGMENT_SRC, { a_pos: 0 });
+    this.uKnockoutMatrix = gl.getUniformLocation(this.knockoutProgram, 'u_matrix');
+    this.uKnockoutHasBg = gl.getUniformLocation(this.knockoutProgram, 'u_hasBg');
+    this.uKnockoutOpacity = gl.getUniformLocation(this.knockoutProgram, 'u_opacity');
+    gl.useProgram(this.knockoutProgram);
+    gl.uniform1i(gl.getUniformLocation(this.knockoutProgram, 'u_cov'), 0);
+    gl.uniform1i(gl.getUniformLocation(this.knockoutProgram, 'u_cur'), 1);
+    gl.uniform1i(gl.getUniformLocation(this.knockoutProgram, 'u_bg'), 2);
 
     this.blendProgram = createProgram(gl, VERTEX_SRC, BLEND_FRAGMENT_SRC, { a_pos: 0 });
     this.uBlendMatrix = gl.getUniformLocation(this.blendProgram, 'u_matrix');
@@ -1224,6 +1262,7 @@ export class Compositor {
     free(this.backdropTexture, this.backdropFramebuffer);
     free(this.contentTexture, this.contentFramebuffer);
     free(this.maskScratchTexture, this.maskScratchFramebuffer);
+    free(this.knockoutBgTexture, this.knockoutBgFramebuffer);
     free(this.maskPreviewTexture, this.maskPreviewFramebuffer);
     free(this.reliefTexture, this.reliefFramebuffer);
     this.reliefTexture = null;
@@ -1237,6 +1276,7 @@ export class Compositor {
     [this.backdropTexture, this.backdropFramebuffer] = make();
     [this.contentTexture, this.contentFramebuffer] = make();
     [this.maskScratchTexture, this.maskScratchFramebuffer] = make();
+    [this.knockoutBgTexture, this.knockoutBgFramebuffer] = make();
     [this.maskPreviewTexture, this.maskPreviewFramebuffer] = make();
     this.scratchSize = { width: doc.width, height: doc.height };
   }
@@ -1815,7 +1855,7 @@ export class Compositor {
       if (!isGroup(n)) {
         parts.push(this.cacheId(n.texture), this.cacheId(n.maskTexture), n.maskEnabled === false ? 0 : 1, n.clipped ? 1 : 0);
         parts.push(n.maskDensity ?? 1, n.maskFeather ?? 0, n.blendIf ? JSON.stringify(n.blendIf) : 0);
-        parts.push(n.vectorMask ? JSON.stringify(n.vectorMask) : 0);
+        parts.push(n.vectorMask ? JSON.stringify(n.vectorMask) : 0, n.knockout ?? 0);
       }
     }
     return parts.join('|');
@@ -1925,9 +1965,21 @@ export class Compositor {
     from = 0,
     to = nodes.length,
   ): void {
+    // Knockout at the top level reveals the Background: the bottom layer when
+    // it is a locked paint layer (Photoshop's Background; a PSD's comes in
+    // locked), else transparency. Snapshotted right after it is drawn — only
+    // when a top-level layer needs it (a full-document blit).
+    const first = nodes[0];
+    const bgLayer =
+      topLevel && from === 0 && target.fbo && first && !isGroup(first) && first.locked && !first.clipped
+      && first.visible && first.opacity > 0 && !isAdjustmentLayer(first) && nodes.some((n) => !isGroup(n) && n.knockout)
+        ? first
+        : null;
+    if (topLevel && from === 0) this.knockoutStack = [null];
     let i = from;
     while (i < to) {
       const node = nodes[i];
+      if (bgLayer && i === 1) this.snapshotKnockoutBg(target, doc);
       // Animation Assist: each pass draws only its own top-level nodes.
       const ap = topLevel ? this.animPass : null;
       if (ap && !ap.allow.has(node.id)) {
@@ -2046,6 +2098,13 @@ export class Compositor {
       const base = family[0];
       if (!base.visible || base.opacity <= 0) continue;
       const clippedAbove = family.slice(1).filter((l) => l.visible && l.opacity > 0);
+      // Knockout: punch the base's shape through the target first; the family
+      // (or the layer) then draws into the hole as usual.
+      if (base.knockout && target.fbo) {
+        const colourStroke = stroke && stroke.layerId === base.id && !stroke.maskTarget && !(base.alphaLock && stroke.erase);
+        const cov = this.applyMask(this.layerContentTexture(base, stroke, doc, !!colourStroke), base, doc);
+        this.knockoutPunch(cov, base.opacity, target, doc);
+      }
       if (clippedAbove.length === 0) {
         // Plain layer (a clipped orphan with no base also renders plainly).
         this.drawLayerOntoTarget(base, target, doc, stroke);
@@ -2065,6 +2124,48 @@ export class Compositor {
         }
       }
     }
+  }
+
+  /** Copy the target (the Background, just drawn) for top-level knockouts. */
+  private snapshotKnockoutBg(target: { fbo: WebGLFramebuffer | null }, doc: Size): void {
+    const gl = this.gl;
+    if (!this.knockoutBgFramebuffer) return;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.knockoutBgFramebuffer);
+    gl.blitFramebuffer(0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    this.knockoutStack[0] = this.knockoutBgTexture;
+  }
+
+  /**
+   * Knockout: where `cov` (the layer's masked shape) is, replace the target
+   * with what the hole reveals at this depth — the Background snapshot at the
+   * top level, the pass-through group's backdrop, or transparency inside an
+   * isolated group (the hole shows what is under the group once it lands).
+   * Shallow and Deep are the same here: Deep inside a nested group stops at
+   * that group rather than reaching the Background.
+   */
+  private knockoutPunch(cov: WebGLTexture, opacity: number, target: { fbo: WebGLFramebuffer | null; matrix: Float32Array }, doc: Size): void {
+    const gl = this.gl;
+    if (!this.knockoutProgram || !this.backdropFramebuffer) return;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.backdropFramebuffer);
+    gl.blitFramebuffer(0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    const bg = this.knockoutStack[this.knockoutStack.length - 1] ?? null;
+    this.bindTarget(target, doc);
+    gl.useProgram(this.knockoutProgram);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix3fv(this.uKnockoutMatrix, false, target.matrix);
+    gl.uniform1f(this.uKnockoutHasBg, bg ? 1 : 0);
+    gl.uniform1f(this.uKnockoutOpacity, opacity);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, bg);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.backdropTexture);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, cov);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND);
+    gl.useProgram(this.program);
   }
 
   /**
@@ -2643,9 +2744,11 @@ export class Compositor {
       // other sheets are other moments in time, not layers stacked underneath.
       const sheetId = this.animPass?.sheets?.get(group.id);
       const children = sheetId ? sheetFamily(group.children, sheetId) : group.children;
+      this.knockoutStack.push(null); // a hole in an isolated group shows what is under the group
       this.compositeNodes(children, groupTarget, doc, false, stroke);
       return slot.tex;
     } finally {
+      this.knockoutStack.pop();
       this.groupDepth--;
     }
   }
@@ -2667,7 +2770,10 @@ export class Compositor {
     const gl = this.gl;
     const sheetId = this.animPass?.sheets?.get(group.id);
     const children = sheetId ? sheetFamily(group.children, sheetId) : group.children;
-    if (group.opacity >= 1) {
+    // A knockout child reveals what is under the group: that is the target
+    // as it stands now, so it is copied even at full opacity.
+    const knocks = children.some((c) => !isGroup(c) && c.knockout);
+    if (group.opacity >= 1 && !knocks) {
       this.compositeNodes(children, target, doc, false, stroke);
       return;
     }
@@ -2676,11 +2782,14 @@ export class Compositor {
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, slot.fbo);
     gl.blitFramebuffer(0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     this.groupDepth++;
+    this.knockoutStack.push(slot.tex);
     try {
       this.compositeNodes(children, target, doc, false, stroke);
     } finally {
+      this.knockoutStack.pop();
       this.groupDepth--;
     }
+    if (group.opacity >= 1) return;
     this.bindTarget(target, doc);
     gl.useProgram(this.program);
     gl.enable(gl.BLEND);
@@ -3007,6 +3116,7 @@ export class Compositor {
     gl.deleteProgram(this.gradientProgram);
     if (this.gradientLut) gl.deleteTexture(this.gradientLut);
     gl.deleteProgram(this.blendProgram);
+    if (this.knockoutProgram) gl.deleteProgram(this.knockoutProgram);
     gl.deleteProgram(this.checkerProgram);
     gl.deleteProgram(this.srgbDecodeProgram);
     gl.deleteVertexArray(this.vao);
@@ -3018,6 +3128,7 @@ export class Compositor {
     this.freeGroupScratch();
     free(this.stageTexture, this.stageFramebuffer);
     free(this.backdropTexture, this.backdropFramebuffer);
+    free(this.knockoutBgTexture, this.knockoutBgFramebuffer);
     free(this.flatBackdropTexture, this.flatBackdropFramebuffer);
     free(this.contentTexture, this.contentFramebuffer);
   }

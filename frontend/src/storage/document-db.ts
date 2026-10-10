@@ -1,5 +1,5 @@
 import type { VectorMaskSpec } from '../engine/vector-mask';
-import type { BlendIf } from '../engine/look-meta';
+import type { BlendIf, Knockout } from '../engine/look-meta';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode, LayerColor, SmartFilter } from '../engine/layer';
 import type { PsdLayerRaw } from '../engine/psd-meta';
@@ -101,6 +101,7 @@ export interface StoredNode {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   collapsed?: boolean;
   /** Present ⇒ this node is a group; its children may be groups too. */
   children?: StoredNode[];

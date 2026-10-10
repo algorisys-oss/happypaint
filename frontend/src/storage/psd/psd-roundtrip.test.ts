@@ -346,6 +346,44 @@ describe('vector masks (phase 3e)', () => {
   });
 });
 
+describe('knockout (phase 3e)', () => {
+  const knocked = () =>
+    new Uint8Array(writePsd({
+      width: 16,
+      height: 16,
+      children: [
+        { name: 'Background', left: 0, top: 0, right: 16, bottom: 16, imageData: solid(16, 16, [255, 255, 255, 255]) },
+        { name: 'Hole', left: 0, top: 0, right: 16, bottom: 16, knockout: true, imageData: solid(16, 16, [0, 0, 0, 255]) },
+      ],
+    } as never, { generateThumbnail: false }));
+
+  test('the knko byte comes in (1 = shallow); untouched, the file is byte-identical', async () => {
+    const bytes = knocked();
+    const imp = await importPsd(bytes, 'ko', toPng);
+    expect(imp.layers.map((l) => l.knockout)).toEqual([undefined, 'shallow']);
+    const out = await exportPsd({
+      width: imp.width, height: imp.height, dpi: imp.dpi,
+      nodes: imp.layers.map((x) => asFile(x)), composite: null, psd: imp.psd, decodePng,
+    });
+    expect(new Uint8Array(await out.arrayBuffer())).toEqual(bytes);
+  });
+
+  test('deep is written as 2 (beyond ag-psd\'s boolean); none removes the block', async () => {
+    const imp = await importPsd(knocked(), 'ko', toPng);
+    const run = async (k: 'shallow' | 'deep' | undefined) => {
+      const nodes = imp.layers.map((x) => asFile(x));
+      nodes[1].knockout = k;
+      const out = new Uint8Array(await (await exportPsd({
+        width: imp.width, height: imp.height, nodes, composite: null, psd: imp.psd, decodePng,
+      })).arrayBuffer());
+      return (await importPsd(out, 'x', toPng)).layers[1].knockout;
+    };
+    expect(await run('deep')).toBe('deep');
+    expect(await run(undefined)).toBeUndefined();
+    expect(await run('shallow')).toBe('shallow');
+  });
+});
+
 describe('PSB (large document format)', () => {
   test('the same layers as PSB (8-byte lengths) decode to the same pixels', async () => {
     const psd = readPsdFile(sample());

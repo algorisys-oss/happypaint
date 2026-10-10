@@ -1,6 +1,6 @@
 import { lookMetaOf } from '../engine/look-meta';
 import type { VectorMaskSpec } from '../engine/vector-mask';
-import type { BlendIf } from '../engine/look-meta';
+import type { BlendIf, Knockout } from '../engine/look-meta';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
@@ -49,6 +49,7 @@ interface ManifestNode {
   maskFeather?: number;
   blendIf?: BlendIf;
   vectorMask?: VectorMaskSpec;
+  knockout?: Knockout;
   collapsed?: FileLayerData['collapsed'];
   /** Mask coverage, full-canvas PNG; `maskEnabled` false ⇒ the artist bypassed it. */
   mask?: ChunkRef;

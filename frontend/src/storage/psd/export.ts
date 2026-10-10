@@ -294,6 +294,19 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
         pristine = false;
       }
     }
+    // Knockout: the `knko` byte (0 none, 1 shallow, 2 deep), written only
+    // when it differs. ag-psd's writer knows a boolean, so the value is set
+    // on its block.
+    {
+      const had = rec.blocks.find((b) => b.key === 'knko')?.data[0] ?? 0;
+      const want = n.knockout === 'shallow' ? 1 : n.knockout === 'deep' ? 2 : 0;
+      if (had !== want) {
+        const b = want ? writeBlock('knko', { knockout: true }, ctx) : null;
+        if (b) b.data[0] = want;
+        setBlock(rec, 'knko', b);
+        pristine = false;
+      }
+    }
     // Ranges are RGB here; a CMYK / Lab file's are per ink and stay as they are.
     if (enc.header.mode === ColorMode.RGB && !sameBlendIf(readBlendIf(rec.blendRanges), n.blendIf)) {
       rec.blendRanges = blendIfIsOff(n.blendIf) && !raw ? new Uint8Array(0) : writeBlendIf(n.blendIf, 3);
