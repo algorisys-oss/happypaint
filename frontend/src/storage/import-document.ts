@@ -4,6 +4,7 @@
  * cloud-storage dialog so they all import identically.
  */
 
+import { lookMetaOf } from '../engine/look-meta';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
 import { psdMetaOf } from '../engine/psd-meta';
@@ -35,7 +36,7 @@ export async function decodedToStored(
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
-      ...animMetaOf(n), ...labelMetaOf(n), ...psdMetaOf(n),
+      ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdMetaOf(n),
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
       maskEnabled: n.maskEnabled,
     };

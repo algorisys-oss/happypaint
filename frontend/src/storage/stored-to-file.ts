@@ -69,6 +69,11 @@ export function storedNodeToFile(
   if (node.maskEnabled !== undefined) out.maskEnabled = node.maskEnabled;
   if (node.colorLabel !== undefined) out.colorLabel = node.colorLabel;
   if (node.collapsed !== undefined) out.collapsed = node.collapsed;
+  // Mask density / feather and Blend If (engine/look-meta.ts).
+  if (node.maskDensity !== undefined) out.maskDensity = node.maskDensity;
+  if (node.maskFeather !== undefined) out.maskFeather = node.maskFeather;
+  if (node.blendIf !== undefined) out.blendIf = node.blendIf;
+  if (node.vectorMask !== undefined) out.vectorMask = node.vectorMask;
   // A PSD-born layer's original record (engine/psd-meta.ts).
   if (node.psd !== undefined) out.psd = node.psd;
 

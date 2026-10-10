@@ -23,6 +23,27 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.202.1',
+    date: '2026-10-11',
+    title: 'Vector masks',
+    items: [
+      'The Pen’s Create Vector Mask now makes a real vector mask: paths that hide outside them, crisp at any zoom and after any move or scale.',
+      'Properties ▸ Vector mask: Apply, Invert, Delete — each one undo step. A pixel mask and a vector mask can share a layer.',
+      'Photoshop files open with their vector masks live, and save them back.',
+    ],
+  },
+  {
+    version: '0.202.0',
+    date: '2026-10-10',
+    title: 'Blend If, and mask Density & Feather',
+    items: [
+      'Blend If (Properties panel): show a layer only where its own tones — or the tones under it — fall in range, with soft fades by splitting a slider.',
+      'Mask Density and Feather: weaken a mask or soften its edges without touching it.',
+      'Photoshop files keep all three, both ways.',
+      'Merge Down now keeps a layer’s mask (it used to reveal what the mask hid).',
+    ],
+  },
+  {
     version: '0.201.7',
     date: '2026-10-10',
     title: 'Brush library: All brushes first',

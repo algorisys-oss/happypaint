@@ -1,3 +1,5 @@
+import { blendIfIsOff, FULL_RANGE, type BlendIf } from './look-meta';
+import { rasterizeVectorMask, vectorMaskActive } from './vector-mask';
 import type { AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
 import { ENGINE_DEFAULT_DPI } from './document';
@@ -72,10 +74,16 @@ const MASKMUL_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 uniform sampler2D u_src;
 uniform sampler2D u_mask;
+uniform sampler2D u_vmask;  // the vector mask, rasterized (coverage in .r)
+uniform float u_hasMask;
+uniform float u_hasVmask;
+uniform float u_density; // Photoshop mask density: 1 = the mask hides fully
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
-  outColor = texture(u_src, v_uv) * texture(u_mask, v_uv).r;
+  float m = u_hasMask > 0.5 ? 1.0 - u_density * (1.0 - texture(u_mask, v_uv).r) : 1.0;
+  float v = u_hasVmask > 0.5 ? texture(u_vmask, v_uv).r : 1.0;
+  outColor = texture(u_src, v_uv) * (m * v);
 }`;
 
 /**
@@ -96,14 +104,18 @@ precision highp float;
 uniform sampler2D u_base;
 uniform sampler2D u_adj;
 uniform sampler2D u_mask;
+uniform sampler2D u_vmask;
 uniform float u_hasMask;
+uniform float u_hasVmask;
+uniform float u_density;
 uniform float u_opacity;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
   vec4 f = texture(u_base, v_uv);
   vec4 a = texture(u_adj, v_uv);
-  float k = u_opacity * (u_hasMask > 0.5 ? texture(u_mask, v_uv).r : 1.0);
+  float k = u_opacity * (u_hasMask > 0.5 ? 1.0 - u_density * (1.0 - texture(u_mask, v_uv).r) : 1.0)
+    * (u_hasVmask > 0.5 ? texture(u_vmask, v_uv).r : 1.0);
   vec3 fc = f.a > 0.0 ? f.rgb / f.a : vec3(0.0);
   vec3 ac = a.a > 0.0 ? a.rgb / a.a : fc;
   outColor = vec4(mix(fc, ac, k) * f.a, f.a);
@@ -344,9 +356,27 @@ uniform float u_opacity;
 uniform int u_mode;
 uniform float u_linear;       // 1 = scene-linear doc: wrap blend math in sRGB
 uniform float u_alphaLock;    // 1 = recolour inside the backdrop's own alpha
+// Blend If (Photoshop's blending ranges): [gray, r, g, b] slider pairs as
+// (black low, black high, white low, white high) in 0..255.
+uniform int u_blendIf;
+uniform vec4 u_bifSrc[4];
+uniform vec4 u_bifDst[4];
 in vec2 v_uv;
 out vec4 outColor;
 ${PIGMENT_GLSL}
+float bifWeight(vec4 r, float v) {
+  v = floor(v * 255.0 + 0.5);
+  if (v < r.x || v > r.w) return 0.0;
+  if (v < r.y) return (v - r.x) / (r.y - r.x);
+  if (v > r.z) return (r.w - v) / (r.w - r.z);
+  return 1.0;
+}
+float blendIfAt(vec3 s, vec3 b) {
+  float g = 0.3, gG = 0.59, gB = 0.11;
+  float w = bifWeight(u_bifSrc[0], dot(s, vec3(g, gG, gB))) * bifWeight(u_bifDst[0], dot(b, vec3(g, gG, gB)));
+  for (int i = 0; i < 3; i++) w *= bifWeight(u_bifSrc[i + 1], s[i]) * bifWeight(u_bifDst[i + 1], b[i]);
+  return w;
+}
 // Premultiplied linear ⇄ premultiplied sRGB (blend math runs in sRGB so modes
 // look identical to an 8-bit doc; the result is stored back in linear).
 vec4 premLin2Srgb(vec4 p) {
@@ -378,6 +408,9 @@ void main() {
     float r = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
     as = r < as ? 1.0 : 0.0;
   }
+  // Blend If: the layer shows only where its own tones (This Layer) and the
+  // tones under it (Underlying Layer) fall inside the sliders.
+  if (u_blendIf == 1) as *= blendIfAt(Cs, Cb);
   vec3 B = blendColor(u_mode, Cb, Cs);
   // Transparency (alpha) lock: the paint may only recolour pixels the layer
   // already has, and may never change their alpha. So the blend runs as if the
@@ -806,6 +839,14 @@ export class Compositor {
   private readonly maskMulProgram: WebGLProgram;
   private readonly clipAdjustProgram: WebGLProgram;
   private readonly uMaskMulMatrix: WebGLUniformLocation | null;
+  private readonly uMaskMulDensity: WebGLUniformLocation | null;
+  private uBlendIf: WebGLUniformLocation | null = null;
+  private uBifSrc: WebGLUniformLocation | null = null;
+  private uBifDst: WebGLUniformLocation | null = null;
+  /** Each layer's rasterized vector mask (R8), keyed by paths + render size. */
+  private vectorMaskCache = new Map<string, { texture: WebGLTexture; key: string }>();
+  /** A feathered copy of each mask that has a feather (PSD parity 3e). */
+  private maskLookCache = new Map<string, { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number; key: string; epoch: number }>();
   /** Doc-sized scratch for the layer-mask multiply pass + the live mask preview. */
   private maskScratchTexture: WebGLTexture | null = null;
   private maskScratchFramebuffer: WebGLFramebuffer | null = null;
@@ -912,10 +953,14 @@ export class Compositor {
     gl.uniform1i(gl.getUniformLocation(this.clipAdjustProgram, 'u_base'), 0);
     gl.uniform1i(gl.getUniformLocation(this.clipAdjustProgram, 'u_adj'), 6);
     gl.uniform1i(gl.getUniformLocation(this.clipAdjustProgram, 'u_mask'), 7);
+    gl.uniform1i(gl.getUniformLocation(this.clipAdjustProgram, 'u_vmask'), 3);
     this.uMaskMulMatrix = gl.getUniformLocation(this.maskMulProgram, 'u_matrix');
+    this.uMaskMulDensity = gl.getUniformLocation(this.maskMulProgram, 'u_density');
     gl.useProgram(this.maskMulProgram);
+    gl.uniform1f(this.uMaskMulDensity, 1);
     gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_src'), 0); // unit 0
     gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_mask'), 5); // unit 5 (≠ selection unit 1)
+    gl.uniform1i(gl.getUniformLocation(this.maskMulProgram, 'u_vmask'), 4); // unit 4: the vector mask
 
     this.blendProgram = createProgram(gl, VERTEX_SRC, BLEND_FRAGMENT_SRC, { a_pos: 0 });
     this.uBlendMatrix = gl.getUniformLocation(this.blendProgram, 'u_matrix');
@@ -923,6 +968,9 @@ export class Compositor {
     this.uBlendMode = gl.getUniformLocation(this.blendProgram, 'u_mode');
     this.uBlendLinear = gl.getUniformLocation(this.blendProgram, 'u_linear');
     this.uBlendAlphaLock = gl.getUniformLocation(this.blendProgram, 'u_alphaLock');
+    this.uBlendIf = gl.getUniformLocation(this.blendProgram, 'u_blendIf');
+    this.uBifSrc = gl.getUniformLocation(this.blendProgram, 'u_bifSrc');
+    this.uBifDst = gl.getUniformLocation(this.blendProgram, 'u_bifDst');
     gl.useProgram(this.blendProgram);
     gl.uniform1f(this.uBlendLinear, 0);
     gl.uniform1f(this.uBlendAlphaLock, 0);
@@ -1302,6 +1350,13 @@ export class Compositor {
         this.filterCache.delete(id);
       }
     }
+    for (const [id, c] of this.maskLookCache) {
+      if (c.epoch < this.filterEpoch) {
+        this.gl.deleteFramebuffer(c.framebuffer);
+        this.gl.deleteTexture(c.texture);
+        this.maskLookCache.delete(id);
+      }
+    }
     this.filterEpoch++;
     this.stylerInst?.invalidate();
   }
@@ -1521,12 +1576,92 @@ export class Compositor {
    * active — callers re-bind their target before drawing (as they already do).
    */
   private applyMask(tex: WebGLTexture, layer: Layer, doc: Size): WebGLTexture {
-    if (!layer.maskTexture || layer.maskEnabled === false) return tex;
-    return this.applyMaskTex(tex, layer.maskTexture, doc);
+    const mask = layer.maskTexture && layer.maskEnabled !== false ? this.lookMask(layer, doc) : null;
+    const vmask = this.vectorMaskTex(layer, doc);
+    if (!mask && !vmask) return tex;
+    return this.applyMaskTex(tex, mask, doc, layer.maskDensity ?? 1, vmask);
   }
 
-  /** Multiply `tex`'s coverage by `maskTex.r` into the mask scratch. */
-  private applyMaskTex(tex: WebGLTexture, maskTex: WebGLTexture, doc: Size): WebGLTexture {
+  /** True when either mask hides something on this layer. */
+  private hasAnyMask(layer: Layer): boolean {
+    return (!!layer.maskTexture && layer.maskEnabled !== false) || vectorMaskActive(layer.vectorMask);
+  }
+
+  /**
+   * The layer's vector mask as coverage (R8), rasterized at the render size —
+   * the document × the display's supersample — so its edge stays crisp when
+   * zoomed in. Cached per layer; re-drawn only when the paths or the size
+   * change. Null when the layer has none (or it is switched off).
+   */
+  private vectorMaskTex(layer: Layer, doc: Size): WebGLTexture | null {
+    const spec = layer.vectorMask;
+    if (!vectorMaskActive(spec)) return null;
+    const gl = this.gl;
+    const key = `${doc.width}x${doc.height}|${this.currentSS}|${JSON.stringify(spec)}`;
+    let c = this.vectorMaskCache.get(layer.id);
+    if (c && c.key === key) return c.texture;
+    let pixels: Uint8Array;
+    try {
+      pixels = rasterizeVectorMask(spec, doc.width, doc.height, makeCanvas2d, this.currentSS);
+    } catch {
+      return null; // no 2D canvas (never in a browser): show the layer unmasked rather than crash
+    }
+    if (!c) {
+      const texture = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      c = { texture, key: '' };
+      this.vectorMaskCache.set(layer.id, c);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, c.texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, doc.width, doc.height, 0, gl.RED, gl.UNSIGNED_BYTE, pixels);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    c.key = key;
+    return c.texture;
+  }
+
+  /**
+   * The mask as it shows: the layer's own, or — with a feather — a blurred
+   * copy, cached per layer and rebuilt only when the mask's content (the
+   * content epoch), the feather or the document size changes. Photoshop's
+   * feather radius is a Gaussian's sigma; our blur's radius r has sigma r/2.
+   */
+  private lookMask(layer: Layer, doc: Size): WebGLTexture {
+    const feather = layer.maskFeather ?? 0;
+    if (feather <= 0 || !this.adjust) return layer.maskTexture!;
+    const gl = this.gl;
+    // `doc` is the render size — the document × the display's supersample —
+    // and the blur runs at that resolution, so its radius scales with it.
+    const radius = feather * 2 * this.currentSS;
+    const key = `${doc.width}x${doc.height}|${radius}`;
+    let c = this.maskLookCache.get(layer.id);
+    if (c && c.key === key && c.epoch === this.filterEpoch) return c.texture;
+    if (!c || c.width !== doc.width || c.height !== doc.height) {
+      if (c) {
+        gl.deleteFramebuffer(c.framebuffer);
+        gl.deleteTexture(c.texture);
+      }
+      const texture = createTexture(gl, doc.width, doc.height);
+      c = { texture, framebuffer: createFramebuffer(gl, texture), width: doc.width, height: doc.height, key: '', epoch: -1 };
+      this.maskLookCache.set(layer.id, c);
+    }
+    this.adjust.apply('gaussian-blur', { radius }, layer.maskTexture!, c.framebuffer, doc, null);
+    gl.bindVertexArray(this.vao);
+    gl.useProgram(this.program);
+    gl.enable(gl.BLEND);
+    c.key = key;
+    c.epoch = this.filterEpoch;
+    return c.texture;
+  }
+
+  /** Multiply `tex`'s coverage by `maskTex.r` (at `density`) and the vector
+   *  mask's coverage, either optional, into the mask scratch. */
+  private applyMaskTex(tex: WebGLTexture, maskTex: WebGLTexture | null, doc: Size, density = 1, vmask: WebGLTexture | null = null): WebGLTexture {
     if (!this.maskScratchFramebuffer) return tex;
     const gl = this.gl;
     gl.useProgram(this.maskMulProgram);
@@ -1534,6 +1669,11 @@ export class Compositor {
     gl.viewport(0, 0, doc.width, doc.height);
     gl.disable(gl.BLEND);
     gl.uniformMatrix3fv(this.uMaskMulMatrix, false, DOC_SPACE_MATRIX);
+    gl.uniform1f(this.uMaskMulDensity, density);
+    gl.uniform1f(gl.getUniformLocation(this.maskMulProgram, 'u_hasMask'), maskTex ? 1 : 0);
+    gl.uniform1f(gl.getUniformLocation(this.maskMulProgram, 'u_hasVmask'), vmask ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, vmask);
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
     gl.activeTexture(gl.TEXTURE0);
@@ -1672,7 +1812,11 @@ export class Compositor {
     for (let i = from; i < to; i++) {
       const n = nodes[i];
       parts.push(this.cacheId(n), n.visible ? 1 : 0, n.opacity, n.blendMode);
-      if (!isGroup(n)) parts.push(this.cacheId(n.texture), this.cacheId(n.maskTexture), n.maskEnabled === false ? 0 : 1, n.clipped ? 1 : 0);
+      if (!isGroup(n)) {
+        parts.push(this.cacheId(n.texture), this.cacheId(n.maskTexture), n.maskEnabled === false ? 0 : 1, n.clipped ? 1 : 0);
+        parts.push(n.maskDensity ?? 1, n.maskFeather ?? 0, n.blendIf ? JSON.stringify(n.blendIf) : 0);
+        parts.push(n.vectorMask ? JSON.stringify(n.vectorMask) : 0);
+      }
     }
     return parts.join('|');
   }
@@ -1917,7 +2061,7 @@ export class Compositor {
           this.drawQuad(tex, target.matrix, base.opacity);
           gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         } else {
-          this.compositeResult(tex, base.blendMode, base.opacity, target, doc);
+          this.compositeResult(tex, base.blendMode, base.opacity, target, doc, base.blendIf);
         }
       }
     }
@@ -1963,7 +2107,7 @@ export class Compositor {
     // then composite it over the original.
     gl.bindVertexArray(this.vao);
     const masked = this.applyMask(this.contentTexture!, layer, doc);
-    this.compositeResult(masked, layer.blendMode, layer.opacity, target, doc);
+    this.compositeResult(masked, layer.blendMode, layer.opacity, target, doc, layer.blendIf);
   }
 
   /** Draw one paint layer (with live-stroke overlay handling) onto a target. */
@@ -1988,7 +2132,7 @@ export class Compositor {
       let content: WebGLTexture;
       if (activeAny && stroke!.maskTarget && layer.maskTexture && layer.maskEnabled !== false) {
         const pmask = this.previewMask(layer, stroke!, doc);
-        content = this.applyMaskTex(this.shadedLayerTex(layer, doc), pmask, doc);
+        content = this.applyMaskTex(this.shadedLayerTex(layer, doc), pmask, doc, layer.maskDensity ?? 1, this.vectorMaskTex(layer, doc));
       } else if (live && layer.alphaLock) {
         content = this.applyMask(this.buildAlphaLockContent(layer, stroke!, doc), layer, doc);
       } else if (live && stroke!.erase) {
@@ -2001,7 +2145,7 @@ export class Compositor {
       // An effect with a blend mode needs what's under the layer: copy the
       // target as compositeResult does for an advanced layer mode.
       const backdrop = this.copyBackdrop(layer.styles, target, doc);
-      this.compositeResult(this.styledTex(layer, content, doc, backdrop), layer.blendMode, layer.opacity, target, doc);
+      this.compositeResult(this.styledTex(layer, content, doc, backdrop), layer.blendMode, layer.opacity, target, doc, layer.blendIf);
       return;
     }
     // Mask edit in progress on this layer: the live stroke modifies the MASK, not
@@ -2016,8 +2160,8 @@ export class Compositor {
       !layer.inheritAlpha
     ) {
       const pmask = this.previewMask(layer, stroke!, doc);
-      const masked = this.applyMaskTex(this.shadedLayerTex(layer, doc), pmask, doc);
-      this.compositeResult(masked, layer.blendMode, layer.opacity, target, doc);
+      const masked = this.applyMaskTex(this.shadedLayerTex(layer, doc), pmask, doc, layer.maskDensity ?? 1, this.vectorMaskTex(layer, doc));
+      this.compositeResult(masked, layer.blendMode, layer.opacity, target, doc, layer.blendIf);
       return;
     }
     // For the colour path, a mask-target stroke is NOT an active colour stroke.
@@ -2045,7 +2189,7 @@ export class Compositor {
     // (so dst-alpha is the layer's), then composite that with the layer's mode.
     if (active && layer.alphaLock) {
       const tex = this.applyMask(this.buildAlphaLockContent(layer, stroke, doc), layer, doc);
-      this.compositeResult(tex, layer.blendMode, layer.opacity, target, doc);
+      this.compositeResult(tex, layer.blendMode, layer.opacity, target, doc, layer.blendIf);
       return;
     }
     // A brush blend mode (e.g. Color Dodge) means the stroke must blend with the
@@ -2055,7 +2199,7 @@ export class Compositor {
 
     // Advanced layer mode (or a brush blend mode) → resolve content, then
     // composite against the backdrop in a shader.
-    if (!this.fixedMode(layer.blendMode) || brushMode) {
+    if (!this.fixedMode(layer.blendMode) || brushMode || !blendIfIsOff(layer.blendIf)) {
       let tex: WebGLTexture;
       if (active && stroke.erase) {
         tex = this.combineErasePreview(layer, stroke, doc);
@@ -2064,20 +2208,20 @@ export class Compositor {
       } else {
         tex = this.shadedLayerTex(layer, doc);
       }
-      this.compositeResult(this.applyMask(tex, layer, doc), layer.blendMode, layer.opacity, target, doc);
+      this.compositeResult(this.applyMask(tex, layer, doc), layer.blendMode, layer.opacity, target, doc, layer.blendIf);
       return;
     }
 
     // Masked layer (normal mode): fold any live stroke into content, multiply by
     // the mask, then composite — skips the two-quad fast path so the mask applies
     // to the live preview too. (Disabled mask → falls through to the fast path.)
-    if (layer.maskTexture && layer.maskEnabled !== false) {
+    if (this.hasAnyMask(layer)) {
       const content = active
         ? stroke!.erase
           ? this.combineErasePreview(layer, stroke!, doc)
           : this.buildLayerContent(layer, stroke!, doc)
         : this.shadedLayerTex(layer, doc);
-      this.compositeResult(this.applyMask(content, layer, doc), layer.blendMode, layer.opacity, target, doc);
+      this.compositeResult(this.applyMask(content, layer, doc), layer.blendMode, layer.opacity, target, doc, layer.blendIf);
       return;
     }
 
@@ -2109,9 +2253,11 @@ export class Compositor {
     opacity: number,
     target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
     doc: PaintDocument,
+    blendIf?: BlendIf,
   ): void {
     const gl = this.gl;
-    if (this.fixedMode(mode)) {
+    const bif = blendIfIsOff(blendIf) ? undefined : blendIf;
+    if (this.fixedMode(mode) && !bif) {
       this.bindTarget(target, doc);
       gl.useProgram(this.program);
       gl.enable(gl.BLEND);
@@ -2134,7 +2280,8 @@ export class Compositor {
     gl.uniform1f(this.uBlendOpacity, opacity);
     gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
     gl.uniform1f(this.uBlendAlphaLock, 0);
-    gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode] ?? 0);
+    gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode === 'pass-through' ? 'normal' : mode] ?? 0);
+    this.setBlendIf(bif);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.activeTexture(gl.TEXTURE1);
@@ -2143,6 +2290,23 @@ export class Compositor {
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.BLEND);
     gl.useProgram(this.program); // restore for subsequent fixed-path draws
+  }
+
+  /** Blend If uniforms for the blend program (in use); none = off. Every
+   *  blendProgram draw sets this — uniforms persist per program. */
+  private setBlendIf(b: BlendIf | undefined): void {
+    const gl = this.gl;
+    gl.uniform1i(this.uBlendIf, b ? 1 : 0);
+    if (!b) return;
+    const src = new Float32Array(16);
+    const dst = new Float32Array(16);
+    for (let i = 0; i < 4; i++) {
+      const r = b[i] ?? { src: FULL_RANGE, dst: FULL_RANGE };
+      src.set(r.src, i * 4);
+      dst.set(r.dst, i * 4);
+    }
+    gl.uniform4fv(this.uBifSrc, src);
+    gl.uniform4fv(this.uBifDst, dst);
   }
 
   /** Layer + live paint stroke composited into the content scratch, the stroke
@@ -2182,6 +2346,7 @@ export class Compositor {
       gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
       gl.uniform1f(this.uBlendAlphaLock, 0);
       gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[stroke.blendMode] ?? 0);
+      this.setBlendIf(undefined);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, stroke.texture);
       gl.activeTexture(gl.TEXTURE1);
@@ -2414,8 +2579,13 @@ export class Compositor {
             { dpi: this.adjustDpi, viewScale: this.toneViewScale },
           );
           gl.bindVertexArray(this.vao);
-          const mask = layer.maskTexture && layer.maskEnabled !== false ? layer.maskTexture : null;
+          const mask = layer.maskTexture && layer.maskEnabled !== false ? this.lookMask(layer, doc) : null;
+          const vmask = this.vectorMaskTex(layer, doc);
           gl.useProgram(this.clipAdjustProgram);
+          gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_hasVmask'), vmask ? 1 : 0);
+          gl.activeTexture(gl.TEXTURE3);
+          gl.bindTexture(gl.TEXTURE_2D, vmask);
+          gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_density'), layer.maskDensity ?? 1);
           gl.uniformMatrix3fv(gl.getUniformLocation(this.clipAdjustProgram, 'u_matrix'), false, DOC_SPACE_MATRIX);
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_opacity'), layer.opacity);
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_hasMask'), mask ? 1 : 0);
@@ -2556,6 +2726,7 @@ export class Compositor {
     opacity: number,
     mode: BlendMode,
     alphaLock: boolean,
+    blendIf?: BlendIf,
   ): void {
     const gl = this.gl;
     const backdrop = this.backdropFor(target);
@@ -2574,7 +2745,8 @@ export class Compositor {
     gl.uniform1f(this.uBlendOpacity, opacity);
     gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
     gl.uniform1f(this.uBlendAlphaLock, alphaLock ? 1 : 0);
-    gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode] ?? 0);
+    gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode === 'pass-through' ? 'normal' : mode] ?? 0);
+    this.setBlendIf(blendIfIsOff(blendIf) ? undefined : blendIf);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.activeTexture(gl.TEXTURE1);
@@ -2589,6 +2761,25 @@ export class Compositor {
    * merge-down, thumbnails, move preview). `target` is the framebuffer's
    * pixel size; 'erase' is dest-out; offset translates in target pixels.
    */
+  /**
+   * Bake `content` onto `framebuffer` the way `layer` shows it: its mask (with
+   * density and feather), opacity, blend mode and Blend If — what Merge Down
+   * needs to keep the merged result looking like the two layers did. The
+   * target is the backdrop (Blend If's Underlying reads the layer below).
+   */
+  drawWithLayerLook(framebuffer: WebGLFramebuffer, content: WebGLTexture, layer: Layer, doc: Size): void {
+    const gl = this.gl;
+    // Document resolution: the scratches may be sized for a supersampled
+    // display (doc × ss), and a doc-res pass would read a corner of them.
+    this.currentSS = 1;
+    this.ensureScratches(doc);
+    gl.bindVertexArray(this.vao);
+    const masked = this.applyMask(content, layer, doc);
+    this.blendOnto(framebuffer, masked, doc, layer.opacity, layer.blendMode, false, layer.blendIf);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
   drawTextureOnto(
     framebuffer: WebGLFramebuffer,
     texture: WebGLTexture,
@@ -2789,6 +2980,13 @@ export class Compositor {
 
   dispose(): void {
     const gl = this.gl;
+    for (const c of this.maskLookCache.values()) {
+      gl.deleteFramebuffer(c.framebuffer);
+      gl.deleteTexture(c.texture);
+    }
+    this.maskLookCache.clear();
+    for (const c of this.vectorMaskCache.values()) gl.deleteTexture(c.texture);
+    this.vectorMaskCache.clear();
     this.stylerInst?.dispose();
     this.releaseLayerCache();
     for (const t of this.paperLookTextures.values()) gl.deleteTexture(t);
@@ -3012,4 +3210,13 @@ function unitQuadToClipMatrix(
     kx * b, -ky * e, 0,
     kx * tx - 1, 1 - ky * ty, 1,
   ]);
+}
+
+/** A 2D canvas for rasterizing vector masks (OffscreenCanvas where there is one). */
+function makeCanvas2d(w: number, h: number): { getContext(type: '2d'): unknown } {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
 }

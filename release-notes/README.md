@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.202.1](0.202.1.md) — Vector masks
+- [0.202.0](0.202.0.md) — Blend If, and mask Density & Feather
 - [0.201.7](0.201.7.md) — Brush library: All brushes first
 - [0.201.6](0.201.6.md) — Color Lookup (LUTs)
 - [0.201.5](0.201.5.md) — Photoshop's Selective Color

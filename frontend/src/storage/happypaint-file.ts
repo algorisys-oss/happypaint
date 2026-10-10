@@ -1,3 +1,6 @@
+import { lookMetaOf } from '../engine/look-meta';
+import type { VectorMaskSpec } from '../engine/vector-mask';
+import type { BlendIf } from '../engine/look-meta';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode, LayerColor, SmartFilter } from '../engine/layer';
 import type { LayerStyles } from '../engine/styles/layer-styles';
@@ -152,6 +155,11 @@ interface ManifestNode {
    *  collapsed (groups). Additive JSON — older readers ignore the keys, so no
    *  format version bump. */
   colorLabel?: LayerColor;
+  /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: BlendIf;
+  vectorMask?: VectorMaskSpec;
   collapsed?: boolean;
   children?: ManifestNode[];
 }
@@ -210,6 +218,11 @@ export interface DecodedNode {
   /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
    *  collapsed (groups). Additive keys — an older reader ignores them. */
   colorLabel?: LayerColor;
+  /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: BlendIf;
+  vectorMask?: VectorMaskSpec;
   collapsed?: boolean;
   /** Tiled mask coverage (v8+ files). */
   maskTiles?: Array<{ key: number; hash?: string; png: Blob }>;
@@ -303,7 +316,7 @@ export async function encodeHappyPaint(
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), ...labelMetaOf(n), ...psdToManifest(n), texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdToManifest(n), texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
       maskEnabled: n.maskEnabled,
     };
@@ -391,7 +404,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
-      ...animMetaOf(n), ...labelMetaOf(n), ...psdFromManifest(n),
+      ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdFromManifest(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
       overflow: n.overflow && overflowPng ? { rect: n.overflow.rect, png: overflowPng } : undefined,

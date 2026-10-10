@@ -34,6 +34,7 @@ import Plus from 'lucide-solid/icons/plus';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Type from 'lucide-solid/icons/type';
 import Spline from 'lucide-solid/icons/spline';
+import SquareDashed from 'lucide-solid/icons/square-dashed';
 import Search from 'lucide-solid/icons/search';
 import Filter from 'lucide-solid/icons/filter';
 import X from 'lucide-solid/icons/x';
@@ -932,6 +933,11 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
             <Show when={node().paths?.length}>
               <span class="layer-row__text-badge" title="Vector path layer (editable)">
                 <Spline size={11} />
+              </span>
+            </Show>
+            <Show when={node().vectorMask && !node().vectorMask!.disabled}>
+              <span class="layer-row__text-badge" title="Vector mask (Properties panel)">
+                <SquareDashed size={11} />
               </span>
             </Show>
             <Show when={node().adjustmentKind}>

@@ -1,4 +1,5 @@
 import type { SmartFilter } from '../engine/layer';
+import type { LookPatch } from '../engine/paint-engine';
 import type { GlobalLight, LayerStyles } from '../engine/styles/layer-styles';
 import { createStore, reconcile } from 'solid-js/store';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
@@ -84,6 +85,10 @@ export interface DocumentHandler {
   deleteMask(id: string): void;
   toggleMaskActive(id: string): void;
   toggleMaskEnabled(id: string): void;
+  /** Mask density / feather, Blend If — live (no history). */
+  setLayerLook(id: string, look: LookPatch): void;
+  /** The same as one undo step (`before` captured at gesture start). */
+  commitLayerLook(id: string, before: LookPatch, after: LookPatch): void;
   invertMask(id: string): void;
   /** Build the layer's mask from the current selection (consumes it). */
   maskFromSelection(id: string): void;
@@ -340,6 +345,8 @@ export const addMask = (id: string) => handler?.addMask(id);
 export const deleteMask = (id: string) => handler?.deleteMask(id);
 export const toggleMaskActive = (id: string) => handler?.toggleMaskActive(id);
 export const toggleMaskEnabled = (id: string) => handler?.toggleMaskEnabled(id);
+export const setLayerLook = (id: string, look: LookPatch) => handler?.setLayerLook(id, look);
+export const commitLayerLook = (id: string, before: LookPatch, after: LookPatch) => handler?.commitLayerLook(id, before, after);
 export const invertMask = (id: string) => handler?.invertMask(id);
 export const maskFromSelection = (id: string) => handler?.maskFromSelection(id);
 export const selectFromMask = (id: string, mode?: SelMode) => handler?.selectFromMask(id, mode);

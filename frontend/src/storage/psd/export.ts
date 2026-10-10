@@ -1,4 +1,7 @@
 import type { Layer as AgLayer } from 'ag-psd';
+import { sameVectorMask, vectorMaskFromPsd, vectorMaskToPsd } from './vector-mask-map';
+import { readBlendIf, readMaskParams, sameBlendIf, writeBlendIf, writeMaskParams } from './mask-params';
+import { blendIfIsOff } from '../../engine/look-meta';
 import { fromBlendMode } from 'ag-psd/dist-es/helpers';
 import type { FileLayerData } from '../../engine/paint-engine';
 import type { StoredPsdDoc } from '../document-db';
@@ -266,6 +269,36 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
       }
     }
     if (!raw) setBlock(rec, 'luni', writeBlock('luni', { name: n.name }, ctx));
+    // Mask density / feather and Blend If (phase 3e): rewritten only when they
+    // differ from what the record holds, so an untouched layer stays identical.
+    if (rec.mask.byteLength >= 18) {
+      const have = readMaskParams(rec.mask);
+      const want = { ...have, density: n.maskDensity, feather: n.maskFeather };
+      const near = (a: number | undefined, b: number | undefined, d: number, eps: number) => Math.abs((a ?? d) - (b ?? d)) <= eps;
+      if (!near(have.density, want.density, 1, 0.5 / 255) || !near(have.feather, want.feather, 0, 1e-9)) {
+        rec.mask = writeMaskParams(rec.mask, want);
+        pristine = false;
+      }
+    }
+    // Vector mask (phase 3e): ours on an ordinary layer — written when it
+    // differs from the record, removed when it was deleted. A shape layer's
+    // path is its content and is left to the content rules above.
+    const before = raw ? agLayerOf(raw, ctx, '') : null;
+    if (!before?.vectorFill) {
+      const had = rec.blocks.find((b) => b.key === 'vmsk' || b.key === 'vsms');
+      const hadSpec = had ? (agLayerOf(rec, ctx, '').vectorMask ?? null) : null;
+      const want = n.vectorMask ?? null;
+      if (!sameVectorMask(hadSpec && vectorMaskFromPsd(hadSpec), want)) {
+        setBlock(rec, 'vmsk', want ? writeBlock('vmsk', { vectorMask: vectorMaskToPsd(want) }, ctx) : null);
+        setBlock(rec, 'vsms', null);
+        pristine = false;
+      }
+    }
+    // Ranges are RGB here; a CMYK / Lab file's are per ink and stay as they are.
+    if (enc.header.mode === ColorMode.RGB && !sameBlendIf(readBlendIf(rec.blendRanges), n.blendIf)) {
+      rec.blendRanges = blendIfIsOff(n.blendIf) && !raw ? new Uint8Array(0) : writeBlendIf(n.blendIf, 3);
+      pristine = false;
+    }
     if (patchProps(rec, n, ctx, false)) pristine = false;
     if (mappedChanged) writeMapped(rec, n, ctx);
     dropDuplicateId(rec);

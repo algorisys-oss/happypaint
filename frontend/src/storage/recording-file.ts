@@ -1,3 +1,6 @@
+import { lookMetaOf } from '../engine/look-meta';
+import type { VectorMaskSpec } from '../engine/vector-mask';
+import type { BlendIf } from '../engine/look-meta';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
@@ -41,6 +44,11 @@ interface ManifestNode {
   animRole?: FileLayerData['animRole'];
   /** Organisational metadata (engine/label-meta.ts) — on groups too. */
   colorLabel?: FileLayerData['colorLabel'];
+  /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: BlendIf;
+  vectorMask?: VectorMaskSpec;
   collapsed?: FileLayerData['collapsed'];
   /** Mask coverage, full-canvas PNG; `maskEnabled` false ⇒ the artist bypassed it. */
   mask?: ChunkRef;
@@ -103,7 +111,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
-      metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n),
+      metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n),
     };
     if (n.png && n.bbox) {
       m.bbox = n.bbox;
@@ -169,7 +177,7 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
           blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
           alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
           adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
-          metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n),
+          metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n),
           bbox: n.bbox, png: slice(n.chunk),
           maskPng: slice(n.mask), heightPng: slice(n.height),
         };

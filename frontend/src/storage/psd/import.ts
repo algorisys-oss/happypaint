@@ -1,4 +1,6 @@
 import type { Layer as AgLayer } from 'ag-psd';
+import { vectorMaskFromPsd } from './vector-mask-map';
+import { readBlendIf, readMaskParams } from './mask-params';
 import type { StoredNode, StoredPsdDoc } from '../document-db';
 import { blendFromPsd } from '../../engine/psd-blend';
 import { adjustmentFromPsd, fillFromPsd } from '../psd-map';
@@ -181,7 +183,15 @@ export async function importPsd(
     const lock = ag.protected;
     if (lock?.composite || (lock?.position && lock?.transparency)) node.locked = true;
     else if (lock?.transparency) node.alphaLock = true;
-    for (const b of rec.blocks) if (SHOWN_AS_PIXELS[b.key]) shownAsPixels.add(SHOWN_AS_PIXELS[b.key]);
+    // A shape's origination data (vogk) rides vector masks on ordinary layers
+    // too; only a real shape layer (a fill) is "a shape shown as pixels".
+    for (const b of rec.blocks) {
+      if (b.key === 'vogk' && !ag.vectorFill) continue;
+      if (SHOWN_AS_PIXELS[b.key]) shownAsPixels.add(SHOWN_AS_PIXELS[b.key]);
+    }
+    // A vector mask on an ordinary layer comes in live (phase 3e). A shape
+    // layer's pixels are already cut to its path and stay as they are.
+    if (ag.vectorMask && !ag.vectorFill && ag.vectorMask.paths.length) node.vectorMask = vectorMaskFromPsd(ag.vectorMask);
     // Adjustment and fill layers we can rebuild come in live (psd-map.ts). A
     // fill with a vector mask is a shape layer: it keeps Photoshop's pixels.
     const live =
@@ -207,6 +217,17 @@ export async function importPsd(
       // Every tile present (a missing mask tile would read as hidden).
       node.maskTiles = await layerTiles(full, w, h, 0, 0, w, h, toPng);
       if (mask.info.disabled) node.maskEnabled = false;
+      // Properties ▸ Masks: density and feather (phase 3e).
+      const mp = readMaskParams(rec.mask);
+      if (mp.density !== undefined && mp.density < 1) node.maskDensity = mp.density;
+      if (mp.feather !== undefined && mp.feather > 0) node.maskFeather = mp.feather;
+    }
+    // Blend If, for RGB files: CMYK and Lab ranges are per ink / per
+    // component, which our RGB layers can't express (they still round-trip
+    // untouched in the record).
+    if (file.header.mode === ColorMode.RGB) {
+      const bif = readBlendIf(rec.blendRanges);
+      if (bif) node.blendIf = bif;
     }
     node.psd = { raw: new Blob([encodeRecords([rec], psb) as Uint8Array<ArrayBuffer>]) };
     return node;

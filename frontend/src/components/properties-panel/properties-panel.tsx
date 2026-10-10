@@ -17,6 +17,7 @@ import { togglePropertiesPanel } from '../../state/ui-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { AdjustmentEditor } from './adjustment-editor';
+import { LayerLookEditor } from './layer-look-editor';
 import './properties-panel.css';
 
 /**
@@ -84,6 +85,13 @@ const activeAdjustment = () => {
   return m && m.adjustmentKind ? m : null;
 };
 
+/** The selected layer when it is a layer (not a group): it has a look to edit. */
+const activeLayer = () => {
+  const id = documentState.activeLayerId;
+  const m = id ? findLayerMeta(id) : null;
+  return m && !m.children ? m : null;
+};
+
 export const PropertiesPanelBody: Component<{ docked?: boolean }> = (props) => (
   <>
     <div
@@ -109,14 +117,17 @@ export const PropertiesPanelBody: Component<{ docked?: boolean }> = (props) => (
     </div>
 
     <div class="properties-panel__body" data-testid="properties-body">
-      <Show
-        when={activeAdjustment()?.id}
-        keyed
-        fallback={<p class="properties-panel__empty">Select an adjustment layer to edit its settings.</p>}
-      >
+      <Show when={activeAdjustment()?.id} keyed>
         {/* Keyed on the layer id: switching layers mounts a fresh editor, so
             one layer's undo baseline never leaks into the next. */}
         {(id) => <AdjustmentEditor node={() => findLayerMeta(id)!} />}
+      </Show>
+      <Show
+        when={activeLayer()?.id}
+        keyed
+        fallback={<p class="properties-panel__empty">Select a layer to edit its settings.</p>}
+      >
+        {(id) => <LayerLookEditor node={() => findLayerMeta(id)!} />}
       </Show>
     </div>
   </>

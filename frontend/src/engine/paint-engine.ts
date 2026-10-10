@@ -1,3 +1,6 @@
+import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
+import { cloneVectorMask, transformVectorMask, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
+import type { BlendIf } from './look-meta';
 import { patchCoverage, patchSwatch } from './brush/mixer-patch';
 import { animMetaOf } from './animation-meta';
 import { BrushEngine } from './brush/brush-engine';
@@ -132,6 +135,14 @@ export interface TilePng {
   png: Blob;
 }
 
+/** A look edit: a value sets it, its neutral value (1 / 0 / null) clears it. */
+export type LookPatch = {
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: LookNodeMeta['blendIf'] | null;
+  vectorMask?: LookNodeMeta['vectorMask'] | null;
+};
+
 export interface InitialNode {
   psd?: PsdLayerRaw;
   /** Preserved on load when present (replay needs ids to match the command log). */
@@ -154,6 +165,11 @@ export interface InitialNode {
   animRole?: 'background' | 'foreground';
   /** Organisational metadata (engine/label-meta.ts); absent on older saves. */
   colorLabel?: LayerColor;
+  /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: BlendIf;
+  vectorMask?: VectorMaskSpec;
   collapsed?: boolean;
   bitmap?: ImageBitmap;
   /** Tiled source of `bitmap` (v0.134.4+ stores): primes the engine's tile
@@ -376,6 +392,11 @@ export interface LayerMeta {
   panel?: PanelSpec;
   /** Organisational colour label (engine/label-meta.ts); absent = none. */
   colorLabel?: LayerColor;
+  /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: BlendIf;
+  vectorMask?: VectorMaskSpec;
   /** Groups only: children hidden in the panel. View state, but persisted. */
   collapsed?: boolean;
   children?: LayerMeta[];
@@ -448,6 +469,11 @@ export interface SerializedNode {
   /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
    *  collapsed (groups). Additive keys — an older reader ignores them. */
   colorLabel?: LayerColor;
+  /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: BlendIf;
+  vectorMask?: VectorMaskSpec;
   collapsed?: boolean;
   children?: SerializedNode[];
 }
@@ -518,6 +544,11 @@ export interface FileLayerData {
   /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
    *  collapsed (groups). Additive keys — an older reader ignores them. */
   colorLabel?: LayerColor;
+  /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: BlendIf;
+  vectorMask?: VectorMaskSpec;
   collapsed?: boolean;
   children?: FileLayerData[];
 }
@@ -2453,6 +2484,10 @@ export class PaintEngine {
             } else {
               this.commitTransformedPixels(s, target);
             }
+            // A linked vector mask follows the layer's affine move (a mask
+            // Photoshop "unlinked" stays put; distort/warp can't be a path and
+            // leave it as it is).
+            this.commitVectorMaskTransform(target.layer, docTransformAffine(s.t, this.doc.width, this.doc.height));
           }
         });
       }
@@ -2486,6 +2521,20 @@ export class PaintEngine {
     // Whatever now lies past the canvas edge is kept, not deleted (round 22).
     const overflowAfter = target.layer.adjustmentKind ? target.overflowBefore : this.transformedOverflow(s, target);
     this.history.push(this.withOverflowHistory(withHeight, target.layer, target.overflowBefore, overflowAfter));
+  }
+
+  /** Map a layer's linked vector mask through an affine, one undo entry
+   *  (inside the transform's transaction). No-op without one. */
+  private commitVectorMaskTransform(layer: Layer, m: Affine): void {
+    const prev = layer.vectorMask;
+    if (!prev || prev.unlinked) return;
+    const next = transformVectorMask(prev, [m.a, m.b, m.c, m.d, m.e, m.f]);
+    const apply = (v: VectorMaskSpec) => {
+      layer.vectorMask = cloneVectorMask(v);
+      this.layersChanged();
+    };
+    apply(next);
+    this.history.push({ bytes: 256, undo: () => apply(prev), redo: () => apply(next) });
   }
 
   /**
@@ -3996,6 +4045,7 @@ export class PaintEngine {
       case 'wetModel': break; // v0.199.0 recordings: one physics now, nothing to switch
       case 'fillLayerSolid': this.fillLayerSolid(a.id as string, a.color as Rgb); break;
       case 'setActiveLayer': this.setActiveLayer(a.id as string); break;
+      case 'setLayerLook': this.setLayerLook(a.id as string, a.look as LookPatch); break;
       case 'setLayerProps': this.setLayerProps(a.id as string, a.props as Partial<LayerMeta> & { locked?: boolean; colorLabel?: LayerColor | null }); break;
       case 'undo': this.undo(); break;
       case 'redo': this.redo(); break;
@@ -4217,6 +4267,7 @@ export class PaintEngine {
       children: isGroup(n) ? n.children.map(meta) : undefined,
       panel: isGroup(n) ? n.panel : undefined,
       colorLabel: n.colorLabel,
+      ...(isGroup(n) ? {} : lookMetaOf(n)),
       collapsed: isGroup(n) ? n.collapsed : undefined,
       texts: isGroup(n) ? undefined : n.texts,
       paths: isGroup(n) ? undefined : n.paths,
@@ -4317,6 +4368,42 @@ export class PaintEngine {
       undo: () => this.applyLayerProps(id, before),
       redo: () => this.applyLayerProps(id, after),
     });
+  }
+
+  /**
+   * Live look change (mask density / feather, Blend If) — no history, like a
+   * slider being dragged. Pass the value to clear: density 1, feather 0,
+   * blendIf null.
+   */
+  setLayerLook(id: string, look: LookPatch): void {
+    if (!this.findNode(id)) return;
+    this.record('setLayerLook', { id, look });
+    this.applyLayerLook(id, look);
+  }
+
+  /** A look change as one undo step (`before` captured at gesture start). */
+  commitLayerLook(id: string, before: LookPatch, after: LookPatch): void {
+    if (!this.findNode(id)) return;
+    this.record('setLayerLook', { id, look: after });
+    this.applyLayerLook(id, after);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.history.push({
+      bytes: 256,
+      undo: () => this.applyLayerLook(id, before),
+      redo: () => this.applyLayerLook(id, after),
+    });
+  }
+
+  private applyLayerLook(id: string, look: LookPatch): void {
+    const node = this.findNode(id)?.node;
+    if (!node || isGroup(node)) return;
+    if (look.maskDensity !== undefined) node.maskDensity = look.maskDensity >= 1 ? undefined : Math.max(0, look.maskDensity);
+    if (look.maskFeather !== undefined) node.maskFeather = look.maskFeather > 0 ? look.maskFeather : undefined;
+    if (look.blendIf !== undefined) node.blendIf = blendIfIsOff(look.blendIf) ? undefined : lookMetaOf({ blendIf: look.blendIf! }).blendIf;
+    if (look.vectorMask !== undefined) node.vectorMask = look.vectorMask ? lookMetaOf({ vectorMask: look.vectorMask }).vectorMask : undefined;
+    this.emitLayers();
+    this.options.onMetaChanged?.();
+    this.options.onNeedsRender?.();
   }
 
   /** Clear a layer (or just the selected region, when a selection exists). */
@@ -5805,49 +5892,30 @@ export class PaintEngine {
   }
 
   /**
-   * Create Vector Mask, the raster way: the path's area becomes `targetId`'s
-   * layer mask (anti-aliased). An existing mask is intersected with it, so
-   * nothing it already hid reappears. One undo step. Not re-editable as a
-   * path afterwards — our masks are pixels.
+   * Create Vector Mask: the path layer's subpaths become `targetId`'s vector
+   * mask (engine/vector-mask.ts) — kept as paths, so it stays crisp under any
+   * transform and goes to a PSD as Photoshop's own vector mask. A vector mask
+   * the layer already has is replaced; a pixel mask stays, and both apply
+   * (Photoshop's pair). One undo step. False when the path encloses no area.
+   * (Until v0.202.1 this baked an anti-aliased pixel mask instead.)
    */
   maskFromPaths(id: string, targetId: string): boolean {
     if (this.contextLost || this.interactionActive) return false;
     const pathLayer = this.paintLayerById(id);
     const loc = this.findNode(targetId);
     if (!pathLayer || !isPathLayer(pathLayer) || !loc || isGroup(loc.node)) return false;
-    const node = loc.node;
-    const cov = this.pathCoverage(pathLayer);
-    if (!cov) return false;
+    const next = vectorMaskFromPathSpecs(pathLayer.paths ?? []);
+    if (!next) return false;
     this.record('maskFromPaths', { id, targetId });
-    const had = !!node.maskTexture;
-    const prevActive = node.maskActive;
-    const prevEnabled = node.maskEnabled;
-    const before = had ? this.readLayerRegion(node, this.fullRect(), true) : null;
-    const float = isFloatColor(this.gl);
-    const { width: w, height: h } = this.doc;
-    const next = float ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
-    const FULL = float ? 1 : 255;
-    for (let i = 0; i < w * h; i++) {
-      const keep = before ? before[i * 4] / FULL : 1;
-      const v = keep * (cov[i] / 255) * FULL;
-      const o = i * 4;
-      next[o] = next[o + 1] = next[o + 2] = float ? v : Math.round(v);
-      next[o + 3] = FULL;
-    }
-    const apply = (pixels: Uint8Array | Float32Array | null, active: boolean, enabled: boolean | undefined) => {
-      if (pixels) this.materializeMask(node, pixels);
-      else this.destroyNodeMask(node);
-      node.maskActive = active;
-      node.maskEnabled = enabled;
-      this.layersChanged();
-      this.contentChanged();
-    };
-    apply(next, false, true);
+    const before: LookPatch = { vectorMask: loc.node.vectorMask ? cloneVectorMask(loc.node.vectorMask) : null };
+    const after: LookPatch = { vectorMask: next };
+    this.applyLayerLook(targetId, after);
     this.history.push({
-      bytes: next.byteLength + (before?.byteLength ?? 0),
-      undo: () => apply(before, prevActive, prevEnabled),
-      redo: () => apply(next, false, true),
+      bytes: 256,
+      undo: () => this.applyLayerLook(targetId, before),
+      redo: () => this.applyLayerLook(targetId, after),
     });
+    this.contentChanged();
     return true;
   }
 
@@ -6243,6 +6311,7 @@ export class PaintEngine {
         ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
         : null,
       specs: cloneObjectSpecs(layer),
+      vectorMask: layer.vectorMask ? cloneVectorMask(layer.vectorMask) : null,
       overflow: this.overflowOf(layer),
       keepsOverflow: !isTextLayer(layer) && !isPathLayer(layer) && !layer.adjustmentKind,
     }));
@@ -6271,6 +6340,9 @@ export class PaintEngine {
           setObjectSpecs(s.layer, translateObjectSpecs(s.specs, tdx, tdy));
           s.layer.displayScale = undefined; // re-rasterize the supersampled text view
         }
+        // The vector mask reframes with the pixels (a fresh copy each time:
+        // undo/redo may run repeatedly and the snapshot must stay pristine).
+        if (s.vectorMask) s.layer.vectorMask = transformVectorMask(s.vectorMask, [1, 0, 0, 1, tdx, tdy]);
       }
       this.doc.width = tw;
       this.doc.height = th;
@@ -6457,6 +6529,7 @@ export class PaintEngine {
         ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
         : null,
       specs: cloneObjectSpecs(layer),
+      vectorMask: layer.vectorMask ? cloneVectorMask(layer.vectorMask) : null,
       overflow: this.overflowOf(layer),
     }));
     // Off-canvas pixels scale with the image (round 22); computed once, so
@@ -6487,6 +6560,7 @@ export class PaintEngine {
           setObjectSpecs(s.layer, scaleObjectSpecs(s.specs, sx, sy));
           s.layer.displayScale = undefined;
         }
+        if (s.vectorMask) s.layer.vectorMask = transformVectorMask(s.vectorMask, [sx, 0, 0, sy, 0, 0]);
       }
       finish(nw, nh);
     };
@@ -6503,6 +6577,7 @@ export class PaintEngine {
           setObjectSpecs(s.layer, cloneObjectSpecs(s.specs));
           s.layer.displayScale = undefined;
         }
+        if (s.vectorMask) s.layer.vectorMask = cloneVectorMask(s.vectorMask);
       }
       finish(ow, oh);
     };
@@ -6927,7 +7002,7 @@ export class PaintEngine {
     // dropped its background/foreground role. One place, per `animation-meta.ts`.
     // Same argument for the colour label: a copy of a red layer is red, and
     // losing it here is how a labelled stack decays back into an unlabelled one.
-    Object.assign(copy, animMetaOf(source), labelMetaOf(source), psdMetaOf(source));
+    Object.assign(copy, animMetaOf(source), labelMetaOf(source), lookMetaOf(source), psdMetaOf(source));
     // Object specs decide the layer's *kind*, so the copy needs them or a
     // duplicated text/path layer comes back as plain pixels with painting
     // re-enabled. Deep-copied: the two layers must edit independently.
@@ -7653,18 +7728,20 @@ export class PaintEngine {
         const gl = this.gl;
         const stex = createTexture(gl, this.doc.width, this.doc.height);
         const sfbo = createFramebuffer(gl, stex);
-        const mask = upper.maskTexture && upper.maskEnabled !== false ? upper.maskTexture : null;
+        // The mask (with its density and feather) and Blend If come in with
+        // the layer's look, below — the adjustment itself runs unmasked.
         this.adjustRenderer.apply(
-          upper.adjustmentKind!, upper.adjustmentParams ?? {}, lower.texture, sfbo, this.doc, mask,
+          upper.adjustmentKind!, upper.adjustmentParams ?? {}, lower.texture, sfbo, this.doc, null,
         );
-        this.compositor.drawTextureOnto(lower.framebuffer, stex, this.doc, upper.opacity, upper.blendMode);
+        this.compositor.drawWithLayerLook(lower.framebuffer, stex, upper, this.doc);
         gl.deleteFramebuffer(sfbo);
         gl.deleteTexture(stex);
         return;
       }
-      this.compositor.drawTextureOnto(
-        lower.framebuffer, upper.texture, this.doc, upper.opacity, upper.blendMode,
-      );
+      // As it shows: mask (density, feather), opacity, blend mode, Blend If.
+      // (A paint layer's mask used to be dropped here, so merging a masked
+      // layer revealed what the mask hid.)
+      this.compositor.drawWithLayerLook(lower.framebuffer, upper.texture, upper, this.doc);
     };
     // Merging into/over an object layer rasterizes it (the survivor becomes
     // pixels), so every spec kind goes — a `paths` left behind would re-render
@@ -8014,7 +8091,7 @@ export class PaintEngine {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
-        ...animMetaOf(node), ...labelMetaOf(node), ...psdMetaOf(node),
+        ...animMetaOf(node), ...labelMetaOf(node), ...lookMetaOf(node), ...psdMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters,
         styles: node.styles, maskPng,
         maskEnabled: node.maskEnabled,
@@ -8075,7 +8152,7 @@ export class PaintEngine {
       alphaLock: layer.alphaLock,
       metallic: layer.metallic,
       inheritAlpha: layer.inheritAlpha,
-      ...animMetaOf(layer), ...labelMetaOf(layer), ...psdMetaOf(layer),
+      ...animMetaOf(layer), ...labelMetaOf(layer), ...lookMetaOf(layer), ...psdMetaOf(layer),
       texts: layer.texts,
       paths: layer.paths,
       adjustmentKind: layer.adjustmentKind,
@@ -8132,7 +8209,7 @@ export class PaintEngine {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
-        ...animMetaOf(node), ...labelMetaOf(node), ...psdMetaOf(node),
+        ...animMetaOf(node), ...labelMetaOf(node), ...lookMetaOf(node), ...psdMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters,
         styles: node.styles, maskTiles,
         maskEnabled: node.maskEnabled,
@@ -8399,6 +8476,7 @@ export class PaintEngine {
       layer.metallic = s.metallic;
       layer.inheritAlpha = s.inheritAlpha ?? false;
       layer.colorLabel = s.colorLabel;
+      Object.assign(layer, lookMetaOf(s));
       if (s.psd) layer.psd = { ...s.psd };
       layer.holdFrames = s.holdFrames;
       layer.animStart = s.animStart;

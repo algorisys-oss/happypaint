@@ -1,3 +1,4 @@
+import { lookMetaOf } from '../engine/look-meta';
 import type { FileLayerData, InitialNode } from '../engine/paint-engine';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
@@ -48,7 +49,7 @@ export async function fileLayersToInitial(
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
-      metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n),
+      metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n),
     };
     // Place the bbox-cropped PNG back onto a full-document canvas → a bitmap the
     // engine uploads as the layer's starting pixels.

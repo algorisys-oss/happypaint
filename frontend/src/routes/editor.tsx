@@ -1,3 +1,4 @@
+import { lookMetaOf } from '../engine/look-meta';
 import { A, Navigate, useNavigate, useParams } from '@solidjs/router';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
@@ -234,7 +235,7 @@ async function applyLoadedDoc(
       inheritAlpha: n.inheritAlpha ?? false,
       ...animMetaOf(n),
       ...panelMetaOf(n),
-      ...labelMetaOf(n), ...psdMetaOf(n),
+      ...labelMetaOf(n), ...lookMetaOf(n), ...psdMetaOf(n),
       // Back-compat: old docs stored a single `text`; lift into `texts`.
       texts: n.texts ?? (n.text ? [n.text] : undefined),
       paths: n.paths,

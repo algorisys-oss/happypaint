@@ -1897,6 +1897,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       deleteMask: (id) => engine.deleteMask(id),
       toggleMaskActive: (id) => engine.toggleMaskActive(id),
       toggleMaskEnabled: (id) => engine.toggleMaskEnabled(id),
+      setLayerLook: (id, look) => engine.setLayerLook(id, look),
+      commitLayerLook: (id, before, after) => engine.commitLayerLook(id, before, after),
       invertMask: (id) => engine.invertMask(id),
       maskFromSelection: (id) => engine.maskFromSelection(id),
       selectFromMask: (id, mode) => engine.selectFromMask(id, mode),

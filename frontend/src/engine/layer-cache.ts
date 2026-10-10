@@ -12,6 +12,7 @@
  * A "unit" is what compositeNodes() draws in one go: a group with the layers
  * clipped to it, a layer with its clip family, or a lone layer.
  */
+import { blendIfIsOff } from './look-meta';
 import { isAdjustmentLayer, isGroup, type Layer, type LayerNode } from './layer';
 import type { LayerStyles } from './styles/layer-styles';
 
@@ -61,6 +62,8 @@ export function aboveFlattenable(
     if (n.blendMode !== 'normal') return false;
     if (needsBackdrop(n.styles)) return false;
     if (!isGroup(n) && (isAdjustmentLayer(n) || n.inheritAlpha)) return false;
+    // Blend If reads the tones under the layer (v0.202.0).
+    if (!isGroup(n) && !blendIfIsOff(n.blendIf)) return false;
   }
   return true;
 }

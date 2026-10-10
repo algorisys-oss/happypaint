@@ -233,6 +233,119 @@ describe('Color Lookup (phase 3d)', () => {
   });
 });
 
+describe('mask density / feather and Blend If (phase 3e)', () => {
+  const looked = () =>
+    new Uint8Array(writePsd({
+      width: 16,
+      height: 16,
+      children: [
+        { name: 'Background', left: 0, top: 0, right: 16, bottom: 16, imageData: solid(16, 16, [40, 40, 40, 255]) },
+        {
+          name: 'Looked', left: 0, top: 0, right: 16, bottom: 16, imageData: solid(16, 16, [250, 120, 20, 255]),
+          mask: { left: 0, top: 0, right: 16, bottom: 16, defaultColor: 255, imageData: solid(16, 16, [0, 0, 0, 255]), userMaskDensity: 0.6, userMaskFeather: 4 },
+          blendingRanges: {
+            compositeGrayBlendSource: [0, 0, 180, 220],
+            compositeGraphBlendDestinationRange: [30, 60, 255, 255],
+            ranges: [0, 1, 2].map(() => ({ sourceRange: [0, 0, 255, 255], destRange: [0, 0, 255, 255] })),
+          },
+        },
+      ],
+    } as never, { generateThumbnail: false }));
+
+  test('they come in as the layer’s look, and an untouched file exports byte-identical', async () => {
+    const bytes = looked();
+    const imp = await importPsd(bytes, 'look', toPng);
+    const n = imp.layers[1];
+    expect(n.maskDensity).toBeCloseTo(0.6, 2);
+    expect(n.maskFeather).toBe(4);
+    expect(n.blendIf![0]).toEqual({ src: [0, 0, 180, 220], dst: [30, 60, 255, 255] });
+    const out = await exportPsd({
+      width: imp.width, height: imp.height, dpi: imp.dpi,
+      nodes: imp.layers.map((x) => asFile(x)), composite: null, psd: imp.psd, decodePng,
+    });
+    expect(new Uint8Array(await out.arrayBuffer())).toEqual(bytes);
+  });
+
+  test('an edit is written back; the pixels, the mask and the rest of the record stay', async () => {
+    const bytes = looked();
+    const imp = await importPsd(bytes, 'look', toPng);
+    const nodes = imp.layers.map((x) => asFile(x));
+    nodes[1].maskDensity = 0.25;
+    nodes[1].maskFeather = undefined;
+    nodes[1].blendIf = [{ src: [0, 0, 255, 255], dst: [100, 100, 255, 255] }];
+    const out = new Uint8Array(await (await exportPsd({
+      width: imp.width, height: imp.height, nodes, composite: new Uint8ClampedArray(16 * 16 * 4).fill(255), psd: imp.psd, decodePng,
+    })).arrayBuffer());
+    const re = await importPsd(out, 'x', toPng);
+    expect(re.layers[1].maskDensity).toBeCloseTo(0.25, 2);
+    expect(re.layers[1].maskFeather).toBeUndefined();
+    expect(re.layers[1].blendIf![0].dst).toEqual([100, 100, 255, 255]);
+    const [a, b] = [layersOf(readPsdFile(bytes))[1], layersOf(readPsdFile(out))[1]];
+    expect(b.channels).toEqual(a.channels); // pixels and mask, byte for byte
+  });
+});
+
+describe('vector masks (phase 3e)', () => {
+  const tri = [
+    { linked: true, points: [8, 4, 8, 4, 8, 4] },
+    { linked: true, points: [28, 28, 28, 28, 28, 28] },
+    { linked: true, points: [4, 28, 4, 28, 4, 28] },
+  ];
+  const masked = () =>
+    new Uint8Array(writePsd({
+      width: 32,
+      height: 32,
+      children: [
+        { name: 'Background', left: 0, top: 0, right: 32, bottom: 32, imageData: solid(32, 32, [255, 255, 255, 255]) },
+        {
+          name: 'Cut', left: 0, top: 0, right: 32, bottom: 32, imageData: solid(32, 32, [200, 30, 30, 255]),
+          vectorMask: { paths: [{ open: false, operation: 'combine', fillRule: 'non-zero', knots: tri }] },
+        },
+      ],
+    } as never, { generateThumbnail: false }));
+
+  test('comes in live as paths; an untouched file exports byte-identical', async () => {
+    const bytes = masked();
+    const imp = await importPsd(bytes, 'vm', toPng);
+    const vm = imp.layers[1].vectorMask!;
+    expect(vm.paths).toHaveLength(1);
+    expect(vm.paths[0].knots.map((k) => [Math.round(k[2]), Math.round(k[3])])).toEqual([[8, 4], [28, 28], [4, 28]]);
+    expect(imp.notices.join(' ')).not.toContain('shapes');
+    const out = await exportPsd({
+      width: imp.width, height: imp.height, dpi: imp.dpi,
+      nodes: imp.layers.map((x) => asFile(x)), composite: null, psd: imp.psd, decodePng,
+    });
+    expect(new Uint8Array(await out.arrayBuffer())).toEqual(bytes);
+  });
+
+  test('painted: the pixels are re-encoded and the vector mask is kept', async () => {
+    const imp = await importPsd(masked(), 'vm', toPng);
+    const nodes = imp.layers.map((x) => asFile(x, new Set(['Cut'])));
+    nodes[1].png = await toPng(solid(32, 32, [10, 200, 10, 255]).data, 32, 32);
+    nodes[1].bbox = { x: 0, y: 0, width: 32, height: 32 };
+    const out = new Uint8Array(await (await exportPsd({
+      width: imp.width, height: imp.height, nodes, composite: null, psd: imp.psd, decodePng,
+    })).arrayBuffer());
+    const re = await importPsd(out, 'x', toPng);
+    expect(re.layers[1].vectorMask?.paths[0].knots).toHaveLength(3);
+  });
+
+  test('edited, it is written back; deleted, it is gone', async () => {
+    const imp = await importPsd(masked(), 'vm', toPng);
+    const run = async (vm: typeof imp.layers[1]['vectorMask']) => {
+      const nodes = imp.layers.map((x) => asFile(x));
+      nodes[1].vectorMask = vm;
+      const out = new Uint8Array(await (await exportPsd({
+        width: imp.width, height: imp.height, nodes, composite: null, psd: imp.psd, decodePng,
+      })).arrayBuffer());
+      return (await importPsd(out, 'x', toPng)).layers[1].vectorMask;
+    };
+    const edited = { ...imp.layers[1].vectorMask!, invert: true };
+    expect((await run(edited))?.invert).toBe(true);
+    expect(await run(undefined)).toBeUndefined();
+  });
+});
+
 describe('PSB (large document format)', () => {
   test('the same layers as PSB (8-byte lengths) decode to the same pixels', async () => {
     const psd = readPsdFile(sample());

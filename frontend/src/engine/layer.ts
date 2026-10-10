@@ -1,3 +1,5 @@
+import type { VectorMaskSpec } from './vector-mask';
+import type { BlendIf } from './look-meta';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { createFramebuffer, createTexture } from './renderer/gl-utils';
 import type { TextSpec } from './text/text-renderer';
@@ -121,6 +123,11 @@ export interface Layer {
   locked: boolean;
   /** Organisational colour label; absent = none. Never affects rendering. */
   colorLabel?: LayerColor;
+  /** Look fields (engine/look-meta.ts): mask density / feather, Blend If. */
+  maskDensity?: number;
+  maskFeather?: number;
+  blendIf?: BlendIf;
+  vectorMask?: VectorMaskSpec;
   /** Alpha (transparency) lock: paint recolours only existing pixels; the
    * layer's own alpha/silhouette never changes ("preserve alpha"). */
   alphaLock: boolean;
