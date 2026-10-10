@@ -561,6 +561,14 @@ const WET_STEP_REACH = 4;
  *  Dry reads back — grows WET_STEP_REACH a side per step. */
 const WET_MEASURE_STEPS = 12;
 
+/** A doc-sized GPU copy of a layer (see PaintEngine.snapshotLayer). */
+interface LayerSnapshot {
+  texture: WebGLTexture;
+  framebuffer: WebGLFramebuffer;
+  w: number;
+  h: number;
+}
+
 /** Grow box `a` in place to also cover `b`. */
 function grow(
   a: { minX: number; minY: number; maxX: number; maxY: number },
@@ -774,7 +782,15 @@ export class PaintEngine {
 
   constructor(canvas: HTMLCanvasElement, options: PaintEngineOptions) {
     this.canvas = canvas;
-    this.options = options;
+    // Any render request after a scoped commit cancels the one-frame layer
+    // cache carry (see layerCacheTarget): something else may have changed.
+    this.options = {
+      ...options,
+      onNeedsRender: () => {
+        this.cacheCarry = null;
+        options.onNeedsRender?.();
+      },
+    };
     this.documentId = options.documentId ?? '';
     this.docDpi = options.dpi ?? ENGINE_DEFAULT_DPI;
 
@@ -1115,7 +1131,7 @@ export class PaintEngine {
     this.history.push(
       carveId ? this.withHeightRegionHistory(entry, carveId, rect, heightBefore) : entry,
     );
-    this.contentChanged();
+    this.contentChanged(layer.id);
   }
 
   // ── Selection ──
@@ -2811,7 +2827,7 @@ export class PaintEngine {
 
   private smudgeState: {
     layer: Layer;
-    beforeFull: Uint8Array | Float32Array;
+    /* undo's "before" lives on the GPU: smudgeBefore */
     prev: StampPoint;
     size: number;
     /** Smear strength (the smudge tool's strength, or a wet brush's wetness). */
@@ -2987,9 +3003,9 @@ export class PaintEngine {
       else this.smudgeRenderer.resetReservoir(color && isFloatColor(this.gl) ? rgbToLinear(color) : color);
     }
     this.mixerLoadedKey = wet?.keep ? key : null;
+    this.smudgeBefore = this.snapshotLayer(this.smudgeBefore, layer);
     this.smudgeState = {
       layer,
-      beforeFull: this.readLayerRegion(layer, this.fullRect()),
       prev: p,
       size,
       strength,
@@ -3137,21 +3153,26 @@ export class PaintEngine {
     this.smudgeState = null;
     if (this.contextLost) return;
     const rect = this.clampToDoc(s.bounds);
-    if (!rect) return;
-    const before = extractRegion(s.beforeFull, this.doc.width, rect);
+    if (!rect || !this.smudgeBefore) return;
+    const before = this.readLayerRegion({ ...s.layer, framebuffer: this.smudgeBefore.framebuffer }, rect);
     const after = this.readLayerRegion(s.layer, rect);
     this.history.push(
       this.buildRegionEntry(s.layer, rect, before, after),
     );
-    this.contentChanged();
+    this.contentChanged(s.layer.id);
   }
 
   cancelSmudge(): void {
     const s = this.smudgeState;
     if (!s) return;
     this.smudgeState = null;
-    if (this.contextLost) return;
-    this.writeLayerRegion(s.layer, this.fullRect(), s.beforeFull);
+    if (this.contextLost || !this.smudgeBefore) return;
+    const gl = this.gl;
+    const { width: w, height: h } = this.doc;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.smudgeBefore.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, s.layer.framebuffer);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.contentChanged();
   }
 
@@ -3724,34 +3745,39 @@ export class PaintEngine {
   }
 
   /**
-   * The wet layer as it was when the session began — undo's "before" — kept
-   * on the GPU. Reading the whole layer back at the first touch of every wet
-   * stroke stalled it (a 2048² 16-bit layer is 64 MB as floats); a blit
-   * costs nothing, and finishWetSession reads back only the rect the sim
-   * touched. Reused across sessions (one at a time), reallocated when the
-   * canvas size changes.
+   * Doc-sized GPU copies of a layer as it was when an interaction began —
+   * undo's "before" without a readback. Reading the whole layer back at the
+   * first touch stalled it (a 2048² 16-bit layer is 64 MB as floats); a blit
+   * costs nothing, and the interaction's end reads back only the rect it
+   * touched. One slot per interaction kind (a wet session can still be drying
+   * while you smudge), reused, reallocated when the canvas size changes.
    */
-  private wetBefore: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number } | null = null;
+  private wetBefore: LayerSnapshot | null = null;
+  private smudgeBefore: LayerSnapshot | null = null;
 
-  private snapshotWetBefore(layer: Layer): void {
+  private snapshotLayer(slot: LayerSnapshot | null, layer: Layer): LayerSnapshot {
     const gl = this.gl;
     const { width: w, height: h } = this.doc;
-    if (!this.wetBefore || this.wetBefore.w !== w || this.wetBefore.h !== h) {
-      this.releaseWetBefore();
+    if (!slot || slot.w !== w || slot.h !== h) {
+      this.freeSnapshot(slot);
       const texture = createTexture(gl, w, h);
-      this.wetBefore = { texture, framebuffer: createFramebuffer(gl, texture), w, h };
+      slot = { texture, framebuffer: createFramebuffer(gl, texture), w, h };
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.framebuffer);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.wetBefore.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, slot.framebuffer);
     gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return slot;
   }
 
-  private releaseWetBefore(): void {
-    if (!this.wetBefore) return;
-    this.gl.deleteFramebuffer(this.wetBefore.framebuffer);
-    this.gl.deleteTexture(this.wetBefore.texture);
-    this.wetBefore = null;
+  private freeSnapshot(slot: LayerSnapshot | null): void {
+    if (!slot) return;
+    this.gl.deleteFramebuffer(slot.framebuffer);
+    this.gl.deleteTexture(slot.texture);
+  }
+
+  private snapshotWetBefore(layer: Layer): void {
+    this.wetBefore = this.snapshotLayer(this.wetBefore, layer);
   }
 
   /** A deposit (or wash field) at this doc-px box: the sim must cover it. */
@@ -3800,8 +3826,8 @@ export class PaintEngine {
       }
     }
     this.wetRenderer.release();
-    this.contentChanged();
-    this.options.onNeedsRender?.();
+    // Only the session's layer changed (contentChanged also asks for the render).
+    this.contentChanged(layer ? s.layerId : undefined);
   }
 
   // ── Gradient tool ──
@@ -8612,14 +8638,21 @@ export class PaintEngine {
     this.contentChanged();
   }
 
-  private contentChanged(): void {
+  private contentChanged(onlyLayer?: string): void {
     // Any pixel may have changed — smart-filter results are recomputed lazily
     // on the next composite (see Compositor.filteredTex).
     this.compositor.invalidateFilters();
-    this.compositor.invalidateLayerCache();
+    this.compositor.invalidateLayerCache(onlyLayer);
     this.options.onNeedsRender?.();
     this.options.onContentChanged?.();
+    // A commit that touched only `onlyLayer` (a stroke, smudge or wet session
+    // ending) lets the next frame keep the cached layers below it: armed
+    // after onNeedsRender, which cancels it.
+    this.cacheCarry = onlyLayer ?? null;
   }
+
+  /** The layer whose commit the next frame may composite around (once). */
+  private cacheCarry: string | null = null;
 
   /**
    * The layer the compositor may cache around this frame (layer-cache.ts): the
@@ -8627,12 +8660,18 @@ export class PaintEngine {
    * else can change. Off for interactions that move other layers or change
    * the frame (transform, liquify, adjustment preview, colour drop).
    */
-  private layerCacheTarget(): string | null {
-    if (this.transformState || this.liquifyState || this.adjustState || this.colorDrop) return null;
-    if (this.activeStroke) return this.activeStroke.layerId;
-    if (this.smudgeState) return this.smudgeState.layer.id;
-    if (this.wetSession) return this.wetSession.layerId;
-    return null;
+  private layerCacheTarget(): { id: string | null; exact: boolean } {
+    const carry = this.cacheCarry;
+    this.cacheCarry = null;
+    if (this.transformState || this.liquifyState || this.adjustState || this.colorDrop) return { id: null, exact: false };
+    if (this.activeStroke) return { id: this.activeStroke.layerId, exact: false };
+    if (this.smudgeState) return { id: this.smudgeState.layer.id, exact: false };
+    if (this.wetSession) return { id: this.wetSession.layerId, exact: false };
+    // The frame right after a scoped commit: the layers below are unchanged,
+    // so draw them from the cache; draw the ones above exactly, because this
+    // picture stays on screen while idle.
+    if (carry) return { id: carry, exact: true };
+    return { id: null, exact: false };
   }
 
   /** Drop the in-progress stroke without flattening (e.g. gesture takeover). */
@@ -9182,7 +9221,9 @@ export class PaintEngine {
     this.compositor.adjustDpi = this.docDpi;
     this.compositor.toneViewScale = viewport.scale;
     const selTexture = this.activeSelectionTexture();
-    this.compositor.layerCacheFor = this.layerCacheTarget();
+    const cache = this.layerCacheTarget();
+    this.compositor.layerCacheFor = cache.id;
+    this.compositor.layerCacheExact = cache.exact;
     this.compositor.render(
       this.doc,
       viewport,
@@ -9269,7 +9310,9 @@ export class PaintEngine {
       this.smudgeRenderer.dispose();
       this.settleRenderer.dispose();
       this.wetRenderer.dispose();
-      this.releaseWetBefore();
+      this.freeSnapshot(this.wetBefore);
+      this.freeSnapshot(this.smudgeBefore);
+      this.wetBefore = this.smudgeBefore = null;
       this.releaseThumbnails(true);
       this.heightRenderer.dispose();
       this.panelRenderer.dispose();
@@ -9483,7 +9526,7 @@ export class PaintEngine {
     this.smudgeRenderer = new SmudgeRenderer(gl);
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
-    this.wetBefore = null; // its handles died with the old context
+    this.wetBefore = this.smudgeBefore = null; // their handles died with the old context
     this.releaseThumbnails(false);
     this.heightRenderer = new HeightRenderer(gl);
     // Panel masks are derived, so a lost context needs no recovery — just a

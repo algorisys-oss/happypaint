@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { aboveFlattenable, cacheSplit } from './layer-cache';
+import { aboveFlattenable, cacheSplit, rangeHolds } from './layer-cache';
 import type { LayerNode } from './layer';
 
 // Just the fields the split logic reads.
@@ -59,5 +59,20 @@ describe('aboveFlattenable', () => {
 
   test('hidden nodes do not count against it', () => {
     expect(aboveFlattenable([L('a'), L('b', { blendMode: 'multiply', visible: false })], 1, nb)).toBe(true);
+  });
+});
+
+describe('rangeHolds', () => {
+  const nodes = [L('bg'), G('g', [L('x'), G('inner', [L('deep')])]), L('top')];
+
+  test('finds a layer anywhere inside the range, groups included', () => {
+    expect(rangeHolds(nodes, 0, 2, ['deep'])).toBe(true);
+    expect(rangeHolds(nodes, 0, 1, ['deep'])).toBe(false);
+    expect(rangeHolds(nodes, 2, 3, ['top', 'nope'])).toBe(true);
+  });
+
+  test('an empty id list or empty range holds nothing', () => {
+    expect(rangeHolds(nodes, 0, 3, [])).toBe(false);
+    expect(rangeHolds(nodes, 1, 1, ['x'])).toBe(false);
   });
 });

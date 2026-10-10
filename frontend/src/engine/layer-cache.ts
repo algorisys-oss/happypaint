@@ -64,3 +64,11 @@ export function aboveFlattenable(
   }
   return true;
 }
+
+/** True when any of `ids` is in nodes[from, to), at any depth. */
+export function rangeHolds(nodes: LayerNode[], from: number, to: number, ids: Iterable<string>): boolean {
+  for (const id of ids) {
+    for (let i = from; i < to; i++) if (contains(nodes[i], id)) return true;
+  }
+  return false;
+}

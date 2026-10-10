@@ -127,6 +127,10 @@ import {
 } from '../state/press-profile-store';
 import { separateThroughLut } from '../engine/color/press-profile';
 import { noteRouteProgress } from '../utils/route-progress';
+import { mapPool } from '../utils/map-pool';
+
+/** Layers decoded in parallel when a drawing opens (see mapPool). */
+const LAYER_DECODE_CONCURRENCY = 2;
 
 /**
  * Editor — the painting workspace for one saved document (`/editor/:id`).
@@ -307,14 +311,12 @@ async function applyLoadedDoc(
     }
   };
 
-  const layers: InitialNode[] = [];
-  for (const n of stored.data.layers) {
-    const decoded = await decodeNode(n);
-    if (decoded) layers.push(decoded);
-    // A big drawing can take longer than the stuck-route watchdog's window to
-    // decode; tell it each layer that lands so it doesn't reload mid-open.
-    noteRouteProgress();
-  }
+  // Two layers decode at a time: one at a time left the decoder idle between
+  // layers; more would hold several layers' decoded tiles in memory at once.
+  // A big drawing can take longer than the stuck-route watchdog's window to
+  // decode, so each layer that lands is reported to it.
+  const decodedNodes = await mapPool(stored.data.layers, LAYER_DECODE_CONCURRENCY, decodeNode, () => noteRouteProgress());
+  const layers: InitialNode[] = decodedNodes.filter((n): n is InitialNode => !!n);
   return {
     id: stored.meta.id,
     name: stored.meta.name,

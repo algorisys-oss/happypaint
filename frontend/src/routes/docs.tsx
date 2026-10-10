@@ -192,7 +192,7 @@ const Docs: Component = () => {
             HappyPaint</em> in the editor, or the <em>About</em> button in the{' '}
             <em>?</em> Help dialog — opens a small panel with the running
             version (tap it to jump to <em>What’s new</em>), who built
-            HappyPaint and who supports it, the AGPL-3.0-only licence, and
+            HappyPaint and who supports it, and
             credits for the artists whose paintings field-test the app. It also
             restates the privacy position: your paintings live in this browser
             and are never uploaded.

@@ -11,7 +11,7 @@ import type { Size, ViewportState } from '../utils/coords';
 import type { GradientShape, ResolvedStop } from '../utils/gradient';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
 import { needsBackdrop, StyleRenderer } from './styles/style-renderer';
-import { aboveFlattenable, cacheSplit } from './layer-cache';
+import { aboveFlattenable, cacheSplit, rangeHolds } from './layer-cache';
 import { BLEND_GLSL, BLEND_MODE_INDEX } from './renderer/blend-glsl';
 import { hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 
@@ -1617,15 +1617,24 @@ export class Compositor {
    * frees it). Only that layer may change while it is set.
    */
   layerCacheFor: string | null = null;
+  /** Skip the pre-flattened "above" texture (equal only up to rounding) and
+   *  draw those layers: set for the frame that ends an interaction, whose
+   *  picture stays on screen while idle. */
+  layerCacheExact = false;
   private cacheEpoch = 0;
+  /** Layers changed by a commit known to touch only them: a cached range
+   *  holding one of them is rebuilt, the others stay valid. */
+  private cacheDirty = new Set<string>();
   private belowCache: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number; key: string } | null = null;
   private aboveCache: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number; key: string } | null = null;
   private cacheIds = new WeakMap<object, number>();
   private nextCacheId = 1;
 
-  /** Any committed change: the cached stage parts are stale. */
-  invalidateLayerCache(): void {
-    this.cacheEpoch++;
+  /** Any committed change: the cached stage parts are stale. With `layerId`,
+   *  only that layer changed, so only a cached range holding it is. */
+  invalidateLayerCache(layerId?: string): void {
+    if (layerId) this.cacheDirty.add(layerId);
+    else this.cacheEpoch++;
   }
 
   private releaseLayerCache(): void {
@@ -1636,6 +1645,7 @@ export class Compositor {
     }
     this.belowCache = null;
     this.aboveCache = null;
+    this.cacheDirty.clear();
   }
 
   private cacheId(o: object | null | undefined): number {
@@ -1703,9 +1713,11 @@ export class Compositor {
     const split = cacheSplit(nodes, id);
     if (!split) return false;
     const gl = this.gl;
+    let aboveSeen = false;
     if (split.start > 0) {
       const c = this.cacheTarget('below', doc);
       const key = this.rangeKey(nodes, 0, split.start, doc);
+      if (rangeHolds(nodes, 0, split.start, this.cacheDirty)) c.key = '';
       if (c.key !== key) {
         this.compositeNodes(nodes, target, doc, true, stroke, 0, split.start);
         this.blit(target.fbo, c.framebuffer, doc);
@@ -1716,9 +1728,11 @@ export class Compositor {
     }
     this.compositeNodes(nodes, target, doc, true, stroke, split.start, split.end);
     if (split.end < nodes.length) {
-      if (aboveFlattenable(nodes, split.end, needsBackdrop)) {
+      if (!this.layerCacheExact && aboveFlattenable(nodes, split.end, needsBackdrop)) {
         const c = this.cacheTarget('above', doc);
         const key = this.rangeKey(nodes, split.end, nodes.length, doc);
+        if (rangeHolds(nodes, split.end, nodes.length, this.cacheDirty)) c.key = '';
+        aboveSeen = true;
         if (c.key !== key) {
           const above = { fbo: c.framebuffer, matrix: target.matrix };
           this.bindTarget(above, doc);
@@ -1736,6 +1750,12 @@ export class Compositor {
       } else {
         this.compositeNodes(nodes, target, doc, true, stroke, split.end, nodes.length);
       }
+    }
+    // Dirty layers have been checked against every range drawn from a cache;
+    // an above cache not drawn this frame can't be checked, so drop it.
+    if (this.cacheDirty.size) {
+      if (!aboveSeen && this.aboveCache) this.aboveCache.key = '';
+      this.cacheDirty.clear();
     }
     return true;
   }

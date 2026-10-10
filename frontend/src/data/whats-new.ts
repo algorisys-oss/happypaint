@@ -23,6 +23,24 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.199.13',
+    date: '2026-10-10',
+    title: 'Faster opening, readable book settings',
+    items: [
+      'A drawing with many layers loads two layers at a time when you open it, instead of one after another.',
+      'The book settings menu is readable in the dark theme.',
+    ],
+  },
+  {
+    version: '0.199.12',
+    date: '2026-10-10',
+    title: 'Snappier strokes and smudges',
+    items: [
+      'Smudge and Mixer strokes start without a pause on big drawings.',
+      'The frame after you finish a stroke, a smudge or drying paint draws faster on drawings with many layers.',
+    ],
+  },
+  {
     version: '0.199.11',
     date: '2026-10-10',
     title: 'Fewer pauses on big drawings',

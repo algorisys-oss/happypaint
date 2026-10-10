@@ -9,7 +9,7 @@ import { openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
 import './about-dialog.css';
 
 /**
- * AboutDialog — "About HappyPaint": version, authorship, licence, the artists
+ * AboutDialog — "About HappyPaint": version, authorship, the artists
  * who field-test the app, and the handful of links people go looking for when
  * they want to know what this thing is.
  *
@@ -17,8 +17,9 @@ import './about-dialog.css';
  * Mounted once in the app shell (like WhatsNewDialog) so it opens on every
  * route — the gallery footer and the editor's View menu both reach it.
  *
- * Ported from the sibling yappy app's about dialog; the people, company and
- * licence are the same, only the product wording differs.
+ * Ported from the sibling yappy app's about dialog; the people and company are
+ * the same, only the product wording differs. No licence line while the source
+ * is private — add it back (with the source link below) once it is public.
  */
 
 const [open, setOpen] = createSignal(false);
@@ -96,7 +97,7 @@ const AboutDialog: Component = () => {
 
           <p class="about__tagline">
             A real painting app for artists — natural-media brushes, real pigment mixing, layers
-            with blend modes, animation and pressure/tilt support. Free, open source, and it runs
+            with blend modes, animation and pressure/tilt support. Free, and it runs
             entirely in your browser.
           </p>
 
@@ -106,13 +107,6 @@ const AboutDialog: Component = () => {
 
             <dt>Supported by</dt>
             <dd>Algorisys Technologies Pvt. Ltd.</dd>
-
-            <dt>Licence</dt>
-            <dd>
-              <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer">
-                AGPL-3.0-only
-              </a>
-            </dd>
           </dl>
 
           <section class="about__artists">

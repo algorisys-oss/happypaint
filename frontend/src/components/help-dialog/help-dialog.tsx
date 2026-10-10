@@ -19,7 +19,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Version dot', 'A small dot on the version means there are new changes you haven’t read yet'],
       ['“Still opening — reloading…”', 'A tab left open while HappyPaint updated can no longer reach the old app files, so it reloads itself to pick up the new ones — your drawings are saved and come straight back'],
       ['Manual', 'The full guide to every tool and panel — the Manual button below opens it in a new tab (also Guide on the gallery)'],
-      ['About HappyPaint', 'Version, who built it, the licence and the artists who field-test it (button below; also View menu ▸ App, and the gallery footer)'],
+      ['About HappyPaint', 'Version, who built it and the artists who field-test it (button below; also View menu ▸ App, and the gallery footer)'],
     ],
   },
   {
@@ -95,7 +95,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Drag a tab out', 'Tears that panel off again; the strip becomes a plain title bar at one panel'],
       ['Drag a floating panel’s edge or corner', 'Resizes it, and the size is remembered. The Color panel resizes in width and its picker grows to fill it; More → Reset panel layout clears every size'],
       ['Ctrl + ,', 'Settings — shortcuts, brush ceiling, cursor, undo depth (gear in the header too)'],
-      ['View menu ▸ App', 'About HappyPaint — version, authorship, licence and credits'],
+      ['View menu ▸ App', 'About HappyPaint — version, authorship and credits'],
     ],
   },
   {
@@ -555,14 +555,7 @@ const HelpDialog: Component = () => {
           </div>
         </Show>
         <p class="help__license">
-          HappyPaint v{__APP_VERSION__} · free software under{' '}
-          <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener noreferrer">
-            AGPL-3.0
-          </a>{' '}
-          ·{' '}
-          <a href="https://github.com/rajeshpillai/happypaint" target="_blank" rel="noopener noreferrer">
-            Source code
-          </a>
+          HappyPaint v{__APP_VERSION__} · free to use
         </p>
         <div class="dialog__actions">
           <button
