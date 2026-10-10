@@ -231,6 +231,22 @@ vec3 eff(int m, vec3 c, vec4 stack) {
   if (u_linearBlend > 0.5) B = srgb2lin(B);
   return mix(c, B, u.a);
 }
+// The effects stack runs as ONE loop with ONE eff() call. GLSL compilers
+// inline every call, and eff() carries the whole blend-mode code: written out
+// per effect (13 call sites) the shader took 7 s to compile on Intel Iris Xe,
+// as one site about 1.5 s. Each step only picks its colour, coverage, blend
+// mode and target; the order is Photoshop's stack, unchanged.
+//   0-3 drop shadows · 4 outer glow · 5-8 outside strokes      (under: r)
+//   9 pattern · 10-13 gradients · 14-17 colour overlays · 18 satin ·
+//   19 inner glow · 20-23 inner shadows · 24-27 inside strokes (in: body)
+//   28 body over r · 29 bevel shadow · 30 bevel highlight ·
+//   31-34 centre strokes                                       (over: r)
+// Repeatable kinds run from instance 3 down to 0, index 0 drawn on top.
+// u_step lists the steps worth visiting, ascending (styleSteps() on the JS
+// side): walking all 35 per pixel made a lone drop shadow 7x slower to draw.
+// Each step still checks its own uniforms, so an extra entry is harmless.
+uniform int u_step[35];
+uniform int u_stepN;
 void main() {
   vec2 p = v_uv * u_size;
   vec4 c = texture(u_content, v_uv);
@@ -243,61 +259,27 @@ void main() {
   // "outside" is the same knockout read from the field, which also keeps a
   // hole erased by a stroke still in progress from showing the shadow behind.
   float outside = clamp(s + 1.5, 0.0, 1.0);
-  for (int i = 3; i >= 0; i--) {
-    if (i >= u_dsN) continue;
-    r = over(paint(eff(u_dsMode[i], u_dsColor[i].rgb, r), fall(sdf(p - u_dsOff[i]), u_dsFall[i]) * u_dsColor[i].a * (1.0 - a) * outside), r);
-  }
-  if (u_ogColor.a > 0.0) r = over(paint(eff(u_mode[0], u_ogColor.rgb, r), fall(s, u_ogFall) * u_ogColor.a * (1.0 - a) * outside), r);
-  for (int i = 3; i >= 0; i--) {
-    if (i >= u_stN || u_stPos[i] != 0) continue;
-    // Under the pixels so their anti-aliased edge lands on the stroke; the ring
-    // stops a pixel inside so a faded Fill doesn't show it through the middle.
-    float k = clamp(u_stSize[i] + 0.5 - s, 0.0, 1.0) * clamp(s + 1.5, 0.0, 1.0);
-    r = over(paint(eff(u_stMode[i], u_stColor[i].rgb, r), k * u_stColor[i].a), r);
-  }
   // The pixels, then everything drawn inside them.
   vec4 body = c * u_fill;
-  if (u_poOn > 0.0) {
-    float cov = texture(u_pattern2, p / u_poTile).r;
-    body = over(paint(eff(u_mode[1], mix(u_poB, u_poA, cov), over(body, r)), a * u_poOn), body);
-  }
-  for (int i = 3; i >= 0; i--) {
-    if (i >= u_goN) continue;
-    float t = gradientT(p, u_goA[i], u_goB[i], u_goShape[i]);
-    vec4 g = sampleRampRow(u_lut, u_goReverse[i] == 1 ? 1.0 - t : t, i);
-    body = over(paint(eff(u_goMode[i], g.rgb, over(body, r)), g.a * a * u_goOpacity[i]), body);
-  }
-  for (int i = 3; i >= 0; i--) {
-    if (i >= u_coN) continue;
-    body = over(paint(eff(u_coMode[i], u_coColor[i].rgb, over(body, r)), a * u_coColor[i].a), body);
-  }
   // Inner effects only where the field knows the shape (its edge included):
   // paint from a stroke still in progress lies outside the field until the
   // stroke lands, and would otherwise read as "all edge" and flood with glow.
   float known = clamp(1.5 - s, 0.0, 1.0);
   // Satin: the shape softened by its size, offset both ways along the angle;
   // where the two copies disagree is the sheen. Contoured, optionally inverted.
+  float satin = 0.0;
   if (u_saColor.a > 0.0) {
     float S = max(u_saSize, 0.5);
     float m1 = 1.0 - smoothstep(-S, S, sdf(p + u_saOff));
     float m2 = 1.0 - smoothstep(-S, S, sdf(p - u_saOff));
-    float v = contour(u_saContour, abs(m1 - m2));
-    if (u_saInvert == 1) v = 1.0 - v;
-    body = over(paint(eff(u_mode[2], u_saColor.rgb, over(body, r)), v * a * known * u_saColor.a), body);
+    satin = contour(u_saContour, abs(m1 - m2));
+    if (u_saInvert == 1) satin = 1.0 - satin;
   }
-  if (u_igColor.a > 0.0) body = over(paint(eff(u_mode[3], u_igColor.rgb, over(body, r)), fall(-s, u_igFall) * a * known * u_igColor.a), body);
-  for (int i = 3; i >= 0; i--) {
-    if (i >= u_isN) continue;
-    body = over(paint(eff(u_isMode[i], u_isColor[i].rgb, over(body, r)), fall(-sdf(p - u_isOff[i]), u_isFall[i]) * a * known * u_isColor[i].a), body);
-  }
-  for (int i = 3; i >= 0; i--) {
-    if (i >= u_stN || u_stPos[i] != 1) continue;
-    body = over(paint(eff(u_stMode[i], u_stColor[i].rgb, over(body, r)), clamp(u_stSize[i] + 0.5 + s, 0.0, 1.0) * a * known * u_stColor[i].a), body);
-  }
-  r = over(body, r);
   // Bevel & Emboss — top of Photoshop's stack. The slope of the height makes
   // a normal; the light screens a highlight on the facing side and a shadow
   // on the far side, painted over the art (so they show at Fill 0 too).
+  float lit = 0.0;
+  float cover = 0.0;
   if (u_bvOn > 0.0) {
     // Sobel over a 3×3 at the soften radius: the field's distances snap to
     // pixel centres, and a two-tap slope turns that into stair-steps.
@@ -309,23 +291,150 @@ void main() {
     float gy = ((h02 + 2.0 * h12 + h22) - (h00 + 2.0 * h10 + h20)) / (8.0 * d);
     vec3 n = normalize(vec3(-gx * u_bvSlope, -gy * u_bvSlope, 1.0));
     // 0 on flat ground; ±1 at a strongly lit / turned-away slope.
-    float lit = clamp((dot(n, u_bvLight) - u_bvLight.z) * 2.5, -1.0, 1.0);
+    lit = clamp((dot(n, u_bvLight) - u_bvLight.z) * 2.5, -1.0, 1.0);
     // Where it draws: inside the art (inner, emboss, pillow), and on the
     // ring outside it (outer, emboss, pillow). Gated by the field like the
     // inner effects, so a stroke in progress isn't shaded from a stale shape.
     float inside = u_bvStyle == 1 ? 0.0 : a * known;
     float ring = u_bvStyle == 0 ? 0.0 : (1.0 - a) * clamp(u_bvSize + 0.5 - s, 0.0, 1.0) * outside;
-    float cover = (inside + ring) * u_bvOn;
-    r = over(paint(eff(u_mode[5], u_bvSh.rgb, r), max(-lit, 0.0) * u_bvSh.a * cover), r);
-    r = over(paint(eff(u_mode[4], u_bvHi.rgb, r), max(lit, 0.0) * u_bvHi.a * cover), r);
+    cover = (inside + ring) * u_bvOn;
   }
-  for (int i = 3; i >= 0; i--) {
-    if (i >= u_stN || u_stPos[i] != 2) continue;
-    float k = clamp(u_stSize[i] * 0.5 + 0.5 - abs(s), 0.0, 1.0);
-    r = over(paint(eff(u_stMode[i], u_stColor[i].rgb, r), k * u_stColor[i].a), r);
+  for (int j = 0; j < u_stepN; j++) {
+    int step = u_step[j];
+    if (step == 28) {
+      r = over(body, r);
+      continue;
+    }
+    bool on = false;
+    int m = 0;
+    vec3 col = vec3(0.0);
+    float k = 0.0;
+    if (step < 4) {
+      int i = 3 - step;
+      if (i < u_dsN) {
+        on = true; m = u_dsMode[i]; col = u_dsColor[i].rgb;
+        k = fall(sdf(p - u_dsOff[i]), u_dsFall[i]) * u_dsColor[i].a * (1.0 - a) * outside;
+      }
+    } else if (step == 4) {
+      if (u_ogColor.a > 0.0) {
+        on = true; m = u_mode[0]; col = u_ogColor.rgb;
+        k = fall(s, u_ogFall) * u_ogColor.a * (1.0 - a) * outside;
+      }
+    } else if (step < 9) {
+      int i = 8 - step;
+      if (i < u_stN && u_stPos[i] == 0) {
+        // Under the pixels so their anti-aliased edge lands on the stroke; the
+        // ring stops a pixel inside so a faded Fill doesn't show it through.
+        on = true; m = u_stMode[i]; col = u_stColor[i].rgb;
+        k = (clamp(u_stSize[i] + 0.5 - s, 0.0, 1.0) * clamp(s + 1.5, 0.0, 1.0)) * u_stColor[i].a;
+      }
+    } else if (step == 9) {
+      if (u_poOn > 0.0) {
+        float cov = texture(u_pattern2, p / u_poTile).r;
+        on = true; m = u_mode[1]; col = mix(u_poB, u_poA, cov);
+        k = a * u_poOn;
+      }
+    } else if (step < 14) {
+      int i = 13 - step;
+      if (i < u_goN) {
+        float t = gradientT(p, u_goA[i], u_goB[i], u_goShape[i]);
+        vec4 g = sampleRampRow(u_lut, u_goReverse[i] == 1 ? 1.0 - t : t, i);
+        on = true; m = u_goMode[i]; col = g.rgb;
+        k = g.a * a * u_goOpacity[i];
+      }
+    } else if (step < 18) {
+      int i = 17 - step;
+      if (i < u_coN) {
+        on = true; m = u_coMode[i]; col = u_coColor[i].rgb;
+        k = a * u_coColor[i].a;
+      }
+    } else if (step == 18) {
+      if (u_saColor.a > 0.0) {
+        on = true; m = u_mode[2]; col = u_saColor.rgb;
+        k = satin * a * known * u_saColor.a;
+      }
+    } else if (step == 19) {
+      if (u_igColor.a > 0.0) {
+        on = true; m = u_mode[3]; col = u_igColor.rgb;
+        k = fall(-s, u_igFall) * a * known * u_igColor.a;
+      }
+    } else if (step < 24) {
+      int i = 23 - step;
+      if (i < u_isN) {
+        on = true; m = u_isMode[i]; col = u_isColor[i].rgb;
+        k = fall(-sdf(p - u_isOff[i]), u_isFall[i]) * a * known * u_isColor[i].a;
+      }
+    } else if (step < 28) {
+      int i = 27 - step;
+      if (i < u_stN && u_stPos[i] == 1) {
+        on = true; m = u_stMode[i]; col = u_stColor[i].rgb;
+        k = clamp(u_stSize[i] + 0.5 + s, 0.0, 1.0) * a * known * u_stColor[i].a;
+      }
+    } else if (step == 29) {
+      if (u_bvOn > 0.0) {
+        on = true; m = u_mode[5]; col = u_bvSh.rgb;
+        k = max(-lit, 0.0) * u_bvSh.a * cover;
+      }
+    } else if (step == 30) {
+      if (u_bvOn > 0.0) {
+        on = true; m = u_mode[4]; col = u_bvHi.rgb;
+        k = max(lit, 0.0) * u_bvHi.a * cover;
+      }
+    } else {
+      int i = 34 - step;
+      if (i < u_stN && u_stPos[i] == 2) {
+        on = true; m = u_stMode[i]; col = u_stColor[i].rgb;
+        k = clamp(u_stSize[i] * 0.5 + 0.5 - abs(s), 0.0, 1.0) * u_stColor[i].a;
+      }
+    }
+    if (!on) continue;
+    // Steps 9-27 paint inside the pixels: blended against the layer so far
+    // over what's under it, and kept in body until step 28.
+    bool inBody = step >= 9 && step < 28;
+    vec4 e = paint(eff(m, col, inBody ? over(body, r) : r), k);
+    if (inBody) body = over(e, body);
+    else r = over(e, r);
   }
   o = r;
 }`;
+
+/** Step slots in the style shader's effect loop (see the table above main()). */
+export const STYLE_STEPS = 35;
+
+/** What render() sends: instance counts for the repeatable kinds, presence
+ *  for the single ones. */
+export interface StyleStepCounts {
+  ds: number; og: boolean; st: number; po: boolean; go: number;
+  co: number; sa: boolean; ig: boolean; is: number; bv: boolean;
+}
+
+/**
+ * The effect-loop steps worth visiting, ascending. A superset of what draws
+ * (strokes are listed for all three positions; the shader keeps the one that
+ * matches), never a subset: a missing step would drop an effect. Step 28,
+ * body over the effects beneath, is always listed.
+ */
+export function styleSteps(c: StyleStepCounts): number[] {
+  const out: number[] = [];
+  // Instances i = n-1 … 0 sit at steps base + (3 - i).
+  const multi = (base: number, n: number) => {
+    for (let i = Math.min(n, 4) - 1; i >= 0; i--) out.push(base + 3 - i);
+  };
+  multi(0, c.ds);
+  if (c.og) out.push(4);
+  multi(5, c.st);
+  if (c.po) out.push(9);
+  multi(10, c.go);
+  multi(14, c.co);
+  if (c.sa) out.push(18);
+  if (c.ig) out.push(19);
+  multi(20, c.is);
+  multi(24, c.st);
+  out.push(28);
+  if (c.bv) out.push(29, 30);
+  multi(31, c.st);
+  return out;
+}
 
 interface FieldCache {
   texture: WebGLTexture;
@@ -393,6 +502,7 @@ export class StyleRenderer {
       'u_bvOn', 'u_bvStyle', 'u_bvContour', 'u_bvSize', 'u_bvSlope', 'u_bvStep', 'u_bvLight', 'u_bvHi', 'u_bvSh', 'u_bvTex',
       'u_hasBackdrop', 'u_linearBlend', 'u_mode',
       'u_poOn', 'u_poA', 'u_poB', 'u_poTile', 'u_saColor', 'u_saOff', 'u_saSize', 'u_saContour', 'u_saInvert',
+      'u_step', 'u_stepN',
     ]) {
       this.u[name] = gl.getUniformLocation(this.styleProgram, name);
     }
@@ -648,6 +758,20 @@ export class StyleRenderer {
       gl.uniform1iv(u.u_goReverse, new Int32Array([...gos.map((g) => (g.reverse ? 1 : 0)), 0, 0, 0, 0].slice(0, 4)));
       gl.uniform1iv(u.u_goMode, modes(gos));
     }
+    const steps = styleSteps({
+      ds: fieldOk ? list('drop-shadow').length : 0,
+      og: !!og,
+      st: strokes.length,
+      po: !!po,
+      go: gos.length,
+      co: cos.length,
+      sa: !!sa,
+      ig: !!ig,
+      is: fieldOk ? list('inner-shadow').length : 0,
+      bv: !!bv,
+    });
+    gl.uniform1iv(u.u_step, new Int32Array([...steps, ...Array(STYLE_STEPS - steps.length).fill(0)]));
+    gl.uniform1i(u.u_stepN, steps.length);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, field?.texture ?? this.ensureFlatField());
     gl.activeTexture(gl.TEXTURE0);

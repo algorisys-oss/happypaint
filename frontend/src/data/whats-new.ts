@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.199.7',
+    date: '2026-10-10',
+    title: 'Layer styles without the wait',
+    items: [
+      'Drawings with layer styles open quickly, and turning on your first style no longer freezes the app for several seconds on some computers.',
+      'Styles look exactly as before.',
+    ],
+  },
+  {
     version: '0.199.6',
     date: '2026-10-10',
     title: 'No more browser pop-ups',

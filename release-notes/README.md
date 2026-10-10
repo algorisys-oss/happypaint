@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.199.7](0.199.7.md) — Layer styles without the wait
 - [0.199.6](0.199.6.md) — No more browser pop-ups
 - [0.199.5](0.199.5.md) — Drawings open in a blink
 - [0.199.4](0.199.4.md) — What's New is up to date
