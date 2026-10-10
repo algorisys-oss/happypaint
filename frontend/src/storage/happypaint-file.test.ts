@@ -416,3 +416,33 @@ describe('watercolour physics (wetModel, v0.199.0)', () => {
     expect((await decodeHappyPaint(blob)).meta.wetModel).toBeUndefined();
   });
 });
+
+/**
+ * A PSD-born document keeps its Photoshop originals through a .happypaint save
+ * (docs/psd-parity-spec.md, phase 2): each layer's record and the file shell
+ * are binary chunks, and the fingerprints ride in the manifest.
+ */
+describe('PSD originals survive a .happypaint round trip', () => {
+  test('layer records, fingerprints and the file shell come back byte for byte', async () => {
+    const raw = new Uint8Array([0, 0, 1, 2, 3, 250, 251, 252]);
+    const groupRaw = new Uint8Array([0, 0, 2, 9, 8, 7]);
+    const shell = new Uint8Array([56, 66, 80, 83, 0, 1, 42]);
+    const blob = await encodeHappyPaint(
+      { ...meta(), psd: { shell: new Blob([shell]), layersIn: 'Lr16', layerCount: -3, layerTrailing: 2 } },
+      [
+        group('g', [leaf('a', { psd: { raw: new Blob([raw]), pixelSig: 'p1', maskSig: 'm1', mappedSig: '[null,null,null]' } })], {
+          psd: { raw: new Blob([groupRaw]), mappedSig: 'g' },
+        }),
+      ],
+      null,
+      '0.0.0-test',
+    );
+    const out = await decodeHappyPaint(blob);
+    const a = out.nodes[0].children![0];
+    expect(new Uint8Array(await a.psd!.raw.arrayBuffer())).toEqual(raw);
+    expect([a.psd!.pixelSig, a.psd!.maskSig, a.psd!.mappedSig]).toEqual(['p1', 'm1', '[null,null,null]']);
+    expect(new Uint8Array(await out.nodes[0].psd!.raw.arrayBuffer())).toEqual(groupRaw);
+    expect(new Uint8Array(await out.meta.psd!.shell.arrayBuffer())).toEqual(shell);
+    expect([out.meta.psd!.layersIn, out.meta.psd!.layerCount, out.meta.psd!.layerTrailing]).toEqual(['Lr16', -3, 2]);
+  });
+});

@@ -44,13 +44,15 @@ describe('stored → file carries every field', () => {
   /** Fields the converter does not name directly, each with the reason. */
   const EXEMPT: Record<string, string> = {
     bbox: 'Derived, not copied: written only alongside a legacy full-canvas png, as that image cropped to the whole document.',
+    psdPixelsUnchanged: 'Set only by serializeLayersForFile for the PSD writer (a live comparison against the engine), never stored.',
+    psdMaskUnchanged: 'Set only by serializeLayersForFile for the PSD writer (a live comparison against the engine), never stored.',
   };
 
   test('the two types really are near-identical — the premise of this test', () => {
     // If they diverge substantially the copy-by-hand approach stops being
     // reasonable and this test should be reconsidered, not silenced.
     const onlyInFile = file.filter((f) => !stored.includes(f));
-    expect(onlyInFile).toEqual(['bbox']);
+    expect(onlyInFile.sort()).toEqual(['bbox', 'psdMaskUnchanged', 'psdPixelsUnchanged']);
   });
 
   test('every StoredNode field is named by the converter', () => {

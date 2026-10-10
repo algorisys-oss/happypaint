@@ -1,5 +1,6 @@
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { BlendMode, LayerColor, SmartFilter } from '../engine/layer';
+import type { PsdLayerRaw } from '../engine/psd-meta';
 import type { LayerStyles } from '../engine/styles/layer-styles';
 import type { StoredSavedSelection } from '../engine/selection/saved-selection';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
@@ -33,6 +34,8 @@ const PROJECTS = 'projects';
 export const DEFAULT_DPI = 300;
 
 export interface StoredNode {
+  /** Imported from a PSD: the original record (engine/psd-meta.ts). */
+  psd?: PsdLayerRaw;
   id: string;
   name: string;
   visible: boolean;
@@ -210,6 +213,13 @@ export interface StoredDocMeta {
   animation?: StoredAnimation;
   /** Drawing guides (docs/rulers-guides-spec.md); absent = never set up. */
   guides?: StoredGuides;
+  /**
+   * Imported from a PSD: the original file minus its layers (header, colour
+   * mode, resources, global blocks, merged image) — what export writes back
+   * around the layers (docs/psd-parity-spec.md). Carried forward by the
+   * writer like `projectId`; `null` clears it.
+   */
+  psd?: StoredPsdDoc | null;
   /** Saved selections (v0.194.0): named binary masks as run lengths. */
   savedSelections?: StoredSavedSelection[];
   updatedAt: number;
@@ -234,6 +244,19 @@ export interface StoredDocReference {
   zoom: number;
   pos: { x: number; y: number };
   size: { w: number; h: number };
+}
+
+/** A PSD-born document's original file shell (storage/psd/import.ts). */
+export interface StoredPsdDoc {
+  /** A PSD with no layers: the original header, resources, global data and merged image. */
+  shell: Blob;
+  /** Where the layers lived: the layer info section ('main') or a global block. */
+  layersIn: 'main' | 'Lr16' | 'Lr32' | 'Layr';
+  /** The original layer count as stored (negative: the merged image has
+   *  transparency). An untouched document exports with it and its merged image. */
+  layerCount?: number;
+  /** Padding bytes after the layer section's channel data, as the file had them. */
+  layerTrailing?: number;
 }
 
 export interface StoredDocData {
@@ -323,6 +346,16 @@ export async function listDocuments(): Promise<StoredDocMeta[]> {
  */
 const writes = createWriteBarrier();
 
+/** A PSD-born document's original file shell (meta only — no layer reads). */
+export async function getDocumentPsd(id: string): Promise<StoredPsdDoc | null> {
+  await writes.drain(id);
+  const db = await openDb();
+  const meta = await requestAsPromise(
+    db.transaction(META, 'readonly').objectStore(META).get(id) as IDBRequest<StoredDocMeta | undefined>,
+  );
+  return meta?.psd ?? null;
+}
+
 export async function getDocument(
   id: string,
 ): Promise<{ meta: StoredDocMeta; data: StoredDocData } | null> {
@@ -360,14 +393,17 @@ async function writeDocument(meta: StoredDocMeta, data: StoredDocData): Promise<
    * a future save path cannot reintroduce the bug. A writer that genuinely
    * means to clear the hint passes `projectId: null`.
    */
-  if (meta.projectId === undefined) {
+  // The same rule carries a PSD-born document's original file shell (`psd`):
+  // owned by the PSD import, so autosave never has to know about it.
+  if (meta.projectId === undefined || meta.psd === undefined) {
     const prev = await requestAsPromise(
       metaStore.get(meta.id) as IDBRequest<StoredDocMeta | undefined>,
     );
-    if (prev?.projectId) meta = { ...meta, projectId: prev.projectId };
-  } else if (meta.projectId === null) {
-    meta = { ...meta, projectId: undefined };
+    if (meta.projectId === undefined && prev?.projectId) meta = { ...meta, projectId: prev.projectId };
+    if (meta.psd === undefined && prev?.psd) meta = { ...meta, psd: prev.psd };
   }
+  if (meta.projectId === null) meta = { ...meta, projectId: undefined };
+  if (meta.psd === null) meta = { ...meta, psd: undefined };
   metaStore.put(meta);
   tx.objectStore(DATA).put(data);
   await new Promise<void>((resolve, reject) => {

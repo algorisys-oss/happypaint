@@ -30,8 +30,21 @@ export const BLEND_MODE_INDEX: Record<string, number> = {
   luminosity: 17,
   add: 18,
   pigment: 19,
+  'vivid-light': 20,
+  'linear-light': 21,
+  'pin-light': 22,
+  'hard-mix': 23,
+  subtract: 24,
+  'darker-color': 25,
+  'lighter-color': 26,
+  // Dissolve blends as Normal; the compositor's shader dithers its coverage.
+  dissolve: 27,
+  'pass-through': 0,
   normal: 0,
 };
+
+/** BLEND_MODE_INDEX of Dissolve (its coverage dither lives in the shader). */
+export const DISSOLVE_INDEX = 27;
 
 export const SEPARABLE_BLEND_GLSL = `
 float bc(int m, float b, float s) {
@@ -53,7 +66,15 @@ float bc(int m, float b, float s) {
   if (m == 12) return max(0.0, b + s - 1.0);                         // linear-burn
   if (m == 13) return s <= 0.0 ? 1.0 : min(1.0, b / s);              // divide
   if (m == 18) return b + s;                                         // add
-  return s;                                                          // normal
+  if (m == 20) {                                                     // vivid light
+    if (s <= 0.5) { float x = 2.0*s; return x <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / x); }
+    float x = 2.0*(s - 0.5); return x >= 1.0 ? 1.0 : min(1.0, b / (1.0 - x));
+  }
+  if (m == 21) return clamp(b + 2.0*s - 1.0, 0.0, 1.0);              // linear light
+  if (m == 22) return s <= 0.5 ? min(b, 2.0*s) : max(b, 2.0*s - 1.0); // pin light
+  if (m == 23) return b + s >= 1.0 ? 1.0 : 0.0;                      // hard mix
+  if (m == 24) return max(0.0, b - s);                               // subtract
+  return s;                                                          // normal (and dissolve)
 }
 `;
 
@@ -80,5 +101,7 @@ vec3 blendRgb(int m, vec3 b, vec3 s) {
   if (m == 15) return setLum(setSat(b, satf(s)), lumf(b)); // saturation
   if (m == 16) return setLum(s, lumf(b));                  // color
   if (m == 17) return setLum(b, lumf(s));                  // luminosity
+  if (m == 25) return lumf(s) < lumf(b) ? s : b;           // darker color
+  if (m == 26) return lumf(s) > lumf(b) ? s : b;           // lighter color
   return vec3(bc(m, b.r, s.r), bc(m, b.g, s.g), bc(m, b.b, s.b));
 }`;

@@ -69,6 +69,8 @@ export function storedNodeToFile(
   if (node.maskEnabled !== undefined) out.maskEnabled = node.maskEnabled;
   if (node.colorLabel !== undefined) out.colorLabel = node.colorLabel;
   if (node.collapsed !== undefined) out.collapsed = node.collapsed;
+  // A PSD-born layer's original record (engine/psd-meta.ts).
+  if (node.psd !== undefined) out.psd = node.psd;
 
   // Pixels.
   if (node.tiles) out.tiles = node.tiles.map((t) => withHash(t, node.id));

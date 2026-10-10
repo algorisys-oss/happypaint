@@ -9,8 +9,9 @@ import type { PathSpec } from '../engine/stroke/bezier-path';
 import type { StoredOverflow } from '../engine/layer-overflow';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
+import type { PsdLayerRaw } from '../engine/psd-meta';
 import { panelMetaOf, type PanelSpec } from '../engine/panel/panel-meta';
-import { DEFAULT_DPI, type StoredAnimation, type StoredGuides } from './document-db';
+import { DEFAULT_DPI, type StoredAnimation, type StoredGuides, type StoredPsdDoc } from './document-db';
 
 /**
  * happypaint-file — the native `.happypaint` document format.
@@ -74,6 +75,8 @@ export interface HappyPaintMeta {
   guides?: StoredGuides;
   /** Saved selections (v0.194.0); additive JSON, no version bump. */
   savedSelections?: StoredSavedSelection[];
+  /** PSD-born document: the original file shell (docs/psd-parity-spec.md). */
+  psd?: StoredPsdDoc;
   createdAt?: number;
   updatedAt: number;
 }
@@ -83,7 +86,17 @@ interface ManifestChunk {
   len: number;
 }
 
+/** A PSD-imported node's original record (engine/psd-meta.ts) as a chunk. */
+interface ManifestPsd {
+  chunk: ManifestChunk;
+  pixelSig?: string;
+  maskSig?: string;
+  mappedSig?: string;
+}
+
 interface ManifestNode {
+  /** v10: imported from a PSD — its original record. Additive. */
+  psd?: ManifestPsd;
   id: string;
   name: string;
   visible: boolean;
@@ -163,6 +176,8 @@ interface Manifest {
     guides?: StoredGuides;
     /** Saved selections (v0.194.0); additive JSON. */
     savedSelections?: StoredSavedSelection[];
+    /** PSD-born document: its original file shell as a chunk (additive). */
+    psd?: { chunk: ManifestChunk; layersIn: StoredPsdDoc['layersIn']; layerCount?: number; layerTrailing?: number };
     createdAt: number;
     updatedAt: number;
   };
@@ -172,6 +187,7 @@ interface Manifest {
 
 /** A node read back from a file: layers carry their cropped PNG + bbox. */
 export interface DecodedNode {
+  psd?: PsdLayerRaw;
   id: string;
   name: string;
   visible: boolean;
@@ -269,6 +285,10 @@ export async function encodeHappyPaint(
   };
 
   const thumb = thumbnail ? push(thumbnail) : undefined;
+  const psdToManifest = (n: FileLayerData): { psd?: ManifestPsd } =>
+    n.psd
+      ? { psd: { chunk: push(n.psd.raw), pixelSig: n.psd.pixelSig, maskSig: n.psd.maskSig, mappedSig: n.psd.mappedSig } }
+      : {};
 
   const toManifestNode = (n: FileLayerData): ManifestNode => {
     if (n.children) {
@@ -277,13 +297,13 @@ export async function encodeHappyPaint(
         blendMode: n.blendMode,
         // The decoder reads these off groups (a TRACK is a group); writing them
         // is what makes an exposure sheet survive a save (docs/animation-tracks-spec.md).
-        ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), styles: n.styles, children: n.children.map(toManifestNode),
+        ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), ...psdToManifest(n), styles: n.styles, children: n.children.map(toManifestNode),
       };
     }
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), ...labelMetaOf(n), texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), ...labelMetaOf(n), ...psdToManifest(n), texts: n.texts, paths: n.paths,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
       maskEnabled: n.maskEnabled,
     };
@@ -309,6 +329,9 @@ export async function encodeHappyPaint(
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
       dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections,
+      ...(meta.psd
+        ? { psd: { chunk: push(meta.psd.shell), layersIn: meta.psd.layersIn, layerCount: meta.psd.layerCount, layerTrailing: meta.psd.layerTrailing } }
+        : {}),
       createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
     },
     thumbnail: thumb,
@@ -345,11 +368,15 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   const slice = (c: ManifestChunk | undefined, type: string): Blob | null =>
     c ? file.slice(base + c.offset, base + c.offset + c.len, type) : null;
 
+  const psdFromManifest = (n: ManifestNode): { psd?: PsdLayerRaw } => {
+    const raw = n.psd && slice(n.psd.chunk, 'application/octet-stream');
+    return n.psd && raw ? { psd: { raw, pixelSig: n.psd.pixelSig, maskSig: n.psd.maskSig, mappedSig: n.psd.mappedSig } } : {};
+  };
   const toDecoded = (n: ManifestNode): DecodedNode => {
     if (n.children) {
       return {
         id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
-        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), styles: n.styles, children: n.children.map(toDecoded),
+        blendMode: n.blendMode, ...animMetaOf(n), ...panelMetaOf(n), ...labelMetaOf(n), ...psdFromManifest(n), styles: n.styles, children: n.children.map(toDecoded),
       };
     }
     const png = slice(n.chunk, 'image/png');
@@ -364,7 +391,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
-      ...animMetaOf(n), ...labelMetaOf(n),
+      ...animMetaOf(n), ...labelMetaOf(n), ...psdFromManifest(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
       overflow: n.overflow && overflowPng ? { rect: n.overflow.rect, png: overflowPng } : undefined,
@@ -378,6 +405,9 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
       dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections,
+      ...(d.psd
+        ? { psd: { shell: slice(d.psd.chunk, 'application/octet-stream')!, layersIn: d.psd.layersIn, layerCount: d.psd.layerCount, layerTrailing: d.psd.layerTrailing } }
+        : {}),
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
       createdAt: d.createdAt, updatedAt: d.updatedAt,
     },

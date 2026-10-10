@@ -104,6 +104,7 @@ import { createStrokeSampler } from './stroke/stroke';
 import type { PathSpec, Subpath } from './stroke/bezier-path';
 import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
 import { labelMetaOf } from './label-meta';
+import { mappedSigOf, psdMetaOf, type PsdLayerRaw } from './psd-meta';
 import { fitMaskToSize, type ClipNode, type NodeClip } from './node-clip';
 import { PanelRenderer } from './panel/panel-renderer';
 import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPolygonByLine } from './panel/panel-geometry';
@@ -132,6 +133,7 @@ export interface TilePng {
 }
 
 export interface InitialNode {
+  psd?: PsdLayerRaw;
   /** Preserved on load when present (replay needs ids to match the command log). */
   id?: string;
   name: string;
@@ -456,6 +458,11 @@ export interface SerializedNode {
  * empty layers carry no pixels at all. This is the file format's main size win.
  */
 export interface FileLayerData {
+  /** Imported from a PSD (psd-meta.ts); `psdPixelsUnchanged` / `psdMaskUnchanged`
+   *  are set by serializeLayersForFile for the PSD writer. */
+  psd?: PsdLayerRaw;
+  psdPixelsUnchanged?: boolean;
+  psdMaskUnchanged?: boolean;
   id: string;
   name: string;
   visible: boolean;
@@ -6920,7 +6927,7 @@ export class PaintEngine {
     // dropped its background/foreground role. One place, per `animation-meta.ts`.
     // Same argument for the colour label: a copy of a red layer is red, and
     // losing it here is how a labelled stack decays back into an unlabelled one.
-    Object.assign(copy, animMetaOf(source), labelMetaOf(source));
+    Object.assign(copy, animMetaOf(source), labelMetaOf(source), psdMetaOf(source));
     // Object specs decide the layer's *kind*, so the copy needs them or a
     // duplicated text/path layer comes back as plain pixels with painting
     // re-enabled. Deep-copied: the two layers must edit independently.
@@ -7064,7 +7071,7 @@ export class PaintEngine {
     // The group-only carriers: the animation TRACK flag and its hold, the
     // panel recipe, the colour label, the collapsed fold. Spread from the
     // one-place helpers for the same reason a layer's are.
-    Object.assign(copy, animMetaOf(source), panelMetaOf(source), labelMetaOf(source));
+    Object.assign(copy, animMetaOf(source), panelMetaOf(source), labelMetaOf(source), psdMetaOf(source));
     copy.styles = cloneStyles(source.styles);
   }
 
@@ -7962,7 +7969,7 @@ export class PaintEngine {
         blendMode: node.blendMode,
         ...animMetaOf(node),
         ...panelMetaOf(node),
-        ...labelMetaOf(node),
+        ...labelMetaOf(node), ...psdMetaOf(node),
         styles: node.styles,
         children,
       };
@@ -7999,7 +8006,7 @@ export class PaintEngine {
           // A TRACK is a group, so the animation fields ride on groups too —
           // without them a saved exposure sheet reopens as a flipbook. Panels
           // are group-only for the same structural reason.
-          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), styles: node.styles, children,
+          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), ...psdMetaOf(node), styles: node.styles, children,
         };
       }
       const maskPng = await this.maskToBlob(node);
@@ -8007,11 +8014,19 @@ export class PaintEngine {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
-        ...animMetaOf(node), ...labelMetaOf(node),
+        ...animMetaOf(node), ...labelMetaOf(node), ...psdMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters,
         styles: node.styles, maskPng,
         maskEnabled: node.maskEnabled,
       };
+      // A PSD layer: are its pixels / mask still what was imported? (Smart
+      // filters of ours change what it shows, so they count as an edit.)
+      if (node.psd) {
+        base.psdPixelsUnchanged = !node.filters?.length && !!node.psd.pixelSig && this.psdSig(node) === node.psd.pixelSig;
+        base.psdMaskUnchanged = node.maskTexture
+          ? !!node.psd.maskSig && this.psdSig(node, true) === node.psd.maskSig
+          : !node.psd.maskSig;
+      }
       // A fill layer exported for another app (PSD) goes out as its pixels:
       // nothing else can rebuild our gradient, and as a bare recipe it would
       // arrive as an empty layer. Its mask still travels as the layer mask.
@@ -8062,7 +8077,7 @@ export class PaintEngine {
       alphaLock: layer.alphaLock,
       metallic: layer.metallic,
       inheritAlpha: layer.inheritAlpha,
-      ...animMetaOf(layer), ...labelMetaOf(layer),
+      ...animMetaOf(layer), ...labelMetaOf(layer), ...psdMetaOf(layer),
       texts: layer.texts,
       paths: layer.paths,
       adjustmentKind: layer.adjustmentKind,
@@ -8111,7 +8126,7 @@ export class PaintEngine {
           // Same as above: the track group carries the row's identity, so it
           // has to survive the file or the timeline reopens flattened. Panels
           // ride the same branch.
-          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), styles: node.styles, children,
+          ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), ...psdMetaOf(node), styles: node.styles, children,
         };
       }
       const maskTiles = node.maskTexture ? await this.layerTiles(node, true) : undefined;
@@ -8119,7 +8134,7 @@ export class PaintEngine {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
         alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
-        ...animMetaOf(node), ...labelMetaOf(node),
+        ...animMetaOf(node), ...labelMetaOf(node), ...psdMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters,
         styles: node.styles, maskTiles,
         maskEnabled: node.maskEnabled,
@@ -8386,6 +8401,7 @@ export class PaintEngine {
       layer.metallic = s.metallic;
       layer.inheritAlpha = s.inheritAlpha ?? false;
       layer.colorLabel = s.colorLabel;
+      if (s.psd) layer.psd = { ...s.psd };
       layer.holdFrames = s.holdFrames;
       layer.animStart = s.animStart;
       layer.animRole = s.animRole;
@@ -8437,6 +8453,11 @@ export class PaintEngine {
         // Restore the impasto relief so thick-paint lighting survives reload.
         this.heightRenderer.uploadField(layer.id, this.doc.width, this.doc.height, s.heightField);
       }
+      // A PSD layer's first load: remember its pixels, so export can tell an
+      // untouched layer (written back as it came) from an edited one.
+      if (layer.psd && !layer.psd.pixelSig) layer.psd.pixelSig = this.psdSig(layer);
+      if (layer.psd && layer.psd.mappedSig === undefined) layer.psd.mappedSig = mappedSigOf(layer);
+      if (layer.psd && layer.maskTexture && !layer.psd.maskSig) layer.psd.maskSig = this.psdSig(layer, true);
       return layer;
     };
     const buildNode = (s: InitialNode): LayerNode => {
@@ -8453,6 +8474,8 @@ export class PaintEngine {
       group.panel = s.panel;
       group.colorLabel = s.colorLabel;
       group.collapsed = s.collapsed;
+      if (s.psd) group.psd = { ...s.psd };
+      if (group.psd && group.psd.mappedSig === undefined) group.psd.mappedSig = mappedSigOf(group);
       group.children = s.children.map(buildNode); // groups nest
       return group;
     };
@@ -9468,6 +9491,12 @@ export class PaintEngine {
     return this.readLayerRegion({ framebuffer } as Layer, { x: 0, y: 0, width: w, height: h });
   }
 
+  /** A layer's (or its mask's) pixels as saved, hashed — see psd-meta.ts. */
+  private psdSig(layer: Layer, mask = false): string {
+    const px = pixelsToStraight8(this.readLayerRegion(layer, this.fullRect(), mask), mask);
+    return tileHash(new Uint8Array(px.buffer, px.byteOffset, px.byteLength));
+  }
+
   private readLayerRegion(layer: Layer, rect: Rect, mask = false): Uint8Array | Float32Array {
     const gl = this.gl;
     const n = rect.width * rect.height * 4;
@@ -9615,12 +9644,9 @@ function extractRegion<T extends Uint8Array | Float32Array>(
  *  inverse or every save/load cycle drifts the mask (pre-v0.134.5 bug: float
  *  docs sRGB-encoded coverage on save but uploaded it raw, brightening the
  *  mask on every reopen-edit-save cycle). */
-function pixelsToCanvas(
-  pixels: Uint8Array | Float32Array,
-  width: number,
-  height: number,
-  raw = false,
-): HTMLCanvasElement {
+/** A GPU readback → 8-bit straight RGBA, exactly as a save writes it (so a
+ *  hash of this is stable across save → reload). `raw` = a mask (no colour). */
+function pixelsToStraight8(pixels: Uint8Array | Float32Array, raw = false): Uint8ClampedArray {
   const out = new Uint8ClampedArray(pixels.length);
   const float = pixels instanceof Float32Array; // float is 0..1 linear-light
   const scale = float ? 255 : 1;
@@ -9644,6 +9670,16 @@ function pixelsToCanvas(
     }
     out[i + 3] = a * scale;
   }
+  return out;
+}
+
+function pixelsToCanvas(
+  pixels: Uint8Array | Float32Array,
+  width: number,
+  height: number,
+  raw = false,
+): HTMLCanvasElement {
+  const out = pixelsToStraight8(pixels, raw);
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;

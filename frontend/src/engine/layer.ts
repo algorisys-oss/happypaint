@@ -4,6 +4,7 @@ import type { TextSpec } from './text/text-renderer';
 import type { PathSpec } from './stroke/bezier-path';
 import type { PanelSpec } from './panel/panel-meta';
 import type { LayerOverflow } from './layer-overflow';
+import type { PsdLayerRaw } from './psd-meta';
 import type { LayerStyles } from './styles/layer-styles';
 
 /**
@@ -32,6 +33,20 @@ export type BlendMode =
   | 'saturation'
   | 'color'
   | 'luminosity'
+  // Photoshop's remaining modes (v0.200.1, for PSD files): contrast group,
+  // subtract, the whole-colour darker/lighter picks and dissolve's dither.
+  | 'vivid-light'
+  | 'linear-light'
+  | 'pin-light'
+  | 'hard-mix'
+  | 'subtract'
+  | 'darker-color'
+  | 'lighter-color'
+  | 'dissolve'
+  // Groups only: the children composite straight onto what is below instead
+  // of into an isolated group image (Photoshop's default for a new group).
+  // Anywhere else it reads as Normal.
+  | 'pass-through'
   // Subtractive pigment glaze (Kubelka-Munk) — overlaps mix like transparent
   // paint (yellow over blue = green), not RGB multiply. Brush-only: deliberately
   // omitted from the layer-panel BLEND_MODES list. See engine/color/pigment.ts.
@@ -82,6 +97,8 @@ export function activeFilters(layer: { filters?: SmartFilter[] }): SmartFilter[]
 }
 
 export interface Layer {
+  /** Imported from a PSD: the original record, for a faithful export (psd-meta.ts). */
+  psd?: PsdLayerRaw;
   /** Animation Assist: extra timeline slots this frame holds (default 1). */
   holdFrames?: number;
   /** Exposure-sheet fields (docs/animation-tracks-spec.md): a group with
@@ -205,6 +222,8 @@ export function isAdjustmentLayer(node: LayerNode): boolean {
  *  (v0.179.0) — `children` is `LayerNode[]`, so every walk over the tree has to
  *  recurse rather than assume one level. */
 export interface LayerGroup {
+  /** Imported from a PSD: the original group record (psd-meta.ts). */
+  psd?: PsdLayerRaw;
   /** Animation Assist: extra timeline slots this frame holds (default 1). */
   holdFrames?: number;
   /** Exposure-sheet fields (docs/animation-tracks-spec.md): a group with

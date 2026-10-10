@@ -98,7 +98,7 @@ describe('the loader restores what the writers store', () => {
   });
 
   test('a duplicated layer keeps its label', () => {
-    expect(engine).toMatch(/Object\.assign\(copy, animMetaOf\(source\), labelMetaOf\(source\)\)/);
+    expect(engine).toMatch(/Object\.assign\(copy, animMetaOf\(source\), labelMetaOf\(source\)[,)]/);
   });
 });
 

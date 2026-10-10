@@ -12,7 +12,7 @@ import type { GradientShape, ResolvedStop } from '../utils/gradient';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
 import { needsBackdrop, StyleRenderer } from './styles/style-renderer';
 import { aboveFlattenable, cacheSplit, rangeHolds } from './layer-cache';
-import { BLEND_GLSL, BLEND_MODE_INDEX } from './renderer/blend-glsl';
+import { BLEND_GLSL, BLEND_MODE_INDEX, DISSOLVE_INDEX } from './renderer/blend-glsl';
 import { hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 
 /**
@@ -371,6 +371,13 @@ void main() {
   float as = sp.a, ab = bp.a;
   vec3 Cs = as > 0.0 ? sp.rgb / as : vec3(0.0);
   vec3 Cb = ab > 0.0 ? bp.rgb / ab : vec3(0.0);
+  // Dissolve: Normal, with the layer's coverage turned into a random dither
+  // (Photoshop) — each pixel is fully the layer or fully the backdrop. The
+  // hash is per document pixel, so the pattern is stable while you work.
+  if (u_mode == ${DISSOLVE_INDEX}) {
+    float r = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453);
+    as = r < as ? 1.0 : 0.0;
+  }
   vec3 B = blendColor(u_mode, Cb, Cs);
   // Transparency (alpha) lock: the paint may only recolour pixels the layer
   // already has, and may never change their alpha. So the blend runs as if the
@@ -1842,6 +1849,20 @@ export class Compositor {
           i++;
         }
         if (!node.visible || node.opacity <= 0 || node.children.length === 0) continue;
+        // Pass Through: the children composite onto what is below rather than
+        // into an isolated group image. Anything that needs the group as one
+        // picture (a panel frame, layer styles, layers clipped to it) still
+        // gets the isolated composite.
+        if (
+          node.blendMode === 'pass-through' &&
+          target.fbo &&
+          !this.panels?.(node.id) &&
+          !hasActiveStyles(node.styles) &&
+          !riders.some((l) => l.visible && l.opacity > 0)
+        ) {
+          this.passThroughGroup(node, target, doc, stroke);
+          continue;
+        }
         const tex = this.buildGroup(node, doc, stroke);
         // A panel group is clipped to its frame. `applyMaskTex` is the same
         // coverage multiply a layer mask uses, so a panel needs no shader of
@@ -2459,6 +2480,46 @@ export class Compositor {
     }
   }
 
+  /**
+   * A Pass Through group: its children composite straight onto `target`. At
+   * 100% that is the whole job. Below it, Photoshop fades between the backdrop
+   * and the result, so the backdrop is copied into this depth's group scratch
+   * first (nested groups take deeper slots, and the children's own blends use
+   * the shared backdrop copy, not this one) and drawn back over the result at
+   * 1 − opacity: out = backdrop·(1 − o) + result·o.
+   */
+  private passThroughGroup(
+    group: LayerGroup,
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): void {
+    const gl = this.gl;
+    const sheetId = this.animPass?.sheets?.get(group.id);
+    const children = sheetId ? sheetFamily(group.children, sheetId) : group.children;
+    if (group.opacity >= 1) {
+      this.compositeNodes(children, target, doc, false, stroke);
+      return;
+    }
+    const slot = this.groupSlot(this.groupDepth, doc);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, slot.fbo);
+    gl.blitFramebuffer(0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    this.groupDepth++;
+    try {
+      this.compositeNodes(children, target, doc, false, stroke);
+    } finally {
+      this.groupDepth--;
+    }
+    this.bindTarget(target, doc);
+    gl.useProgram(this.program);
+    gl.enable(gl.BLEND);
+    gl.blendColor(0, 0, 0, 1 - group.opacity);
+    gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA);
+    this.drawQuad(slot.tex, target.matrix, 1);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
   /** Erase preview: (layer − stroke) into the engine's stroke scratch. */
   private combineErasePreview(
     layer: Layer,
@@ -2770,6 +2831,7 @@ export class Compositor {
    * those are correct composited in linear. 8-bit docs keep all four.
    */
   private fixedMode(mode: BlendMode): boolean {
+    if (mode === 'pass-through') return true; // on a layer it is Normal
     if (isFloatColor(this.gl)) return mode === 'normal' || mode === 'add';
     return FIXED_MODES.has(mode);
   }

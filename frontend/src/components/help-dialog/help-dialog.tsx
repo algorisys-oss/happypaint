@@ -105,6 +105,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Documents',
     rows: [
+      ['Open file (gallery) — .psd / .psb', 'Opens any Photoshop file: RGB, CMYK, Lab, Grayscale, 8 / 16 / 32-bit. Layers you don\u2019t paint on go back to Photoshop exactly as they came (text, smart objects and all) when you export as PSD'],
       ['Tabs', 'On by default; turn the strip off in Settings → Documents'],
       ['Tab strip', 'Click a tab to switch drawings; ✕ closes, + opens the gallery'],
       ['Ctrl + Alt + ← / →', 'Previous / next open drawing'],
@@ -152,6 +153,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Right-click ▸ Select pixels', 'The same thing without a keyboard — with a selection live, Add / Subtract / Intersect sit under it (the only way on a tablet)'],
       ['Double-click the name', 'Rename the layer'],
       ['Masked layer: [content] [mask]', 'Two thumbnails. Click one to paint into it (it gets the accent frame); Ctrl/⌘-click the mask to load its greys as a soft selection (same Shift / Alt modifiers); a red cross = mask disabled'],
+      ['Blend (Layers panel footer)', 'All of Photoshop’s modes — Dissolve, Darker / Lighter Color, Vivid / Linear / Pin Light, Hard Mix, Subtract and the rest. A group also offers Pass Through: its layers blend with everything below, as in Photoshop'],
       ['Alpha lock (α on the row)', 'Recolour the layer’s existing pixels only — its silhouette never changes. Your brush’s blend mode still applies, so you can glaze with Multiply or Color Dodge strictly inside the shape; smudge and blender stay inside it too'],
       ['Right-click / ⋯', 'Full layer menu (clip, mask, convert, flatten, …)'],
     ],

@@ -1,6 +1,7 @@
 import { A, Navigate, useNavigate, useParams } from '@solidjs/router';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
+import { psdMetaOf } from '../engine/psd-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { Component } from 'solid-js';
 import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
@@ -233,7 +234,7 @@ async function applyLoadedDoc(
       inheritAlpha: n.inheritAlpha ?? false,
       ...animMetaOf(n),
       ...panelMetaOf(n),
-      ...labelMetaOf(n),
+      ...labelMetaOf(n), ...psdMetaOf(n),
       // Back-compat: old docs stored a single `text`; lift into `texts`.
       texts: n.texts ?? (n.text ? [n.text] : undefined),
       paths: n.paths,

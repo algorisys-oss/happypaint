@@ -29,8 +29,15 @@ describe('the book hint survives every save path', () => {
     // The autosave builds its meta from the canvas's props, which know nothing
     // about books. Without this the first stroke on a page un-books it: the
     // page bar vanishes and the project quietly loses a page, with no error.
-    expect(DB).toMatch(/if \(meta\.projectId === undefined\)/);
+    expect(DB).toMatch(/meta\.projectId === undefined && prev\?\.projectId/);
     expect(DB).toMatch(/projectId: prev\.projectId/);
+  });
+
+  test("a PSD-born document's file shell rides the same rule", () => {
+    // Autosave knows nothing about PSD either; losing the shell would make the
+    // next PSD export drop the file's mode, depth and resources.
+    expect(DB).toMatch(/meta\.psd === undefined && prev\?\.psd/);
+    expect(DB).toMatch(/meta\.psd === null/);
   });
 
   test('an explicit null still clears the hint', () => {

@@ -1,0 +1,322 @@
+import type { Layer as AgLayer } from 'ag-psd';
+import type { StoredNode, StoredPsdDoc } from '../document-db';
+import { blendFromPsd } from '../../engine/psd-blend';
+import { adjustmentFromPsd, fillFromPsd } from '../psd-map';
+import { psdToStyles } from '../psd-effects';
+import { agLayerOf, readResources } from './blocks';
+import { toBlendMode } from 'ag-psd/dist-es/helpers';
+import { colorChannels, decodeLayer, decodeMask, decodeMerged } from './channels';
+import { encodeRecords } from './layer-raw';
+import { ColorMode, type LayerRecord, type PsdFile } from './model';
+import { readPsdFile } from './read';
+import { writePsdFile } from './write';
+import { guidesFromPsd } from '../psd-file';
+import { packTile, TILE_SIZE } from '../../engine/history/tile-grid';
+import { mapPool } from '../../utils/map-pool';
+import { encodePngPooled } from '../../utils/png-pool';
+
+/**
+ * import — a PSD / PSB as our stored layer tree (docs/psd-parity-spec.md,
+ * phase 2). Every colour mode and depth opens; what we can edit today
+ * (pixels, groups, masks, blend modes, opacity, styles, the adjustment and
+ * fill kinds psd-map knows) is mapped, and every layer keeps its original
+ * record (`psd.raw`) so export can write it back unchanged. Text, smart
+ * objects and shapes show as Photoshop rendered them until their phases make
+ * them editable.
+ */
+
+export interface PsdImport {
+  name: string;
+  width: number;
+  height: number;
+  dpi?: number;
+  /** The file's bits per channel (1, 8, 16, 32). */
+  bitDepth: number;
+  layers: StoredNode[];
+  guides?: { id: string; x: number; y: number; angle: number }[];
+  /** The original file around its layers, for export. */
+  psd: StoredPsdDoc;
+  /** Things the artist should know, for one notice after opening. */
+  notices: string[];
+}
+
+export type ToPng = (rgba: Uint8ClampedArray, width: number, height: number) => Promise<Blob>;
+
+/** The default encoder: exact straight RGBA → PNG, on a few workers
+ *  (utils/png-encode.ts, png-pool.ts). */
+export const canvasPng: ToPng = (rgba, width, height) => encodePngPooled(rgba, width, height);
+
+/** Place `src` at (left, top) on a full-document RGBA buffer (clipped). */
+function placeOnCanvas(
+  src: Uint8ClampedArray | Uint8Array,
+  sw: number,
+  sh: number,
+  left: number,
+  top: number,
+  dw: number,
+  dh: number,
+  channels: 1 | 4,
+  fill = 0,
+): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(dw * dh * 4);
+  if (fill) out.fill(fill);
+  for (let y = Math.max(0, -top); y < sh && top + y < dh; y++) {
+    for (let x = Math.max(0, -left); x < sw && left + x < dw; x++) {
+      const s = y * sw + x;
+      const d = ((top + y) * dw + left + x) * 4;
+      if (channels === 4) {
+        out[d] = src[s * 4];
+        out[d + 1] = src[s * 4 + 1];
+        out[d + 2] = src[s * 4 + 2];
+        out[d + 3] = src[s * 4 + 3];
+      } else {
+        out[d] = out[d + 1] = out[d + 2] = src[s];
+        out[d + 3] = 255;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * A layer's pixels (its own rectangle, placed at left / top) as the stored
+ * form a save writes: the non-empty 256² tiles of the document grid. Tiles are
+ * cut straight from the layer with row copies — building a document-sized
+ * buffer first cost seconds per layer on a 5000 × 3333 file.
+ */
+async function layerTiles(
+  src: Uint8ClampedArray,
+  sw: number,
+  sh: number,
+  left: number,
+  top: number,
+  w: number,
+  h: number,
+  toPng: ToPng,
+): Promise<{ key: number; png: Blob }[]> {
+  const cut: { key: number; tile: Uint8ClampedArray; tw: number; th: number }[] = [];
+  const x0 = Math.max(0, left), y0 = Math.max(0, top);
+  const x1 = Math.min(w, left + sw), y1 = Math.min(h, top + sh);
+  if (x1 <= x0 || y1 <= y0) return [];
+  for (let ty = Math.floor(y0 / TILE_SIZE); ty * TILE_SIZE < y1; ty++) {
+    for (let tx = Math.floor(x0 / TILE_SIZE); tx * TILE_SIZE < x1; tx++) {
+      const tX = tx * TILE_SIZE, tY = ty * TILE_SIZE;
+      const tw = Math.min(TILE_SIZE, w - tX), th = Math.min(TILE_SIZE, h - tY);
+      // The part of this tile the layer covers.
+      const cx0 = Math.max(tX, x0), cx1 = Math.min(tX + tw, x1);
+      const cy0 = Math.max(tY, y0), cy1 = Math.min(tY + th, y1);
+      if (cx1 <= cx0 || cy1 <= cy0) continue;
+      const tile = new Uint8ClampedArray(tw * th * 4);
+      let any = false;
+      for (let y = cy0; y < cy1; y++) {
+        const from = ((y - top) * sw + (cx0 - left)) * 4;
+        const row = src.subarray(from, from + (cx1 - cx0) * 4);
+        if (!any) for (let k = 3; k < row.length; k += 4) if (row[k]) { any = true; break; }
+        tile.set(row, ((y - tY) * tw + (cx0 - tX)) * 4);
+      }
+      if (any) cut.push({ key: packTile(tx, ty), tile, tw, th });
+    }
+  }
+  // PNG encoding is most of an import; the browser's encoder runs off the
+  // main thread, so several at once (a few, to bound the memory in flight).
+  return mapPool(cut, TILE_ENCODES, async (t) => ({ key: t.key, png: await toPng(t.tile, t.tw, t.th) }));
+}
+
+/** Tiles PNG-encoded at once during an import (spread over the worker pool). */
+const TILE_ENCODES = 12;
+
+const SECTION_OPEN = 1;
+const SECTION_CLOSED = 2;
+const SECTION_END = 3;
+
+/** Block keys whose content we only show as Photoshop's pixels for now. */
+const SHOWN_AS_PIXELS: Record<string, string> = {
+  TySh: 'text',
+  SoLd: 'smart objects',
+  PlLd: 'smart objects',
+  SoLE: 'smart objects',
+  vstk: 'shapes',
+  vogk: 'shapes',
+};
+
+export async function importPsd(
+  buffer: ArrayBuffer | Uint8Array,
+  fallbackName: string,
+  toPng: ToPng = canvasPng,
+  /** Called as each layer is done (a big file takes seconds). */
+  onProgress?: (done: number, total: number) => void,
+): Promise<PsdImport> {
+  const file = readPsdFile(buffer);
+  const { width: w, height: h, mode, depth, version } = file.header;
+  const psb = version === 2;
+  const ctx = { width: w, height: h };
+  const res = readResources(file) as {
+    resolutionInfo?: { horizontalResolution?: number; horizontalResolutionUnit?: string };
+    gridAndGuidesInformation?: { guides?: { location: number; direction: 'horizontal' | 'vertical' }[] };
+    globalAngle?: number;
+    globalAltitude?: number;
+  };
+  const light = { angle: res.globalAngle ?? 120, altitude: res.globalAltitude ?? 30 };
+  const notices = new Set<string>();
+  const shownAsPixels = new Set<string>();
+
+  // Where the layers live: the layer info section, or (16 / 32-bit) a global block.
+  const block = file.globalBlocks.find((b) => b.layerInfo && b.layerInfo.layers.length);
+  const records: LayerRecord[] = file.layerInfo?.layers.length ? file.layerInfo.layers : (block?.layerInfo?.layers ?? []);
+  const layersIn: StoredPsdDoc['layersIn'] = file.layerInfo?.layers.length ? 'main' : ((block?.key as StoredPsdDoc['layersIn']) ?? 'main');
+
+  const layerNode = async (rec: LayerRecord, ag: AgLayer): Promise<StoredNode> => {
+    const styles = psdToStyles(ag.effects, ag.fillOpacity, ctx, light);
+    const blendMode = blendFromPsd(ag.blendMode);
+    const node: StoredNode = {
+      id: crypto.randomUUID(),
+      name: ag.name ?? 'Layer',
+      visible: !ag.hidden,
+      opacity: rec.opacity / 255,
+      blendMode: blendMode === 'pass-through' ? 'normal' : blendMode,
+      clipped: rec.clipping === 1,
+      ...(styles ? { styles } : {}),
+      ...(ag.layerColor && ag.layerColor !== 'none' ? { colorLabel: ag.layerColor } : {}),
+    };
+    const lock = ag.protected;
+    if (lock?.composite || (lock?.position && lock?.transparency)) node.locked = true;
+    else if (lock?.transparency) node.alphaLock = true;
+    for (const b of rec.blocks) if (SHOWN_AS_PIXELS[b.key]) shownAsPixels.add(SHOWN_AS_PIXELS[b.key]);
+    // Adjustment and fill layers we can rebuild come in live (psd-map.ts). A
+    // fill with a vector mask is a shape layer: it keeps Photoshop's pixels.
+    const live =
+      ag.vectorFill && !ag.vectorStroke && !ag.vectorMask
+        ? fillFromPsd(ag.vectorFill, ctx)
+        : ag.adjustment
+          ? adjustmentFromPsd(ag.adjustment)
+          : null;
+    if (live) {
+      node.adjustmentKind = live.kind;
+      node.adjustmentParams = live.params;
+    } else {
+      if (ag.adjustment) shownAsPixels.add('some adjustment layers');
+      const img = await decodeLayer(file, rec);
+      if (img) node.tiles = await layerTiles(img.data, img.width, img.height, rec.left, rec.top, w, h, toPng);
+    }
+    const mask = await decodeMask(file, rec);
+    if (mask) {
+      const mw = mask.info.right - mask.info.left;
+      const mh = mask.info.bottom - mask.info.top;
+      const full = placeOnCanvas(mask.data, mw, mh, mask.info.left, mask.info.top, w, h, 1, mask.info.defaultColor);
+      for (let i = 3; i < full.length; i += 4) full[i] = 255; // a mask is opaque gray
+      // Every tile present (a missing mask tile would read as hidden).
+      node.maskTiles = await layerTiles(full, w, h, 0, 0, w, h, toPng);
+      if (mask.info.disabled) node.maskEnabled = false;
+    }
+    node.psd = { raw: new Blob([encodeRecords([rec], psb) as Uint8Array<ArrayBuffer>]) };
+    return node;
+  };
+
+  // Records run bottom to top; a group is its end marker (below its children)
+  // and its folder record (above them).
+  const stack: { end: LayerRecord | null; children: StoredNode[] }[] = [{ end: null, children: [] }];
+  let done = 0;
+  for (const rec of records) {
+    onProgress?.(done++, records.length);
+    const ag = agLayerOf(rec, ctx, 'Layer');
+    const type = ag.sectionDivider?.type ?? 0;
+    if (type === SECTION_END) {
+      stack.push({ end: rec, children: [] });
+      continue;
+    }
+    if (type === SECTION_OPEN || type === SECTION_CLOSED) {
+      const frame = stack.length > 1 ? stack.pop()! : { end: null, children: [] };
+      const styles = psdToStyles(ag.effects, ag.fillOpacity, ctx, light);
+      const group: StoredNode = {
+        id: crypto.randomUUID(),
+        name: ag.name ?? 'Group',
+        visible: !ag.hidden,
+        opacity: rec.opacity / 255,
+        blendMode: blendFromPsd(ag.sectionDivider?.key ? (toBlendMode as Record<string, string>)[ag.sectionDivider.key] : ag.blendMode),
+        children: frame.children,
+        ...(styles ? { styles } : {}),
+        ...(ag.layerColor && ag.layerColor !== 'none' ? { colorLabel: ag.layerColor } : {}),
+        ...(type === SECTION_CLOSED ? { collapsed: true } : {}),
+        ...(ag.protected?.composite ? { locked: true } : {}),
+        psd: { raw: new Blob([encodeRecords(frame.end ? [frame.end, rec] : [rec], psb) as Uint8Array<ArrayBuffer>]) },
+      };
+      stack[stack.length - 1].children.push(group);
+      continue;
+    }
+    stack[stack.length - 1].children.push(await layerNode(rec, ag));
+  }
+  // Unbalanced markers: fold any open frame into its parent rather than lose it.
+  while (stack.length > 1) {
+    const frame = stack.pop()!;
+    stack[stack.length - 1].children.push(...frame.children);
+  }
+  const layers = stack[0].children;
+
+  // A file saved without layers is all merged image: one Background layer.
+  if (layers.length === 0) {
+    const merged = await decodeMerged(file);
+    if (merged) {
+      layers.push({
+        id: crypto.randomUUID(),
+        name: 'Background',
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        clipped: false,
+        png: await toPng(merged.data, w, h),
+        // An empty record = "this is the file's merged image": exported
+        // untouched, the file stays flattened and keeps its own pixels.
+        psd: { raw: new Blob([]) },
+      });
+    }
+  }
+
+  if (mode !== ColorMode.RGB) {
+    const label = ({ [ColorMode.CMYK]: 'CMYK', [ColorMode.Lab]: 'Lab', [ColorMode.Grayscale]: 'Grayscale', [ColorMode.Indexed]: 'Indexed colour', [ColorMode.Duotone]: 'Duotone', [ColorMode.Bitmap]: 'Bitmap', [ColorMode.Multichannel]: 'Multichannel' } as Record<number, string>)[mode] ?? 'non-RGB';
+    notices.add(
+      `This is ${/^[AEIOU]/.test(label) ? 'an' : 'a'} ${label} file. HappyPaint shows and paints it in RGB; exporting as PSD writes ${label === 'Indexed colour' || label === 'Bitmap' ? 'RGB' : label} again, and layers you haven't painted on keep their original values.`,
+    );
+  }
+  if (depth > 8) notices.add(`This is a ${depth}-bit file. Layers you haven't painted on keep their full ${depth}-bit values when you export it as PSD.`);
+  if (shownAsPixels.size) {
+    notices.add(
+      `Some layers (${[...shownAsPixels].join(', ')}) show as Photoshop rendered them and can't be edited here yet. They go back to Photoshop unchanged — unless you paint on one, which turns that layer into pixels.`,
+    );
+  }
+
+  const dpiRes = res.resolutionInfo?.horizontalResolution;
+  // No resolution resource means 72 ppi to Photoshop (and to the export, which
+  // then leaves it out again).
+  const dpi = dpiRes ? (res.resolutionInfo?.horizontalResolutionUnit === 'PPCM' ? dpiRes * 2.54 : dpiRes) : 72;
+  const guides = guidesFromPsd(res.gridAndGuidesInformation?.guides);
+  return {
+    name: fallbackName,
+    width: w,
+    height: h,
+    dpi,
+    bitDepth: depth,
+    layers,
+    ...(guides.length ? { guides } : {}),
+    psd: {
+      shell: new Blob([shellOf(file, layersIn) as Uint8Array<ArrayBuffer>]),
+      layersIn,
+      layerCount: (file.layerInfo ?? block?.layerInfo)?.count ?? 0,
+      layerTrailing: (file.layerInfo ?? block?.layerInfo)?.trailing?.byteLength ?? 0,
+    },
+    notices: [...notices],
+  };
+}
+
+/** The file without its layers (but with its merged image), for export. */
+function shellOf(file: PsdFile, layersIn: StoredPsdDoc['layersIn']): Uint8Array {
+  const shell: PsdFile = {
+    ...file,
+    layerInfo: layersIn === 'main' ? null : file.layerInfo,
+    globalBlocks: file.globalBlocks.map((b) =>
+      b.key === layersIn && b.layerInfo ? { ...b, layerInfo: { count: 0, layers: [] } } : b,
+    ),
+  };
+  return writePsdFile(shell);
+}
+
+export { colorChannels };

@@ -234,38 +234,8 @@ const InheritAlphaIcon: Component<{ size?: number }> = (props) => {
   );
 };
 
-/** Blend modes in menu order, with display labels. Shared with the brush panel. */
-export const BLEND_MODES: Array<{ id: BlendMode; label: string }> = [
-  { id: 'normal', label: 'Normal' },
-  { id: 'darken', label: 'Darken' },
-  { id: 'multiply', label: 'Multiply' },
-  { id: 'color-burn', label: 'Color Burn' },
-  { id: 'linear-burn', label: 'Linear Burn' },
-  { id: 'lighten', label: 'Lighten' },
-  { id: 'screen', label: 'Screen' },
-  { id: 'color-dodge', label: 'Color Dodge' },
-  { id: 'add', label: 'Add (Linear Dodge)' },
-  { id: 'overlay', label: 'Overlay' },
-  { id: 'soft-light', label: 'Soft Light' },
-  { id: 'hard-light', label: 'Hard Light' },
-  { id: 'difference', label: 'Difference' },
-  { id: 'exclusion', label: 'Exclusion' },
-  { id: 'divide', label: 'Divide' },
-  { id: 'hue', label: 'Hue' },
-  { id: 'saturation', label: 'Saturation' },
-  { id: 'color', label: 'Color' },
-  { id: 'luminosity', label: 'Luminosity' },
-];
-
-/**
- * Blend modes offered for a *brush* stroke. Same list as layers plus `pigment`
- * (subtractive Kubelka-Munk glaze) — meaningful for painting through, but not a
- * layer compositing mode, so it's kept out of `BLEND_MODES`.
- */
-export const BRUSH_BLEND_MODES: Array<{ id: BlendMode; label: string }> = [
-  ...BLEND_MODES,
-  { id: 'pigment', label: 'Pigment Glaze' },
-];
+import { BLEND_MODES, BRUSH_BLEND_MODES, GROUP_BLEND_MODES } from './blend-modes';
+export { BLEND_MODES, BRUSH_BLEND_MODES, GROUP_BLEND_MODES };
 
 // Async Clipboard read (paste an image straight off the system clipboard) is
 // only offered where the browser supports it — notably touch-only iPadOS
@@ -2076,7 +2046,7 @@ const LayerPanel: Component = () => {
                 }}
               />
             </label>
-            <label class="layer-panel__control" data-tip="Blend mode (overlay renders as normal for now)">
+            <label class="layer-panel__control" data-tip="Blend mode">
               Blend
               <select
                 value={node().blendMode}
@@ -2088,7 +2058,9 @@ const LayerPanel: Component = () => {
                   )
                 }
               >
-                <For each={BLEND_MODES}>{(m) => <option value={m.id}>{m.label}</option>}</For>
+                <For each={node().kind === 'group' ? GROUP_BLEND_MODES : BLEND_MODES}>
+                  {(m) => <option value={m.id}>{m.label}</option>}
+                </For>
               </select>
             </label>
           </footer>

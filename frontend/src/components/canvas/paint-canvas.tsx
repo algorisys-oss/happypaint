@@ -91,14 +91,14 @@ import {
 } from '../../engine/panel/panel-geometry';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon, resolveSelMode } from '../../engine/selection/selection';
-import { putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
+import { getDocumentPsd, putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
 import { saveLastUsed } from '../../state/last-used';
 import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from '../../state/press-profile-store';
 import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
 import type { StoredWorkspace } from '../../storage/document-db';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
-import { serializeToPsd } from '../../storage/psd-file';
+import { guidesToPsd } from '../../storage/psd-file';
 import { isNetpbmName, netpbmToBitmap, NETPBM_EXTS } from '../../storage/netpbm';
 import type { GestureSink, PaintSink } from '../../input/pointer-router';
 import { createPointerRouter } from '../../input/pointer-router';
@@ -2076,6 +2076,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             animation: animationMetaForSave(),
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
+            psd: (await getDocumentPsd(engine.documentId)) ?? undefined,
             updatedAt: Date.now(),
           },
           nodes,
@@ -2089,11 +2090,30 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Smart filters bake (Photoshop can't run ours); layer styles go out as
         // live Photoshop effects (storage/psd-effects.ts).
         const nodes = await engine.serializeLayersForFile({ bakeFilters: true, keepStyles: true });
-        return serializeToPsd(
-          { width: engine.width, height: engine.height },
+        const flat = engine.compositeToCanvas({ surface: true });
+        const composite = flat?.getContext('2d')?.getImageData(0, 0, flat.width, flat.height).data ?? null;
+        // Our own writer (storage/psd/): a PSD-born document goes back around
+        // its original file, untouched layers byte for byte.
+        const { exportPsd } = await import('../../storage/psd/export');
+        return exportPsd({
+          width: engine.width,
+          height: engine.height,
+          dpi: engine.dpi,
+          guides: guidesToPsd(guidesState.lines),
           nodes,
-          engine.compositeToCanvas({ surface: true }),
-        );
+          composite,
+          psd: await getDocumentPsd(engine.documentId),
+          decodePng: async (png) => {
+            const bmp = await createImageBitmap(png, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+            const c = document.createElement('canvas');
+            c.width = bmp.width;
+            c.height = bmp.height;
+            const ctx = c.getContext('2d')!;
+            ctx.drawImage(bmp, 0, 0);
+            bmp.close?.();
+            return { data: ctx.getImageData(0, 0, c.width, c.height).data, width: c.width, height: c.height };
+          },
+        });
       },
       transformRotate: (d) => {
         const t = ensureXform();

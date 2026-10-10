@@ -20,7 +20,7 @@ import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { importBookBlob, importHappyPaintBlob } from '../storage/import-document';
 import { isCloudStorageAvailable } from '../storage/cloud';
-import { psdToStored, PSD_EXT } from '../storage/psd-file';
+import { PSD_EXT } from '../storage/psd-file';
 import { isNetpbmName, netpbmToPngBlob, NETPBM_EXTS } from '../storage/netpbm';
 import { resetTextStyle } from '../state/text-store';
 import { createDocumentFromImage } from '../storage/image-document';
@@ -75,6 +75,8 @@ const Gallery: Component = () => {
   };
 
   const [newBook, setNewBook] = createSignal(false);
+  /** A PSD being opened: layers done / total (a big file takes seconds). */
+  const [psdProgress, setPsdProgress] = createSignal<{ done: number; total: number } | null>(null);
   const [projects, { refetch: refetchProjects }] = createResource(listProjects);
 
   /** Open a book at its first page — the page's own meta carries the book id,
@@ -166,8 +168,17 @@ const Gallery: Component = () => {
 
   const importPsd = async (file: File) => {
     const buffer = await file.arrayBuffer();
-    const name = file.name.replace(/\.psd$/i, '') || 'Imported';
-    const psd = await psdToStored(buffer, name);
+    const name = file.name.replace(/\.ps[db]$/i, '') || 'Imported';
+    // Our own reader (storage/psd/): every colour mode and depth, PSB, and
+    // each layer's original record kept so export can write it back.
+    const { importPsd: readPsd } = await import('../storage/psd/import');
+    setPsdProgress({ done: 0, total: 0 });
+    let psd: Awaited<ReturnType<typeof readPsd>>;
+    try {
+      psd = await readPsd(buffer, name, undefined, (done, total) => setPsdProgress({ done, total }));
+    } finally {
+      setPsdProgress(null);
+    }
     const id = crypto.randomUUID();
     await putDocument(
       {
@@ -176,16 +187,19 @@ const Gallery: Component = () => {
         width: psd.width,
         height: psd.height,
         dpi: psd.dpi,
-        depth: '8-bit',
+        // Photoshop's guides come across as ours (horizontal / vertical lines).
+        ...(psd.guides ? { guides: { lines: psd.guides, visible: true } } : {}),
+        // A 16 / 32-bit file paints at float precision (its pixels still
+        // persist as 8-bit; untouched layers export with their original bits).
+        depth: psd.bitDepth > 8 ? '16-bit-float' : '8-bit',
         wetModel: CURRENT_WET_MODEL,
         updatedAt: Date.now(),
         thumbnail: null,
+        psd: psd.psd,
       },
       { id, layers: psd.layers },
     );
-    if (psd.flattened) {
-      alert('Imported. Note: some layers were flattened to pixels — text, smart objects, and adjustments or fills HappyPaint has no match for.');
-    }
+    if (psd.notices.length) alert(psd.notices.join('\n\n'));
     navigate(`/editor/${id}`);
   };
 
@@ -199,7 +213,7 @@ const Gallery: Component = () => {
 
   const importFile = async (file: File) => {
     try {
-      if (/\.psd$/i.test(file.name) || file.type === 'image/vnd.adobe.photoshop') {
+      if (/\.ps[db]$/i.test(file.name) || file.type === 'image/vnd.adobe.photoshop') {
         await importPsd(file);
         return;
       }
@@ -280,7 +294,7 @@ const Gallery: Component = () => {
         <input
           ref={fileInput}
           type="file"
-          accept={`${HAPPYPAINT_EXT},${BOOK_EXT},${PSD_EXT},${NETPBM_EXTS.join(',')}`}
+          accept={`${HAPPYPAINT_EXT},${BOOK_EXT},${PSD_EXT},.psb,${NETPBM_EXTS.join(',')}`}
           style={{ display: 'none' }}
           onChange={(e) => {
             const f = e.currentTarget.files?.[0];
@@ -413,6 +427,21 @@ const Gallery: Component = () => {
         </Match>
       </Switch>
 
+      <Show when={psdProgress()}>
+        {(p) => (
+          <div class="gallery__busy" role="status" aria-live="polite">
+            <div class="gallery__busy-card">
+              Opening Photoshop file…
+              <Show when={p().total > 0}>
+                <span class="gallery__busy-count">
+                  layer {Math.min(p().done + 1, p().total)} of {p().total}
+                </span>
+                <progress max={p().total} value={p().done} />
+              </Show>
+            </div>
+          </div>
+        )}
+      </Show>
       <Show when={dialogOpen()}>
         <NewDocumentDialog onCreate={(spec) => void create(spec)} onClose={() => setDialogOpen(false)} />
       </Show>

@@ -23,6 +23,29 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.201.0',
+    date: '2026-10-10',
+    title: 'Work on your Photoshop files',
+    items: [
+      'Open any Photoshop file — .psd or the large .psb — in RGB, CMYK, Lab or Grayscale, at 8, 16 or 32 bits.',
+      'Nothing in the file is lost: layers you don’t paint on go back to Photoshop exactly as they came, text, smart objects and shapes included.',
+      'Open a PSD and export it without changes, and you get the very same file back.',
+      'Paint on a CMYK or 16-bit file and the painted layer is written back in the file’s own colour mode and depth.',
+    ],
+  },
+  {
+    version: '0.200.1',
+    date: '2026-10-10',
+    title: 'Better Photoshop files',
+    items: [
+      '16-bit and 32-bit PSD files open with their real colours (they came in washed out to white).',
+      'Every Photoshop blend mode: Dissolve, Darker and Lighter Color, Vivid, Linear and Pin Light, Hard Mix and Subtract join the list.',
+      'Groups can be Pass Through, as in Photoshop, so PSD groups keep their look.',
+      'PSD files keep layer locks, colour labels, collapsed groups, resolution and guides, both when opening and when exporting.',
+      'A PSD saved without layers opens as an image instead of an empty canvas.',
+    ],
+  },
+  {
     version: '0.200.0',
     date: '2026-10-10',
     title: 'Menu bar, tool options bar and side sliders',
