@@ -23,6 +23,12 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.201.7',
+    date: '2026-10-10',
+    title: 'Brush library: All brushes first',
+    items: ['In the brush library, “All brushes” now comes before the tool’s own list (Erasers) — the eraser’s list is still what opens.'],
+  },
+  {
     version: '0.201.6',
     date: '2026-10-10',
     title: 'Color Lookup (LUTs)',

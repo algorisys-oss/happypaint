@@ -332,14 +332,8 @@ export const BrushLibraryBody: Component = () => {
 
             <Show when={scope()}>
               <div class="brush-lib__scope" role="group" aria-label="Brush list scope">
-                <button
-                  class="brush-lib__scope-btn"
-                  classList={{ 'is-active': scoped() }}
-                  aria-pressed={scoped()}
-                  onClick={() => setShowAll(false)}
-                >
-                  {scope()}s
-                </button>
+                {/* Broad to narrow: All brushes, then the tool's own. The
+                    tool's list is still what opens selected. */}
                 <button
                   class="brush-lib__scope-btn"
                   classList={{ 'is-active': !scoped() }}
@@ -347,6 +341,14 @@ export const BrushLibraryBody: Component = () => {
                   onClick={() => setShowAll(true)}
                 >
                   All brushes
+                </button>
+                <button
+                  class="brush-lib__scope-btn"
+                  classList={{ 'is-active': scoped() }}
+                  aria-pressed={scoped()}
+                  onClick={() => setShowAll(false)}
+                >
+                  {scope()}s
                 </button>
                 <span class="brush-lib__scope-hint">
                   Any brush works as an eraser — it stays on the eraser tool.
