@@ -1591,7 +1591,7 @@ const Docs: Component = () => {
               { k: 'Theme', v: 'Light / dark toggle in the header, remembered across sessions.' },
               { k: 'Tool dock layout', v: 'Drag to move, flip vertical/horizontal, and resize the column count — remembered.' },
               { k: 'Floating panels', v: 'The colour picker and Guides panel can be dragged out to float and stay open while you work; their positions persist.' },
-              { k: 'Help', v: 'Press ? (or the header help button) for the in-app shortcut & gesture reference at any time.' },
+              { k: 'Help', v: 'Press ? (or the header help button) for the in-app shortcut & gesture reference at any time. Its Manual button opens this guide in a new tab, so you can read it beside your drawing.' },
             ]}
           />
         </section>

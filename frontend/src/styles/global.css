@@ -692,6 +692,29 @@ body {
   gap: 0.5rem;
 }
 
+/* AskDialog (askConfirm / askText): the in-app confirm + prompt. */
+.dialog--ask {
+  width: min(360px, 92vw);
+}
+
+.dialog__message {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.dialog__input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+  font: inherit;
+}
+
 /* "Take the tour" sits at the left of the Help dialog's action row. */
 .help__tour-btn {
   margin-right: auto;

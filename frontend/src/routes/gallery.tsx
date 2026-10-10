@@ -29,6 +29,7 @@ import { createBook } from '../storage/project-pages';
 import { isCameraAvailable } from '../utils/camera';
 import { hasUnseenWhatsNew, openWhatsNew } from '../components/whats-new-dialog/whats-new-dialog';
 import { openAbout } from '../components/about-dialog/about-dialog';
+import { askConfirm, askText } from '../components/ask-dialog/ask';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
@@ -143,7 +144,7 @@ const Gallery: Component = () => {
   };
 
   const rename = async (id: string, current: string) => {
-    const next = prompt('Rename drawing', current)?.trim();
+    const next = await askText({ title: 'Rename drawing', initial: current, confirmLabel: 'Rename' });
     if (!next || next === current) return;
     await renameDocument(id, next);
     refetch();
@@ -392,7 +393,14 @@ const Gallery: Component = () => {
                   aria-label={`Delete ${doc.name}`}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (confirm(`Delete "${doc.name}"? This can't be undone.`)) void remove(doc.id);
+                    void askConfirm({
+                      title: `Delete "${doc.name}"?`,
+                      message: "This can't be undone.",
+                      confirmLabel: 'Delete',
+                      danger: true,
+                    }).then((ok) => {
+                      if (ok) void remove(doc.id);
+                    });
                   }}
                 >
                   <Trash2 size={15} />

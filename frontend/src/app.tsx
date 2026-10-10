@@ -6,6 +6,7 @@ import PwaUpdate from './components/pwa-update/pwa-update';
 import Notice from './components/notice/notice';
 import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
 import AboutDialog from './components/about-dialog/about-dialog';
+import AskDialog from './components/ask-dialog/ask-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
 
 /**
@@ -97,6 +98,9 @@ const App: ParentComponent = (props) => {
       {/* About dialog: mounted once here for the same reason — the gallery
           footer and the editor's View menu both open it. Self-gated. */}
       <AboutDialog />
+      {/* In-app confirm/prompt (askConfirm / askText) — replaces the native
+          boxes, which the browser can silently block. Self-gated. */}
+      <AskDialog />
       <PwaUpdate />
     </div>
   );

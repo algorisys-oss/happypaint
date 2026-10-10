@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.199.3](0.199.3.md) — Rename and Delete that always answer
 - [0.199.2](0.199.2.md) — Wet-on-Wet Live feathers again
 - [0.199.1](0.199.1.md) — One watercolour for every drawing
 - [0.199.0](0.199.0.md) — Watercolour that behaves like paper

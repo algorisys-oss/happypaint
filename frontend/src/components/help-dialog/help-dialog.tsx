@@ -18,6 +18,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Tap the version (status bar)', '“What’s new” — the latest features & fixes, plus a check-for-updates button'],
       ['Version dot', 'A small dot on the version means there are new changes you haven’t read yet'],
       ['“Still opening — reloading…”', 'A tab left open while HappyPaint updated can no longer reach the old app files, so it reloads itself to pick up the new ones — your drawings are saved and come straight back'],
+      ['Manual', 'The full guide to every tool and panel — the Manual button below opens it in a new tab (also Guide on the gallery)'],
       ['About HappyPaint', 'Version, who built it, the licence and the artists who field-test it (button below; also View menu ▸ App, and the gallery footer)'],
     ],
   },
@@ -573,6 +574,13 @@ const HelpDialog: Component = () => {
           >
             Take the tour
           </button>
+          {/* The long-form manual, in a new tab so the drawing stays open. The
+              in-app route (not the prerendered /docs/ snapshot) always matches
+              this build; target="_blank" also keeps the router from hijacking
+              the click. Relative, so it resolves under /app/. */}
+          <a class="button" href="./#/docs" target="_blank" rel="noopener">
+            Manual
+          </a>
           <button
             class="button"
             onClick={() => {
