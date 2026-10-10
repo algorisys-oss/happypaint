@@ -2,6 +2,7 @@ import type { ParentComponent } from 'solid-js';
 import { createEffect, ErrorBoundary, onCleanup, Suspense } from 'solid-js';
 import { useIsRouting } from '@solidjs/router';
 import { flashNotice } from './state/ui-store';
+import { noteRouteProgress, routeStalled } from './utils/route-progress';
 import PwaUpdate from './components/pwa-update/pwa-update';
 import Notice from './components/notice/notice';
 import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
@@ -36,7 +37,9 @@ const RouteLoading: ParentComponent = () => (
  * The tab looks alive and is completely unusable (artist report, 2026-09-03:
  * "clicking the controls did nothing" on a new page; after a manual reload the
  * page had in fact been created). Generous, because a big document on a slow
- * tablet legitimately takes a few seconds to decode.
+ * tablet legitimately takes a few seconds to decode, and it only counts silence:
+ * a load that keeps reporting progress (utils/route-progress) is left to finish.
+ * A 50-layer 2048² drawing takes ~20 s to open, and a reload at 12 s made it 43.
  */
 const STUCK_ROUTE_MS = 12_000;
 const STUCK_RELOAD_KEY = 'happypaint-route-reload';
@@ -78,9 +81,26 @@ const App: ParentComponent = (props) => {
       }
       return;
     }
-    const timer = setTimeout(() => {
-      if (isRouting()) recoverStuckRoute();
-    }, STUCK_ROUTE_MS);
+    // The silence window starts now, not at the last report from some earlier
+    // load (or page load): otherwise a slow first step, like reading a big
+    // drawing out of IndexedDB, counts time from before the click.
+    noteRouteProgress();
+    let timer: ReturnType<typeof setTimeout>;
+    let due = Date.now() + STUCK_ROUTE_MS;
+    const check = () => {
+      if (!isRouting()) return;
+      // A timer that fires well past its due time means the main thread was
+      // busy (building a big drawing's textures blocks it for seconds): that is
+      // work, not the idle wait of a hung chunk or request this guards against.
+      if (Date.now() - due > 1000) noteRouteProgress();
+      if (routeStalled(STUCK_ROUTE_MS)) {
+        recoverStuckRoute();
+        return;
+      }
+      due = Date.now() + STUCK_ROUTE_MS; // still moving: look again later
+      timer = setTimeout(check, STUCK_ROUTE_MS);
+    };
+    timer = setTimeout(check, STUCK_ROUTE_MS);
     onCleanup(() => clearTimeout(timer));
   });
   return (

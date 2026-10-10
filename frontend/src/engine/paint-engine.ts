@@ -8426,8 +8426,23 @@ export class PaintEngine {
     // Any pixel may have changed — smart-filter results are recomputed lazily
     // on the next composite (see Compositor.filteredTex).
     this.compositor.invalidateFilters();
+    this.compositor.invalidateLayerCache();
     this.options.onNeedsRender?.();
     this.options.onContentChanged?.();
+  }
+
+  /**
+   * The layer the compositor may cache around this frame (layer-cache.ts): the
+   * one a stroke, a smudge or a Live wet session is changing, while nothing
+   * else can change. Off for interactions that move other layers or change
+   * the frame (transform, liquify, adjustment preview, colour drop).
+   */
+  private layerCacheTarget(): string | null {
+    if (this.transformState || this.liquifyState || this.adjustState || this.colorDrop) return null;
+    if (this.activeStroke) return this.activeStroke.layerId;
+    if (this.smudgeState) return this.smudgeState.layer.id;
+    if (this.wetSession) return this.wetSession.layerId;
+    return null;
   }
 
   /** Drop the in-progress stroke without flattening (e.g. gesture takeover). */
@@ -8977,6 +8992,7 @@ export class PaintEngine {
     this.compositor.adjustDpi = this.docDpi;
     this.compositor.toneViewScale = viewport.scale;
     const selTexture = this.activeSelectionTexture();
+    this.compositor.layerCacheFor = this.layerCacheTarget();
     this.compositor.render(
       this.doc,
       viewport,

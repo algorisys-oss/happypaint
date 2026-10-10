@@ -23,6 +23,24 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.199.9',
+    date: '2026-10-10',
+    title: 'Smooth painting on drawings with many layers',
+    items: [
+      'Painting stays smooth however many layers a drawing has: on a 30-layer drawing a stroke now runs at 60 frames a second, where it ran at about 9.',
+      'Live watercolour and oils on big drawings are faster too.',
+    ],
+  },
+  {
+    version: '0.199.8',
+    date: '2026-10-10',
+    title: 'Big drawings open without restarting',
+    items: [
+      'Opening a large drawing no longer reloads the page partway through. A safety check took any open over 12 seconds for a stuck one and started it again; a 50-layer drawing took 43 seconds instead of 20.',
+      'Large drawings also open about 2 seconds sooner.',
+    ],
+  },
+  {
     version: '0.199.7',
     date: '2026-10-10',
     title: 'Layer styles without the wait',

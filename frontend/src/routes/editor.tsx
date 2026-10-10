@@ -126,6 +126,7 @@ import {
   requirePressProfile,
 } from '../state/press-profile-store';
 import { separateThroughLut } from '../engine/color/press-profile';
+import { noteRouteProgress } from '../utils/route-progress';
 
 /**
  * Editor — the painting workspace for one saved document (`/editor/:id`).
@@ -177,6 +178,7 @@ interface LoadedDoc {
 async function loadDoc(id: string): Promise<LoadedDoc | null> {
   const stored = await getDocument(id);
   if (!stored) return null;
+  noteRouteProgress();
   // Save the drawing being left while the stores still describe it — the
   // lines below replace its tool, brush, colour and reference, and the canvas
   // showing it is still mounted (round 21: switching files lost recent work).
@@ -199,6 +201,7 @@ async function applyLoadedDoc(
   // The next save records the real size. See storage/stored-extent.ts.
   let stored = storedAsSaved;
   const reach = await storedTileExtent(stored.data.layers).catch(() => ({ width: 0, height: 0 }));
+  noteRouteProgress();
   if (reach.width > stored.meta.width || reach.height > stored.meta.height) {
     const width = Math.max(stored.meta.width, reach.width);
     const height = Math.max(stored.meta.height, reach.height);
@@ -308,6 +311,9 @@ async function applyLoadedDoc(
   for (const n of stored.data.layers) {
     const decoded = await decodeNode(n);
     if (decoded) layers.push(decoded);
+    // A big drawing can take longer than the stuck-route watchdog's window to
+    // decode; tell it each layer that lands so it doesn't reload mid-open.
+    noteRouteProgress();
   }
   return {
     id: stored.meta.id,

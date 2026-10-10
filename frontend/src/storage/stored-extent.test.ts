@@ -43,6 +43,33 @@ describe('stored tile extent', () => {
     expect(await storedTileExtent(nodes)).toEqual({ width: 9 * 256 + 100, height: 2 * 256 + 256 });
   });
 
+  test('reads the edge-tile headers concurrently, not one by one', async () => {
+    // Each header read of a tile stored in IndexedDB is a round trip to the
+    // storage process; read in sequence, a 30-layer 2048² drawing's 450 edge
+    // tiles held its open for over 20 s (2026-10-10).
+    let inFlight = 0;
+    let peak = 0;
+    const slowPng = (w: number, h: number): Blob => {
+      const real = fakePng(w, h);
+      return {
+        slice: () => ({
+          arrayBuffer: async () => {
+            inFlight++;
+            peak = Math.max(peak, inFlight);
+            await new Promise((r) => setTimeout(r, 5));
+            inFlight--;
+            return real.slice(0, 24).arrayBuffer();
+          },
+        }),
+      } as unknown as Blob;
+    };
+    const layers = Array.from({ length: 10 }, () => ({
+      tiles: [{ key: key(7, 3), png: slowPng(200, 256) }, { key: key(2, 3), png: slowPng(256, 90) }],
+    }));
+    expect(await storedTileExtent(layers)).toEqual({ width: 7 * 256 + 200, height: 3 * 256 + 256 });
+    expect(peak).toBeGreaterThan(1);
+  });
+
   test('no tiles → 0×0 (nothing to rescue)', async () => {
     expect(await storedTileExtent([{}, { children: [] }])).toEqual({ width: 0, height: 0 });
   });

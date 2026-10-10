@@ -11,6 +11,7 @@ import type { Size, ViewportState } from '../utils/coords';
 import type { GradientShape, ResolvedStop } from '../utils/gradient';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
 import { needsBackdrop, StyleRenderer } from './styles/style-renderer';
+import { aboveFlattenable, cacheSplit } from './layer-cache';
 import { BLEND_GLSL, BLEND_MODE_INDEX } from './renderer/blend-glsl';
 import { hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 
@@ -968,7 +969,7 @@ export class Compositor {
     this.bindTarget(stageTarget, renderDoc);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.compositeDoc(stageTarget, renderDoc, stroke);
+    this.compositeDoc(stageTarget, renderDoc, stroke, true);
 
     // Draw the stage onto the screen over the stage-colour background.
     gl.useProgram(this.program);
@@ -1566,9 +1567,12 @@ export class Compositor {
     target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
     doc: PaintDocument,
     stroke?: ActiveStrokeState,
+    /** On-screen render only: export and flatten paths always draw it all. */
+    allowCache = false,
   ): void {
     const ap = this.animPreview;
     if (!ap) {
+      if (allowCache && this.compositeCached(target, doc, stroke)) return;
       this.compositeNodes(doc.layers, target, doc, true, stroke);
       return;
     }
@@ -1605,6 +1609,137 @@ export class Compositor {
     this.animPass = null;
   }
 
+  // ── Layer cache (layer-cache.ts) ──
+
+  /**
+   * The layer being painted, set by the engine before each render while a
+   * stroke or Live wet session is on it; null switches the cache off (and
+   * frees it). Only that layer may change while it is set.
+   */
+  layerCacheFor: string | null = null;
+  private cacheEpoch = 0;
+  private belowCache: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number; key: string } | null = null;
+  private aboveCache: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number; key: string } | null = null;
+  private cacheIds = new WeakMap<object, number>();
+  private nextCacheId = 1;
+
+  /** Any committed change: the cached stage parts are stale. */
+  invalidateLayerCache(): void {
+    this.cacheEpoch++;
+  }
+
+  private releaseLayerCache(): void {
+    for (const c of [this.belowCache, this.aboveCache]) {
+      if (!c) continue;
+      this.gl.deleteFramebuffer(c.framebuffer);
+      this.gl.deleteTexture(c.texture);
+    }
+    this.belowCache = null;
+    this.aboveCache = null;
+  }
+
+  private cacheId(o: object | null | undefined): number {
+    if (!o) return 0;
+    let id = this.cacheIds.get(o);
+    if (!id) {
+      id = this.nextCacheId++;
+      this.cacheIds.set(o, id);
+    }
+    return id;
+  }
+
+  /** What a cached range depends on beyond the epoch: the nodes themselves and
+   *  the properties the compositor reads off them at the top level. */
+  private rangeKey(nodes: LayerNode[], from: number, to: number, doc: Size): string {
+    const parts: (string | number)[] = [this.cacheEpoch, doc.width, doc.height, from, to, this.displayP3 ? 1 : 0];
+    for (let i = from; i < to; i++) {
+      const n = nodes[i];
+      parts.push(this.cacheId(n), n.visible ? 1 : 0, n.opacity, n.blendMode);
+      if (!isGroup(n)) parts.push(this.cacheId(n.texture), this.cacheId(n.maskTexture), n.maskEnabled === false ? 0 : 1, n.clipped ? 1 : 0);
+    }
+    return parts.join('|');
+  }
+
+  private cacheTarget(which: 'below' | 'above', doc: Size) {
+    const cur = which === 'below' ? this.belowCache : this.aboveCache;
+    if (cur && cur.w === doc.width && cur.h === doc.height) return cur;
+    if (cur) {
+      this.gl.deleteFramebuffer(cur.framebuffer);
+      this.gl.deleteTexture(cur.texture);
+    }
+    const texture = createTexture(this.gl, doc.width, doc.height);
+    const made = { texture, framebuffer: createFramebuffer(this.gl, texture), w: doc.width, h: doc.height, key: '' };
+    if (which === 'below') this.belowCache = made;
+    else this.aboveCache = made;
+    return made;
+  }
+
+  private blit(from: WebGLFramebuffer | null, to: WebGLFramebuffer | null, doc: Size): void {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
+    gl.blitFramebuffer(0, 0, doc.width, doc.height, 0, 0, doc.width, doc.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  /**
+   * Composite with the layers below the painted one taken from a cached copy
+   * of the stage (exact: a blit), and those above from a pre-flattened texture
+   * when aboveFlattenable() allows (the same "over", regrouped — equal up to
+   * rounding, and only while painting). False when there is nothing to cache:
+   * the caller then draws it all.
+   */
+  private compositeCached(
+    target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
+    doc: PaintDocument,
+    stroke?: ActiveStrokeState,
+  ): boolean {
+    const id = this.layerCacheFor;
+    if (!id || !target.fbo) {
+      if (this.belowCache || this.aboveCache) this.releaseLayerCache();
+      return false;
+    }
+    const nodes = doc.layers;
+    const split = cacheSplit(nodes, id);
+    if (!split) return false;
+    const gl = this.gl;
+    if (split.start > 0) {
+      const c = this.cacheTarget('below', doc);
+      const key = this.rangeKey(nodes, 0, split.start, doc);
+      if (c.key !== key) {
+        this.compositeNodes(nodes, target, doc, true, stroke, 0, split.start);
+        this.blit(target.fbo, c.framebuffer, doc);
+        c.key = key;
+      } else {
+        this.blit(c.framebuffer, target.fbo, doc);
+      }
+    }
+    this.compositeNodes(nodes, target, doc, true, stroke, split.start, split.end);
+    if (split.end < nodes.length) {
+      if (aboveFlattenable(nodes, split.end, needsBackdrop)) {
+        const c = this.cacheTarget('above', doc);
+        const key = this.rangeKey(nodes, split.end, nodes.length, doc);
+        if (c.key !== key) {
+          const above = { fbo: c.framebuffer, matrix: target.matrix };
+          this.bindTarget(above, doc);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          this.compositeNodes(nodes, above, doc, true, stroke, split.end, nodes.length);
+          c.key = key;
+        }
+        this.bindTarget(target, doc);
+        gl.useProgram(this.program);
+        gl.bindVertexArray(this.vao);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        this.drawQuad(c.texture, target.matrix, 1);
+      } else {
+        this.compositeNodes(nodes, target, doc, true, stroke, split.end, nodes.length);
+      }
+    }
+    return true;
+  }
+
   private compositeNodes(
     nodes: LayerNode[],
     target: { fbo: WebGLFramebuffer | null; matrix: Float32Array },
@@ -1614,9 +1749,13 @@ export class Compositor {
      *  ghosts. Group composition itself happens at every depth. */
     topLevel: boolean,
     stroke?: ActiveStrokeState,
+    /** Draw only nodes[from, to) — the layer cache splits the stack at unit
+     *  boundaries (layer-cache.ts), so a range never cuts a family in two. */
+    from = 0,
+    to = nodes.length,
   ): void {
-    let i = 0;
-    while (i < nodes.length) {
+    let i = from;
+    while (i < to) {
       const node = nodes[i];
       // Animation Assist: each pass draws only its own top-level nodes.
       const ap = topLevel ? this.animPass : null;
@@ -2570,6 +2709,7 @@ export class Compositor {
   dispose(): void {
     const gl = this.gl;
     this.stylerInst?.dispose();
+    this.releaseLayerCache();
     for (const t of this.paperLookTextures.values()) gl.deleteTexture(t);
     this.paperLookTextures.clear();
     this.paperLook = null;

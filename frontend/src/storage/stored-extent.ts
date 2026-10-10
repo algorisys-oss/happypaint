@@ -49,18 +49,21 @@ export async function storedTileExtent(nodes: NodeWithTiles[]): Promise<{ width:
   if (!all.length) return { width: 0, height: 0 };
   const maxTx = Math.max(...all.map((t) => t.key >>> 16));
   const maxTy = Math.max(...all.map((t) => t.key & 0xffff));
+  const edge = all.filter((t) => t.key >>> 16 === maxTx || (t.key & 0xffff) === maxTy);
+  // All at once: each header read of a tile stored in IndexedDB is a round trip
+  // to the storage process, and one at a time a 30-layer 2048² drawing's 450
+  // edge tiles held its open for over 20 s (2026-10-10).
+  const sizes = await Promise.all(edge.map((t) => pngSize(t.png).catch(() => null)));
   let width = 0;
   let height = 0;
-  for (const t of all) {
+  edge.forEach((t, i) => {
     const tx = t.key >>> 16;
     const ty = t.key & 0xffff;
-    if (tx !== maxTx && ty !== maxTy) continue;
-    const size = await pngSize(t.png);
     // An unreadable header: assume a full tile rather than under-size the canvas.
-    const w = size?.width ?? TILE_SIZE;
-    const h = size?.height ?? TILE_SIZE;
+    const w = sizes[i]?.width ?? TILE_SIZE;
+    const h = sizes[i]?.height ?? TILE_SIZE;
     if (tx === maxTx) width = Math.max(width, tx * TILE_SIZE + w);
     if (ty === maxTy) height = Math.max(height, ty * TILE_SIZE + h);
-  }
+  });
   return { width, height };
 }
