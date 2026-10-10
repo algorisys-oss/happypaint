@@ -127,6 +127,23 @@ export function tileIsTransparent(px: Uint8Array | Float32Array): boolean {
  * formatted as one hex string (~64-bit collision space — a collision would
  * silently persist a stale tile, so one 32-bit hash is not enough).
  */
+/**
+ * A fast content hash over 32-bit words (FNV-1a style, two lanes): a quarter
+ * of `tileHash`'s steps, for whole-layer fingerprints (engine/psd-meta.ts).
+ * `bytes.byteLength` must be a multiple of 4 (RGBA always is).
+ */
+export function wordHash(bytes: Uint8Array | Uint8ClampedArray | Float32Array): string {
+  const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2);
+  let a = 0x811c9dc5;
+  let b = 0xcbf29ce4;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    a = Math.imul(a ^ w, 0x01000193) >>> 0;
+    b = Math.imul(b ^ (w >>> 16) ^ (w << 16), 0x01000197) >>> 0;
+  }
+  return `${a.toString(16)}-${b.toString(16)}`;
+}
+
 export function tileHash(px: Uint8Array | Float32Array): string {
   const bytes = px instanceof Float32Array ? new Uint8Array(px.buffer, px.byteOffset, px.byteLength) : px;
   let a = 0x811c9dc5;

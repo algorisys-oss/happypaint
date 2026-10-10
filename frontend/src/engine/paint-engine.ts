@@ -29,7 +29,7 @@ import { hexToRgb01, linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/co
 import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
-import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect } from './history/tile-grid';
+import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
 import { getGrain, grainTile, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
@@ -8022,10 +8022,8 @@ export class PaintEngine {
       // A PSD layer: are its pixels / mask still what was imported? (Smart
       // filters of ours change what it shows, so they count as an edit.)
       if (node.psd) {
-        base.psdPixelsUnchanged = !node.filters?.length && !!node.psd.pixelSig && this.psdSig(node) === node.psd.pixelSig;
-        base.psdMaskUnchanged = node.maskTexture
-          ? !!node.psd.maskSig && this.psdSig(node, true) === node.psd.maskSig
-          : !node.psd.maskSig;
+        base.psdPixelsUnchanged = !node.filters?.length && this.psdSigMatches(node, node.psd.pixelSig);
+        base.psdMaskUnchanged = node.maskTexture ? this.psdSigMatches(node, node.psd.maskSig, true) : !node.psd.maskSig;
       }
       // A fill layer exported for another app (PSD) goes out as its pixels:
       // nothing else can rebuild our gradient, and as a bare recipe it would
@@ -9493,8 +9491,21 @@ export class PaintEngine {
 
   /** A layer's (or its mask's) pixels as saved, hashed — see psd-meta.ts. */
   private psdSig(layer: Layer, mask = false): string {
+    const raw = this.readLayerRegion(layer, this.fullRect(), mask);
+    // 8-bit: the premultiplied bytes are what a save → reload gives back
+    // exactly, so they are hashed as read (converting them was most of the
+    // cost of opening a big PSD). Float: hashed as a save writes them.
+    const px = raw instanceof Float32Array ? pixelsToStraight8(raw, mask) : raw;
+    return `${PSD_SIG_V}${wordHash(px)}`;
+  }
+
+  /** Does `layer` still match a stored fingerprint? Fingerprints from before
+   *  the fast hash (no version prefix) are checked the old way. */
+  private psdSigMatches(layer: Layer, sig: string | undefined, mask = false): boolean {
+    if (!sig) return false;
+    if (sig.startsWith(PSD_SIG_V)) return this.psdSig(layer, mask) === sig;
     const px = pixelsToStraight8(this.readLayerRegion(layer, this.fullRect(), mask), mask);
-    return tileHash(new Uint8Array(px.buffer, px.byteOffset, px.byteLength));
+    return tileHash(new Uint8Array(px.buffer, px.byteOffset, px.byteLength)) === sig;
   }
 
   private readLayerRegion(layer: Layer, rect: Rect, mask = false): Uint8Array | Float32Array {
@@ -9646,6 +9657,9 @@ function extractRegion<T extends Uint8Array | Float32Array>(
  *  mask on every reopen-edit-save cycle). */
 /** A GPU readback → 8-bit straight RGBA, exactly as a save writes it (so a
  *  hash of this is stable across save → reload). `raw` = a mask (no colour). */
+/** Version prefix of a PSD layer fingerprint (psdSig); unprefixed = v0.201.0's. */
+const PSD_SIG_V = 'w1:';
+
 function pixelsToStraight8(pixels: Uint8Array | Float32Array, raw = false): Uint8ClampedArray {
   const out = new Uint8ClampedArray(pixels.length);
   const float = pixels instanceof Float32Array; // float is 0..1 linear-light

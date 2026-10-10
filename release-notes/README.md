@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.201.1](0.201.1.md) — Big Photoshop files open faster
 - [0.201.0](0.201.0.md) — Work on your Photoshop files
 - [0.200.1](0.200.1.md) — Better Photoshop files
 - [0.200.0](0.200.0.md) — Menu bar, tool options bar and side sliders

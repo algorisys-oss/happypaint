@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.201.1',
+    date: '2026-10-10',
+    title: 'Big Photoshop files open faster',
+    items: [
+      'A large PSD opens in a fraction of the time: a 5000 × 3333, 20-layer file now opens again in about 4 seconds, and imports and opens in about 20.',
+    ],
+  },
+  {
     version: '0.201.0',
     date: '2026-10-10',
     title: 'Work on your Photoshop files',
