@@ -79,6 +79,12 @@ interface SettingsState {
    * Fewer steps free memory on a big canvas; more give a longer runway back.
    * The engine's memory budget still evicts first if the steps are expensive. */
   maxHistorySteps: number;
+  /** Procreate-style Size / Opacity strip beside the canvas. */
+  sideSliders: boolean;
+  /** Which edge it sits on — right for left-handed use. */
+  sideSlidersSide: 'left' | 'right';
+  /** Its vertical offset from the stage's centre, in CSS px (dragged). */
+  sideSlidersOffset: number;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -182,6 +188,9 @@ function load(): SettingsState {
           cursorThickness: clampThickness(parsed.cursorThickness ?? 1),
           timelineMetric: parsed.timelineMetric === 'seconds' ? 'seconds' : 'frames',
           maxHistorySteps: clampHistorySteps(parsed.maxHistorySteps ?? DEFAULT_MAX_HISTORY_ENTRIES),
+          sideSliders: parsed.sideSliders !== false,
+          sideSlidersSide: parsed.sideSlidersSide === 'right' ? 'right' : 'left',
+          sideSlidersOffset: Number.isFinite(parsed.sideSlidersOffset) ? parsed.sideSlidersOffset : 0,
         };
       }
     }
@@ -202,6 +211,9 @@ function load(): SettingsState {
     cursorThickness: 1,
     timelineMetric: 'frames',
     maxHistorySteps: DEFAULT_MAX_HISTORY_ENTRIES,
+    sideSliders: true,
+    sideSlidersSide: 'left',
+    sideSlidersOffset: 0,
   };
 }
 
@@ -353,4 +365,20 @@ export function docBrushSize(uiSize: number, viewportScale: number): number {
   if (state.brushSizeScaling !== 'screen') return uiSize;
   const s = viewportScale > 0 ? viewportScale : 1;
   return uiSize / s;
+}
+
+export function setSideSliders(on: boolean): void {
+  setState('sideSliders', on);
+  persist();
+}
+
+export function setSideSlidersSide(side: 'left' | 'right'): void {
+  setState('sideSlidersSide', side);
+  persist();
+}
+
+/** Live while dragging; `save` persists (on release). */
+export function setSideSlidersOffset(px: number, save = true): void {
+  setState('sideSlidersOffset', Math.round(px));
+  if (save) persist();
 }

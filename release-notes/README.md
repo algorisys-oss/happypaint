@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.200.0](0.200.0.md) — Menu bar, tool options bar and side sliders
 - [0.199.13](0.199.13.md) — Faster opening, readable book settings
 - [0.199.12](0.199.12.md) — Snappier strokes and smudges
 - [0.199.11](0.199.11.md) — Fewer pauses on big drawings

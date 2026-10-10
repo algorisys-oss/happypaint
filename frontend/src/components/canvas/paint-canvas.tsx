@@ -215,7 +215,7 @@ import {
   setAdjustmentParam,
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
-import { isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
+import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, uiState } from '../../state/ui-store';
@@ -229,6 +229,8 @@ import {
 } from '../../state/pointer-readout';
 import { createSaveQueue } from '../../state/save-queue';
 import { actionForEvent, docBrushSize, settingsState } from '../../state/settings-store';
+import { registerActionRunner } from '../../state/action-runner';
+import type { ActionId } from '../../input/keybindings';
 import {
   fitToView,
   panBy,
@@ -6155,6 +6157,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           eyedropDrag = false;
           loupe = null;
           pushRecent(currentHex());
+          endOneShotEyedropper(); // the side-bar square's single pick
           markDirty();
           return;
         }
@@ -6671,6 +6674,251 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     canvas.addEventListener('pointermove', onHover, { passive: true });
     canvas.addEventListener('pointerleave', onHoverLeave, { passive: true });
 
+    /** Run a registry action (shortcut or menu bar). `e` is the key event when
+     *  it came from the keyboard — only the eraser's hold-to-erase needs it.
+     *  Returns false when the action doesn't apply right now (e.g. [ / ] with a
+     *  non-brush tool), so a key keeps whatever meaning it has elsewhere. */
+    const runRegistryAction = (action: ActionId, e: KeyboardEvent | null): boolean => {
+      const center = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+      // [ / ] only resize the brush while a brush-like tool is active.
+      // Shape included: [ and ] set the weight of the line a shape is drawn with.
+      const brushy =
+        toolState.tool === 'brush' ||
+        toolState.tool === 'eraser' ||
+        toolState.tool === 'smudge' ||
+        toolState.tool === 'mixer' ||
+        toolState.tool === 'shape';
+      switch (action) {
+        case 'tool-brush':
+          setTool('brush');
+          break;
+        case 'tool-eraser':
+          // Auto-repeat must not restart the hold, or the "from" tool would be
+          // overwritten with 'eraser' and release would have nowhere to go back to.
+          if (e && !e.repeat && toolState.tool !== 'eraser' && eraserHoldFrom === null) {
+            eraserHoldFrom = toolState.tool;
+            eraserHoldCode = e.code;
+            eraserHoldAt = e.timeStamp;
+            eraserHoldDrew = false;
+          }
+          setTool('eraser');
+          break;
+        case 'tool-fill':
+          setTool('fill');
+          break;
+        case 'tool-eyedropper':
+          setTool('eyedropper');
+          break;
+        case 'tool-move':
+          setTool('move');
+          break;
+        case 'tool-pan':
+          setTool('pan');
+          break;
+        case 'tool-smudge':
+          setTool('smudge');
+          break;
+        case 'tool-mixer':
+          setTool('mixer');
+          break;
+        case 'tool-text':
+          setTool('text');
+          setTextPanelOpen(true);
+          break;
+        case 'tool-pen':
+          setTool('pen');
+          break;
+        case 'tool-shape':
+          setTool('shape');
+          break;
+        case 'tool-select-rect':
+          setTool('select-rect');
+          break;
+        case 'tool-select-lasso':
+          setTool('select-lasso');
+          break;
+        case 'tool-select-wand':
+          setTool('select-wand');
+          break;
+        case 'fill-foreground':
+          fillActiveLayer(currentHex());
+          break;
+        case 'fill-background':
+          fillActiveLayer(backgroundHex());
+          break;
+        case 'color-swap':
+          swapColors();
+          flashNotice(`Foreground ${currentHex()}`);
+          break;
+        case 'color-reset':
+          resetColors();
+          flashNotice('Colours reset — black on white');
+          break;
+        case 'toggle-fill-shape':
+          toggleFillShapeMode();
+          flashNotice(toolState.fillShapeMode ? 'Fill mode on' : 'Fill mode off');
+          break;
+        case 'toggle-symmetry':
+          toggleSymmetry();
+          flashNotice(guidesState.symmetry.mode === 'off' ? 'Symmetry off' : 'Symmetry on');
+          break;
+        case 'toggle-symmetry-move-axis':
+          if (guidesState.symmetry.mode === 'off') {
+            flashNotice('Symmetry is off');
+          } else {
+            toggleSymmetryEditing();
+            flashNotice(guidesState.symmetry.editing ? 'Move axis: drag the canvas' : 'Move axis off');
+          }
+          break;
+        case 'toggle-perspective-edit':
+          if (!guidesState.perspective.enabled) {
+            flashNotice('Perspective is off');
+          } else {
+            setPerspectiveEditing(!guidesState.perspective.editing);
+            flashNotice(
+              guidesState.perspective.editing ? 'Edit points: drag the VP handles' : 'Edit points off',
+            );
+          }
+          break;
+        case 'toggle-rulers':
+          toggleRulers();
+          flashNotice(
+            guidesState.rulers ? 'Rulers on — drag from a bar to add a guide' : 'Rulers off',
+          );
+          break;
+        case 'toggle-guides-edit':
+          // Never gated on already having guides: this mode is also how a
+          // free-angle guide is drawn, so refusing it when the list is empty
+          // would lock the only way to make one.
+          toggleGuidesEditing();
+          flashNotice(
+            guidesState.linesEditing
+              ? 'Edit guides: drag to draw one, drag a guide to move it, Alt-drag to angle it'
+              : 'Edit guides off',
+          );
+          break;
+        case 'toggle-measure':
+          toggleMeasuring();
+          flashNotice(guidesState.measuring ? 'Measure: drag on the canvas' : 'Measure off');
+          break;
+        case 'brush-size-down':
+          if (!brushy) return false;
+          setSize(brushState.size / 1.2);
+          break;
+        case 'brush-size-up':
+          if (!brushy) return false;
+          setSize(brushState.size * 1.2);
+          break;
+        case 'brush-angle-down':
+          if (!brushy) return false;
+          setTipAngleDeg(brushState.tipAngleDeg - DIAL_SNAP_DEG);
+          break;
+        case 'brush-angle-up':
+          if (!brushy) return false;
+          setTipAngleDeg(brushState.tipAngleDeg + DIAL_SNAP_DEG);
+          break;
+        case 'zoom-in':
+          zoomAt(center, 1.25, viewSize());
+          break;
+        case 'zoom-out':
+          zoomAt(center, 0.8, viewSize());
+          break;
+        case 'zoom-fit':
+          fitToView(viewSize(), docSize(), rulerReserve());
+          break;
+        case 'zoom-100':
+          resetViewport();
+          break;
+        case 'rotate-left':
+          rotateStep(-1, viewSize());
+          break;
+        case 'rotate-right':
+          rotateStep(1, viewSize());
+          break;
+        case 'rotate-reset':
+          resetRotation(viewSize());
+          break;
+        case 'toggle-layers-panel':
+          toggleLayersPanel();
+          break;
+        case 'toggle-brush-panel':
+          toggleBrushPanel();
+          break;
+        case 'toggle-reference':
+          toggleReference();
+          break;
+        case 'toggle-help':
+          toggleHelp();
+          break;
+        case 'toggle-settings':
+          toggleSettings();
+          break;
+        case 'anim-toggle':
+          setAnimationEnabled();
+          flashNotice(animationState.enabled ? 'Animation mode on' : 'Animation mode off');
+          break;
+        // The rest only make sense with the timeline up; without it they stay
+        // unhandled so the key keeps whatever meaning it has elsewhere.
+        case 'anim-play-pause':
+          if (!animationState.enabled) return false;
+          setPlaying();
+          break;
+        case 'anim-prev-frame':
+          if (!animationState.enabled) return false;
+          gotoFrame(-1);
+          break;
+        case 'anim-next-frame':
+          if (!animationState.enabled) return false;
+          gotoFrame(1);
+          break;
+        case 'anim-first-frame':
+          if (!animationState.enabled) return false;
+          firstFrame();
+          break;
+        case 'anim-last-frame':
+          if (!animationState.enabled) return false;
+          lastFrame();
+          break;
+        case 'anim-add-frame':
+          if (!animationState.enabled) return false;
+          addFrameAfterCurrent();
+          break;
+        case 'anim-toggle-onion':
+          if (!animationState.enabled) return false;
+          toggleOnion();
+          flashNotice(animationState.settings.onionEnabled ? 'Onion skins on' : 'Onion skins off');
+          break;
+        case 'anim-add-marker':
+          if (!animationState.enabled) return false;
+          addMarkerAtPlayhead();
+          flashNotice(`Marker at frame ${animationState.slot + 1}`);
+          break;
+        case 'anim-prev-marker':
+          if (!animationState.enabled) return false;
+          gotoMarker(-1);
+          break;
+        case 'anim-next-marker':
+          if (!animationState.enabled) return false;
+          gotoMarker(1);
+          break;
+        case 'anim-mark-in':
+          if (!animationState.enabled) return false;
+          setMarkIn();
+          flashNotice(`Play range starts at frame ${animationState.slot + 1}`);
+          break;
+        case 'anim-mark-out':
+          if (!animationState.enabled) return false;
+          setMarkOut();
+          flashNotice(`Play range ends at frame ${animationState.slot + 1}`);
+          break;
+        default:
+          return false;
+      }
+      return true;
+    };
+    registerActionRunner((id) => runRegistryAction(id, null));
+    onCleanup(() => registerActionRunner(null));
+
     // ── Keyboard navigation ──
     const onKeyDown = (e: KeyboardEvent) => {
       // Only bail when focus is in a TEXT-ENTRY control (typing). Sliders
@@ -6883,242 +7131,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // clipboard / transform combos above stay hard-wired for now.
       const action = actionForEvent(e);
       if (!action) return;
-      const center = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
-      // [ / ] only resize the brush while a brush-like tool is active.
-      // Shape included: [ and ] set the weight of the line a shape is drawn with.
-      const brushy =
-        toolState.tool === 'brush' ||
-        toolState.tool === 'eraser' ||
-        toolState.tool === 'smudge' ||
-        toolState.tool === 'mixer' ||
-        toolState.tool === 'shape';
-      switch (action) {
-        case 'tool-brush':
-          setTool('brush');
-          break;
-        case 'tool-eraser':
-          // Auto-repeat must not restart the hold, or the "from" tool would be
-          // overwritten with 'eraser' and release would have nowhere to go back to.
-          if (!e.repeat && toolState.tool !== 'eraser' && eraserHoldFrom === null) {
-            eraserHoldFrom = toolState.tool;
-            eraserHoldCode = e.code;
-            eraserHoldAt = e.timeStamp;
-            eraserHoldDrew = false;
-          }
-          setTool('eraser');
-          break;
-        case 'tool-fill':
-          setTool('fill');
-          break;
-        case 'tool-eyedropper':
-          setTool('eyedropper');
-          break;
-        case 'tool-move':
-          setTool('move');
-          break;
-        case 'tool-pan':
-          setTool('pan');
-          break;
-        case 'tool-smudge':
-          setTool('smudge');
-          break;
-        case 'tool-mixer':
-          setTool('mixer');
-          break;
-        case 'tool-text':
-          setTool('text');
-          setTextPanelOpen(true);
-          break;
-        case 'tool-pen':
-          setTool('pen');
-          break;
-        case 'tool-shape':
-          setTool('shape');
-          break;
-        case 'tool-select-rect':
-          setTool('select-rect');
-          break;
-        case 'tool-select-lasso':
-          setTool('select-lasso');
-          break;
-        case 'tool-select-wand':
-          setTool('select-wand');
-          break;
-        case 'fill-foreground':
-          fillActiveLayer(currentHex());
-          break;
-        case 'fill-background':
-          fillActiveLayer(backgroundHex());
-          break;
-        case 'color-swap':
-          swapColors();
-          flashNotice(`Foreground ${currentHex()}`);
-          break;
-        case 'color-reset':
-          resetColors();
-          flashNotice('Colours reset — black on white');
-          break;
-        case 'toggle-fill-shape':
-          toggleFillShapeMode();
-          flashNotice(toolState.fillShapeMode ? 'Fill mode on' : 'Fill mode off');
-          break;
-        case 'toggle-symmetry':
-          toggleSymmetry();
-          flashNotice(guidesState.symmetry.mode === 'off' ? 'Symmetry off' : 'Symmetry on');
-          break;
-        case 'toggle-symmetry-move-axis':
-          if (guidesState.symmetry.mode === 'off') {
-            flashNotice('Symmetry is off');
-          } else {
-            toggleSymmetryEditing();
-            flashNotice(guidesState.symmetry.editing ? 'Move axis: drag the canvas' : 'Move axis off');
-          }
-          break;
-        case 'toggle-perspective-edit':
-          if (!guidesState.perspective.enabled) {
-            flashNotice('Perspective is off');
-          } else {
-            setPerspectiveEditing(!guidesState.perspective.editing);
-            flashNotice(
-              guidesState.perspective.editing ? 'Edit points: drag the VP handles' : 'Edit points off',
-            );
-          }
-          break;
-        case 'toggle-rulers':
-          toggleRulers();
-          flashNotice(
-            guidesState.rulers ? 'Rulers on — drag from a bar to add a guide' : 'Rulers off',
-          );
-          break;
-        case 'toggle-guides-edit':
-          // Never gated on already having guides: this mode is also how a
-          // free-angle guide is drawn, so refusing it when the list is empty
-          // would lock the only way to make one.
-          toggleGuidesEditing();
-          flashNotice(
-            guidesState.linesEditing
-              ? 'Edit guides: drag to draw one, drag a guide to move it, Alt-drag to angle it'
-              : 'Edit guides off',
-          );
-          break;
-        case 'toggle-measure':
-          toggleMeasuring();
-          flashNotice(guidesState.measuring ? 'Measure: drag on the canvas' : 'Measure off');
-          break;
-        case 'brush-size-down':
-          if (!brushy) return;
-          setSize(brushState.size / 1.2);
-          break;
-        case 'brush-size-up':
-          if (!brushy) return;
-          setSize(brushState.size * 1.2);
-          break;
-        case 'brush-angle-down':
-          if (!brushy) return;
-          setTipAngleDeg(brushState.tipAngleDeg - DIAL_SNAP_DEG);
-          break;
-        case 'brush-angle-up':
-          if (!brushy) return;
-          setTipAngleDeg(brushState.tipAngleDeg + DIAL_SNAP_DEG);
-          break;
-        case 'zoom-in':
-          zoomAt(center, 1.25, viewSize());
-          break;
-        case 'zoom-out':
-          zoomAt(center, 0.8, viewSize());
-          break;
-        case 'zoom-fit':
-          fitToView(viewSize(), docSize(), rulerReserve());
-          break;
-        case 'zoom-100':
-          resetViewport();
-          break;
-        case 'rotate-left':
-          rotateStep(-1, viewSize());
-          break;
-        case 'rotate-right':
-          rotateStep(1, viewSize());
-          break;
-        case 'rotate-reset':
-          resetRotation(viewSize());
-          break;
-        case 'toggle-layers-panel':
-          toggleLayersPanel();
-          break;
-        case 'toggle-brush-panel':
-          toggleBrushPanel();
-          break;
-        case 'toggle-reference':
-          toggleReference();
-          break;
-        case 'toggle-help':
-          toggleHelp();
-          break;
-        case 'toggle-settings':
-          toggleSettings();
-          break;
-        case 'anim-toggle':
-          setAnimationEnabled();
-          flashNotice(animationState.enabled ? 'Animation mode on' : 'Animation mode off');
-          break;
-        // The rest only make sense with the timeline up; without it they stay
-        // unhandled so the key keeps whatever meaning it has elsewhere.
-        case 'anim-play-pause':
-          if (!animationState.enabled) return;
-          setPlaying();
-          break;
-        case 'anim-prev-frame':
-          if (!animationState.enabled) return;
-          gotoFrame(-1);
-          break;
-        case 'anim-next-frame':
-          if (!animationState.enabled) return;
-          gotoFrame(1);
-          break;
-        case 'anim-first-frame':
-          if (!animationState.enabled) return;
-          firstFrame();
-          break;
-        case 'anim-last-frame':
-          if (!animationState.enabled) return;
-          lastFrame();
-          break;
-        case 'anim-add-frame':
-          if (!animationState.enabled) return;
-          addFrameAfterCurrent();
-          break;
-        case 'anim-toggle-onion':
-          if (!animationState.enabled) return;
-          toggleOnion();
-          flashNotice(animationState.settings.onionEnabled ? 'Onion skins on' : 'Onion skins off');
-          break;
-        case 'anim-add-marker':
-          if (!animationState.enabled) return;
-          addMarkerAtPlayhead();
-          flashNotice(`Marker at frame ${animationState.slot + 1}`);
-          break;
-        case 'anim-prev-marker':
-          if (!animationState.enabled) return;
-          gotoMarker(-1);
-          break;
-        case 'anim-next-marker':
-          if (!animationState.enabled) return;
-          gotoMarker(1);
-          break;
-        case 'anim-mark-in':
-          if (!animationState.enabled) return;
-          setMarkIn();
-          flashNotice(`Play range starts at frame ${animationState.slot + 1}`);
-          break;
-        case 'anim-mark-out':
-          if (!animationState.enabled) return;
-          setMarkOut();
-          flashNotice(`Play range ends at frame ${animationState.slot + 1}`);
-          break;
-        default:
-          return;
-      }
-      e.preventDefault();
+      if (runRegistryAction(action, e)) e.preventDefault();
     };
     window.addEventListener('keydown', onKeyDown);
 

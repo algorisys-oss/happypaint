@@ -19,7 +19,11 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Version dot', 'A small dot on the version means there are new changes you haven’t read yet'],
       ['“Still opening — reloading…”', 'A tab left open while HappyPaint updated can no longer reach the old app files, so it reloads itself to pick up the new ones — your drawings are saved and come straight back'],
       ['Manual', 'The full guide to every tool and panel — the Manual button below opens it in a new tab (also Guide on the gallery)'],
-      ['About HappyPaint', 'Version, who built it and the artists who field-test it (button below; also View menu ▸ App, and the gallery footer)'],
+      ['About HappyPaint', 'Version, who built it and the artists who field-test it (button below; also Help ▸ About, and the gallery footer)'],
+      ['Menu bar (top row)', 'File · Edit · View · Image · Layer · Select · Adjust · Help — every action in one place, with its shortcut beside it. Once a menu is open, point at another title to switch; ← / → move between menus. On a narrow screen they fold into ☰'],
+      ['Tool options (second row)', 'Colour, brush settings and guides, then the active tool’s own settings — brush size and opacity, selection mode, fill tolerance, transform buttons, shape kinds… One line for every tool; swipe or mouse-wheel it sideways when it overflows'],
+      ['● REC (top row)', 'Shown while recording or screen-capturing — click it to stop'],
+      ['Side sliders (beside the canvas)', 'Brush size (top), eyedropper square (one pick, then back to your tool), opacity, undo, redo. Drag the grip to move it; View ▸ Sliders on the right for left-handed painting'],
     ],
   },
   {
@@ -93,9 +97,9 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Drag a panel’s title bar', 'Tears it off; drop it on the left or right edge to dock it there'],
       ['Drop it on a docked panel’s header', 'The two share one tab strip (Photoshop) — or press Tabs at the foot of the dock'],
       ['Drag a tab out', 'Tears that panel off again; the strip becomes a plain title bar at one panel'],
-      ['Drag a floating panel’s edge or corner', 'Resizes it, and the size is remembered. The Color panel resizes in width and its picker grows to fill it; More → Reset panel layout clears every size'],
-      ['Ctrl + ,', 'Settings — shortcuts, brush ceiling, cursor, undo depth (gear in the header too)'],
-      ['View menu ▸ App', 'About HappyPaint — version, authorship and credits'],
+      ['Drag a floating panel’s edge or corner', 'Resizes it, and the size is remembered. The Color panel resizes in width and its picker grows to fill it; View ▸ Reset panel layout clears every size'],
+      ['Ctrl + ,', 'Settings — shortcuts, brush ceiling, cursor, undo depth (also Edit ▸ Settings…)'],
+      ['Help ▸ About HappyPaint', 'Version, authorship and credits'],
     ],
   },
   {
@@ -108,7 +112,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Ctrl/⌘ + C, then switch, then Ctrl/⌘ + V', 'Copy a layer or selection into another drawing'],
       ['Layer ⋯ ▸ Copy layer / Copy group', 'Copy a whole layer or folder (blend mode, mask, every layer inside), then Paste in this or another drawing'],
       ['Switching while it saves', 'The drawing you leave is saved first (wet paint dried) — the tab spinner covers the wait'],
-      ['File menu → Canvas size', 'Resize / scale the artboard, drag its edges, or trim it to the artwork'],
+      ['Image ▸ Canvas size', 'Resize / scale the artboard, drag its edges, or trim it to the artwork'],
       ['Drag the edges on canvas', 'Handles on the canvas bounds — Enter applies, Esc cancels (one undo step)'],
       ['Trim to artwork', 'Previews a crop to the visible artwork (Photoshop\u2019s Image ▸ Trim) · ✓ / Enter applies, ✕ / Esc cancels'],
       ['New area', 'What fills the space a GROWN canvas exposes — transparent, the background/foreground colour, white or black (bottom layer only)'],
@@ -120,7 +124,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['Search button (header)', 'Search & filter the layer list — by name, kind or attribute'],
       ['⋯ (header)', 'Everything the header used to spell out as icons: Adjustments · Add adjustment layer · New fill layer (Solid Color, Gradient, Pattern) · Merge visible · Dock back to the right edge (floating only)'],
-      ['⋯ → Adjustments', 'Applied to THIS layer\u2019s pixels — the same menu as the tool strip\u2019s wand, without leaving the panel'],
+      ['⋯ → Adjustments', 'Applied to THIS layer\u2019s pixels — the same menu as Adjust in the menu bar, without leaving the panel'],
       ['⋯ → Add adjustment layer', 'An adjustment LAYER above the active one \u2014 re-editable forever, nothing baked. Its settings open in Properties'],
       ['Edit settings… (footer)', 'With an adjustment layer selected: open its settings in the Properties panel'],
       ['⋯ → New fill layer: Solid Color', 'One colour, starting as your foreground colour \u2014 change it in Properties'],
@@ -234,7 +238,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Enter / tap off', 'Commit · Esc cancels · switching tool commits too'],
       ['Shift / hold 2nd finger', 'Constrain, keyboard-free on a tablet'],
       ['Uses your brush', 'The outline is stroked with the current brush, colour and size'],
-      ['Size / Opacity', 'The top strip drives shapes too, and [ / ] resize while the tool is active'],
+      ['Size / Opacity', 'The side sliders drive shapes too, and [ / ] resize while the tool is active'],
     ],
   },
   {
@@ -296,7 +300,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Align & distribute',
     rows: [
-      ['Open it', 'More (⋯ in the top bar) → Align & distribute layers. Docks and tears off like any other panel'],
+      ['Open it', 'View ▸ Align & distribute. Docks and tears off like any other panel'],
       ['What it moves', 'The layers you have multi-selected in the Layers panel — the same set V / Move transforms. Hidden and locked layers sit it out; a selected group means its children'],
       ['Measured by', "Each layer's artwork, not the canvas — the tight bounding box of its non-transparent pixels"],
       ['Align (six buttons)', 'Left · centre · right, then top · middle · bottom'],
@@ -324,7 +328,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Floating group: drag a tab out', 'Float that panel on its own again. Down to one panel, the group dissolves and that panel stays where the group was'],
       ['Floating group: drag the strip’s empty space', 'Move the whole window. Its chevron (or a double-click) folds it to the strip; ✕ closes every panel in it'],
       ['Floating group: close a tab', 'The panel keeps its place in the group; open it again and it comes back there'],
-      ['More ⋯ → Reset panel layout', 'Everything back where it started'],
+      ['View ▸ Reset panel layout', 'Everything back where it started'],
     ],
   },
   {
@@ -351,7 +355,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Animation (flipbook)',
     rows: [
-      ['⋯ menu → Animation, Shift + A', 'Turn the document into frames (each top-level layer = one frame)'],
+      ['View ▸ Animation, Shift + A', 'Turn the document into frames (each top-level layer = one frame)'],
       [', / .', 'Flip back / forward one frame — the fastest way to check your timing'],
       ['< / >', 'First / last frame'],
       ['K', 'Play / pause'],
@@ -400,7 +404,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Mini black/white square', 'The same reset, next to the swatches'],
       ['Alt + Backspace', 'Fill the selection (or the whole layer) with the foreground colour'],
       ['Ctrl/⌘ + Backspace', 'Fill it with the background colour instead'],
-      ['Gradient tool', 'Drag to paint · tool strip: Pixels or Fill layer, then the shape (Linear / Radial / Angle / Reflected / Diamond) · Reverse · the sliders button opens its options in this panel'],
+      ['Gradient tool', 'Drag to paint · tool options row: Pixels or Fill layer, then the shape (Linear / Radial / Angle / Reflected / Diamond) · Reverse · the sliders button opens its options in this panel'],
       ['Gradient section (Colour panel)', 'Shown while the Gradient tool is active, or a Gradient fill layer is selected (then it edits that layer): shape, the stop bar, the selected stop, Reverse and presets'],
       ['Gradient stop bar', 'Click to add a stop · drag one to move it · double-click (or the bin) to delete — a gradient keeps two'],
       ['Gradient midpoint (◇ above the bar)', 'Drag to move where two colours are half and half · double-click to centre it'],
@@ -418,9 +422,9 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     ],
   },
   {
-    title: 'Filters (Adjustments menu)',
+    title: 'Filters (Adjust menu)',
     rows: [
-      ['Adjustments (wand)', 'Categories: Color · Blur · Sharpen & Noise · Distort · Pixelate · Stylize · Render · Effect lines'],
+      ['Adjust (menu bar)', 'Categories: Color · Blur · Sharpen & Noise · Distort · Pixelate · Stylize · Render · Effect lines'],
       ['Smart Filter (in the filter panel)', 'Keep the filter live instead of baking it — listed under the layer: eye hides it, click the name to edit, arrows reorder, ✕ deletes'],
       ['Layer ⋯ → Bake smart filters', 'Make the filtered look the layer’s pixels (merge down and PSD export bake automatically)'],
       ['Layer ⋯ → Blending options…', 'Layer styles: Bevel & Emboss (with Contour and Texture), Stroke, Drop / Inner Shadow, Outer / Inner Glow, Satin, Color / Gradient / Pattern Overlay, Fill opacity — each with its own blend mode; live, editable, non-destructive. On groups too (styled as one picture). PSD files keep them as live Photoshop effects'],
@@ -446,7 +450,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Selective Color+ (colour grading)',
     rows: [
-      ['Adjustments (wand) → Selective Color+', 'Recolour by sampled colour range, not by a fixed primary'],
+      ['Adjust ▸ Color ▸ Selective Color+', 'Recolour by sampled colour range, not by a fixed primary'],
       ['Pipette on a row', 'Arms the eyedropper — click the canvas to sample that row\u2019s colour'],
       ['Reach · Softness', 'How far the selection spreads from the sample, and how soft its edge is'],
       ['Hue · Sat · Val', 'The shift applied to that range only'],
@@ -458,7 +462,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Procedural FX (Render)',
     rows: [
-      ['Adjustments (wand) → Render', 'Light Rays · Lens Flare · Clouds · Fog · Smoke · Nebula · Starfield · Lightning'],
+      ['Adjust ▸ Render', 'Light Rays · Lens Flare · Clouds · Fog · Smoke · Nebula · Starfield · Lightning'],
       ['Light Rays', 'Bright areas cast rays away from the light you place on the canvas'],
       ['Lens Flare', 'A camera flare on a new Screen layer; click or drag to place the light'],
       ['Generators', 'Lens Flare, Clouds… each go onto a new layer; fill the selection or whole canvas'],

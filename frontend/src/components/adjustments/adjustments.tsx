@@ -1,11 +1,10 @@
-import { type Component, For, Match, Show, Switch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import { type Component, For, Match, Show, Switch, createSignal, onCleanup, onMount } from 'solid-js';
 import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
 import Pipette from 'lucide-solid/icons/pipette';
-import Wand2 from 'lucide-solid/icons/wand-2';
 import type { AdjustmentKind } from '../../engine/adjustments/adjustment-renderer';
 import type { CurvePoint } from '../../engine/brush/dynamics';
 import CurveEditor from '../brush-panel/curve-editor';
-import CategoryMenu, { type MenuSection, adjustmentSections } from './adjustment-menu';
+import { type MenuSection, adjustmentSections } from './adjustment-menu';
 import GradientStops, { gradientStopsOf } from './gradient-stops';
 import BlurPins from './blur-pins';
 import ColorSampleStack, { newColorSample } from './color-samples';
@@ -18,7 +17,6 @@ import {
   setAdjustmentParam,
   setAdjustmentSampling,
   startAdjustment,
-  toggleAdjustmentsMenu,
   applyAsSmartFilter,
 } from '../../state/adjustments-store';
 import { isSmartFilterKind } from '../../engine/layer';
@@ -27,7 +25,6 @@ import { focusLines, speedLines } from '../../engine/stroke/speed-lines';
 import { brushState, effectiveBrush } from '../../state/brush-store';
 import { currentHex } from '../../state/color-store';
 import { hexToRgb01 } from '../../engine/color/color';
-import { pushEscape } from '../../utils/escape-stack';
 import './adjustments.css';
 
 /** Labelled slider + numeric stepper; an optional gradient track tints the bar. */
@@ -1017,27 +1014,39 @@ function makeEffectLines(kind: 'focus' | 'speed'): void {
   if (subpaths.length > 0) createPathLayer({ subpaths, stroke });
 }
 
-const Adjustments: Component = () => {
-  // Manga effect lines (docs/manga-spec.md P4) sit beside the generators —
-  // "generates onto a new layer" — but they are vector PATHS, not an
-  // adjustment kind, so they get their own category and go straight to
-  // createPathLayer. Being paths is the point: they stroke through the real
-  // brush engine (so a burst inherits the G-pen's taper) and stay editable
-  // with the Pen tool afterwards.
-  const menuSections: MenuSection[] = [
-    ...adjustmentSections(startAdjustment, () => toggleAdjustmentsMenu(false)),
+/**
+ * The menu bar's Adjust menu: every adjustment by category, plus Effect lines.
+ * `onClose` closes the host menu after a pick.
+ *
+ * Manga effect lines (docs/manga-spec.md P4) sit beside the generators —
+ * "generates onto a new layer" — but they are vector PATHS, not an adjustment
+ * kind, so they get their own category and go straight to createPathLayer.
+ * Being paths is the point: they stroke through the real brush engine (so a
+ * burst inherits the G-pen's taper) and stay editable with the Pen tool.
+ */
+export function adjustMenuSections(onClose: () => void): MenuSection[] {
+  return [
+    ...adjustmentSections((kind) => {
+      onClose();
+      startAdjustment(kind);
+    }, onClose),
     {
       title: 'Effect lines',
       items: EFFECT_LINES.map((fx) => ({
         id: `fx:${fx.kind}`,
         label: fx.label,
         run: () => {
+          onClose();
           makeEffectLines(fx.kind);
-          toggleAdjustmentsMenu(false);
         },
       })),
     },
   ];
+}
+
+/** The open adjustment session's panel (Cancel / Smart filter / Apply). The
+ *  menu that starts a session lives in the menu bar (`adjustMenuSections`). */
+const Adjustments: Component = () => {
   // Draggable panel position (null = default centred-bottom). Kept across
   // sessions while the app is open.
   const [panelPos, setPanelPos] = createSignal<{ x: number; y: number } | null>(null);
@@ -1088,37 +1097,10 @@ const Adjustments: Component = () => {
     }
   };
   onMount(() => window.addEventListener('keydown', onKey, true));
-  // Esc closes the adjustments dropdown (the session handles its own Esc above).
-  createEffect(() => {
-    if (adjustmentsState.menuOpen) onCleanup(pushEscape(() => toggleAdjustmentsMenu(false)));
-  });
   onCleanup(() => window.removeEventListener('keydown', onKey, true));
 
   return (
     <>
-      <div class="adjustments">
-        <button
-          class="button button--icon tip-right"
-          classList={{ 'is-active': adjustmentsState.menuOpen || !!adjustmentsState.activeKind }}
-          data-tip="Adjustments"
-          aria-label="Adjustments"
-          onClick={() => toggleAdjustmentsMenu()}
-        >
-          <Wand2 size={18} />
-        </button>
-        <Show when={adjustmentsState.menuOpen}>
-          <div class="adjustments__backdrop" onClick={() => toggleAdjustmentsMenu(false)} />
-          <div class="adjustments__menu" role="menu">
-            <CategoryMenu
-              sections={menuSections}
-              itemClass="adjustments__item"
-              dividerClass="adjustments__divider"
-              headerClass="adjustments__header"
-            />
-          </div>
-        </Show>
-      </div>
-
       <Show when={adjustmentsState.activeKind}>
         {(kind) => (
           <div

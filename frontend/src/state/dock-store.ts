@@ -131,7 +131,7 @@ const DEFAULTS: Layout = {
   collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
   floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
   open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
-  toolsDock: null,
+  toolsDock: 'left', // pinned as a rail by default (2026-10-10); null = floating
   tabbed: { left: false, right: false },
   activeTab: { left: null, right: null },
   sizes: {},
@@ -205,8 +205,11 @@ export function parseLayout(raw: string | null): Layout {
     if (op && typeof op === 'object') {
       for (const id of ids) if (typeof op[id] === 'boolean') out.open[id] = op[id];
     }
+    // Floating is stored as 'float': a stored null was the old default, not
+    // a choice, so it now reads as the new default (docked left).
     const td = obj['toolsDock'];
     if (td === 'left' || td === 'right') out.toolsDock = td;
+    else if (td === 'float') out.toolsDock = null;
     const tb = obj['tabbed'] as Record<DockSide, boolean> | undefined;
     if (tb && typeof tb === 'object') {
       for (const side of ['left', 'right'] as const) if (typeof tb[side] === 'boolean') out.tabbed[side] = tb[side];
@@ -267,7 +270,7 @@ const [layout, setLayout] = createStore<Layout>(load());
 
 function persist(): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(layout));
+    localStorage.setItem(KEY, JSON.stringify({ ...layout, toolsDock: layout.toolsDock ?? 'float' }));
   } catch {
     // non-fatal — layout just won't survive the session
   }
@@ -550,7 +553,7 @@ export function savePanelOpen(id: DockPanelId, open: boolean): void {
   persist();
 }
 
-/** Edge the main tool strip is pinned to (null = floating, the default). */
+/** Edge the main tool strip is pinned to (null = floating; docked left by default). */
 export function toolsDockSide(): DockSide | null {
   return layout.toolsDock;
 }

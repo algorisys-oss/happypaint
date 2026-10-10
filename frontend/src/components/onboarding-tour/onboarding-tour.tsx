@@ -32,11 +32,27 @@ const tourSteps: TourStep[] = [
     position: 'center',
   },
   {
-    id: 'toolbar',
-    title: 'Tools, brushes & colour',
+    id: 'menu-bar',
+    title: 'Menus & tool options',
     content:
-      'Pick a tool and brush here, set size and opacity, and choose your colour. Press B for Brush, E for Eraser, G for Fill — [ and ] resize the brush.',
+      'Every action lives in the menus up top — File, Edit, View, Image, Layer, Select, Adjust, Help — with its shortcut beside it. The row under them holds your colour and the active tool’s settings.',
+    target: '.editor__topbar',
+    position: 'bottom',
+  },
+  {
+    id: 'toolbar',
+    title: 'Tools',
+    content:
+      'Pick a tool here. Press B for Brush, E for Eraser, G for Fill. Drag the dock off the edge to float it.',
     target: '.toolbar',
+    position: 'right',
+  },
+  {
+    id: 'side-sliders',
+    title: 'Size & opacity',
+    content:
+      'Brush size on top, opacity below, the square picks a colour, then undo and redo — like Procreate. [ and ] resize the brush too.',
+    target: '.side-sliders',
     position: 'right',
   },
   {

@@ -169,18 +169,18 @@ const ADJUSTMENT_LAYER_SECTIONS = ADJUSTMENT_SECTIONS.map((s) => ({
  * Colour panel opens on it, since that is where its stops are edited.
  */
 /** A Solid Color fill layer in the foreground colour; Properties opens on it. */
-function addSolidFillLayer(): void {
+export function addSolidFillLayer(): void {
   if (createFillLayer('solid-fill', { fillColor: hexToRgb01(currentHex()) })) revealPropertiesPanel();
 }
 
 /** A Pattern fill layer (Checker, in the foreground / background colours);
  *  Properties opens on it to pick a pattern or import an image. */
-function addPatternFillLayer(): void {
+export function addPatternFillLayer(): void {
   const params = { ...defaultParams('pattern-fill'), patternColorA: hexToRgb01(currentHex()), patternColorB: hexToRgb01(backgroundHex()) };
   if (createFillLayer('pattern-fill', params)) revealPropertiesPanel();
 }
 
-function addGradientFillLayer(): void {
+export function addGradientFillLayer(): void {
   const shape = gradientState.shape;
   const params = {
     ...fillParamsFromTool(

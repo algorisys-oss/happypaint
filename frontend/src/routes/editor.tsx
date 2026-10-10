@@ -2,33 +2,14 @@ import { A, Navigate, useNavigate, useParams } from '@solidjs/router';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
-import type { Component, JSX } from 'solid-js';
+import type { Component } from 'solid-js';
 import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
-import Circle from 'lucide-solid/icons/circle';
-import CircleHelp from 'lucide-solid/icons/circle-help';
-import Film from 'lucide-solid/icons/film';
-import MonitorPlay from 'lucide-solid/icons/monitor-play';
-import Square from 'lucide-solid/icons/square';
-import ImageDown from 'lucide-solid/icons/image-down';
-import Scaling from 'lucide-solid/icons/scaling';
-import Image from 'lucide-solid/icons/image';
-import PanelsTopLeft from 'lucide-solid/icons/panels-top-left';
-import AlignCenterHorizontal from 'lucide-solid/icons/align-center-horizontal';
-import Pin from 'lucide-solid/icons/pin';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
-import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
-import Moon from 'lucide-solid/icons/moon';
-import Save from 'lucide-solid/icons/save';
-import Cloud from 'lucide-solid/icons/cloud';
-import Camera from 'lucide-solid/icons/camera';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
-import Settings from 'lucide-solid/icons/settings';
-import { formatCombo } from '../input/keybindings';
-import Sun from 'lucide-solid/icons/sun';
-import Folder from 'lucide-solid/icons/folder';
+import { } from '../input/keybindings';
 import Adjustments from '../components/adjustments/adjustments';
-import ViewMenu from '../components/view-menu/view-menu';
-import ToolMenu from '../components/tool-menu/tool-menu';
+import MenuBar from '../components/menu-bar/menu-bar';
+import type { EditorMenuContext } from '../components/menu-bar/menu-model';
 import AlignPanel from '../components/align-panel/align-panel';
 import PropertiesPanel from '../components/properties-panel/properties-panel';
 import FloatGroupWindow from '../components/dock/float-group-window';
@@ -42,7 +23,7 @@ import PalettePanel from '../components/palette-panel/palette-panel';
 import CopyPasteMenu from '../components/copy-paste-menu/copy-paste-menu';
 import { PathMenu, StrokePathDialog } from '../components/path-ops/path-ops';
 import AnimationBar from '../components/animation-bar/animation-bar';
-import { animationState, seedAnimation, setAnimationEnabled } from '../state/animation-store';
+import { animationState, seedAnimation } from '../state/animation-store';
 import { loadReference } from '../state/reference-store';
 import PaintCanvas from '../components/canvas/paint-canvas';
 import DocumentTabs from '../components/document-tabs/document-tabs';
@@ -52,12 +33,12 @@ import LayerPanel from '../components/layer-panel/layer-panel';
 import SettingsDialog from '../components/settings-dialog/settings-dialog';
 import LayerStyleHost from '../components/layer-styles/layer-style-dialog';
 import {
-  combosFor,
   settingsState,
   toggleForceSizePressure,
   toggleForceOpacityPressure,
 } from '../state/settings-store';
 import StatusBar from '../components/status-bar/status-bar';
+import SideSliders from '../components/side-sliders/side-sliders';
 import Toolbar from '../components/toolbar/toolbar';
 import type { InitialNode } from '../engine/paint-engine';
 import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, fillsReady, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
@@ -77,8 +58,8 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
-import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleChrome, toggleDocProps, toggleHelp, toggleLayersPanel, togglePalettes, toggleReference, toggleSettings, toggleTheme, uiState } from '../state/ui-store';
-import { dockPreview, dockWidth, floatGroups, panelOpenSaved, panelsDockedTo, placement, resetPanelLayout, savePanelOpen, toolsDockSide } from '../state/dock-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleChrome, toggleLayersPanel, togglePalettes, toggleReference, uiState } from '../state/ui-store';
+import { dockPreview, dockWidth, floatGroups, panelOpenSaved, panelsDockedTo, placement, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen } from '../components/brush-panel/brush-library';
 import DockZone from '../components/dock/dock-zone';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
@@ -93,8 +74,6 @@ import {
   applyBrush,
   brushState,
   restoreToolMemory,
-  setOpacity,
-  setSize,
   setStabilizer,
   setStabilizerAmount,
   setTipAngleDeg,
@@ -481,6 +460,7 @@ const Editor: Component = () => {
   // Header slot the Toolbar teleports its brush-dynamics / grid / image controls
   // into (a signal so the Portal mounts reactively once the ref is set).
   const [headerToolsEl, setHeaderToolsEl] = createSignal<HTMLDivElement>();
+  const [toolOptionsEl, setToolOptionsEl] = createSignal<HTMLDivElement>();
 
   // Export dialog (PNG/JPEG + scale + quality).
   const [exportOpen, setExportOpen] = createSignal(false);
@@ -541,113 +521,31 @@ const Editor: Component = () => {
     }
   });
 
-  // ── Topbar overflow ("More") menu ──
-  // On compact viewports the ~8 secondary topbar actions collapse into a single
-  // kebab so the row never overflows a phone/tablet-portrait screen. The same
-  // descriptors render as inline icon buttons on desktop.
-  const [moreOpen, setMoreOpen] = createSignal(false);
-  let moreRef: HTMLDivElement | undefined;
-  onMount(() => {
-    const onDown = (e: PointerEvent) => {
-      if (moreRef && !moreRef.contains(e.target as Node)) setMoreOpen(false);
-    };
-    window.addEventListener('pointerdown', onDown);
-    onCleanup(() => window.removeEventListener('pointerdown', onDown));
-  });
+  // ── Menu bar ──
+  // What only this route can do; everything else the menus reach through the
+  // stores. Getters, because a book / cloud / camera can come and go.
+  const menuContext: EditorMenuContext = {
+    goGallery: () => navigate('/'),
+    saveDocument: () => void saveHappyPaint(),
+    get saveBook() {
+      return projectState.id ? () => void saveBook() : null;
+    },
+    get openCloud() {
+      return isCloudStorageAvailable()
+        ? () => {
+            setCloudMode('save');
+            setCloudOpen(true);
+          }
+        : null;
+    },
+    openExport: () => setExportOpen(true),
+    get openCamera() {
+      return isCameraAvailable() ? () => setCameraOpen(true) : null;
+    },
+    openReplays: () => setReplayListOpen(true),
+    openManual: () => navigate('/docs'),
+  };
 
-  interface TopbarAction {
-    label: string;
-    icon: () => JSX.Element;
-    onClick: () => void;
-    active?: boolean;
-    /** Extra classes for the inline icon-button (e.g. the red record dot). */
-    cls?: Record<string, boolean>;
-  }
-  const secondaryActions = (): TopbarAction[] => [
-    {
-      label: recordingState.recording
-        ? `Stop recording · ${recordingState.count} steps`
-        : 'Record drawing (replay / time-lapse)',
-      icon: () =>
-        recordingState.recording ? (
-          <Square size={15} fill="currentColor" />
-        ) : (
-          <Circle size={16} fill="currentColor" />
-        ),
-      onClick: () => toggleRecording(),
-      active: recordingState.recording,
-      cls: { 'record-btn': true, 'is-recording': recordingState.recording },
-    },
-    { label: 'Replays — play back / download recordings', icon: () => <Film size={18} />, onClick: () => setReplayListOpen(true) },
-    { label: 'Save .happypaint (full document — layers, blend modes)', icon: () => <Save size={18} />, onClick: () => void saveHappyPaint() },
-    ...(projectState.id
-      ? [{ label: 'Save book (.happypaint-book — every page)', icon: () => <Save size={18} />, onClick: () => void saveBook() }]
-      : []),
-    ...(isCloudStorageAvailable()
-      ? [
-          {
-            label: 'Google Drive — save / open in the cloud',
-            icon: () => <Cloud size={18} />,
-            onClick: () => {
-              setCloudMode('save');
-              setCloudOpen(true);
-            },
-          } as TopbarAction,
-        ]
-      : []),
-    { label: 'Export… (PNG · JPEG · TIFF · PSD)', icon: () => <ImageDown size={18} />, onClick: () => setExportOpen(true) },
-    {
-      label: 'Canvas size — resize, trim or scale the artboard',
-      icon: () => <Scaling size={18} />,
-      onClick: () => toggleDocProps(true),
-    },
-    ...(isCameraAvailable()
-      ? [
-          {
-            label: 'Insert a photo from the camera',
-            icon: () => <Camera size={18} />,
-            onClick: () => setCameraOpen(true),
-          } as TopbarAction,
-        ]
-      : []),
-    {
-      label: uiState.referenceOpen ? 'Hide reference window' : 'Reference image (colour-pick)',
-      icon: () => (
-        <span style={{ position: 'relative', display: 'inline-flex' }}>
-          <Image size={18} />
-          <Pin
-            size={11}
-            style={{ position: 'absolute', top: '-4px', right: '-5px', transform: 'rotate(20deg)' }}
-            fill="currentColor"
-          />
-        </span>
-      ),
-      onClick: () => toggleReference(),
-    },
-    {
-      label: 'Reset panel layout (dock floating panels)',
-      icon: () => <PanelsTopLeft size={18} />,
-      onClick: () => {
-        resetPanelLayout();
-        flashNotice('Panel layout reset');
-      },
-    },
-    { label: 'Shortcuts & gestures (?)', icon: () => <CircleHelp size={18} />, onClick: () => toggleHelp() },
-    {
-      label: uiState.theme === 'dark' ? 'Light theme' : 'Dark theme',
-      icon: () => (uiState.theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />),
-      onClick: () => toggleTheme(),
-    },
-    {
-      label: `Settings (${settingsCombo()})`,
-      icon: () => <Settings size={18} />,
-      onClick: () => toggleSettings(),
-    },
-  ];
-
-  /** The chord currently opening Settings, for tooltips/menu labels — reads
-   * the registry so a rebind in Settings ▸ View is reflected everywhere. */
-  const settingsCombo = (): string => formatCombo(combosFor('toggle-settings')[0] ?? '');
 
   const exportImage = async (type: 'png' | 'jpeg', scalePct = 100, quality = 92) => {
     // `surface: true` — an image export is what the artist sees, paper tooth
@@ -888,6 +786,13 @@ const Editor: Component = () => {
                   ? (uiState.toolbar.size ?? 90) + 2
                   : 0
               }px`,
+              // The side sliders sit at the stage's left edge; the floating
+              // tool dock's default spot steps right of them.
+              '--side-sliders-w': `${
+                settingsState.sideSliders && settingsState.sideSlidersSide === 'left' && !uiState.chromeHidden
+                  ? 44
+                  : 0
+              }px`,
               '--rail-right': `${
                 !isCompact() && !uiState.chromeHidden && toolsDockSide() === 'right'
                   ? (uiState.toolbar.size ?? 90) + 2
@@ -905,436 +810,193 @@ const Editor: Component = () => {
                 class="editor__topbar"
                 classList={{ 'editor__topbar--compact': isTopbarCramped() }}
               >
-                <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
-                  <AppLogo size={26} />
-                  <span class="beta-tag beta-tag--mini">Beta</span>
-                </A>
-                {/* Name lives in the topbar on desktop; on compact/tablet it
-                    moves into the ≡ menu (Rename) to free room for the brush
-                    strip + View/Adjust. */}
-                <Show when={!isTopbarCramped()}>
+                {/* Row 1 — the app: logo, name, menu bar, save status, zoom.
+                    Row 2 — the active tool's options. Two fixed rows: the
+                    header used to be one wrapping row, so what landed on the
+                    "second row" depended on the window width and the tool. */}
+                <div class="editor__menurow">
+                  <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
+                    <AppLogo size={26} />
+                    <span class="beta-tag beta-tag--mini">Beta</span>
+                  </A>
                   <input
                     class="editor__name"
                     value={documentState.documentName}
                     aria-label="Drawing name"
                     onChange={(e) => setDocumentName(e.currentTarget.value.trim() || 'Untitled')}
                   />
-                </Show>
-                {/* The Shape tool belongs here too: a shape is stroked through the
-                    brush engine at exactly this size and opacity, so hiding the
-                    strip left no way to set a shape's line weight without
-                    switching back to the Brush first. */}
-                <Show
-                  when={
-                    toolState.tool === 'brush' ||
-                    toolState.tool === 'eraser' ||
-                    toolState.tool === 'smudge' ||
-                    toolState.tool === 'mixer' ||
-                    toolState.tool === 'shape'
-                  }
+                  <MenuBar ctx={menuContext} compact={isTopbarCramped()} />
+                  <Show when={recordingState.recording || recordingState.screenCapturing}>
+                    <button
+                      class="editor__rec"
+                      data-tip={recordingState.recording ? 'Recording — click to stop' : 'Screen capture — click to stop'}
+                      onClick={() => (recordingState.recording ? toggleRecording() : toggleScreenCapture())}
+                    >
+                      <span class="editor__rec-dot" />
+                      REC
+                    </button>
+                  </Show>
+                  <span class="editor__save-status" data-status={documentState.saveStatus}>
+                    {SAVE_LABEL[documentState.saveStatus]}
+                  </span>
+                  <span class="editor__zoom tip-right" data-tip="Zoom · 0 = fit · 1 = 100%">
+                    {Math.round(viewportState.scale * 100)}%
+                  </span>
+                </div>
+                <div
+                  class="editor__optionsrow"
+                  // The row scrolls sideways when a tool's options overflow it,
+                  // and its scrollbar is hidden (it would change the row's
+                  // height). Touch swipes it; a mouse wheel scrolls it here.
+                  onWheel={(e) => {
+                    const row = e.currentTarget;
+                    if (row.scrollWidth <= row.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+                    if ((e.target as Element).closest('input[type="range"], select')) return;
+                    row.scrollLeft += e.deltaY;
+                    e.preventDefault();
+                  }}
                 >
-                  <div class="editor__brushstrip">
-                    <button
-                      class="button editor__brush-btn"
-                      classList={{ 'button--icon': !activeBrushThumb() }}
-                      data-tip={`Brushes — ${activeBrushName()}`}
-                      aria-label={`Open brush library (current: ${activeBrushName()})`}
-                      onClick={() => openBrushLibrary()}
-                    >
-                      <Show when={activeBrushThumb()} fallback={<SwatchBook size={18} />}>
-                        {(src) => <img class="editor__brush-thumb" src={src()} alt="" draggable={false} />}
-                      </Show>
-                      <span class="editor__brush-name">{activeBrushName()}</span>
-                    </button>
-                    <label class="toolbar__control" data-tip={`Brush size ( [ smaller · ] larger ) — up to ${settingsState.maxBrushSize}px (Settings)`}>
-                      Size
-                      <input
-                        type="range"
-                        min="1"
-                        max={settingsState.maxBrushSize}
-                        value={Math.min(brushState.size, settingsState.maxBrushSize)}
-                        onInput={(e) => setSize(Number(e.currentTarget.value))}
-                      />
-                      <input
-                        class="toolbar__value toolbar__value--edit"
-                        type="number"
-                        min="1"
-                        max={settingsState.maxBrushSize}
-                        value={Math.round(brushState.size)}
-                        onInput={(e) => setSize(Number(e.currentTarget.value))}
-                      />
-                    </label>
-                    <label class="toolbar__control" data-tip="Brush opacity">
-                      Opacity
-                      <input
-                        type="range"
-                        min="1"
-                        max="100"
-                        value={Math.round(brushState.opacity * 100)}
-                        onInput={(e) => setOpacity(Number(e.currentTarget.value) / 100)}
-                      />
-                      <input
-                        class="toolbar__value toolbar__value--edit"
-                        type="number"
-                        min="1"
-                        max="100"
-                        value={Math.round(brushState.opacity * 100)}
-                        onInput={(e) => setOpacity(fieldNumber(e.currentTarget.value) / 100)}
-                      />
-                    </label>
-                    {/* Tip angle (artist round 26): turned while painting, so it
-                        sits with Size and Opacity rather than only in the panel.
-                        A dial, not a slider: a slider here cost 172px and wrapped
-                        the topbar on 1366px laptops. Dimmed while Wet > 0: the
-                        wet mixer ignores it. */}
-                    <div
-                      class="toolbar__control editor__angle-control"
-                      classList={{ 'is-inert': brushState.wetness > 0 }}
-                      data-tip={
-                        brushState.wetness > 0
-                          ? 'Brush angle — no effect while Wet is above 0 (the wet mixer shapes its own dab)'
-                          : 'Brush angle — drag the dial (Shift snaps 15°, double-click resets) or Shift+[ · Shift+]'
-                      }
-                    >
-                      Angle
-                      <AngleDial
-                        label="Brush angle"
-                        value={brushState.tipAngleDeg}
-                        onChange={setTipAngleDeg}
-                      />
-                      <input
-                        class="toolbar__value toolbar__value--edit"
-                        type="number"
-                        min="0"
-                        max="360"
-                        aria-label="Brush angle in degrees"
-                        value={Math.round(brushState.tipAngleDeg)}
-                        onInput={(e) => setTipAngleDeg(fieldNumber(e.currentTarget.value))}
-                      />
-                    </div>
-                    <button
-                      class="button button--icon editor__stab-toggle"
-                      classList={{ 'is-active': brushState.stabilizer }}
-                      data-tip={
-                        brushState.stabilizer
-                          ? `Stabilizer ON (${Math.round(brushState.stabilizerStrength * 100)}%) — pulled-string smoothing for clean inking`
-                          : 'Stabilizer off — pulled-string smoothing for clean inking'
-                      }
-                      aria-label="Toggle brush stabilizer"
-                      aria-pressed={brushState.stabilizer}
-                      onClick={() => setStabilizer(!brushState.stabilizer)}
-                    >
-                      <Spline size={18} />
-                    </button>
-                    {/* Reads 0 while off: the slider is both switch and strength
-                        (drag up turns it on, 0 turns it off). */}
-                    <label
-                      class="toolbar__control editor__stab-control"
-                      data-tip="Stabilizer amount — longer string = smoother, laggier line. 0 is off."
-                    >
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        aria-label="Stabilizer amount"
-                        value={brushState.stabilizer ? Math.round(brushState.stabilizerStrength * 100) : 0}
-                        onInput={(e) => setStabilizerAmount(Number(e.currentTarget.value) / 100)}
-                      />
-                      <input
-                        class="toolbar__value toolbar__value--edit"
-                        type="number"
-                        min="0"
-                        max="100"
-                        aria-label="Stabilizer amount"
-                        value={brushState.stabilizer ? Math.round(brushState.stabilizerStrength * 100) : 0}
-                        onInput={(e) => setStabilizerAmount(fieldNumber(e.currentTarget.value) / 100)}
-                      />
-                    </label>
-                    {/* Photoshop-style global pressure overrides — always-visible
-                        quick toggles. The "S"/"O" badge marks size vs opacity. */}
-                    <button
-                      class="button button--icon editor__press-toggle"
-                      classList={{ 'is-active': settingsState.forceSizePressure }}
-                      data-tip={
-                        settingsState.forceSizePressure
-                          ? 'Pen pressure → Size: ON for all brushes (overrides brush setting)'
-                          : 'Force pen pressure → Size for all brushes'
-                      }
-                      aria-label="Force pen pressure for size"
-                      aria-pressed={settingsState.forceSizePressure}
-                      onClick={() => toggleForceSizePressure()}
-                    >
-                      <PenTool size={16} />
-                      <span class="editor__press-badge">S</span>
-                    </button>
-                    <button
-                      class="button button--icon editor__press-toggle"
-                      classList={{ 'is-active': settingsState.forceOpacityPressure }}
-                      data-tip={
-                        settingsState.forceOpacityPressure
-                          ? 'Pen pressure → Opacity: ON for all brushes (overrides brush setting)'
-                          : 'Force pen pressure → Opacity for all brushes'
-                      }
-                      aria-label="Force pen pressure for opacity"
-                      aria-pressed={settingsState.forceOpacityPressure}
-                      onClick={() => toggleForceOpacityPressure()}
-                    >
-                      <PenTool size={16} />
-                      <span class="editor__press-badge">O</span>
-                    </button>
-                  </div>
-                </Show>
-                <span class="editor__save-status" data-status={documentState.saveStatus}>
-                  {SAVE_LABEL[documentState.saveStatus]}
-                </span>
-                {/* Toolbar teleports brush-dynamics / grid / image controls here. */}
-                <div class="editor__tools" ref={setHeaderToolsEl} />
-                {/* Right-pinned menu cluster — never shrinks/clips, so View &
-                    Adjustments stay reachable even when the left side overflows. */}
-                <div class="editor__menus">
-                <ViewMenu />
-                <Adjustments />
-                {/* Secondary actions: inline icon buttons on desktop, collapsed
-                    into a single "More" kebab on compact + tablet-portrait
-                    viewports (where the inline bar would overflow / clip). */}
-                <Show
-                  when={!isTopbarCramped()}
-                  fallback={
-                    <div class="editor__more" ref={moreRef}>
+                  {/* Colour first, then brush settings / guides (portalled from the Toolbar). */}
+                  <div class="editor__tools" ref={setHeaderToolsEl} />
+                  {/* The Shape tool belongs here too: a shape is stroked through the
+                      brush engine at exactly this size and opacity, so hiding the
+                      strip left no way to set a shape's line weight without
+                      switching back to the Brush first. */}
+                  <Show
+                    when={
+                      toolState.tool === 'brush' ||
+                      toolState.tool === 'eraser' ||
+                      toolState.tool === 'smudge' ||
+                      toolState.tool === 'mixer' ||
+                      toolState.tool === 'shape'
+                    }
+                  >
+                    <div class="editor__brushstrip">
                       <button
-                        class="button button--icon tip-right"
-                        classList={{ 'is-active': moreOpen() }}
-                        data-tip="More"
-                        aria-label="More actions"
-                        aria-expanded={moreOpen()}
-                        onClick={() => setMoreOpen((o) => !o)}
+                        class="button editor__brush-btn"
+                        classList={{ 'button--icon': !activeBrushThumb() }}
+                        data-tip={`Brushes — ${activeBrushName()}`}
+                        aria-label={`Open brush library (current: ${activeBrushName()})`}
+                        onClick={() => openBrushLibrary()}
                       >
-                        <MoreHorizontal size={18} />
+                        <Show when={activeBrushThumb()} fallback={<SwatchBook size={18} />}>
+                          {(src) => <img class="editor__brush-thumb" src={src()} alt="" draggable={false} />}
+                        </Show>
+                        <span class="editor__brush-name">{activeBrushName()}</span>
                       </button>
-                      <Show when={moreOpen()}>
-                        <div class="editor__more-menu" role="menu">
-                          {/* Rename — the topbar name input moves here on
-                              compact/tablet. */}
-                          <label class="editor__more-rename">
-                            <span>Drawing name</span>
-                            <input
-                              value={documentState.documentName}
-                              aria-label="Drawing name"
-                              onChange={(e) =>
-                                setDocumentName(e.currentTarget.value.trim() || 'Untitled')
-                              }
-                            />
-                          </label>
-                          <span
-                            class="editor__more-status"
-                            data-status={documentState.saveStatus}
-                          >
-                            {SAVE_LABEL[documentState.saveStatus]}
-                          </span>
-                          <hr />
-                          <For each={secondaryActions()}>
-                            {(a) => (
-                              <button
-                                role="menuitem"
-                                classList={{ 'is-active': a.active }}
-                                onClick={() => {
-                                  a.onClick();
-                                  setMoreOpen(false);
-                                }}
-                              >
-                                {a.icon()}
-                                <span>{a.label}</span>
-                              </button>
-                            )}
-                          </For>
-                        </div>
-                      </Show>
+                      {/* Size and Opacity are the side sliders' (Procreate's
+                          sidebar, components/side-sliders); the brush panel
+                          keeps numeric entry for both. */}
+                      {/* Tip angle (artist round 26): turned while painting, so it
+                          sits in the options row rather than only in the panel.
+                          A dial, not a slider: a slider here cost 172px and wrapped
+                          the topbar on 1366px laptops. Dimmed while Wet > 0: the
+                          wet mixer ignores it. */}
+                      <div
+                        class="toolbar__control editor__angle-control"
+                        classList={{ 'is-inert': brushState.wetness > 0 }}
+                        data-tip={
+                          brushState.wetness > 0
+                            ? 'Brush angle — no effect while Wet is above 0 (the wet mixer shapes its own dab)'
+                            : 'Brush angle — drag the dial (Shift snaps 15°, double-click resets) or Shift+[ · Shift+]'
+                        }
+                      >
+                        Angle
+                        <AngleDial
+                          label="Brush angle"
+                          value={brushState.tipAngleDeg}
+                          onChange={setTipAngleDeg}
+                        />
+                        <input
+                          class="toolbar__value toolbar__value--edit"
+                          type="number"
+                          min="0"
+                          max="360"
+                          aria-label="Brush angle in degrees"
+                          value={Math.round(brushState.tipAngleDeg)}
+                          onInput={(e) => setTipAngleDeg(fieldNumber(e.currentTarget.value))}
+                        />
+                      </div>
+                      <button
+                        class="button button--icon editor__stab-toggle"
+                        classList={{ 'is-active': brushState.stabilizer }}
+                        data-tip={
+                          brushState.stabilizer
+                            ? `Stabilizer ON (${Math.round(brushState.stabilizerStrength * 100)}%) — pulled-string smoothing for clean inking`
+                            : 'Stabilizer off — pulled-string smoothing for clean inking'
+                        }
+                        aria-label="Toggle brush stabilizer"
+                        aria-pressed={brushState.stabilizer}
+                        onClick={() => setStabilizer(!brushState.stabilizer)}
+                      >
+                        <Spline size={18} />
+                      </button>
+                      {/* Reads 0 while off: the slider is both switch and strength
+                          (drag up turns it on, 0 turns it off). */}
+                      <label
+                        class="toolbar__control editor__stab-control"
+                        data-tip="Stabilizer amount — longer string = smoother, laggier line. 0 is off."
+                      >
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          aria-label="Stabilizer amount"
+                          value={brushState.stabilizer ? Math.round(brushState.stabilizerStrength * 100) : 0}
+                          onInput={(e) => setStabilizerAmount(Number(e.currentTarget.value) / 100)}
+                        />
+                        <input
+                          class="toolbar__value toolbar__value--edit"
+                          type="number"
+                          min="0"
+                          max="100"
+                          aria-label="Stabilizer amount"
+                          value={brushState.stabilizer ? Math.round(brushState.stabilizerStrength * 100) : 0}
+                          onInput={(e) => setStabilizerAmount(fieldNumber(e.currentTarget.value) / 100)}
+                        />
+                      </label>
+                      {/* Photoshop-style global pressure overrides — always-visible
+                          quick toggles. The "S"/"O" badge marks size vs opacity. */}
+                      <button
+                        class="button button--icon editor__press-toggle"
+                        classList={{ 'is-active': settingsState.forceSizePressure }}
+                        data-tip={
+                          settingsState.forceSizePressure
+                            ? 'Pen pressure → Size: ON for all brushes (overrides brush setting)'
+                            : 'Force pen pressure → Size for all brushes'
+                        }
+                        aria-label="Force pen pressure for size"
+                        aria-pressed={settingsState.forceSizePressure}
+                        onClick={() => toggleForceSizePressure()}
+                      >
+                        <PenTool size={16} />
+                        <span class="editor__press-badge">S</span>
+                      </button>
+                      <button
+                        class="button button--icon editor__press-toggle"
+                        classList={{ 'is-active': settingsState.forceOpacityPressure }}
+                        data-tip={
+                          settingsState.forceOpacityPressure
+                            ? 'Pen pressure → Opacity: ON for all brushes (overrides brush setting)'
+                            : 'Force pen pressure → Opacity for all brushes'
+                        }
+                        aria-label="Force pen pressure for opacity"
+                        aria-pressed={settingsState.forceOpacityPressure}
+                        onClick={() => toggleForceOpacityPressure()}
+                      >
+                        <PenTool size={16} />
+                        <span class="editor__press-badge">O</span>
+                      </button>
                     </div>
-                  }
-                >
-                  {/* Grouped into File / Capture / More so the bar stays tidy
-                      instead of a row of ~8 loose icons. */}
-                  <>
-                    <ToolMenu
-                      label="File — save & export"
-                      icon={() => <Folder size={18} />}
-                      items={() => [
-                        {
-                          label: 'Save .happypaint (full document — layers, blend modes)',
-                          icon: () => <Save size={16} />,
-                          onClick: () => void saveHappyPaint(),
-                        },
-                        // Shown only for a page of a book. The cramped topbar
-                        // builds the same entry from `secondaryActions()`; both
-                        // lists have to carry it or the action exists at one
-                        // window width and not the other.
-                        ...(projectState.id
-                          ? [
-                              {
-                                label: 'Save book (.happypaint-book — every page)',
-                                icon: () => <Save size={16} />,
-                                onClick: () => void saveBook(),
-                              },
-                            ]
-                          : []),
-                        ...(isCloudStorageAvailable()
-                          ? [
-                              {
-                                label: 'Google Drive — save / open in the cloud',
-                                icon: () => <Cloud size={16} />,
-                                onClick: () => {
-                                  setCloudMode('save');
-                                  setCloudOpen(true);
-                                },
-                              },
-                            ]
-                          : []),
-                        {
-                          label: 'Export… (PNG · JPEG · TIFF · PSD)',
-                          icon: () => <ImageDown size={16} />,
-                          onClick: () => setExportOpen(true),
-                        },
-                        { divider: true },
-                        {
-                          label: 'Canvas size — resize, trim or scale the artboard',
-                          icon: () => <Scaling size={16} />,
-                          onClick: () => toggleDocProps(true),
-                        },
-                        ...(isCameraAvailable()
-                          ? [
-                              {
-                                label: 'Insert a photo from the camera',
-                                icon: () => <Camera size={16} />,
-                                onClick: () => setCameraOpen(true),
-                              },
-                            ]
-                          : []),
-                      ]}
-                    />
-                    <ToolMenu
-                      label="Capture — record & replays"
-                      buttonActive={() => recordingState.recording}
-                      buttonClass={() => ({
-                        'editor__capture-btn': true,
-                        'record-btn': recordingState.recording,
-                        'is-recording': recordingState.recording,
-                      })}
-                      icon={() =>
-                        recordingState.recording ? (
-                          <Square size={15} fill="currentColor" />
-                        ) : (
-                          <Circle size={16} fill="currentColor" />
-                        )
-                      }
-                      items={() => [
-                        {
-                          label: recordingState.recording
-                            ? `Stop recording · ${recordingState.count} steps`
-                            : 'Record drawing (replay / time-lapse)',
-                          icon: () =>
-                            recordingState.recording ? <Square size={16} /> : <Circle size={16} />,
-                          active: recordingState.recording,
-                          onClick: () => toggleRecording(),
-                        },
-                        {
-                          label: recordingState.screenCapturing
-                            ? 'Stop screen capture'
-                            : 'Screen capture (full UI — menus & cursor)',
-                          icon: () =>
-                            recordingState.screenCapturing ? (
-                              <Square size={16} />
-                            ) : (
-                              <MonitorPlay size={16} />
-                            ),
-                          active: recordingState.screenCapturing,
-                          onClick: () => toggleScreenCapture(),
-                        },
-                        {
-                          label: 'Replays — play back / download recordings',
-                          icon: () => <Film size={16} />,
-                          onClick: () => setReplayListOpen(true),
-                        },
-                      ]}
-                    />
-                    <ToolMenu
-                      label="More — reference, help, theme, settings"
-                      buttonActive={() => uiState.referenceOpen}
-                      icon={() => <MoreHorizontal size={18} />}
-                      items={() => [
-                        {
-                          label: uiState.referenceOpen
-                            ? 'Hide reference window'
-                            : 'Reference image (colour-pick)',
-                          icon: () => <Image size={16} />,
-                          active: uiState.referenceOpen,
-                          onClick: () => toggleReference(),
-                        },
-                        {
-                          label: animationState.enabled
-                            ? 'Exit animation mode'
-                            : 'Animation (flipbook frames)',
-                          icon: () => <Film size={16} />,
-                          active: animationState.enabled,
-                          onClick: () => setAnimationEnabled(),
-                        },
-                        { divider: true },
-                        {
-                          label: uiState.alignOpen
-                            ? 'Hide align & distribute'
-                            : 'Align & distribute layers',
-                          icon: () => <AlignCenterHorizontal size={16} />,
-                          active: uiState.alignOpen,
-                          onClick: () => toggleAlignPanel(),
-                        },
-                        {
-                          label: 'Reset panel layout (dock floating panels)',
-                          icon: () => <PanelsTopLeft size={16} />,
-                          onClick: () => {
-                            resetPanelLayout();
-                            flashNotice('Panel layout reset');
-                          },
-                        },
-                        {
-                          label: 'Shortcuts & gestures (?)',
-                          icon: () => <CircleHelp size={16} />,
-                          onClick: () => toggleHelp(),
-                        },
-                        {
-                          label: uiState.theme === 'dark' ? 'Light theme' : 'Dark theme',
-                          icon: () => (uiState.theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />),
-                          onClick: () => toggleTheme(),
-                        },
-                        {
-                          label: `Settings (${settingsCombo()})`,
-                          icon: () => <Settings size={16} />,
-                          onClick: () => toggleSettings(),
-                        },
-                      ]}
-                    />
-                    {/* Settings earns a permanent seat rather than living only
-                        at the bottom of ⋯ — it holds shortcuts, brush ceiling,
-                        cursor and undo depth, and people went looking for it.
-                        Cramped layouts drop this row entirely and keep the
-                        menu entry above. */}
-                    <button
-                      class="button button--icon tip-right"
-                      classList={{ 'is-active': uiState.settingsOpen }}
-                      data-tip={`Settings — shortcuts, brush, cursor, history (${settingsCombo()})`}
-                      aria-label="Settings"
-                      aria-pressed={uiState.settingsOpen}
-                      onClick={() => toggleSettings()}
-                    >
-                      <Settings size={18} />
-                    </button>
-                  </>
-                </Show>
-                <span class="editor__zoom tip-right" data-tip="Zoom · 0 = fit · 1 = 100%">
-                  {Math.round(viewportState.scale * 100)}%
-                </span>
+                  </Show>
+                  {/* The active tool's options (portalled from the Toolbar). */}
+                  <div class="editor__tool-options" ref={setToolOptionsEl} />
                 </div>
               </header>
+              {/* The open adjustment's panel; the Adjust menu is in the menu bar. */}
+              <Adjustments />
 
-              <Toolbar headerTools={headerToolsEl} docWidth={docW()} docHeight={docH()} />
+              <Toolbar headerTools={headerToolsEl} toolOptions={toolOptionsEl} docWidth={docW()} docHeight={docH()} />
               {/* headerToolsEl accessor passed to the Toolbar for its Portal */}
             </Show>
 
@@ -1346,6 +1008,9 @@ const Editor: Component = () => {
                 <DockZone side="left" />
               </Show>
               <div class="editor__stage">
+                <Show when={settingsState.sideSliders && !uiState.chromeHidden}>
+                  <SideSliders />
+                </Show>
                 {/* Keyed on the document id: the canvas owns a PaintEngine built
                     once in onMount from `initialLayers`, so it MUST be torn down
                     and rebuilt when the document changes. Without this the

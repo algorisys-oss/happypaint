@@ -23,6 +23,21 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.200.0',
+    date: '2026-10-10',
+    title: 'Menu bar, tool options bar and side sliders',
+    items: [
+      'A menu bar across the top: File, Edit, View, Image, Layer, Select, Adjust and Help, each item with its shortcut beside it.',
+      'Things that only had a shortcut now have a menu: select all, invert, copy to a new layer, merge visible, zoom and rotate the canvas, and more.',
+      'The top bar is two steady rows, menus above and your tool’s settings below, and no longer jumps around when you switch tools.',
+      'Every tool’s settings (selection modes, fill tolerance, transform buttons, shape kinds, pen modes…) moved from the tool dock to that second row, Photoshop-style, so the dock is just tools and stops growing.',
+      'Procreate-style side sliders beside the canvas: brush size, an eyedropper square that picks one colour and goes back to your tool, opacity, undo and redo. Size follows a curve, so small sizes are easy to dial in. Move it up or down by its grip, or to the right for left-handed painting (View menu).',
+      'The tool dock starts docked to the left edge; drag it away to float it.',
+      'A red ● REC chip shows while you record; click it to stop.',
+      'On a narrow screen every menu is under one ☰ button, the same menus as on a wide one.',
+    ],
+  },
+  {
     version: '0.199.13',
     date: '2026-10-10',
     title: 'Faster opening, readable book settings',

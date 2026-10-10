@@ -1029,17 +1029,46 @@ body {
 
 .editor__topbar {
   display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  /* Always allow wrap as a clip-proof safety net: with the menu cluster pinned
-     right (margin-left:auto) a wide screen stays one row; a too-narrow one wraps
-     the cluster to its own row instead of pushing it off-screen. */
-  flex-wrap: wrap;
-  row-gap: 0.2rem;
+  flex-direction: column;
   padding: 0.15rem 0.6rem;
-  min-height: 40px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
+}
+
+/* Row 1 — logo, name, menu bar, then save status + zoom at the right. */
+.editor__menurow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 34px;
+  min-width: 0;
+}
+
+/* The menu bar takes the slack, pushing REC / save status / zoom right. */
+.editor__menurow > nav.menu-bar,
+.editor__menurow > .menu-bar--compact {
+  margin-right: auto;
+}
+
+/* Row 2 — the active tool's options. One line for every tool: it scrolls
+   sideways when it runs out of room instead of wrapping, so the header never
+   changes height when you switch tools. */
+.editor__optionsrow {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 36px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  border-top: 1px solid var(--border);
+}
+.editor__optionsrow::-webkit-scrollbar {
+  display: none;
+}
+.editor__optionsrow > * {
+  flex-shrink: 0;
 }
 
 /* Slim, icon-sized topbar buttons. */
@@ -1156,11 +1185,29 @@ body {
   color: #fff;
 }
 
-/* Record button: a solid red dot (■ stop while recording), pulsing when live. */
-.button.record-btn {
+/* Recording chip in the menu row: shown only while recording or capturing,
+   pulsing; click stops it. */
+.editor__rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--danger, #e5484d) 60%, transparent);
+  border-radius: 999px;
+  background: transparent;
   color: var(--danger, #e5484d);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  flex-shrink: 0;
 }
-.button.is-recording {
+.editor__rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
   animation: rec-pulse 1.3s ease-in-out infinite;
 }
 @keyframes rec-pulse {
@@ -1187,7 +1234,7 @@ body {
   /* Default spot shifts right when a left dock zone is open (the editor root
      sets --left-dock-w) so the tool dock never covers a docked panel; a
      user-dragged position applies inline and overrides this. */
-  left: calc(10px + var(--left-dock-w, 0px));
+  left: calc(10px + var(--left-dock-w, 0px) + var(--side-sliders-w, 0px));
   z-index: 30;
   display: flex;
   flex-wrap: wrap;
@@ -1219,10 +1266,6 @@ body {
 }
 .toolbar--horizontal {
   width: 352px;
-}
-/* Aux controls (color/brush/guides/image/layers) wrap their icons too. */
-.toolbar__right-group {
-  flex-wrap: wrap;
 }
 
 /* Fixed square icon buttons so columns are uniform and the width math is exact. */
@@ -1303,7 +1346,7 @@ select.toolbar__fill-select {
    (18px = RULER_PX in guides-overlay.ts) so they stay readable under it. */
 .toolbar--clear-rulers {
   top: calc(var(--topbar-h, 52px) + var(--doc-tabs-h, 0px) + var(--page-bar-h, 0px) + 4px + 18px);
-  left: calc(10px + 18px + var(--left-dock-w, 0px));
+  left: calc(10px + 18px + var(--left-dock-w, 0px) + var(--side-sliders-w, 0px));
 }
 
 /* Contextual option controls (sliders) take a full line in the grid — scoped to
@@ -1331,8 +1374,7 @@ select.toolbar__fill-select {
   z-index: 1;
 }
 /* Contextual sliders and the aux group each take their own full-width row. */
-.toolbar .toolbar__control,
-.toolbar__right-group {
+.toolbar .toolbar__control {
   flex-basis: 100%;
 }
 .toolbar__handle {
@@ -3168,6 +3210,8 @@ select.toolbar__fill-select {
   padding: 0.25rem 0.4rem;
   font: inherit;
   width: 12rem;
+  min-width: 4rem;
+  flex: 0 1 auto;
 }
 
 .editor__name:hover,
@@ -3194,19 +3238,6 @@ select.toolbar__fill-select {
 .editor__topbar .button.is-active {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
-/* Capture (record) menu button reads as red even when idle — it's the record
-   affordance. (Placed after the .is-active rule so it wins the specificity tie
-   and stays red while the menu is open.) Brightens to full red when recording. */
-.editor__topbar .button.editor__capture-btn {
-  color: #d9636b;
-}
-.editor__topbar .button.editor__capture-btn:hover {
-  color: var(--danger, #e5484d);
-}
-.editor__topbar .button.editor__capture-btn.is-recording {
-  color: var(--danger, #e5484d);
 }
 
 /* Stabilizer quick-toggle: a stronger, filled "engaged" state so it's obvious
@@ -3292,6 +3323,56 @@ select.toolbar__fill-select {
   line-height: 1;
 }
 
+/* The active tool's options in the header's second row. In the rail the
+   groups were `display: contents` so their icons reflowed into the grid; here
+   each group is one inline cluster, separated by a hairline. */
+.editor__tool-options,
+.editor__tool-options-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.editor__tool-options-inner:empty {
+  display: none;
+}
+.editor__tool-options .toolbar__group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.editor__tool-options .toolbar__group + .toolbar__group,
+.editor__tool-options .toolbar__group + .toolbar__control,
+.editor__tool-options .toolbar__control + .toolbar__group {
+  padding-left: 0.6rem;
+  border-left: 1px solid var(--border);
+}
+.editor__tool-options .toolbar__control {
+  white-space: nowrap;
+}
+.editor__tool-options select.toolbar__fill-select {
+  flex: 0 0 auto;
+}
+.editor__tool-options .toolbar__seg {
+  flex-wrap: nowrap;
+}
+/* A text button in the row (Pen's "Path ▾") at the row's control height. */
+.editor__tool-options .button:not(.button--icon) {
+  padding: 0.3rem 0.6rem;
+  font-size: 0.85rem;
+}
+/* Hairlines between the row's three parts: colour & panels, brush, tool. */
+.editor__optionsrow > .editor__tools,
+.editor__tool-options-inner {
+  padding-right: 0.6rem;
+  border-right: 1px solid var(--border);
+}
+.editor__tool-options-inner {
+  padding-right: 0;
+  border-right: none;
+  padding-left: 0.6rem;
+  border-left: 1px solid var(--border);
+}
+
 /* Aux controls teleported into the header (color, brush dynamics, grid, image). */
 .editor__tools {
   display: flex;
@@ -3304,7 +3385,6 @@ select.toolbar__fill-select {
 }
 
 .editor__save-status {
-  margin-left: auto;
   color: var(--fg-muted);
   font-size: 0.78rem;
   /* Reserve the widest label's box ("Save failed") so the Unsaved ⇄ Saving ⇄
@@ -3579,6 +3659,7 @@ select.toolbar__fill-select {
   bottom: 40px;
   border-radius: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   z-index: 25;
 }
 .toolbar--rail-left {
@@ -5289,24 +5370,9 @@ select.toolbar__fill-select {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-/* Right-pinned menu cluster (View · Adjustments · File/Capture/More · zoom).
-   margin-left:auto hugs it to the right edge; flex:0 0 auto means it never
-   shrinks, so these menus stay visible while the left side (name / brushstrip /
-   teleported tools) takes the slack and shrinks or wraps first. */
-.editor__menus {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin-left: auto;
-  flex: 0 0 auto;
-}
-
 /* Compact / tablet-portrait topbar — class-driven (JS `isTopbarCramped`) rather
    than a pointer media query, because iPadOS desktop-mode Safari mis-reports its
-   pointer type. Keep only the brush essentials + View/Adjust/≡ inline: the name
-   and save-status move into the ≡ menu and zoom lives in the status bar.
-   (Wrap is on the base .editor__topbar rule.) */
-.editor__topbar--compact .editor__save-status,
+   pointer type. The menu bar folds into one ☰ and zoom lives in the status bar. */
 .editor__topbar--compact .editor__zoom {
   display: none;
 }
@@ -5320,32 +5386,9 @@ select.toolbar__fill-select {
   width: 56px;
 }
 
-/* Rename field + save status relocated into the ≡ menu on compact/tablet. */
-.editor__more-rename {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-  padding: 0.35rem 0.6rem 0.1rem;
-  font-size: 0.7rem;
-  color: var(--fg-muted);
-}
-.editor__more-rename input {
-  font: inherit;
-  font-size: 0.85rem;
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.4rem 0.5rem;
-}
-.editor__more-status {
-  padding: 0.1rem 0.6rem 0.2rem;
-  font-size: 0.7rem;
-  color: var(--fg-muted);
-}
 /* Phone: drop the non-essential save-status text (autosave is silent) and the
-   inline Size/Opacity strip (it's wide and forces the topbar to wrap to 3 rows;
-   both live in the brush-dynamics sheet, reachable from the sliders button). */
+   inline Size/Opacity strip (both live in the brush-dynamics sheet, reachable
+   from the sliders button). */
 @media (max-width: 600px) {
   .editor__save-status {
     display: none;
@@ -5353,50 +5396,6 @@ select.toolbar__fill-select {
   .editor__brushstrip {
     display: none;
   }
-}
-
-/* Topbar "More" overflow menu (compact). The trigger + popover reuse the
-   existing button / menu styling; only the dropdown position is bespoke. */
-.editor__more {
-  position: relative;
-  display: inline-flex;
-}
-.editor__more-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 60;
-  min-width: 12rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  padding: 0.35rem;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: 0 8px 24px var(--shadow);
-}
-.editor__more-menu button {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  width: 100%;
-  padding: 0.55rem 0.6rem;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.editor__more-menu button:hover {
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-.editor__more-menu hr {
-  border: none;
-  border-top: 1px solid var(--border);
-  margin: 0.25rem 0;
 }
 
 /* Shared backdrop behind compact drawers / sheets — tap to dismiss. */

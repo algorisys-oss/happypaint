@@ -156,7 +156,7 @@ const Docs: Component = () => {
             <strong>First drawing in 4 steps:</strong> (1) open the{' '}
             <em>gallery</em> and click <em>New drawing</em>; (2) pick a size
             (plus paper, colour depth and a background colour — or a transparent
-            canvas) and press <em>Create</em>; (3) choose a brush and color in the header and
+            canvas) and press <em>Create</em>; (3) choose a brush and color in the tool options row and
             paint with mouse, pen, or finger; (4) it autosaves — find it again in
             the gallery anytime.
           </p>
@@ -188,8 +188,8 @@ const Docs: Component = () => {
           </p>
           <p>
             <strong>About HappyPaint:</strong> the <em>About HappyPaint</em> link
-            in the gallery footer — or <em>View menu ▸ App ▸ About
-            HappyPaint</em> in the editor, or the <em>About</em> button in the{' '}
+            in the gallery footer — or <em>Help ▸ About HappyPaint</em> in the
+            editor, or the <em>About</em> button in the{' '}
             <em>?</em> Help dialog — opens a small panel with the running
             version (tap it to jump to <em>What’s new</em>), who built
             HappyPaint and who supports it, and
@@ -206,22 +206,60 @@ const Docs: Component = () => {
 
         <section id="workspace">
           <h2>Workspace</h2>
-          <Shot src="editor.png" alt="The HappyPaint editor" caption="The editor: header, floating tool dock, canvas, and layers panel." />
+          <Shot src="editor.png" alt="The HappyPaint editor" caption="The editor: menu bar, tool options, floating tool dock, canvas, and layers panel." />
           <ul>
             <li>
-              <strong>Header</strong> — document name, brush <em>Size</em> /{' '}
-              <em>Opacity</em>, color, brush dynamics, guides, image insert,
-              camera, reference window, layers toggle, adjustments, record,
-              save/export, View menu, theme, settings, and live zoom.
+              <strong>Menu bar</strong> (top row) — the logo (back to the
+              gallery), the document name, then the menus:{' '}
+              <em>File</em> (gallery, save, Google Drive, export, insert image,
+              paste image, camera), <em>Edit</em> (undo/redo, cut/copy/paste,
+              copy or cut to a new layer, fill, clear, Settings),{' '}
+              <em>View</em> (zoom and rotate, grayscale, print preview, fill
+              mode, guides, rulers, symmetry, scrollbars, every panel, recording
+              and replays, Zen mode, toolbar orientation, panel layout reset,
+              theme), <em>Image</em> (canvas size, merge visible, flatten),{' '}
+              <em>Layer</em> (new, duplicate, delete, group, merge down, clipping
+              mask, alpha lock, lock, layer style, masks, fill layers, convert
+              to paint), <em>Select</em> (all, deselect, invert, expand,
+              contract, smooth), <em>Adjust</em> (every filter by category) and{' '}
+              <em>Help</em> (shortcuts, tour, this manual, what's new, about).
+              Each item shows its shortcut. Click a title to open it; while one
+              is open, pointing at another title switches to it, and ← / →
+              move between menus. At the right: a red <em>● REC</em> chip while
+              recording (click it to stop), the save state and the zoom. On a
+              narrow screen the menus fold into one <em>☰</em> button.
             </li>
             <li>
-              <strong>Tool dock</strong> — a floating, draggable grid of drawing
-              tools. Drag the top handle to move it; double-click it (or the
+              <strong>Tool options</strong> (second row) — the colour swatches,
+              brush settings and guides first, then the brush (for painting
+              tools: brush, angle, stabilizer, pressure), then whatever the active tool offers — selection
+              mode and refine, fill tolerance and wash, transform buttons,
+              shape kinds, pen modes, gradient type, mixer and liquify
+              settings. It stays one line for every tool and scrolls sideways
+              (swipe, or the mouse wheel) when it runs out of room.
+            </li>
+            <li>
+              <strong>Tool dock</strong> — the drawing tools, pinned to the left
+              edge as a rail by default (their settings are in the tool options
+              row). Drag its top handle away from the edge to float it; double-click it (or the
               toggle) to flip vertical/horizontal; drag the dotted right-edge grip
               to change how many icon columns it shows. Drag it to the{' '}
               <strong>left or right screen edge to pin it as a rail</strong>{' '}
               (the canvas reflows around it); drag the handle away to float it
               again. Layout is remembered.
+            </li>
+            <li>
+              <strong>Side sliders</strong> — Procreate's sidebar beside the
+              canvas: brush <em>Size</em> on top, the eyedropper square,{' '}
+              <em>Opacity</em> below it, then undo and redo. Drag a slider (a
+              bubble shows the value); Size runs on a curve, so the small sizes
+              get most of the travel. The square picks one colour and goes back
+              to your tool. It stays put when you pan, zoom or rotate the
+              canvas; drag its grip to move it up or down (double-click the grip
+              to centre it). <em>View ▸ Sliders on the right</em> moves it for
+              left-handed painting, and <em>View ▸ Size &amp; opacity
+              sliders</em> (or Settings) hides it. For an exact number, use the
+              brush panel.
             </li>
             <li>
               <strong>Status bar</strong> — save state, active tool/brush, color,
@@ -344,7 +382,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'Zoom', v: 'Pinch, Ctrl/⌘+wheel, +/− keys, or the status-bar buttons (5%–6400%).' },
               { k: 'Pan', v: 'Two-finger drag, scroll wheel, the Pan tool (H), holding Space with any tool, or a middle-mouse drag.' },
-              { k: 'Scrollbars', v: 'On a desktop, thin bars along the bottom and right of the canvas appear once you zoom in past the window. The thumb shows where you are over the document: drag it to pan, or click the track to jump most of a screen that way. You can scroll a little past each edge, so any edge can be brought toward the middle. They work at any rotation and hide when the whole document fits. View menu → Scrollbars turns them off (remembered).' },
+              { k: 'Scrollbars', v: 'On a desktop, thin bars along the bottom and right of the canvas appear once you zoom in past the window. The thumb shows where you are over the document: drag it to pan, or click the track to jump most of a screen that way. You can scroll a little past each edge, so any edge can be brought toward the middle. They work at any rotation and hide when the whole document fits. View ▸ Scrollbars turns them off (remembered).' },
               { k: 'Rotate', v: 'Two-finger twist, Shift+wheel, Ctrl+[ / Ctrl+] (15° steps), or the status-bar dial. Snaps near 0/90/180/270°.' },
               { k: 'Fit / 100%', v: 'Quick pinch-in, or 0 (fit) and 1 (100%).' },
               { k: 'Reset rotation', v: '5, click the rotation dial, or double-click its degree label.' },
@@ -352,7 +390,7 @@ const Docs: Component = () => {
               { k: 'Print preview', v: 'View → Print preview (CMYK proof) shows your artwork as the press prints it: separated into C/M/Y/K inks with realistic (impure) ink colours and dot gain, then printed back. Colours the press can reach are left alone — a muted sky or a skin tone should barely move — and only genuinely unprintable ones shift, which is what makes the preview worth trusting. Saturated screen greens and blues are the ones that dull. Non-destructive: toggle it off and the screen is back to normal.' },
               { k: 'Proof options', v: 'Under Print preview, once it is on. Press names the press being simulated — the built-in generic coated model, or click to load your own .icc. Simulate paper white tints the whole preview with the stock’s own colour, and Simulate black ink shows ink black as the dark grey it really is instead of screen black. Both are off by default (as in other proofing apps): they make the preview look washed out, which reads as a broken preview rather than as information. Turn them on when you want the absolute rendering — what the printed sheet will look like next to your monitor.' },
               { k: 'Non-printable colours', v: 'View → Non-printable colours paints every pixel the press cannot reproduce in flat red — the gamut warning proofing apps show. Click again to tighten the threshold from ΔE 5 (visibly different) to ΔE 2 (strict), and once more to turn it off. It works with or without Print preview: the preview shows what a colour becomes, this shows where the press had to move it.' },
-              { k: 'View menu', v: 'The eye button in the header collects non-destructive toggles — Grayscale, Print preview (with its press and proof options), Non-printable colours, Fill mode, and Symmetry mirrors — for one-tap access on tablets (kept separate from Adjustments, which bakes pixels). Its guide section also toggles Rulers and canvas Scrollbars; its Panels group shows/hides Layers, Properties, Brush settings, Reference, Settings and Shortcuts & gestures; the Workspace group holds Zen mode and the toolbar orientation; and the App group at the end opens About HappyPaint.' },
+              { k: 'View menu', v: 'The menu bar\'s View menu holds everything that changes how you see the work, not the pixels: zoom and canvas rotation, Grayscale, Print preview (with its press and proof options), Non-printable colours and Fill mode; a Guides section (show guides, rulers, edit guides, measure, symmetry mirrors and their axis, scrollbars); a Panels section (Layers, Properties, Brush settings, Reference, Align & distribute, Animation); Capture (record, screen capture, replays); and Workspace (Zen mode, toolbar orientation, reset panel layout, theme). Pixel-changing filters are in Adjust.' },
               { k: 'Transparency', v: 'Transparent areas show a checkerboard so you can see the canvas bounds.' },
             ]}
           />
@@ -381,8 +419,8 @@ const Docs: Component = () => {
               { k: 'Move / Transform (V)', v: 'Repositions, scales, rotates and flips the whole layer — or just the selected pixels if there’s a selection. Corner handles scale uniformly, the side bars stretch one axis (Shift keeps the aspect ratio, Alt scales from the centre), the top handle rotates, and dragging a side handle past the far side mirrors. Shift while dragging the layer itself snaps the move to horizontal / vertical / 45°. Moving art past the edge of the canvas never deletes it: the part outside is kept (hidden) and comes back when you move the layer back, or when you make the canvas bigger. The transform box reaches out over it, so you can always see how big the layer really is. On a tablet, the Uniform and From centre buttons in the options row are the sticky, keyboard-free versions of Shift and Alt. The toolbar adds Flip H, Flip V, rotate ±15° and scale ±10% buttons, plus Distort & Warp modes (see Selections & transform). Enter applies, Esc reverts. Ctrl/⌘+T selects the tool in the installed app; in a browser tab that shortcut belongs to New Tab and cannot be intercepted, so use V.' },
               { k: 'Pan (H)', v: 'Drags the canvas around — no pixels are touched, so it works on any layer (including text and path layers, where painting is blocked). Hold Space with any tool for a temporary pan, or drag with the middle mouse button; the wheel and a two-finger drag pan too.' },
               { k: 'Smudge (S)', v: 'Picks up paint under the brush and drags it, smearing colors into each other (blending, soft shading, hair/fur). Strength sets how much it pulls. It smears with its own brush, the way Procreate’s Smudge does: pick a brush while Smudge is active and your painting brush is untouched. A soft brush blends softly, a hard brush drags a crisp edge, and a textured brush (Bristle, Chalk, Spatter…) leaves its texture in the smear. Pen pressure changes its size and strength as the brush’s pressure settings say.' },
-              { k: 'Mixer brush (Shift+B)', v: 'Photoshop’s Mixer Brush: it paints your colour AND picks up the colour already on the canvas, mixing the two as you drag (pigment-style, so blue into yellow goes green). Its options sit in the tool strip. The preset menu at the top holds Photoshop’s combinations — Dry, Moist, Wet and Very Wet, each with a light and heavy variant — and sets the three sliders in one pick; move a slider and it reads Custom. Wet is how much canvas colour it picks up and drags. Load is how much paint is on the brush; it runs out along the stroke. Mix is canvas colour vs your colour in what goes down (100 = all canvas). They belong to the tool, not the brush, so any brush can mix: its tip, size, opacity, hardness and pressure still apply, and a textured brush mixes with its texture. Keep colour (the pin) makes the brush hold the colour it picked up from one stroke to the next, like a dirty real brush. Picking a new colour, or Clean (the brush icon), loads fresh paint. With Keep colour off, every stroke starts clean. Load from the canvas: Alt-click (or press the swatch in the strip, then tap the canvas — the tablet way) and the brush loads the whole brush-sized area under it, not one colour, like Photoshop’s multi-colour load. Sample a gradient with a 100 px brush and the stroke paints that gradient back across its width. The swatch shows what the brush holds. It loads what you see (all layers), keeps the orientation it was taken in, and reloads at the start of every stroke — Photoshop’s “Load the brush after each stroke” — unless Keep colour is on. Picking a colour or Clean unloads it. Like Smudge, it keeps its own brush.' },
-              { k: 'Gradient', v: 'Drag a line to lay a gradient; the drag sets its direction and length, and anything past the end is solid. The tool strip has two dropdowns: what the drag makes, Pixels (painted into the layer) or Fill layer (an editable gradient layer, see Fill layers), and the shape: Linear ramps along the drag; Radial makes circles around where you started; Angle sweeps around the start point, beginning along the drag; Reflected mirrors the linear ramp behind the start point; Diamond makes a square on its corner, a corner pointing where you let go. Its colours are in the Colour panel, which shows a Gradient section while the tool is active (the sliders button in the tool strip opens it, wherever the panel is docked or floating). The stop bar: click it to add a stop, drag a stop to move it, double-click it or use the bin to delete it (a gradient keeps at least two). The diamonds above the bar are midpoints: drag one to move where its two colours are half and half, double-click it to centre it. Each stop takes its colour from the foreground (Fg, marked F on the handle), the background (Bg, marked B) or its own colour, and has its own opacity, so a stop at 0% fades out. Fg and Bg stops follow the header swatches, so X, which swaps them, flips the ramp. Presets: Foreground → Transparent and Foreground → Background are built in (the same two Photoshop puts first); + saves the current stops as a preset of your own, and × on one of yours deletes it. Presets and the current gradient are remembered between sessions. Reverse paints it the other way round without re-dragging. With a Gradient fill layer selected, the section and the tool strip edit that layer instead. Confined to the selection if one exists.' },
+              { k: 'Mixer brush (Shift+B)', v: 'Photoshop’s Mixer Brush: it paints your colour AND picks up the colour already on the canvas, mixing the two as you drag (pigment-style, so blue into yellow goes green). Its options sit in the tool options row. The preset menu at the top holds Photoshop’s combinations — Dry, Moist, Wet and Very Wet, each with a light and heavy variant — and sets the three sliders in one pick; move a slider and it reads Custom. Wet is how much canvas colour it picks up and drags. Load is how much paint is on the brush; it runs out along the stroke. Mix is canvas colour vs your colour in what goes down (100 = all canvas). They belong to the tool, not the brush, so any brush can mix: its tip, size, opacity, hardness and pressure still apply, and a textured brush mixes with its texture. Keep colour (the pin) makes the brush hold the colour it picked up from one stroke to the next, like a dirty real brush. Picking a new colour, or Clean (the brush icon), loads fresh paint. With Keep colour off, every stroke starts clean. Load from the canvas: Alt-click (or press the swatch in the strip, then tap the canvas — the tablet way) and the brush loads the whole brush-sized area under it, not one colour, like Photoshop’s multi-colour load. Sample a gradient with a 100 px brush and the stroke paints that gradient back across its width. The swatch shows what the brush holds. It loads what you see (all layers), keeps the orientation it was taken in, and reloads at the start of every stroke — Photoshop’s “Load the brush after each stroke” — unless Keep colour is on. Picking a colour or Clean unloads it. Like Smudge, it keeps its own brush.' },
+              { k: 'Gradient', v: 'Drag a line to lay a gradient; the drag sets its direction and length, and anything past the end is solid. The tool options row has two dropdowns: what the drag makes, Pixels (painted into the layer) or Fill layer (an editable gradient layer, see Fill layers), and the shape: Linear ramps along the drag; Radial makes circles around where you started; Angle sweeps around the start point, beginning along the drag; Reflected mirrors the linear ramp behind the start point; Diamond makes a square on its corner, a corner pointing where you let go. Its colours are in the Colour panel, which shows a Gradient section while the tool is active (the sliders button in the tool options row opens it, wherever the panel is docked or floating). The stop bar: click it to add a stop, drag a stop to move it, double-click it or use the bin to delete it (a gradient keeps at least two). The diamonds above the bar are midpoints: drag one to move where its two colours are half and half, double-click it to centre it. Each stop takes its colour from the foreground (Fg, marked F on the handle), the background (Bg, marked B) or its own colour, and has its own opacity, so a stop at 0% fades out. Fg and Bg stops follow the header swatches, so X, which swaps them, flips the ramp. Presets: Foreground → Transparent and Foreground → Background are built in (the same two Photoshop puts first); + saves the current stops as a preset of your own, and × on one of yours deletes it. Presets and the current gradient are remembered between sessions. Reverse paints it the other way round without re-dragging. With a Gradient fill layer selected, the section and the tool options row edit that layer instead. Confined to the selection if one exists.' },
               { k: 'Liquify', v: 'Warps existing pixels like wet paint — Push shoves them along the drag, Twirl swirls, Pinch/Expand pull in or push out, Reconstruct eases them back. Size sets the radius; Strength the intensity.' },
               { k: 'Text (T)', v: 'Editable, resolution-independent text layers (see the Text section).' },
               { k: 'Pen (P)', v: 'Draws editable vector paths (a path layer, re-strokeable with any brush). Two modes (the Anchor | Curve pill in the options row): Anchor — click to drop corner points, click-drag for smooth Bézier curves; Curvature — just tap a series of points and a smooth curve is fitted through them. Finish the path the same way in both modes: click back on the first point to close it, double-tap (or press Enter) to finish it open, Backspace removes the last point, Esc cancels. Options: Fill the closed path, Snap anchors to the grid/guides, Constrain handles to 45° (the keyboard-free stand-in for Shift), and a tablet edit mode (move / add / delete / corner⇄smooth points). Convert to paint layer to bake it to pixels.' },
@@ -403,7 +441,7 @@ const Docs: Component = () => {
             repeatedly along its path; <strong>dynamics</strong> (pressure, speed,
             tilt) modulate each stamp’s size, flow and shape. Brushes are just
             <strong> data presets</strong>, so every preset is a starting point you
-            can tune and save as your own. Open the brush panel from the header to
+            can tune and save as your own. Open the brush panel from the tool options row to
             adjust the active brush; the <strong>Library</strong> button holds all
             presets and your saved brushes.
           </p>
@@ -865,13 +903,13 @@ const Docs: Component = () => {
           <Shot src="color-picker.png" alt="Color picker" caption="Square / wheel / triangle / sliders color picker (draggable)." />
           <p>
             The current color is what the brush, fill, gradient and text paint
-            with. Open the picker from the header swatch; it floats and can be
+            with. Open the picker from the swatch in the tool options row; it floats and can be
             dragged out of the way (it then stays open while you paint). Several
             ways to choose, all editing the same color:
           </p>
           <h3>Foreground &amp; background</h3>
           <p>
-            The header shows two swatches, Photoshop-style: the{' '}
+            The tool options row shows two swatches, Photoshop-style: the{' '}
             <strong>foreground</strong> in front — the colour you actually paint
             with — and a <strong>background</strong> parked behind it. The
             background never paints; it is a place to keep the second colour you
@@ -992,7 +1030,7 @@ const Docs: Component = () => {
           <h2>Align &amp; distribute</h2>
           <p>
             Line several layers up with each other, or with the page. Open it
-            from <em>More (⋯ in the top bar) → Align &amp; distribute layers</em>;
+            from <em>View ▸ Align &amp; distribute</em>;
             it docks and tears off like any other panel.
           </p>
           <p>
@@ -1055,7 +1093,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Add', v: 'Layers panel ⋯ → Add adjustment layer… opens the kinds under the same categories as the Adjustments menu (Color, Blur, Distort, Pixelate, Stylize…) — open a category, then pick one to drop an adjustment layer above the active layer.' },
+              { k: 'Add', v: 'Layers panel ⋯ → Add adjustment layer… opens the kinds under the same categories as the Adjust menu (Color, Blur, Distort, Pixelate, Stylize…) — open a category, then pick one to drop an adjustment layer above the active layer.' },
               { k: 'Edit', v: 'Select the adjustment layer; its settings appear in the Properties panel (it opens when you add one; otherwise Edit settings… in the Layers panel footer, or double-click the layer\u2019s thumbnail). Drag to re-tune live (one undo step per drag).' },
               { k: 'Scope', v: 'By default it affects the whole stack below. Turn on its Clipping mask to scope the effect to just the layer beneath (and whatever else is clipped to it below the adjustment) — right out to its soft edges, and a blur or generator stays inside that layer.' },
               { k: 'Mask it', v: 'Add a mask to the adjustment layer and paint it to limit where the effect applies (e.g. brighten only a face).' },
@@ -1072,7 +1110,7 @@ const Docs: Component = () => {
             Ripple, Polar Coordinates, Mosaic, Crystallize, Halftone,
             Screentone, Emboss, Oil Paint, Wind, Chromatic Aberration, Bloom,
             Glitch. The generators (Lens Flare, Clouds…) and Line Art make a new layer instead,
-            so they are in the Adjustments menu only. You can’t paint on an
+            so they are in the Adjust menu only. You can’t paint on an
             adjustment layer (only on its mask).
           </p>
         </section>
@@ -1091,7 +1129,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'Solid Color', v: 'Starts in your foreground colour; Properties opens on it with a colour swatch and Use foreground colour. Double-click its thumbnail to get back there.' },
               { k: 'Pattern', v: 'Properties shows eight built-in patterns — Checker, Stripes, Dots, Grid, Brick, Crosshatch, Halftone, Canvas weave — drawn in two colours you choose (they start as your foreground and background). Import image… uses your own picture as the tile instead: it is scaled down to fit 512 px and kept inside the document, so the file carries it. Scale (10–1000%) and Angle turn and size the tiles; the round handle on the canvas is where the tiling starts — drag it to slide the pattern. An imported pattern takes a moment to appear after a document opens; merging, flattening or exporting waits until it has.' },
-              { k: 'Make a gradient one', v: 'Gradient tool with the tool strip’s output set to Fill layer: drag on the canvas, and the drag becomes a Gradient fill layer above the active layer. Or Layers panel ⋯ → New fill layer: Gradient, which spans the canvas. Either way it starts from the Gradient tool’s current shape, stops and Reverse, and the colours are copied in: a fill layer keeps its colours, it does not follow the swatches later.' },
+              { k: 'Make a gradient one', v: 'Gradient tool with the tool options row’s output set to Fill layer: drag on the canvas, and the drag becomes a Gradient fill layer above the active layer. Or Layers panel ⋯ → New fill layer: Gradient, which spans the canvas. Either way it starts from the Gradient tool’s current shape, stops and Reverse, and the colours are copied in: a fill layer keeps its colours, it does not follow the swatches later.' },
               { k: 'Selection', v: 'With a selection active, the new fill layer gets it as a mask (and the selection is used up), as in Photoshop.' },
               { k: 'Move its ends', v: 'Select the fill layer: its start and end show as handles on the canvas. Drag either one. With the Gradient tool active, a drag on empty canvas redraws the whole ramp. Each drag is one undo step.' },
               { k: 'Edit its colours', v: 'With the fill layer selected, the Colour panel’s Gradient section edits it: shape, stops, midpoints, opacity per stop, Reverse, presets. Double-click its thumbnail (or Edit gradient… in the Layers panel) to open the Colour panel on it. Fg / Bg on a stop copy the swatch colour once.' },
@@ -1138,7 +1176,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Add one', v: 'Pick a filter from the Adjustments menu (the wand) as usual, set it up with the live preview, then press Smart Filter instead of Apply. Several can stack on one layer.' },
+              { k: 'Add one', v: 'Pick a filter from the Adjust menu as usual, set it up with the live preview, then press Smart Filter instead of Apply. Several can stack on one layer.' },
               { k: 'Edit', v: 'Click the filter’s name under the layer: its settings open again with a live preview. Apply keeps the change (one undo step), Cancel puts it back.' },
               { k: 'Hide / show', v: 'The eye beside each filter. Undoable.' },
               { k: 'Order', v: 'The list reads like Photoshop’s: the top filter runs last. The arrows move a filter up (later) or down (earlier) — a blur before noise is not the same as noise before a blur.' },
@@ -1242,7 +1280,7 @@ const Docs: Component = () => {
             Smart Filter to keep it live on the layer (<a href="#smart-filters">smart filters</a>).
           </p>
           <p>
-            <strong>Two ways in:</strong> the <em>wand</em> in the tool strip, or
+            <strong>Two ways in:</strong> <em>Adjust</em> in the menu bar, or
             the Layers panel’s <em>⋯ → Adjustments</em> — the same menu, put
             where you are already working. Its twin in that ⋯ menu,{' '}
             <em>Add adjustment layer</em>, is the non-destructive version: the
@@ -1254,7 +1292,7 @@ const Docs: Component = () => {
             <strong>Color</strong>, <strong>Blur</strong>,{' '}
             <strong>Sharpen &amp; Noise</strong>, <strong>Distort</strong>,{' '}
             <strong>Pixelate</strong>, <strong>Stylize</strong> and{' '}
-            <strong>Render</strong> (the wand adds <strong>Effect lines</strong>)
+            <strong>Render</strong> (the menu bar's Adjust adds <strong>Effect lines</strong>)
             — so a filter is where you would look for it in Photoshop. Each
             category opens its effects in a side menu: hover with a mouse, tap
             with a finger or pen. The number beside a category is how many
@@ -1407,7 +1445,7 @@ const Docs: Component = () => {
           <p>
             Non-destructive overlays drawn above the canvas to help you align and
             construct — never part of the artwork or export. Open the{' '}
-            <strong>Guides</strong> popover from the header (it’s a movable,
+            <strong>Guides</strong> popover from the tool options row (it’s a movable,
             maximizable window). Everything here is saved with the drawing, so
             your setup is still there when you come back to it.
           </p>
@@ -1457,7 +1495,7 @@ const Docs: Component = () => {
           <h2>Images, camera &amp; reference</h2>
           <PropTable
             rows={[
-              { k: 'Insert image', v: 'Add a photo/PNG as a new layer — the header image button, drag-and-drop onto the canvas, or paste a clipboard image (Ctrl/⌘+V). It’s scaled to fit and centred.' },
+              { k: 'Insert image', v: 'Add a photo/PNG as a new layer — File ▸ Insert image…, the image button in the tool options row, drag-and-drop onto the canvas, or paste a clipboard image (Ctrl/⌘+V). It’s scaled to fit and centred.' },
               { k: 'New doc from photo', v: 'From the gallery, start a fresh document sized to an image.' },
               { k: 'Camera', v: 'Capture a photo from your device camera straight onto a layer (editor) or as a new document (gallery) — live preview, front/rear toggle. Needs camera permission on a secure (https) page.' },
               { k: 'Copy / cut / paste', v: 'Ctrl/⌘+C / X / V on the selection (or the whole layer) via an internal clipboard; paste a system image with Ctrl/⌘+V. The same four are buttons on the selection strip.' },
@@ -1471,7 +1509,7 @@ const Docs: Component = () => {
         <section id="generate">
           <h2>Procedural FX (Render)</h2>
           <p>
-            The <strong>Adjustments</strong> menu (wand) ends with a
+            The menu bar's <strong>Adjust</strong> menu ends with a
             <strong>Render</strong> section. <strong>Light Rays</strong> casts
             god rays from a light you place (click or drag on the canvas): only
             bright areas cast them, so a lit window throws shafts and dark shapes
@@ -1503,7 +1541,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Record', v: 'The Record button (header) logs every operation as you paint. Recording captures commands, not just frames, so replay is exact.' },
+              { k: 'Record', v: 'View ▸ Record drawing logs every operation as you paint; a red ● REC chip in the menu bar shows it is on (click it to stop). Recording captures commands, not just frames, so replay is exact.' },
               { k: 'Replay', v: 'Open Replays to play back, scrub the timeline, change speed, and restart.' },
               { k: 'Branch', v: 'Seek to any point and Branch to save that state as a new document — explore a different direction without losing the original.' },
               { k: 'Export', v: 'Save the time-lapse as MP4 (or WebM) or an animated GIF. A portable .happypaint-rec file stores the whole recording.' },
@@ -1515,7 +1553,7 @@ const Docs: Component = () => {
           <h2>Animation (flipbook)</h2>
           <p>
             Turn a document into a frame-by-frame animation. Open it from the
-            header <strong>⋯ menu → Animation</strong>. Each top-level layer
+            <strong>View ▸ Animation</strong> (or Shift + A). Each top-level layer
             becomes a <strong>frame</strong> (a layer <em>group</em> is a frame
             with sub-layers), bottom of the stack first. A timeline strip
             appears at the bottom; painting always lands on the current frame.
@@ -1568,7 +1606,7 @@ const Docs: Component = () => {
               { k: 'New area (canvas extension colour)', v: 'When the canvas GROWS, the exposed space is transparent by default. The "New area" picker \u2014 in the Canvas size dialog and in the options row while you drag the edges \u2014 fills it with the background or foreground colour, white or black instead, matching Photoshop\u2019s Canvas extension color. It only paints the BOTTOM layer, the one standing in for Photoshop\u2019s Background; every layer above it stays transparent out there, which is what you want when the layers above are line art.' },
               { k: 'Canvas size', v: 'Three ways to change the artboard without starting a new document, all one undo step and none of them resample the artwork. Type it: width, height and a 3×3 anchor deciding where the existing content sits in the new canvas. Drag it: “Drag the edges on canvas” puts handles on the canvas bounds — pull any edge or corner in to crop or out to add space, watch the live pixel readout, then Enter (or ✓) applies and Esc (or ✕) cancels. Or let the artwork decide: “Trim to artwork” (Photoshop’s Image ▸ Trim) opens the same drag session already set to the visible artwork’s bounds, so you see the crop before it happens — nudge any edge if you like, then ✓ (Enter) applies and ✕ (Esc) cancels. Trim looks at every visible layer, ignores layer masks (they only hide pixels — cropping what a mask could later reveal would be lossy), and says so rather than doing nothing when the artwork already fills the canvas. Cropping never throws art away: what falls outside a smaller canvas stays with its layer, out of sight, and a bigger canvas reveals it again.' },
               { k: 'Autosave', v: 'Every change saves to the browser (IndexedDB), debounced and flushed when you hide the tab. Offline-capable (PWA) — installable, works without a connection.' },
-              { k: '.happypaint', v: 'The portable document file: all layers, masks, groups, editable text, depth/DPI in one file. Save from the header, reopen from the gallery — the only format that preserves everything.' },
+              { k: '.happypaint', v: 'The portable document file: all layers, masks, groups, editable text, depth/DPI in one file. Save with File ▸ Save .happypaint, reopen from the gallery — the only format that preserves everything.' },
               { k: 'PSD', v: 'Export to Photoshop .psd (layers, groups, opacity, blend modes, clipping, masks — a switched-off mask stays switched off) and open .psd files from the gallery. Adjustment layers stay live both ways for Invert, Posterize, Threshold, Brightness/Contrast, Levels, Curves, Hue/Saturation and Gradient Map, as do Solid Color and Gradient fill layers; other adjustments come in flattened and go out as empty layers, and text and smart objects come in as pixels. Brightness/Contrast is rescaled to Photoshop’s ranges, and a gradient fill’s placement is stored to the nearest 1%. Layer styles go both ways as live layer effects (see Layer styles).' },
               { k: 'Netpbm (.ppm)', v: 'Open .ppm / .pgm / .pbm / .pnm images from the gallery (ASCII P1–P3 and binary P4–P6, 8- or 16-bit) — the image lands on its own layer above a white Background. You can also drop one on the canvas or use Insert image to add it as a layer in the current drawing, and Export → PPM writes an uncompressed portable pixmap (binary P6 or plain-text P3, flattened onto white — no transparency). Handy for graphics/CV tooling browsers can’t display natively.' },
               { k: 'Export image', v: 'Flatten to PNG (keeps transparency) or JPEG (smaller), at 25–200% scale, with the document DPI and an ICC colour profile embedded — other apps and print drivers know the exact size and colour space instead of assuming. Exports carry the surface you painted on: the paper’s tooth and any impasto relief are baked into the file, so a Rough or Linen drawing looks in the export the way it looks on canvas.' },
@@ -1583,15 +1621,15 @@ const Docs: Component = () => {
           <h2>Settings &amp; customization</h2>
           <PropTable
             rows={[
-              { k: 'Settings (gear · Ctrl + ,)', v: 'The gear on the right of the header opens Settings, as does Ctrl/Cmd + , from anywhere in the editor (the same chord closes it, and it is rebindable under Settings ▸ View). It is also in the ⋯ and View menus. The first section is configurable keyboard shortcuts, grouped as Tools, Brush, View and Animation — click an action to rebind it; duplicate combos are flagged; reset per-action or all.' },
+              { k: 'Settings (Ctrl + ,)', v: 'Edit ▸ Settings… opens Settings, as does Ctrl/Cmd + , from anywhere in the editor (the same chord closes it, and it is rebindable under Settings ▸ View). The first section is configurable keyboard shortcuts, grouped as Tools, Brush, View and Animation — click an action to rebind it; duplicate combos are flagged; reset per-action or all.' },
               { k: 'Brush cursor', v: 'Choose what follows the pointer while a paint tool is active: Ring (an outline at the brush’s size, following the tip shape), Crosshair (a small fixed cross at the exact centre), Ring + crosshair, or Dot. The crosshair earns its keep with a big soft brush, where a wide ring tells you the size but not precisely where the mark lands.' },
               { k: 'Follow brush shape', v: 'On by default: the ring is traced from the tip the brush actually stamps, so a leaf brush shows a leaf and a spatter brush shows its specks — the same idea as Photoshop’s brush-tip cursor. The outline sits at half coverage (the part of the dab that reads), which is why a very soft tip draws a little smaller than its nominal size. Round and square tips keep their exact geometric outline either way; turn it off to get a plain circle for every brush.' },
               { k: 'Cursor colour & thickness', v: 'Draw the cursor in the colour you’re painting with instead of the neutral outline — much easier to follow on a busy canvas, and it previews the colour. Thickness (1–4 px) fixes the other common complaint: a hairline outline disappears against a textured canvas or a mid-grey wash.' },
               { k: 'Undo steps', v: 'How far back Undo and Redo can go — 5 to 1000 steps, 200 by default. Every step keeps the pixels it changed, so a long history on a big canvas costs memory: drop the number if you are working huge and want it back, raise it if you like undoing your way out of a long detour. Steps can still be dropped sooner once they add up to the engine’s memory budget (~192 MB), and lowering the setting discards the oldest steps straight away. Each step keeps only the pixels it actually changed, so a stroke through a big painting costs a fraction of its tiles. Under the setting, a live readout shows how many steps are held and how much memory they use, and a warning appears if memory, not your step count, has started dropping old steps.' },
-              { k: 'Theme', v: 'Light / dark toggle in the header, remembered across sessions.' },
+              { k: 'Theme', v: 'View ▸ Light theme / Dark theme, remembered across sessions.' },
               { k: 'Tool dock layout', v: 'Drag to move, flip vertical/horizontal, and resize the column count — remembered.' },
               { k: 'Floating panels', v: 'The colour picker and Guides panel can be dragged out to float and stay open while you work; their positions persist.' },
-              { k: 'Help', v: 'Press ? (or the header help button) for the in-app shortcut & gesture reference at any time. Its Manual button opens this guide in a new tab, so you can read it beside your drawing.' },
+              { k: 'Help', v: 'Press ? (or Help ▸ Shortcuts & gestures) for the in-app shortcut & gesture reference at any time. Its Manual button opens this guide in a new tab, so you can read it beside your drawing.' },
             ]}
           />
         </section>
@@ -1626,7 +1664,7 @@ const Docs: Component = () => {
                   { k: 'Ctrl+Y', v: 'Grayscale value-check view.' },
                   { k: 'Tab', v: 'Zen mode (hide UI).' },
                   { k: 'Delete', v: 'Clear layer.' },
-                  { k: 'Ctrl + ,', v: 'Settings — rebind shortcuts, brush ceiling, cursor style, undo depth. The gear on the right of the header opens the same dialog.' },
+                  { k: 'Ctrl + ,', v: 'Settings — rebind shortcuts, brush ceiling, cursor style, undo depth. Edit ▸ Settings… opens the same dialog.' },
                   { k: '? ', v: 'Help / shortcut reference.' },
                 ]}
               />

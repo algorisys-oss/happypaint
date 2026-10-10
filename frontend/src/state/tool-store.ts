@@ -205,7 +205,12 @@ const [state, setState] = createStore<{
 
 export const toolState = state;
 
+/** The tool a one-shot eyedropper returns to (null = no one-shot pending). */
+let eyedropReturn: Tool | null = null;
+
 export function setTool(tool: Tool): void {
+  // Choosing any other tool abandons a pending one-shot pick.
+  if (tool !== 'eyedropper') eyedropReturn = null;
   // Brush / eraser / smudge each keep their own size + opacity — park the
   // outgoing tool's and adopt the incoming one's before the switch lands.
   syncBrushMemoryOnToolChange(state.tool, tool);
@@ -220,6 +225,33 @@ export function setTool(tool: Tool): void {
   // panel closed instead of inheriting a stale open state.
   setState('textPanelOpen', false);
   recordUiAction('tool.set', tool);
+}
+
+/**
+ * Procreate's side-bar square: the eyedropper for ONE pick, then back to the
+ * tool you were using (`endOneShotEyedropper`, on release). Pressing it again
+ * before picking cancels.
+ */
+export function startOneShotEyedropper(): void {
+  if (state.tool === 'eyedropper') {
+    const back = eyedropReturn;
+    if (back) setTool(back);
+    return;
+  }
+  const from = state.tool;
+  setTool('eyedropper');
+  eyedropReturn = from;
+}
+
+/** A pick landed: return from a one-shot eyedropper (no-op for the latched tool). */
+export function endOneShotEyedropper(): void {
+  const back = eyedropReturn;
+  if (back && state.tool === 'eyedropper') setTool(back);
+}
+
+/** Is a one-shot eyedropper pick pending? */
+export function oneShotEyedropperPending(): boolean {
+  return eyedropReturn !== null && state.tool === 'eyedropper';
 }
 
 /** Show/hide the floating Text options panel (without leaving the Text tool). */

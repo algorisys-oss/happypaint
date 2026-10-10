@@ -1,0 +1,147 @@
+/* Procreate-style sidebar: floats over the stage edge, vertically centred plus
+   the dragged offset. Fixed to the stage, not the canvas transform. */
+.side-sliders {
+  --side-w: 36px;
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  z-index: 26;
+  width: var(--side-w);
+  transform: translateY(calc(-50% + var(--side-offset, 0px)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 6px;
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  touch-action: none;
+  user-select: none;
+}
+
+.side-sliders--right {
+  left: auto;
+  right: 6px;
+}
+
+/* Rulers take 18px along the top and left edges (RULER_PX). */
+.side-sliders--rulers:not(.side-sliders--right) {
+  left: 24px;
+}
+
+.side-sliders__grip {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  color: var(--fg-muted);
+  cursor: grab;
+}
+.side-sliders__grip:active {
+  cursor: grabbing;
+}
+
+.side-sliders__track {
+  position: relative;
+  width: 14px;
+  height: 150px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+  cursor: ns-resize;
+  outline: none;
+}
+.side-sliders__track:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.side-sliders__fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
+}
+
+.side-sliders__thumb {
+  position: absolute;
+  left: 50%;
+  width: 22px;
+  height: 10px;
+  transform: translate(-50%, 50%);
+  border-radius: 5px;
+  background: var(--fg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+/* Value while dragging, beside the track on the canvas side. */
+.side-sliders__bubble {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 14px);
+  transform: translateY(-50%);
+  padding: 0.2rem 0.45rem;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--fg);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.side-sliders--right .side-sliders__bubble {
+  left: auto;
+  right: calc(100% + 14px);
+}
+
+/* Procreate's "modify" square. */
+.side-sliders__square {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.side-sliders__square.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.side-sliders__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.side-sliders__btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.side-sliders__btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Short screens: shorter tracks so the strip fits. */
+@media (max-height: 560px) {
+  .side-sliders__track {
+    height: 96px;
+  }
+}

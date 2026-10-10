@@ -13,7 +13,6 @@ import PinIcon from 'lucide-solid/icons/pin';
 import Grid3x3 from 'lucide-solid/icons/grid-3x3';
 import Crosshair from 'lucide-solid/icons/crosshair';
 import Eye from 'lucide-solid/icons/eye';
-import ImagePlus from 'lucide-solid/icons/image-plus';
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste';
 import ClipboardCopy from 'lucide-solid/icons/clipboard-copy';
 import Scissors from 'lucide-solid/icons/scissors';
@@ -262,16 +261,13 @@ import {
   setToolbarSize,
   toggleBrushPanel,
   toggleChrome,
-  toggleLayersPanel,
   toggleToolbarOrientation,
   uiState,
 } from '../../state/ui-store';
 import {
   copySelection,
   hasClipboard,
-  insertImageFile,
   pasteClipboard,
-  pasteImageFromSystem,
   selectionToLayer,
 } from '../../state/clipboard-store';
 import { setPathMenuAt } from '../../state/path-ops-store';
@@ -1641,6 +1637,8 @@ export const BrushPanelBody: Component = () => (
 
 const Toolbar: Component<{
   headerTools?: () => HTMLElement | undefined;
+  /** Row 2 of the header: where the active tool's options render. */
+  toolOptions?: () => HTMLElement | undefined;
   /** Document size, so the guides panel can drop a guide down the middle. */
   docWidth?: number;
   docHeight?: number;
@@ -2016,512 +2014,6 @@ const Toolbar: Component<{
         </button>
       </div>
 
-      <Show when={toolState.tool === 'shape'}>
-        <div class="toolbar__group" role="group" aria-label="Shape options">
-          {/* One of four shapes is always chosen, so this is a segmented radio
-              group like the Pen's mode switch — not four independent toggles. */}
-          <div class="toolbar__seg" role="radiogroup" aria-label="Shape">
-            <button
-              class="button button--icon"
-              classList={{ 'is-active': toolState.shapeKind === 'line' }}
-              role="radio"
-              aria-checked={toolState.shapeKind === 'line'}
-              data-tip="Line — drag end to end; Shift snaps to 45°, Alt grows it both ways from the press"
-              aria-label="Line"
-              onClick={() => setShapeKind('line')}
-            >
-              <Slash size={ICON_SIZE} />
-            </button>
-            <button
-              class="button button--icon"
-              classList={{ 'is-active': toolState.shapeKind === 'ellipse' }}
-              role="radio"
-              aria-checked={toolState.shapeKind === 'ellipse'}
-              data-tip="Ellipse — drag out its box; Shift makes a circle, Alt draws from the centre"
-              aria-label="Ellipse"
-              onClick={() => setShapeKind('ellipse')}
-            >
-              <Circle size={ICON_SIZE} />
-            </button>
-            <button
-              class="button button--icon"
-              classList={{ 'is-active': toolState.shapeKind === 'rect' }}
-              role="radio"
-              aria-checked={toolState.shapeKind === 'rect'}
-              data-tip="Rectangle — drag out its box; Shift makes a square, Alt draws from the centre. Turn it with the rotate handle after"
-              aria-label="Rectangle"
-              onClick={() => setShapeKind('rect')}
-            >
-              <Square size={ICON_SIZE} />
-            </button>
-            <button
-              class="button button--icon"
-              classList={{ 'is-active': toolState.shapeKind === 'polygon' }}
-              role="radio"
-              aria-checked={toolState.shapeKind === 'polygon'}
-              data-tip="Regular polygon — drag out from the centre; the drag angle spins it, Shift snaps that to 15°"
-              aria-label="Regular polygon"
-              onClick={() => setShapeKind('polygon')}
-            >
-              <Hexagon size={ICON_SIZE} />
-            </button>
-          </div>
-          <Show when={toolState.shapeKind === 'polygon'}>
-            <label class="toolbar__control" data-tip="How many sides the polygon has (3–12)">
-              Sides
-              <input
-                class="toolbar__value toolbar__value--edit"
-                type="number"
-                min={MIN_SIDES}
-                max={MAX_SIDES}
-                step="1"
-                value={toolState.shapeSides}
-                aria-label="Polygon sides"
-                onInput={(e) => setShapeSides(Number(e.currentTarget.value))}
-              />
-            </label>
-          </Show>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.shapeFill }}
-            data-tip="Fill — fill the shape with the current colour, under the outline (a line encloses nothing, so it is unaffected)"
-            aria-label="Fill the shape"
-            onClick={() => toggleShapeFill()}
-          >
-            <PaintBucket size={ICON_SIZE} />
-          </button>
-        </div>
-      </Show>
-
-      {/* Panel (manga) options. The grid presets used to live in the Layers
-          panel header, where they had nothing to do with layers and crowded
-          out the controls that did (artist feedback round 11). Here they show
-          only while the Panel tool is picked, so they cost nothing the rest of
-          the time — and they sit beside the drag-to-draw half of the same
-          tool. `createPanelGrid` is unchanged (docs/manga-spec.md P6). */}
-      <Show when={toolState.tool === 'panel'}>
-        <div class="toolbar__group" role="group" aria-label="Panel layout">
-          <span class="toolbar__label">Grid</span>
-          <div class="toolbar__seg">
-            <For each={PANEL_LAYOUTS}>
-              {(l) => (
-                <button
-                  class="button button--icon toolbar__panel-grid"
-                  data-tip={l.tip}
-                  aria-label={l.tip}
-                  onClick={() => createPanelGrid(l.rows, l.cols)}
-                >
-                  {l.rows}×{l.cols}
-                </button>
-              )}
-            </For>
-          </div>
-        </div>
-      </Show>
-
-      <Show when={toolState.tool === 'pen'}>
-        <div class="toolbar__group" role="group" aria-label="Pen options">
-          {/* Photoshop's Shape / Path / Pixels (round 21): what a finished path
-              becomes. Same dropdown as theirs, so the vocabulary carries over. */}
-          <select
-            class="brush-panel__select"
-            value={toolState.penOutput}
-            title="What a finished path becomes — Shape: an editable path layer drawn with the brush (and fill). Path: an editable path with no stroke, for Make Selection / Fill / Stroke Path. Pixels: painted straight onto the active layer"
-            aria-label="Pen output"
-            onChange={(e) => setPenOutput(e.currentTarget.value as PenOutput)}
-          >
-            <option value="shape">Shape</option>
-            <option value="path">Path</option>
-            <option value="pixels">Pixels</option>
-          </select>
-          {/* Pen vs Curvature is a mutually-exclusive mode — render as a joined
-              segmented control so the always-on selection reads as "one of two
-              modes", not a stuck toggle. */}
-          <div class="toolbar__seg" role="radiogroup" aria-label="Pen mode">
-            <button
-              class="button button--icon"
-              classList={{ 'is-active': toolState.penMode === 'pen' }}
-              role="radio"
-              aria-checked={toolState.penMode === 'pen'}
-              data-tip="Pen — place anchor points (click = corner, click-drag = curve)"
-              aria-label="Pen mode"
-              onClick={() => setPenMode('pen')}
-            >
-              <Waypoints size={ICON_SIZE} />
-            </button>
-            <button
-              class="button button--icon"
-              classList={{ 'is-active': toolState.penMode === 'curvature' }}
-              role="radio"
-              aria-checked={toolState.penMode === 'curvature'}
-              data-tip="Curvature — tap through points and a smooth curve is fitted through them; tap the first point to close, double-tap or Enter to finish open"
-              aria-label="Curvature mode"
-              onClick={() => setPenMode('curvature')}
-            >
-              <Spline size={ICON_SIZE} />
-            </button>
-          </div>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.penConstrain }}
-            data-tip="Clock method — constrain handles to 45°, keyboard-free (the stand-in for Shift; also: hold a second finger while dragging)"
-            aria-label="Constrain handles to 45°"
-            onClick={() => togglePenConstrain()}
-          >
-            <Triangle size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.penFill }}
-            data-tip="Fill — fill the closed path with the current colour (implies closing the shape; the fill sits under the stroke)"
-            aria-label="Fill closed path"
-            onClick={() => togglePenFill()}
-          >
-            <PaintBucket size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.penSnap }}
-            data-tip="Snap — pull new anchors to the grid, the H/V axes, and nearby existing points"
-            aria-label="Snap anchors to grid/guides"
-            onClick={() => togglePenSnap()}
-          >
-            <Magnet size={ICON_SIZE} />
-          </button>
-          <select
-            class="brush-panel__select"
-            value={toolState.penEditMode}
-            title="Tablet edit mode — keyboard-free editing of an existing path (desktop Alt/Cmd still work)"
-            aria-label="Pen edit mode"
-            onChange={(e) =>
-              setPenEditMode(e.currentTarget.value as 'normal' | 'insert' | 'delete' | 'convert')
-            }
-          >
-            <option value="normal">Edit: Move</option>
-            <option value="insert">Edit: Add pt</option>
-            <option value="delete">Edit: Delete pt</option>
-            <option value="convert">Edit: Corner⇄Smooth</option>
-          </select>
-          <button
-            class="button"
-            data-tip="Path operations — Make Selection, Fill Path, Stroke Path, Create Vector Mask, Free Transform, Delete (also: right-click the canvas)"
-            aria-label="Path operations"
-            aria-haspopup="menu"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setPathMenuAt({ x: r.left, y: r.bottom + 4 });
-            }}
-          >
-            Path ▾
-          </button>
-        </div>
-      </Show>
-
-      <Show when={toolState.tool === 'liquify'}>
-        <div class="toolbar__group" role="group" aria-label="Liquify">
-          <select
-            class="brush-panel__select"
-            value={toolState.liquifyMode}
-            onChange={(e) => setLiquifyMode(e.currentTarget.value as LiquifyMode)}
-          >
-            <option value="push">Push</option>
-            <option value="twirl-left">Twirl Left</option>
-            <option value="twirl-right">Twirl Right</option>
-            <option value="pinch">Pinch</option>
-            <option value="expand">Expand</option>
-            <option value="reconstruct">Reconstruct</option>
-          </select>
-          <label class="toolbar__control" data-tip="Liquify strength">
-            Strength
-            <input
-              type="range"
-              min="1"
-              max="100"
-              value={Math.round(toolState.liquifyStrength * 100)}
-              onInput={(e) => setLiquifyStrength(Number(e.currentTarget.value) / 100)}
-            />
-            <span class="toolbar__value">{Math.round(toolState.liquifyStrength * 100)}</span>
-          </label>
-        </div>
-      </Show>
-
-      <Show when={toolState.tool === 'smudge'}>
-        <div class="toolbar__group" role="group" aria-label="Smudge">
-          <label class="toolbar__control" data-tip="Smudge strength">
-            Strength
-            <input
-              type="range"
-              min="1"
-              max="100"
-              value={Math.round(toolState.smudgeStrength * 100)}
-              onInput={(e) => setSmudgeStrength(Number(e.currentTarget.value) / 100)}
-            />
-            <span class="toolbar__value">{Math.round(toolState.smudgeStrength * 100)}</span>
-          </label>
-        </div>
-      </Show>
-
-      {/* Mixer brush (Photoshop's Mixer Brush options): the TOOL's paint
-          settings, applied over whichever brush is loaded. */}
-      <Show when={toolState.tool === 'mixer'}>
-        <div class="toolbar__group" role="group" aria-label="Mixer brush">
-          {/* Photoshop's Wet/Load/Mix combinations (round 20). It only sets
-              the three sliders below; move one and the menu reads Custom. */}
-          <select
-            class="brush-panel__select toolbar__fill-select"
-            aria-label="Mixer preset"
-            data-tip="Mixer preset — Photoshop's Dry / Moist / Wet / Very Wet combinations of Wet, Load and Mix"
-            value={mixerPresetId(toolState.mixerWet, toolState.mixerLoad, toolState.mixerMix)}
-            onChange={(e) => {
-              const p = MIXER_PRESETS.find((q) => q.id === e.currentTarget.value);
-              if (!p) return;
-              setMixerWet(p.wet);
-              setMixerLoad(p.load);
-              setMixerMix(p.mix);
-            }}
-          >
-            <option value="custom">Custom</option>
-            <For each={MIXER_PRESET_GROUPS}>
-              {(g) => (
-                <optgroup label={g.label}>
-                  <For each={g.presets}>{(p) => <option value={p.id}>{p.label}</option>}</For>
-                </optgroup>
-              )}
-            </For>
-          </select>
-          <label class="toolbar__control" data-tip="Wet — how much of the canvas colour the brush picks up and drags (0 = none)">
-            Wet
-            <input
-              type="range"
-              min="0"
-              max="100"
-              value={Math.round(toolState.mixerWet * 100)}
-              onInput={(e) => setMixerWet(Number(e.currentTarget.value) / 100)}
-            />
-            <span class="toolbar__value">{Math.round(toolState.mixerWet * 100)}</span>
-          </label>
-          <label class="toolbar__control" data-tip="Load — how much paint is on the brush; it runs out along the stroke">
-            Load
-            <input
-              type="range"
-              min="1"
-              max="100"
-              value={Math.round(toolState.mixerLoad * 100)}
-              onInput={(e) => setMixerLoad(Number(e.currentTarget.value) / 100)}
-            />
-            <span class="toolbar__value">{Math.round(toolState.mixerLoad * 100)}</span>
-          </label>
-          <label class="toolbar__control" data-tip="Mix — canvas colour vs brush colour in what goes down (100 = all canvas)">
-            Mix
-            <input
-              type="range"
-              min="0"
-              max="100"
-              value={Math.round(toolState.mixerMix * 100)}
-              onInput={(e) => setMixerMix(Number(e.currentTarget.value) / 100)}
-            />
-            <span class="toolbar__value">{Math.round(toolState.mixerMix * 100)}</span>
-          </label>
-          {/* What the brush is loaded with (round 20): the Alt-click patch, or
-              the flat colour. Pressing it arms "tap the canvas to load" —
-              the Alt-click for a tablet with no keyboard. */}
-          <button
-            class="button button--icon toolbar__mixer-load"
-            classList={{ 'is-active': toolState.mixerSampleArmed }}
-            aria-pressed={toolState.mixerSampleArmed}
-            data-tip={
-              toolState.mixerPatch
-                ? 'Brush loaded with a patch from the canvas. Press, then tap the canvas (or Alt-click) to load another; pick a colour or Clean to unload'
-                : 'Load from canvas — press, then tap the canvas (or Alt-click) to load the brush with the whole area under it, not one colour'
-            }
-            aria-label="Load the brush from the canvas"
-            onClick={() => setMixerSampleArmed(!toolState.mixerSampleArmed)}
-          >
-            <span
-              class="toolbar__mixer-swatch"
-              style={
-                toolState.mixerPatch
-                  ? { 'background-image': `url(${toolState.mixerPatch})` }
-                  : { 'background-color': currentHex() }
-              }
-            />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.mixerKeep }}
-            aria-pressed={toolState.mixerKeep}
-            data-tip="Keep colour — the brush holds the colour it picked up from one stroke to the next (a new colour, or Clean, loads fresh paint). Off = clean, freshly loaded every stroke (Photoshop's Load the brush after each stroke), from the loaded patch if there is one"
-            aria-label="Keep picked-up colour between strokes"
-            onClick={() => setMixerKeep(!toolState.mixerKeep)}
-          >
-            <Pin size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Clean — the next stroke starts with fresh paint"
-            aria-label="Clean the mixer brush"
-            onClick={() => cleanMixerBrush()}
-          >
-            <BrushCleaning size={ICON_SIZE} />
-          </button>
-        </div>
-      </Show>
-
-      {/* Canvas-resize session (v0.173.0): drag the edges on the canvas, read
-          the pending size here, apply or cancel. Shown for every tool — it is a
-          document operation, not a tool. */}
-      <Show when={canvasResizeState.active}>
-        <div class="toolbar__group" role="group" aria-label="Resize canvas">
-          <span class="toolbar__control" data-tip="Drag the handles on the canvas to expand or contract it">
-            Canvas
-            <span class="toolbar__value">
-              {Math.round(canvasResizeState.rect.width)} × {Math.round(canvasResizeState.rect.height)}
-            </span>
-          </span>
-          {/* The extension colour has to be reachable HERE, not only in the
-              dialog the session was started from — otherwise the only way to
-              change it is to cancel the drag and start again. */}
-          <select
-            class="brush-panel__select toolbar__fill-select"
-            aria-label="Colour for the newly exposed canvas area"
-            data-tip="What fills the area a grown canvas exposes (bottom layer only)"
-            value={canvasResizeState.extendColor}
-            onChange={(e) => setCanvasExtendColor(e.currentTarget.value as CanvasExtendColor)}
-          >
-            <For each={CANVAS_EXTEND_CHOICES}>{(c) => <option value={c.id}>{c.label}</option>}</For>
-          </select>
-          <button
-            class="button button--icon"
-            data-tip="Apply the new canvas size (Enter)"
-            aria-label="Apply canvas resize"
-            onClick={() => applyCanvasResize()}
-          >
-            <Check size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Cancel — leave the canvas as it was (Esc)"
-            aria-label="Cancel canvas resize"
-            onClick={() => cancelCanvasResize()}
-          >
-            <X size={ICON_SIZE} />
-          </button>
-        </div>
-      </Show>
-
-      <Show when={toolState.tool === 'move'}>
-        <div class="toolbar__group" role="group" aria-label="Transform">
-          <button
-            class="button button--icon"
-            data-tip="Flip horizontal — mirror the layer or selection left/right"
-            aria-label="Flip horizontal"
-            onClick={() => transformFlip('x')}
-          >
-            <FlipHorizontal size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Flip vertical — mirror the layer or selection up/down"
-            aria-label="Flip vertical"
-            onClick={() => transformFlip('y')}
-          >
-            <FlipVertical size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Rotate left 15°"
-            aria-label="Rotate left"
-            onClick={() => transformRotate((-15 * Math.PI) / 180)}
-          >
-            <RotateCcw size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Rotate right 15°"
-            aria-label="Rotate right"
-            onClick={() => transformRotate((15 * Math.PI) / 180)}
-          >
-            <RotateCw size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Scale down"
-            aria-label="Scale down"
-            onClick={() => transformScale(1 / 1.1)}
-          >
-            <ZoomOut size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Scale up"
-            aria-label="Scale up"
-            onClick={() => transformScale(1.1)}
-          >
-            <ZoomIn size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.transformUniform }}
-            data-tip="Uniform — side handles keep the aspect ratio (Shift inverts it)"
-            aria-label="Uniform scale"
-            aria-pressed={toolState.transformUniform}
-            onClick={() => toggleTransformUniform()}
-          >
-            <Proportions size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': toolState.transformFromCenter }}
-            data-tip="From centre — handles scale about the box centre (Alt inverts it)"
-            aria-label="Scale from centre"
-            aria-pressed={toolState.transformFromCenter}
-            onClick={() => toggleTransformFromCenter()}
-          >
-            <DotSquare size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': documentState.distortMode }}
-            data-tip="Distort — drag the 4 corners freely (perspective)"
-            aria-label="Distort"
-            aria-pressed={documentState.distortMode}
-            disabled={!documentState.transformPending}
-            onClick={() => setDistortMode(true)}
-          >
-            <Frame size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': documentState.warpMode }}
-            data-tip="Warp — bend the content with a mesh"
-            aria-label="Warp"
-            aria-pressed={documentState.warpMode}
-            disabled={!documentState.transformPending}
-            onClick={() => setWarpMode(true)}
-          >
-            <Grid3x3 size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Apply transform (Enter)"
-            aria-label="Apply transform"
-            disabled={!documentState.transformPending}
-            onClick={() => transformApply()}
-          >
-            <Check size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Cancel transform (Esc)"
-            aria-label="Cancel transform"
-            disabled={!documentState.transformPending}
-            onClick={() => transformCancel()}
-          >
-            <X size={ICON_SIZE} />
-          </button>
-        </div>
-      </Show>
-
       <div class="toolbar__group" role="group" aria-label="Selection">
         <button
           class="button button--icon"
@@ -2570,422 +2062,30 @@ const Toolbar: Component<{
         </button>
       </div>
 
-      {/* Boolean mode every selection tool commits with. Shift/Alt still
-          override it per-gesture; these buttons exist because a pen-only
-          tablet has no modifiers to hold (artist feedback round 10). */}
-      <Show when={isSelectTool(toolState.tool)}>
-        <div class="toolbar__group" role="group" aria-label="Selection mode">
-          <For each={SELECT_MODES}>
-            {(m) => (
-              <button
-                class="button button--icon"
-                classList={{ 'is-active': toolState.selectMode === m.id }}
-                data-tip={m.tip}
-                aria-label={m.label}
-                aria-pressed={toolState.selectMode === m.id}
-                onClick={() => setSelectMode(m.id)}
-              >
-                {m.icon()}
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
-
-      <Show when={toolState.tool === 'select-wand'}>
-        <label class="toolbar__control" data-tip="Magic-wand colour tolerance">
-          Tolerance
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(toolState.selectTolerance * 100)}
-            onInput={(e) => setSelectTolerance(Number(e.currentTarget.value) / 100)}
-          />
-          <span class="toolbar__value">{Math.round(toolState.selectTolerance * 100)}</span>
-        </label>
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.selectContiguous }}
-          data-tip={
-            toolState.selectContiguous
-              ? 'Contiguous — only the connected region (tap to select all matching pixels)'
-              : 'Global — every matching pixel (tap for connected region only)'
-          }
-          aria-label="Toggle contiguous"
-          aria-pressed={toolState.selectContiguous}
-          onClick={() => toggleSelectContiguous()}
-        >
-          {toolState.selectContiguous ? <Workflow size={ICON_SIZE} /> : <Grid2x2 size={ICON_SIZE} />}
-        </button>
-        {/* Photoshop's "Sample All Layers": match what you see, not just the
-            active layer (v0.194.0). */}
-        <button
-          class="button button--icon"
-          classList={{ 'is-active': toolState.selectSampleAll }}
-          data-tip={
-            toolState.selectSampleAll
-              ? 'Sample all layers — matching the visible picture (tap for the active layer only)'
-              : 'Active layer only (tap to sample all layers, as you see them)'
-          }
-          aria-label="Sample all layers"
-          aria-pressed={toolState.selectSampleAll}
-          onClick={() => toggleSelectSampleAll()}
-        >
-          <Layers size={ICON_SIZE} />
-        </button>
-      </Show>
-
-      {/* Gradient — the shape as a labeled dropdown (the old three bare icons
-          "blended into" the brush strip, round 25), Reverse, and Options, which
-          brings up the Colour panel where the stops and presets live. */}
-      <Show when={toolState.tool === 'gradient'}>
-        <div class="toolbar__group" role="group" aria-label="Gradient">
-          {/* A full row of the rail, truncating rather than overhanging the
-              canvas (the toolbar__fill-select rule; v0.171.3's trap). */}
-          {/* Photoshop's Classic | Live: paint into the layer, or make an
-              editable Gradient fill layer. */}
-          <select
-            class="brush-panel__select toolbar__fill-select"
-            value={toolState.gradientOutput}
-            title="Pixels: paint the gradient into the layer. Fill layer: make a Gradient fill layer whose ends, stops and shape stay editable"
-            aria-label="Gradient output"
-            onChange={(e) => setGradientOutput(e.currentTarget.value as GradientOutput)}
-          >
-            <option value="pixels">Pixels</option>
-            <option value="fill">Fill layer</option>
-          </select>
-          <select
-            class="brush-panel__select toolbar__fill-select"
-            value={gradientTarget().shape}
-            title="Gradient shape — Linear, Radial, Angle, Reflected or Diamond (edits the selected Gradient fill layer, if any)"
-            aria-label="Gradient shape"
-            onChange={(e) => gradientTarget().setShape(e.currentTarget.value as GradientShape)}
-          >
-            <For each={GRADIENT_SHAPES}>
-              {(shape) => <option value={shape}>{GRADIENT_SHAPE_LABELS[shape]}</option>}
-            </For>
-          </select>
+      {/* Undo / redo live on the side sliders (Procreate's sidebar); the rail
+          carries them only when that strip is turned off. */}
+      <Show when={!settingsState.sideSliders}>
+        <div class="toolbar__group" role="group" aria-label="History">
           <button
             class="button button--icon"
-            classList={{ 'is-active': gradientTarget().reverse }}
-            data-tip="Reverse — paint the gradient the other way round"
-            aria-label="Reverse the gradient"
-            aria-pressed={gradientTarget().reverse}
-            onClick={() => gradientTarget().toggleReverse()}
+            data-tip="Undo (Ctrl+Z · two-finger tap)"
+            aria-label="Undo"
+            disabled={!historyState.canUndo}
+            onClick={() => undo()}
           >
-            <ArrowLeftRight size={ICON_SIZE} />
+            <Undo2 size={ICON_SIZE} />
           </button>
           <button
             class="button button--icon"
-            data-tip="Gradient options — stops, colours and presets, in the Colour panel"
-            aria-label="Gradient options"
-            onClick={() => revealColorPanel()}
+            data-tip="Redo (Ctrl+Shift+Z · three-finger tap)"
+            aria-label="Redo"
+            disabled={!historyState.canRedo}
+            onClick={() => redo()}
           >
-            <SlidersHorizontal size={ICON_SIZE} />
+            <Redo2 size={ICON_SIZE} />
           </button>
         </div>
       </Show>
-
-      <Show when={toolState.tool === 'fill'}>
-        <label class="toolbar__control" data-tip="Fill tolerance">
-          Tolerance
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={Math.round(toolState.fillTolerance * 100)}
-            onInput={(e) => setFillTolerance(Number(e.currentTarget.value) / 100)}
-          />
-          <span class="toolbar__value">{Math.round(toolState.fillTolerance * 100)}</span>
-        </label>
-        <label class="toolbar__control" data-tip="Fill with a screentone layer instead of colour">
-          <input
-            type="checkbox"
-            checked={toolState.fillTone}
-            onChange={(e) => toggleFillTone(e.currentTarget.checked)}
-          />
-          Tone
-        </label>
-        <label class="toolbar__control" data-tip="Flood a watercolour wash that spreads from where you tap, then blooms and dries">
-          <input
-            type="checkbox"
-            checked={toolState.fillWash}
-            onChange={(e) => toggleFillWash(e.currentTarget.checked)}
-          />
-          Wash
-        </label>
-        <Show when={toolState.fillWash}>
-          {(() => {
-            const slider = (key: 'water' | 'pigment' | 'grade' | 'soft' | 'speed', label: string, tip: string) => (
-              <label class="toolbar__control" data-tip={tip}>
-                {label}
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  aria-label={`Wash ${label.toLowerCase()}`}
-                  value={Math.round(toolState.wash[key] * 100)}
-                  onInput={(e) => setWash({ [key]: Number(e.currentTarget.value) / 100 })}
-                />
-                <span class="toolbar__value">{Math.round(toolState.wash[key] * 100)}</span>
-              </label>
-            );
-            return (
-              <>
-                <label class="toolbar__control" data-tip="Wet the area with clear water, then paint into it wet-in-wet: colour blooms across the wet area and stops at its edge">
-                  <input
-                    type="checkbox"
-                    checked={toolState.wash.waterOnly}
-                    onChange={(e) => setWash({ waterOnly: e.currentTarget.checked })}
-                  />
-                  Water only
-                </label>
-                {slider('water', 'Water', 'How wet the wash is: wetter spreads and blooms more')}
-                <Show when={!toolState.wash.waterOnly}>
-                  {slider('pigment', 'Pigment', 'How strong the colour is at the tap')}
-                  {slider('grade', 'Graded', 'Fade the wash out towards the far side of the area (a graded wash)')}
-                </Show>
-                {slider('soft', 'Soft', 'Feather the wash inside the edge of the area')}
-                {slider('speed', 'Speed', 'How fast the wash spreads')}
-                <label class="toolbar__control" data-tip="Find the area in everything you can see (line art on another layer), not only this layer">
-                  <input
-                    type="checkbox"
-                    checked={toolState.wash.sampleAll}
-                    onChange={(e) => setWash({ sampleAll: e.currentTarget.checked })}
-                  />
-                  All layers
-                </label>
-              </>
-            );
-          })()}
-        </Show>
-      </Show>
-
-      <Show when={isSelectTool(toolState.tool) || selectionState.active}>
-        <div class="toolbar__group" role="group" aria-label="Selection">
-          <button
-            class="button button--icon"
-            data-tip="Select all (Ctrl+A)"
-            aria-label="Select all"
-            onClick={() => selectAll()}
-          >
-            <BoxSelect size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Invert selection (Ctrl+Shift+I)"
-            aria-label="Invert selection"
-            disabled={!selectionState.active}
-            onClick={() => invertSelection()}
-          >
-            <Contrast size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip={`Expand selection by ${selectionState.refineAmount}px`}
-            aria-label="Expand selection"
-            disabled={!selectionState.active}
-            onClick={() => expandSelection()}
-          >
-            <Expand size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip={`Contract selection by ${selectionState.refineAmount}px`}
-            aria-label="Contract selection"
-            disabled={!selectionState.active}
-            onClick={() => contractSelection()}
-          >
-            <Shrink size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip={`Smooth selection by ${selectionState.refineAmount}px`}
-            aria-label="Smooth selection"
-            disabled={!selectionState.active}
-            onClick={() => smoothSelectionByAmount()}
-          >
-            <Waves size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Deselect (Ctrl+D)"
-            aria-label="Deselect"
-            disabled={!selectionState.active}
-            onClick={() => clearSelection()}
-          >
-            <X size={ICON_SIZE} />
-          </button>
-          {/* Photoshop's Select › Save / Load Selection (v0.194.0): named
-              selections kept with the document. */}
-          <button
-            class="button button--icon"
-            data-tip="Save selection — keep it under a name, with this document"
-            aria-label="Save selection"
-            disabled={!selectionState.active}
-            onClick={async () => {
-              const name = await askText({
-                title: 'Save selection as',
-                initial: `Selection ${selectionState.saved.length + 1}`,
-                confirmLabel: 'Save',
-              });
-              if (!name) return;
-              const r = saveSelection(name);
-              if (r === 'too-detailed') flashNotice('That selection is too detailed to save');
-              else if (r === 'ok') flashNotice(`Saved “${name}”`);
-            }}
-          >
-            <BookmarkPlus size={ICON_SIZE} />
-          </button>
-          <button
-            ref={savedSelBtn}
-            class="button button--icon"
-            classList={{ 'is-active': savedSelOpen() }}
-            data-tip="Saved selections — load one (with the New / Add / Subtract / Intersect mode above)"
-            aria-label="Saved selections"
-            aria-haspopup="menu"
-            disabled={selectionState.saved.length === 0}
-            onClick={() => setSavedSelOpen(!savedSelOpen())}
-          >
-            <Bookmark size={ICON_SIZE} />
-          </button>
-          <Show when={savedSelOpen()}>
-            <Portal>
-              <div class="saved-sel__backdrop" onClick={() => setSavedSelOpen(false)}>
-                <div
-                  class="saved-sel__menu"
-                  role="menu"
-                  aria-label="Saved selections"
-                  style={(() => {
-                    const r = savedSelBtn?.getBoundingClientRect();
-                    return r ? { left: `${Math.min(r.left, window.innerWidth - 240)}px`, top: `${r.bottom + 6}px` } : {};
-                  })()}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <For each={selectionState.saved}>
-                    {(sel) => (
-                      <div class="saved-sel__row">
-                        <button
-                          class="saved-sel__name"
-                          role="menuitem"
-                          onClick={() => {
-                            loadSavedSelection(sel.id, toolState.selectMode);
-                            setSavedSelOpen(false);
-                          }}
-                        >
-                          {sel.name}
-                        </button>
-                        <button
-                          class="button button--icon saved-sel__delete"
-                          aria-label={`Delete saved selection ${sel.name}`}
-                          data-tip="Delete"
-                          onClick={() => deleteSavedSelection(sel.id)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    )}
-                  </For>
-                  <div class="saved-sel__hint">Loads with the selection mode: {toolState.selectMode === 'replace' ? 'New' : toolState.selectMode.charAt(0).toUpperCase() + toolState.selectMode.slice(1)}</div>
-                </div>
-              </div>
-            </Portal>
-          </Show>
-        </div>
-        {/* What to DO with the selection (round 21: copy/paste a lasso'd part
-            "still hasn't been added" — it had, but only as Ctrl+C/V and the
-            three-finger swipe, which read as missing without a button). */}
-        <div class="toolbar__group" role="group" aria-label="Selection contents">
-          <button
-            class="button button--icon"
-            data-tip="Copy the selection to a new layer (Ctrl+J)"
-            aria-label="Copy selection to new layer"
-            disabled={!selectionState.active}
-            onClick={() => selectionToLayer(false)}
-          >
-            <LayersPlus size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Cut the selection to a new layer (Shift+Ctrl+J)"
-            aria-label="Cut selection to new layer"
-            disabled={!selectionState.active}
-            onClick={() => selectionToLayer(true)}
-          >
-            <Scissors size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Copy (Ctrl+C)"
-            aria-label="Copy selection"
-            disabled={!selectionState.active}
-            onClick={() => copySelection()}
-          >
-            <ClipboardCopy size={ICON_SIZE} />
-          </button>
-          <button
-            class="button button--icon"
-            data-tip="Paste as a new layer (Ctrl+V)"
-            aria-label="Paste"
-            onClick={() => (hasClipboard() ? pasteClipboard() : flashNotice('Nothing copied yet', 1800))}
-          >
-            <ClipboardPaste size={ICON_SIZE} />
-          </button>
-        </div>
-        {/* How far one Expand / Contract / Smooth click moves the edge.
-            Photoshop asks for the number in a modal; a field sitting next to
-            the buttons lets you set 20 once and then click, which is what was
-            actually asked for. */}
-        <label class="toolbar__control" data-tip="How far Expand / Contract / Smooth move the selection edge">
-          Amount
-          <input
-            class="toolbar__value toolbar__value--edit"
-            type="number"
-            min="1"
-            max={SELECTION_REFINE_MAX}
-            step="1"
-            value={selectionState.refineAmount}
-            disabled={!selectionState.active}
-            aria-label="Selection expand and contract amount, in pixels"
-            onInput={(e) => setSelectionRefineAmount(Number(e.currentTarget.value))}
-          />
-          <span class="toolbar__value">px</span>
-        </label>
-        <label class="toolbar__control" data-tip="Feather — soft selection edge">
-          Feather
-          <input
-            type="range"
-            min="0"
-            max="50"
-            value={selectionState.feather}
-            disabled={!selectionState.active}
-            onInput={(e) => setSelectionFeather(Number(e.currentTarget.value))}
-          />
-          <span class="toolbar__value">{selectionState.feather}</span>
-        </label>
-      </Show>
-
-      <div class="toolbar__group" role="group" aria-label="History">
-        <button
-          class="button button--icon"
-          data-tip="Undo (Ctrl+Z · two-finger tap)"
-          aria-label="Undo"
-          disabled={!historyState.canUndo}
-          onClick={() => undo()}
-        >
-          <Undo2 size={ICON_SIZE} />
-        </button>
-        <button
-          class="button button--icon"
-          data-tip="Redo (Ctrl+Shift+Z · three-finger tap)"
-          aria-label="Redo"
-          disabled={!historyState.canRedo}
-          onClick={() => redo()}
-        >
-          <Redo2 size={ICON_SIZE} />
-        </button>
-      </div>
 
       <div class="toolbar__group" role="group" aria-label="Canvas">
         <button
@@ -3015,6 +2115,917 @@ const Toolbar: Component<{
         </button>
       </div>
 
+      {/* The active tool's options, in the header's second row (Photoshop's
+          options bar). The rail holds only tools (toolbar redesign phase 2). */}
+      <Show when={props.toolOptions?.()}>
+        {(optionsEl) => (
+          <Portal mount={optionsEl()}>
+            <div class="editor__tool-options-inner">
+              <Show when={toolState.tool === 'shape'}>
+                <div class="toolbar__group" role="group" aria-label="Shape options">
+                  {/* One of four shapes is always chosen, so this is a segmented radio
+                      group like the Pen's mode switch — not four independent toggles. */}
+                  <div class="toolbar__seg" role="radiogroup" aria-label="Shape">
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'line' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'line'}
+                      data-tip="Line — drag end to end; Shift snaps to 45°, Alt grows it both ways from the press"
+                      aria-label="Line"
+                      onClick={() => setShapeKind('line')}
+                    >
+                      <Slash size={ICON_SIZE} />
+                    </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'ellipse' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'ellipse'}
+                      data-tip="Ellipse — drag out its box; Shift makes a circle, Alt draws from the centre"
+                      aria-label="Ellipse"
+                      onClick={() => setShapeKind('ellipse')}
+                    >
+                      <Circle size={ICON_SIZE} />
+                    </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'rect' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'rect'}
+                      data-tip="Rectangle — drag out its box; Shift makes a square, Alt draws from the centre. Turn it with the rotate handle after"
+                      aria-label="Rectangle"
+                      onClick={() => setShapeKind('rect')}
+                    >
+                      <Square size={ICON_SIZE} />
+                    </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'polygon' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'polygon'}
+                      data-tip="Regular polygon — drag out from the centre; the drag angle spins it, Shift snaps that to 15°"
+                      aria-label="Regular polygon"
+                      onClick={() => setShapeKind('polygon')}
+                    >
+                      <Hexagon size={ICON_SIZE} />
+                    </button>
+                  </div>
+                  <Show when={toolState.shapeKind === 'polygon'}>
+                    <label class="toolbar__control" data-tip="How many sides the polygon has (3–12)">
+                      Sides
+                      <input
+                        class="toolbar__value toolbar__value--edit"
+                        type="number"
+                        min={MIN_SIDES}
+                        max={MAX_SIDES}
+                        step="1"
+                        value={toolState.shapeSides}
+                        aria-label="Polygon sides"
+                        onInput={(e) => setShapeSides(Number(e.currentTarget.value))}
+                      />
+                    </label>
+                  </Show>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': toolState.shapeFill }}
+                    data-tip="Fill — fill the shape with the current colour, under the outline (a line encloses nothing, so it is unaffected)"
+                    aria-label="Fill the shape"
+                    onClick={() => toggleShapeFill()}
+                  >
+                    <PaintBucket size={ICON_SIZE} />
+                  </button>
+                </div>
+              </Show>
+
+              {/* Panel (manga) options. The grid presets used to live in the Layers
+                  panel header, where they had nothing to do with layers and crowded
+                  out the controls that did (artist feedback round 11). Here they show
+                  only while the Panel tool is picked, so they cost nothing the rest of
+                  the time — and they sit beside the drag-to-draw half of the same
+                  tool. `createPanelGrid` is unchanged (docs/manga-spec.md P6). */}
+              <Show when={toolState.tool === 'panel'}>
+                <div class="toolbar__group" role="group" aria-label="Panel layout">
+                  <span class="toolbar__label">Grid</span>
+                  <div class="toolbar__seg">
+                    <For each={PANEL_LAYOUTS}>
+                      {(l) => (
+                        <button
+                          class="button button--icon toolbar__panel-grid"
+                          data-tip={l.tip}
+                          aria-label={l.tip}
+                          onClick={() => createPanelGrid(l.rows, l.cols)}
+                        >
+                          {l.rows}×{l.cols}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Show>
+
+              <Show when={toolState.tool === 'pen'}>
+                <div class="toolbar__group" role="group" aria-label="Pen options">
+                  {/* Photoshop's Shape / Path / Pixels (round 21): what a finished path
+                      becomes. Same dropdown as theirs, so the vocabulary carries over. */}
+                  <select
+                    class="brush-panel__select"
+                    value={toolState.penOutput}
+                    title="What a finished path becomes — Shape: an editable path layer drawn with the brush (and fill). Path: an editable path with no stroke, for Make Selection / Fill / Stroke Path. Pixels: painted straight onto the active layer"
+                    aria-label="Pen output"
+                    onChange={(e) => setPenOutput(e.currentTarget.value as PenOutput)}
+                  >
+                    <option value="shape">Shape</option>
+                    <option value="path">Path</option>
+                    <option value="pixels">Pixels</option>
+                  </select>
+                  {/* Pen vs Curvature is a mutually-exclusive mode — render as a joined
+                      segmented control so the always-on selection reads as "one of two
+                      modes", not a stuck toggle. */}
+                  <div class="toolbar__seg" role="radiogroup" aria-label="Pen mode">
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.penMode === 'pen' }}
+                      role="radio"
+                      aria-checked={toolState.penMode === 'pen'}
+                      data-tip="Pen — place anchor points (click = corner, click-drag = curve)"
+                      aria-label="Pen mode"
+                      onClick={() => setPenMode('pen')}
+                    >
+                      <Waypoints size={ICON_SIZE} />
+                    </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.penMode === 'curvature' }}
+                      role="radio"
+                      aria-checked={toolState.penMode === 'curvature'}
+                      data-tip="Curvature — tap through points and a smooth curve is fitted through them; tap the first point to close, double-tap or Enter to finish open"
+                      aria-label="Curvature mode"
+                      onClick={() => setPenMode('curvature')}
+                    >
+                      <Spline size={ICON_SIZE} />
+                    </button>
+                  </div>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': toolState.penConstrain }}
+                    data-tip="Clock method — constrain handles to 45°, keyboard-free (the stand-in for Shift; also: hold a second finger while dragging)"
+                    aria-label="Constrain handles to 45°"
+                    onClick={() => togglePenConstrain()}
+                  >
+                    <Triangle size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': toolState.penFill }}
+                    data-tip="Fill — fill the closed path with the current colour (implies closing the shape; the fill sits under the stroke)"
+                    aria-label="Fill closed path"
+                    onClick={() => togglePenFill()}
+                  >
+                    <PaintBucket size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': toolState.penSnap }}
+                    data-tip="Snap — pull new anchors to the grid, the H/V axes, and nearby existing points"
+                    aria-label="Snap anchors to grid/guides"
+                    onClick={() => togglePenSnap()}
+                  >
+                    <Magnet size={ICON_SIZE} />
+                  </button>
+                  <select
+                    class="brush-panel__select"
+                    value={toolState.penEditMode}
+                    title="Tablet edit mode — keyboard-free editing of an existing path (desktop Alt/Cmd still work)"
+                    aria-label="Pen edit mode"
+                    onChange={(e) =>
+                      setPenEditMode(e.currentTarget.value as 'normal' | 'insert' | 'delete' | 'convert')
+                    }
+                  >
+                    <option value="normal">Edit: Move</option>
+                    <option value="insert">Edit: Add pt</option>
+                    <option value="delete">Edit: Delete pt</option>
+                    <option value="convert">Edit: Corner⇄Smooth</option>
+                  </select>
+                  <button
+                    class="button"
+                    data-tip="Path operations — Make Selection, Fill Path, Stroke Path, Create Vector Mask, Free Transform, Delete (also: right-click the canvas)"
+                    aria-label="Path operations"
+                    aria-haspopup="menu"
+                    onClick={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setPathMenuAt({ x: r.left, y: r.bottom + 4 });
+                    }}
+                  >
+                    Path ▾
+                  </button>
+                </div>
+              </Show>
+
+              <Show when={toolState.tool === 'liquify'}>
+                <div class="toolbar__group" role="group" aria-label="Liquify">
+                  <select
+                    class="brush-panel__select"
+                    value={toolState.liquifyMode}
+                    onChange={(e) => setLiquifyMode(e.currentTarget.value as LiquifyMode)}
+                  >
+                    <option value="push">Push</option>
+                    <option value="twirl-left">Twirl Left</option>
+                    <option value="twirl-right">Twirl Right</option>
+                    <option value="pinch">Pinch</option>
+                    <option value="expand">Expand</option>
+                    <option value="reconstruct">Reconstruct</option>
+                  </select>
+                  <label class="toolbar__control" data-tip="Liquify strength">
+                    Strength
+                    <input
+                      type="range"
+                      min="1"
+                      max="100"
+                      value={Math.round(toolState.liquifyStrength * 100)}
+                      onInput={(e) => setLiquifyStrength(Number(e.currentTarget.value) / 100)}
+                    />
+                    <span class="toolbar__value">{Math.round(toolState.liquifyStrength * 100)}</span>
+                  </label>
+                </div>
+              </Show>
+
+              <Show when={toolState.tool === 'smudge'}>
+                <div class="toolbar__group" role="group" aria-label="Smudge">
+                  <label class="toolbar__control" data-tip="Smudge strength">
+                    Strength
+                    <input
+                      type="range"
+                      min="1"
+                      max="100"
+                      value={Math.round(toolState.smudgeStrength * 100)}
+                      onInput={(e) => setSmudgeStrength(Number(e.currentTarget.value) / 100)}
+                    />
+                    <span class="toolbar__value">{Math.round(toolState.smudgeStrength * 100)}</span>
+                  </label>
+                </div>
+              </Show>
+
+              {/* Mixer brush (Photoshop's Mixer Brush options): the TOOL's paint
+                  settings, applied over whichever brush is loaded. */}
+              <Show when={toolState.tool === 'mixer'}>
+                <div class="toolbar__group" role="group" aria-label="Mixer brush">
+                  {/* Photoshop's Wet/Load/Mix combinations (round 20). It only sets
+                      the three sliders below; move one and the menu reads Custom. */}
+                  <select
+                    class="brush-panel__select toolbar__fill-select"
+                    aria-label="Mixer preset"
+                    data-tip="Mixer preset — Photoshop's Dry / Moist / Wet / Very Wet combinations of Wet, Load and Mix"
+                    value={mixerPresetId(toolState.mixerWet, toolState.mixerLoad, toolState.mixerMix)}
+                    onChange={(e) => {
+                      const p = MIXER_PRESETS.find((q) => q.id === e.currentTarget.value);
+                      if (!p) return;
+                      setMixerWet(p.wet);
+                      setMixerLoad(p.load);
+                      setMixerMix(p.mix);
+                    }}
+                  >
+                    <option value="custom">Custom</option>
+                    <For each={MIXER_PRESET_GROUPS}>
+                      {(g) => (
+                        <optgroup label={g.label}>
+                          <For each={g.presets}>{(p) => <option value={p.id}>{p.label}</option>}</For>
+                        </optgroup>
+                      )}
+                    </For>
+                  </select>
+                  <label class="toolbar__control" data-tip="Wet — how much of the canvas colour the brush picks up and drags (0 = none)">
+                    Wet
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={Math.round(toolState.mixerWet * 100)}
+                      onInput={(e) => setMixerWet(Number(e.currentTarget.value) / 100)}
+                    />
+                    <span class="toolbar__value">{Math.round(toolState.mixerWet * 100)}</span>
+                  </label>
+                  <label class="toolbar__control" data-tip="Load — how much paint is on the brush; it runs out along the stroke">
+                    Load
+                    <input
+                      type="range"
+                      min="1"
+                      max="100"
+                      value={Math.round(toolState.mixerLoad * 100)}
+                      onInput={(e) => setMixerLoad(Number(e.currentTarget.value) / 100)}
+                    />
+                    <span class="toolbar__value">{Math.round(toolState.mixerLoad * 100)}</span>
+                  </label>
+                  <label class="toolbar__control" data-tip="Mix — canvas colour vs brush colour in what goes down (100 = all canvas)">
+                    Mix
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={Math.round(toolState.mixerMix * 100)}
+                      onInput={(e) => setMixerMix(Number(e.currentTarget.value) / 100)}
+                    />
+                    <span class="toolbar__value">{Math.round(toolState.mixerMix * 100)}</span>
+                  </label>
+                  {/* What the brush is loaded with (round 20): the Alt-click patch, or
+                      the flat colour. Pressing it arms "tap the canvas to load" —
+                      the Alt-click for a tablet with no keyboard. */}
+                  <button
+                    class="button button--icon toolbar__mixer-load"
+                    classList={{ 'is-active': toolState.mixerSampleArmed }}
+                    aria-pressed={toolState.mixerSampleArmed}
+                    data-tip={
+                      toolState.mixerPatch
+                        ? 'Brush loaded with a patch from the canvas. Press, then tap the canvas (or Alt-click) to load another; pick a colour or Clean to unload'
+                        : 'Load from canvas — press, then tap the canvas (or Alt-click) to load the brush with the whole area under it, not one colour'
+                    }
+                    aria-label="Load the brush from the canvas"
+                    onClick={() => setMixerSampleArmed(!toolState.mixerSampleArmed)}
+                  >
+                    <span
+                      class="toolbar__mixer-swatch"
+                      style={
+                        toolState.mixerPatch
+                          ? { 'background-image': `url(${toolState.mixerPatch})` }
+                          : { 'background-color': currentHex() }
+                      }
+                    />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': toolState.mixerKeep }}
+                    aria-pressed={toolState.mixerKeep}
+                    data-tip="Keep colour — the brush holds the colour it picked up from one stroke to the next (a new colour, or Clean, loads fresh paint). Off = clean, freshly loaded every stroke (Photoshop's Load the brush after each stroke), from the loaded patch if there is one"
+                    aria-label="Keep picked-up colour between strokes"
+                    onClick={() => setMixerKeep(!toolState.mixerKeep)}
+                  >
+                    <Pin size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Clean — the next stroke starts with fresh paint"
+                    aria-label="Clean the mixer brush"
+                    onClick={() => cleanMixerBrush()}
+                  >
+                    <BrushCleaning size={ICON_SIZE} />
+                  </button>
+                </div>
+              </Show>
+
+              {/* Canvas-resize session (v0.173.0): drag the edges on the canvas, read
+                  the pending size here, apply or cancel. Shown for every tool — it is a
+                  document operation, not a tool. */}
+              <Show when={canvasResizeState.active}>
+                <div class="toolbar__group" role="group" aria-label="Resize canvas">
+                  <span class="toolbar__control" data-tip="Drag the handles on the canvas to expand or contract it">
+                    Canvas
+                    <span class="toolbar__value">
+                      {Math.round(canvasResizeState.rect.width)} × {Math.round(canvasResizeState.rect.height)}
+                    </span>
+                  </span>
+                  {/* The extension colour has to be reachable HERE, not only in the
+                      dialog the session was started from — otherwise the only way to
+                      change it is to cancel the drag and start again. */}
+                  <select
+                    class="brush-panel__select toolbar__fill-select"
+                    aria-label="Colour for the newly exposed canvas area"
+                    data-tip="What fills the area a grown canvas exposes (bottom layer only)"
+                    value={canvasResizeState.extendColor}
+                    onChange={(e) => setCanvasExtendColor(e.currentTarget.value as CanvasExtendColor)}
+                  >
+                    <For each={CANVAS_EXTEND_CHOICES}>{(c) => <option value={c.id}>{c.label}</option>}</For>
+                  </select>
+                  <button
+                    class="button button--icon"
+                    data-tip="Apply the new canvas size (Enter)"
+                    aria-label="Apply canvas resize"
+                    onClick={() => applyCanvasResize()}
+                  >
+                    <Check size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Cancel — leave the canvas as it was (Esc)"
+                    aria-label="Cancel canvas resize"
+                    onClick={() => cancelCanvasResize()}
+                  >
+                    <X size={ICON_SIZE} />
+                  </button>
+                </div>
+              </Show>
+
+              <Show when={toolState.tool === 'move'}>
+                <div class="toolbar__group" role="group" aria-label="Transform">
+                  <button
+                    class="button button--icon"
+                    data-tip="Flip horizontal — mirror the layer or selection left/right"
+                    aria-label="Flip horizontal"
+                    onClick={() => transformFlip('x')}
+                  >
+                    <FlipHorizontal size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Flip vertical — mirror the layer or selection up/down"
+                    aria-label="Flip vertical"
+                    onClick={() => transformFlip('y')}
+                  >
+                    <FlipVertical size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Rotate left 15°"
+                    aria-label="Rotate left"
+                    onClick={() => transformRotate((-15 * Math.PI) / 180)}
+                  >
+                    <RotateCcw size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Rotate right 15°"
+                    aria-label="Rotate right"
+                    onClick={() => transformRotate((15 * Math.PI) / 180)}
+                  >
+                    <RotateCw size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Scale down"
+                    aria-label="Scale down"
+                    onClick={() => transformScale(1 / 1.1)}
+                  >
+                    <ZoomOut size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Scale up"
+                    aria-label="Scale up"
+                    onClick={() => transformScale(1.1)}
+                  >
+                    <ZoomIn size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': toolState.transformUniform }}
+                    data-tip="Uniform — side handles keep the aspect ratio (Shift inverts it)"
+                    aria-label="Uniform scale"
+                    aria-pressed={toolState.transformUniform}
+                    onClick={() => toggleTransformUniform()}
+                  >
+                    <Proportions size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': toolState.transformFromCenter }}
+                    data-tip="From centre — handles scale about the box centre (Alt inverts it)"
+                    aria-label="Scale from centre"
+                    aria-pressed={toolState.transformFromCenter}
+                    onClick={() => toggleTransformFromCenter()}
+                  >
+                    <DotSquare size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': documentState.distortMode }}
+                    data-tip="Distort — drag the 4 corners freely (perspective)"
+                    aria-label="Distort"
+                    aria-pressed={documentState.distortMode}
+                    disabled={!documentState.transformPending}
+                    onClick={() => setDistortMode(true)}
+                  >
+                    <Frame size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': documentState.warpMode }}
+                    data-tip="Warp — bend the content with a mesh"
+                    aria-label="Warp"
+                    aria-pressed={documentState.warpMode}
+                    disabled={!documentState.transformPending}
+                    onClick={() => setWarpMode(true)}
+                  >
+                    <Grid3x3 size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Apply transform (Enter)"
+                    aria-label="Apply transform"
+                    disabled={!documentState.transformPending}
+                    onClick={() => transformApply()}
+                  >
+                    <Check size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Cancel transform (Esc)"
+                    aria-label="Cancel transform"
+                    disabled={!documentState.transformPending}
+                    onClick={() => transformCancel()}
+                  >
+                    <X size={ICON_SIZE} />
+                  </button>
+                </div>
+              </Show>
+
+              {/* Boolean mode every selection tool commits with. Shift/Alt still
+                  override it per-gesture; these buttons exist because a pen-only
+                  tablet has no modifiers to hold (artist feedback round 10). */}
+              <Show when={isSelectTool(toolState.tool)}>
+                <div class="toolbar__group" role="group" aria-label="Selection mode">
+                  <For each={SELECT_MODES}>
+                    {(m) => (
+                      <button
+                        class="button button--icon"
+                        classList={{ 'is-active': toolState.selectMode === m.id }}
+                        data-tip={m.tip}
+                        aria-label={m.label}
+                        aria-pressed={toolState.selectMode === m.id}
+                        onClick={() => setSelectMode(m.id)}
+                      >
+                        {m.icon()}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <Show when={toolState.tool === 'select-wand'}>
+                <label class="toolbar__control" data-tip="Magic-wand colour tolerance">
+                  Tolerance
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={Math.round(toolState.selectTolerance * 100)}
+                    onInput={(e) => setSelectTolerance(Number(e.currentTarget.value) / 100)}
+                  />
+                  <span class="toolbar__value">{Math.round(toolState.selectTolerance * 100)}</span>
+                </label>
+                <button
+                  class="button button--icon"
+                  classList={{ 'is-active': toolState.selectContiguous }}
+                  data-tip={
+                    toolState.selectContiguous
+                      ? 'Contiguous — only the connected region (tap to select all matching pixels)'
+                      : 'Global — every matching pixel (tap for connected region only)'
+                  }
+                  aria-label="Toggle contiguous"
+                  aria-pressed={toolState.selectContiguous}
+                  onClick={() => toggleSelectContiguous()}
+                >
+                  {toolState.selectContiguous ? <Workflow size={ICON_SIZE} /> : <Grid2x2 size={ICON_SIZE} />}
+                </button>
+                {/* Photoshop's "Sample All Layers": match what you see, not just the
+                    active layer (v0.194.0). */}
+                <button
+                  class="button button--icon"
+                  classList={{ 'is-active': toolState.selectSampleAll }}
+                  data-tip={
+                    toolState.selectSampleAll
+                      ? 'Sample all layers — matching the visible picture (tap for the active layer only)'
+                      : 'Active layer only (tap to sample all layers, as you see them)'
+                  }
+                  aria-label="Sample all layers"
+                  aria-pressed={toolState.selectSampleAll}
+                  onClick={() => toggleSelectSampleAll()}
+                >
+                  <Layers size={ICON_SIZE} />
+                </button>
+              </Show>
+
+              {/* Gradient — the shape as a labeled dropdown (the old three bare icons
+                  "blended into" the brush strip, round 25), Reverse, and Options, which
+                  brings up the Colour panel where the stops and presets live. */}
+              <Show when={toolState.tool === 'gradient'}>
+                <div class="toolbar__group" role="group" aria-label="Gradient">
+                  {/* A full row of the rail, truncating rather than overhanging the
+                      canvas (the toolbar__fill-select rule; v0.171.3's trap). */}
+                  {/* Photoshop's Classic | Live: paint into the layer, or make an
+                      editable Gradient fill layer. */}
+                  <select
+                    class="brush-panel__select toolbar__fill-select"
+                    value={toolState.gradientOutput}
+                    title="Pixels: paint the gradient into the layer. Fill layer: make a Gradient fill layer whose ends, stops and shape stay editable"
+                    aria-label="Gradient output"
+                    onChange={(e) => setGradientOutput(e.currentTarget.value as GradientOutput)}
+                  >
+                    <option value="pixels">Pixels</option>
+                    <option value="fill">Fill layer</option>
+                  </select>
+                  <select
+                    class="brush-panel__select toolbar__fill-select"
+                    value={gradientTarget().shape}
+                    title="Gradient shape — Linear, Radial, Angle, Reflected or Diamond (edits the selected Gradient fill layer, if any)"
+                    aria-label="Gradient shape"
+                    onChange={(e) => gradientTarget().setShape(e.currentTarget.value as GradientShape)}
+                  >
+                    <For each={GRADIENT_SHAPES}>
+                      {(shape) => <option value={shape}>{GRADIENT_SHAPE_LABELS[shape]}</option>}
+                    </For>
+                  </select>
+                  <button
+                    class="button button--icon"
+                    classList={{ 'is-active': gradientTarget().reverse }}
+                    data-tip="Reverse — paint the gradient the other way round"
+                    aria-label="Reverse the gradient"
+                    aria-pressed={gradientTarget().reverse}
+                    onClick={() => gradientTarget().toggleReverse()}
+                  >
+                    <ArrowLeftRight size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Gradient options — stops, colours and presets, in the Colour panel"
+                    aria-label="Gradient options"
+                    onClick={() => revealColorPanel()}
+                  >
+                    <SlidersHorizontal size={ICON_SIZE} />
+                  </button>
+                </div>
+              </Show>
+
+              <Show when={toolState.tool === 'fill'}>
+                <label class="toolbar__control" data-tip="Fill tolerance">
+                  Tolerance
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={Math.round(toolState.fillTolerance * 100)}
+                    onInput={(e) => setFillTolerance(Number(e.currentTarget.value) / 100)}
+                  />
+                  <span class="toolbar__value">{Math.round(toolState.fillTolerance * 100)}</span>
+                </label>
+                <label class="toolbar__control" data-tip="Fill with a screentone layer instead of colour">
+                  <input
+                    type="checkbox"
+                    checked={toolState.fillTone}
+                    onChange={(e) => toggleFillTone(e.currentTarget.checked)}
+                  />
+                  Tone
+                </label>
+                <label class="toolbar__control" data-tip="Flood a watercolour wash that spreads from where you tap, then blooms and dries">
+                  <input
+                    type="checkbox"
+                    checked={toolState.fillWash}
+                    onChange={(e) => toggleFillWash(e.currentTarget.checked)}
+                  />
+                  Wash
+                </label>
+                <Show when={toolState.fillWash}>
+                  {(() => {
+                    const slider = (key: 'water' | 'pigment' | 'grade' | 'soft' | 'speed', label: string, tip: string) => (
+                      <label class="toolbar__control" data-tip={tip}>
+                        {label}
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          aria-label={`Wash ${label.toLowerCase()}`}
+                          value={Math.round(toolState.wash[key] * 100)}
+                          onInput={(e) => setWash({ [key]: Number(e.currentTarget.value) / 100 })}
+                        />
+                        <span class="toolbar__value">{Math.round(toolState.wash[key] * 100)}</span>
+                      </label>
+                    );
+                    return (
+                      <>
+                        <label class="toolbar__control" data-tip="Wet the area with clear water, then paint into it wet-in-wet: colour blooms across the wet area and stops at its edge">
+                          <input
+                            type="checkbox"
+                            checked={toolState.wash.waterOnly}
+                            onChange={(e) => setWash({ waterOnly: e.currentTarget.checked })}
+                          />
+                          Water only
+                        </label>
+                        {slider('water', 'Water', 'How wet the wash is: wetter spreads and blooms more')}
+                        <Show when={!toolState.wash.waterOnly}>
+                          {slider('pigment', 'Pigment', 'How strong the colour is at the tap')}
+                          {slider('grade', 'Graded', 'Fade the wash out towards the far side of the area (a graded wash)')}
+                        </Show>
+                        {slider('soft', 'Soft', 'Feather the wash inside the edge of the area')}
+                        {slider('speed', 'Speed', 'How fast the wash spreads')}
+                        <label class="toolbar__control" data-tip="Find the area in everything you can see (line art on another layer), not only this layer">
+                          <input
+                            type="checkbox"
+                            checked={toolState.wash.sampleAll}
+                            onChange={(e) => setWash({ sampleAll: e.currentTarget.checked })}
+                          />
+                          All layers
+                        </label>
+                      </>
+                    );
+                  })()}
+                </Show>
+              </Show>
+
+              <Show when={isSelectTool(toolState.tool) || selectionState.active}>
+                <div class="toolbar__group" role="group" aria-label="Selection">
+                  <button
+                    class="button button--icon"
+                    data-tip="Select all (Ctrl+A)"
+                    aria-label="Select all"
+                    onClick={() => selectAll()}
+                  >
+                    <BoxSelect size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Invert selection (Ctrl+Shift+I)"
+                    aria-label="Invert selection"
+                    disabled={!selectionState.active}
+                    onClick={() => invertSelection()}
+                  >
+                    <Contrast size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip={`Expand selection by ${selectionState.refineAmount}px`}
+                    aria-label="Expand selection"
+                    disabled={!selectionState.active}
+                    onClick={() => expandSelection()}
+                  >
+                    <Expand size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip={`Contract selection by ${selectionState.refineAmount}px`}
+                    aria-label="Contract selection"
+                    disabled={!selectionState.active}
+                    onClick={() => contractSelection()}
+                  >
+                    <Shrink size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip={`Smooth selection by ${selectionState.refineAmount}px`}
+                    aria-label="Smooth selection"
+                    disabled={!selectionState.active}
+                    onClick={() => smoothSelectionByAmount()}
+                  >
+                    <Waves size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Deselect (Ctrl+D)"
+                    aria-label="Deselect"
+                    disabled={!selectionState.active}
+                    onClick={() => clearSelection()}
+                  >
+                    <X size={ICON_SIZE} />
+                  </button>
+                  {/* Photoshop's Select › Save / Load Selection (v0.194.0): named
+                      selections kept with the document. */}
+                  <button
+                    class="button button--icon"
+                    data-tip="Save selection — keep it under a name, with this document"
+                    aria-label="Save selection"
+                    disabled={!selectionState.active}
+                    onClick={async () => {
+                      const name = await askText({
+                        title: 'Save selection as',
+                        initial: `Selection ${selectionState.saved.length + 1}`,
+                        confirmLabel: 'Save',
+                      });
+                      if (!name) return;
+                      const r = saveSelection(name);
+                      if (r === 'too-detailed') flashNotice('That selection is too detailed to save');
+                      else if (r === 'ok') flashNotice(`Saved “${name}”`);
+                    }}
+                  >
+                    <BookmarkPlus size={ICON_SIZE} />
+                  </button>
+                  <button
+                    ref={savedSelBtn}
+                    class="button button--icon"
+                    classList={{ 'is-active': savedSelOpen() }}
+                    data-tip="Saved selections — load one (with the New / Add / Subtract / Intersect mode above)"
+                    aria-label="Saved selections"
+                    aria-haspopup="menu"
+                    disabled={selectionState.saved.length === 0}
+                    onClick={() => setSavedSelOpen(!savedSelOpen())}
+                  >
+                    <Bookmark size={ICON_SIZE} />
+                  </button>
+                  <Show when={savedSelOpen()}>
+                    <Portal>
+                      <div class="saved-sel__backdrop" onClick={() => setSavedSelOpen(false)}>
+                        <div
+                          class="saved-sel__menu"
+                          role="menu"
+                          aria-label="Saved selections"
+                          style={(() => {
+                            const r = savedSelBtn?.getBoundingClientRect();
+                            return r ? { left: `${Math.min(r.left, window.innerWidth - 240)}px`, top: `${r.bottom + 6}px` } : {};
+                          })()}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <For each={selectionState.saved}>
+                            {(sel) => (
+                              <div class="saved-sel__row">
+                                <button
+                                  class="saved-sel__name"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    loadSavedSelection(sel.id, toolState.selectMode);
+                                    setSavedSelOpen(false);
+                                  }}
+                                >
+                                  {sel.name}
+                                </button>
+                                <button
+                                  class="button button--icon saved-sel__delete"
+                                  aria-label={`Delete saved selection ${sel.name}`}
+                                  data-tip="Delete"
+                                  onClick={() => deleteSavedSelection(sel.id)}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
+                            )}
+                          </For>
+                          <div class="saved-sel__hint">Loads with the selection mode: {toolState.selectMode === 'replace' ? 'New' : toolState.selectMode.charAt(0).toUpperCase() + toolState.selectMode.slice(1)}</div>
+                        </div>
+                      </div>
+                    </Portal>
+                  </Show>
+                </div>
+                {/* What to DO with the selection (round 21: copy/paste a lasso'd part
+                    "still hasn't been added" — it had, but only as Ctrl+C/V and the
+                    three-finger swipe, which read as missing without a button). */}
+                <div class="toolbar__group" role="group" aria-label="Selection contents">
+                  <button
+                    class="button button--icon"
+                    data-tip="Copy the selection to a new layer (Ctrl+J)"
+                    aria-label="Copy selection to new layer"
+                    disabled={!selectionState.active}
+                    onClick={() => selectionToLayer(false)}
+                  >
+                    <LayersPlus size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Cut the selection to a new layer (Shift+Ctrl+J)"
+                    aria-label="Cut selection to new layer"
+                    disabled={!selectionState.active}
+                    onClick={() => selectionToLayer(true)}
+                  >
+                    <Scissors size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Copy (Ctrl+C)"
+                    aria-label="Copy selection"
+                    disabled={!selectionState.active}
+                    onClick={() => copySelection()}
+                  >
+                    <ClipboardCopy size={ICON_SIZE} />
+                  </button>
+                  <button
+                    class="button button--icon"
+                    data-tip="Paste as a new layer (Ctrl+V)"
+                    aria-label="Paste"
+                    onClick={() => (hasClipboard() ? pasteClipboard() : flashNotice('Nothing copied yet', 1800))}
+                  >
+                    <ClipboardPaste size={ICON_SIZE} />
+                  </button>
+                </div>
+                {/* How far one Expand / Contract / Smooth click moves the edge.
+                    Photoshop asks for the number in a modal; a field sitting next to
+                    the buttons lets you set 20 once and then click, which is what was
+                    actually asked for. */}
+                <label class="toolbar__control" data-tip="How far Expand / Contract / Smooth move the selection edge">
+                  Amount
+                  <input
+                    class="toolbar__value toolbar__value--edit"
+                    type="number"
+                    min="1"
+                    max={SELECTION_REFINE_MAX}
+                    step="1"
+                    value={selectionState.refineAmount}
+                    disabled={!selectionState.active}
+                    aria-label="Selection expand and contract amount, in pixels"
+                    onInput={(e) => setSelectionRefineAmount(Number(e.currentTarget.value))}
+                  />
+                  <span class="toolbar__value">px</span>
+                </label>
+                <label class="toolbar__control" data-tip="Feather — soft selection edge">
+                  Feather
+                  <input
+                    type="range"
+                    min="0"
+                    max="50"
+                    value={selectionState.feather}
+                    disabled={!selectionState.active}
+                    onInput={(e) => setSelectionFeather(Number(e.currentTarget.value))}
+                  />
+                  <span class="toolbar__value">{selectionState.feather}</span>
+                </label>
+              </Show>
+            </div>
+          </Portal>
+        )}
+      </Show>
       <Show when={props.headerTools?.()}>
         {(headerEl) => (
           <Portal mount={headerEl()}>
@@ -3581,31 +3592,6 @@ const Toolbar: Component<{
           </div>
         </Show>
       </div>
-      <button
-        class="button button--icon tip-right"
-        data-tip="Insert image (or paste / drag-drop)"
-        aria-label="Insert image"
-        onClick={() => insertImageFile()}
-      >
-        <ImagePlus size={ICON_SIZE} />
-      </button>
-      <button
-        class="button button--icon tip-right"
-        data-tip="Paste image from clipboard"
-        aria-label="Paste image from clipboard"
-        onClick={() => pasteImageFromSystem()}
-      >
-        <ClipboardPaste size={ICON_SIZE} />
-      </button>
-      <button
-        class="button button--icon tip-right"
-        classList={{ 'is-active': uiState.layersPanelOpen }}
-        data-tip="Layers panel"
-        aria-label="Toggle layers panel"
-        onClick={() => toggleLayersPanel()}
-      >
-        <Layers size={ICON_SIZE} />
-      </button>
             </div>
           </Portal>
         )}

@@ -22,6 +22,8 @@ import {
   setCursorUseColor,
   setKeybinding,
   setDocumentTabs,
+  setSideSliders,
+  setSideSlidersSide,
   setMaxBrushSize,
   setMaxHistorySteps,
   setMaxOpenTabs,
@@ -201,6 +203,46 @@ const SettingsDialog: Component = () => {
               >
                 <RotateCcw size={13} />
               </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings__group">
+          <h3 class="settings__group-title">Side sliders</h3>
+          <div class="settings__row">
+            <span class="settings__label">
+              Size &amp; opacity sliders
+              <span class="settings__sublabel">
+                Procreate's sidebar beside the canvas: brush size, the eyedropper,
+                opacity, undo and redo. Drag its grip to move it up or down.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.sideSliders}
+                  onChange={(e) => setSideSliders(e.currentTarget.checked)}
+                />
+                <span>{settingsState.sideSliders ? 'On' : 'Off'}</span>
+              </label>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Side
+              <span class="settings__sublabel">Right suits left-handed painting.</span>
+            </span>
+            <div class="settings__binding">
+              <select
+                class="settings__num"
+                disabled={!settingsState.sideSliders}
+                value={settingsState.sideSlidersSide}
+                onChange={(e) => setSideSlidersSide(e.currentTarget.value as 'left' | 'right')}
+              >
+                <option value="left">Left</option>
+                <option value="right">Right</option>
+              </select>
             </div>
           </div>
         </section>
