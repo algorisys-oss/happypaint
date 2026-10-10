@@ -933,7 +933,6 @@ export class Compositor {
     gl.enableVertexAttribArray(aPos);
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
-    this.styler = new StyleRenderer(gl);
   }
 
   /** Render the document to the default framebuffer. viewSize is in CSS px. */
@@ -1261,7 +1260,29 @@ export class Compositor {
   private filterEpoch = 0;
   /** Layer styles (round 26): distance fields cached per layer, invalidated
    *  with the smart-filter caches (same "any content change" signal). */
-  private styler!: StyleRenderer;
+  private stylerInst: StyleRenderer | null = null;
+
+  /**
+   * Built on first use, not with the compositor. Its style shader is by far the
+   * slowest to compile: 7 s on Intel Iris Xe (Mesa), against ~0.3 s for the
+   * other 84 programs together, and every document open makes a new context.
+   * Most drawings have no layer styles, so they now never compile it. Every
+   * caller checks hasActiveStyles first. The constructor binds its own program,
+   * VAO and buffer, and this can now run mid-frame, so put those back.
+   */
+  private get styler(): StyleRenderer {
+    if (!this.stylerInst) {
+      const gl = this.gl;
+      const program = gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null;
+      const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null;
+      const buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING) as WebGLBuffer | null;
+      this.stylerInst = new StyleRenderer(gl);
+      gl.useProgram(program);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    }
+    return this.stylerInst;
+  }
 
   /** Mark every smart-filter result stale, and free the caches of layers that
    *  weren't drawn since the last invalidation (deleted, or filters removed). */
@@ -1274,7 +1295,7 @@ export class Compositor {
       }
     }
     this.filterEpoch++;
-    this.styler.invalidate();
+    this.stylerInst?.invalidate();
   }
 
   // ── Layer styles (round 26) ──
@@ -2548,7 +2569,7 @@ export class Compositor {
 
   dispose(): void {
     const gl = this.gl;
-    this.styler.dispose();
+    this.stylerInst?.dispose();
     for (const t of this.paperLookTextures.values()) gl.deleteTexture(t);
     this.paperLookTextures.clear();
     this.paperLook = null;

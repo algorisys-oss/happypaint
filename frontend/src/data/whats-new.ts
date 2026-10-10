@@ -23,6 +23,33 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.199.5',
+    date: '2026-10-10',
+    title: 'Drawings open in a blink',
+    items: [
+      'Opening or creating a drawing is much faster: under half a second where it took up to 13 seconds on some computers.',
+      'Drawings with layer styles still take a few seconds on those computers the first time the styles draw.',
+    ],
+  },
+  {
+    version: '0.199.4',
+    date: '2026-10-10',
+    title: 'What’s new is up to date',
+    items: [
+      'This list now always includes the version you are running. 0.199.3 had shipped without its entry.',
+    ],
+  },
+  {
+    version: '0.199.3',
+    date: '2026-10-10',
+    title: 'Rename and Delete that always answer',
+    items: [
+      'Renaming or deleting a drawing in the gallery now opens HappyPaint’s own box. The browser’s pop-ups could be switched off, and then the buttons did nothing.',
+      'Delete starts on Cancel, so a stray Enter can’t delete a drawing.',
+      'New Manual button in the Help dialog (?) opens the full manual in a new tab, next to your drawing.',
+    ],
+  },
+  {
     version: '0.199.2',
     date: '2026-10-09',
     title: 'Wet-on-Wet Live feathers again',
