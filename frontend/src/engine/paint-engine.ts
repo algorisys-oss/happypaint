@@ -10,6 +10,7 @@ import { pigmentOpacity } from './brush/paint-medium';
 import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
 import { WetRenderer, WetClock, SIM_DT_MS, type WashBand, type WetDab, type WetTip } from './wet/wet-renderer';
+import { shrinkWetBounds } from './wet/wet-extent';
 import { washField } from './wet/wash-field';
 import { dryBrush, dryGrainThreshold, wetDabAmounts, wetDabRotation, wetReservoir, type WetTipForm } from './wet/wet-dab';
 import { HeightRenderer, type HeightDab } from './wet/height-renderer';
@@ -549,6 +550,27 @@ const WET_CONTAM_RATE = 0.18; // per-dab reservoir→canvas colour drift (× wet
  *  replay-deterministic. */
 const WET_DRAG_FRAC = 0.6;
 const WET_DRAG_MAX = 10; // px per batch
+/**
+ * The furthest one wet-sim step moves anything, per axis: velocity advects up
+ * to V_MAX = 2 px and the 8-tap ring reads 2 px around the advected origin.
+ * The session rect grows by this every step.
+ */
+const WET_STEP_REACH = 4;
+/** Steps between wet-extent measurements (≈ 0.2 s at SIM_DT 16 ms). Short,
+ *  because until the first one lands the rect — and so the undo rect that
+ *  Dry reads back — grows WET_STEP_REACH a side per step. */
+const WET_MEASURE_STEPS = 12;
+
+/** Grow box `a` in place to also cover `b`. */
+function grow(
+  a: { minX: number; minY: number; maxX: number; maxY: number },
+  b: { minX: number; minY: number; maxX: number; maxY: number },
+): void {
+  a.minX = Math.min(a.minX, b.minX);
+  a.minY = Math.min(a.minY, b.minY);
+  a.maxX = Math.max(a.maxX, b.maxX);
+  a.maxY = Math.max(a.maxY, b.maxY);
+}
 
 /**
  * One layer inside a transform session. The gesture is shared (see
@@ -3173,8 +3195,24 @@ export class PaintEngine {
     layerId: string;
     /** LIVE OILS session (viscous, non-drying; never auto-finishes). */
     oil?: boolean;
-    beforeFull: Uint8Array | Float32Array;
+    /* undo's "before" lives on the GPU: see snapshotWetBefore() */
+    /** Where the sim runs: every deposit, grown 4 px a side per step (the
+     *  most a step can move anything), and shrunk to the measured wet extent
+     *  (WetRenderer.requestExtent) every WET_MEASURE_STEPS. */
     bounds: { minX: number; minY: number; maxX: number; maxY: number };
+    /** Everything `bounds` has ever covered: the settle pass wrote the layer
+     *  only there, so it is what the history entry must span. */
+    touched: { minX: number; minY: number; maxX: number; maxY: number };
+    /** The pre-shrink rect (deposits, +WET_STEP_REACH a side per step, never
+     *  smaller), used only to grow the sim allocation on its old schedule —
+     *  which keeps every pixel identical to before (see WetRenderer.step). */
+    alloc: { minX: number; minY: number; maxX: number; maxY: number };
+    /** Deposits since the last measurement was requested: the measurement
+     *  can't see them, so a shrink must keep them. */
+    fresh: { minX: number; minY: number; maxX: number; maxY: number } | null;
+    /** Steps run, and the step a pending measurement was requested at. */
+    steps: number;
+    measuredAt: number;
     timeAcc: number;
     lastNow: number | null;
   } | null = null;
@@ -3307,11 +3345,16 @@ export class PaintEngine {
     if (!this.wetRenderer.ensure(this.doc.width, this.doc.height, seed)) return;
     if (!this.wetSession) {
       this.wetRenderer.setOilMode(!!fluid.oil);
+      this.snapshotWetBefore(layer);
       this.wetSession = {
         layerId: layer.id,
         oil: !!fluid.oil,
-        beforeFull: this.readLayerRegion(layer, this.fullRect()),
         bounds: { minX: first.x, minY: first.y, maxX: first.x, maxY: first.y },
+        touched: { minX: first.x, minY: first.y, maxX: first.x, maxY: first.y },
+        alloc: { minX: first.x, minY: first.y, maxX: first.x, maxY: first.y },
+        fresh: null,
+        steps: 0,
+        measuredAt: -1,
         timeAcc: 0,
         lastNow: null,
       };
@@ -3432,20 +3475,21 @@ export class PaintEngine {
     if (!this.wetRenderer.ensure(w, h, rect)) return false;
     if (!this.wetSession) {
       this.wetRenderer.setOilMode(false);
+      this.snapshotWetBefore(layer);
       this.wetSession = {
         layerId: layer.id,
         oil: false,
-        beforeFull: this.readLayerRegion(layer, this.fullRect()),
         bounds: { minX: field.x0, minY: field.y0, maxX: field.x1, maxY: field.y1 },
+        touched: { minX: field.x0, minY: field.y0, maxX: field.x1, maxY: field.y1 },
+        alloc: { minX: field.x0, minY: field.y0, maxX: field.x1, maxY: field.y1 },
+        fresh: null,
+        steps: 0,
+        measuredAt: -1,
         timeAcc: 0,
         lastNow: null,
       };
     } else {
-      const b = this.wetSession.bounds;
-      b.minX = Math.min(b.minX, field.x0);
-      b.minY = Math.min(b.minY, field.y0);
-      b.maxX = Math.max(b.maxX, field.x1);
-      b.maxY = Math.max(b.maxY, field.y1);
+      this.wetCover(this.wetSession, field.x0, field.y0, field.x1, field.y1);
     }
     this.wetRenderer.setWashField(field);
     const water = Math.min(1, Math.max(0, opts.water));
@@ -3554,10 +3598,7 @@ export class PaintEngine {
       const push = (x: number, y: number, pvx: number, pvy: number, prot: number) => {
         dabs.push({ x, y, radius, water, pigment, color: ws.color, vx: pvx, vy: pvy, rewet, dry, grainThr, rot: prot, halo });
         if (ws.impasto > 0) heightDabs.push({ x, y, radius, amount: ws.impasto * 0.12 * (0.4 + 0.6 * p) });
-        s.bounds.minX = Math.min(s.bounds.minX, x - reach - 2);
-        s.bounds.minY = Math.min(s.bounds.minY, y - reach - 2);
-        s.bounds.maxX = Math.max(s.bounds.maxX, x + reach + 2);
-        s.bounds.maxY = Math.max(s.bounds.maxY, y + reach + 2);
+        this.wetCover(s, x - reach - 2, y - reach - 2, x + reach + 2, y + reach + 2);
       };
       if (ws.transforms) {
         for (const tf of ws.transforms) {
@@ -3641,15 +3682,29 @@ export class PaintEngine {
       // the velocity field advects up to V_MAX = 2 px/step more — always, not
       // just under tilt: slope-driven flow and coasting momentum exist with
       // the canvas level, so the rect must always contain both.
-      const g = 4;
+      const g = WET_STEP_REACH;
       s.bounds.minX -= g;
       s.bounds.minY -= g;
       s.bounds.maxX += g;
       s.bounds.maxY += g;
+      s.alloc.minX -= g;
+      s.alloc.minY -= g;
+      s.alloc.maxX += g;
+      s.alloc.maxY += g;
       // A spreading wash lays its next band before the step moves the water.
       this.advanceWashFill();
+      this.applyWetExtent(s);
+      grow(s.touched, s.bounds);
       const rect = this.clampToDoc(s.bounds);
-      if (rect) this.wetRenderer.step(layer.framebuffer, rect);
+      const alloc = this.clampToDoc(s.alloc);
+      if (rect) this.wetRenderer.step(layer.framebuffer, rect, false, alloc ?? rect);
+      s.steps++;
+      // Measure on the step's own rect; a wash keeps writing water over its
+      // whole field, so its rect is not shrunk while it spreads.
+      if (rect && !this.washFill && s.steps % WET_MEASURE_STEPS === 0 && this.wetRenderer.requestExtent(rect)) {
+        s.measuredAt = s.steps;
+        s.fresh = null;
+      }
       // LIVE OILS never auto-dry — the paint stays workable until the artist
       // dries it (💧 Dry) or an interaction forces a dry (undo, layer switch,
       // transform, export — the existing dryWet() call sites).
@@ -3668,6 +3723,59 @@ export class PaintEngine {
     this.finishWetSession();
   }
 
+  /**
+   * The wet layer as it was when the session began — undo's "before" — kept
+   * on the GPU. Reading the whole layer back at the first touch of every wet
+   * stroke stalled it (a 2048² 16-bit layer is 64 MB as floats); a blit
+   * costs nothing, and finishWetSession reads back only the rect the sim
+   * touched. Reused across sessions (one at a time), reallocated when the
+   * canvas size changes.
+   */
+  private wetBefore: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number } | null = null;
+
+  private snapshotWetBefore(layer: Layer): void {
+    const gl = this.gl;
+    const { width: w, height: h } = this.doc;
+    if (!this.wetBefore || this.wetBefore.w !== w || this.wetBefore.h !== h) {
+      this.releaseWetBefore();
+      const texture = createTexture(gl, w, h);
+      this.wetBefore = { texture, framebuffer: createFramebuffer(gl, texture), w, h };
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, layer.framebuffer);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.wetBefore.framebuffer);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  private releaseWetBefore(): void {
+    if (!this.wetBefore) return;
+    this.gl.deleteFramebuffer(this.wetBefore.framebuffer);
+    this.gl.deleteTexture(this.wetBefore.texture);
+    this.wetBefore = null;
+  }
+
+  /** A deposit (or wash field) at this doc-px box: the sim must cover it. */
+  private wetCover(s: NonNullable<PaintEngine['wetSession']>, minX: number, minY: number, maxX: number, maxY: number): void {
+    const box = { minX, minY, maxX, maxY };
+    grow(s.bounds, box);
+    grow(s.alloc, box);
+    if (s.fresh) grow(s.fresh, box);
+    else s.fresh = { ...box };
+  }
+
+  /**
+   * Shrink the sim rect to a finished wet-extent measurement. The cells held
+   * every non-zero texel when it was requested; since then each step can
+   * have spread state WET_STEP_REACH px further, and deposits since then are
+   * in `fresh`. Pixels outside that are exactly zero in both ping-pong pairs
+   * and would update to zero, so leaving them out changes no pixel.
+   */
+  private applyWetExtent(s: NonNullable<PaintEngine['wetSession']>): void {
+    const ext = this.wetRenderer.takeExtent();
+    if (ext === undefined || this.washFill) return;
+    s.bounds = shrinkWetBounds(s.bounds, ext, s.fresh, s.steps - s.measuredAt, WET_STEP_REACH);
+  }
+
   private finishWetSession(): void {
     const s = this.wetSession;
     if (!s) return;
@@ -3677,10 +3785,14 @@ export class PaintEngine {
     this.wetClock.reset();
     const layer = this.paintLayerById(s.layerId);
     if (layer) {
-      const rect = this.clampToDoc(s.bounds);
-      if (rect) {
-        this.wetRenderer.dryNow(layer.framebuffer, rect);
-        const before = extractRegion(s.beforeFull, this.doc.width, rect);
+      // Everything still suspended lies inside the active rect; the layer
+      // changed wherever the sim ever ran.
+      const dryRect = this.clampToDoc(s.bounds);
+      if (dryRect) this.wetRenderer.dryNow(layer.framebuffer, dryRect);
+      grow(s.touched, s.bounds);
+      const rect = this.clampToDoc(s.touched);
+      if (rect && this.wetBefore) {
+        const before = this.readLayerRegion({ ...layer, framebuffer: this.wetBefore.framebuffer }, rect);
         const after = this.readLayerRegion(layer, rect);
         this.history.push(
           this.buildRegionEntry(layer, rect, before, after),
@@ -7577,51 +7689,129 @@ export class PaintEngine {
    * `mask` on a layer without one).
    */
   layerThumbnail(id: string, width: number, height: number, mask = false): Uint8ClampedArray | null {
+    const fbo = this.drawThumbnail(id, width, height, mask);
+    if (!fbo) return null;
+    const gl = this.gl;
+    const float = isFloatColor(gl);
+    const pixels: Uint8Array | Float32Array = float ? new Float32Array(width * height * 4) : new Uint8Array(width * height * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return thumbnailPixels(pixels, float);
+  }
+
+  /**
+   * layerThumbnail without the stall: the pixels go into a pixel-pack buffer
+   * behind a fence and the promise resolves on a later frame (null for a
+   * group, a missing mask, or a lost context). The Layers panel refreshes every
+   * thumbnail after any content change; done synchronously that was one
+   * pipeline drain per layer — about 350 ms after a Dry on a 30-layer 2048²
+   * drawing (2026-10-10).
+   */
+  requestLayerThumbnail(id: string, width: number, height: number, mask = false): Promise<Uint8ClampedArray | null> {
+    const fbo = this.drawThumbnail(id, width, height, mask);
+    if (!fbo) return Promise.resolve(null);
+    const gl = this.gl;
+    const float = isFloatColor(gl);
+    const n = width * height * 4;
+    const pbo = gl.createBuffer();
+    if (!pbo) return Promise.resolve(this.layerThumbnail(id, width, height, mask));
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, n * (float ? 4 : 1), gl.STREAM_READ);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    if (!sync) {
+      gl.deleteBuffer(pbo);
+      return Promise.resolve(this.layerThumbnail(id, width, height, mask));
+    }
+    return new Promise((resolve) => {
+      this.thumbPending.push({ sync, pbo, float, n, resolve });
+      this.pollThumbnails();
+    });
+  }
+
+  /** Thumbnail render targets, one per size (the panel uses one or two). */
+  private thumbTargets = new Map<string, { texture: WebGLTexture; framebuffer: WebGLFramebuffer }>();
+  private thumbPending: {
+    sync: WebGLSync;
+    pbo: WebGLBuffer;
+    float: boolean;
+    n: number;
+    resolve: (px: Uint8ClampedArray | null) => void;
+  }[] = [];
+  private thumbTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Draw a layer (or its mask) into the thumbnail target for its size. */
+  private drawThumbnail(id: string, width: number, height: number, mask: boolean): WebGLFramebuffer | null {
     if (this.contextLost) return null;
     const node = this.findNode(id)?.node;
     if (!node || isGroup(node)) return null;
     const layer = node;
     if (mask && !layer.maskTexture) return null;
     const gl = this.gl;
-    const tex = createTexture(gl, width, height);
-    const fbo = createFramebuffer(gl, tex);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    const key = `${width}x${height}`;
+    let target = this.thumbTargets.get(key);
+    if (!target) {
+      const texture = createTexture(gl, width, height);
+      target = { texture, framebuffer: createFramebuffer(gl, texture) };
+      this.thumbTargets.set(key, target);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const src = mask ? layer.maskTexture! : layer.texture;
-    this.compositor.drawTextureOnto(fbo, src, { width, height }, 1, 'normal');
-    const n = width * height * 4;
-    const float = isFloatColor(gl);
-    const pixels: Uint8Array | Float32Array = float ? new Float32Array(n) : new Uint8Array(n);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(fbo);
-    gl.deleteTexture(tex);
-    // Un-premultiply for ImageData (straight alpha); float is 0..1 → scale to 0..255.
-    const scale = float ? 255 : 1;
-    const out = new Uint8ClampedArray(pixels.length);
-    for (let i = 0; i < pixels.length; i += 4) {
-      const a = pixels[i + 3];
-      // Un-premultiply → straight 0..255. Divisor is 255/a for both depths:
-      // float a∈[0,1] & rgb∈[0,1], byte a∈[0,255] & rgb∈[0,255] both give 255·rgb/a.
-      const k = a > 0 ? 255 / a : 0;
-      if (float && a > 0) {
-        // Scene-linear documents store linear light; ImageData is sRGB. Before
-        // v0.197.0 the thumbnail skipped this, so every float-document
-        // thumbnail was darker than the canvas in the midtones.
-        out[i] = linearToSrgb(pixels[i] / a) * 255;
-        out[i + 1] = linearToSrgb(pixels[i + 1] / a) * 255;
-        out[i + 2] = linearToSrgb(pixels[i + 2] / a) * 255;
-      } else {
-        out[i] = pixels[i] * k;
-        out[i + 1] = pixels[i + 1] * k;
-        out[i + 2] = pixels[i + 2] * k;
+    this.compositor.drawTextureOnto(target.framebuffer, src, { width, height }, 1, 'normal');
+    return target.framebuffer;
+  }
+
+  /** Resolve the thumbnails whose readback has landed; look again shortly. */
+  private pollThumbnails(): void {
+    if (this.thumbTimer !== null) return;
+    this.thumbTimer = setTimeout(() => {
+      this.thumbTimer = null;
+      const gl = this.gl;
+      this.thumbPending = this.thumbPending.filter((t) => {
+        if (this.contextLost || this.isDisposed) {
+          t.resolve(null);
+          return false;
+        }
+        const st = gl.clientWaitSync(t.sync, 0, 0);
+        if (st !== gl.ALREADY_SIGNALED && st !== gl.CONDITION_SATISFIED) return true;
+        const pixels = t.float ? new Float32Array(t.n) : new Uint8Array(t.n);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, t.pbo);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        gl.deleteSync(t.sync);
+        gl.deleteBuffer(t.pbo);
+        t.resolve(thumbnailPixels(pixels, t.float));
+        return false;
+      });
+      if (this.thumbPending.length) this.pollThumbnails();
+    }, 16);
+  }
+
+  /** Drop thumbnail targets and pending reads (dispose, context loss). */
+  private releaseThumbnails(deleteGl: boolean): void {
+    for (const t of this.thumbPending) {
+      if (deleteGl) {
+        this.gl.deleteSync(t.sync);
+        this.gl.deleteBuffer(t.pbo);
       }
-      out[i + 3] = a * scale;
+      t.resolve(null);
     }
-    return out;
+    this.thumbPending = [];
+    if (deleteGl) {
+      for (const t of this.thumbTargets.values()) {
+        this.gl.deleteFramebuffer(t.framebuffer);
+        this.gl.deleteTexture(t.texture);
+      }
+    }
+    this.thumbTargets.clear();
   }
 
   // ── Persistence & export ──
@@ -9079,6 +9269,8 @@ export class PaintEngine {
       this.smudgeRenderer.dispose();
       this.settleRenderer.dispose();
       this.wetRenderer.dispose();
+      this.releaseWetBefore();
+      this.releaseThumbnails(true);
       this.heightRenderer.dispose();
       this.panelRenderer.dispose();
       this.gl.deleteFramebuffer(this.strokeFramebuffer);
@@ -9096,7 +9288,9 @@ export class PaintEngine {
     // paint reappears on lift (rare to overlap, and settle keeps running).
     if (!this.activeStroke) {
       // Preview = suspended paint + the wet-paper veil (display only).
-      const suspended = this.wetSession ? this.wetRenderer.previewTexture() : null;
+      // Only the active rect can hold suspended paint (see applyWetExtent).
+      const active = this.wetSession ? this.clampToDoc(this.wetSession.bounds) : null;
+      const suspended = this.wetSession ? this.wetRenderer.previewTexture(active ?? undefined) : null;
       if (this.wetSession && suspended) {
         return {
           texture: suspended,
@@ -9289,6 +9483,8 @@ export class PaintEngine {
     this.smudgeRenderer = new SmudgeRenderer(gl);
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
+    this.wetBefore = null; // its handles died with the old context
+    this.releaseThumbnails(false);
     this.heightRenderer = new HeightRenderer(gl);
     // Panel masks are derived, so a lost context needs no recovery — just a
     // fresh cache. They rebuild from each group's outline on the next frame.
@@ -9324,6 +9520,34 @@ function contentBounds(pixels: Uint8Array | Float32Array, w: number, h: number):
 }
 
 /** Copy a rect of tightly packed RGBA rows out of a full-width pixel buffer. */
+/**
+ * Thumbnail readback → straight-alpha sRGB bytes for ImageData. Divisor is
+ * 255/a at both depths: float a∈[0,1] & rgb∈[0,1], byte a∈[0,255] &
+ * rgb∈[0,255] both give 255·rgb/a.
+ */
+function thumbnailPixels(pixels: Uint8Array | Float32Array, float: boolean): Uint8ClampedArray {
+  const scale = float ? 255 : 1;
+  const out = new Uint8ClampedArray(pixels.length);
+  for (let i = 0; i < pixels.length; i += 4) {
+    const a = pixels[i + 3];
+    const k = a > 0 ? 255 / a : 0;
+    if (float && a > 0) {
+      // Scene-linear documents store linear light; ImageData is sRGB. Before
+      // v0.197.0 the thumbnail skipped this, so every float-document
+      // thumbnail was darker than the canvas in the midtones.
+      out[i] = linearToSrgb(pixels[i] / a) * 255;
+      out[i + 1] = linearToSrgb(pixels[i + 1] / a) * 255;
+      out[i + 2] = linearToSrgb(pixels[i + 2] / a) * 255;
+    } else {
+      out[i] = pixels[i] * k;
+      out[i + 1] = pixels[i + 1] * k;
+      out[i + 2] = pixels[i + 2] * k;
+    }
+    out[i + 3] = a * scale;
+  }
+  return out;
+}
+
 function extractRegion<T extends Uint8Array | Float32Array>(
   pixels: T,
   fullWidth: number,

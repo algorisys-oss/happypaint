@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.199.11](0.199.11.md) — Fewer pauses on big drawings
+- [0.199.10](0.199.10.md) — Live watercolour stays smooth while it dries
 - [0.199.9](0.199.9.md) — Smooth painting on drawings with many layers
 - [0.199.8](0.199.8.md) — Big drawings open without restarting
 - [0.199.7](0.199.7.md) — Layer styles without the wait

@@ -48,7 +48,7 @@ import {
   duplicateLayer,
   groupLayer,
   groupLayers,
-  layerThumbnail,
+  requestLayerThumbnail,
   mergeDown,
   moveNodeTo,
   moveNodesTo,
@@ -702,8 +702,12 @@ function deleteSelected(): void {
  * the accent frame. Before this the single thumbnail swapped to the mask while
  * editing it, so the layer's own content had no thumbnail at all.
  */
+/** Wait after a content change before refreshing thumbnails (coalesces a burst). */
+const THUMB_DELAY_MS = 120;
+
 const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
   let ref: HTMLCanvasElement | undefined;
+  let thumbTicket = 0;
   const isGradientFill = () => props.node.adjustmentKind === 'gradient-fill';
   createEffect(() => {
     void documentState.contentVersion; // re-run when pixels change
@@ -715,9 +719,22 @@ const Thumb: Component<{ node: LayerMeta; mask?: boolean }> = (props) => {
       if (ctx) drawFillThumb(ctx, width, height, props.node.adjustmentKind, JSON.parse(JSON.stringify(props.node.adjustmentParams ?? {})), documentState.docWidth);
       return;
     }
-    const pixels = layerThumbnail(props.node.id, width, height, !!props.mask);
-    const ctx = ref?.getContext('2d');
-    if (pixels && ctx) ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
+    // Read back asynchronously, a moment after the change: a stroke or a Dry
+    // bumps contentVersion once for every thumbnail in the panel, and reading
+    // each back synchronously stalled the GPU pipeline once per layer. The
+    // timer also coalesces a burst of changes into one refresh; a result a
+    // newer change has overtaken is dropped.
+    const ticket = ++thumbTicket;
+    const id = props.node.id;
+    const mask = !!props.mask;
+    const timer = setTimeout(() => {
+      void requestLayerThumbnail(id, width, height, mask).then((pixels) => {
+        if (ticket !== thumbTicket) return;
+        const ctx = ref?.getContext('2d');
+        if (pixels && ctx) ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
+      });
+    }, THUMB_DELAY_MS);
+    onCleanup(() => clearTimeout(timer));
   });
   /** This thumbnail is the paint target (only marked when there's a choice). */
   const targeted = () => !!props.node.hasMask && !!props.node.maskActive === !!props.mask;

@@ -92,6 +92,8 @@ export interface DocumentHandler {
   /** Selection from a layer's opaque pixels (Ctrl+click thumbnail). */
   selectLayerOpaque(id: string, mode: SelMode): void;
   layerThumbnail(id: string, width: number, height: number, mask?: boolean): Uint8ClampedArray | null;
+  /** layerThumbnail, read back without stalling (resolves on a later frame). */
+  requestLayerThumbnail(id: string, width: number, height: number, mask?: boolean): Promise<Uint8ClampedArray | null>;
   /** Flattened document as a 2D canvas (export). */
   compositeToCanvas(opts?: { surface?: boolean }): HTMLCanvasElement | null;
   /** Every pattern fill's image decoded? (Bakes / exports wait for it.) */
@@ -380,6 +382,8 @@ export function toggleLocked(id: string): void {
 }
 export const layerThumbnail = (id: string, w: number, h: number, mask = false) =>
   handler?.layerThumbnail(id, w, h, mask) ?? null;
+export const requestLayerThumbnail = (id: string, w: number, h: number, mask = false) =>
+  handler?.requestLayerThumbnail(id, w, h, mask) ?? Promise.resolve(null);
 export const compositeToCanvas = (opts?: { surface?: boolean }) =>
   handler?.compositeToCanvas(opts) ?? null;
 export const captureBrushTip = (invert: boolean) => handler?.captureBrushTip(invert) ?? null;

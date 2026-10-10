@@ -169,6 +169,17 @@ export function applyColorSpace(gl: WebGL2RenderingContext, requested: ColorSpac
   }
 }
 
+/**
+ * Framebuffer completeness depends only on the attachment's format and size,
+ * so it is checked once per (format, size) per context. checkFramebufferStatus
+ * makes the CPU wait for the GPU: once per layer it cost 3.3 s opening a
+ * 50-layer drawing and ~130 ms per Add layer on a busy 2048² canvas
+ * (2026-10-10). createTexture records what it made; createFramebuffer skips
+ * the check for a combination it has already seen complete.
+ */
+const textureKeys = new WeakMap<WebGLTexture, string>();
+const completeKeys = new WeakMap<WebGL2RenderingContext, Set<string>>();
+
 /** Create an RGBA color texture sized width×height (format per configureColorFormat). */
 export function createTexture(
   gl: WebGL2RenderingContext,
@@ -185,6 +196,7 @@ export function createTexture(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
+  textureKeys.set(texture, `${fmt.internalFormat}:${width}x${height}`);
   return texture;
 }
 
@@ -197,11 +209,21 @@ export function createFramebuffer(
   if (!framebuffer) throw new Error('gl.createFramebuffer returned null');
   gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+  const key = textureKeys.get(texture);
+  let seen = completeKeys.get(gl);
+  if (key && seen?.has(key)) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return framebuffer;
+  }
   const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   if (status !== gl.FRAMEBUFFER_COMPLETE) {
     gl.deleteFramebuffer(framebuffer);
     throw new Error(`Framebuffer incomplete: 0x${status.toString(16)}`);
+  }
+  if (key) {
+    if (!seen) completeKeys.set(gl, (seen = new Set()));
+    seen.add(key);
   }
   return framebuffer;
 }

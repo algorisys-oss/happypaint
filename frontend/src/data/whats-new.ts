@@ -23,6 +23,24 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.199.11',
+    date: '2026-10-10',
+    title: 'Fewer pauses on big drawings',
+    items: [
+      'Starting a Live watercolour or oil stroke on a big drawing no longer pauses first.',
+      'Adding a layer, finishing a stroke and drying paint pause less: the Layers panel updates its thumbnails in the background now.',
+    ],
+  },
+  {
+    version: '0.199.10',
+    date: '2026-10-10',
+    title: 'Live watercolour stays smooth while it dries',
+    items: [
+      'Live watercolour and oils no longer slow down the longer paint stays wet: a stroke on a big drawing now dries at a smooth 60 frames a second, where it dropped to about 11.',
+      'Pressing Dry is quicker after small strokes, too.',
+    ],
+  },
+  {
     version: '0.199.9',
     date: '2026-10-10',
     title: 'Smooth painting on drawings with many layers',

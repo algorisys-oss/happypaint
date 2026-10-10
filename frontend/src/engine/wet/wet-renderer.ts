@@ -817,6 +817,41 @@ void main() {
   outColor = colNew;
 }`;
 
+// ── Wet extent (v0.200.0): one texel per EXTENT_CELL² block of the measured
+// rect, 1 where any channel of either ping-pong pair is non-zero. The engine
+// shrinks the session rect to these cells (plus the spread since), so a dab
+// stops being simulated over canvas it never reached. Exact: an all-zero
+// neighbourhood updates to exactly zero (velocity is gated by water, pigment
+// under 0.0005 snaps to 0, water clamps at 0), so skipping it changes nothing.
+// Both pairs, because the one not written last still holds the step before:
+// a cell left out while that copy is non-zero would be read back stale.
+const EXTENT_CELL = 16;
+const EXTENT_FRAG = `#version 300 es
+precision highp float;
+uniform highp sampler2D u_s0;
+uniform highp sampler2D u_s1;
+uniform highp sampler2D u_c0;
+uniform highp sampler2D u_c1;
+uniform ivec2 u_base;          // measured rect origin, sim texels
+uniform ivec2 u_size;          // measured rect size, sim texels
+out vec4 o;
+void main() {
+  ivec2 p0 = u_base + ivec2(gl_FragCoord.xy) * ${EXTENT_CELL};
+  ivec2 p1 = min(p0 + ${EXTENT_CELL}, u_base + u_size);
+  bool hit = false;
+  for (int y = p0.y; y < p1.y && !hit; y++) {
+    for (int x = p0.x; x < p1.x; x++) {
+      ivec2 p = ivec2(x, y);
+      if (any(notEqual(texelFetch(u_s0, p, 0), vec4(0.0))) || any(notEqual(texelFetch(u_s1, p, 0), vec4(0.0))) ||
+          any(notEqual(texelFetch(u_c0, p, 0), vec4(0.0))) || any(notEqual(texelFetch(u_c1, p, 0), vec4(0.0)))) {
+        hit = true;
+        break;
+      }
+    }
+  }
+  o = vec4(hit ? 1.0 : 0.0);
+}`;
+
 // ── Live preview (v0.195.2): the suspended paint over a faint cool-dark veil
 // wherever the paper is wet, so damp paper reads as damp (it lightens again
 // as it dries). Display only: the sim state and the layer are untouched. The
@@ -1011,6 +1046,17 @@ export class WetRenderer {
   /** Document size (growth clamp), remembered from ensure(). */
   private docW = 0;
   private docH = 0;
+
+  // Wet-extent measurement (EXTENT_FRAG): built on first use, read back
+  // through a pixel-pack buffer behind a fence so the step never stalls.
+  private extentProgram: WebGLProgram | null = null;
+  private extentLoc: Record<string, WebGLUniformLocation | null> = {};
+  private extentTex: WebGLTexture | null = null;
+  private extentFbo: WebGLFramebuffer | null = null;
+  private extentW = 0;
+  private extentH = 0;
+  private extentPbo: WebGLBuffer | null = null;
+  private extentPending: { sync: WebGLSync; rect: Rect; cw: number; ch: number } | null = null;
 
   private static readonly DAB_FLOATS = 11; // cx, cy, radius, amount, r, g, b, pad, dry, grainThr, rot
   private static readonly DAB_BATCH = 256;
@@ -1223,11 +1269,134 @@ export class WetRenderer {
   }
 
   /**
+   * Start measuring where the sim state is non-zero inside `rect` (doc px).
+   * Asynchronous: the answer comes from takeExtent() on a later step. False
+   * (and nothing started) while a measurement is in flight or with no state.
+   */
+  requestExtent(rect: Rect): boolean {
+    if (!this.active || this.extentPending) return false;
+    const gl = this.gl;
+    const x0 = Math.max(rect.x, this.ox);
+    const y0 = Math.max(rect.y, this.oy);
+    const x1 = Math.min(rect.x + rect.width, this.ox + this.width);
+    const y1 = Math.min(rect.y + rect.height, this.oy + this.height);
+    if (x1 <= x0 || y1 <= y0) return false;
+    const cw = Math.ceil((x1 - x0) / EXTENT_CELL);
+    const ch = Math.ceil((y1 - y0) / EXTENT_CELL);
+    if (!this.extentProgram) {
+      // Built after quadVao, which enabled a_corner at the settle program's
+      // location: pin this program's a_corner there too.
+      const corner = gl.getAttribLocation(this.settleProgram, 'a_corner');
+      this.extentProgram = createProgram(gl, QUAD_VERT, EXTENT_FRAG, { a_corner: Math.max(0, corner) });
+      for (const n of ['u_s0', 'u_s1', 'u_c0', 'u_c1', 'u_base', 'u_size']) {
+        this.extentLoc[n] = gl.getUniformLocation(this.extentProgram, n);
+      }
+    }
+    if (!this.extentTex || cw > this.extentW || ch > this.extentH) {
+      if (this.extentFbo) gl.deleteFramebuffer(this.extentFbo);
+      if (this.extentTex) gl.deleteTexture(this.extentTex);
+      this.extentW = Math.max(cw, this.extentW);
+      this.extentH = Math.max(ch, this.extentH);
+      this.extentTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.extentTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.extentW, this.extentH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      this.extentFbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.extentFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.extentTex, 0);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.extentFbo);
+    gl.viewport(0, 0, cw, ch);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.useProgram(this.extentProgram);
+    const textures = [this.simTex[0], this.simTex[1], this.colTex[0], this.colTex[1]];
+    ['u_s0', 'u_s1', 'u_c0', 'u_c1'].forEach((n, i) => {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, textures[i]);
+      gl.uniform1i(this.extentLoc[n], i);
+    });
+    gl.uniform2i(this.extentLoc.u_base, x0 - this.ox, y0 - this.oy);
+    gl.uniform2i(this.extentLoc.u_size, x1 - x0, y1 - y0);
+    gl.bindVertexArray(this.quadVao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    if (!this.extentPbo) this.extentPbo = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.extentPbo);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, cw * ch * 4, gl.STREAM_READ);
+    gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!sync) return false;
+    gl.flush();
+    this.extentPending = { sync, rect: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, cw, ch };
+    return true;
+  }
+
+  /**
+   * The finished measurement, if any: undefined while none is ready, null
+   * when every cell was empty, else the doc-px bounding box of the non-empty
+   * cells (whole cells, clipped to the measured rect).
+   */
+  takeExtent(): Rect | null | undefined {
+    const m = this.extentPending;
+    if (!m) return undefined;
+    const gl = this.gl;
+    const st = gl.clientWaitSync(m.sync, 0, 0);
+    if (st !== gl.ALREADY_SIGNALED && st !== gl.CONDITION_SATISFIED) return undefined;
+    gl.deleteSync(m.sync);
+    this.extentPending = null;
+    const px = new Uint8Array(m.cw * m.ch * 4);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.extentPbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    let i0 = m.cw, j0 = m.ch, i1 = -1, j1 = -1;
+    for (let j = 0; j < m.ch; j++) {
+      for (let i = 0; i < m.cw; i++) {
+        if (px[(j * m.cw + i) * 4] === 0) continue;
+        if (i < i0) i0 = i;
+        if (i > i1) i1 = i;
+        if (j < j0) j0 = j;
+        if (j > j1) j1 = j;
+      }
+    }
+    if (i1 < 0) return null;
+    const x = m.rect.x + i0 * EXTENT_CELL;
+    const y = m.rect.y + j0 * EXTENT_CELL;
+    return {
+      x,
+      y,
+      width: Math.min(m.rect.x + m.rect.width, m.rect.x + (i1 + 1) * EXTENT_CELL) - x,
+      height: Math.min(m.rect.y + m.rect.height, m.rect.y + (j1 + 1) * EXTENT_CELL) - y,
+    };
+  }
+
+  private releaseExtent(): void {
+    const gl = this.gl;
+    if (this.extentPending) gl.deleteSync(this.extentPending.sync);
+    this.extentPending = null;
+    if (this.extentFbo) gl.deleteFramebuffer(this.extentFbo);
+    if (this.extentTex) gl.deleteTexture(this.extentTex);
+    if (this.extentPbo) gl.deleteBuffer(this.extentPbo);
+    this.extentFbo = null;
+    this.extentTex = null;
+    this.extentPbo = null;
+    this.extentW = this.extentH = 0;
+  }
+
+  /**
    * Render and return the live preview: suspended paint plus the wet-paper
    * veil (see PREVIEW_FRAG), covering `suspendedRect`. Null when dry. Falls
    * back to the bare suspended texture if the preview target can't be made.
+   * With `active` (doc px) only that part is drawn and the rest cleared: the
+   * state outside the session's active rect is all zero, which previews as
+   * zero, so this is the same picture without a full-allocation pass.
    */
-  previewTexture(): WebGLTexture | null {
+  previewTexture(active?: Rect): WebGLTexture | null {
     const col = this.colTex[this.cur];
     if (!col) return null;
     const gl = this.gl;
@@ -1254,6 +1423,12 @@ export class WetRenderer {
     gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.prevFbo);
     gl.viewport(0, 0, this.width, this.height);
+    if (active) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(active.x - this.ox, active.y - this.oy, active.width, active.height);
+    }
     gl.useProgram(this.previewProgram);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.simTex[this.cur]);
@@ -1267,6 +1442,7 @@ export class WetRenderer {
     gl.bindVertexArray(this.quadVao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindVertexArray(null);
+    gl.disable(gl.SCISSOR_TEST);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return this.prevTex;
@@ -1713,12 +1889,17 @@ export class WetRenderer {
   /**
    * One fixed step: settle old state into the layer, then compute the new
    * sim state. `rect` bounds the work (grow it by 1 px per step outside).
+   * `alloc` (default `rect`) is what the allocation must cover. The engine
+   * passes its grow-only rect here so the allocation grows on the same
+   * schedule as before the sim rect could shrink: the shaders work in
+   * allocation UVs, and a different allocation size rounds sample positions
+   * differently, which the sim then amplifies.
    */
-  step(layerFramebuffer: WebGLFramebuffer, rect: Rect, force = false): void {
+  step(layerFramebuffer: WebGLFramebuffer, rect: Rect, force = false, alloc: Rect = rect): void {
     if (!this.active) return;
     // The session rect spreads a few px per step — grow the allocation
     // before the state can advect/diffuse past the edge.
-    this.ensureRect(rect);
+    this.ensureRect(alloc);
     const gl = this.gl;
     const src = this.cur;
     const dst = 1 - this.cur;
@@ -2001,6 +2182,7 @@ export class WetRenderer {
     this.wallBand = null;
     this.releaseTextures();
     this.releasePreview();
+    this.releaseExtent();
     this.width = this.height = 0;
     this.ox = this.oy = 0;
   }
@@ -2019,6 +2201,7 @@ export class WetRenderer {
     gl.deleteProgram(this.updateProgram);
     gl.deleteProgram(this.previewProgram);
     gl.deleteProgram(this.washProgram);
+    if (this.extentProgram) gl.deleteProgram(this.extentProgram);
     gl.deleteVertexArray(this.quadVao);
     gl.deleteVertexArray(this.dabVao);
     gl.deleteVertexArray(this.dragSimVao);
