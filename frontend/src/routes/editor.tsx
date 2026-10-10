@@ -461,6 +461,7 @@ const Editor: Component = () => {
   // Header slot the Toolbar teleports its brush-dynamics / grid / image controls
   // into (a signal so the Portal mounts reactively once the ref is set).
   const [headerToolsEl, setHeaderToolsEl] = createSignal<HTMLDivElement>();
+  const [headerToolsEndEl, setHeaderToolsEndEl] = createSignal<HTMLDivElement>();
   const [toolOptionsEl, setToolOptionsEl] = createSignal<HTMLDivElement>();
 
   // Export dialog (PNG/JPEG + scale + quality).
@@ -857,7 +858,7 @@ const Editor: Component = () => {
                     e.preventDefault();
                   }}
                 >
-                  {/* Colour first, then brush settings / guides (portalled from the Toolbar). */}
+                  {/* Colour first (portalled from the Toolbar); brush settings / guides at the end. */}
                   <div class="editor__tools" ref={setHeaderToolsEl} />
                   {/* The Shape tool belongs here too: a shape is stroked through the
                       brush engine at exactly this size and opacity, so hiding the
@@ -992,12 +993,13 @@ const Editor: Component = () => {
                   </Show>
                   {/* The active tool's options (portalled from the Toolbar). */}
                   <div class="editor__tool-options" ref={setToolOptionsEl} />
+                  <div class="editor__tools editor__tools--end" ref={setHeaderToolsEndEl} />
                 </div>
               </header>
               {/* The open adjustment's panel; the Adjust menu is in the menu bar. */}
               <Adjustments />
 
-              <Toolbar headerTools={headerToolsEl} toolOptions={toolOptionsEl} docWidth={docW()} docHeight={docH()} />
+              <Toolbar headerTools={headerToolsEl} headerToolsEnd={headerToolsEndEl} toolOptions={toolOptionsEl} docWidth={docW()} docHeight={docH()} />
               {/* headerToolsEl accessor passed to the Toolbar for its Portal */}
             </Show>
 

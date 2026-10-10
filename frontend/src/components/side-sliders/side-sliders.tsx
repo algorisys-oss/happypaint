@@ -1,4 +1,4 @@
-import { type Component, createSignal, onCleanup, Show } from 'solid-js';
+import { type Component, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import Pipette from 'lucide-solid/icons/pipette';
 import Undo2 from 'lucide-solid/icons/undo-2';
 import Redo2 from 'lucide-solid/icons/redo-2';
@@ -86,13 +86,23 @@ const SideSliders: Component = () => {
 
   const max = () => settingsState.maxBrushSize;
 
+  // Room to move, re-measured whenever the stage or the strip resizes: the
+  // saved offset is applied clamped, so a shorter window can never park the
+  // strip (and its grip) under the header.
+  const [room, setRoom] = createSignal(Infinity);
+  onMount(() => {
+    const stage = root.parentElement;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setRoom(Math.max(0, (stage.clientHeight - root.offsetHeight) / 2 - 8));
+    const ro = new ResizeObserver(measure);
+    ro.observe(stage);
+    ro.observe(root);
+    measure();
+    onCleanup(() => ro.disconnect());
+  });
+
   /** Keep the strip inside the stage however far it is dragged. */
-  const clampOffset = (px: number) => {
-    const stage = root.parentElement?.getBoundingClientRect();
-    if (!stage) return px;
-    const room = Math.max(0, (stage.height - root.offsetHeight) / 2 - 8);
-    return Math.max(-room, Math.min(room, px));
-  };
+  const clampOffset = (px: number) => Math.max(-room(), Math.min(room(), px));
 
   const onGripMove = (e: PointerEvent) => {
     if (!drag) return;
@@ -113,7 +123,7 @@ const SideSliders: Component = () => {
         'side-sliders--right': settingsState.sideSlidersSide === 'right',
         'side-sliders--rulers': guidesState.rulers,
       }}
-      style={{ '--side-offset': `${settingsState.sideSlidersOffset}px` }}
+      style={{ '--side-offset': `${clampOffset(settingsState.sideSlidersOffset)}px` }}
       role="group"
       aria-label="Brush size and opacity"
     >
@@ -123,7 +133,7 @@ const SideSliders: Component = () => {
         onPointerDown={(e) => {
           e.preventDefault();
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          drag = { startY: e.clientY, startOffset: settingsState.sideSlidersOffset };
+          drag = { startY: e.clientY, startOffset: clampOffset(settingsState.sideSlidersOffset) };
         }}
         onPointerMove={onGripMove}
         onPointerUp={onGripUp}

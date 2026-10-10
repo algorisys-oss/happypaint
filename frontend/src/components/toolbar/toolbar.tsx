@@ -2,6 +2,7 @@ import type { Component, JSX } from 'solid-js';
 import { createEffect, createSignal, For, onCleanup, onMount } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import Brush from 'lucide-solid/icons/brush';
+import Paintbrush from 'lucide-solid/icons/paintbrush';
 import Scaling from 'lucide-solid/icons/scaling';
 import TypeIcon from 'lucide-solid/icons/type';
 import GripVertical from 'lucide-solid/icons/grip-vertical';
@@ -151,7 +152,8 @@ import {
 import { BRUSH_TIPS, isColorTip } from '../../engine/brush/brush-tips';
 import { BRUSH_GRAINS } from '../../engine/brush/brush-grain';
 import { addGrainFromFile, customGrains, removeCustomGrain } from '../../state/custom-grains';
-import BrushLibrary, { openBrushLibrary } from '../brush-panel/brush-library';
+import BrushLibrary, { brushLibraryOpen, closeBrushLibrary, openBrushLibrary } from '../brush-panel/brush-library';
+import { keyFor } from '../menu-bar/menu-model';
 import { BRUSH_BLEND_MODES } from '../layer-panel/layer-panel';
 import type { BlendMode } from '../../engine/layer';
 import { BrushPreview } from '../brush-panel/brush-preview';
@@ -261,6 +263,7 @@ import {
   setToolbarSize,
   toggleBrushPanel,
   toggleChrome,
+  toggleLayersPanel,
   toggleToolbarOrientation,
   uiState,
 } from '../../state/ui-store';
@@ -1637,6 +1640,8 @@ export const BrushPanelBody: Component = () => (
 
 const Toolbar: Component<{
   headerTools?: () => HTMLElement | undefined;
+  /** Mount at the right end of the options row (brush dynamics, guides). */
+  headerToolsEnd?: () => HTMLElement | undefined;
   /** Row 2 of the header: where the active tool's options render. */
   toolOptions?: () => HTMLElement | undefined;
   /** Document size, so the guides panel can drop a guide down the middle. */
@@ -1656,6 +1661,23 @@ const Toolbar: Component<{
   // toolbar" re-docks.
   const [guidesPos, setGuidesPos] = createSignal<{ x: number; y: number } | null>(null);
   const [guidesMax, setGuidesMax] = createSignal(false);
+  // The colour, brush and guides buttons live in header row 2, which scrolls sideways —
+  // and so clips anything absolutely positioned inside it. Their anchored
+  // popovers are placed `fixed` under the button instead, hanging toward
+  // whichever side of the screen has room.
+  let colorAnchor: HTMLDivElement | undefined;
+  let brushAnchor: HTMLDivElement | undefined;
+  let guidesAnchor: HTMLDivElement | undefined;
+  const anchoredBelow = (anchor: HTMLElement | undefined): JSX.CSSProperties | undefined => {
+    if (!anchor || isCompact()) return undefined;
+    const r = anchor.getBoundingClientRect();
+    const y = Math.round(r.bottom + 8);
+    // Never past the bottom of a short window: the rest scrolls.
+    const fit = { top: `${y}px`, 'max-height': `${window.innerHeight - y - 8}px`, 'overflow-y': 'auto' } as const;
+    return r.left + r.width / 2 > window.innerWidth / 2
+      ? { position: 'fixed', ...fit, left: 'auto', right: `${Math.max(8, Math.round(window.innerWidth - r.right))}px` }
+      : { position: 'fixed', ...fit, left: `${Math.max(8, Math.round(r.left))}px`, right: 'auto' };
+  };
   const startGuidesDrag = (e: PointerEvent) => {
     if ((e.target as HTMLElement).closest('button')) return; // header buttons aren't drag
     e.preventDefault();
@@ -3030,7 +3052,7 @@ const Toolbar: Component<{
         {(headerEl) => (
           <Portal mount={headerEl()}>
             <div class="editor__tools-inner">
-      <div class="toolbar__color">
+      <div class="toolbar__color" ref={colorAnchor}>
         {/* Photoshop's stacked pair: the foreground paints, the background is
             parked behind it. Only the foreground has a picker — clicking the
             background swaps it to the front, which is also what X does. */}
@@ -3073,7 +3095,7 @@ const Toolbar: Component<{
             style={
               colorState.pickerPos
                 ? { left: `${colorState.pickerPos.x}px`, top: `${colorState.pickerPos.y}px`, ...panelSizeStyle('color') }
-                : undefined
+                : anchoredBelow(colorAnchor)
             }
           >
             <ColorPanelBody />
@@ -3091,8 +3113,27 @@ const Toolbar: Component<{
           </div>
         </Show>
       </div>
+            </div>
+          </Portal>
+        )}
+      </Show>
+      {/* Brush dynamics + guides sit at the right end of the options row. */}
+      <Show when={props.headerToolsEnd?.()}>
+        {(endEl) => (
+          <Portal mount={endEl()}>
+            <div class="editor__tools-inner">
 
-      <div class="toolbar__brush">
+      <button
+        class="button button--icon tip-right"
+        classList={{ 'is-active': brushLibraryOpen() }}
+        data-tip="Brushes — presets and your saved brushes"
+        aria-label="Brush library"
+        aria-pressed={brushLibraryOpen()}
+        onClick={() => (brushLibraryOpen() ? closeBrushLibrary() : openBrushLibrary())}
+      >
+        <Paintbrush size={ICON_SIZE} />
+      </button>
+      <div class="toolbar__brush" ref={brushAnchor}>
         <button
           class="button button--icon tip-right"
           classList={{ 'is-active': brushPanelOpen() || brushState.wash || brushState.tiltStrength > 0 }}
@@ -3121,7 +3162,7 @@ const Toolbar: Component<{
             style={
               panelFloat('brush') && !isCompact()
                 ? { left: `${panelFloat('brush')!.x}px`, top: `${panelFloat('brush')!.y}px`, ...panelSizeStyle('brush') }
-                : undefined
+                : anchoredBelow(brushAnchor)
             }
           >
             {/* The scroller is a real box only while floating (display: contents
@@ -3187,7 +3228,7 @@ const Toolbar: Component<{
           </Portal>
         </Show>
       </div>
-      <div class="toolbar__guides">
+      <div class="toolbar__guides" ref={guidesAnchor}>
         <button
           class="button button--icon tip-right"
           classList={{
@@ -3217,7 +3258,9 @@ const Toolbar: Component<{
             style={
               guidesPos() && !guidesMax()
                 ? { position: 'fixed', left: `${guidesPos()!.x}px`, top: `${guidesPos()!.y}px`, right: 'auto', bottom: 'auto' }
-                : undefined
+                : guidesMax()
+                  ? undefined
+                  : anchoredBelow(guidesAnchor)
             }
           >
             <header class="brush-panel__head toolbar__guides-head" onPointerDown={startGuidesDrag}>
@@ -3592,6 +3635,16 @@ const Toolbar: Component<{
           </div>
         </Show>
       </div>
+      <button
+        class="button button--icon tip-right"
+        classList={{ 'is-active': uiState.layersPanelOpen }}
+        data-tip={keyFor('toggle-layers-panel') ? `Layers panel (${keyFor('toggle-layers-panel')})` : 'Layers panel'}
+        aria-label="Toggle layers panel"
+        aria-pressed={uiState.layersPanelOpen}
+        onClick={() => toggleLayersPanel()}
+      >
+        <Layers size={ICON_SIZE} />
+      </button>
             </div>
           </Portal>
         )}

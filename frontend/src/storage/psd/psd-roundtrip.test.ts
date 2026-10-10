@@ -175,6 +175,64 @@ describe('import → export', () => {
   });
 });
 
+describe('Color Lookup (phase 3d)', () => {
+  /** A swap-red-and-blue .cube, as Photoshop embeds it, plus a stand-in profile. */
+  const swapCube = () => {
+    const rows: string[] = [];
+    for (let b = 0; b < 2; b++) for (let g = 0; g < 2; g++) for (let r = 0; r < 2; r++) rows.push(`${b} ${g} ${r}`);
+    return `#Created by: a test\r\nLUT_3D_SIZE 2\r\n${rows.join('\r\n')}\r\n`;
+  };
+  const withLookup = () =>
+    new Uint8Array(writePsd({
+      width: 16,
+      height: 16,
+      children: [
+        { name: 'Background', left: 0, top: 0, right: 16, bottom: 16, imageData: solid(16, 16, [200, 100, 50, 255]) },
+        {
+          name: 'Swap',
+          adjustment: {
+            type: 'color lookup',
+            lookupType: '3dlut',
+            name: 'Swap.CUBE',
+            dither: true,
+            profile: new Uint8Array([0, 0, 1, 2, 3, 4, 5, 6]),
+            lutFormat: 'cube',
+            lut3DFileData: new TextEncoder().encode(swapCube()),
+            lut3DFileName: 'Swap.CUBE',
+          },
+        },
+      ],
+    } as never, { generateThumbnail: false }));
+
+  test('comes in live with its table, and an untouched file exports byte-identical (profile and all)', async () => {
+    const bytes = withLookup();
+    const imp = await importPsd(bytes, 'lut', toPng);
+    const node = imp.layers[1];
+    expect(node.adjustmentKind).toBe('color-lookup');
+    expect(node.adjustmentParams?.lut?.text).toBe(swapCube());
+    const out = await exportPsd({
+      width: imp.width, height: imp.height, dpi: imp.dpi,
+      nodes: imp.layers.map((n) => asFile(n)), composite: null, psd: imp.psd, decodePng,
+    });
+    expect(new Uint8Array(await out.arrayBuffer())).toEqual(bytes);
+  });
+
+  test('a replaced table is written as the new file, without the stale profile', async () => {
+    const imp = await importPsd(withLookup(), 'lut', toPng);
+    const nodes = imp.layers.map((n) => asFile(n));
+    const id = 'LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n';
+    nodes[1].adjustmentParams = { lut: { format: 'cube', name: 'Identity.cube', text: id } };
+    const out = new Uint8Array(await (await exportPsd({
+      width: imp.width, height: imp.height, nodes, composite: null, psd: imp.psd, decodePng,
+    })).arrayBuffer());
+    const re = await importPsd(out, 'x', toPng);
+    expect(re.layers[1].adjustmentParams?.lut).toEqual({ format: 'cube', name: 'Identity.cube', text: id });
+    const { readPsd } = await import('ag-psd');
+    const ag = readPsd(out, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true });
+    expect((ag.children![1].adjustment as { profile?: unknown }).profile).toBeUndefined();
+  });
+});
+
 describe('PSB (large document format)', () => {
   test('the same layers as PSB (8-byte lengths) decode to the same pixels', async () => {
     const psd = readPsdFile(sample());

@@ -318,6 +318,15 @@ export const BrushLibraryBody: Component = () => {
                 placeholder="Search brushes…"
                 value={query()}
                 onInput={(e) => setQuery(e.currentTarget.value)}
+                // The box is focused on open, and the global Escape stack skips
+                // text fields — so Escape here clears the search, then closes.
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (query()) setQuery('');
+                  else closeBrushLibrary();
+                }}
               />
             </div>
 

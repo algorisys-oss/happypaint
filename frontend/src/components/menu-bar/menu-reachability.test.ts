@@ -72,3 +72,42 @@ describe('menu bar reachability', () => {
     expect(EDITOR).toContain('<MenuBar');
   });
 });
+
+describe('options row (header row 2)', () => {
+  const TOOLBAR = src('components/toolbar/toolbar.tsx');
+  const CSS = src('styles/global.css');
+
+  test('brush dynamics and guides sit at the right end of the row (v0.201.2)', () => {
+    expect(EDITOR).toContain('ref={setHeaderToolsEndEl}');
+    expect(TOOLBAR).toMatch(/<Portal mount=\{endEl\(\)\}>[\s\S]*?class="toolbar__brush"[\s\S]*?class="toolbar__guides"/);
+    expect(CSS).toMatch(/\.editor__tools--end \{[^}]*margin-left: auto/);
+  });
+
+  test('Brushes and Layers have buttons at the right end again (v0.201.4)', () => {
+    const end = TOOLBAR.slice(TOOLBAR.indexOf('<Portal mount={endEl()}>'), TOOLBAR.indexOf('class="toolbar__resize"'));
+    expect(end).toContain('aria-label="Brush library"');
+    expect(end).toContain('onClick={() => toggleLayersPanel()}');
+    expect(end.indexOf('aria-label="Brush library"')).toBeLessThan(end.indexOf('class="toolbar__brush"'));
+    expect(end.indexOf('class="toolbar__guides"')).toBeLessThan(end.indexOf('toggleLayersPanel()'));
+  });
+
+  test("their popovers escape the row's sideways-scroll clipping", () => {
+    // The row is overflow-x: auto, so overflow-y clips; an absolute popover
+    // inside it was invisible. They are placed `fixed` from the button.
+    expect(CSS).toMatch(/\.editor__optionsrow \{[^}]*overflow-x: auto/);
+    expect(TOOLBAR).toContain(': anchoredBelow(brushAnchor)');
+    expect(TOOLBAR).toContain(': anchoredBelow(guidesAnchor)');
+    expect(TOOLBAR).toContain(': anchoredBelow(colorAnchor)');
+  });
+});
+
+describe('side sliders fit the stage (v0.201.3)', () => {
+  test('never taller than the canvas area, tracks flexible, offset clamped live', () => {
+    const css = src('components/side-sliders/side-sliders.css');
+    const tsx = src('components/side-sliders/side-sliders.tsx');
+    expect(css).toMatch(/\.side-sliders \{[^}]*max-height: calc\(100% - 16px\)/);
+    expect(css).toMatch(/\.side-sliders__track \{[^}]*flex: 0 1 150px/);
+    expect(tsx).toContain('new ResizeObserver(measure)');
+    expect(tsx).toContain('clampOffset(settingsState.sideSlidersOffset)');
+  });
+});

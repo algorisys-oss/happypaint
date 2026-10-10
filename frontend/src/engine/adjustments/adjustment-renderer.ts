@@ -4,6 +4,7 @@ import { evalCurve } from '../brush/dynamics';
 import { rgb01ToHsv, rgbToLinear, SRGB_GLSL } from '../color/color';
 import { MAX_COLOR_SAMPLES, SELECTIVE_COLOR_GLSL, type ColorSample } from './selective-color';
 import type { Size } from '../../utils/coords';
+import { parseLut, type Lut3D, type LutFormat } from './lut3d';
 import { ENGINE_DEFAULT_DPI } from '../document';
 import { reverseStops, type GradientShape, type ResolvedStop } from '../../utils/gradient';
 import { patternPixels, type PatternId } from '../../utils/patterns';
@@ -34,6 +35,13 @@ export type AdjustmentKind =
   | 'color-to-alpha'
   | 'replace-color'
   | 'selective-color'
+  // Photoshop's remaining colour adjustments (docs/psd-parity-spec.md phase 3).
+  | 'exposure'
+  | 'vibrance'
+  | 'photo-filter'
+  | 'channel-mixer'
+  | 'cmyk-selective-color'
+  | 'color-lookup'
   | 'gaussian-blur'
   | 'motion-blur'
   | 'sharpen'
@@ -164,10 +172,47 @@ export interface AdjustmentParams {
   /** Interpolation between curve points: smooth (monotone-cubic, the default —
    *  a real curve like the brush editor) or linear (straight polyline). */
   curveMode?: CurveInterp;
-  // color-balance (-1..1 each)
+  // exposure (Photoshop): stops, offset (-0.5..0.5), gamma correction (0.01..9.99)
+  exposure?: number;
+  expOffset?: number;
+  expGamma?: number;
+  // vibrance (Photoshop): both -1..1
+  vibrance?: number;
+  vibSaturation?: number;
+  // photo-filter: filter colour (straight RGB 0..1), density 0..1
+  filterColor?: [number, number, number];
+  filterDensity?: number;
+  /** photo-filter · color-balance: keep the original luminosity. */
+  preserveLum?: boolean;
+  // channel-mixer: output channel from R/G/B (−2..2) + constant (−2..2);
+  // monochrome uses the grey row for all three channels.
+  mixRR?: number; mixRG?: number; mixRB?: number; mixRC?: number;
+  mixGR?: number; mixGG?: number; mixGB?: number; mixGC?: number;
+  mixBR?: number; mixBG?: number; mixBB?: number; mixBC?: number;
+  mixMono?: boolean;
+  mixKR?: number; mixKG?: number; mixKB?: number; mixKC?: number;
+  // color-balance (-1..1 each): these three are the midtones…
   cyanRed?: number;
   magentaGreen?: number;
   yellowBlue?: number;
+  // …and the shadows and highlights, Photoshop's other two tone ranges.
+  cbShadowCR?: number; cbShadowMG?: number; cbShadowYB?: number;
+  cbHighCR?: number; cbHighMG?: number; cbHighYB?: number;
+  // color-lookup (Photoshop's Color Lookup): the 3D LUT file as loaded —
+  // kept as its text so it is written back unchanged — and, from a PSD, the
+  // fields Photoshop stored beside it.
+  lut?: { format: LutFormat; name: string; text: string };
+  lutPsd?: { dither?: boolean; dataOrder?: 'rgb' | 'bgr'; tableOrder?: 'rgb' | 'bgr' };
+  // cmyk-selective-color (Photoshop's Selective Color): C, M, Y, K (-1..1)
+  // for each of SC_RANGES in order, flattened (36 numbers).
+  scCmyk?: number[];
+  scMethod?: 'relative' | 'absolute';
+  // black-white (Photoshop): how light each hue turns, as a fraction (0.4 =
+  // 40%, -2..3); then an optional tint at the grey's luminosity.
+  bwReds?: number; bwYellows?: number; bwGreens?: number;
+  bwCyans?: number; bwBlues?: number; bwMagentas?: number;
+  bwTint?: boolean;
+  bwTintColor?: [number, number, number];
   // gradient-map: multi-stop gradient (≥2 stops, any positions) sampled by
   // luminance. `shadow`/`highlight` are the legacy 2-stop form, kept so files
   // saved before multi-stop still read (lifted into `gradientStops` on use).
@@ -338,6 +383,15 @@ const LINEAR_CURVE: CurvePoint[] = [
   { x: 1, y: 1 },
 ];
 
+/** Photoshop's Selective Color ranges, in its (and the file's) order. */
+export const SC_RANGES = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas', 'whites', 'neutrals', 'blacks'] as const;
+export type ScRange = (typeof SC_RANGES)[number];
+
+/** Photoshop's Black & White "Default" weights (percent / 100). */
+export const BW_DEFAULT_WEIGHTS = {
+  bwReds: 0.4, bwYellows: 0.6, bwGreens: 0.4, bwCyans: 0.6, bwBlues: 0.2, bwMagentas: 0.8,
+};
+
 export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
   switch (kind) {
     case 'brightness-contrast':
@@ -345,7 +399,8 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
     case 'hue-saturation':
       return { hue: 0, saturation: 0, brightness: 0 };
     case 'black-white':
-      return { amount: 1 };
+      // Photoshop's Default preset; the tint is its default sepia.
+      return { amount: 1, ...BW_DEFAULT_WEIGHTS, bwTint: false, bwTintColor: [225 / 255, 211 / 255, 179 / 255] };
     case 'invert':
       return {};
     case 'threshold':
@@ -357,7 +412,12 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
     case 'curves':
       return { curve: LINEAR_CURVE.map((p) => ({ ...p })), curveMode: 'smooth' };
     case 'color-balance':
-      return { cyanRed: 0, magentaGreen: 0, yellowBlue: 0 };
+      return {
+        cyanRed: 0, magentaGreen: 0, yellowBlue: 0,
+        cbShadowCR: 0, cbShadowMG: 0, cbShadowYB: 0,
+        cbHighCR: 0, cbHighMG: 0, cbHighYB: 0,
+        preserveLum: true,
+      };
     case 'gradient-map':
       return {
         gradientStops: [
@@ -372,6 +432,24 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
     case 'selective-color':
       // One identity sample so the panel opens with a row to eyedropper into.
       return { colorSamples: [{ target: [1, 0, 0], reach: 0.25, falloff: 0.15, dh: 0, ds: 0, dv: 0 }], showRange: false };
+    case 'exposure':
+      return { exposure: 0, expOffset: 0, expGamma: 1 };
+    case 'vibrance':
+      return { vibrance: 0, vibSaturation: 0 };
+    case 'photo-filter':
+      // Photoshop's default: Warming Filter (85), 25% density, luminosity kept.
+      return { filterColor: [236 / 255, 138 / 255, 0], filterDensity: 0.25, preserveLum: true };
+    case 'cmyk-selective-color':
+      return { scCmyk: new Array(SC_RANGES.length * 4).fill(0), scMethod: 'relative' };
+    case 'color-lookup':
+      return {};
+    case 'channel-mixer':
+      return {
+        mixRR: 1, mixRG: 0, mixRB: 0, mixRC: 0,
+        mixGR: 0, mixGG: 1, mixGB: 0, mixGC: 0,
+        mixBR: 0, mixBG: 0, mixBB: 1, mixBC: 0,
+        mixMono: false, mixKR: 0.4, mixKG: 0.4, mixKB: 0.2, mixKC: 0,
+      };
     case 'gaussian-blur':
       return { radius: 0 };
     case 'motion-blur':
@@ -521,7 +599,8 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       return curveIsLinear(p.curve) && curveIsLinear(p.curveR) &&
         curveIsLinear(p.curveG) && curveIsLinear(p.curveB);
     case 'color-balance':
-      return (p.cyanRed ?? 0) === 0 && (p.magentaGreen ?? 0) === 0 && (p.yellowBlue ?? 0) === 0;
+      return [p.cyanRed, p.magentaGreen, p.yellowBlue, p.cbShadowCR, p.cbShadowMG, p.cbShadowYB, p.cbHighCR, p.cbHighMG, p.cbHighYB]
+        .every((v) => (v ?? 0) === 0);
     case 'gradient-map':
       return false; // always remaps
     case 'color-to-alpha':
@@ -533,6 +612,21 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
       // preview is up, which has to render even while the deltas are still zero.
       return !p.showRange &&
         !(p.colorSamples ?? []).some((c) => c.enabled !== false && (c.dh !== 0 || c.ds !== 0 || c.dv !== 0));
+    case 'exposure':
+      return (p.exposure ?? 0) === 0 && (p.expOffset ?? 0) === 0 && (p.expGamma ?? 1) === 1;
+    case 'vibrance':
+      return (p.vibrance ?? 0) === 0 && (p.vibSaturation ?? 0) === 0;
+    case 'photo-filter':
+      return (p.filterDensity ?? 0) <= 0;
+    case 'cmyk-selective-color':
+      return (p.scCmyk ?? []).every((v) => v === 0);
+    case 'color-lookup':
+      return !p.lut || !parsedLut(p.lut);
+    case 'channel-mixer':
+      return !p.mixMono &&
+        (p.mixRR ?? 1) === 1 && (p.mixRG ?? 0) === 0 && (p.mixRB ?? 0) === 0 && (p.mixRC ?? 0) === 0 &&
+        (p.mixGR ?? 0) === 0 && (p.mixGG ?? 1) === 1 && (p.mixGB ?? 0) === 0 && (p.mixGC ?? 0) === 0 &&
+        (p.mixBR ?? 0) === 0 && (p.mixBG ?? 0) === 0 && (p.mixBB ?? 1) === 1 && (p.mixBC ?? 0) === 0;
     case 'gaussian-blur':
       return (p.radius ?? 0) <= 0;
     case 'motion-blur':
@@ -749,21 +843,37 @@ void main() {
   outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());
 }`;
 
+// Color Balance (Photoshop): a shift per tone range — each (cyan–red,
+// magenta–green, yellow–blue) — masked by the pixel's HSL lightness with
+// overlapping ramps (GIMP's published masks, modelled on Photoshop's).
+// Preserve Luminosity puts back the original luminosity in Photoshop's own
+// sense — the Luminosity blend mode's — so only the colour moves.
 const COLOR_BALANCE_SRC = `${HEAD}
-uniform float u_cr; // cyan(-)..red(+)
-uniform float u_mg; // magenta(-)..green(+)
-uniform float u_yb; // yellow(-)..blue(+)
+uniform vec3 u_sh;  // shadows   (cr, mg, yb), -1..1
+uniform vec3 u_mid; // midtones
+uniform vec3 u_hi;  // highlights
+uniform float u_keepLum;
+float hslL(vec3 c) { return (max(c.r, max(c.g, c.b)) + min(c.r, min(c.g, c.b))) * 0.5; }
+float lumf(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+vec3 setLum(vec3 c, float l) {
+  c += l - lumf(c);
+  float L = lumf(c), n = min(c.r, min(c.g, c.b)), x = max(c.r, max(c.g, c.b));
+  if (n < 0.0) c = L + (c - L) * L / max(L - n, 1e-6);
+  if (x > 1.0) c = L + (c - L) * (1.0 - L) / max(x - L, 1e-6);
+  return c;
+}
 void main() {
   vec4 s = texture(u_src, v_uv);
   float a = s.a;
-  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
-  float lum = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
-  float w = 1.0 - abs(2.0 * lum - 1.0); // midtone weight (bell)
-  rgb.r += u_cr * 0.5 * w;
-  rgb.g += u_mg * 0.5 * w;
-  rgb.b += u_yb * 0.5 * w;
-  rgb = clamp(rgb, 0.0, 1.0);
-  outColor = mix(s, vec4(fromWork(rgb) * a, a), keepAt());
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  float L = hslL(rgb);
+  const float A = 0.25, B = 0.333, SCALE = 0.7;
+  float ws = clamp((L - B) / -A + 0.5, 0.0, 1.0) * SCALE;
+  float wm = clamp((L - B) / A + 0.5, 0.0, 1.0) * clamp((L + B - 1.0) / -A + 0.5, 0.0, 1.0) * SCALE;
+  float wh = clamp((L + B - 1.0) / A + 0.5, 0.0, 1.0) * SCALE;
+  vec3 o = clamp(rgb + u_sh * ws + u_mid * wm + u_hi * wh, 0.0, 1.0);
+  if (u_keepLum > 0.5) o = clamp(setLum(o, lumf(rgb)), 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
 const GRADIENT_MAP_SRC = `${HEAD}
@@ -899,15 +1009,167 @@ void main() {
   outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
+// Black & White (Photoshop): grey = min + (mid - min)·w(secondary hue) +
+// (max - mid)·w(primary hue), where the primary is the largest channel's hue
+// (red / green / blue) and the secondary the pair of the two largest
+// (yellow / cyan / magenta). Pure red → its Reds weight, white → 1. The tint
+// colours the grey at its own luminosity (Color blend), then Amount mixes.
 const BLACK_WHITE_SRC = `${HEAD}
-uniform float u_amount; // 0..1 mix toward grey
+uniform float u_amount; // 0..1 mix toward the result
+uniform vec3 u_wPrim;   // reds, greens, blues
+uniform vec3 u_wSec;    // yellows, cyans, magentas
+uniform float u_tint;
+uniform vec3 u_tintColor;
+float lumf(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+vec3 setLum(vec3 c, float l) {
+  c += l - lumf(c);
+  float L = lumf(c), n = min(c.r, min(c.g, c.b)), x = max(c.r, max(c.g, c.b));
+  if (n < 0.0) c = L + (c - L) * L / max(L - n, 1e-6);
+  if (x > 1.0) c = L + (c - L) * (1.0 - L) / max(x - L, 1e-6);
+  return c;
+}
 void main() {
   vec4 s = texture(u_src, v_uv);
   float a = s.a;
-  vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
-  float lum = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
-  vec3 o = mix(rgb, vec3(lum), u_amount);
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  float r = rgb.r, g = rgb.g, b = rgb.b;
+  float mn = min(r, min(g, b)), mx = max(r, max(g, b));
+  float md = r + g + b - mn - mx;
+  float wp, ws;
+  if (r >= g && r >= b) { wp = u_wPrim.x; ws = g >= b ? u_wSec.x : u_wSec.z; }
+  else if (g >= b)      { wp = u_wPrim.y; ws = r >= b ? u_wSec.x : u_wSec.y; }
+  else                  { wp = u_wPrim.z; ws = r >= g ? u_wSec.z : u_wSec.y; }
+  float grey = clamp(mn + (md - mn) * ws + (mx - md) * wp, 0.0, 1.0);
+  vec3 o = u_tint > 0.5 ? clamp(setLum(u_tintColor, grey), 0.0, 1.0) : vec3(grey);
+  o = mix(rgb, o, u_amount);
   outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+// Exposure (Photoshop): works in linear light — gain in stops, an offset,
+// then a gamma correction — on the colour, never on alpha.
+const EXPOSURE_SRC = `${HEAD}
+uniform float u_gain;   // 2^exposure
+uniform float u_offset; // added in linear light
+uniform float u_invGamma; // 1 / gamma correction
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  vec3 lin = srgb2lin(rgb);
+  lin = pow(max(lin * u_gain + u_offset, 0.0), vec3(u_invGamma));
+  vec3 o = lin2srgb(clamp(lin, 0.0, 1.0));
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+// Vibrance: saturation that boosts muted colours more than vivid ones (and
+// mutes vivid ones less), then a plain saturation step.
+const VIBRANCE_SRC = `${HEAD}
+uniform float u_vib; // -1..1
+uniform float u_sat; // -1..1
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  float mx = max(rgb.r, max(rgb.g, rgb.b));
+  float mn = min(rgb.r, min(rgb.g, rgb.b));
+  float sat = mx - mn;
+  float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+  // How far to push this colour: full for grey-ish, little for already vivid.
+  float k = u_vib * (1.0 - sat);
+  rgb = mix(vec3(lum), rgb, 1.0 + k);
+  lum = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+  rgb = mix(vec3(lum), rgb, 1.0 + u_sat);
+  outColor = mix(s, vec4(fromWork(clamp(rgb, 0.0, 1.0)) * a, a), keepAt());
+}`;
+
+// Photo Filter: the colour seen through a coloured filter (multiply) at the
+// given density; Preserve Luminosity puts the original brightness back.
+const PHOTO_FILTER_SRC = `${HEAD}
+uniform vec3 u_filter;
+uniform float u_density; // 0..1
+uniform float u_keepLum;
+float lumf(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }
+vec3 setLum(vec3 c, float l) {
+  c += l - lumf(c);
+  float L = lumf(c), n = min(c.r, min(c.g, c.b)), x = max(c.r, max(c.g, c.b));
+  if (n < 0.0) c = L + (c - L) * L / max(L - n, 1e-6);
+  if (x > 1.0) c = L + (c - L) * (1.0 - L) / max(x - L, 1e-6);
+  return c;
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  vec3 o = mix(rgb, rgb * u_filter, u_density);
+  if (u_keepLum > 0.5) o = setLum(o, lumf(rgb));
+  outColor = mix(s, vec4(fromWork(clamp(o, 0.0, 1.0)) * a, a), keepAt());
+}`;
+
+// Channel Mixer: each output channel is a weighted sum of R, G and B plus a
+// constant (Photoshop's percentages / 100). Monochrome: one grey row.
+const CHANNEL_MIXER_SRC = `${HEAD}
+uniform mat3 u_mix;     // columns: contribution of R, G, B to (out r, g, b)
+uniform vec3 u_const;
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 rgb = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  vec3 o = clamp(u_mix * rgb + u_const, 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+// Selective Color (Photoshop): nine ranges — reds/greens/blues weighted by
+// max - mid, yellows/cyans/magentas by mid - min, whites, neutrals and blacks
+// by their own ramps — each adding C/M/Y/K. Per channel the shift is
+// (-1 - adj)·k - adj, scaled by the room left in that channel (Relative) or
+// not (Absolute), clipped to the channel, times the range's weight. The
+// formulation is ffmpeg's selectivecolor filter, built to match Photoshop.
+const SELECTIVE_CMYK_SRC = `${HEAD}
+uniform vec4 u_sc[9]; // (c, m, y, k) per range, SC_RANGES order
+uniform float u_abs;
+float compAdj(float v, float adj, float k) {
+  float res = (-1.0 - adj) * k - adj;
+  if (u_abs < 0.5) res *= 1.0 - v;
+  return clamp(res, -v, 1.0 - v);
+}
+vec3 rangeAdj(vec3 c, vec4 a, float w) {
+  if (w <= 0.0) return vec3(0.0);
+  return w * vec3(compAdj(c.r, a.x, a.w), compAdj(c.g, a.y, a.w), compAdj(c.b, a.z, a.w));
+}
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 c = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  float mn = min(c.r, min(c.g, c.b)), mx = max(c.r, max(c.g, c.b));
+  float md = c.r + c.g + c.b - mn - mx;
+  vec3 d = vec3(0.0);
+  if (c.r == mx) d += rangeAdj(c, u_sc[0], mx - md);                                 // reds
+  if (c.b == mn) d += rangeAdj(c, u_sc[1], md - mn);                                 // yellows
+  if (c.g == mx) d += rangeAdj(c, u_sc[2], mx - md);                                 // greens
+  if (c.r == mn) d += rangeAdj(c, u_sc[3], md - mn);                                 // cyans
+  if (c.b == mx) d += rangeAdj(c, u_sc[4], mx - md);                                 // blues
+  if (c.g == mn) d += rangeAdj(c, u_sc[5], md - mn);                                 // magentas
+  if (mn > 0.5) d += rangeAdj(c, u_sc[6], mn * 2.0 - 1.0);                           // whites
+  if (mx > 0.0 && mn < 1.0) d += rangeAdj(c, u_sc[7], 1.0 - (abs(mx - 0.5) + abs(mn - 0.5))); // neutrals
+  if (mx < 0.5) d += rangeAdj(c, u_sc[8], 1.0 - mx * 2.0);                           // blacks
+  vec3 o = clamp(c + d, 0.0, 1.0);
+  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+}`;
+
+// Color Lookup: the colour looked up in a 3D table (trilinear, by the
+// texture unit), the input first rescaled by the table's domain.
+const COLOR_LOOKUP_SRC = `${HEAD}
+uniform highp sampler3D u_cube;
+uniform float u_size;
+uniform vec3 u_dmin;
+uniform vec3 u_dscale; // 1 / (domainMax - domainMin)
+void main() {
+  vec4 s = texture(u_src, v_uv);
+  float a = s.a;
+  vec3 c = clamp(toWork(a > 0.0 ? s.rgb / a : s.rgb), 0.0, 1.0);
+  vec3 t = clamp((c - u_dmin) * u_dscale, 0.0, 1.0);
+  vec3 o = texture(u_cube, (t * (u_size - 1.0) + 0.5) / u_size).rgb;
+  outColor = mix(s, vec4(fromWork(clamp(o, 0.0, 1.0)) * a, a), keepAt());
 }`;
 
 const THRESHOLD_SRC = `${HEAD}
@@ -1826,6 +2088,34 @@ export class AdjustmentRenderer {
   private scratchSize: Size | null = null;
   private lutTexture: WebGLTexture | null = null;
   private gradTexture: WebGLTexture | null = null;
+  /** Color Lookup's 3D table, re-uploaded only when the table changes. */
+  private cubeTexture: WebGLTexture | null = null;
+  private cubeFor: Lut3D | null = null;
+  private uploadCube(lut: Lut3D): number {
+    const gl = this.gl;
+    if (this.cubeTexture && this.cubeFor === lut) return lut.size;
+    if (!this.cubeTexture) {
+      this.cubeTexture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_3D, this.cubeTexture);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, w, gl.CLAMP_TO_EDGE);
+    }
+    gl.bindTexture(gl.TEXTURE_3D, this.cubeTexture);
+    const n = lut.size;
+    const rgba = new Float32Array(n * n * n * 4);
+    for (let i = 0; i < n * n * n; i++) {
+      rgba[i * 4] = lut.data[i * 3];
+      rgba[i * 4 + 1] = lut.data[i * 3 + 1];
+      rgba[i * 4 + 2] = lut.data[i * 3 + 2];
+      rgba[i * 4 + 3] = 1;
+    }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    // 16-bit float: linear filtering is core in WebGL2 (32-bit is not).
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, n, n, n, 0, gl.RGBA, gl.FLOAT, rgba);
+    this.cubeFor = lut;
+    return n;
+  }
   /** Gradient fill's ramp (RGBA32F), re-uploaded per draw. */
   private fillLutTexture: WebGLTexture | null = null;
 
@@ -1858,6 +2148,12 @@ export class AdjustmentRenderer {
       'replace-color': createProgram(gl, VERTEX_SRC, REPLACE_COLOR_SRC),
       'selective-color': createProgram(gl, VERTEX_SRC, SELECTIVE_COLOR_SRC),
       'black-white': createProgram(gl, VERTEX_SRC, BLACK_WHITE_SRC),
+      exposure: createProgram(gl, VERTEX_SRC, EXPOSURE_SRC),
+      vibrance: createProgram(gl, VERTEX_SRC, VIBRANCE_SRC),
+      'photo-filter': createProgram(gl, VERTEX_SRC, PHOTO_FILTER_SRC),
+      'channel-mixer': createProgram(gl, VERTEX_SRC, CHANNEL_MIXER_SRC),
+      'cmyk-selective-color': createProgram(gl, VERTEX_SRC, SELECTIVE_CMYK_SRC),
+      'color-lookup': createProgram(gl, VERTEX_SRC, COLOR_LOOKUP_SRC),
       invert: createProgram(gl, VERTEX_SRC, INVERT_SRC),
       threshold: createProgram(gl, VERTEX_SRC, THRESHOLD_SRC),
       posterize: createProgram(gl, VERTEX_SRC, POSTERIZE_SRC),
@@ -2025,9 +2321,10 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_saturation'), params.saturation ?? 0);
       gl.uniform1f(u('u_value'), params.brightness ?? 0);
     } else if (kind === 'color-balance') {
-      gl.uniform1f(u('u_cr'), params.cyanRed ?? 0);
-      gl.uniform1f(u('u_mg'), params.magentaGreen ?? 0);
-      gl.uniform1f(u('u_yb'), params.yellowBlue ?? 0);
+      gl.uniform3f(u('u_sh'), params.cbShadowCR ?? 0, params.cbShadowMG ?? 0, params.cbShadowYB ?? 0);
+      gl.uniform3f(u('u_mid'), params.cyanRed ?? 0, params.magentaGreen ?? 0, params.yellowBlue ?? 0);
+      gl.uniform3f(u('u_hi'), params.cbHighCR ?? 0, params.cbHighMG ?? 0, params.cbHighYB ?? 0);
+      gl.uniform1f(u('u_keepLum'), params.preserveLum === false ? 0 : 1);
     } else if (kind === 'gradient-map') {
       this.uploadGradient(gradientStopsOf(params));
       this.bindTex(program, 'u_grad', this.gradTexture!, 3);
@@ -2070,8 +2367,46 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
       gl.uniform1f(u('u_mono'), params.mono ? 1 : 0);
       gl.uniform1f(u('u_seed'), 17.0);
+    } else if (kind === 'exposure') {
+      gl.uniform1f(u('u_gain'), Math.pow(2, params.exposure ?? 0));
+      gl.uniform1f(u('u_offset'), params.expOffset ?? 0);
+      gl.uniform1f(u('u_invGamma'), 1 / Math.max(0.01, params.expGamma ?? 1));
+    } else if (kind === 'vibrance') {
+      gl.uniform1f(u('u_vib'), params.vibrance ?? 0);
+      gl.uniform1f(u('u_sat'), params.vibSaturation ?? 0);
+    } else if (kind === 'photo-filter') {
+      const c = params.filterColor ?? [236 / 255, 138 / 255, 0];
+      gl.uniform3f(u('u_filter'), c[0], c[1], c[2]);
+      gl.uniform1f(u('u_density'), params.filterDensity ?? 0.25);
+      gl.uniform1f(u('u_keepLum'), params.preserveLum === false ? 0 : 1);
+    } else if (kind === 'color-lookup') {
+      const lut = params.lut ? parsedLut(params.lut) : null;
+      const n = lut ? this.uploadCube(lut) : this.uploadCube(IDENTITY_LUT);
+      const l = lut ?? IDENTITY_LUT;
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_3D, this.cubeTexture);
+      gl.uniform1i(u('u_cube'), 5);
+      gl.uniform1f(u('u_size'), n);
+      gl.uniform3f(u('u_dmin'), l.domainMin[0], l.domainMin[1], l.domainMin[2]);
+      gl.uniform3f(u('u_dscale'), ...([0, 1, 2].map((i) => 1 / (l.domainMax[i] - l.domainMin[i])) as [number, number, number]));
+      gl.activeTexture(gl.TEXTURE0);
+    } else if (kind === 'cmyk-selective-color') {
+      const v = new Float32Array(SC_RANGES.length * 4);
+      (params.scCmyk ?? []).forEach((x, i) => i < v.length && (v[i] = x));
+      gl.uniform4fv(u('u_sc'), v);
+      gl.uniform1f(u('u_abs'), params.scMethod === 'absolute' ? 1 : 0);
+    } else if (kind === 'channel-mixer') {
+      const m = channelMixerMatrix(params);
+      gl.uniformMatrix3fv(u('u_mix'), false, m.matrix);
+      gl.uniform3f(u('u_const'), m.constant[0], m.constant[1], m.constant[2]);
     } else if (kind === 'black-white') {
+      const d = BW_DEFAULT_WEIGHTS;
       gl.uniform1f(u('u_amount'), params.amount ?? 1);
+      gl.uniform3f(u('u_wPrim'), params.bwReds ?? d.bwReds, params.bwGreens ?? d.bwGreens, params.bwBlues ?? d.bwBlues);
+      gl.uniform3f(u('u_wSec'), params.bwYellows ?? d.bwYellows, params.bwCyans ?? d.bwCyans, params.bwMagentas ?? d.bwMagentas);
+      const t = params.bwTintColor ?? [225 / 255, 211 / 255, 179 / 255];
+      gl.uniform1f(u('u_tint'), params.bwTint ? 1 : 0);
+      gl.uniform3f(u('u_tintColor'), t[0], t[1], t[2]);
     } else if (kind === 'threshold') {
       gl.uniform1f(u('u_threshold'), params.threshold ?? 0.5);
     } else if (kind === 'posterize') {
@@ -2855,10 +3190,58 @@ export class AdjustmentRenderer {
     if (this.lutTexture) gl.deleteTexture(this.lutTexture);
     if (this.gradTexture) gl.deleteTexture(this.gradTexture);
     if (this.fillLutTexture) gl.deleteTexture(this.fillLutTexture);
+    if (this.cubeTexture) gl.deleteTexture(this.cubeTexture);
     for (const p of this.patternTex.values()) gl.deleteTexture(p.tex);
     this.patternTex.clear();
     this.disposeScratch();
     this.disposeXDoGBuffers();
     this.disposeGallery();
   }
+}
+
+/**
+ * The Channel Mixer as a column-major mat3 (column = source channel) plus the
+ * per-channel constant. Monochrome uses the grey row for all three outputs.
+ */
+export function channelMixerMatrix(p: AdjustmentParams): { matrix: Float32Array; constant: [number, number, number] } {
+  const rows: [number, number, number, number][] = p.mixMono
+    ? Array.from({ length: 3 }, () => [p.mixKR ?? 0.4, p.mixKG ?? 0.4, p.mixKB ?? 0.2, p.mixKC ?? 0] as [number, number, number, number])
+    : [
+        [p.mixRR ?? 1, p.mixRG ?? 0, p.mixRB ?? 0, p.mixRC ?? 0],
+        [p.mixGR ?? 0, p.mixGG ?? 1, p.mixGB ?? 0, p.mixGC ?? 0],
+        [p.mixBR ?? 0, p.mixBG ?? 0, p.mixBB ?? 1, p.mixBC ?? 0],
+      ];
+  // Column-major: element (row r, col c) at c * 3 + r.
+  const matrix = new Float32Array(9);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) matrix[c * 3 + r] = rows[r][c];
+  return { matrix, constant: [rows[0][3], rows[1][3], rows[2][3]] };
+}
+
+/** A 2³ identity table: what Color Lookup draws with no (or an unreadable) LUT. */
+const IDENTITY_LUT: Lut3D = {
+  size: 2,
+  data: Float32Array.from({ length: 24 }, (_, i) => {
+    const v = Math.floor(i / 3);
+    const c = i % 3;
+    return (v >> c) & 1;
+  }),
+  domainMin: [0, 0, 0],
+  domainMax: [1, 1, 1],
+};
+
+/** Parsed tables — parsing a 33³ table is ~36k lines, so it happens once per
+ *  table, not per frame. First by the params object (no work at all), then
+ *  by the text (a copied params object, e.g. after undo). */
+const lutByObject = new WeakMap<object, Lut3D | null>();
+const lutByText = new Map<string, { format: LutFormat; lut: Lut3D | null }>();
+export function parsedLut(lut: { format: LutFormat; text: string }): Lut3D | null {
+  if (lutByObject.has(lut)) return lutByObject.get(lut)!;
+  const hit = lutByText.get(lut.text);
+  const parsed = hit && hit.format === lut.format ? hit.lut : parseLut(lut.format, lut.text);
+  if (!hit) {
+    if (lutByText.size >= 8) lutByText.delete(lutByText.keys().next().value!);
+    lutByText.set(lut.text, { format: lut.format, lut: parsed });
+  }
+  lutByObject.set(lut, parsed);
+  return parsed;
 }

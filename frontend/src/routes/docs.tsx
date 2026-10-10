@@ -230,13 +230,15 @@ const Docs: Component = () => {
               narrow screen the menus fold into one <em>☰</em> button.
             </li>
             <li>
-              <strong>Tool options</strong> (second row) — the colour swatches,
-              brush settings and guides first, then the brush (for painting
-              tools: brush, angle, stabilizer, pressure), then whatever the active tool offers — selection
+              <strong>Tool options</strong> (second row) — the colour swatches
+              first, then the brush (for painting tools: brush, angle,
+              stabilizer, pressure), then whatever the active tool offers — selection
               mode and refine, fill tolerance and wash, transform buttons,
               shape kinds, pen modes, gradient type, mixer and liquify
-              settings. It stays one line for every tool and scrolls sideways
-              (swipe, or the mouse wheel) when it runs out of room.
+              settings. At its right end, as in Procreate: <em>Brushes</em>
+              (the brush library), <em>Brush settings</em>, <em>Guides</em> and
+              <em>Layers</em>. It stays one line for every tool and scrolls
+              sideways (swipe, or the mouse wheel) when it runs out of room.
             </li>
             <li>
               <strong>Tool dock</strong> — the drawing tools, pinned to the left
@@ -1104,7 +1106,8 @@ const Docs: Component = () => {
           />
           <p class="docs__note">
             Kinds available as adjustment layers: Brightness/Contrast, Hue/
-            Saturation, Black &amp; White, Color Balance, Levels, Curves, Gradient
+            Saturation, Black &amp; White, Color Balance, Exposure, Vibrance, Photo
+            Filter, Channel Mixer, Selective Color, Color Lookup, Levels, Curves, Gradient
             Map, Posterize, Threshold, Invert, Replace Color, Selective Color+,
             Gaussian/Motion/Radial Blur, Tilt-Shift, Iris Blur, Field Blur, Spin Blur,
             Light Rays, Sharpen, Noise, Twirl, Pinch/Bulge,
@@ -1309,10 +1312,17 @@ const Docs: Component = () => {
               { k: 'Hue / Saturation / Brightness', v: 'Rotate all hues (±180°), make colours more vivid or muted, lighter or darker. For recolouring and mood.' },
               { k: 'Curves', v: 'Reshape the tonal response by bending a curve — lift shadows, drop highlights, add an S-curve for contrast.' },
               { k: 'Levels', v: 'Set input black/white points + gamma and the output range — quick contrast and tonal mapping.' },
-              { k: 'Color Balance', v: 'Push midtones along Cyan–Red, Magenta–Green, Yellow–Blue to warm/cool or correct a cast.' },
+              { k: 'Color Balance', v: 'Push Shadows, Midtones and Highlights separately along Cyan–Red, Magenta–Green and Yellow–Blue — warm the highlights and cool the shadows for a classic grade, or correct a cast in one range only. Preserve luminosity (on by default) moves only the colour, not the brightness.' },
+              { k: 'Exposure', v: 'Photoshop’s Exposure, worked in linear light like a camera: Exposure in stops (+1 doubles the light), Offset lifts or sinks the shadows, Gamma bends the midtones.' },
+              { k: 'Vibrance', v: 'Saturation that boosts muted colours more than ones already vivid (so skin and skies don’t go garish); Saturation beside it is the plain, even kind.' },
+              { k: 'Photo Filter', v: 'Look through a coloured lens filter (warming orange by default): pick the Colour and the Density; Preserve luminosity keeps the brightness, so only the colour shifts.' },
+              { k: 'Channel Mixer', v: 'Build each of Red, Green and Blue from all three (percent, −200…200) plus a constant. Monochrome builds one grey from your mix — the classic way to make a black-and-white with the look of a coloured filter.' },
               { k: 'Gradient Map', v: 'Map tones by brightness onto a multi-stop gradient — drag the bar to add colour stops, drag them to reorder, double-click to delete, click to recolour. Two stops = a duotone; more = rich stylized grades.' },
-              { k: 'Black & White / Invert / Threshold / Posterize', v: 'Desaturate with control; invert colours; 1-bit luminance stencil; reduce to N tone steps.' },
+              { k: 'Black & White', v: 'Photoshop’s: choose how light each colour turns — Reds, Yellows, Greens, Cyans, Blues, Magentas (40 / 60 / 40 / 60 / 20 / 80% is Photoshop’s Default) — so a red dress and a green field that would be the same grey come out different. Tint colours the result (sepia by default); Amount fades it.' },
+              { k: 'Invert / Threshold / Posterize', v: 'Invert colours; 1-bit luminance stencil; reduce to N tone steps.' },
               { k: 'Replace Color / Color to Alpha', v: 'Recolour pixels near a target colour (preserving shading); or knock a colour out to transparency.' },
+              { k: 'Color Lookup', v: 'Recolour through a 3D colour table (a LUT): a film look, or a grade made in your photo or video editor. Load LUT… takes a .cube or .3dl file (up to 129³); the panel shows which one is applied. Photoshop’s Color Lookup layers open live with their table, and save back to PSD as Color Lookup layers. Photoshop’s profile-based lookups (Abstract and Device Link) and its .look files are not read yet — those layers come in as before, and still save back unchanged.' },
+              { k: 'Selective Color', v: 'Photoshop’s: pick a colour range — Reds, Yellows, Greens, Cyans, Blues, Magentas, Whites, Neutrals or Blacks — and add or take away Cyan, Magenta, Yellow and Black in it, as a printer thinks of colour. Taking Magenta out of Reds turns them toward yellow; adding Black to Neutrals deepens the midtones only. Relative changes each ink by a share of what is there; Absolute adds the full amount. A dot marks the ranges you have changed. Selective Color+ (below) is our own, sampled-colour version.' },
               { k: 'Selective Color+', v: 'Grade by sampled colour range: eyedropper a colour off the canvas, set how far the selection Reaches and how soft its edge is, then shift that range\u2019s Hue / Sat / Val. Stack up to 8 samples \u2014 skin, sky and foliage each graded separately in one adjustment, and overlapping ranges blend instead of fighting. Tick Show range to see exactly which pixels are selected (red) and which aren\u2019t (dimmed).' },
               { k: 'Blur', v: 'Gaussian (uniform), Motion (angle + distance) and Radial. Radial has two modes: Zoom streaks everything toward a centre (pull the eye to a focal point, or make a light beam burst), Spin rotates around it. Click or drag on the canvas to place the centre.' },
               { k: 'Blur Gallery', v: 'Depth of field, as in Photoshop. Tilt-Shift keeps a band sharp and blurs away from it: drag the solid lines to set the sharp zone, the dashed lines to set where the blur is complete, and the end handle to turn the band. Iris Blur keeps an ellipse sharp: the outer handles size and turn it, the inner one sets the sharp core. Field Blur blends between pins: click the canvas to add one (up to 8), drag to move it, Alt-click to remove it, and set each pin’s blur in the panel. Pin 0 on the foreground and 20 on the distance is the classic environment set-up. Spin Blur spins what is inside an ellipse — fit it to a wheel or fan, even one drawn in perspective, and the spin follows its rim. Light bokeh (Tilt-Shift, Iris, Field) turns bright spots in the blurred areas into lens discs; Bokeh range sets how bright a spot has to be.' },

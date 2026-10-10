@@ -3413,6 +3413,11 @@ select.toolbar__fill-select {
   align-items: center;
   gap: 0.2rem;
 }
+/* Brush dynamics + guides: pushed to the row's right end. */
+.editor__tools--end {
+  margin-left: auto;
+  padding-left: 0.6rem;
+}
 
 .editor__save-status {
   color: var(--fg-muted);
@@ -5031,6 +5036,14 @@ select.toolbar__fill-select {
 
 .layer-panel__control input[type='range'] {
   flex: 1;
+}
+.layer-panel__adjust-heading {
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
 }
 
 .layer-panel__control select {

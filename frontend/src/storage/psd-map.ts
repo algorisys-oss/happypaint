@@ -26,16 +26,46 @@
 
 import type { AdjustmentLayer, Color, ColorStop, OpacityStop, VectorContent } from 'ag-psd';
 import type { AdjustmentKind, AdjustmentParams, GradientStop } from '../engine/adjustments/adjustment-renderer';
+import { BW_DEFAULT_WEIGHTS, parsedLut, SC_RANGES } from '../engine/adjustments/adjustment-renderer';
+import { lutFormatOf } from '../engine/adjustments/lut3d';
 import type { CurvePoint } from '../engine/brush/dynamics';
 import type { Rgb } from '../engine/color/color';
 import { sampleStops, type GradientShape, type ResolvedStop } from '../utils/gradient';
+import { labToSrgb } from '../engine/color/press-profile';
 
 type Size = { width: number; height: number };
 
 /** The adjustment kinds that map to a Photoshop adjustment layer. */
 export const PSD_ADJUSTMENT_KINDS: readonly AdjustmentKind[] = [
   'invert', 'posterize', 'threshold', 'brightness-contrast', 'levels', 'curves', 'hue-saturation', 'gradient-map',
+  'exposure', 'vibrance', 'photo-filter', 'channel-mixer', 'black-white', 'color-balance', 'cmyk-selective-color',
+  'color-lookup',
 ];
+
+const pctOf = (v: number | undefined, d: number, lo: number, hi: number) => Math.round(clamp(v ?? d, lo, hi) * 100);
+const cbOut = (cr: number | undefined, mg: number | undefined, yb: number | undefined) => ({
+  cyanRed: pctOf(cr, 0, -1, 1),
+  magentaGreen: pctOf(mg, 0, -1, 1),
+  yellowBlue: pctOf(yb, 0, -1, 1),
+});
+const cbIn = (v: { cyanRed?: number; magentaGreen?: number; yellowBlue?: number } | undefined) =>
+  [(v?.cyanRed ?? 0) / 100, (v?.magentaGreen ?? 0) / 100, (v?.yellowBlue ?? 0) / 100] as const;
+
+const mixRow = (p: AdjustmentParams, r: number, g: number, b: number, c: number, row: 'R' | 'G' | 'B' | 'K') => {
+  const k = (n: string) => p[`mix${row}${n}` as keyof AdjustmentParams] as number | undefined;
+  return {
+    red: Math.round(clamp(k('R') ?? r, -2, 2) * 100),
+    green: Math.round(clamp(k('G') ?? g, -2, 2) * 100),
+    blue: Math.round(clamp(k('B') ?? b, -2, 2) * 100),
+    constant: Math.round(clamp(k('C') ?? c, -2, 2) * 100),
+  };
+};
+const mixIn = (ch: { red: number; green: number; blue: number; constant: number } | undefined, row: string, d: [number, number, number, number]) => ({
+  [`mix${row}R`]: (ch?.red ?? d[0] * 100) / 100,
+  [`mix${row}G`]: (ch?.green ?? d[1] * 100) / 100,
+  [`mix${row}B`]: (ch?.blue ?? d[2] * 100) / 100,
+  [`mix${row}C`]: (ch?.constant ?? d[3] * 100) / 100,
+});
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const to255 = (v: number | undefined, d = 0) => Math.round(clamp(v ?? d, 0, 1) * 255);
@@ -59,7 +89,9 @@ export function colorFromPsd(c: Color | undefined): Rgb | null {
     };
     return [f(5), f(3), f(1)];
   }
-  if ('c' in o || 'l' in o) return null; // CMYK / Lab: needs a colour profile
+  // Lab (D50, L 0..100) converts exactly; CMYK needs the document's profile.
+  if ('l' in o && 'a' in o && 'b' in o) return labToSrgb(o.l, o.a, o.b);
+  if ('c' in o) return null;
   if ('k' in o) {
     const g = 1 - pct(o.k); // grey is stored as ink
     return [g, g, g];
@@ -121,6 +153,85 @@ export function adjustmentToPsd(kind: AdjustmentKind, p: AdjustmentParams): Adju
       if (b) out.blue = b;
       return out;
     }
+    case 'color-lookup': {
+      // The 3D LUT file itself. A table loaded here (or replaced) has no
+      // companion profile: Photoshop's was compiled from the table it came
+      // with, and an untouched layer is written from its original record.
+      if (!p.lut) return { type: 'color lookup', lookupType: '3dlut' };
+      return {
+        type: 'color lookup',
+        lookupType: '3dlut',
+        name: p.lut.name,
+        dither: p.lutPsd?.dither ?? true,
+        lutFormat: p.lut.format,
+        ...(p.lutPsd?.dataOrder ? { dataOrder: p.lutPsd.dataOrder } : {}),
+        ...(p.lutPsd?.tableOrder ? { tableOrder: p.lutPsd.tableOrder } : {}),
+        lut3DFileData: new TextEncoder().encode(p.lut.text),
+        lut3DFileName: p.lut.name,
+      };
+    }
+    case 'cmyk-selective-color': {
+      const v = p.scCmyk ?? [];
+      const out: AdjustmentLayer = { type: 'selective color', mode: p.scMethod === 'absolute' ? 'absolute' : 'relative' };
+      SC_RANGES.forEach((r, i) => {
+        const at = (j: number) => pctOf(v[i * 4 + j], 0, -1, 1);
+        out[r] = { c: at(0), m: at(1), y: at(2), k: at(3) };
+      });
+      return out;
+    }
+    case 'black-white': {
+      // Photoshop has no Amount: it is written at full strength (fade it with
+      // the layer's opacity, which is exactly the same mix).
+      const d = BW_DEFAULT_WEIGHTS;
+      return {
+        type: 'black & white',
+        reds: pctOf(p.bwReds, d.bwReds, -2, 3),
+        yellows: pctOf(p.bwYellows, d.bwYellows, -2, 3),
+        greens: pctOf(p.bwGreens, d.bwGreens, -2, 3),
+        cyans: pctOf(p.bwCyans, d.bwCyans, -2, 3),
+        blues: pctOf(p.bwBlues, d.bwBlues, -2, 3),
+        magentas: pctOf(p.bwMagentas, d.bwMagentas, -2, 3),
+        useTint: !!p.bwTint,
+        tintColor: rgbOut(p.bwTintColor ?? [225 / 255, 211 / 255, 179 / 255]),
+      };
+    }
+    case 'color-balance':
+      return {
+        type: 'color balance',
+        shadows: cbOut(p.cbShadowCR, p.cbShadowMG, p.cbShadowYB),
+        midtones: cbOut(p.cyanRed, p.magentaGreen, p.yellowBlue),
+        highlights: cbOut(p.cbHighCR, p.cbHighMG, p.cbHighYB),
+        preserveLuminosity: p.preserveLum !== false,
+      };
+    case 'exposure':
+      return {
+        type: 'exposure',
+        exposure: clamp(p.exposure ?? 0, -20, 20),
+        offset: clamp(p.expOffset ?? 0, -0.5, 0.5),
+        gamma: clamp(p.expGamma ?? 1, 0.01, 9.99),
+      };
+    case 'vibrance':
+      return {
+        type: 'vibrance',
+        vibrance: Math.round(clamp(p.vibrance ?? 0, -1, 1) * 100),
+        saturation: Math.round(clamp(p.vibSaturation ?? 0, -1, 1) * 100),
+      };
+    case 'photo-filter':
+      return {
+        type: 'photo filter',
+        color: rgbOut(p.filterColor ?? [236 / 255, 138 / 255, 0]),
+        density: Math.round(clamp(p.filterDensity ?? 0.25, 0, 1) * 100) / 100,
+        preserveLuminosity: p.preserveLum !== false,
+      };
+    case 'channel-mixer':
+      return {
+        type: 'channel mixer',
+        monochrome: !!p.mixMono,
+        red: mixRow(p, 1, 0, 0, 0, 'R'),
+        green: mixRow(p, 0, 1, 0, 0, 'G'),
+        blue: mixRow(p, 0, 0, 1, 0, 'B'),
+        gray: mixRow(p, 0.4, 0.4, 0.2, 0, 'K'),
+      };
     case 'gradient-map': {
       const stops: GradientStop[] =
         p.gradientStops && p.gradientStops.length >= 2
@@ -186,6 +297,89 @@ export function adjustmentFromPsd(a: AdjustmentLayer): { kind: AdjustmentKind; p
       if (b) params.curveB = b;
       return { kind: 'curves', params };
     }
+    case 'color lookup': {
+      // Only a 3D LUT file we can read comes in live; an abstract or
+      // device-link profile, a .look, or an unreadable table keeps the old
+      // behaviour (its record still round-trips untouched).
+      if ((a.lookupType ?? '3dlut') !== '3dlut' || !a.lut3DFileData) return null;
+      const name = a.lut3DFileName || a.name || 'LUT';
+      const format = a.lutFormat === 'cube' || a.lutFormat === '3dl' ? a.lutFormat : lutFormatOf(name);
+      if (!format) return null;
+      const lut = { format, name, text: new TextDecoder().decode(a.lut3DFileData) };
+      if (!parsedLut(lut)) return null;
+      const lutPsd = {
+        ...(a.dither !== undefined ? { dither: a.dither } : {}),
+        ...(a.dataOrder ? { dataOrder: a.dataOrder } : {}),
+        ...(a.tableOrder ? { tableOrder: a.tableOrder } : {}),
+      };
+      return { kind: 'color-lookup', params: { lut, ...(Object.keys(lutPsd).length ? { lutPsd } : {}) } };
+    }
+    case 'selective color': {
+      const scCmyk: number[] = [];
+      for (const r of SC_RANGES) {
+        const c = a[r];
+        scCmyk.push((c?.c ?? 0) / 100, (c?.m ?? 0) / 100, (c?.y ?? 0) / 100, (c?.k ?? 0) / 100);
+      }
+      return { kind: 'cmyk-selective-color', params: { scCmyk, scMethod: a.mode === 'absolute' ? 'absolute' : 'relative' } };
+    }
+    case 'black & white': {
+      const d = BW_DEFAULT_WEIGHTS;
+      const w = (v: number | undefined, def: number) => (v ?? def * 100) / 100;
+      return {
+        kind: 'black-white',
+        params: {
+          amount: 1,
+          bwReds: w(a.reds, d.bwReds),
+          bwYellows: w(a.yellows, d.bwYellows),
+          bwGreens: w(a.greens, d.bwGreens),
+          bwCyans: w(a.cyans, d.bwCyans),
+          bwBlues: w(a.blues, d.bwBlues),
+          bwMagentas: w(a.magentas, d.bwMagentas),
+          bwTint: !!a.useTint,
+          bwTintColor: (a.tintColor && colorFromPsd(a.tintColor)) || [225 / 255, 211 / 255, 179 / 255],
+        },
+      };
+    }
+    case 'color balance': {
+      const [sCR, sMG, sYB] = cbIn(a.shadows);
+      const [mCR, mMG, mYB] = cbIn(a.midtones);
+      const [hCR, hMG, hYB] = cbIn(a.highlights);
+      return {
+        kind: 'color-balance',
+        params: {
+          cbShadowCR: sCR, cbShadowMG: sMG, cbShadowYB: sYB,
+          cyanRed: mCR, magentaGreen: mMG, yellowBlue: mYB,
+          cbHighCR: hCR, cbHighMG: hMG, cbHighYB: hYB,
+          preserveLum: !!a.preserveLuminosity,
+        },
+      };
+    }
+    case 'exposure':
+      return {
+        kind: 'exposure',
+        params: { exposure: a.exposure ?? 0, expOffset: a.offset ?? 0, expGamma: a.gamma || 1 },
+      };
+    case 'vibrance':
+      return { kind: 'vibrance', params: { vibrance: (a.vibrance ?? 0) / 100, vibSaturation: (a.saturation ?? 0) / 100 } };
+    case 'photo filter': {
+      const c = colorFromPsd(a.color);
+      if (!c) return null;
+      return {
+        kind: 'photo-filter',
+        params: { filterColor: c, filterDensity: clamp(a.density ?? 0.25, 0, 1), preserveLum: a.preserveLuminosity !== false },
+      };
+    }
+    case 'channel mixer':
+      return {
+        kind: 'channel-mixer',
+        params: {
+          mixMono: !!a.monochrome,
+          ...mixIn(a.red, 'R', [1, 0, 0, 0]),
+          ...mixIn(a.green, 'G', [0, 1, 0, 0]),
+          ...mixIn(a.blue, 'B', [0, 0, 1, 0]),
+          ...mixIn(a.gray, 'K', [0.4, 0.4, 0.2, 0]),
+        } as AdjustmentParams,
+      };
     case 'gradient map': {
       if (a.gradientType !== 'solid' || !a.colorStops || a.colorStops.length < 2) return null;
       const stops: GradientStop[] = [];

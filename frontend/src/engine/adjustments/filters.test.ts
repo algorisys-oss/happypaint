@@ -178,9 +178,11 @@ describe('every menu kind is wired end to end', () => {
   const renderer = read('engine/adjustments/adjustment-renderer.ts');
 
   test('the destructive panel has controls for every kind', () => {
+    // Kinds drawn from their field list (FieldsPanel) are named in FIELD_KINDS.
+    const fieldKinds = panel.match(/const FIELD_KINDS = new Set<AdjustmentKind>\(\[([^\]]*)\]/)?.[1] ?? '';
     for (const k of ADJUSTMENT_KINDS) {
       // Generators share one Match, so accept the kind anywhere in a Match guard.
-      expect(panel.includes(`props.kind === '${k}'`)).toBe(true);
+      expect(panel.includes(`props.kind === '${k}'`) || fieldKinds.includes(`'${k}'`)).toBe(true);
     }
   });
 

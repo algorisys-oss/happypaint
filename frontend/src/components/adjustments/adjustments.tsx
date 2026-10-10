@@ -8,6 +8,9 @@ import { type MenuSection, adjustmentSections } from './adjustment-menu';
 import GradientStops, { gradientStopsOf } from './gradient-stops';
 import BlurPins from './blur-pins';
 import ColorSampleStack, { newColorSample } from './color-samples';
+import CmykRanges from './cmyk-ranges';
+import LutPicker from './lut-picker';
+import { ADJUSTMENT_LAYERS, visibleFields } from '../properties-panel/adjustment-editor';
 import type { ColorSample } from '../../engine/adjustments/selective-color';
 import {
   ADJUSTMENT_LABELS,
@@ -132,9 +135,6 @@ const HueSatPanel: Component = () => {
   );
 };
 
-const CR_TRACK = 'linear-gradient(to right,#0ff,#888,#f00)';
-const MG_TRACK = 'linear-gradient(to right,#f0f,#888,#0f0)';
-const YB_TRACK = 'linear-gradient(to right,#ff0,#888,#00f)';
 
 const toHex = (c?: [number, number, number]): string =>
   '#' +
@@ -270,16 +270,6 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
         <HueSatPanel />
       </Match>
 
-      <Match when={props.kind === 'black-white'}>
-        <Slider
-          label="Amount"
-          min={0}
-          max={100}
-          value={Math.round((p().amount ?? 1) * 100)}
-          onInput={(v) => setAdjustmentParam({ amount: v / 100 })}
-        />
-      </Match>
-
       <Match when={props.kind === 'invert'}>
         <p class="adj-hint">Inverts the colours. Apply or Cancel.</p>
       </Match>
@@ -344,12 +334,6 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
 
       <Match when={props.kind === 'curves'}>
         <CurvesPanel />
-      </Match>
-
-      <Match when={props.kind === 'color-balance'}>
-        {pctSlider('Cyan–Red', () => p().cyanRed ?? 0, (v) => setAdjustmentParam({ cyanRed: v }), CR_TRACK)}
-        {pctSlider('Magenta–Green', () => p().magentaGreen ?? 0, (v) => setAdjustmentParam({ magentaGreen: v }), MG_TRACK)}
-        {pctSlider('Yellow–Blue', () => p().yellowBlue ?? 0, (v) => setAdjustmentParam({ yellowBlue: v }), YB_TRACK)}
       </Match>
 
       <Match when={props.kind === 'gradient-map'}>
@@ -971,7 +955,95 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
         </button>
         <p class="adj-hint">A branching bolt from top to bottom, onto a new layer. Re-roll for a new shape.</p>
       </Match>
+
+      <Match when={props.kind === 'color-lookup'}>
+        <LutPicker value={() => adjustmentsState.params.lut} onLoad={(lut) => setAdjustmentParam({ lut })} />
+        <p class="adj-hint">Recolours through a 3D colour table (a film look, a grade from your editor) — .cube or .3dl.</p>
+      </Match>
+
+      <Match when={props.kind === 'cmyk-selective-color'}>
+        <CmykRanges value={() => adjustmentsState.params.scCmyk} onInput={(v) => setAdjustmentParam({ scCmyk: v })} />
+        <FieldsPanel kind="cmyk-selective-color" />
+      </Match>
+
+      {/* Kinds whose controls are just their adjustment-layer fields. */}
+      <Match when={FIELD_KINDS.has(props.kind)}>
+        <FieldsPanel kind={props.kind} />
+      </Match>
     </Switch>
+  );
+};
+
+/** Kinds the session panel draws from their adjustment-layer field list. */
+const FIELD_KINDS = new Set<AdjustmentKind>([
+  'exposure', 'vibrance', 'photo-filter', 'channel-mixer', 'black-white', 'color-balance',
+]);
+
+/** An adjustment's controls from its ADJUSTMENT_LAYERS fields (one definition
+ *  for the live panel and the adjustment layer's Properties). */
+const FieldsPanel: Component<{ kind: AdjustmentKind }> = (props) => {
+  const p = () => adjustmentsState.params;
+  const fields = () => ADJUSTMENT_LAYERS.find((s) => s.kind === props.kind)?.fields ?? [];
+  return (
+    <For each={visibleFields(fields(), p())}>
+      {(f) => {
+        if (f.type === 'color') {
+          return (
+            <div class="adj-row">
+              <span class="adj-row__label">{f.label}</span>
+              <input
+                type="color"
+                aria-label={f.label}
+                value={rgbToHex((p()[f.key] as [number, number, number] | undefined) ?? [0, 0, 0])}
+                onInput={(e) => setAdjustmentParam({ [f.key]: hexToRgb(e.currentTarget.value) })}
+              />
+            </div>
+          );
+        }
+        if (f.type === 'check') {
+          return (
+            <label class="adj-row">
+              <input type="checkbox" checked={!!p()[f.key]} onChange={(e) => setAdjustmentParam({ [f.key]: e.currentTarget.checked })} />
+              <span class="adj-row__label">{f.label}</span>
+            </label>
+          );
+        }
+        if (f.type === 'select') {
+          return (
+            <label class="adj-row adj-row--type">
+              <span class="adj-row__label">{f.label}</span>
+              <select
+                value={String(p()[f.key] ?? f.options[0].value)}
+                onChange={(e) => setAdjustmentParam({ [f.key]: e.currentTarget.value })}
+              >
+                <For each={f.options}>{(o) => <option value={o.value}>{o.label}</option>}</For>
+              </select>
+            </label>
+          );
+        }
+        if (f.type === 'heading') return <div class="adj-heading">{f.label}</div>;
+        const raw = () => ((p()[f.key] as number | undefined) ?? 0) / f.scale;
+        return f.display === 'value' ? (
+          <Slider
+            label={f.label}
+            min={f.min * f.scale}
+            max={f.max * f.scale}
+            step={f.scale}
+            value={+(Math.round(raw()) * f.scale).toFixed(4)}
+            onInput={(v) => setAdjustmentParam({ [f.key]: v })}
+          />
+        ) : (
+          <Slider
+            label={f.label}
+            min={f.min}
+            max={f.max}
+            value={Math.round(raw())}
+            track={f.track}
+            onInput={(v) => setAdjustmentParam({ [f.key]: v * f.scale })}
+          />
+        );
+      }}
+    </For>
   );
 };
 

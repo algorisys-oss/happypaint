@@ -31,10 +31,136 @@ const close = (a: number | undefined, b: number | undefined, eps = 1 / 255 + 1e-
 };
 
 describe('adjustment layers', () => {
-  test('the first batch is exactly these kinds', () => {
+  test('the mapped kinds are exactly these', () => {
     expect([...PSD_ADJUSTMENT_KINDS].sort()).toEqual(
-      ['brightness-contrast', 'curves', 'gradient-map', 'hue-saturation', 'invert', 'levels', 'posterize', 'threshold'].sort(),
+      [
+        'brightness-contrast', 'curves', 'gradient-map', 'hue-saturation', 'invert', 'levels', 'posterize', 'threshold',
+        'exposure', 'vibrance', 'photo-filter', 'channel-mixer', 'black-white', 'color-balance', 'cmyk-selective-color',
+        'color-lookup',
+      ].sort(),
     );
+  });
+
+  test('exposure: stops, offset and gamma are the same numbers', () => {
+    const p = { exposure: 1.5, expOffset: -0.1, expGamma: 0.8 };
+    expect(adjustmentToPsd('exposure', p)).toEqual({ type: 'exposure', exposure: 1.5, offset: -0.1, gamma: 0.8 });
+    expect(roundTrip('exposure', p)?.params).toEqual(p);
+  });
+
+  test('vibrance: -1..1 ↔ -100..100', () => {
+    expect(adjustmentToPsd('vibrance', { vibrance: 0.35, vibSaturation: -0.2 })).toEqual({ type: 'vibrance', vibrance: 35, saturation: -20 });
+    expect(roundTrip('vibrance', { vibrance: 0.35, vibSaturation: -0.2 })?.params).toEqual({ vibrance: 0.35, vibSaturation: -0.2 });
+  });
+
+  test('photo filter: colour, density and Preserve Luminosity', () => {
+    const back = roundTrip('photo-filter', { filterColor: [1, 0.5, 0], filterDensity: 0.4, preserveLum: false })!;
+    expect(back.kind).toBe('photo-filter');
+    close(back.params.filterColor![1], 0.5);
+    expect([back.params.filterDensity, back.params.preserveLum]).toEqual([0.4, false]);
+  });
+
+  test('photo filter: a Lab filter colour (Photoshop CS6+) converts', () => {
+    const back = adjustmentFromPsd({ type: 'photo filter', color: { l: 100, a: 0, b: 0 } as never, density: 0.25, preserveLuminosity: true })!;
+    back.params.filterColor!.forEach((v) => close(v, 1, 0.01)); // L 100 is white
+  });
+
+  test('channel mixer: every row and the constant, in percent; monochrome uses the grey row', () => {
+    const p = { ...defaultParams('channel-mixer'), mixRG: 0.25, mixBC: -0.1, mixKB: 0.5 };
+    const psd = adjustmentToPsd('channel-mixer', p) as { red: { green: number }; blue: { constant: number }; gray: { blue: number } };
+    expect([psd.red.green, psd.blue.constant, psd.gray.blue]).toEqual([25, -10, 50]);
+    const back = roundTrip('channel-mixer', p)!.params;
+    expect([back.mixRG, back.mixBC, back.mixKB, back.mixRR, back.mixMono]).toEqual([0.25, -0.1, 0.5, 1, false]);
+  });
+
+  test('black & white: six weights in percent, the tint and its colour', () => {
+    const p = { ...defaultParams('black-white'), bwReds: -0.5, bwMagentas: 2.5, bwTint: true, bwTintColor: [1, 0.8, 0.6] as [number, number, number] };
+    expect(adjustmentToPsd('black-white', p)).toMatchObject({
+      type: 'black & white', reds: -50, yellows: 60, greens: 40, cyans: 60, blues: 20, magentas: 250, useTint: true,
+    });
+    const back = roundTrip('black-white', p)!.params;
+    expect([back.bwReds, back.bwYellows, back.bwMagentas, back.bwTint]).toEqual([-0.5, 0.6, 2.5, true]);
+    close(back.bwTintColor![1], 0.8);
+  });
+
+  test("black & white: Photoshop's Default preset is our default", () => {
+    const fromPs = adjustmentFromPsd({ type: 'black & white', reds: 40, yellows: 60, greens: 40, cyans: 60, blues: 20, magentas: 80 })!;
+    const d = defaultParams('black-white');
+    for (const k of ['bwReds', 'bwYellows', 'bwGreens', 'bwCyans', 'bwBlues', 'bwMagentas'] as const) expect(fromPs.params[k]).toBe(d[k]);
+  });
+
+  test('color balance: all three tone ranges and Preserve Luminosity', () => {
+    const p = { ...defaultParams('color-balance'), cbShadowCR: -0.3, yellowBlue: 0.45, cbHighMG: 1, preserveLum: false };
+    expect(adjustmentToPsd('color-balance', p)).toEqual({
+      type: 'color balance',
+      shadows: { cyanRed: -30, magentaGreen: 0, yellowBlue: 0 },
+      midtones: { cyanRed: 0, magentaGreen: 0, yellowBlue: 45 },
+      highlights: { cyanRed: 0, magentaGreen: 100, yellowBlue: 0 },
+      preserveLuminosity: false,
+    });
+    expect(roundTrip('color-balance', p)!.params).toEqual(p);
+  });
+
+  test("selective color: nine ranges of C/M/Y/K in percent, and the method", () => {
+    const scCmyk = new Array(36).fill(0);
+    scCmyk[0] = -0.25; // reds: cyan
+    scCmyk[7] = 0.6; // yellows: black
+    scCmyk[35] = -1; // blacks: black
+    const psd = adjustmentToPsd('cmyk-selective-color', { scCmyk, scMethod: 'absolute' }) as Record<string, unknown>;
+    expect(psd).toMatchObject({
+      type: 'selective color', mode: 'absolute',
+      reds: { c: -25, m: 0, y: 0, k: 0 }, yellows: { c: 0, m: 0, y: 0, k: 60 }, blacks: { c: 0, m: 0, y: 0, k: -100 },
+    });
+    expect(roundTrip('cmyk-selective-color', { scCmyk, scMethod: 'absolute' })!.params).toEqual({ scCmyk, scMethod: 'absolute' });
+    expect(roundTrip('cmyk-selective-color', defaultParams('cmyk-selective-color'))!.params.scMethod).toBe('relative');
+  });
+
+  test('color lookup: the .cube travels as the file it was, with Photoshop’s fields kept', () => {
+    const text = 'TITLE "swap"\nLUT_3D_SIZE 2\n' + [0, 1].flatMap((b) => [0, 1].flatMap((g) => [0, 1].map((r) => `${b} ${g} ${r}`))).join('\n') + '\n';
+    const p = { lut: { format: 'cube' as const, name: 'Swap.cube', text }, lutPsd: { dither: false, dataOrder: 'rgb' as const } };
+    const psd = adjustmentToPsd('color-lookup', p) as { lut3DFileData: Uint8Array; lutFormat: string; dither: boolean };
+    expect([psd.lutFormat, psd.dither]).toEqual(['cube', false]);
+    expect(new TextDecoder().decode(psd.lut3DFileData)).toBe(text);
+    expect(roundTrip('color-lookup', p)!.params).toEqual(p);
+  });
+
+  test('color lookup: an unreadable table or a .look stays on the old path', () => {
+    const bytes = new TextEncoder().encode('LUT_3D_SIZE 2\n0 0 0\n');
+    expect(adjustmentFromPsd({ type: 'color lookup', lookupType: '3dlut', lutFormat: 'cube', lut3DFileData: bytes })).toBeNull();
+    expect(adjustmentFromPsd({ type: 'color lookup', lookupType: '3dlut', lutFormat: 'look', lut3DFileData: bytes })).toBeNull();
+  });
+
+  test('the new kinds survive real PSD bytes (ag-psd write → read)', async () => {
+    const { writePsd, readPsd } = await import('ag-psd');
+    const kinds: AdjustmentKind[] = [
+      'exposure', 'vibrance', 'photo-filter', 'channel-mixer', 'black-white', 'color-balance', 'cmyk-selective-color',
+      'color-lookup',
+    ];
+    const params: Record<string, AdjustmentParams> = {
+      exposure: { exposure: -0.75, expOffset: 0.05, expGamma: 1.2 },
+      vibrance: { vibrance: 0.5, vibSaturation: 0.1 },
+      'photo-filter': { filterColor: [0, 0.4, 1], filterDensity: 0.6, preserveLum: true },
+      'channel-mixer': { ...defaultParams('channel-mixer'), mixMono: true, mixKR: 0.3, mixKG: 0.6, mixKB: 0.1 },
+      'black-white': { ...defaultParams('black-white'), bwGreens: 1.2, bwTint: true, bwTintColor: [0.2, 0.4, 0.9] },
+      'color-balance': { ...defaultParams('color-balance'), cbShadowYB: -0.2, magentaGreen: 0.15, cbHighCR: 0.6 },
+      'cmyk-selective-color': { scCmyk: Array.from({ length: 36 }, (_, i) => ((i * 7) % 21 - 10) / 10), scMethod: 'absolute' },
+      'color-lookup': { lut: { format: 'cube', name: 'Id.cube', text: 'LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n' } },
+    };
+    const buf = writePsd({
+      width: 8,
+      height: 8,
+      children: kinds.map((k) => ({ name: k, adjustment: adjustmentToPsd(k, params[k])! })),
+    } as never);
+    const psd = readPsd(buf, { skipLayerImageData: true, skipCompositeImageData: true, skipThumbnail: true });
+    psd.children!.forEach((layer, i) => {
+      const back = adjustmentFromPsd(layer.adjustment!)!;
+      expect(back.kind).toBe(kinds[i]);
+      for (const [k, v] of Object.entries(params[kinds[i]])) {
+        if (k === 'lut') expect(back.params.lut).toEqual(v as AdjustmentParams['lut']);
+        else if (Array.isArray(v)) (v as number[]).forEach((x, j) => close((back.params as Record<string, number[]>)[k][j], x));
+        else if (typeof v === 'number') close((back.params as Record<string, number>)[k], v, 1e-3);
+        else expect((back.params as Record<string, unknown>)[k]).toBe(v);
+      }
+    });
   });
 
   test('invert', () => {
@@ -108,7 +234,8 @@ describe('adjustment layers', () => {
 
   test('kinds without a mapping return null (they keep the old behaviour)', () => {
     expect(adjustmentToPsd('gaussian-blur', defaultParams('gaussian-blur'))).toBeNull();
-    expect(adjustmentFromPsd({ type: 'vibrance', vibrance: 10 })).toBeNull();
+    expect(adjustmentFromPsd({ type: 'color lookup' })).toBeNull(); // no table
+    expect(adjustmentFromPsd({ type: 'color lookup', lookupType: 'abstractProfile', profile: new Uint8Array(8) })).toBeNull();
   });
 });
 
@@ -170,8 +297,12 @@ describe('colorFromPsd', () => {
     const hsb = colorFromPsd({ h: 1 / 3, s: 100, b: 100 })!;
     hsb.forEach((c, i) => close(c, [0, 1, 0][i], 1e-6));
   });
-  test("colour models we can't convert faithfully return null", () => {
+  test("CMYK can't convert without the document's profile: null", () => {
     expect(colorFromPsd({ c: 0, m: 0, y: 0, k: 0 })).toBeNull();
-    expect(colorFromPsd({ l: 50, a: 0, b: 0 })).toBeNull();
+  });
+
+  test('Lab (D50) converts: L 50 neutral is mid grey', () => {
+    const g = colorFromPsd({ l: 50, a: 0, b: 0 })!;
+    g.forEach((v) => expect(Math.abs(v - 0.466)).toBeLessThan(0.01));
   });
 });

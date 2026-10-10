@@ -1,4 +1,6 @@
 import { type Component, createEffect, For, Show } from 'solid-js';
+import CmykRanges from '../adjustments/cmyk-ranges';
+import LutPicker from '../adjustments/lut-picker';
 import { PATTERNS } from '../../utils/patterns';
 import { imageFileToPatternUrl, PATTERN_IMPORT_MAX } from '../../utils/pattern-import';
 import { patternTileSource } from '../color-picker/gradient-preview';
@@ -41,8 +43,20 @@ const fromHex = (hex: string): [number, number, number] => {
  * first slice (Brightness/Contrast end-to-end) plus a few simple siblings; the
  * full adjustment set can be added here as their editors are wired.
  */
-type AdjField =
-  | { type?: 'range'; key: keyof AdjustmentParams; label: string; min: number; max: number; scale: number }
+export type AdjField = (
+  | {
+      type?: 'range';
+      key: keyof AdjustmentParams;
+      label: string;
+      min: number;
+      max: number;
+      scale: number;
+      /** Show the value itself (e.g. 1.25 stops) rather than the slider's integer. */
+      display?: 'value';
+      /** A CSS background for the track (Color Balance's colour ramps). */
+      track?: string;
+    }
+  | { type: 'heading'; label: string }
   | { type: 'color'; key: keyof AdjustmentParams; label: string }
   | { type: 'check'; key: keyof AdjustmentParams; label: string }
   | {
@@ -50,7 +64,29 @@ type AdjField =
       key: keyof AdjustmentParams;
       label: string;
       options: { value: string; label: string }[];
-    };
+    }
+) & {
+  /** Shown only while this holds (e.g. the Channel Mixer's grey row in monochrome). */
+  when?: (p: AdjustmentParams) => boolean;
+};
+
+/** The fields of `fields` that apply to these params. */
+const CR_TRACK = 'linear-gradient(to right,#0ff,#888,#f00)';
+const MG_TRACK = 'linear-gradient(to right,#f0f,#888,#0f0)';
+const YB_TRACK = 'linear-gradient(to right,#ff0,#888,#00f)';
+/** Color Balance's three sliders for one tone range. */
+const toneRange = (label: string, cr: keyof AdjustmentParams, mg: keyof AdjustmentParams, yb: keyof AdjustmentParams): AdjField[] => [
+  { type: 'heading', label },
+  { key: cr, label: 'Cyan ⇆ Red', min: -100, max: 100, scale: 0.01, track: CR_TRACK },
+  { key: mg, label: 'Magenta ⇆ Green', min: -100, max: 100, scale: 0.01, track: MG_TRACK },
+  { key: yb, label: 'Yellow ⇆ Blue', min: -100, max: 100, scale: 0.01, track: YB_TRACK },
+];
+const tinted = (p: AdjustmentParams) => !!p.bwTint;
+
+export const visibleFields = (fields: AdjField[], p: AdjustmentParams): AdjField[] =>
+  fields.filter((f) => !f.when || f.when(p));
+const colourRows = (p: AdjustmentParams) => !p.mixMono;
+const greyRow = (p: AdjustmentParams) => !!p.mixMono;
 /** Centre of a radial / twirl / pinch / polar filter, as a % of the canvas. */
 const CENTRE_FIELDS: AdjField[] = [
   { key: 'centerX', label: 'Centre X', min: 0, max: 100, scale: 0.01 },
@@ -99,15 +135,27 @@ export const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: A
   {
     kind: 'black-white',
     label: 'Black & White',
-    fields: [{ key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 }],
+    // Photoshop's six hue weights (percent, its range -200…300) and tint.
+    fields: [
+      { key: 'bwReds', label: 'Reds', min: -200, max: 300, scale: 0.01, track: 'linear-gradient(to right,#000,#f00,#fff)' },
+      { key: 'bwYellows', label: 'Yellows', min: -200, max: 300, scale: 0.01, track: 'linear-gradient(to right,#000,#ff0,#fff)' },
+      { key: 'bwGreens', label: 'Greens', min: -200, max: 300, scale: 0.01, track: 'linear-gradient(to right,#000,#0f0,#fff)' },
+      { key: 'bwCyans', label: 'Cyans', min: -200, max: 300, scale: 0.01, track: 'linear-gradient(to right,#000,#0ff,#fff)' },
+      { key: 'bwBlues', label: 'Blues', min: -200, max: 300, scale: 0.01, track: 'linear-gradient(to right,#000,#00f,#fff)' },
+      { key: 'bwMagentas', label: 'Magentas', min: -200, max: 300, scale: 0.01, track: 'linear-gradient(to right,#000,#f0f,#fff)' },
+      { type: 'check', key: 'bwTint', label: 'Tint' },
+      { type: 'color', key: 'bwTintColor', label: 'Tint colour', when: tinted },
+      { key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 },
+    ],
   },
   {
     kind: 'color-balance',
     label: 'Color Balance',
     fields: [
-      { key: 'cyanRed', label: 'Cyan ⇆ Red', min: -100, max: 100, scale: 0.01 },
-      { key: 'magentaGreen', label: 'Magenta ⇆ Green', min: -100, max: 100, scale: 0.01 },
-      { key: 'yellowBlue', label: 'Yellow ⇆ Blue', min: -100, max: 100, scale: 0.01 },
+      ...toneRange('Shadows', 'cbShadowCR', 'cbShadowMG', 'cbShadowYB'),
+      ...toneRange('Midtones', 'cyanRed', 'magentaGreen', 'yellowBlue'),
+      ...toneRange('Highlights', 'cbHighCR', 'cbHighMG', 'cbHighYB'),
+      { type: 'check', key: 'preserveLum', label: 'Preserve luminosity' },
     ],
   },
   {
@@ -119,6 +167,73 @@ export const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: A
       { key: 'gamma', label: 'Gamma', min: 10, max: 300, scale: 0.01 },
       { key: 'outBlack', label: 'Out Black', min: 0, max: 100, scale: 0.01 },
       { key: 'outWhite', label: 'Out White', min: 0, max: 100, scale: 0.01 },
+    ],
+  },
+  {
+    kind: 'exposure',
+    label: 'Exposure',
+    fields: [
+      { key: 'exposure', label: 'Exposure', min: -2000, max: 2000, scale: 0.01, display: 'value' },
+      { key: 'expOffset', label: 'Offset', min: -500, max: 500, scale: 0.001, display: 'value' },
+      { key: 'expGamma', label: 'Gamma', min: 1, max: 999, scale: 0.01, display: 'value' },
+    ],
+  },
+  {
+    kind: 'vibrance',
+    label: 'Vibrance',
+    fields: [
+      { key: 'vibrance', label: 'Vibrance', min: -100, max: 100, scale: 0.01 },
+      { key: 'vibSaturation', label: 'Saturation', min: -100, max: 100, scale: 0.01 },
+    ],
+  },
+  {
+    kind: 'photo-filter',
+    label: 'Photo Filter',
+    fields: [
+      { type: 'color', key: 'filterColor', label: 'Colour' },
+      { key: 'filterDensity', label: 'Density', min: 0, max: 100, scale: 0.01 },
+      { type: 'check', key: 'preserveLum', label: 'Preserve luminosity' },
+    ],
+  },
+  {
+    kind: 'channel-mixer',
+    label: 'Channel Mixer',
+    fields: [
+      { type: 'check', key: 'mixMono', label: 'Monochrome' },
+      { when: colourRows, key: 'mixRR', label: 'Red ← Red', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixRG', label: 'Red ← Green', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixRB', label: 'Red ← Blue', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixRC', label: 'Red constant', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixGR', label: 'Green ← Red', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixGG', label: 'Green ← Green', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixGB', label: 'Green ← Blue', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixGC', label: 'Green constant', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixBR', label: 'Blue ← Red', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixBG', label: 'Blue ← Green', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixBB', label: 'Blue ← Blue', min: -200, max: 200, scale: 0.01 },
+      { when: colourRows, key: 'mixBC', label: 'Blue constant', min: -200, max: 200, scale: 0.01 },
+      { when: greyRow, key: 'mixKR', label: 'Grey ← Red', min: -200, max: 200, scale: 0.01 },
+      { when: greyRow, key: 'mixKG', label: 'Grey ← Green', min: -200, max: 200, scale: 0.01 },
+      { when: greyRow, key: 'mixKB', label: 'Grey ← Blue', min: -200, max: 200, scale: 0.01 },
+      { when: greyRow, key: 'mixKC', label: 'Grey constant', min: -200, max: 200, scale: 0.01 },
+    ],
+  },
+  // The table is loaded by the LutPicker block above.
+  { kind: 'color-lookup', label: 'Color Lookup', fields: [] },
+  {
+    kind: 'cmyk-selective-color',
+    label: 'Selective Color',
+    // The range picker and C/M/Y/K sliders are the CmykRanges block above.
+    fields: [
+      {
+        type: 'select',
+        key: 'scMethod',
+        label: 'Method',
+        options: [
+          { value: 'relative', label: 'Relative' },
+          { value: 'absolute', label: 'Absolute' },
+        ],
+      },
     ],
   },
   {
@@ -608,9 +723,21 @@ export const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) =>
         />
       </Show>
 
+      {/* Color Lookup: the 3D table. A new table drops Photoshop's stored
+          companions (its profile was compiled from the old one). */}
+      <Show when={props.node().adjustmentKind === 'color-lookup'}>
+        <LutPicker value={() => params().lut} onLoad={(lut) => commitPatch({ lut, lutPsd: undefined })} />
+      </Show>
+
+      {/* Photoshop's Selective Color: a range, then its C/M/Y/K. */}
+      <Show when={props.node().adjustmentKind === 'cmyk-selective-color'}>
+        <CmykRanges value={() => params().scCmyk} onInput={(v) => preview({ scCmyk: v })} onCommit={commit} />
+      </Show>
+
       {/* Slider / colour / checkbox fields. */}
-      <For each={spec()?.fields ?? []}>
+      <For each={visibleFields(spec()?.fields ?? [], params())}>
         {(f) => {
+          if (f.type === 'heading') return <div class="layer-panel__adjust-heading">{f.label}</div>;
           if (f.type === 'color') {
             return (
               <label class="layer-panel__control" data-tip={f.label}>
@@ -660,6 +787,8 @@ export const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) =>
               {f.label}
               <input
                 type="range"
+                classList={{ 'adj-row__range': !!f.track, 'has-track': !!f.track }}
+                style={f.track ? { background: f.track } : undefined}
                 min={f.min}
                 max={f.max}
                 value={Math.round(((params()[f.key] as number) ?? 0) / f.scale)}

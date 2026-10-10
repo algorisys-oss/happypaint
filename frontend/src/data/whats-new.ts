@@ -23,6 +23,54 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.201.6',
+    date: '2026-10-10',
+    title: 'Color Lookup (LUTs)',
+    items: [
+      'Adjust ▸ Color ▸ Color Lookup: load a .cube or .3dl colour table — a film look or a grade from your editor — as an adjustment or adjustment layer.',
+      'Photoshop’s Color Lookup layers now open live with their table, and save back as Color Lookup layers.',
+    ],
+  },
+  {
+    version: '0.201.5',
+    date: '2026-10-10',
+    title: 'Photoshop’s Selective Color',
+    items: [
+      'Adjust ▸ Color ▸ Selective Color: pick a colour range (reds … neutrals, blacks) and add or remove cyan, magenta, yellow and black in it — Relative or Absolute.',
+      'Opens live from Photoshop files and saves back as a live adjustment layer. Our sampled-colour Selective Color+ stays alongside it.',
+    ],
+  },
+  {
+    version: '0.201.4',
+    date: '2026-10-10',
+    title: 'Brushes and Layers buttons are back',
+    items: [
+      'Brushes (the library) and Layers have buttons again, at the right of the tool options bar beside Brush settings and Guides — as in Procreate.',
+      'Esc in the brush library’s search clears it, and a second Esc closes the library.',
+    ],
+  },
+  {
+    version: '0.201.3',
+    date: '2026-10-10',
+    title: 'Black & White and Color Balance, the Photoshop way',
+    items: [
+      'Black & White: set how light each of six colours turns, plus a tint.',
+      'Color Balance: shadows, midtones and highlights each get their own sliders, with Preserve luminosity.',
+      'Both open live from Photoshop files and save back as live adjustment layers.',
+      'The size / opacity side sliders shrink to fit a short window instead of sliding under the top bar, and the colour picker opens fully in view.',
+    ],
+  },
+  {
+    version: '0.201.2',
+    date: '2026-10-10',
+    title: 'Four more Photoshop adjustments',
+    items: [
+      'New in Adjust ▸ Color, and as adjustment layers: Exposure, Vibrance, Photo Filter and Channel Mixer.',
+      'They open live from Photoshop files and save back as live adjustment layers.',
+      'Brush settings and Guides moved to the right end of the tool options bar — and their panels open fully in view again.',
+    ],
+  },
+  {
     version: '0.201.1',
     date: '2026-10-10',
     title: 'Big Photoshop files open faster',

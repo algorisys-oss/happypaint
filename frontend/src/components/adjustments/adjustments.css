@@ -68,6 +68,16 @@
   width: 100%;
 }
 
+/* A tone-range heading inside a panel (Color Balance: Shadows / Midtones / Highlights). */
+.adj-heading {
+  margin-top: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
 /* Gradient-tracked slider (Krita-style HSV bars). */
 .adj-row__range.has-track {
   -webkit-appearance: none;
@@ -212,4 +222,28 @@
   margin: 0;
   color: var(--fg-muted);
   font-size: 0.85rem;
+}
+
+/* Color Lookup: the loaded table's name and the Load button. */
+.lut-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.lut-picker__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+  font-size: 0.8rem;
+}
+.lut-picker__size {
+  color: var(--fg-muted);
+}
+.lut-picker__load {
+  align-self: flex-start;
+}
+.lut-picker__error {
+  color: var(--danger, #e5484d);
 }

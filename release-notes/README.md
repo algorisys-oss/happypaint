@@ -33,6 +33,11 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.201.6](0.201.6.md) — Color Lookup (LUTs)
+- [0.201.5](0.201.5.md) — Photoshop's Selective Color
+- [0.201.4](0.201.4.md) — Brushes and Layers buttons are back
+- [0.201.3](0.201.3.md) — Black & White and Color Balance, the Photoshop way; side sliders and colour picker fit short windows
+- [0.201.2](0.201.2.md) — Four more Photoshop adjustments; brush/guides buttons to the right
 - [0.201.1](0.201.1.md) — Big Photoshop files open faster
 - [0.201.0](0.201.0.md) — Work on your Photoshop files
 - [0.200.1](0.200.1.md) — Better Photoshop files
