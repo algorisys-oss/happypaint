@@ -418,6 +418,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Gradient stop colour', 'Fg / Bg follow the header swatches (marked F / B on the handle) · Colour is its own · each stop has its own opacity'],
       ['Gradient presets', 'Foreground → Transparent and Foreground → Background are built in · + saves the current stops · × deletes one of yours'],
       ['Harmony tab', 'Complementary / split / analogous / triadic / tetradic companions · + saves the whole scheme'],
+      ['Mix tab', 'Tap a corner to set it to your colour · tap a cell to paint with it · Rows 1 = a two-colour ramp · Perceptual or RGB blend · + saves the grid as a palette'],
       ['+ (next to hex)', 'Save the current colour into the active palette'],
       ['Palette dropdown', 'Switch palettes right in the picker'],
       ['Drag a swatch', 'Reorder within the palette (a plain tap picks the colour)'],

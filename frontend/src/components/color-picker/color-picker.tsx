@@ -17,6 +17,7 @@ import { PaletteSwatchGrid } from '../palette-panel/palette-panel';
 import { togglePalettes } from '../../state/ui-store';
 import { toolState } from '../../state/tool-store';
 import GradientSection from './gradient-section';
+import MixSection from './mix-section';
 import { activeGradientFillId } from '../../state/gradient-target';
 
 /**
@@ -83,6 +84,7 @@ const MODES: Array<{ id: PickerMode; label: string }> = [
   { id: 'triangle', label: 'Triangle' },
   { id: 'sliders', label: 'Sliders' },
   { id: 'harmony', label: 'Harmony' },
+  { id: 'mix', label: 'Mix' },
 ];
 
 /** Hue offsets (degrees from the current hue) per harmony relationship. */
@@ -447,6 +449,10 @@ const ColorPicker: Component = () => {
               }}
             </For>
           </div>
+        </Match>
+
+        <Match when={colorState.pickerMode === 'mix'}>
+          <MixSection />
         </Match>
       </Switch>
 

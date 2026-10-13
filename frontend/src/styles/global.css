@@ -1656,7 +1656,7 @@ select.toolbar__fill-select {
 }
 
 /* Picker-style switcher */
-/* Five modes don't fit one 230px row (labels ran together — v0.138.3 report:
+/* Six modes (Mix joined in v0.203.0) don't fit one 230px row (labels ran together — v0.138.3 report:
    "menus too close") — wrap the segmented control into an even 3-column grid. */
 .color-picker__modes {
   display: grid;

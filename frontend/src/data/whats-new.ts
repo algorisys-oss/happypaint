@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.203.0',
+    date: '2026-10-13',
+    title: 'Intermediate colours',
+    items: [
+      'New Mix tab in the colour picker: set four corner colours and get a grid of every blend between them, like Clip Studio Paint’s Intermediate Color palette. Tap a cell to paint with it.',
+      'Choose the grid size up to 15 × 15. One row gives a clean two-colour ramp, handy for stepping from shadow to highlight.',
+      'Perceptual mixing keeps the steps even and the blends clean; switch to RGB for Clip Studio’s look. + saves the whole grid as a palette.',
+    ],
+  },
+  {
     version: '0.202.3',
     date: '2026-10-13',
     title: 'Tooltips that show',
