@@ -80,6 +80,7 @@ import Redo2 from 'lucide-solid/icons/redo-2';
 import Undo2 from 'lucide-solid/icons/undo-2';
 import { Show } from 'solid-js';
 import ColorPicker from '../color-picker/color-picker';
+import SideSliders from '../side-sliders/side-sliders';
 import {
   brushState,
   effectiveBrush,
@@ -2136,6 +2137,11 @@ const Toolbar: Component<{
           <Maximize2 size={ICON_SIZE} />
         </button>
       </div>
+
+      {/* Size / Opacity strip docked "With the tools" (round 27). */}
+      <Show when={settingsState.sideSliders && settingsState.sideSlidersMode === 'tools'}>
+        <SideSliders embedded={{ vertical: !isCompact() && (tb().orientation === 'vertical' || !!railSide()) }} />
+      </Show>
 
       {/* The active tool's options, in the header's second row (Photoshop's
           options bar). The rail holds only tools (toolbar redesign phase 2). */}

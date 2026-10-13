@@ -5566,7 +5566,7 @@ select.toolbar__fill-select {
 .wet-controls {
   position: absolute;
   left: 50%;
-  bottom: 18px;
+  bottom: calc(18px + var(--side-sliders-bottom, 0px));
   transform: translateX(-50%);
   z-index: 36;
   display: flex;

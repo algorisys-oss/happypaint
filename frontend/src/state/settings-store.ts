@@ -1,6 +1,13 @@
 import { createStore } from 'solid-js/store';
 import { DEFAULT_MAX_HISTORY_ENTRIES } from '../engine/history/history';
 import { type ActionId, KEY_ACTIONS, eventToCombo } from '../input/keybindings';
+import {
+  coerceFloat,
+  coerceMode,
+  DEFAULT_FLOAT,
+  type FloatPlace,
+  type SideSlidersMode,
+} from '../utils/side-sliders-placement';
 
 /**
  * Settings store — persisted user preferences. For now it holds keyboard
@@ -81,10 +88,12 @@ interface SettingsState {
   maxHistorySteps: number;
   /** Procreate-style Size / Opacity strip beside the canvas. */
   sideSliders: boolean;
-  /** Which edge it sits on — right for left-handed use. */
-  sideSlidersSide: 'left' | 'right';
-  /** Its vertical offset from the stage's centre, in CSS px (dragged). */
+  /** Where it lives: a stage edge, floating, or inside the tool panel (round 27). */
+  sideSlidersMode: SideSlidersMode;
+  /** On an edge: its offset along that edge from the centre, in CSS px (dragged). */
   sideSlidersOffset: number;
+  /** When floating: stage-relative position and orientation. */
+  sideSlidersFloat: FloatPlace;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -189,8 +198,9 @@ function load(): SettingsState {
           timelineMetric: parsed.timelineMetric === 'seconds' ? 'seconds' : 'frames',
           maxHistorySteps: clampHistorySteps(parsed.maxHistorySteps ?? DEFAULT_MAX_HISTORY_ENTRIES),
           sideSliders: parsed.sideSliders !== false,
-          sideSlidersSide: parsed.sideSlidersSide === 'right' ? 'right' : 'left',
+          sideSlidersMode: coerceMode(parsed.sideSlidersMode),
           sideSlidersOffset: Number.isFinite(parsed.sideSlidersOffset) ? parsed.sideSlidersOffset : 0,
+          sideSlidersFloat: coerceFloat(parsed.sideSlidersFloat),
         };
       }
     }
@@ -212,8 +222,9 @@ function load(): SettingsState {
     timelineMetric: 'frames',
     maxHistorySteps: DEFAULT_MAX_HISTORY_ENTRIES,
     sideSliders: true,
-    sideSlidersSide: 'left',
+    sideSlidersMode: 'left',
     sideSlidersOffset: 0,
+    sideSlidersFloat: { ...DEFAULT_FLOAT },
   };
 }
 
@@ -372,9 +383,21 @@ export function setSideSliders(on: boolean): void {
   persist();
 }
 
-export function setSideSlidersSide(side: 'left' | 'right'): void {
-  setState('sideSlidersSide', side);
+/** Move the strip to another placement; an edge starts centred. */
+export function setSideSlidersMode(mode: SideSlidersMode): void {
+  setState({ sideSlidersMode: mode, sideSlidersOffset: 0 });
   persist();
+}
+
+/** Live while dragging; `save` persists (on release). */
+export function setSideSlidersFloat(place: Partial<FloatPlace>, save = true): void {
+  setState('sideSlidersFloat', (p) => coerceFloat({ ...p, ...place }));
+  if (save) persist();
+}
+
+/** Tear the strip off its edge into a floating one at `place` (live; saved on release). */
+export function floatSideSliders(place: FloatPlace): void {
+  setState({ sideSlidersMode: 'float', sideSlidersOffset: 0, sideSlidersFloat: coerceFloat(place) });
 }
 
 /** Live while dragging; `save` persists (on release). */

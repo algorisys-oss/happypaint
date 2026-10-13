@@ -792,8 +792,16 @@ const Editor: Component = () => {
               // The side sliders sit at the stage's left edge; the floating
               // tool dock's default spot steps right of them.
               '--side-sliders-w': `${
-                settingsState.sideSliders && settingsState.sideSlidersSide === 'left' && !uiState.chromeHidden
+                settingsState.sideSliders && settingsState.sideSlidersMode === 'left' && !uiState.chromeHidden
                   ? 44
+                  : 0
+              }px`,
+              // On the bottom edge it takes the stage's bottom centre, where the
+              // wet-paint controls, the animation bar and the text panel sit:
+              // they lift by this much (round 27).
+              '--side-sliders-bottom': `${
+                settingsState.sideSliders && settingsState.sideSlidersMode === 'bottom' && !uiState.chromeHidden
+                  ? 48
                   : 0
               }px`,
               '--rail-right': `${
@@ -1012,7 +1020,7 @@ const Editor: Component = () => {
                 <DockZone side="left" />
               </Show>
               <div class="editor__stage">
-                <Show when={settingsState.sideSliders && !uiState.chromeHidden}>
+                <Show when={settingsState.sideSliders && settingsState.sideSlidersMode !== 'tools' && !uiState.chromeHidden}>
                   <SideSliders />
                 </Show>
                 {/* Keyed on the document id: the canvas owns a PaintEngine built

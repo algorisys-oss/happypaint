@@ -1,6 +1,7 @@
 import { type ActionId, formatCombo } from '../../input/keybindings';
 import { runAction } from '../../state/action-runner';
-import { combosFor, setSideSliders, setSideSlidersSide, settingsState } from '../../state/settings-store';
+import { combosFor, setSideSliders, setSideSlidersMode, settingsState } from '../../state/settings-store';
+import { SIDE_SLIDER_MODES } from '../../utils/side-sliders-placement';
 import {
   cycleProofGamutWarn,
   flashNotice,
@@ -325,10 +326,13 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       item('Size & opacity sliders', () => setSideSliders(!settingsState.sideSliders), {
         checked: settingsState.sideSliders,
       }),
-      item('Sliders on the right', () => setSideSlidersSide(settingsState.sideSlidersSide === 'right' ? 'left' : 'right'), {
-        checked: settingsState.sideSlidersSide === 'right',
-        disabled: !settingsState.sideSliders,
-      }),
+      // Where the strip sits (round 27): one checked item per placement.
+      ...SIDE_SLIDER_MODES.map((m) =>
+        item(`Sliders: ${m.label.toLowerCase()}`, () => setSideSlidersMode(m.id), {
+          checked: settingsState.sideSlidersMode === m.id,
+          disabled: !settingsState.sideSliders,
+        }),
+      ),
       item('Horizontal toolbar', () => toggleToolbarOrientation(), {
         checked: uiState.toolbar.orientation === 'horizontal',
       }),

@@ -1,7 +1,7 @@
 .anim-bar {
   position: absolute;
   left: 50%;
-  bottom: 14px;
+  bottom: calc(14px + var(--side-sliders-bottom, 0px));
   transform: translateX(-50%);
   z-index: 45;
   display: flex;

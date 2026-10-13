@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.0',
+    date: '2026-10-13',
+    title: 'Put the sliders anywhere',
+    items: [
+      'The Size & Opacity sliders now go where you want them: left or right edge, across the top or bottom, floating anywhere over the canvas, or inside the tool panel so they move with your tools.',
+      'Pull the grip away from an edge and the sliders come loose and float. Double-click a floating strip’s grip to turn it horizontal or vertical.',
+      'Choose a placement from View ▸ Sliders or Settings. It is remembered.',
+    ],
+  },
+  {
     version: '0.203.0',
     date: '2026-10-13',
     title: 'Intermediate colours',

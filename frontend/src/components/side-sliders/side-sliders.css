@@ -1,5 +1,6 @@
-/* Procreate-style sidebar: floats over the stage edge, vertically centred plus
-   the dragged offset. Fixed to the stage, not the canvas transform. */
+/* Procreate-style sidebar over the stage, fixed to the stage (not the canvas
+   transform). Base rule = the left edge: vertically centred plus the dragged
+   offset. Other placements (round 27) are modifiers below. */
 .side-sliders {
   --side-w: 36px;
   position: absolute;
@@ -31,8 +32,140 @@
 }
 
 /* Rulers take 18px along the top and left edges (RULER_PX). */
-.side-sliders--rulers:not(.side-sliders--right) {
+.side-sliders--rulers.side-sliders--left {
   left: 24px;
+}
+
+/* Top / bottom edges: a horizontal strip, centred plus the dragged offset. */
+.side-sliders--top,
+.side-sliders--bottom {
+  top: 6px;
+  left: 50%;
+  transform: translateX(calc(-50% + var(--side-offset, 0px)));
+}
+.side-sliders--rulers.side-sliders--top {
+  top: 24px;
+}
+.side-sliders--bottom {
+  top: auto;
+  bottom: 6px;
+}
+
+/* Floating: left/top are set inline (clamped to the stage). */
+.side-sliders--float {
+  transform: none;
+}
+
+/* Any horizontal strip: one row, never wider than the stage. */
+.side-sliders--horizontal {
+  width: auto;
+  height: var(--side-w);
+  max-height: none;
+  max-width: calc(100% - 16px);
+  flex-direction: row;
+  padding: 0 6px 0 4px;
+}
+.side-sliders--horizontal .side-sliders__grip {
+  width: auto;
+  height: 100%;
+  align-items: center;
+}
+.side-sliders--horizontal .side-sliders__track {
+  width: auto;
+  height: 14px;
+  min-height: 0;
+  min-width: 48px;
+  cursor: ew-resize;
+}
+.side-sliders--horizontal .side-sliders__fill {
+  top: 0;
+  right: auto;
+  bottom: 0;
+}
+.side-sliders--horizontal .side-sliders__thumb {
+  top: 50%;
+  left: 0;
+  width: 10px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+}
+
+/* Inside the tool panel: in flow, a full row of the icon grid, no own chrome. */
+.side-sliders--embedded {
+  position: static;
+  transform: none;
+  flex: 0 0 100%;
+  width: 100%;
+  max-height: none;
+  max-width: none;
+  margin-top: 0.3rem;
+  padding: 0.4rem 0 0;
+  background: none;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+}
+.side-sliders--embedded.side-sliders--horizontal {
+  height: auto;
+  padding: 0.4rem 0 0;
+}
+/* A compact phone toolbar is one row that scrolls sideways: the strip joins
+   that row with a real width, divided off on its left. */
+.toolbar--compact .side-sliders--embedded.side-sliders--horizontal {
+  flex: 0 0 300px;
+  width: 300px;
+  height: 34px;
+  margin-top: 0;
+  padding: 0 0 0 0.3rem;
+  border-top: none;
+  border-left: 1px solid var(--border);
+}
+
+/* Narrow tool column: Size and Opacity stand side by side, buttons below. */
+.side-sliders--pair {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-areas:
+    'size size size opacity opacity opacity'
+    'drop drop undo undo redo redo';
+  justify-items: center;
+  row-gap: 8px;
+  column-gap: 2px;
+}
+/* Shorter on short windows, so tools + sliders fit the rail at laptop heights
+   (below ~700px tall the rail scrolls, as it does for the tools alone). */
+.side-sliders--pair .side-sliders__track {
+  height: clamp(90px, 17vh, 150px);
+  flex: none;
+}
+.side-sliders--pair .side-sliders__track--size {
+  grid-area: size;
+}
+.side-sliders--pair .side-sliders__track--opacity {
+  grid-area: opacity;
+}
+.side-sliders--pair .side-sliders__square {
+  grid-area: drop;
+}
+/* Three buttons in an 86px rail's 74px content box: 22px each. */
+.side-sliders--pair .side-sliders__square,
+.side-sliders--pair .side-sliders__btn {
+  width: 22px;
+  height: 26px;
+}
+.side-sliders--pair .side-sliders__btn svg {
+  width: 14px;
+  height: 14px;
+}
+.side-sliders--pair {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.side-sliders--pair .side-sliders__btn--undo {
+  grid-area: undo;
+}
+.side-sliders--pair .side-sliders__btn--redo {
+  grid-area: redo;
 }
 
 .side-sliders__grip {
@@ -82,12 +215,11 @@
   pointer-events: none;
 }
 
-/* Value while dragging, beside the track on the canvas side. */
+/* Value while dragging, portalled to <body> and placed beside the track
+   toward the middle of the screen (side-sliders.tsx sets left/top/right/bottom). */
 .side-sliders__bubble {
-  position: absolute;
-  top: 50%;
-  left: calc(100% + 14px);
-  transform: translateY(-50%);
+  position: fixed;
+  z-index: 10001;
   padding: 0.2rem 0.45rem;
   border-radius: 6px;
   background: var(--bg-elevated);
@@ -97,10 +229,6 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
-}
-.side-sliders--right .side-sliders__bubble {
-  left: auto;
-  right: calc(100% + 14px);
 }
 
 /* Procreate's "modify" square. */

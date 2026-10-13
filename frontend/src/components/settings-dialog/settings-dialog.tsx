@@ -23,12 +23,13 @@ import {
   setKeybinding,
   setDocumentTabs,
   setSideSliders,
-  setSideSlidersSide,
+  setSideSlidersMode,
   setMaxBrushSize,
   setMaxHistorySteps,
   setMaxOpenTabs,
   settingsState,
 } from '../../state/settings-store';
+import { SIDE_SLIDER_MODES, type SideSlidersMode } from '../../utils/side-sliders-placement';
 import {
   type ActionId,
   KEY_ACTIONS,
@@ -214,7 +215,7 @@ const SettingsDialog: Component = () => {
               Size &amp; opacity sliders
               <span class="settings__sublabel">
                 Procreate's sidebar beside the canvas: brush size, the eyedropper,
-                opacity, undo and redo. Drag its grip to move it up or down.
+                opacity, undo and redo. Drag its grip to move it.
               </span>
             </span>
             <div class="settings__binding">
@@ -230,18 +231,20 @@ const SettingsDialog: Component = () => {
           </div>
           <div class="settings__row">
             <span class="settings__label">
-              Side
-              <span class="settings__sublabel">Right suits left-handed painting.</span>
+              Placement
+              <span class="settings__sublabel">
+                An edge (right suits left-handed painting), floating anywhere, or inside the
+                tool panel. Pulling the grip away from an edge also floats it.
+              </span>
             </span>
             <div class="settings__binding">
               <select
                 class="settings__num"
                 disabled={!settingsState.sideSliders}
-                value={settingsState.sideSlidersSide}
-                onChange={(e) => setSideSlidersSide(e.currentTarget.value as 'left' | 'right')}
+                value={settingsState.sideSlidersMode}
+                onChange={(e) => setSideSlidersMode(e.currentTarget.value as SideSlidersMode)}
               >
-                <option value="left">Left</option>
-                <option value="right">Right</option>
+                <For each={SIDE_SLIDER_MODES}>{(m) => <option value={m.id}>{m.label}</option>}</For>
               </select>
             </div>
           </div>

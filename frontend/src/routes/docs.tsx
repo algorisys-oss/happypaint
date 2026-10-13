@@ -257,11 +257,18 @@ const Docs: Component = () => {
               bubble shows the value); Size runs on a curve, so the small sizes
               get most of the travel. The square picks one colour and goes back
               to your tool. It stays put when you pan, zoom or rotate the
-              canvas; drag its grip to move it up or down (double-click the grip
-              to centre it). <em>View ▸ Sliders on the right</em> moves it for
-              left-handed painting, and <em>View ▸ Size &amp; opacity
-              sliders</em> (or Settings) hides it. For an exact number, use the
-              brush panel.
+              canvas. Put it where you like (<em>View ▸ Sliders: …</em> or
+              Settings ▸ Placement): on the <em>left</em> or <em>right</em> edge
+              (right suits left-handed painting), across the <em>top</em> or{' '}
+              <em>bottom</em> edge as a horizontal bar, <em>floating</em>{' '}
+              anywhere over the canvas, or <em>with the tools</em>, inside the
+              tool panel so it moves with it. On an edge, drag the grip to slide
+              it along the edge (double-click the grip to centre it); pull the
+              grip away from the edge and it comes loose and floats. A floating
+              strip goes wherever you drag it, and double-clicking its grip turns
+              it between vertical and horizontal. Placement is remembered.{' '}
+              <em>View ▸ Size &amp; opacity sliders</em> (or Settings) hides it.
+              For an exact number, use the brush panel.
             </li>
             <li>
               <strong>Status bar</strong> — save state, active tool/brush, color,

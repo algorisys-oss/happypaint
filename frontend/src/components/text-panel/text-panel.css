@@ -1,7 +1,7 @@
 .text-panel {
   position: fixed;
   left: 50%;
-  bottom: 52px;
+  bottom: calc(52px + var(--side-sliders-bottom, 0px));
   transform: translateX(-50%);
   z-index: 60;
   width: min(340px, 92vw);

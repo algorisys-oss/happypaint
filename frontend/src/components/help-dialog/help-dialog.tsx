@@ -23,7 +23,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Menu bar (top row)', 'File · Edit · View · Image · Layer · Select · Adjust · Help — every action in one place, with its shortcut beside it. Once a menu is open, point at another title to switch; ← / → move between menus. On a narrow screen they fold into ☰'],
       ['Tool options (second row)', 'Colour, brush settings and guides, then the active tool’s own settings — brush size and opacity, selection mode, fill tolerance, transform buttons, shape kinds… One line for every tool; swipe or mouse-wheel it sideways when it overflows'],
       ['● REC (top row)', 'Shown while recording or screen-capturing — click it to stop'],
-      ['Side sliders (beside the canvas)', 'Brush size (top), eyedropper square (one pick, then back to your tool), opacity, undo, redo. Drag the grip to move it; View ▸ Sliders on the right for left-handed painting'],
+      ['Side sliders (beside the canvas)', 'Brush size, eyedropper square (one pick, then back to your tool), opacity, undo, redo. Place them on any edge, floating, or with the tools (View ▸ Sliders: … or Settings). On an edge the grip slides them along it; pull the grip off the edge to float them'],
+      ['Floating sliders', 'Drag the grip anywhere · double-click the grip to turn them horizontal / vertical'],
     ],
   },
   {
