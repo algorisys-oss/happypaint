@@ -407,6 +407,8 @@ const Docs: Component = () => {
             but each keeps its <em>own</em> brush — preset, size, opacity and all
             — so choosing a proper eraser never disturbs the brush you were
             drawing with. The other tools have their own options, described below.
+            Hover any tool or control with a mouse or pen to see its name and
+            shortcut.
           </p>
           <PropTable
             rows={[

@@ -2962,74 +2962,37 @@ select.toolbar__fill-select {
 
 
 
-/* ── Tooltips (instant, styled; data-tip attribute) ── */
+/* ── Tooltips (instant, styled; data-tip attribute) ──
+   Drawn by components/tooltip/tooltip-layer.ts in ONE viewport-fixed element
+   on <body>, not as a ::after on the hovered element: overflow containers
+   (the tool rail, the header strip, the layer list, dialogs) clipped those
+   away. Placement per region (below; above in the status bar / layer detail
+   row; right of the vertical tool rail) lives in that module. The rule below
+   stays because other layout rules were written against it. */
 [data-tip] {
   position: relative;
 }
 
-[data-tip]:hover::after,
-[data-tip]:focus-visible::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+.tooltip-layer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  max-width: min(360px, calc(100vw - 8px));
+  width: max-content;
   background: rgba(0, 0, 0, 0.88);
   color: #fff;
   padding: 0.25rem 0.55rem;
   border-radius: 6px;
   font-size: 0.75rem;
   line-height: 1.3;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
   pointer-events: none;
-  z-index: 100;
+  z-index: 10000;
 }
 
-/* Bottom-of-panel controls (layer detail row) — tooltips open upward, or
-   they'd land outside the clipped viewport and never show. */
-.layer-panel__detail [data-tip]:hover::after,
-.layer-panel__detail [data-tip]:focus-visible::after {
-  top: auto;
-  bottom: calc(100% + 6px);
-}
-
-/* Status bar sits on the bottom edge — its tooltips open upward, or they'd
-   render below the viewport and never show. */
-.statusbar [data-tip]:hover::after,
-.statusbar [data-tip]:focus-visible::after {
-  top: auto;
-  bottom: calc(100% + 6px);
-}
-
-/* The version sits at the far-right edge — anchor its tooltip right so it
-   doesn't spill past the viewport. */
-.statusbar__version[data-tip]:hover::after,
-.statusbar__version[data-tip]:focus-visible::after {
-  left: auto;
-  right: 0;
-  transform: none;
-}
-
-/* Right-edge controls — keep their tooltips inside the viewport. */
-.layer-panel [data-tip]:hover::after,
-.layer-panel [data-tip]:focus-visible::after,
-.tip-right[data-tip]:hover::after,
-.tip-right[data-tip]:focus-visible::after {
-  left: auto;
-  right: 0;
-  transform: none;
-}
-
-/* Vertical tool dock: open tooltips to the RIGHT of the icon (a rail flyout,
-   like Procreate/VSCode) instead of centred-below — the dock defaults to the
-   left edge, where a centred tooltip spills past the left screen corner. */
-.toolbar--vertical [data-tip]:hover::after,
-.toolbar--vertical [data-tip]:focus-visible::after {
-  top: 50%;
-  bottom: auto;
-  left: calc(100% + 6px);
-  right: auto;
-  transform: translateY(-50%);
+.tooltip-layer[hidden] {
+  display: none;
 }
 
 .toolbar__control {

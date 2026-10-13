@@ -6,6 +6,7 @@ import { lazy } from 'solid-js';
 import App from './app';
 import { initCloudStorage } from './storage/cloud';
 import { flashNotice } from './state/ui-store';
+import { installTooltips } from './components/tooltip/tooltip-layer';
 // Bundled OFL cursive font so the built-in "Cursive" text style renders the same
 // everywhere (the old stack named proprietary system fonts absent on Linux/iPad,
 // falling back to a non-cursive generic). 400 + 700 so bold has a real weight.
@@ -15,6 +16,7 @@ import './styles/global.css';
 
 // Register cloud storage providers + restore the last-used session (once).
 initCloudStorage();
+installTooltips();
 
 // Surface otherwise-invisible async failures (rejected promises, errors thrown
 // from timers/handlers) as a toast — the render <ErrorBoundary> only catches

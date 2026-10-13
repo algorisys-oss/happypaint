@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.202.3',
+    date: '2026-10-13',
+    title: 'Tooltips that show',
+    items: [
+      'Hover any tool, brush button or header control to see its name and shortcut. Most of these tooltips were being cut off by their panels and never appeared.',
+      'Tooltips now stay on screen: beside the tool rail on whichever side it is docked, and above or below a control when there is no room.',
+    ],
+  },
+  {
     version: '0.202.2',
     date: '2026-10-11',
     title: 'Knockout',
