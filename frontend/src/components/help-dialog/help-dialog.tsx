@@ -23,7 +23,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Menu bar (top row)', 'File · Edit · View · Image · Layer · Select · Adjust · Help — every action in one place, with its shortcut beside it. Once a menu is open, point at another title to switch; ← / → move between menus. On a narrow screen they fold into ☰'],
       ['Tool options (second row)', 'Colour, brush settings and guides, then the active tool’s own settings — brush size and opacity, selection mode, fill tolerance, transform buttons, shape kinds… One line for every tool; swipe or mouse-wheel it sideways when it overflows'],
       ['● REC (top row)', 'Shown while recording or screen-capturing — click it to stop'],
-      ['Side sliders (beside the canvas)', 'Brush size, eyedropper square (one pick, then back to your tool), opacity, undo, redo. Place them on any edge, floating, or with the tools (View ▸ Sliders: … or Settings). On an edge the grip slides them along it; pull the grip off the edge to float them'],
+      ['Side sliders (beside the canvas)', 'Brush size (the dots icon), eyedropper square (one pick, then back to your tool), opacity (the overlapping circles), undo, redo. Hover a slider for its name. Place them on any edge, floating, or with the tools (View ▸ Sliders: … or Settings). On an edge the grip slides them along it; pull the grip off the edge to float them'],
       ['Floating sliders', 'Drag the grip anywhere · double-click the grip to turn them horizontal / vertical'],
     ],
   },
@@ -309,7 +309,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     title: 'Align & distribute',
     rows: [
       ['Open it', 'View ▸ Align & distribute. Docks and tears off like any other panel'],
-      ['What it moves', 'The layers you have multi-selected in the Layers panel — the same set V / Move transforms. Hidden and locked layers sit it out; a selected group means its children'],
+      ['What it moves', 'The layers you have multi-selected in the Layers panel (swipe rows right on touch, Ctrl/⌘- or Shift-click with a mouse), or the current layer when none are — the same set V / Move transforms. Hidden and locked layers sit it out; a selected group means its children'],
+      ['One layer', 'Tap a layer and align it to the canvas — centre a title, push art to an edge'],
       ['Measured by', "Each layer's artwork, not the canvas — the tight bounding box of its non-transparent pixels"],
       ['Align (six buttons)', 'Left · centre · right, then top · middle · bottom'],
       ['Distribute centres', 'Spaces the centres evenly and leaves the two outermost layers put (needs 3+)'],

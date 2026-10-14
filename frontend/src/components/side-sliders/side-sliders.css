@@ -122,11 +122,13 @@
   border-left: 1px solid var(--border);
 }
 
-/* Narrow tool column: Size and Opacity stand side by side, buttons below. */
+/* Narrow tool column: Size and Opacity stand side by side, each under its
+   icon, buttons below. */
 .side-sliders--pair {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   grid-template-areas:
+    'isize isize isize iopacity iopacity iopacity'
     'size size size opacity opacity opacity'
     'drop drop undo undo redo redo';
   justify-items: center;
@@ -144,6 +146,15 @@
 }
 .side-sliders--pair .side-sliders__track--opacity {
   grid-area: opacity;
+}
+.side-sliders--pair .side-sliders__icon--size {
+  grid-area: isize;
+}
+.side-sliders--pair .side-sliders__icon--opacity {
+  grid-area: iopacity;
+}
+.side-sliders--pair .side-sliders__icon {
+  margin: 0 0 -4px;
 }
 .side-sliders--pair .side-sliders__square {
   grid-area: drop;
@@ -229,6 +240,26 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* Names a track at its outer end (Size above/left, Opacity below/right). The
+   negative margin pulls it in to its own track, away from the neighbour. */
+.side-sliders__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--fg-muted);
+}
+.side-sliders__icon--size {
+  margin-bottom: -4px;
+}
+.side-sliders__icon--opacity {
+  margin-top: -4px;
+}
+.side-sliders--horizontal .side-sliders__icon--size {
+  margin: 0 -4px 0 0;
+}
+.side-sliders--horizontal .side-sliders__icon--opacity {
+  margin: 0 0 0 -4px;
 }
 
 /* Procreate's "modify" square. */

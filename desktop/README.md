@@ -88,6 +88,22 @@ and set `beforeBuildCommand` to `cd ../../frontend && VITE_DESKTOP=1 bun run bui
 This is a **follow-up note only**; nothing in `frontend/` was modified, and with
 the current `base: './'` it is unnecessary.
 
+## Opens straight into the app, not the landing page
+
+`frontend/dist/` is the whole website: `index.html` at its root is the marketing
+landing page, and the painting app lives at `app/index.html`. The desktop window
+has no use for the landing page, so `app.windows[0].url` is `"app/index.html"`.
+That path is resolved against `frontendDist` in a release build
+(`tauri://localhost/app/index.html`) and against `devUrl` in dev
+(`http://localhost:1420/app/index.html`), so both modes open the gallery directly.
+
+## Version follows the web app
+
+`"version"` in `tauri.conf.json` is `"../../frontend/package.json"`, not a
+literal. Tauri reads the version from that file, so the installers are named
+after the app version (`HappyPaint_0.204.0_amd64.AppImage`) and never need a
+separate bump.
+
 ## Prerequisites
 
 - **Rust toolchain** (stable): https://rustup.rs — `rustc`, `cargo`.
@@ -119,26 +135,29 @@ cargo tauri dev
 bunx @tauri-apps/cli dev
 ```
 
-This runs `beforeDevCommand` (starts Vite on :5173), waits for `devUrl`, then
+This runs `beforeDevCommand` (starts Vite on :1420), waits for `devUrl`, then
 launches the native window pointed at the live dev server — so hot reload of the
 frontend works inside the desktop window.
 
-> You do **not** need to start Vite yourself; Tauri starts and stops it. If you
-> already have `bun run dev` running on 5173, Tauri will just attach to it.
+> You do **not** need to start Vite yourself; Tauri starts and stops it. A web
+> `bun run dev` on :5173 can keep running alongside — the desktop dev server
+> uses its own port (:1420).
 
 > **Running from a snap-confined terminal (e.g. the VS Code snap):** the snap
 > injects `GTK_PATH` / `GDK_PIXBUF_MODULE_FILE` / `GSETTINGS_SCHEMA_DIR` pointing
-> into the snap runtime, so a GTK app started from there crashes with
-> `symbol lookup error: …/snap/core20/…/libpthread.so.0: undefined symbol
-> __libc_pthread_init`. Two fixes:
+> into the snap runtime and prepends its own dirs to `XDG_DATA_DIRS`. A GTK app
+> started from there loads the snap's modules and schemas instead of the
+> system's and aborts, with either `symbol lookup error: …/snap/core20/…/
+> libpthread.so.0: undefined symbol __libc_pthread_init` or *"Settings schema
+> 'org.gnome.settings-daemon.plugins.xsettings' does not contain a key named
+> 'antialiasing'"*.
 >
-> 1. **Run from a normal (non-snap) terminal** — `cargo tauri dev` just works.
-> 2. **Use the launcher** that strips the snap env (works from any terminal):
->    ```sh
->    cd desktop/src-tauri && ./dev.sh
->    ```
->    It runs `cargo tauri dev` with the snap `GTK_*` vars unset, which propagate
->    to the spawned binary.
+> **This is handled in the app:** `scrub_snap_env()` in `src/main.rs` removes
+> those vars (only when they point into `/snap/`) and restores the pre-snap
+> `XDG_*_DIRS` that VS Code saves in `*_VSCODE_SNAP_ORIG`, before GTK starts. So
+> plain `cargo tauri dev` works from any terminal, and so does the built binary.
+> `./dev.sh` does the same scrub at the shell level
+> and still works, but is no longer needed.
 >
 > The built binary links only system libraries (`ldd` shows no `/snap` paths);
 > this is purely a launch-environment issue, not a build problem.

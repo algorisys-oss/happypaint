@@ -5,6 +5,7 @@ import Undo2 from 'lucide-solid/icons/undo-2';
 import Redo2 from 'lucide-solid/icons/redo-2';
 import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
 import GripVertical from 'lucide-solid/icons/grip-vertical';
+import Blend from 'lucide-solid/icons/blend';
 import { brushState, setOpacity, setSize } from '../../state/brush-store';
 import { floatSideSliders, setSideSlidersFloat, setSideSlidersOffset, settingsState } from '../../state/settings-store';
 import { historyState, redo, undo } from '../../state/history-store';
@@ -34,6 +35,12 @@ import './side-sliders.css';
  *
  * Size runs on a quadratic curve (`utils/size-curve.ts`) so small sizes get
  * most of the travel.
+ *
+ * Each track is named twice (artist round 28: the two tracks read alike): a
+ * hover tip on the track, and a small icon on the track's outer end — a
+ * small and a big dot for Size, two overlapping circles for Opacity — so a touch user,
+ * who never sees a tip, can still tell them apart. The icons flank the pair so
+ * each one touches only its own track.
  */
 
 /** One slider: drag anywhere on the track (pointer capture, so a pen that
@@ -88,6 +95,8 @@ const Slider: Component<{
       role="slider"
       tabindex="0"
       aria-label={props.label}
+      // Not while dragging: the tip would sit over the value bubble.
+      data-tip={dragging() ? undefined : props.label}
       aria-orientation={props.orientation}
       aria-valuemin={0}
       aria-valuemax={100}
@@ -279,6 +288,13 @@ const SideSliders: Component<{
           </Show>
         </div>
       </Show>
+      <span class="side-sliders__icon side-sliders__icon--size" data-tip="Brush size" aria-hidden="true">
+        {/* Small dot, big dot. Lucide's `diameter` read as a "no entry" sign at 14px. */}
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+          <circle cx="5.5" cy="17" r="3" />
+          <circle cx="15" cy="10" r="7" />
+        </svg>
+      </span>
       <Slider
         label="Brush size"
         part="size"
@@ -302,13 +318,16 @@ const SideSliders: Component<{
         <Pipette size={14} />
       </button>
       <Slider
-        label="Brush opacity"
+        label="Opacity"
         part="opacity"
         orientation={orientation()}
         value={() => brushState.opacity}
         onChange={(t) => setOpacity(t)}
         readout={() => `${Math.round(brushState.opacity * 100)}%`}
       />
+      <span class="side-sliders__icon side-sliders__icon--opacity" data-tip="Opacity" aria-hidden="true">
+        <Blend size={14} />
+      </span>
       <button
         class="side-sliders__btn side-sliders__btn--undo"
         data-tip="Undo (Ctrl+Z · two-finger tap)"

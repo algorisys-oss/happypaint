@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.1',
+    date: '2026-10-14',
+    title: 'Align works on one tap',
+    items: [
+      'The Align panel now works on the layer you tapped: pick a layer, choose Align to: Canvas, and centre it or push it to an edge. On a touch screen, swipe rows right to align several at once.',
+      'The Size and Opacity side sliders are easy to tell apart: each has its own small icon, and hovering shows its name.',
+    ],
+  },
+  {
     version: '0.204.0',
     date: '2026-10-13',
     title: 'Put the sliders anywhere',

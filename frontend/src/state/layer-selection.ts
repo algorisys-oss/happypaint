@@ -64,6 +64,22 @@ export function transformableIds(
   return out;
 }
 
+/**
+ * The layers a whole-layer command (Align, …) acts on: the multi-selection, or
+ * the active layer when nothing is multi-selected — the Move tool's rule. A
+ * plain tap on a row makes that layer active without selecting it, so without
+ * the fallback a tablet user (no Ctrl/Shift-click) could never reach these
+ * commands (artist round 28).
+ */
+export function subjectIds(
+  layers: LayerMeta[],
+  selected: ReadonlySet<string>,
+  activeId: string | null,
+): string[] {
+  const ids = selected.size || !activeId ? selected : new Set([activeId]);
+  return transformableIds(layers, ids);
+}
+
 /** The current selection resolved to transformable layer ids. */
 export function selectedTransformableIds(): string[] {
   return transformableIds(documentState.layers, selectedLayerIds());

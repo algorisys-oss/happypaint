@@ -18,7 +18,7 @@ import {
   layerContentBounds,
   selectionBounds,
 } from '../../state/document-store';
-import { selectedLayerIds, transformableIds } from '../../state/layer-selection';
+import { selectedLayerIds, subjectIds } from '../../state/layer-selection';
 import {
   applyPanelDrop,
   FLOAT_RESIZE,
@@ -51,7 +51,11 @@ import './align-panel.css';
  * The subjects are the multi-selected layers (`transformableIds`, so hidden
  * and locked layers drop out and a selected group means its children) —
  * exactly the set the Move tool already transforms, so "selected" means one
- * thing across the app.
+ * thing across the app. With nothing multi-selected they are the ACTIVE layer,
+ * which is also the Move tool's rule. Without that fallback, tapping a layer
+ * (which makes it active, not selected) left every button disabled, and on a
+ * tablet there is no Ctrl/Shift-click to get past it (artist round 28: "its
+ * functions do not work on any layer").
  *
  * Align-to is Canvas or Selection. Selection falls back to the union of the
  * chosen layers when no marquee is live, which is what makes "centre these
@@ -125,7 +129,11 @@ const ALIGN_BUTTONS: { mode: AlignMode; label: string; icon: Component }[] = [
 
 export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
   /** The layers this panel acts on — the Move tool's set, so they agree. */
-  const subjects = createMemo(() => transformableIds(documentState.layers, selectedLayerIds()));
+  const subjects = createMemo(() =>
+    subjectIds(documentState.layers, selectedLayerIds(), documentState.activeLayerId),
+  );
+  /** True when the subjects are just the active layer, not a multi-selection. */
+  const usingActive = () => selectedLayerIds().size === 0;
 
   const measure = (): AlignItem[] =>
     layerContentBounds(subjects()).map(({ id, bounds }) => ({ id, bounds }));
@@ -155,6 +163,11 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
     // "Selection" with no marquee means the layers themselves — aligning every
     // layer to the canvas when the artist asked for "to selection" would fling
     // the artwork across the page.
+    // One layer aligned to its own bounds never moves; say what would help.
+    if (target() === 'selection' && items.length === 1 && !selectionBounds()) {
+      flashNotice('Draw a selection to align to, or set Align to: Canvas');
+      return;
+    }
     const rect =
       target() === 'canvas'
         ? { x: 0, y: 0, width: documentState.docWidth, height: documentState.docHeight }
@@ -289,9 +302,15 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
         <p class="align-panel__hint">
           <Show
             when={count() > 0}
-            fallback="Pick layers in the Layers panel (Ctrl/⌘-click or Shift-click) to align them."
+            fallback="Choose a visible, unlocked layer in the Layers panel to align it."
           >
-            {count()} layer{count() === 1 ? '' : 's'} selected · moved by their artwork's bounding box
+            <Show
+              when={usingActive()}
+              fallback={`${count()} layer${count() === 1 ? '' : 's'} selected · moved by their artwork's bounding box`}
+            >
+              Aligning the current layer. To align several, swipe their rows right (touch) or Ctrl/⌘- or
+              Shift-click them.
+            </Show>
           </Show>
         </p>
       </div>

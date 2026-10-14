@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { LayerMeta } from '../engine/paint-engine';
-import { transformableIds } from './layer-selection';
+import { subjectIds, transformableIds } from './layer-selection';
 
 /**
  * `transformableIds` decides what the Move tool is allowed to pick up. Getting
@@ -86,5 +86,32 @@ describe('transformableIds', () => {
   test('selecting everything yields every eligible layer, once each', () => {
     const all = new Set(['bg', 'folder', 'inner1', 'inner2', 'locked', 'hidden', 'top']);
     expect(transformableIds(tree(), all)).toEqual(['bg', 'inner1', 'inner2', 'top']);
+  });
+});
+
+/**
+ * `subjectIds` is what Align acts on. Artist round 28: tapping a layer made it
+ * active but not selected, so every Align button stayed disabled on a tablet.
+ */
+describe('subjectIds', () => {
+  test('nothing multi-selected → the active layer', () => {
+    expect(subjectIds(tree(), new Set(), 'top')).toEqual(['top']);
+  });
+
+  test('a multi-selection wins over the active layer', () => {
+    expect(subjectIds(tree(), new Set(['bg', 'inner1']), 'top')).toEqual(['bg', 'inner1']);
+  });
+
+  test('an active group means its children', () => {
+    expect(subjectIds(tree(), new Set(), 'folder')).toEqual(['inner1', 'inner2']);
+  });
+
+  test('an active layer that is locked or hidden gives nothing to move', () => {
+    expect(subjectIds(tree(), new Set(), 'locked')).toEqual([]);
+    expect(subjectIds(tree(), new Set(), 'hidden')).toEqual([]);
+  });
+
+  test('no active layer and no selection → nothing', () => {
+    expect(subjectIds(tree(), new Set(), null)).toEqual([]);
   });
 });

@@ -252,8 +252,10 @@ const Docs: Component = () => {
             </li>
             <li>
               <strong>Side sliders</strong> — Procreate's sidebar beside the
-              canvas: brush <em>Size</em> on top, the eyedropper square,{' '}
-              <em>Opacity</em> below it, then undo and redo. Drag a slider (a
+              canvas: brush <em>Size</em> on top (marked with a small and a big
+              dot), the eyedropper square, <em>Opacity</em> below it (marked with
+              two overlapping circles), then undo and redo. Hover a slider for its
+              name. Drag a slider (a
               bubble shows the value); Size runs on a curve, so the small sizes
               get most of the travel. The square picks one colour and goes back
               to your tool. It stays put when you pan, zoom or rotate the
@@ -1048,9 +1050,12 @@ const Docs: Component = () => {
           </p>
           <p>
             It acts on the layers you have <strong>multi-selected</strong> in the
-            Layers panel (Ctrl/⌘-click or Shift-click rows) — the same set the
-            Move tool transforms, so “selected” means one thing throughout the
-            app. Hidden and locked layers sit it out, and selecting a group means
+            Layers panel (swipe rows right on a touch screen, or Ctrl/⌘-click or
+            Shift-click them), and on the <strong>current layer</strong> when none
+            are — so tapping one layer and pressing <em>Centre horizontally</em>{' '}
+            with <em>Align to: Canvas</em> centres it on the page. That is the
+            same set the Move tool transforms, so “selected” means one thing
+            throughout the app. Hidden and locked layers sit it out, and selecting a group means
             the layers inside it. Each layer is measured by{' '}
             <strong>its artwork</strong>, not by the canvas: the tight bounding
             box of its non-transparent pixels. Layers move by whole pixels only,
