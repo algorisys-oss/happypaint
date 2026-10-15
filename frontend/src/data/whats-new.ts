@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.3',
+    date: '2026-10-15',
+    title: 'A tidier top bar',
+    items: [
+      'The menus now sit right after the logo, and the drawing\u2019s name is centred, like a title bar. Click the name to rename the drawing.',
+      'Brushes, Brush settings, Guides and Layers have moved to the top row, with their names written out when the window is wide enough.',
+      'Stabilizer and Pressure are labelled: Pressure is a Size | Opacity switch instead of two pen icons. Zoom is now a menu at the end of the second row.',
+      'Desktop app on Linux and Windows: the top row is now the window\u2019s title bar, with minimise, maximise and close at its right end, so the canvas gets more room.',
+    ],
+  },
+  {
     version: '0.204.2',
     date: '2026-10-15',
     title: 'Save and Save As',

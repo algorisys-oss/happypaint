@@ -2,7 +2,8 @@
 //
 // This is intentionally minimal: the whole UI/engine lives in the SolidJS web
 // frontend (`frontend/`), which Tauri loads in the system webview. Pointer/pen/
-// touch events flow through the standard webview untouched.
+// touch events flow through the standard webview untouched. On Linux and
+// Windows the system title bar is turned off and the app draws its own.
 //
 // The one thing the webview cannot do is Save: WebKitGTK and WKWebView have no
 // File System Access API, so the frontend's Save dialog would degrade to a
@@ -21,7 +22,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 /// Paths the user picked this session; a target id is an index into this.
@@ -109,6 +110,18 @@ fn write_save_target(request: Request<'_>, targets: State<'_, SaveTargets>) -> R
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // On Linux and Windows the app draws its own title bar in the header's
+        // first row (frontend `components/window-controls`), so the system one
+        // goes. The window starts hidden (tauri.conf.json) and is shown after,
+        // or the system title bar would flash up first. macOS keeps its own.
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                #[cfg(not(target_os = "macos"))]
+                window.set_decorations(false)?;
+                window.show()?;
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .manage(SaveTargets::default())
         .invoke_handler(tauri::generate_handler![pick_save_path, write_save_target])

@@ -74,14 +74,36 @@ describe('menu bar reachability', () => {
   });
 });
 
-describe('options row (header row 2)', () => {
+describe('header rows', () => {
   const TOOLBAR = src('components/toolbar/toolbar.tsx');
   const CSS = src('styles/global.css');
 
-  test('brush dynamics and guides sit at the right end of the row (v0.201.2)', () => {
-    expect(EDITOR).toContain('ref={setHeaderToolsEndEl}');
+  test('the panel buttons sit at the right end of row 1, labelled (v0.204.3)', () => {
+    // Moved up from row 2 (v0.201.2) so the options row keeps its width for
+    // the tool's own options; the name is centred between the two ends.
+    const row1 = EDITOR.slice(EDITOR.indexOf('<div class="editor__menurow" '), EDITOR.indexOf('class="editor__optionsrow"'));
+    expect(row1).toContain('ref={setHeaderToolsEndEl}');
+    expect(row1.indexOf('class="editor__name"')).toBeLessThan(row1.indexOf('<div class="editor__menurow-end">'));
     expect(TOOLBAR).toMatch(/<Portal mount=\{endEl\(\)\}>[\s\S]*?class="toolbar__brush"[\s\S]*?class="toolbar__guides"/);
-    expect(CSS).toMatch(/\.editor__tools--end \{[^}]*margin-left: auto/);
+    expect(CSS).toMatch(/\.editor__menurow \{[^}]*grid-template-columns: minmax\(max-content, 1fr\) auto minmax\(0, 1fr\)/);
+    for (const label of ['Brushes', 'Brush settings', 'Guides', 'Layers'])
+      expect(TOOLBAR).toContain(`<span class="editor__tools-label">${label}</span>`);
+  });
+
+  test('on the desktop, row 1 is the window title bar (v0.204.3)', () => {
+    // Linux/Windows turn the system title bar off (desktop/src-tauri/src/lib.rs),
+    // so the row must drag the window and carry minimise / maximise / close.
+    expect(EDITOR).toContain('<div class="editor__menurow" {...dragRegion()}>');
+    const end = EDITOR.slice(EDITOR.indexOf('<div class="editor__menurow-end">'), EDITOR.indexOf('class="editor__optionsrow"'));
+    expect(end).toContain('<WindowControls />');
+    const APP = src('app.tsx');
+    expect(APP).toContain("<Show when={CUSTOM_TITLE_BAR && !location.pathname.startsWith('/editor')}>");
+  });
+
+  test('zoom is a menu at the end of row 2', () => {
+    const row2 = EDITOR.slice(EDITOR.indexOf('class="editor__optionsrow"'), EDITOR.indexOf('</header>'));
+    for (const id of ['zoom-in', 'zoom-out', 'zoom-fit', 'zoom-100']) expect(row2).toContain(`<option value="${id}">`);
+    expect(row2).toContain('if (id) runAction(id);');
   });
 
   test('Brushes and Layers have buttons at the right end again (v0.201.4)', () => {

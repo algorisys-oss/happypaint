@@ -1,9 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability set for the HappyPaint main window. The painting app is self-contained in the webview; its only native need is the Save dialog, which the app's own pick_save_path / write_save_target commands open from Rust, so no plugin permissions are granted to the page — only the core defaults.",
+  "description": "Default capability set for the HappyPaint main window. The page gets the core defaults plus the four window calls its own title bar needs on Linux and Windows (minimise, maximise, close, drag). The Save dialog is opened from Rust by the app's pick_save_path / write_save_target commands, so no plugin permissions are granted to the page.",
   "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging"
   ]
 }

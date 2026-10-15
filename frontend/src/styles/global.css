@@ -103,9 +103,65 @@ body {
 }
 
 .app-shell,
+.app-shell__page,
 .gallery,
 .editor {
   height: 100%;
+}
+
+/* Desktop app on Linux/Windows: our own title bar above the page (see
+   components/window-controls), so the page gets what is left. */
+.app-shell--titlebar {
+  display: flex;
+  flex-direction: column;
+}
+.app-shell--titlebar > .app-shell__page {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+.desktop-titlebar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 34px;
+  flex: none;
+  padding-left: 0.6rem;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+}
+.desktop-titlebar__name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  margin-right: auto;
+}
+.window-controls {
+  display: flex;
+  align-self: stretch;
+  flex: none;
+}
+.window-controls__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  background: transparent;
+  border: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.window-controls__btn:hover {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+}
+.window-controls__btn--close:hover {
+  background: #e81123;
+  color: #fff;
+}
+/* In the editor the buttons run to the window's top-right corner, as a
+   title bar's do, instead of stopping at the header's padding. */
+.editor__menurow .window-controls {
+  margin: -0.15rem -0.6rem -0.15rem 0;
 }
 
 /* Full-viewport app: nothing (e.g. edge tooltips) may grow the page. */
@@ -1065,19 +1121,28 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-/* Row 1 — logo, name, menu bar, then save status + zoom at the right. */
+/* Row 1 — laid out like a title bar: logo + menus | the name, centred |
+   REC + the panel buttons. The two outer columns share the slack equally, so
+   the name sits in the middle of the window, not of what is left over — until
+   the menus need more than half, when the name moves right rather than
+   sliding under them. */
 .editor__menurow {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 0.6rem;
   min-height: 34px;
   min-width: 0;
 }
-
-/* The menu bar takes the slack, pushing REC / save status / zoom right. */
-.editor__menurow > nav.menu-bar,
-.editor__menurow > .menu-bar--compact {
-  margin-right: auto;
+.editor__menurow-start,
+.editor__menurow-end {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.editor__menurow-end {
+  justify-content: flex-end;
 }
 
 /* Row 2 — the active tool's options. One line for every tool: it scrolls
@@ -3202,9 +3267,10 @@ select.toolbar__fill-select {
   border-radius: 6px;
   padding: 0.25rem 0.4rem;
   font: inherit;
-  width: 12rem;
+  font-weight: 600;
+  text-align: center;
+  width: 14rem;
   min-width: 4rem;
-  flex: 0 1 auto;
 }
 
 .editor__name:hover,
@@ -3233,20 +3299,17 @@ select.toolbar__fill-select {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-/* Stabilizer quick-toggle: a stronger, filled "engaged" state so it's obvious
-   at a glance whether the inking aid is on. */
+/* Stabilizer: its label is the on/off switch (the slider keeps the strength),
+   so it reads as a plain label when off and lights up when on. */
 .editor__stab-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+  padding: 0.2rem 0.4rem;
 }
-.editor__stab-toggle.is-active {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
-}
-.editor__stab-toggle.is-active svg {
-  color: #fff;
+.editor__topbar .editor__stab-toggle.is-active {
+  color: var(--accent);
 }
 /* Stabilizer amount slider sits flush against its toggle (one control group). */
 .editor__brushstrip .editor__stab-control {
@@ -3294,26 +3357,35 @@ select.toolbar__fill-select {
   display: none;
 }
 
-/* Force-pressure quick toggles in the brushstrip (next to the stabilizer). The
-   pen icon + an "S"/"O" badge distinguishes size vs opacity. */
-.editor__press-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.15rem;
-  position: relative;
+/* Force-pressure overrides: "Pressure [Size|Opacity]". Two independent
+   switches drawn as one segmented control — either, both or neither lit. */
+.editor__pressure {
+  gap: 0.4rem;
 }
-.editor__press-toggle.is-active {
+.editor__segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.editor__segment {
+  background: transparent;
+  color: var(--fg-muted);
+  border: none;
+  font: inherit;
+  font-size: 0.78rem;
+  padding: 0.2rem 0.55rem;
+  cursor: pointer;
+}
+.editor__segment + .editor__segment {
+  border-left: 1px solid var(--border);
+}
+.editor__segment:hover {
+  color: var(--fg);
+}
+.editor__segment.is-active {
   background: var(--accent);
   color: #fff;
-  border-color: var(--accent);
-}
-.editor__press-toggle.is-active svg {
-  color: #fff;
-}
-.editor__press-badge {
-  font-size: 0.62rem;
-  font-weight: 700;
-  line-height: 1;
 }
 
 /* The active tool's options in the header's second row. In the rail the
@@ -3376,27 +3448,25 @@ select.toolbar__fill-select {
   align-items: center;
   gap: 0.2rem;
 }
-/* Brush dynamics + guides: pushed to the row's right end. */
-.editor__tools--end {
-  margin-left: auto;
-  padding-left: 0.6rem;
+/* The panel buttons in row 1: icon + a word. The words go first when the row
+   runs short (below), leaving the icons and their tooltips. */
+.editor__tools--end .button--icon {
+  display: inline-flex;
+  align-items: center;
+  border-color: transparent;
 }
-
-.editor__save-status {
-  color: var(--fg-muted);
-  font-size: 0.78rem;
-  /* Reserve the widest label's box ("Save failed") so the Unsaved ⇄ Saving ⇄
-     Saved swaps never change this span's width — a variable width here
-     reflowed the whole topbar on every stroke (user report: the screen
-     visibly nudged while drawing). */
-  min-width: 5.4em;
-  text-align: right;
+.editor__tools-label {
+  margin: 0 0.2rem 0 0.35rem;
+  font-size: 0.8rem;
   white-space: nowrap;
-  flex-shrink: 0;
 }
-
-.editor__save-status[data-status='error'] {
-  color: #e74c3c;
+@media (max-width: 1180px) {
+  .editor__tools-label {
+    display: none;
+  }
+}
+.editor__topbar--compact .editor__tools-label {
+  display: none;
 }
 
 .editor--message {
@@ -3410,9 +3480,33 @@ select.toolbar__fill-select {
   color: var(--accent);
 }
 
+/* Zoom: a menu at the end of row 2 that reads as the current zoom. */
 .editor__zoom {
-  color: var(--fg-muted);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.editor__zoom select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23888' stroke-width='1.5'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E")
+    no-repeat right 0.45rem center;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  /* A select is as wide as its longest option ("Actual size (100%)"); the
+     closed box only ever shows the percentage. */
+  width: 5.2rem;
+  padding: 0.2rem 1.4rem 0.2rem 0.5rem;
+  font: inherit;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.editor__zoom select:hover,
+.editor__zoom select:focus-visible {
+  border-color: var(--fg-muted);
+  outline: none;
 }
 
 .editor__main {
@@ -5392,13 +5486,9 @@ select.toolbar__fill-select {
   width: 56px;
 }
 
-/* Phone: drop the non-essential save-status text (autosave is silent) and the
-   inline Size/Opacity strip (both live in the brush-dynamics sheet, reachable
-   from the sliders button). */
+/* Phone: drop the inline brush strip (its settings live in the
+   brush-dynamics sheet, reachable from the sliders button). */
 @media (max-width: 600px) {
-  .editor__save-status {
-    display: none;
-  }
   .editor__brushstrip {
     display: none;
   }

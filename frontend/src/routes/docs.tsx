@@ -210,7 +210,7 @@ const Docs: Component = () => {
           <ul>
             <li>
               <strong>Menu bar</strong> (top row) — the logo (back to the
-              gallery), the document name, then the menus:{' '}
+              gallery), then the menus:{' '}
               <em>File</em> (gallery, save, Google Drive, export, insert image,
               paste image, camera), <em>Edit</em> (undo/redo, cut/copy/paste,
               copy or cut to a new layer, fill, clear, Settings),{' '}
@@ -225,9 +225,19 @@ const Docs: Component = () => {
               <em>Help</em> (shortcuts, tour, this manual, what's new, about).
               Each item shows its shortcut. Click a title to open it; while one
               is open, pointing at another title switches to it, and ← / →
-              move between menus. At the right: a red <em>● REC</em> chip while
-              recording (click it to stop), the save state and the zoom. On a
-              narrow screen the menus fold into one <em>☰</em> button.
+              move between menus. The drawing’s name sits in the middle of the
+              row; click it to rename. At the right: a red <em>● REC</em> chip
+              while recording (click it to stop), then the panel buttons{' '}
+              <em>Brushes</em> (the brush library), <em>Brush settings</em>,{' '}
+              <em>Guides</em> and <em>Layers</em> — words on a wide window,
+              icons on a narrower one. The save state is in the status bar. On a
+              narrow screen the menus fold into one <em>☰</em> button. In the
+              desktop app on Linux and Windows this row is also the window’s
+              title bar: drag any empty part of it to move the window,
+              double-click it to maximise, and minimise / maximise / close sit
+              at its right end. Other pages (the gallery, this manual) get a
+              slim bar with the same buttons. On macOS the usual title bar
+              stays.
             </li>
             <li>
               <strong>Tool options</strong> (second row) — the colour swatches
@@ -235,9 +245,11 @@ const Docs: Component = () => {
               stabilizer, pressure), then whatever the active tool offers — selection
               mode and refine, fill tolerance and wash, transform buttons,
               shape kinds, pen modes, gradient type, mixer and liquify
-              settings. At its right end, as in Procreate: <em>Brushes</em>
-              (the brush library), <em>Brush settings</em>, <em>Guides</em> and
-              <em>Layers</em>. It stays one line for every tool and scrolls
+              settings. <em>Stabilizer</em> is a switch (the slider keeps its
+              strength), and <em>Pressure</em> has two: pen pressure drives{' '}
+              <em>Size</em>, <em>Opacity</em>, both or neither for every brush.
+              At its right end, the zoom: it shows the current zoom, and opens
+              to Zoom in, Zoom out, Fit to screen and Actual size. It stays one line for every tool and scrolls
               sideways (swipe, or the mouse wheel) when it runs out of room.
             </li>
             <li>
@@ -454,7 +466,7 @@ const Docs: Component = () => {
             repeatedly along its path; <strong>dynamics</strong> (pressure, speed,
             tilt) modulate each stamp’s size, flow and shape. Brushes are just
             <strong> data presets</strong>, so every preset is a starting point you
-            can tune and save as your own. Open the brush panel from the tool options row to
+            can tune and save as your own. Open the brush panel with <em>Brush settings</em> in the top row to
             adjust the active brush; the <strong>Library</strong> button holds all
             presets and your saved brushes.
           </p>
@@ -1475,7 +1487,7 @@ const Docs: Component = () => {
           <p>
             Non-destructive overlays drawn above the canvas to help you align and
             construct — never part of the artwork or export. Open the{' '}
-            <strong>Guides</strong> popover from the tool options row (it’s a movable,
+            <strong>Guides</strong> popover from the top row (it’s a movable,
             maximizable window). Everything here is saved with the drawing, so
             your setup is still there when you come back to it.
           </p>

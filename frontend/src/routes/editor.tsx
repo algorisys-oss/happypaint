@@ -8,9 +8,10 @@ import type { Component } from 'solid-js';
 import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
-import { } from '../input/keybindings';
+import type { ActionId } from '../input/keybindings';
 import Adjustments from '../components/adjustments/adjustments';
 import MenuBar from '../components/menu-bar/menu-bar';
+import { dragRegion, WindowControls } from '../components/window-controls/window-controls';
 import type { EditorMenuContext } from '../components/menu-bar/menu-model';
 import AlignPanel from '../components/align-panel/align-panel';
 import PropertiesPanel from '../components/properties-panel/properties-panel';
@@ -85,9 +86,8 @@ import { resolveBrush } from '../components/brush-panel/brush-groups-section';
 import { brushThumbnail } from '../components/brush-panel/brush-thumbnail';
 import AngleDial from '../components/brush-panel/angle-dial';
 import type { BrushSettings } from '../engine/brush/brush-presets';
-import Spline from 'lucide-solid/icons/spline';
-import PenTool from 'lucide-solid/icons/pen-tool';
 import { openBrushLibrary } from '../components/brush-panel/brush-library';
+import { runAction } from '../state/action-runner';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
@@ -319,8 +319,6 @@ async function applyLoadedDoc(
     projectId: stored.meta.projectId ?? undefined,
   };
 }
-
-const SAVE_LABEL = { saved: 'Saved', saving: 'Saving…', dirty: 'Unsaved', error: 'Save failed' };
 
 const Editor: Component = () => {
   const params = useParams();
@@ -825,22 +823,28 @@ const Editor: Component = () => {
                 class="editor__topbar"
                 classList={{ 'editor__topbar--compact': isTopbarCramped() }}
               >
-                {/* Row 1 — the app: logo, name, menu bar, save status, zoom.
-                    Row 2 — the active tool's options. Two fixed rows: the
-                    header used to be one wrapping row, so what landed on the
-                    "second row" depended on the window width and the tool. */}
-                <div class="editor__menurow">
-                  <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
-                    <AppLogo size={26} />
-                    <span class="beta-tag beta-tag--mini">Beta</span>
-                  </A>
+                {/* Row 1 — the app, laid out like a title bar: logo and menus
+                    on the left, the drawing's name centred, the panel buttons
+                    on the right. Row 2 — the active tool's options, zoom at
+                    its end. Two fixed rows: the header used to be one wrapping
+                    row, so what landed on the "second row" depended on the
+                    window width and the tool. Save state is the status bar's. */}
+                <div class="editor__menurow" {...dragRegion()}>
+                  <div class="editor__menurow-start">
+                    <A class="editor__home" href="/" data-tip="Back to gallery" aria-label="Gallery">
+                      <AppLogo size={26} />
+                      <span class="beta-tag beta-tag--mini">Beta</span>
+                    </A>
+                    <MenuBar ctx={menuContext} compact={isTopbarCramped()} />
+                  </div>
                   <input
                     class="editor__name"
                     value={documentState.documentName}
                     aria-label="Drawing name"
+                    data-tip="Rename this drawing"
                     onChange={(e) => setDocumentName(e.currentTarget.value.trim() || 'Untitled')}
                   />
-                  <MenuBar ctx={menuContext} compact={isTopbarCramped()} />
+                  <div class="editor__menurow-end">
                   <Show when={recordingState.recording || recordingState.screenCapturing}>
                     <button
                       class="editor__rec"
@@ -851,12 +855,11 @@ const Editor: Component = () => {
                       REC
                     </button>
                   </Show>
-                  <span class="editor__save-status" data-status={documentState.saveStatus}>
-                    {SAVE_LABEL[documentState.saveStatus]}
-                  </span>
-                  <span class="editor__zoom tip-right" data-tip="Zoom · 0 = fit · 1 = 100%">
-                    {Math.round(viewportState.scale * 100)}%
-                  </span>
+                  {/* Brushes · brush settings · guides · layers (portalled from the Toolbar). */}
+                  <div class="editor__tools editor__tools--end" ref={setHeaderToolsEndEl} />
+                  {/* Desktop only: this row is the window's title bar. */}
+                  <WindowControls />
+                  </div>
                 </div>
                 <div
                   class="editor__optionsrow"
@@ -933,7 +936,7 @@ const Editor: Component = () => {
                         />
                       </div>
                       <button
-                        class="button button--icon editor__stab-toggle"
+                        class="button editor__stab-toggle"
                         classList={{ 'is-active': brushState.stabilizer }}
                         data-tip={
                           brushState.stabilizer
@@ -944,7 +947,7 @@ const Editor: Component = () => {
                         aria-pressed={brushState.stabilizer}
                         onClick={() => setStabilizer(!brushState.stabilizer)}
                       >
-                        <Spline size={18} />
+                        Stabilizer
                       </button>
                       {/* Reads 0 while off: the slider is both switch and strength
                           (drag up turns it on, 0 turns it off). */}
@@ -971,42 +974,66 @@ const Editor: Component = () => {
                         />
                       </label>
                       {/* Photoshop-style global pressure overrides — always-visible
-                          quick toggles. The "S"/"O" badge marks size vs opacity. */}
-                      <button
-                        class="button button--icon editor__press-toggle"
-                        classList={{ 'is-active': settingsState.forceSizePressure }}
-                        data-tip={
-                          settingsState.forceSizePressure
-                            ? 'Pen pressure → Size: ON for all brushes (overrides brush setting)'
-                            : 'Force pen pressure → Size for all brushes'
-                        }
-                        aria-label="Force pen pressure for size"
-                        aria-pressed={settingsState.forceSizePressure}
-                        onClick={() => toggleForceSizePressure()}
-                      >
-                        <PenTool size={16} />
-                        <span class="editor__press-badge">S</span>
-                      </button>
-                      <button
-                        class="button button--icon editor__press-toggle"
-                        classList={{ 'is-active': settingsState.forceOpacityPressure }}
-                        data-tip={
-                          settingsState.forceOpacityPressure
-                            ? 'Pen pressure → Opacity: ON for all brushes (overrides brush setting)'
-                            : 'Force pen pressure → Opacity for all brushes'
-                        }
-                        aria-label="Force pen pressure for opacity"
-                        aria-pressed={settingsState.forceOpacityPressure}
-                        onClick={() => toggleForceOpacityPressure()}
-                      >
-                        <PenTool size={16} />
-                        <span class="editor__press-badge">O</span>
-                      </button>
+                          quick toggles, each independent: pen pressure drives
+                          Size, Opacity, both or neither for every brush. */}
+                      <div class="toolbar__control editor__pressure" role="group" aria-label="Pen pressure overrides">
+                        Pressure
+                        <div class="editor__segmented">
+                          <button
+                            class="editor__segment"
+                            classList={{ 'is-active': settingsState.forceSizePressure }}
+                            data-tip={
+                              settingsState.forceSizePressure
+                                ? 'Pen pressure → Size: ON for all brushes (overrides brush setting)'
+                                : 'Force pen pressure → Size for all brushes'
+                            }
+                            aria-label="Force pen pressure for size"
+                            aria-pressed={settingsState.forceSizePressure}
+                            onClick={() => toggleForceSizePressure()}
+                          >
+                            Size
+                          </button>
+                          <button
+                            class="editor__segment"
+                            classList={{ 'is-active': settingsState.forceOpacityPressure }}
+                            data-tip={
+                              settingsState.forceOpacityPressure
+                                ? 'Pen pressure → Opacity: ON for all brushes (overrides brush setting)'
+                                : 'Force pen pressure → Opacity for all brushes'
+                            }
+                            aria-label="Force pen pressure for opacity"
+                            aria-pressed={settingsState.forceOpacityPressure}
+                            onClick={() => toggleForceOpacityPressure()}
+                          >
+                            Opacity
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   </Show>
                   {/* The active tool's options (portalled from the Toolbar). */}
                   <div class="editor__tool-options" ref={setToolOptionsEl} />
-                  <div class="editor__tools editor__tools--end" ref={setHeaderToolsEndEl} />
+                  {/* A <select> as a menu: its one selected option is the live
+                      readout, and picking a command runs it and snaps back. */}
+                  <label class="editor__zoom tip-right" data-tip="Zoom · 0 = fit · 1 = 100%">
+                    <select
+                      aria-label="Zoom"
+                      value=""
+                      onChange={(e) => {
+                        const id = e.currentTarget.value as ActionId;
+                        e.currentTarget.value = '';
+                        if (id) runAction(id);
+                      }}
+                    >
+                      <option value="" hidden>
+                        {Math.round(viewportState.scale * 100)}%
+                      </option>
+                      <option value="zoom-in">Zoom in</option>
+                      <option value="zoom-out">Zoom out</option>
+                      <option value="zoom-fit">Fit to screen</option>
+                      <option value="zoom-100">Actual size (100%)</option>
+                    </select>
+                  </label>
                 </div>
               </header>
               {/* The open adjustment's panel; the Adjust menu is in the menu bar. */}

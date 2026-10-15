@@ -3123,7 +3123,8 @@ const Toolbar: Component<{
           </Portal>
         )}
       </Show>
-      {/* Brush dynamics + guides sit at the right end of the options row. */}
+      {/* The panel buttons — brushes, brush dynamics, guides, layers — sit at
+          the right end of the header's first row, labelled where it has room. */}
       <Show when={props.headerToolsEnd?.()}>
         {(endEl) => (
           <Portal mount={endEl()}>
@@ -3138,6 +3139,7 @@ const Toolbar: Component<{
         onClick={() => (brushLibraryOpen() ? closeBrushLibrary() : openBrushLibrary())}
       >
         <Paintbrush size={ICON_SIZE} />
+        <span class="editor__tools-label">Brushes</span>
       </button>
       <div class="toolbar__brush" ref={brushAnchor}>
         <button
@@ -3149,6 +3151,7 @@ const Toolbar: Component<{
           onClick={() => toggleBrushPanel()}
         >
           <SlidersHorizontal size={ICON_SIZE} />
+          <span class="editor__tools-label">Brush settings</span>
         </button>
         <Show
           when={
@@ -3253,6 +3256,7 @@ const Toolbar: Component<{
           onClick={() => setGuidesPanelOpen((o) => !o)}
         >
           <Grid3x3 size={ICON_SIZE} />
+          <span class="editor__tools-label">Guides</span>
         </button>
         <Show when={guidesPanelOpen()}>
           <Show when={guidesMax()}>
@@ -3650,6 +3654,7 @@ const Toolbar: Component<{
         onClick={() => toggleLayersPanel()}
       >
         <Layers size={ICON_SIZE} />
+        <span class="editor__tools-label">Layers</span>
       </button>
             </div>
           </Portal>

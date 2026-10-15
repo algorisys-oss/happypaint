@@ -1,6 +1,6 @@
 import type { ParentComponent } from 'solid-js';
-import { createEffect, ErrorBoundary, onCleanup, Suspense } from 'solid-js';
-import { useIsRouting } from '@solidjs/router';
+import { createEffect, ErrorBoundary, onCleanup, Show, Suspense } from 'solid-js';
+import { useIsRouting, useLocation } from '@solidjs/router';
 import { flashNotice } from './state/ui-store';
 import { noteRouteProgress, routeStalled } from './utils/route-progress';
 import PwaUpdate from './components/pwa-update/pwa-update';
@@ -9,6 +9,7 @@ import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
 import AboutDialog from './components/about-dialog/about-dialog';
 import AskDialog from './components/ask-dialog/ask-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
+import { CUSTOM_TITLE_BAR, DesktopTitleBar } from './components/window-controls/window-controls';
 
 /**
  * Route-load screen — shown by the <Suspense> boundary while a lazy route
@@ -72,6 +73,7 @@ function recoverStuckRoute(): void {
  */
 const App: ParentComponent = (props) => {
   const isRouting = useIsRouting();
+  const location = useLocation();
   createEffect(() => {
     if (!isRouting()) {
       try {
@@ -104,10 +106,17 @@ const App: ParentComponent = (props) => {
     onCleanup(() => clearTimeout(timer));
   });
   return (
-    <div class="app-shell">
-      <ErrorBoundary fallback={(err, reset) => <ErrorFallback err={err} reset={reset} />}>
-        <Suspense fallback={<RouteLoading />}>{props.children}</Suspense>
-      </ErrorBoundary>
+    <div class="app-shell" classList={{ 'app-shell--titlebar': CUSTOM_TITLE_BAR }}>
+      {/* Desktop (Linux/Windows) has no system title bar: the editor's first
+          row is the title bar, and every other page gets this strip. */}
+      <Show when={CUSTOM_TITLE_BAR && !location.pathname.startsWith('/editor')}>
+        <DesktopTitleBar />
+      </Show>
+      <div class="app-shell__page">
+        <ErrorBoundary fallback={(err, reset) => <ErrorFallback err={err} reset={reset} />}>
+          <Suspense fallback={<RouteLoading />}>{props.children}</Suspense>
+        </ErrorBoundary>
+      </div>
       {/* App-wide toast: mounted once here so flashNotice() shows on every route
           (gallery, editor, …), including global async-error surfacing. */}
       <Notice />
