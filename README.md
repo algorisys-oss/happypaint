@@ -153,9 +153,16 @@ prefer composition.
 
 ## License
 
-HappyPaint is free software licensed under the **GNU Affero General Public
-License v3.0** ([AGPL-3.0-only](LICENSE)). You may use, study, share, and modify
-it under those terms. Because the AGPL covers **network use** (§13), if you run a
-modified version as a hosted/public service you must offer your users the
-corresponding source. The source lives at
-<https://github.com/algorisys-oss/happypaint>.
+HappyPaint's source code is licensed under the **PolyForm Noncommercial
+License 1.0.0** ([LICENSE](LICENSE),
+<https://polyformproject.org/licenses/noncommercial/1.0.0>). You may use, study,
+share and modify it for any **noncommercial** purpose: personal use, research,
+hobby projects, and use by charities, schools, public research and government
+bodies. Commercial use needs a separate licence; ask
+<support@algorisys.com>. Anyone you share a copy with must get the licence
+terms and the `Required Notice:` line from [LICENSE](LICENSE).
+
+Releases up to and including v0.204.5 were published under AGPL-3.0-only, and
+copies obtained under those terms keep them.
+
+The source lives at <https://github.com/algorisys-oss/happypaint>.

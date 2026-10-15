@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.6',
+    date: '2026-10-15',
+    title: 'Free for personal use',
+    items: [
+      'HappyPaint stays free for personal use: painting for yourself, learning and teaching. Using it for paid, commercial work will take a commercial licence for a small fee (write to support@algorisys.com).',
+      'HappyPaint\u2019s source code is now licensed under the PolyForm Noncommercial License 1.0.0 (it was AGPL-3.0).',
+    ],
+  },
+  {
     version: '0.204.5',
     date: '2026-10-15',
     title: 'Small fixes',

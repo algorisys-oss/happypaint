@@ -97,8 +97,8 @@ const AboutDialog: Component = () => {
 
           <p class="about__tagline">
             A real painting app for artists — natural-media brushes, real pigment mixing, layers
-            with blend modes, animation and pressure/tilt support. Free, and it runs
-            entirely in your browser.
+            with blend modes, animation and pressure/tilt support. Free for personal use, and it
+            runs entirely in your browser.
           </p>
 
           <dl class="about__facts">
