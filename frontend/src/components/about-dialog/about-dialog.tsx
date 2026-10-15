@@ -37,8 +37,8 @@ export function closeAbout(): void {
  * bugs the tests never do. Shown in the order given.
  */
 const ARTISTS = [
-  { name: 'Anshika Shukla', handle: '@anshikashuklaarts', href: 'https://www.instagram.com/anshikashuklaarts/' },
   { name: 'Shriraj Naikwadi', handle: '@shrirajnaikwadi', href: 'https://www.instagram.com/shrirajnaikwadi' },
+  { name: 'Anshika Shukla', handle: '@anshikashuklaarts', href: 'https://www.instagram.com/anshikashuklaarts/' },
 ];
 
 /**

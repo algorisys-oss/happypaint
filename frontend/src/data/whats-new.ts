@@ -23,6 +23,12 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.5',
+    date: '2026-10-15',
+    title: 'Small fixes',
+    items: ['The colour swatches\u2019 outline is no longer cut off on the left.'],
+  },
+  {
     version: '0.204.4',
     date: '2026-10-15',
     title: 'Square colour swatches',

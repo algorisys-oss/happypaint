@@ -1594,6 +1594,10 @@ select.toolbar__fill-select {
   width: 3.05rem;
   height: 2.15rem;
   flex: none;
+  /* The swatch ring is a box-shadow drawn outside the box, and the options
+     row clips its overflow (it scrolls sideways), so a pair flush with the
+     row's edge lost the ring's left side. */
+  margin-left: 3px;
 }
 
 .toolbar__fgbg .toolbar__color-button {

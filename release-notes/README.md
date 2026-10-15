@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.204.5](0.204.5.md) — Small fixes
 - [0.204.4](0.204.4.md) — Square colour swatches
 - [0.204.3](0.204.3.md) — A tidier top bar
 - [0.204.2](0.204.2.md) — Save and Save As
