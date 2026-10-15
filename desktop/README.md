@@ -16,7 +16,7 @@ desktop/
     ├── Cargo.lock            committed (this is an app, not a library)
     ├── src/
     │   ├── main.rs           thin binary entry → lib::run()
-    │   └── lib.rs            Tauri builder (no custom commands)
+    │   └── lib.rs            Tauri builder + the native Save dialog commands
     ├── capabilities/
     │   └── default.json      core permissions for the main window
     └── icons/                app icons, generated from the logo & committed

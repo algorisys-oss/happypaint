@@ -1,13 +1,117 @@
 // HappyPaint desktop wrapper.
 //
 // This is intentionally minimal: the whole UI/engine lives in the SolidJS web
-// frontend (`frontend/`), which Tauri loads in the system webview. No custom
-// commands are needed — pointer/pen/touch events flow through the standard
-// webview untouched.
+// frontend (`frontend/`), which Tauri loads in the system webview. Pointer/pen/
+// touch events flow through the standard webview untouched.
+//
+// The one thing the webview cannot do is Save: WebKitGTK and WKWebView have no
+// File System Access API, so the frontend's Save dialog would degrade to a
+// download. Two commands fill that gap (frontend `src/storage/save-file.ts`):
+//
+//   pick_save_path    — the native Save dialog; remembers the chosen path here
+//                       and hands the page back only an opaque id + file name.
+//   write_save_target — writes raw bytes to a remembered path, atomically.
+//
+// The page never names a path itself, so it can only ever write to a file the
+// user picked in the dialog — the same guarantee a FileSystemFileHandle gives.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+/// Paths the user picked this session; a target id is an index into this.
+#[derive(Default)]
+struct SaveTargets(Mutex<Vec<PathBuf>>);
+
+#[derive(Serialize)]
+struct Picked {
+    id: usize,
+    name: String,
+}
+
+/// Show the native Save dialog. `None` when the user cancels.
+#[tauri::command]
+async fn pick_save_path(
+    app: AppHandle,
+    window: WebviewWindow,
+    targets: State<'_, SaveTargets>,
+    suggested_name: String,
+    description: String,
+    extension: String,
+) -> Result<Option<Picked>, String> {
+    let ext = extension.trim_start_matches('.').to_string();
+    let picked = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(&suggested_name)
+        .add_filter(&description, &[ext.as_str()])
+        .blocking_save_file();
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let mut path = picked.into_path().map_err(|e| e.to_string())?;
+    // GTK's dialog does not append the filter's extension when the user types
+    // a bare name; without it the gallery's Open wouldn't offer the file.
+    if !ext.is_empty() && path.extension().and_then(|e| e.to_str()) != Some(ext.as_str()) {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{ext}"));
+        path.set_file_name(name);
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut list = targets.0.lock().map_err(|e| e.to_string())?;
+    list.push(path);
+    Ok(Some(Picked { id: list.len() - 1, name }))
+}
+
+/// Write the raw request body to the picked path `x-save-target` names.
+///
+/// Written to a sibling `.part` file and renamed over the target, so a crash
+/// or a full disk mid-write leaves the previous save intact instead of a
+/// truncated document.
+#[tauri::command]
+fn write_save_target(request: Request<'_>, targets: State<'_, SaveTargets>) -> Result<(), String> {
+    let id: usize = request
+        .headers()
+        .get("x-save-target")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .ok_or("missing save target")?;
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw bytes".into());
+    };
+    let path = targets
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(id)
+        .cloned()
+        .ok_or("unknown save target")?;
+    let mut part = path.clone().into_os_string();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    fs::write(&part, bytes)
+        .and_then(|_| fs::rename(&part, &path))
+        .map_err(|e| {
+            let _ = fs::remove_file(&part);
+            format!("{}: {e}", path.display())
+        })
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(SaveTargets::default())
+        .invoke_handler(tauri::generate_handler![pick_save_path, write_save_target])
         .run(tauri::generate_context!())
         .expect("error while running HappyPaint");
 }

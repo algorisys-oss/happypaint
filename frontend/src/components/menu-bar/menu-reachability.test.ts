@@ -19,6 +19,7 @@ const EDITOR = src('routes/editor.tsx');
 /** Each old entry → the call that proves the menu bar still reaches it. */
 const MUST_REACH: Record<string, string> = {
   'Save .happypaint': 'ctx.saveDocument',
+  'Save As': 'ctx.saveDocumentAs',
   'Save book': 'ctx.saveBook',
   'Google Drive': 'ctx.openCloud',
   Export: 'ctx.openExport',

@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.2',
+    date: '2026-10-15',
+    title: 'Save and Save As',
+    items: [
+      'File ▸ Save As… (Ctrl/⌘+Shift+S) lets you put your .happypaint file in any folder, under any name. After that, File ▸ Save (Ctrl/⌘+S) writes back to the same file without asking.',
+      'The desktop app now opens your system\u2019s own Save dialog, for drawings, books and PSD exports, instead of dropping the file in Downloads.',
+    ],
+  },
+  {
     version: '0.204.1',
     date: '2026-10-14',
     title: 'Align works on one tap',

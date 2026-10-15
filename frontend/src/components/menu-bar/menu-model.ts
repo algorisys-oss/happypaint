@@ -123,6 +123,7 @@ export interface MenuDef {
 export interface EditorMenuContext {
   goGallery: () => void;
   saveDocument: () => void;
+  saveDocumentAs: () => void;
   /** null when this drawing is not a page of a book. */
   saveBook: (() => void) | null;
   /** null when cloud storage isn't configured. */
@@ -212,7 +213,8 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
     items: () => [
       item('New or open drawing… (gallery)', ctx.goGallery),
       SEP,
-      item('Save .happypaint', ctx.saveDocument),
+      item('Save', ctx.saveDocument, { shortcut: key('ctrl+s') }),
+      item('Save As…', ctx.saveDocumentAs, { shortcut: key('ctrl+shift+s') }),
       ...(ctx.saveBook ? [item('Save book (every page)', ctx.saveBook)] : []),
       ...(ctx.openCloud ? [item('Google Drive…', ctx.openCloud)] : []),
       item('Export… (PNG · JPEG · TIFF · PSD)', ctx.openExport),

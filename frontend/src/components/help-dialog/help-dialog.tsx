@@ -107,6 +107,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Documents',
     rows: [
+      ['Ctrl/⌘ + S', 'Save — writes back to this drawing\u2019s .happypaint file (asks where the first time)'],
+      ['Ctrl/⌘ + Shift + S', 'Save As — pick a new folder and name; later Saves go there'],
       ['Open file (gallery) — .psd / .psb', 'Opens any Photoshop file: RGB, CMYK, Lab, Grayscale, 8 / 16 / 32-bit. Layers you don\u2019t paint on go back to Photoshop exactly as they came (text, smart objects and all) when you export as PSD'],
       ['Tabs', 'On by default; turn the strip off in Settings → Documents'],
       ['Tab strip', 'Click a tab to switch drawings; ✕ closes, + opens the gallery'],

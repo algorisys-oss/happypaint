@@ -47,6 +47,7 @@ import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, fillsRea
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
+import { saveFile, saveFileAs } from '../storage/save-file';
 import { openDocumentTab, rememberTabName } from '../state/tabs-store';
 import { closeProject, openProject, projectState } from '../state/project-store';
 import PageBar from '../components/page-bar/page-bar';
@@ -530,6 +531,7 @@ const Editor: Component = () => {
   const menuContext: EditorMenuContext = {
     goGallery: () => navigate('/'),
     saveDocument: () => void saveHappyPaint(),
+    saveDocumentAs: () => void saveHappyPaint(true),
     get saveBook() {
       return projectState.id ? () => void saveBook() : null;
     },
@@ -647,13 +649,15 @@ const Editor: Component = () => {
     downloadBlob(blob, `${documentState.documentName || 'drawing'}.tif`);
   };
 
-  // Save the native .happypaint document — File System Access where available
-  // (real Save dialog), download fallback elsewhere (Firefox/Safari).
-  /** Save a Blob via the File System Access picker, falling back to a download. */
-  const saveBlob = async (blob: Blob, ext: string, description: string, mime: string) => {
-    const safe = (documentState.documentName || 'drawing').replace(/[\\/:*?"<>|]/g, '_');
-    return saveBlobNamed(blob, `${safe}${ext}`, description, mime, ext);
-  };
+  // Files the user keeps on disk go through storage/save-file: the native Save
+  // dialog on the desktop, File System Access in Chromium, a download elsewhere.
+  /** The document's name as a file name, with `ext` on the end. */
+  const docFileName = (ext: string) =>
+    `${(documentState.documentName || 'drawing').replace(/[\\/:*?"<>|]/g, '_')}${ext}`;
+
+  /** Save a Blob named after the document, always asking where. */
+  const saveBlob = async (blob: Blob, ext: string, description: string, mime: string) =>
+    saveBlobNamed(blob, docFileName(ext), description, mime, ext);
 
   /** As `saveBlob`, but for a file whose name is not the document's — a book is
    *  named after the project, not after whichever page happens to be open. */
@@ -664,29 +668,7 @@ const Editor: Component = () => {
     mime: string,
     ext = filename.slice(filename.lastIndexOf('.')),
   ) => {
-    const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> })
-      .showSaveFilePicker;
-    if (picker) {
-      try {
-        const handle = await picker({
-          suggestedName: filename,
-          types: [{ description, accept: { [mime]: [ext] } }],
-        });
-        const writable = await handle.createWritable();
-        await writable.write(blob);
-        await writable.close();
-        return;
-      } catch (e) {
-        if ((e as DOMException)?.name === 'AbortError') return; // user cancelled
-        // any other failure → fall through to a plain download
-      }
-    }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    await saveFileAs(blob, filename, { description, mime, ext });
   };
 
   // The engine refuses to serialize when its GL context is lost, rather than
@@ -724,14 +706,36 @@ const Editor: Component = () => {
     }
   };
 
-  const saveHappyPaint = async () => {
+  /**
+   * Save writes back to the file this drawing was last saved to (asking only
+   * the first time); Save As always asks, and its choice becomes Save's file.
+   */
+  const saveHappyPaint = async (asNew = false) => {
+    const id = documentState.documentId;
+    if (!id) return;
     try {
       const blob = await exportHappyPaint();
-      if (blob) await saveBlob(blob, HAPPYPAINT_EXT, 'HappyPaint document', HAPPYPAINT_MIME);
+      if (!blob) return;
+      const format = { description: 'HappyPaint document', mime: HAPPYPAINT_MIME, ext: HAPPYPAINT_EXT };
+      const out = await (asNew ? saveFileAs : saveFile)(blob, docFileName(HAPPYPAINT_EXT), format, id);
+      if (out.kind === 'saved') flashNotice(`Saved ${out.name}`);
     } catch (err) {
       exportFailed(err);
     }
   };
+
+  // Ctrl/Cmd+S = Save, Ctrl/Cmd+Shift+S = Save As. Taken even while typing in a
+  // field: otherwise the browser's "save this web page" dialog opens instead.
+  onMount(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 's') return;
+      if (uiState.settingsOpen) return; // shortcut capture owns the keyboard
+      e.preventDefault();
+      if (!e.repeat) void saveHappyPaint(e.shiftKey);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
+  });
 
   const savePsd = async () => {
     try {
