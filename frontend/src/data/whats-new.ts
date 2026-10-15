@@ -23,6 +23,12 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.4',
+    date: '2026-10-15',
+    title: 'Square colour swatches',
+    items: ['The foreground and background colours are now overlapping rounded squares, which makes the pair easier to read at a glance.'],
+  },
+  {
     version: '0.204.3',
     date: '2026-10-15',
     title: 'A tidier top bar',

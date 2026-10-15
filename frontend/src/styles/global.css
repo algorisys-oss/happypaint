@@ -1600,6 +1600,9 @@ select.toolbar__fill-select {
   position: absolute;
   width: 1.45rem;
   height: 1.45rem;
+  /* Rounded squares, as in the v0.204.3 header design (Photoshop/Krita's
+     stacked squares); the overlap reads more clearly than two circles. */
+  border-radius: 5px;
 }
 
 .toolbar__color-button--fg {
