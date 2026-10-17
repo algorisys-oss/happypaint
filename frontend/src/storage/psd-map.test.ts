@@ -59,7 +59,7 @@ describe('adjustment layers', () => {
     expect([back.params.filterDensity, back.params.preserveLum]).toEqual([0.4, false]);
   });
 
-  test('photo filter: a Lab filter colour (Photoshop CS6+) converts', () => {
+  test('photo filter: a Lab filter colour on the descriptor scale converts (block decoding: psd/adjust-blocks.test.ts)', () => {
     const back = adjustmentFromPsd({ type: 'photo filter', color: { l: 100, a: 0, b: 0 } as never, density: 0.25, preserveLuminosity: true })!;
     back.params.filterColor!.forEach((v) => close(v, 1, 0.01)); // L 100 is white
   });

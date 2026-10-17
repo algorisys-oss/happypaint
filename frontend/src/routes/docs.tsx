@@ -269,7 +269,11 @@ const Docs: Component = () => {
               two overlapping circles), then undo and redo. Hover a slider for its
               name. Drag a slider (a
               bubble shows the value); Size runs on a curve, so the small sizes
-              get most of the travel. The square picks one colour and goes back
+              get most of the travel. For an exact value, tap the icon at a
+              slider's end (the dots for Size, the circles for Opacity), or
+              press Enter on a focused slider, and type it: Size in pixels,
+              Opacity in percent. Enter or tapping away sets it, Esc cancels,
+              and tapping the canvas to close the box doesn't paint. The square picks one colour and goes back
               to your tool. It stays put when you pan, zoom or rotate the
               canvas. Put it where you like (<em>View ▸ Sliders: …</em> or
               Settings ▸ Placement): on the <em>left</em> or <em>right</em> edge
@@ -282,7 +286,7 @@ const Docs: Component = () => {
               strip goes wherever you drag it, and double-clicking its grip turns
               it between vertical and horizontal. Placement is remembered.{' '}
               <em>View ▸ Size &amp; opacity sliders</em> (or Settings) hides it.
-              For an exact number, use the brush panel.
+              The Brush settings panel has typed Size and Opacity fields too.
             </li>
             <li>
               <strong>Status bar</strong> — save state, active tool/brush, color,
@@ -957,7 +961,7 @@ const Docs: Component = () => {
               { k: 'Triangle', v: 'Hue ring + inscribed value/saturation triangle (classic painter’s picker).' },
               { k: 'H / S / V sliders', v: 'Type or drag exact Hue, Saturation, Value (and a hex value) for precise, repeatable colors.' },
               { k: 'Harmony', v: 'The hue ring with companion dots for the chosen relationship — complementary, split-complementary, analogous, triadic or tetradic. Tap a companion swatch to paint with it; + saves the whole scheme into the active palette.' },
-              { k: 'Mix (intermediate colours)', v: 'A grid that blends between four corner colours, like Clip Studio Paint’s Intermediate Color palette. Tap a corner to set it to your current colour, then tap any cell to paint with it. Rows and Cols set the grid size (up to 15 × 15); one row makes a two-colour ramp between the top corners, the quickest way to find the steps from a shadow to a highlight. Perceptual mixing (the default) keeps the steps even in lightness and the blends clean; RGB mixes the way Clip Studio does, with darker, greyer midpoints. + saves the whole grid as a new palette. The corners and size are remembered.' },
+              { k: 'Mix (intermediate colours)', v: 'A grid that blends between 2 and 6 colours, like Clip Studio Paint’s Intermediate Color palette (which always uses four). Colours sets how many: 2 is a ramp from left to right, 3 adds one below the middle, 4 is the four corners, 5 adds one at the top middle, 6 one at the bottom middle too. The grid ramps along the top and bottom edges through every colour and blends between them, and each colour you set shows exactly in a cell. Tap a colour above or below the grid to set it to your current colour, then tap any cell to paint with it. Rows and Cols set the grid size (up to 15 × 15); one row is a ramp along the top, the quickest way to find the steps from a shadow to a highlight. Perceptual mixing (the default) keeps the steps even in lightness and the blends clean; RGB mixes the way Clip Studio does, with darker, greyer midpoints. + saves the whole grid as a new palette. The colours, count and size are remembered, including colours you have switched off.' },
               { k: 'Recent', v: 'Colors you’ve just used, kept so you can jump back without re-mixing.' },
               { k: 'Eyedropper', v: 'Sample a colour on the canvas: the Eyedropper tool (toolbar pipette / I) drags to sample with no modifier, or Alt+drag (mouse/pen) / touch-and-hold (finger) from any tool. A split-circle loupe shows old/new, and the picked colour joins Recents on release.' },
             ]}

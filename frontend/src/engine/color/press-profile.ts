@@ -56,9 +56,11 @@ export function labToSrgb(L: number, a: number, b: number): [number, number, num
   const fy = (L + 16) / 116;
   const fx = fy + a / 500;
   const fz = fy - b / 200;
-  const X = fInv(fx) * WHITE[0];
-  const Y = fInv(fy) * WHITE[1];
-  const Z = fInv(fz) * WHITE[2];
+  return xyzD50ToSrgb(fInv(fx) * WHITE[0], fInv(fy) * WHITE[1], fInv(fz) * WHITE[2]);
+}
+
+/** D50 XYZ (Y = 1 for white) → sRGB 0..1, clipped to the gamut. */
+export function xyzD50ToSrgb(X: number, Y: number, Z: number): [number, number, number] {
   const lr = MI[0] * X + MI[1] * Y + MI[2] * Z;
   const lg = MI[3] * X + MI[4] * Y + MI[5] * Z;
   const lb = MI[6] * X + MI[7] * Y + MI[8] * Z;

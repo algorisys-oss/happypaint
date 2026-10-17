@@ -425,12 +425,13 @@ export function createPointerRouter(
           if (reconnects(e)) extendGrace(e); // nearby hover → buffer + keep waiting
           return;
         }
-      } else if (directPointerId === null && (e.buttons & 1) !== 0) {
+      } else if (directPointerId === null && (e.buttons & 1) !== 0 && !pressedElsewhere.has(e.pointerId)) {
         // Self-heal a MISSED pointerdown (iPadOS Safari drops it on fast taps):
         // a pen move with the tip actually engaged (buttons, not mere hover
         // pressure — which would spawn phantom strokes) and no open stroke
         // starts one. (No heal-END here — Safari can report buttons=0 on legit
-        // mid-stroke moves, which would truncate strokes.)
+        // mid-stroke moves, which would truncate strokes.) Not for a pen whose
+        // pointerdown we SAW land on the UI — see `pressedElsewhere`.
         debug?.log(`move pen ${e.pointerId} tip-down, no stroke → begin (healed)`);
         recognizer.penOverride();
         beginDirect(e);
@@ -504,6 +505,7 @@ export function createPointerRouter(
   // often never arrives, so commit an in-progress stroke instead of hanging, and
   // clear any active touch gesture. Pen ink is deliberate — commit, don't drop.
   const onWindowBlur = () => {
+    pressedElsewhere.clear(); // their pointerups may never come back to us
     if (pendingEnd) flushPendingEnd();
     else if (directPointerId !== null) {
       directPointerId = null;
@@ -518,6 +520,23 @@ export function createPointerRouter(
     if (document.visibilityState === 'hidden') onWindowBlur();
   };
 
+  // Pointers whose pointerdown landed on something other than the canvas, held
+  // until they lift. A UI drag can end up over the canvas with the tip still
+  // down: tearing a panel out of the dock unmounts the tab the press began on,
+  // the browser drops its implicit pen capture, and the rest of the drag's
+  // moves hit-test to the canvas — where the missed-pointerdown heal above
+  // would paint a stroke along the drag. A dropped pointerdown (the case the
+  // heal is for) never reaches this listener, so it still heals.
+  const pressedElsewhere = new Set<number>();
+  const onAnyDown = (e: PointerEvent) => {
+    if (e.target === canvas) pressedElsewhere.delete(e.pointerId);
+    else pressedElsewhere.add(e.pointerId);
+  };
+  const onAnyEnd = (e: PointerEvent) => pressedElsewhere.delete(e.pointerId);
+
+  window.addEventListener('pointerdown', onAnyDown, true);
+  window.addEventListener('pointerup', onAnyEnd, true);
+  window.addEventListener('pointercancel', onAnyEnd, true);
   canvas.addEventListener('contextmenu', onContextMenu);
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
@@ -534,6 +553,9 @@ export function createPointerRouter(
   return {
     dispose() {
       clearPendingEnd();
+      window.removeEventListener('pointerdown', onAnyDown, true);
+      window.removeEventListener('pointerup', onAnyEnd, true);
+      window.removeEventListener('pointercancel', onAnyEnd, true);
       canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);

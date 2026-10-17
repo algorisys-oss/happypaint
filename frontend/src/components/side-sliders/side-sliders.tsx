@@ -12,6 +12,8 @@ import { historyState, redo, undo } from '../../state/history-store';
 import { oneShotEyedropperPending, startOneShotEyedropper, toolState } from '../../state/tool-store';
 import { guidesState } from '../../state/guides-store';
 import { sizeFromSlider, sliderFromSize } from '../../utils/size-curve';
+import type { EntryRange } from '../../utils/slider-entry';
+import ValueEntry from './value-entry';
 import {
   clampFloat,
   edgeRoom,
@@ -26,7 +28,8 @@ import './side-sliders.css';
  * SideSliders — Procreate's sidebar: brush Size, the eyedropper square,
  * Opacity, then undo / redo. It sits over the stage and does not move with the
  * canvas when you pan, zoom or rotate. Shown for every tool, as in Procreate;
- * Size and Opacity live only here (decision 2026-10-10).
+ * Size and Opacity live here, not in the options row (decision 2026-10-10);
+ * the Brush settings panel also has typed fields for both.
  *
  * Placement (round 27, `utils/side-sliders-placement.ts`): on any stage edge
  * (vertical on the sides, horizontal top and bottom, the grip slides it along
@@ -41,6 +44,10 @@ import './side-sliders.css';
  * small and a big dot for Size, two overlapping circles for Opacity — so a touch user,
  * who never sees a tip, can still tell them apart. The icons flank the pair so
  * each one touches only its own track.
+ *
+ * The icons are also buttons (artist round 29): tap one, or press Enter on a
+ * focused track, to type an exact value (`value-entry.tsx`). Not a double-tap
+ * on the track: its first tap would already have moved the value.
  */
 
 /** One slider: drag anywhere on the track (pointer capture, so a pen that
@@ -53,6 +60,8 @@ const Slider: Component<{
   value: () => number;
   onChange: (t: number) => void;
   readout: () => string;
+  /** Enter on the focused track: type an exact value. */
+  onEnter: () => void;
 }> = (props) => {
   const [dragging, setDragging] = createSignal(false);
   let track!: HTMLDivElement;
@@ -117,7 +126,8 @@ const Slider: Component<{
         const step = e.shiftKey ? 0.1 : 0.02;
         const up = vertical() ? 'ArrowUp' : 'ArrowRight';
         const down = vertical() ? 'ArrowDown' : 'ArrowLeft';
-        if (e.key === up) props.onChange(props.value() + step);
+        if (e.key === 'Enter') props.onEnter();
+        else if (e.key === up) props.onChange(props.value() + step);
         else if (e.key === down) props.onChange(props.value() - step);
         else return;
         e.preventDefault();
@@ -142,6 +152,9 @@ const Slider: Component<{
   );
 };
 
+/** Opacity is typed in whole percent; the store's floor is 1%. */
+const OPACITY_RANGE: EntryRange = { min: 1, max: 100, decimals: 0 };
+
 type Drag =
   | { kind: 'edge'; startX: number; startY: number; startOffset: number; stripX: number; stripY: number }
   | { kind: 'float'; startX: number; startY: number; startPos: { x: number; y: number } };
@@ -151,9 +164,26 @@ const SideSliders: Component<{
   embedded?: { vertical: boolean };
 }> = (props) => {
   let root!: HTMLDivElement;
+  let sizeIcon!: HTMLButtonElement;
+  let opacityIcon!: HTMLButtonElement;
   let drag: Drag | null = null;
 
+  // Typed entry. Pressing the open field's own icon commits and closes it on
+  // pointerdown (value-entry.tsx), so the click that follows must not reopen it.
+  const [editing, setEditing] = createSignal<'size' | 'opacity' | null>(null);
+  let closed = { part: null as 'size' | 'opacity' | null, at: 0 };
+  const closeEntry = () => {
+    closed = { part: editing(), at: performance.now() };
+    setEditing(null);
+  };
+  const toggleEntry = (part: 'size' | 'opacity') => {
+    if (editing() === part) closeEntry();
+    else if (!(closed.part === part && performance.now() - closed.at < 400)) setEditing(part);
+  };
+  onCleanup(() => setEditing(null));
+
   const max = () => settingsState.maxBrushSize;
+  const sizeRange = (): EntryRange => ({ min: 1, max: max(), decimals: 1 });
   const mode = () => (props.embedded ? 'tools' : settingsState.sideSlidersMode);
   const orientation = () => orientationOf(mode(), settingsState.sideSlidersFloat, props.embedded?.vertical ?? true);
   /** Inside a narrow tool column the two tracks stand side by side. */
@@ -288,13 +318,21 @@ const SideSliders: Component<{
           </Show>
         </div>
       </Show>
-      <span class="side-sliders__icon side-sliders__icon--size" data-tip="Brush size" aria-hidden="true">
+      <button
+        ref={sizeIcon}
+        class="side-sliders__icon side-sliders__icon--size"
+        classList={{ 'is-active': editing() === 'size' }}
+        data-tip="Brush size · tap to type a value"
+        aria-label="Type a brush size"
+        aria-expanded={editing() === 'size'}
+        onClick={() => toggleEntry('size')}
+      >
         {/* Small dot, big dot. Lucide's `diameter` read as a "no entry" sign at 14px. */}
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <circle cx="5.5" cy="17" r="3" />
           <circle cx="15" cy="10" r="7" />
         </svg>
-      </span>
+      </button>
       <Slider
         label="Brush size"
         part="size"
@@ -302,6 +340,7 @@ const SideSliders: Component<{
         value={() => sliderFromSize(brushState.size, max())}
         onChange={(t) => setSize(sizeFromSlider(t, max()))}
         readout={() => `${Math.round(brushState.size)} px`}
+        onEnter={() => setEditing('size')}
       />
       <button
         class="side-sliders__square"
@@ -324,10 +363,43 @@ const SideSliders: Component<{
         value={() => brushState.opacity}
         onChange={(t) => setOpacity(t)}
         readout={() => `${Math.round(brushState.opacity * 100)}%`}
+        onEnter={() => setEditing('opacity')}
       />
-      <span class="side-sliders__icon side-sliders__icon--opacity" data-tip="Opacity" aria-hidden="true">
-        <Blend size={14} />
-      </span>
+      <button
+        ref={opacityIcon}
+        class="side-sliders__icon side-sliders__icon--opacity"
+        classList={{ 'is-active': editing() === 'opacity' }}
+        data-tip="Opacity · tap to type a value"
+        aria-label="Type an opacity"
+        aria-expanded={editing() === 'opacity'}
+        onClick={() => toggleEntry('opacity')}
+      >
+        <Blend size={14} aria-hidden="true" />
+      </button>
+      <Show when={editing() === 'size'}>
+        <ValueEntry
+          anchor={sizeIcon}
+          orientation={orientation()}
+          label="Brush size in pixels"
+          unit="px"
+          range={sizeRange()}
+          value={brushState.size}
+          commit={setSize}
+          close={closeEntry}
+        />
+      </Show>
+      <Show when={editing() === 'opacity'}>
+        <ValueEntry
+          anchor={opacityIcon}
+          orientation={orientation()}
+          label="Opacity in percent"
+          unit="%"
+          range={OPACITY_RANGE}
+          value={brushState.opacity * 100}
+          commit={(v) => setOpacity(v / 100)}
+          close={closeEntry}
+        />
+      </Show>
       <button
         class="side-sliders__btn side-sliders__btn--undo"
         data-tip="Undo (Ctrl+Z · two-finger tap)"

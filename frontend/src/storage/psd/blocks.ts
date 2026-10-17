@@ -5,6 +5,7 @@ import { createReader } from 'ag-psd/dist-es/psdReader';
 import { createWriter, getWriterBuffer } from 'ag-psd/dist-es/psdWriter';
 import { toBlendMode } from 'ag-psd/dist-es/helpers';
 import type { ImageResource, LayerRecord, PsdFile, TaggedBlock } from './model';
+import { fromBinaryColor, readPhotoFilter } from './adjust-blocks';
 
 /**
  * blocks — typed views of tagged blocks and image resources, borrowed from
@@ -38,9 +39,19 @@ export function readBlockInto(b: TaggedBlock, target: object, ctx: Ctx): void {
   const handler = (infoHandlersMap as Record<string, { read: Function } | undefined>)[b.key];
   if (!handler) return;
   try {
+    if (b.key === 'phfl') {
+      const adjustment = readPhotoFilter(b.data);
+      if (adjustment) (target as AgLayer).adjustment = adjustment;
+      return;
+    }
     const reader = createReader(b.data.buffer as ArrayBuffer, b.data.byteOffset, b.data.byteLength);
     const end = b.data.byteLength;
     handler.read(reader, target, () => end - reader.offset, { width: ctx.width, height: ctx.height }, {});
+    // Gradient Map stops are binary colour records, not descriptors.
+    const adj = (target as AgLayer).adjustment;
+    if (b.key === 'grdm' && adj?.type === 'gradient map') {
+      for (const s of adj.colorStops ?? []) s.color = fromBinaryColor(s.color);
+    }
   } catch {
     /* unparsed: kept raw */
   }

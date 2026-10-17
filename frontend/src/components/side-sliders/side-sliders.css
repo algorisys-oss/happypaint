@@ -303,3 +303,61 @@
   cursor: default;
 }
 
+
+/* The end icons are buttons (tap to type a value): no chrome, and a hit area
+   larger than the 14px glyph so a fingertip finds it, without moving the layout. */
+button.side-sliders__icon {
+  position: relative;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  border-radius: 4px;
+}
+button.side-sliders__icon::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+button.side-sliders__icon:hover,
+button.side-sliders__icon.is-active {
+  color: var(--fg);
+}
+button.side-sliders__icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Typed Size / Opacity, portalled to <body> beside the icon (value-entry.tsx). */
+.side-sliders__entry {
+  position: fixed;
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.45rem;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.3);
+}
+.side-sliders__entry-input {
+  width: 4.5em;
+  padding: 0.2rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.side-sliders__entry-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.side-sliders__entry-unit {
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+}

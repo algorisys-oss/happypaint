@@ -1,24 +1,39 @@
 import { createStore } from 'solid-js/store';
-import { MIX_COLS_MAX, MIX_COLS_MIN, MIX_ROWS_MAX, MIX_ROWS_MIN, type MixCorners, type MixSpace } from '../engine/color/mix-grid';
+import {
+  MIX_COLS_MAX,
+  MIX_COLS_MIN,
+  MIX_COUNT_MAX,
+  MIX_COUNT_MIN,
+  MIX_ROWS_MAX,
+  MIX_ROWS_MIN,
+  type MixSlot,
+  type MixSpace,
+  type MixWells,
+} from '../engine/color/mix-grid';
 
 /**
  * Settings of the colour picker's Mix mode (intermediate-colour grid, artist
- * round 27): the four corner colours, grid size and mixing space. UI state
- * only, persisted to localStorage like the picker mode.
+ * round 27): the six colour wells, how many of them are used (2..6, round
+ * 29), grid size and mixing space. UI state only, persisted to localStorage
+ * like the picker mode.
  */
 
 const KEY = 'happypaint-mix-grid';
 
 export interface MixGridSettings {
-  corners: MixCorners;
+  wells: MixWells;
+  /** How many wells the grid uses (engine/color/mix-grid.ts MIX_LAYOUT). */
+  count: number;
   rows: number;
   cols: number;
   space: MixSpace;
 }
 
-/** Warm red, gold, deep blue, near-white: a first look that shows every kind of blend. */
+/** Warm red, gold, deep blue, near-white at the corners: a first look that
+ *  shows every kind of blend. Green and violet wait in the middle wells. */
 export const MIX_DEFAULTS: MixGridSettings = {
-  corners: ['#c0392b', '#f4d03f', '#1f3a93', '#f5f5f5'],
+  wells: { tl: '#c0392b', tm: '#27ae60', tr: '#f4d03f', bl: '#1f3a93', bm: '#8e44ad', br: '#f5f5f5' },
+  count: 4,
   rows: 5,
   cols: 7,
   space: 'oklab',
@@ -38,12 +53,15 @@ export function parseMixSettings(raw: string | null): MixGridSettings {
   } catch {
     /* corrupted — defaults */
   }
-  const c = Array.isArray(p.corners) ? p.corners : [];
-  const corners = MIX_DEFAULTS.corners.map((d, i) =>
-    typeof c[i] === 'string' && HEX.test(c[i]) ? (c[i] as string).toLowerCase() : d,
-  ) as MixCorners;
+  const w = (p.wells && typeof p.wells === 'object' ? p.wells : {}) as Record<string, unknown>;
+  const wells = { ...MIX_DEFAULTS.wells };
+  for (const k of Object.keys(wells) as MixSlot[]) {
+    const v = w[k];
+    if (typeof v === 'string' && HEX.test(v)) wells[k] = v.toLowerCase();
+  }
   return {
-    corners,
+    wells,
+    count: intIn(p.count, MIX_COUNT_MIN, MIX_COUNT_MAX, MIX_DEFAULTS.count),
     rows: intIn(p.rows, MIX_ROWS_MIN, MIX_ROWS_MAX, MIX_DEFAULTS.rows),
     cols: intIn(p.cols, MIX_COLS_MIN, MIX_COLS_MAX, MIX_DEFAULTS.cols),
     space: p.space === 'rgb' ? 'rgb' : 'oklab',
@@ -70,9 +88,14 @@ function save(): void {
   }
 }
 
-export function setMixCorner(index: 0 | 1 | 2 | 3, hex: string): void {
+export function setMixWell(slot: MixSlot, hex: string): void {
   if (!HEX.test(hex)) return;
-  setState('corners', index, hex.toLowerCase());
+  setState('wells', slot, hex.toLowerCase());
+  save();
+}
+
+export function setMixCount(count: number): void {
+  setState('count', intIn(count, MIX_COUNT_MIN, MIX_COUNT_MAX, state.count));
   save();
 }
 

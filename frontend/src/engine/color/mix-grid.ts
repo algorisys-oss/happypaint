@@ -1,6 +1,11 @@
 /**
- * Intermediate-colour grid (Clip Studio Paint's "Intermediate Color" palette):
- * four corner colours, bilinearly blended across a rows × cols grid.
+ * Intermediate-colour grid (Clip Studio Paint's "Intermediate Color" palette),
+ * from 2 to 6 colours (artist round 29; Clip Studio's is fixed at four). The
+ * colours sit on the grid's top and bottom edges: each edge is a multi-stop
+ * ramp, and the rows blend from the top edge to the bottom one. With two
+ * colours on each edge that is exactly the four-corner bilinear grid. Every
+ * colour picked lands on a cell exactly: a middle stop is snapped to the
+ * nearest column, so the spacing is even to within half a cell.
  *
  * Two mixing spaces:
  * - `oklab` (Perceptual, default) — Björn Ottosson's OKLab. Even steps in
@@ -14,8 +19,32 @@ import { hexToRgb01, linearToSrgb, rgbBytesToHex, srgbToLinear } from './color';
 
 export type MixSpace = 'oklab' | 'rgb';
 
-/** Corners in reading order: top-left, top-right, bottom-left, bottom-right. */
-export type MixCorners = [string, string, string, string];
+/** The six colour wells, by place: top / bottom × left / middle / right. */
+export type MixSlot = 'tl' | 'tm' | 'tr' | 'bl' | 'bm' | 'br';
+export type MixWells = Record<MixSlot, string>;
+
+export const MIX_COUNT_MIN = 2;
+export const MIX_COUNT_MAX = 6;
+
+/**
+ * Which wells each colour count uses, left to right on each edge. Every well
+ * keeps its colour whether or not the count uses it, so changing the count
+ * never moves a colour to the other edge, and the four corners of 4 stay put.
+ */
+export const MIX_LAYOUT: Record<number, { top: MixSlot[]; bottom: MixSlot[] }> = {
+  2: { top: ['tl', 'tr'], bottom: [] },
+  3: { top: ['tl', 'tr'], bottom: ['bm'] },
+  4: { top: ['tl', 'tr'], bottom: ['bl', 'br'] },
+  5: { top: ['tl', 'tm', 'tr'], bottom: ['bl', 'br'] },
+  6: { top: ['tl', 'tm', 'tr'], bottom: ['bl', 'bm', 'br'] },
+};
+
+/** The colours on each edge for `count` colours (clamped to 2..6; NaN → 4). */
+export function mixEdges(wells: MixWells, count: number): { top: string[]; bottom: string[] } {
+  const n = Number.isFinite(count) ? clampInt(count, MIX_COUNT_MIN, MIX_COUNT_MAX) : 4;
+  const l = MIX_LAYOUT[n];
+  return { top: l.top.map((k) => wells[k]), bottom: l.bottom.map((k) => wells[k]) };
+}
 
 export const MIX_ROWS_MIN = 1;
 export const MIX_ROWS_MAX = 15;
@@ -59,35 +88,60 @@ const lerp3 = (p: Vec3, q: Vec3, t: number): Vec3 => [
 const clampInt = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number.isFinite(v) ? v : lo)));
 
 /**
- * The grid as rows of hex colours. Corner cells are the corner colours
- * exactly. With one row it is a ramp between the two TOP corners (the bottom
- * ones are unused), which is how a two-colour blend is made.
+ * The grid as rows of hex colours, from the colours on its top and bottom
+ * edges (`mixEdges`). Stop cells are the stop colours exactly. With no bottom
+ * colours, or one row, it is the top edge alone: a ramp. There are always at
+ * least as many columns as stops on an edge, so none is lost.
  */
-export function mixGrid(corners: MixCorners, rows: number, cols: number, space: MixSpace = 'oklab'): string[][] {
-  const nr = clampInt(rows, MIX_ROWS_MIN, MIX_ROWS_MAX);
-  const nc = clampInt(cols, MIX_COLS_MIN, MIX_COLS_MAX);
+export function mixGrid(
+  top: readonly string[],
+  bottom: readonly string[],
+  rows: number,
+  cols: number,
+  space: MixSpace = 'oklab',
+): string[][] {
+  const topStops = top.length ? top : ['#000000'];
+  const nr = bottom.length ? clampInt(rows, MIX_ROWS_MIN, MIX_ROWS_MAX) : 1;
+  const nc = clampInt(cols, Math.max(MIX_COLS_MIN, topStops.length, bottom.length), MIX_COLS_MAX);
   const enc = (hex: string): Vec3 => (space === 'oklab' ? hexToOklab(hex) : (hexToRgb01(hex) as Vec3));
   const dec = (v: Vec3): string => (space === 'oklab' ? oklabToHex(v) : rgbBytesToHex(v[0] * 255, v[1] * 255, v[2] * 255));
-  const [tl, tr, bl, br] = corners.map(enc);
+  const upper = edge(topStops, nc, enc);
+  const lower = bottom.length ? edge(bottom, nc, enc) : upper;
   const out: string[][] = [];
   for (let r = 0; r < nr; r++) {
     const v = nr === 1 ? 0 : r / (nr - 1);
-    const left = lerp3(tl, bl, v);
-    const right = lerp3(tr, br, v);
     const row: string[] = [];
     for (let c = 0; c < nc; c++) {
-      const u = c / (nc - 1);
-      const edge = (r === 0 || r === nr - 1) && (c === 0 || c === nc - 1);
-      // Corners verbatim: a round trip through OKLab can move a byte.
-      row.push(edge ? cornerAt(corners, r === 0 ? 0 : 1, c === 0 ? 0 : 1) : dec(lerp3(left, right, u)));
+      // Stops verbatim: a round trip through OKLab can move a byte.
+      const exact = r === 0 ? upper.exact[c] : r === nr - 1 ? lower.exact[c] : null;
+      row.push(exact ?? dec(lerp3(upper.mix[c], lower.mix[c], v)));
     }
     out.push(row);
   }
   return out;
 }
 
-/** A corner as canonical "#rrggbb" (malformed input reads as black, like hexToRgb01). */
-function cornerAt(corners: MixCorners, row: 0 | 1, col: 0 | 1): string {
-  const [r, g, b] = hexToRgb01(corners[row * 2 + col]);
+/**
+ * One edge across `nc` columns: stop i sits at column round(i·(nc−1)/(m−1))
+ * and the columns between two stops ramp from one to the other. A single stop
+ * fills the edge.
+ */
+function edge(stops: readonly string[], nc: number, enc: (hex: string) => Vec3): { mix: Vec3[]; exact: (string | null)[] } {
+  const v = stops.map(enc);
+  const exact: (string | null)[] = new Array(nc).fill(null);
+  if (stops.length === 1) return { mix: new Array(nc).fill(v[0]), exact: exact.fill(canonical(stops[0])) };
+  const at = stops.map((_, i) => Math.round((i * (nc - 1)) / (stops.length - 1)));
+  const mix: Vec3[] = [];
+  for (let c = 0, j = 0; c < nc; c++) {
+    while (j < at.length - 2 && c > at[j + 1]) j++;
+    mix.push(lerp3(v[j], v[j + 1], (c - at[j]) / (at[j + 1] - at[j])));
+  }
+  stops.forEach((hex, i) => (exact[at[i]] = canonical(hex)));
+  return { mix, exact };
+}
+
+/** A colour as canonical "#rrggbb" (malformed input reads as black, like hexToRgb01). */
+function canonical(hex: string): string {
+  const [r, g, b] = hexToRgb01(hex);
   return rgbBytesToHex(r * 255, g * 255, b * 255);
 }

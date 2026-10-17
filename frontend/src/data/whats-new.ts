@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.7',
+    date: '2026-10-17',
+    title: 'Mix 2 to 6 colours; type exact brush sizes',
+    items: [
+      'The Mix colour grid blends 2 to 6 colours, not just four corners: set Colours to choose. Two makes a simple ramp; five and six add colours to the middle of the edges.',
+      'Type an exact brush size or opacity: tap the icon at the end of a side slider (the dots for Size, the circles for Opacity) and enter the number. The Brush settings panel now takes a typed opacity too.',
+      'Dragging a panel out of a docked or stacked group with a pen no longer leaves a stroke on the canvas along the way.',
+      'A Photo Filter layer in a Photoshop file now tints with its real colour. Filters from current Photoshop did nothing before, and some older ones went dark.',
+    ],
+  },
+  {
     version: '0.204.6',
     date: '2026-10-15',
     title: 'Free for personal use',

@@ -633,7 +633,15 @@ const BrushControls: Component = () => {
             value={Math.round(brushState.opacity * 100)}
             onInput={(e) => setOpacity(Number(e.currentTarget.value) / 100)}
           />
-          <span class="toolbar__value">{Math.round(brushState.opacity * 100)}%</span>
+          <input
+            class="toolbar__value toolbar__value--edit"
+            type="number"
+            min="1"
+            max="100"
+            aria-label="Opacity in percent"
+            value={Math.round(brushState.opacity * 100)}
+            onInput={(e) => setOpacity(Number(e.currentTarget.value) / 100)}
+          />
         </label>
         <label class="brush-panel__row" data-tip="Tip angle — turns the tip (added to pen tilt or stroke direction when the brush follows them). Shift+[ / Shift+] turn it 15°">
           <span class="brush-panel__name">Angle</span>
