@@ -524,9 +524,6 @@ export interface ActiveStrokeState {
   /** The stroke is editing the layer's MASK, not its colour (live preview folds
    *  the stroke into the mask instead of the layer pixels). */
   maskTarget?: boolean;
-  /** Document-sized scratch target, used for the erase preview pass. */
-  scratchTexture: WebGLTexture;
-  scratchFramebuffer: WebGLFramebuffer;
 }
 
 /** Marching-ants overlay state for the current selection. */
@@ -2799,7 +2796,16 @@ export class Compositor {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
-  /** Erase preview: (layer − stroke) into the engine's stroke scratch. */
+  /**
+   * Erase preview: (layer − stroke) into the content scratch.
+   *
+   * It must be a scratch at the *render* resolution: zoomed past 125% the
+   * display composites ss× the document (see `render`), and `doc` here is that
+   * supersampled size. This used to draw into the engine's doc-sized stroke
+   * scratch with an ss× viewport, so only a 1/ss corner of the layer landed and
+   * got stretched over the whole layer: the drawing vanished for as long as the
+   * eraser was down (artist feedback round 30).
+   */
   private combineErasePreview(
     layer: Layer,
     stroke: ActiveStrokeState,
@@ -2807,7 +2813,9 @@ export class Compositor {
   ): WebGLTexture {
     const gl = this.gl;
     const layerContent = this.shadedLayerTex(layer, doc); // may rebind FBO
-    gl.bindFramebuffer(gl.FRAMEBUFFER, stroke.scratchFramebuffer);
+    gl.useProgram(this.program);
+    gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.contentFramebuffer);
     gl.viewport(0, 0, doc.width, doc.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -2815,7 +2823,8 @@ export class Compositor {
     this.drawQuad(layerContent, DOC_SPACE_MATRIX, 1);
     gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
     this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
-    return stroke.scratchTexture;
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    return this.contentTexture!;
   }
 
   /**

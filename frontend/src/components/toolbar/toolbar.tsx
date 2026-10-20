@@ -1589,6 +1589,11 @@ const brushFloating = (): boolean => placement('brush').kind === 'float' && !isC
 
 export const BrushPanelBody: Component = () => (
   <>
+    {/* Title and preview stay pinned while the settings scroll, so a change is
+        visible without scrolling back up (artist feedback round 30). Sticky to
+        whichever box scrolls: the popover, the floating window's inner
+        scroller, or the dock section. */}
+    <div class="brush-panel__pin">
     <header
       class="brush-panel__head brush-panel__head--drag panel-title"
       onPointerDown={(e) => {
@@ -1640,6 +1645,7 @@ export const BrushPanelBody: Component = () => (
       </Show>
     </header>
     <BrushPreviewView />
+    </div>
     <button class="brush-panel__library" onClick={() => openBrushLibrary()}>
       Brushes &amp; presets…
     </button>

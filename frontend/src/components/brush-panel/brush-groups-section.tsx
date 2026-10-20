@@ -29,6 +29,7 @@ import { customBrushes } from '../../state/custom-brushes';
 import { flashNotice } from '../../state/ui-store';
 import { pushEscape } from '../../utils/escape-stack';
 import { brushThumbnail } from './brush-thumbnail';
+import { cancelPenScroll, penScrolls } from '../../input/pen-scroll';
 
 /**
  * Brush groups in the library (artist feedback round 15): the user's own
@@ -139,7 +140,9 @@ function tileDragHandlers(brushId: () => string, name: () => string, fromGroup: 
     const scroller = el.closest<HTMLElement>('.brush-lib--float > .brush-lib__scroll, .brush-lib');
     const id = e.pointerId;
     const start = { x: e.clientX, y: e.clientY };
-    const touch = e.pointerType === 'touch';
+    // A pen that scrolls lists (input/pen-scroll.ts) follows the touch rule
+    // too: moving scrolls, a long-press picks the tile up.
+    const touch = e.pointerType === 'touch' || (e.pointerType === 'pen' && penScrolls());
     let last = start;
     let started = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -147,6 +150,7 @@ function tileDragHandlers(brushId: () => string, name: () => string, fromGroup: 
     let cancelOnEscape: (() => void) | undefined;
     const begin = () => {
       started = true;
+      cancelPenScroll(); // the long-press is a drag now, not the start of a scroll
       cancelOnEscape = pushEscape(() => cleanup());
       setDrag({ brushId: brushId(), name: name(), fromGroup, x: last.x, y: last.y });
       setDropTarget(hitDropTarget(last.x, last.y));

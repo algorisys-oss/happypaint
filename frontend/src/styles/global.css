@@ -1987,6 +1987,29 @@ select.toolbar__fill-select {
   gap: 0.25rem;
 }
 
+/* A pen drag scrolling a panel (input/pen-scroll.ts): no text selection. */
+.pen-scrolling,
+.pen-scrolling * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* Title + preview, pinned to the top of whichever box scrolls the panel. The
+   negative margins reach over the scroller's 0.6rem padding so settings
+   scrolling underneath never show around it. */
+.brush-panel__pin {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: -0.6rem -0.6rem 0;
+  padding: 0.6rem 0.6rem 0.5rem;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+}
+
 .brush-panel__title {
   font-size: 0.85rem;
   font-weight: 600;
@@ -3991,10 +4014,12 @@ select.toolbar__fill-select {
   min-height: 0 !important;
 }
 .panel-float--collapsed .panel-title ~ *,
+.panel-float--collapsed .brush-panel__pin ~ *,
 .panel-float--collapsed .float-resize {
   display: none !important;
 }
-.panel-float--collapsed .panel-title {
+.panel-float--collapsed .panel-title,
+.panel-float--collapsed .brush-panel__pin {
   border-bottom: none;
 }
 
@@ -5118,6 +5143,66 @@ select.toolbar__fill-select {
   border-radius: 6px;
   padding: 0.2rem 0.3rem;
   font: inherit;
+}
+
+/* Blend-mode menu with live preview (layer-panel/blend-mode-picker.tsx). The
+   button reads like the select it replaced; the list is portalled and fixed so
+   the dock's overflow can't clip it. */
+.blend-picker__button {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3rem;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.2rem 0.3rem 0.2rem 0.45rem;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.blend-picker__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.blend-picker__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.blend-picker__list {
+  position: fixed;
+  z-index: 90;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.25rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: 0.8rem;
+  scrollbar-width: thin;
+}
+.blend-picker__option {
+  padding: 0.3rem 0.5rem;
+  border-radius: 4px;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.blend-picker__option.is-current {
+  font-weight: 600;
+}
+.blend-picker__option.is-active {
+  background: color-mix(in srgb, var(--accent) 22%, transparent); /* as the layer menu */
+}
+.blend-picker__divider {
+  height: 1px;
+  margin: 0.25rem 0.2rem;
+  background: var(--border);
 }
 
 .layer-row__name-input {

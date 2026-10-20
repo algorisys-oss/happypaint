@@ -16,7 +16,9 @@ import { WetRenderer, WetClock, SIM_DT_MS, type WashBand, type WetDab, type WetT
 import { shrinkWetBounds } from './wet/wet-extent';
 import { washField } from './wet/wash-field';
 import { dryBrush, dryGrainThreshold, wetDabAmounts, wetDabRotation, wetReservoir, type WetTipForm } from './wet/wet-dab';
-import { HeightRenderer, type HeightDab } from './wet/height-renderer';
+import { HeightRenderer, type HeightDab, type HeightSnapshot } from './wet/height-renderer';
+import { randomSizeFactor, scatterOffset, type SmudgeMotion } from './brush/smudge-motion';
+import { gaussian, mulberry32 } from './util/rng';
 import { bevelFieldFromAlpha, DEFAULT_BEVEL, type BevelOptions } from './wet/bevel-field';
 import { encodeHeightPng } from './wet/height-codec';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
@@ -736,6 +738,8 @@ export class PaintEngine {
     maskTarget?: boolean;
     /** Watercolor settle pass to run at flatten (wet-engine Phase 0). */
     settle?: { fx: SettleFx; grainId: string | null; grainScale: number; hardness: number };
+    /** The layer's relief before an impasto stroke, so undo removes its ridges. */
+    heightSnap?: HeightSnapshot | null;
   } | null = null;
   /** Airbrush timing: last tick time (ms) + fractional dab accumulator. */
   private airbrushLast: number | null = null;
@@ -979,6 +983,7 @@ export class PaintEngine {
     // fills its own tooth as the relief accumulates under it.
     if ((brush.impasto?.depth ?? 0) > 0 && !effErase && !maskTarget) {
       this.heightRenderer.ensure(layer.id, this.doc.width, this.doc.height);
+      this.activeStroke.heightSnap = this.heightRenderer.snapshot(layer.id);
     }
     this.brushEngine.begin(
       brush,
@@ -1013,9 +1018,8 @@ export class PaintEngine {
    * the height field lives here. No-op for brushes without `impasto`, and for
    * erase / mask strokes — neither lays paint down.
    *
-   * Like the wet path, the field is not in undo history: the compositor gates
-   * relief by the layer's own alpha, so height left behind by an undo shades
-   * nothing (see HeightRenderer's header).
+   * Undo takes the relief with the paint: `beginStroke` snapshots the field
+   * and `endStroke` puts the touched region in the stroke's history entry.
    */
   private drainStrokeHeight(): void {
     if (this.contextLost) return;
@@ -1077,12 +1081,13 @@ export class PaintEngine {
   endStroke(): void {
     if (!this.activeStroke) return;
     this.record('endStroke', {});
-    const { opacity, erase, layerId, blendMode, maskTarget, settle } = this.activeStroke;
+    const { opacity, erase, layerId, blendMode, maskTarget, settle, heightSnap } = this.activeStroke;
     // end() flushes any deferred taper tail (which extends the dirty bounds), so
     // read strokeBounds AFTER it, not before.
     this.brushEngine.end();
     this.drainStrokeHeight(); // the tail's relief too — reads `activeStroke`
     this.activeStroke = null;
+    const laid = heightSnap ? this.heightRenderer.takeSnapshot(heightSnap) : null;
     const bounds = this.brushEngine.strokeBounds;
     if (this.contextLost) return;
     const layer = this.paintLayerById(layerId);
@@ -1171,9 +1176,9 @@ export class PaintEngine {
         () => this.contentChanged(), maskTarget,
       );
     }
-    this.history.push(
-      carveId ? this.withHeightRegionHistory(entry, carveId, rect, heightBefore) : entry,
-    );
+    if (carveId) entry = this.withHeightRegionHistory(entry, carveId, rect, heightBefore);
+    else if (laid) entry = this.withHeightRegionHistory(entry, layerId, laid.rect, laid.before);
+    this.history.push(entry);
     this.contentChanged(layer.id);
   }
 
@@ -2414,9 +2419,12 @@ export class PaintEngine {
    * to retain per stroke, while the rect is the one the stroke already snapshots
    * pixels for (and one float channel, so a quarter of that read).
    *
+   * Painting strokes use it too, with the region their dabs touched (see
+   * HeightRenderer.snapshot), so undoing an impasto stroke removes its ridges.
+   *
    * A null snapshot on either side (no field, or float readback unsupported)
-   * leaves the pixel entry untouched: the carve still happened, it just isn't
-   * undoable — which is the pre-existing contract for brush-stamped relief.
+   * leaves the pixel entry untouched: the relief change still happened, it just
+   * isn't undoable.
    */
   private withHeightRegionHistory(
     base: HistoryEntry,
@@ -2889,6 +2897,8 @@ export class PaintEngine {
   private smudgeState: {
     layer: Layer;
     /* undo's "before" lives on the GPU: smudgeBefore */
+    /** The relief before the stroke (impasto Mixer / blender), for undo. */
+    heightSnap: HeightSnapshot | null;
     prev: StampPoint;
     size: number;
     /** Smear strength (the smudge tool's strength, or a wet brush's wetness). */
@@ -2920,6 +2930,10 @@ export class PaintEngine {
     blend: number;
     /** Last good stroke direction (radians) for the tip's rake. */
     tipAngle: number;
+    /** The brush's scatter / random size / tip rotation (Mixer tool); null = the
+     *  classic smear: on the line, full size, tip along the travel. */
+    motion: SmudgeMotion | null;
+    rng: () => number;
     sampler: ReturnType<typeof createStrokeSampler>;
     smoother: ReturnType<typeof createSmoother>;
     bounds: { minX: number; minY: number; maxX: number; maxY: number };
@@ -3012,6 +3026,8 @@ export class PaintEngine {
        *  Mixer tool's. Absent = the wet presets' classic 0.35 disc every 0.25. */
       hardness?: number;
       spacing?: number;
+      /** Mixer tool: the brush's own shape dynamics (round 30). */
+      motion?: SmudgeMotion;
     },
     impasto?: number,
     /**
@@ -3027,12 +3043,6 @@ export class PaintEngine {
     const layer = this.activeLayer();
     if (!layer || !layer.visible || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
     const smoother = createSmoother(0.3);
-    const spacingIn = wet ? wet.spacing : dab?.spacing;
-    const spacingFrac = spacingIn !== undefined ? Math.min(0.25, Math.max(0.02, spacingIn)) : 0.25;
-    const smudgeSpacing = Math.max(1, size * spacingFrac);
-    const sampler = createStrokeSampler(() => smudgeSpacing); // smudge size is constant
-    const p = smoother.next(first);
-    sampler.add(p); // primes the sampler; the first point only picks up
     const r = size / 2 + 1;
     // Pure smudge tool (no wet config): all-pickup smear, no reservoir paint.
     const mix = wet ? wet.mix : 1;
@@ -3047,6 +3057,21 @@ export class PaintEngine {
     const tipId = wet ? wet.tipId : brush?.tipId;
     // Auto tips (round, square…) resolve to null and use the disc's hardness.
     const tip = tipId ? this.brushEngine.tipTexture(tipId) : null;
+    // Spacing: the smear needs its dabs to overlap (≤ 0.25 of the size), except
+    // a Mixer stroke with an image tip, which stamps the tip at the brush's own
+    // spacing like the dry brush does (a sparse leaf brush stays leaves). A
+    // scatter brush also gets a floor: every Mixer dab re-blends what is under
+    // it, so Foliage Sprig's 0.02 (~50 dabs per width) averaged its leaves back
+    // into a smooth smear; at 0.2 each leaf survives.
+    const spacingIn = wet ? wet.spacing : dab?.spacing;
+    const stamped = !!wet?.motion && !!tip;
+    const minSpacing = stamped && wet!.motion!.scatter > 0 ? 0.2 : 0.02;
+    const spacingFrac =
+      spacingIn !== undefined ? Math.min(stamped ? 2 : 0.25, Math.max(minSpacing, spacingIn)) : 0.25;
+    const smudgeSpacing = Math.max(1, size * spacingFrac);
+    const sampler = createStrokeSampler(() => smudgeSpacing); // smudge size is constant
+    const p = smoother.next(first);
+    sampler.add(p); // primes the sampler; the first point only picks up
     // Scene-linear docs: the reservoir holds linear-light paint (it mixes with
     // linear picked-up canvas; the smudge shader sRGB-wraps the pigment blend).
     // Reload each stroke — except a Mixer stroke with Keep colour on, whose
@@ -3109,11 +3134,16 @@ export class PaintEngine {
       // a layer that already has a field, so no `ensure` here.
       blend: Math.min(1, Math.max(0, wet?.blend ?? 0)),
       tipAngle: 0,
+      motion: wet?.motion ?? null,
+      rng: mulberry32(wet?.motion?.seed ?? 0),
       sampler,
       smoother,
       bounds: { minX: p.x - r, minY: p.y - r, maxX: p.x + r, maxY: p.y + r },
       transforms: symmetry && symmetry.length > 0 ? symmetry : null,
+      heightSnap: null,
     };
+    // After the literal: its `impasto` may have just created the field.
+    if (this.heightRenderer.get(layer.id)) this.smudgeState.heightSnap = this.heightRenderer.snapshot(layer.id);
     this.record('beginSmudge', { first, size, strength, color, symmetry, wet, impasto, dab });
   }
 
@@ -3140,6 +3170,8 @@ export class PaintEngine {
       deposit: number,
       radius: number,
       strength: number,
+      /** Tip rotation from the brush's own rule (Mixer motion); else the rake. */
+      rotation?: number,
     ) => {
       this.smudgeRenderer.samplePickup(
         s.layer.framebuffer, this.doc.width, this.doc.height, fromX, fromY, radius,
@@ -3147,7 +3179,7 @@ export class PaintEngine {
       // Bristles rake along the stroke: the tip rotates to the pickup→deposit
       // direction, held from the previous dab when the move is sub-pixel (an
       // atan2 of near-zero motion snaps to 0 and makes the tip flick sideways).
-      if (s.tip) {
+      if (s.tip && rotation === undefined) {
         const dx = toX - fromX;
         const dy = toY - fromY;
         if (dx * dx + dy * dy > 0.0625) s.tipAngle = Math.atan2(dy, dx);
@@ -3155,7 +3187,7 @@ export class PaintEngine {
       this.smudgeRenderer.drawStamp(
         s.layer.framebuffer, this.doc.width, this.doc.height, toX, toY, radius, strength,
         mask, s.mix, deposit, s.pigment, s.wetness,
-        s.tip ? { ...s.tip, rotation: s.tipAngle } : null,
+        s.tip ? { ...s.tip, rotation: rotation ?? s.tipAngle } : null,
         s.layer.alphaLock,
         s.hardness,
       );
@@ -3173,24 +3205,43 @@ export class PaintEngine {
         // Remaining load → how much fresh reservoir paint this dab deposits;
         // ramps to 0 over the last WET_LOAD_FADE dabs so paint runs out smoothly.
         const deposit = Math.max(0, Math.min(1, s.budget / WET_LOAD_FADE));
-        const radius = maxRadius * depth(s.sizePressure, stamp.pressure);
+        let radius = maxRadius * depth(s.sizePressure, stamp.pressure);
         const strength = s.strength * depth(s.flowPressure, stamp.pressure);
+        // The brush's own motion (Mixer): scatter the dab, size it at random and
+        // turn its tip by the brush's rule. The pickup moves with the dab, so
+        // each scattered dab still drags the paint it lands in along the stroke.
+        let ox = 0;
+        let oy = 0;
+        let rotation: number | undefined;
+        const m = s.motion;
+        if (m) {
+          if (m.sizeRandom.length) radius *= randomSizeFactor(m.sizeRandom, m.sizeRandom.map(() => s.rng()));
+          if (m.scatter > 0) {
+            ox = scatterOffset(m.scatter, s.size, gaussian(s.rng));
+            oy = scatterOffset(m.scatter, s.size, gaussian(s.rng));
+          }
+          // Following the stroke holds the last angle over a sub-pixel move, as the rake does.
+          const dx = stamp.x - s.prev.x;
+          const dy = stamp.y - s.prev.y;
+          if (m.follow && dx * dx + dy * dy > 0.0625) s.tipAngle = Math.atan2(dy, dx) + m.angle;
+          rotation = (m.follow ? s.tipAngle : m.angle) + (m.jitter ? (s.rng() * 2 - 1) * m.jitter * Math.PI : 0);
+        }
         if (s.transforms) {
           for (const tf of s.transforms) {
-            const a = applyTransform(tf, s.prev.x, s.prev.y);
-            const b = applyTransform(tf, stamp.x, stamp.y);
-            smear(a.x, a.y, b.x, b.y, deposit, radius, strength);
+            const a = applyTransform(tf, s.prev.x + ox, s.prev.y + oy);
+            const b = applyTransform(tf, stamp.x + ox, stamp.y + oy);
+            smear(a.x, a.y, b.x, b.y, deposit, radius, strength, rotation);
             if (s.impasto > 0)
               heightDabs.push({ x: b.x, y: b.y, radius, amount: s.impasto * 0.14 * deposit });
             else if (s.blend > 0)
               blendDabs.push({ x: b.x, y: b.y, radius, amount: strength });
           }
         } else {
-          smear(s.prev.x, s.prev.y, stamp.x, stamp.y, deposit, radius, strength);
+          smear(s.prev.x + ox, s.prev.y + oy, stamp.x + ox, stamp.y + oy, deposit, radius, strength, rotation);
           if (s.impasto > 0)
-            heightDabs.push({ x: stamp.x, y: stamp.y, radius, amount: s.impasto * 0.14 * deposit });
+            heightDabs.push({ x: stamp.x + ox, y: stamp.y + oy, radius, amount: s.impasto * 0.14 * deposit });
           else if (s.blend > 0)
-            blendDabs.push({ x: stamp.x, y: stamp.y, radius, amount: strength });
+            blendDabs.push({ x: stamp.x + ox, y: stamp.y + oy, radius, amount: strength });
         }
         // Drift the reservoir toward the canvas, and drain the paint actually
         // used (none when mix = 1, so a pure smear never depletes).
@@ -3213,13 +3264,13 @@ export class PaintEngine {
     this.record('endSmudge', {});
     this.smudgeState = null;
     if (this.contextLost) return;
+    const laid = s.heightSnap ? this.heightRenderer.takeSnapshot(s.heightSnap) : null;
     const rect = this.clampToDoc(s.bounds);
     if (!rect || !this.smudgeBefore) return;
     const before = this.readLayerRegion({ ...s.layer, framebuffer: this.smudgeBefore.framebuffer }, rect);
     const after = this.readLayerRegion(s.layer, rect);
-    this.history.push(
-      this.buildRegionEntry(s.layer, rect, before, after),
-    );
+    const entry = this.buildRegionEntry(s.layer, rect, before, after);
+    this.history.push(laid ? this.withHeightRegionHistory(entry, s.layer.id, laid.rect, laid.before) : entry);
     this.contentChanged(s.layer.id);
   }
 
@@ -3228,6 +3279,7 @@ export class PaintEngine {
     if (!s) return;
     this.smudgeState = null;
     if (this.contextLost || !this.smudgeBefore) return;
+    if (s.heightSnap) this.heightRenderer.restoreSnapshot(s.heightSnap);
     const gl = this.gl;
     const { width: w, height: h } = this.doc;
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.smudgeBefore.framebuffer);
@@ -3814,6 +3866,8 @@ export class PaintEngine {
    * while you smudge), reused, reallocated when the canvas size changes.
    */
   private wetBefore: LayerSnapshot | null = null;
+  /** The session layer's relief before it (live oils build impasto), for undo. */
+  private wetHeightBefore: HeightSnapshot | null = null;
   private smudgeBefore: LayerSnapshot | null = null;
 
   private snapshotLayer(slot: LayerSnapshot | null, layer: Layer): LayerSnapshot {
@@ -3839,6 +3893,8 @@ export class PaintEngine {
 
   private snapshotWetBefore(layer: Layer): void {
     this.wetBefore = this.snapshotLayer(this.wetBefore, layer);
+    if (this.wetHeightBefore) this.heightRenderer.takeSnapshot(this.wetHeightBefore);
+    this.wetHeightBefore = this.heightRenderer.snapshot(layer.id);
   }
 
   /** A deposit (or wash field) at this doc-px box: the sim must cover it. */
@@ -3870,6 +3926,9 @@ export class PaintEngine {
     this.endWashFill();
     this.wetSession = null;
     this.wetClock.reset();
+    const heightSnap = this.wetHeightBefore;
+    this.wetHeightBefore = null;
+    const laid = heightSnap ? this.heightRenderer.takeSnapshot(heightSnap) : null;
     const layer = this.paintLayerById(s.layerId);
     if (layer) {
       // Everything still suspended lies inside the active rect; the layer
@@ -3881,9 +3940,8 @@ export class PaintEngine {
       if (rect && this.wetBefore) {
         const before = this.readLayerRegion({ ...layer, framebuffer: this.wetBefore.framebuffer }, rect);
         const after = this.readLayerRegion(layer, rect);
-        this.history.push(
-          this.buildRegionEntry(layer, rect, before, after),
-        );
+        const entry = this.buildRegionEntry(layer, rect, before, after);
+        this.history.push(laid ? this.withHeightRegionHistory(entry, layer.id, laid.rect, laid.before) : entry);
       }
     }
     this.wetRenderer.release();
@@ -8534,6 +8592,7 @@ export class PaintEngine {
       if (s.heightField && s.heightField.length >= this.doc.width * this.doc.height) {
         // Restore the impasto relief so thick-paint lighting survives reload.
         this.heightRenderer.uploadField(layer.id, this.doc.width, this.doc.height, s.heightField);
+        this.heightRenderer.trimToPaint(layer.id, layer.texture);
       }
       // A PSD layer's first load: remember its pixels, so export can tell an
       // untouched layer (written back as it came) from an edited one.
@@ -8781,8 +8840,10 @@ export class PaintEngine {
 
   /** Drop the in-progress stroke without flattening (e.g. gesture takeover). */
   cancelStroke(): void {
+    const snap = this.activeStroke?.heightSnap;
     this.activeStroke = null;
     this.brushEngine.end();
+    if (snap) this.heightRenderer.restoreSnapshot(snap);
   }
 
   get strokeActive(): boolean {
@@ -9450,8 +9511,6 @@ export class PaintEngine {
           // doc-space rect — the compositor positions it with a sub-rect
           // matrix instead of assuming doc alignment.
           rect: this.wetRenderer.suspendedRect,
-          scratchTexture: this.scratchTexture,
-          scratchFramebuffer: this.scratchFramebuffer,
         };
       }
       return undefined;
@@ -9463,8 +9522,6 @@ export class PaintEngine {
       blendMode: this.activeStroke.blendMode,
       layerId: this.activeStroke.layerId,
       maskTarget: this.activeStroke.maskTarget,
-      scratchTexture: this.scratchTexture,
-      scratchFramebuffer: this.scratchFramebuffer,
     };
   }
 

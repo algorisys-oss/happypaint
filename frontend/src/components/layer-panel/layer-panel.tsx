@@ -38,7 +38,6 @@ import SquareDashed from 'lucide-solid/icons/square-dashed';
 import Search from 'lucide-solid/icons/search';
 import Filter from 'lucide-solid/icons/filter';
 import X from 'lucide-solid/icons/x';
-import type { BlendMode } from '../../engine/layer';
 import type { LayerMeta } from '../../state/document-store';
 import { flashNotice, isCompact, toggleLayersPanel } from '../../state/ui-store';
 import {
@@ -236,6 +235,7 @@ const InheritAlphaIcon: Component<{ size?: number }> = (props) => {
 };
 
 import { BLEND_MODES, BRUSH_BLEND_MODES, GROUP_BLEND_MODES } from './blend-modes';
+import { BlendModePicker } from './blend-mode-picker';
 export { BLEND_MODES, BRUSH_BLEND_MODES, GROUP_BLEND_MODES };
 
 // Async Clipboard read (paste an image straight off the system clipboard) is
@@ -2052,23 +2052,18 @@ const LayerPanel: Component = () => {
                 }}
               />
             </label>
-            <label class="layer-panel__control" data-tip="Blend mode">
+            <div class="layer-panel__control" data-tip="Blend mode — point at one to preview it">
               Blend
-              <select
+              <BlendModePicker
                 value={node().blendMode}
-                onChange={(e) =>
-                  commitLayerProps(
-                    node().id,
-                    { blendMode: node().blendMode },
-                    { blendMode: e.currentTarget.value as BlendMode },
-                  )
-                }
-              >
-                <For each={node().kind === 'group' ? GROUP_BLEND_MODES : BLEND_MODES}>
-                  {(m) => <option value={m.id}>{m.label}</option>}
-                </For>
-              </select>
-            </label>
+                modes={node().kind === 'group' ? GROUP_BLEND_MODES : BLEND_MODES}
+                onPreview={(m) => setLayerProps(node().id, { blendMode: m })}
+                onCommit={(m, original) => {
+                  if (m === original) setLayerProps(node().id, { blendMode: m });
+                  else commitLayerProps(node().id, { blendMode: original }, { blendMode: m });
+                }}
+              />
+            </div>
           </footer>
         )}
       </Show>

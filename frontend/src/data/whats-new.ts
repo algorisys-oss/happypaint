@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.8',
+    date: '2026-10-20',
+    title: 'Blend-mode preview, a leafier Mixer, pen scrolling',
+    items: [
+      'Point at a blend mode in the Layers panel to see it on your artwork before you choose. Click to apply; move off the list to put it back.',
+      'The Mixer now keeps your brush\u2019s scatter, size variation and tip angle, so blending with a leaf or flower brush mixes as leaves, not one smooth smear.',
+      'The brush preview stays at the top of Brush settings while you scroll, so you can see every change.',
+      'Scroll panels with your pen: drag up or down anywhere in the list, and drifting sideways no longer stops it.',
+      'Fixed: impasto strokes you undid could come back, embossed, under new paint. Fixed: the drawing vanished while erasing zoomed in.',
+    ],
+  },
+  {
     version: '0.204.7',
     date: '2026-10-17',
     title: 'Mix 2 to 6 colours; type exact brush sizes',

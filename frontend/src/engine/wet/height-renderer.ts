@@ -11,14 +11,16 @@ import { createProgram } from '../renderer/gl-utils';
  * pixels the stroke's layer doesn't own — the doc-level field leaked the
  * emboss onto the layers below (and it survived undo/erase/hide/delete of
  * the paint). Keyed by layer id; merged additively on merge-down, copied on
- * duplicate, released with the layer. Because the compositor gates shading
- * by the layer's own alpha, height left behind by undo/erase is invisible.
+ * duplicate, released with the layer. The compositor gates shading by the
+ * layer's own alpha, but that does NOT make height left under removed paint
+ * harmless: paint there again and the old ridges light the new paint (the
+ * "ghost impasto" of artist feedback rounds 7 and 30). So every op that takes
+ * paint away must take its relief too: erase strokes carve it, clears mask or
+ * release it, and painting ops record it for undo via {@link HeightRenderer.snapshot}.
  *
  * Persisted since v0.143.0: `readField`/`uploadField` round-trip the field
  * through a packed height PNG (see `height-codec.ts`) so impasto relief
  * survives reload, in both the IndexedDB session and the `.happypaint` file.
- * Remaining slice simplification (tracked in todo.md): height is not in undo
- * history.
  */
 
 const HEIGHT_VERT = `#version 300 es
@@ -158,6 +160,17 @@ void main() {
   outColor = vec4(clamp(texture(u_src, v_uv).a * u_amount, 0.0, 1.0));
 }`;
 
+// Keep relief only where the layer has paint: 1 where its alpha is non-zero, 0
+// elsewhere, multiplied in with blendFunc(ZERO, SRC_COLOR).
+const PAINTED_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  outColor = vec4(step(0.5 / 255.0, texture(u_src, v_uv).a));
+}`;
+
 // Split the field by a selection for a masked transform: field × mask (the part
 // that travels) or field × (1 − mask) (the stationary remainder).
 const MASKMUL_FRAG = `#version 300 es
@@ -198,6 +211,21 @@ interface Field {
   fbo: WebGLFramebuffer;
 }
 
+/**
+ * A pre-op copy of one layer's field, plus the box the op has stamped or
+ * levelled since. Opaque to callers: take it with {@link HeightRenderer.takeSnapshot}
+ * (for the undo entry) or {@link HeightRenderer.restoreSnapshot} (op cancelled).
+ */
+export interface HeightSnapshot {
+  readonly layerId: string;
+}
+
+interface Snap extends HeightSnapshot {
+  /** The field as it was; null = the layer had none (all zero). */
+  copy: Field | null;
+  box: { x0: number; y0: number; x1: number; y1: number } | null;
+}
+
 export class HeightRenderer {
   private readonly gl: WebGL2RenderingContext;
   readonly supported: boolean;
@@ -216,6 +244,7 @@ export class HeightRenderer {
   private uXformUvRect: WebGLUniformLocation | null = null;
   private maskClearProgram!: WebGLProgram;
   private eraseProgram!: WebGLProgram;
+  private paintedProgram!: WebGLProgram;
   private uEraseAmount: WebGLUniformLocation | null = null;
   private maskMulProgram!: WebGLProgram;
   private uMaskMulInvert: WebGLUniformLocation | null = null;
@@ -244,6 +273,9 @@ export class HeightRenderer {
    *  save layer cache an encoded height PNG and skip re-encoding when nothing
    *  moved since the last save. */
   private versions = new Map<string, number>();
+  /** Open snapshots (painting ops in progress); a field reused between them. */
+  private snaps = new Set<Snap>();
+  private spare: Field | null = null;
   private width = 0;
   private height = 0;
 
@@ -264,6 +296,7 @@ export class HeightRenderer {
     this.maskClearProgram = createProgram(gl, COPY_VERT, MASKCLEAR_FRAG);
     this.eraseProgram = createProgram(gl, COPY_VERT, ERASE_FRAG);
     this.uEraseAmount = gl.getUniformLocation(this.eraseProgram, 'u_amount');
+    this.paintedProgram = createProgram(gl, COPY_VERT, PAINTED_FRAG);
     this.maskMulProgram = createProgram(gl, COPY_VERT, MASKMUL_FRAG);
     this.uMaskMulInvert = gl.getUniformLocation(this.maskMulProgram, 'u_invert');
     gl.useProgram(this.maskMulProgram);
@@ -438,6 +471,7 @@ export class HeightRenderer {
   stamp(layerId: string, dabs: HeightDab[]): void {
     const field = this.fields.get(layerId);
     if (!field || dabs.length === 0) return;
+    this.touch(layerId, dabs);
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, field.fbo);
     gl.viewport(0, 0, this.width, this.height);
@@ -503,6 +537,7 @@ export class HeightRenderer {
     const x1 = Math.min(this.width, Math.ceil(maxX));
     const y1 = Math.min(this.height, Math.ceil(maxY));
     if (x1 <= x0 || y1 <= y0) return;
+    this.touch(layerId, dabs);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, field.fbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, scratch.fbo);
     gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -798,6 +833,33 @@ export class HeightRenderer {
   }
 
   /**
+   * Drop the relief wherever `paint` (the layer's texture) is empty. Run on
+   * load: drawings saved before undo carried relief (round 30), or before the
+   * eraser carved it (round 7), can hold ridges under no paint, which light up
+   * the moment anything is painted there. Relief under existing paint is kept,
+   * since nothing tells a stale ridge there from a real one.
+   */
+  trimToPaint(layerId: string, paint: WebGLTexture): void {
+    const f = this.fields.get(layerId);
+    if (!f) return;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
+    gl.viewport(0, 0, this.width, this.height);
+    gl.useProgram(this.paintedProgram);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ZERO, gl.SRC_COLOR); // dst *= painted ? 1 : 0
+    gl.bindVertexArray(this.copyVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, paint);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bump(layerId);
+  }
+
+  /**
    * Read back just `rect` of a layer's field (R channel, row-major, length
    * w·h), or null when the layer has no field / float readback is unsupported.
    * The region form is what makes per-stroke height history affordable — the
@@ -805,7 +867,11 @@ export class HeightRenderer {
    */
   readFieldRegion(layerId: string, rect: FieldRect): Float32Array | null {
     const f = this.fields.get(layerId);
-    if (!f || rect.width <= 0 || rect.height <= 0) return null;
+    return f ? this.readRegion(f, rect) : null;
+  }
+
+  private readRegion(f: Field, rect: FieldRect): Float32Array | null {
+    if (rect.width <= 0 || rect.height <= 0) return null;
     if (rect.x < 0 || rect.y < 0 || rect.x + rect.width > this.width || rect.y + rect.height > this.height)
       return null;
     const gl = this.gl;
@@ -817,6 +883,97 @@ export class HeightRenderer {
     const out = new Float32Array(rect.width * rect.height);
     for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4];
     return out;
+  }
+
+  /**
+   * Start recording what a painting op does to `layerId`'s relief, so its undo
+   * can put the relief back (artist feedback round 30). Painted relief used to
+   * stay out of history on the theory that the compositor gates relief by the
+   * layer's alpha, so relief under undone paint shades nothing. That holds only
+   * until something is painted there again, which brings the alpha and the old
+   * ridges back. Copies the field on the GPU now; nothing is read back until
+   * {@link takeSnapshot}, and then only the box the op touched. A layer with no
+   * field yet snapshots as all-zero (the op may create it).
+   */
+  snapshot(layerId: string): HeightSnapshot | null {
+    if (!this.supported) return null;
+    const f = this.fields.get(layerId);
+    let copy: Field | null = null;
+    if (f) {
+      copy = this.spare ?? this.allocField();
+      this.spare = null;
+      if (!copy) return null;
+      this.straightCopy(f.tex, copy.fbo);
+    }
+    const s: Snap = { layerId, copy, box: null };
+    this.snaps.add(s);
+    return s;
+  }
+
+  /**
+   * Close a snapshot: the region the op changed and its relief before the op,
+   * for {@link uploadFieldRegion} on undo. Null when the op touched no relief
+   * (or the snapshot is stale: the fields were dropped since).
+   */
+  takeSnapshot(handle: HeightSnapshot): { rect: FieldRect; before: Float32Array } | null {
+    const s = handle as Snap;
+    if (!this.snaps.delete(s)) return null;
+    let out: { rect: FieldRect; before: Float32Array } | null = null;
+    if (s.box) {
+      const x = Math.max(0, Math.floor(s.box.x0));
+      const y = Math.max(0, Math.floor(s.box.y0));
+      const rect = {
+        x,
+        y,
+        width: Math.min(this.width, Math.ceil(s.box.x1)) - x,
+        height: Math.min(this.height, Math.ceil(s.box.y1)) - y,
+      };
+      if (rect.width > 0 && rect.height > 0) {
+        const before = s.copy ? this.readRegion(s.copy, rect) : new Float32Array(rect.width * rect.height);
+        if (before) out = { rect, before };
+      }
+    }
+    this.recycle(s.copy);
+    return out;
+  }
+
+  /** Put the relief back as it was at {@link snapshot} (the op was cancelled). */
+  restoreSnapshot(handle: HeightSnapshot): void {
+    const s = handle as Snap;
+    if (!this.snaps.delete(s)) return;
+    if (s.box) {
+      const f = this.fields.get(s.layerId);
+      if (f && s.copy) {
+        this.straightCopy(s.copy.tex, f.fbo);
+        this.bump(s.layerId);
+      } else if (f) {
+        this.release(s.layerId); // the op created the field
+      }
+    }
+    this.recycle(s.copy);
+  }
+
+  private recycle(f: Field | null): void {
+    if (!f) return;
+    if (this.spare) this.freeField(f);
+    else this.spare = f;
+  }
+
+  /** Grow every open snapshot of `layerId` by the dabs' footprint. */
+  private touch(layerId: string, dabs: HeightDab[]): void {
+    for (const s of this.snaps) {
+      if (s.layerId !== layerId) continue;
+      for (const d of dabs) {
+        const r = d.radius + 1;
+        if (!s.box) s.box = { x0: d.x - r, y0: d.y - r, x1: d.x + r, y1: d.y + r };
+        else {
+          s.box.x0 = Math.min(s.box.x0, d.x - r);
+          s.box.y0 = Math.min(s.box.y0, d.y - r);
+          s.box.x1 = Math.max(s.box.x1, d.x + r);
+          s.box.y1 = Math.max(s.box.y1, d.y + r);
+        }
+      }
+    }
   }
 
   /** Write a region read by {@link readFieldRegion} back into the layer's field. */
@@ -846,6 +1003,11 @@ export class HeightRenderer {
 
   releaseAll(): void {
     for (const id of [...this.fields.keys()]) this.release(id);
+    // Snapshots are doc-sized copies of fields that no longer exist.
+    for (const s of this.snaps) if (s.copy) this.freeField(s.copy);
+    this.snaps.clear();
+    if (this.spare) this.freeField(this.spare);
+    this.spare = null;
     // The blend scratch is doc-sized too, so it dies with the fields.
     if (this.smoothScratch) {
       this.gl.deleteFramebuffer(this.smoothScratch.fbo);
@@ -864,6 +1026,8 @@ export class HeightRenderer {
       this.gl.deleteProgram(this.xformProgram);
       this.gl.deleteProgram(this.maskClearProgram);
       this.gl.deleteProgram(this.maskMulProgram);
+      this.gl.deleteProgram(this.eraseProgram);
+      this.gl.deleteProgram(this.paintedProgram);
     }
   }
 }

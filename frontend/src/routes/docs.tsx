@@ -448,7 +448,7 @@ const Docs: Component = () => {
               { k: 'Move / Transform (V)', v: 'Repositions, scales, rotates and flips the whole layer — or just the selected pixels if there’s a selection. Corner handles scale uniformly, the side bars stretch one axis (Shift keeps the aspect ratio, Alt scales from the centre), the top handle rotates, and dragging a side handle past the far side mirrors. Shift while dragging the layer itself snaps the move to horizontal / vertical / 45°. Moving art past the edge of the canvas never deletes it: the part outside is kept (hidden) and comes back when you move the layer back, or when you make the canvas bigger. The transform box reaches out over it, so you can always see how big the layer really is. On a tablet, the Uniform and From centre buttons in the options row are the sticky, keyboard-free versions of Shift and Alt. The toolbar adds Flip H, Flip V, rotate ±15° and scale ±10% buttons, plus Distort & Warp modes (see Selections & transform). Enter applies, Esc reverts. Ctrl/⌘+T selects the tool in the installed app; in a browser tab that shortcut belongs to New Tab and cannot be intercepted, so use V.' },
               { k: 'Pan (H)', v: 'Drags the canvas around — no pixels are touched, so it works on any layer (including text and path layers, where painting is blocked). Hold Space with any tool for a temporary pan, or drag with the middle mouse button; the wheel and a two-finger drag pan too.' },
               { k: 'Smudge (S)', v: 'Picks up paint under the brush and drags it, smearing colors into each other (blending, soft shading, hair/fur). Strength sets how much it pulls. It smears with its own brush, the way Procreate’s Smudge does: pick a brush while Smudge is active and your painting brush is untouched. A soft brush blends softly, a hard brush drags a crisp edge, and a textured brush (Bristle, Chalk, Spatter…) leaves its texture in the smear. Pen pressure changes its size and strength as the brush’s pressure settings say.' },
-              { k: 'Mixer brush (Shift+B)', v: 'Photoshop’s Mixer Brush: it paints your colour AND picks up the colour already on the canvas, mixing the two as you drag (pigment-style, so blue into yellow goes green). Its options sit in the tool options row. The preset menu at the top holds Photoshop’s combinations — Dry, Moist, Wet and Very Wet, each with a light and heavy variant — and sets the three sliders in one pick; move a slider and it reads Custom. Wet is how much canvas colour it picks up and drags. Load is how much paint is on the brush; it runs out along the stroke. Mix is canvas colour vs your colour in what goes down (100 = all canvas). They belong to the tool, not the brush, so any brush can mix: its tip, size, opacity, hardness and pressure still apply, and a textured brush mixes with its texture. Keep colour (the pin) makes the brush hold the colour it picked up from one stroke to the next, like a dirty real brush. Picking a new colour, or Clean (the brush icon), loads fresh paint. With Keep colour off, every stroke starts clean. Load from the canvas: Alt-click (or press the swatch in the strip, then tap the canvas — the tablet way) and the brush loads the whole brush-sized area under it, not one colour, like Photoshop’s multi-colour load. Sample a gradient with a 100 px brush and the stroke paints that gradient back across its width. The swatch shows what the brush holds. It loads what you see (all layers), keeps the orientation it was taken in, and reloads at the start of every stroke — Photoshop’s “Load the brush after each stroke” — unless Keep colour is on. Picking a colour or Clean unloads it. Like Smudge, it keeps its own brush.' },
+              { k: 'Mixer brush (Shift+B)', v: 'Photoshop’s Mixer Brush: it paints your colour AND picks up the colour already on the canvas, mixing the two as you drag (pigment-style, so blue into yellow goes green). Its options sit in the tool options row. The preset menu at the top holds Photoshop’s combinations — Dry, Moist, Wet and Very Wet, each with a light and heavy variant — and sets the three sliders in one pick; move a slider and it reads Custom. Wet is how much canvas colour it picks up and drags. Load is how much paint is on the brush; it runs out along the stroke. Mix is canvas colour vs your colour in what goes down (100 = all canvas). They belong to the tool, not the brush, so any brush can mix: its tip, size, opacity, hardness and pressure still apply, and a textured brush mixes with its texture. Its shape dynamics come along too: a scatter brush scatters, random size stays random, and the tip keeps its own angle (or turns with the stroke if the brush does), so blending greens with Foliage Sprig mixes them as leaves rather than one smooth smear. Keep colour (the pin) makes the brush hold the colour it picked up from one stroke to the next, like a dirty real brush. Picking a new colour, or Clean (the brush icon), loads fresh paint. With Keep colour off, every stroke starts clean. Load from the canvas: Alt-click (or press the swatch in the strip, then tap the canvas — the tablet way) and the brush loads the whole brush-sized area under it, not one colour, like Photoshop’s multi-colour load. Sample a gradient with a 100 px brush and the stroke paints that gradient back across its width. The swatch shows what the brush holds. It loads what you see (all layers), keeps the orientation it was taken in, and reloads at the start of every stroke — Photoshop’s “Load the brush after each stroke” — unless Keep colour is on. Picking a colour or Clean unloads it. Like Smudge, it keeps its own brush.' },
               { k: 'Gradient', v: 'Drag a line to lay a gradient; the drag sets its direction and length, and anything past the end is solid. The tool options row has two dropdowns: what the drag makes, Pixels (painted into the layer) or Fill layer (an editable gradient layer, see Fill layers), and the shape: Linear ramps along the drag; Radial makes circles around where you started; Angle sweeps around the start point, beginning along the drag; Reflected mirrors the linear ramp behind the start point; Diamond makes a square on its corner, a corner pointing where you let go. Its colours are in the Colour panel, which shows a Gradient section while the tool is active (the sliders button in the tool options row opens it, wherever the panel is docked or floating). The stop bar: click it to add a stop, drag a stop to move it, double-click it or use the bin to delete it (a gradient keeps at least two). The diamonds above the bar are midpoints: drag one to move where its two colours are half and half, double-click it to centre it. Each stop takes its colour from the foreground (Fg, marked F on the handle), the background (Bg, marked B) or its own colour, and has its own opacity, so a stop at 0% fades out. Fg and Bg stops follow the header swatches, so X, which swaps them, flips the ramp. Presets: Foreground → Transparent and Foreground → Background are built in (the same two Photoshop puts first); + saves the current stops as a preset of your own, and × on one of yours deletes it. Presets and the current gradient are remembered between sessions. Reverse paints it the other way round without re-dragging. With a Gradient fill layer selected, the section and the tool options row edit that layer instead. Confined to the selection if one exists.' },
               { k: 'Liquify', v: 'Warps existing pixels like wet paint — Push shoves them along the drag, Twirl swirls, Pinch/Expand pull in or push out, Reconstruct eases them back. Size sets the radius; Strength the intensity.' },
               { k: 'Text (T)', v: 'Editable, resolution-independent text layers (see the Text section).' },
@@ -537,7 +537,9 @@ const Docs: Component = () => {
             </li>
             <li>
               Tune it with the controls below. The <em>preview</em> shows a sample
-              stroke; the <em>Try</em> scratch area lets you scribble to test the
+              stroke, and it stays pinned at the top of the panel while the
+              settings scroll under it, so you see each change without scrolling
+              back up. The <em>Try</em> scratch area lets you scribble to test the
               feel without touching your artwork.
             </li>
             <li>
@@ -770,8 +772,12 @@ const Docs: Component = () => {
             catch the light along their ridges, like oil straight from the
             tube — and the relief is baked into PNG and JPEG exports along with
             the paper's tooth, so the file looks the way the canvas does.
-            Erasing takes the relief with the paint, so an area you clear goes
-            properly flat before you paint it again.
+            Erasing and undo take the relief with the paint, so an area you
+            clear goes properly flat before you paint it again. A drawing made
+            before v0.204.8 drops any leftover relief where the layer is empty
+            when it opens. Relief already showing through paint you laid over it
+            stays; Layer ⋯ ▸ Remove relief clears it (all of that layer’s
+            relief, real ridges included).
           </p>
 
           <h3>Output &amp; coverage</h3>
@@ -1042,7 +1048,11 @@ const Docs: Component = () => {
           <h3>Blend modes &amp; what they do</h3>
           <p>
             A blend mode changes how the layer’s colors combine with the layers
-            beneath — the heart of shading and lighting effects:
+            beneath — the heart of shading and lighting effects. Open{' '}
+            <em>Blend</em> at the foot of the Layers panel and point at a mode
+            (mouse or pen) to see it on the artwork; ↑ / ↓ do the same from the
+            keyboard. Click to apply it, as one undo step. Moving off the list or
+            pressing Esc puts the original back. On touch, tap to pick.
           </p>
           <PropTable
             rows={[
@@ -1734,6 +1744,14 @@ const Docs: Component = () => {
               <p class="docs__note">
                 Palm rejection ignores touches while a pen is active, so you can
                 rest your hand on the screen while drawing with a stylus.
+              </p>
+              <p class="docs__note">
+                Scrolling with a pen: drag a panel or list up or down with the
+                pen, the way a finger does. The content follows the pen, and
+                drifting sideways doesn’t stop it. A tap still picks, a
+                long-press picks a brush tile up to drag it into a group, and
+                sliders keep the pen. (Pens on iPad and Android scroll on their
+                own, so this is for desktop pens.)
               </p>
             </div>
           </div>

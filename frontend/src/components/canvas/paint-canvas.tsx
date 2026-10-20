@@ -264,6 +264,8 @@ import {
 import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
 import { registerPathOpsHandler, setPathMenuAt, type StrokePathTool } from '../../state/path-ops-store';
 import CanvasScrollbars from './canvas-scrollbars';
+import { smudgeMotionOf } from '../../engine/brush/smudge-motion';
+import { randomSeed } from '../../engine/util/rng';
 
 /** Said when a bake or export is asked for before an imported fill pattern
  *  has decoded (it would bake as nothing). */
@@ -3908,6 +3910,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             patch: true,
             hardness: eb.hardness,
             spacing: eb.spacing,
+            motion: smudgeMotionOf(eb, randomSeed()),
             sizePressure: eb.forceSizePressure ? 1 : eb.sizePressure,
             flowPressure: eb.forceFlowPressure ? 1 : eb.flowPressure,
           };
@@ -5838,6 +5841,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             // wet presets keep their classic soft disc.
             hardness: mixer ? eb.hardness : undefined,
             spacing: mixer ? eb.spacing : undefined,
+            // …and its scatter, random size and tip rotation (round 30), so a
+            // leaf brush blends as leaves rather than one smooth smear.
+            motion: mixer ? smudgeMotionOf(eb, randomSeed()) : undefined,
             // Carry the brush's pressure dynamics into the wet path, so a brush
             // pen keeps its taper when you wet it (the scalar knobs, plus the
             // global force-pressure overrides — the wet path has no dab loop to
