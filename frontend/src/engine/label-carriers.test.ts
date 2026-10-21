@@ -28,7 +28,7 @@ const CARRIERS = [
   'storage/recording-file.ts',
   'storage/recording-replay.ts',
   'storage/import-document.ts',
-  'routes/editor.tsx',
+  'storage/decode-stored-node.ts',
 ];
 
 /**

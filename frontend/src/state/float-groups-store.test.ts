@@ -126,3 +126,36 @@ describe('saved layout', () => {
     expect(placement('align')).toEqual({ kind: 'home' });
   });
 });
+
+describe('placing a grouped panel elsewhere takes it out of the group (no duplicate panel)', () => {
+  // Brush + Brushes grouped, then the Brush panel's "Dock back to the toolbar"
+  // button: the group still listed it as a tab AND the toolbar drew it at home.
+  test('docking a grouped panel back home dissolves a two-member group', () => {
+    setPanelFloat('brush', { x: 10, y: 10 });
+    joinFloatGroup('library', { panel: 'brush', rect: RECT });
+    setPlacement('brush', { kind: 'home' });
+    expect(placement('brush')).toEqual({ kind: 'home' });
+    expect(groupOfPanel('brush')).toBeNull();
+    expect(Object.values(floatGroups()).some((g) => g.members.includes('brush'))).toBe(false);
+    expect(Object.keys(floatGroups())).toEqual([]); // one member left → dissolved
+    expect(groupOfPanel('library')).toBeNull();
+  });
+
+  test('docking one panel out of a three-member group leaves the other two grouped', () => {
+    setPanelFloat('brush', { x: 10, y: 10 });
+    joinFloatGroup('library', { panel: 'brush', rect: RECT });
+    joinFloatGroup('layers', { group: groupOfPanel('brush')! });
+    setPlacement('library', { kind: 'home' });
+    expect(placement('library')).toEqual({ kind: 'home' });
+    expect(floatGroups()[groupOfPanel('brush')!].members).toEqual(['brush', 'layers']);
+  });
+
+  test('docking a grouped panel to a side dock removes it from the group', () => {
+    setPanelFloat('brush', { x: 10, y: 10 });
+    joinFloatGroup('library', { panel: 'brush', rect: RECT });
+    joinFloatGroup('layers', { group: groupOfPanel('brush')! });
+    setPlacement('library', { kind: 'dock', side: 'right' });
+    expect(placement('library')).toEqual({ kind: 'dock', side: 'right' });
+    expect(floatGroups()[groupOfPanel('brush')!].members).toEqual(['brush', 'layers']);
+  });
+});

@@ -236,8 +236,8 @@ describe('serializeLayer persists every field that defines a layer', () => {
  * exact bug `animation-meta.ts` was written to prevent.
  */
 describe('document open preserves layer ids', () => {
-  test('decodeNode carries the stored id through to the engine', () => {
-    const editor = read('routes/editor.tsx');
+  test('decodeStoredNode carries the stored id through to the engine', () => {
+    const editor = read('storage/decode-stored-node.ts');
     const common = editor.slice(editor.indexOf('const common = {'), editor.indexOf('if (n.children)'));
     expect(common).toMatch(/\bid: n\.id\b/);
   });

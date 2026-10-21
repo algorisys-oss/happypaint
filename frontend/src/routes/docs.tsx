@@ -376,7 +376,8 @@ const Docs: Component = () => {
               Drop more panels on that window's tab strip to add them. Drag a tab
               out to float that panel on its own again; when only one panel is
               left the group dissolves and that panel stays where the group
-              was. Drag the strip's empty space to move the whole window; its
+              was. A panel's own dock button (◫ on Brush and Brushes) also
+              takes it out of the group, back to the toolbar. Drag the strip's empty space to move the whole window; its
               chevron (or a double-click on the strip) folds it to the strip,
               and its ✕ closes every panel in it. A closed tab keeps its place:
               open that panel again and it comes back in the group. Groups are
@@ -1010,7 +1011,7 @@ const Docs: Component = () => {
               { k: 'What does not', v: 'The undo history of the drawing you leave. Finish an edit before switching if you might want to take it back.' },
               { k: 'Most tabs at once', v: 'Six by default (2–12 in Settings). Opening one past the cap closes whichever you looked at longest ago, saving it first.' },
               { k: 'Between drawings', v: 'Copy (Ctrl/⌘+C) in one, switch, paste (Ctrl/⌘+V) in another — it arrives as a new layer. A copy bigger than the drawing you paste into is cropped to fit. To take a whole layer or folder across with its settings, use the layer menu’s Copy layer / Copy group instead.' },
-              { k: 'Saving on the way out', v: 'Switching saves the drawing you are leaving before the next one loads, wet paint included (it is dried first), so work from the last couple of seconds is kept. The spinner on the tab you picked stays until that save is written; the canvas ignores drawing meanwhile.' },
+              { k: 'Saving on the way out', v: 'Switching saves the drawing you are leaving before the next one loads, wet paint included (it is dried first), so work from the last couple of seconds is kept. The spinner on the tab you picked stays until that save is written; the canvas ignores drawing meanwhile. If that save fails (for example, browser storage is full), you stay on the drawing with your changes, and it saves again as soon as it can.' },
               { k: 'Switching', v: 'Ctrl+Alt+← / → cycle the open drawings; both are rebindable in Settings → Shortcuts.' },
             ]}
           />

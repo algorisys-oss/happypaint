@@ -107,7 +107,9 @@ export interface DocumentHandler {
   captureBrushTip(invert: boolean): { size: number; data: Uint8Array } | null;
   /** Encode the live document to a native .happypaint Blob. */
   exportHappyPaint(): Promise<Blob | null>;
-  flushSaves(): Promise<void>;
+  /** Write any pending change now. False = the save failed (or the pixels
+   *  could not be read), so storage may not hold what is on screen. */
+  flushSaves(): Promise<boolean>;
   /** Replace a layer's smart-filter stack (one undo step) / bake it into the pixels. */
   setSmartFilters(id: string, filters: SmartFilter[]): void;
   bakeSmartFilters(id: string): void;
@@ -405,7 +407,7 @@ export const exportHappyPaint = (): Promise<Blob | null> =>
  * stroke on the current page would simply be absent from the file, with nothing
  * to say so.
  */
-export const flushSaves = (): Promise<void> => handler?.flushSaves() ?? Promise.resolve();
+export const flushSaves = (): Promise<boolean> => handler?.flushSaves() ?? Promise.resolve(true);
 export const fillsReady = (): boolean => handler?.fillsReady() ?? true;
 export const setSmartFilters = (id: string, filters: SmartFilter[]): void => handler?.setSmartFilters(id, filters);
 export const bakeSmartFilters = (id: string): void => handler?.bakeSmartFilters(id);

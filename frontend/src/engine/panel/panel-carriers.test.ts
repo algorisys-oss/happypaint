@@ -27,7 +27,7 @@ const CARRIERS = [
   'storage/recording-file.ts',
   'storage/recording-replay.ts',
   'storage/import-document.ts',
-  'routes/editor.tsx',
+  'storage/decode-stored-node.ts',
 ];
 
 /** Lines that spread anim meta on a node that also carries `children` — i.e. a group. */

@@ -319,9 +319,10 @@ interface PaintCanvasProps {
   /**
    * Re-read this document's layers from persistence (IndexedDB autosave). Used
    * to recover the artwork after a WebGL context loss/restore wipes the GPU
-   * textures. Returns null if nothing is stored.
+   * textures. Returns null if nothing is stored; `width`/`height` are the
+   * stored copy's size.
    */
-  onRequestReloadLayers?: () => Promise<InitialNode[] | null>;
+  onRequestReloadLayers?: () => Promise<{ layers: InitialNode[]; width: number; height: number } | null>;
   /** Saved working state to restore on open (viewport, active layer). */
   workspace?: StoredWorkspace;
 }
@@ -906,8 +907,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         restoringPixels = true;
         void (async () => {
           try {
-            const layers = await props.onRequestReloadLayers?.();
-            if (layers && layers.length > 0) {
+            const stored = await props.onRequestReloadLayers?.();
+            const layers = stored?.layers;
+            if (stored && (stored.width !== engine.width || stored.height !== engine.height)) {
+              // A resize that never reached storage: the stored layers are the
+              // wrong size for this canvas. Loading them would mismatch every
+              // texture, so keep autosave barred (the stored copy stays intact)
+              // and send the artist back through the gallery to reopen it.
+              console.warn(`[restore] stored ${stored.width}×${stored.height} ≠ canvas ${engine.width}×${engine.height}`);
+              flashNotice('Graphics were reset — reopen from the gallery to restore', 6000);
+            } else if (layers && layers.length > 0) {
               engine.loadLayers(layers, documentState.activeLayerId);
               restoringPixels = false;
               markDirty();
@@ -1998,6 +2007,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         await saveQueue.settled();
         await doSave();
+        return documentState.saveStatus === 'saved';
       },
       leaveDocument: async () => {
         // Called by the editor BEFORE it loads the next document into the
@@ -2035,7 +2045,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             await doSave(); // one immediate retry: a transient failure shouldn't cost the work
           }
           if (documentState.saveStatus !== 'saved') {
-            flashNotice(`Couldn't save “${ownName}” before switching — your last changes there may be missing`, 6000);
+            // The editor stays on this drawing rather than dispose the only
+            // copy of those changes (stayOnDocument re-arms autosave).
+            flashNotice(`Couldn't save “${ownName}”, so it stayed open — your changes are still here. Try again in a moment.`, 6000);
             return false;
           }
         } else {
@@ -2053,6 +2065,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         left = false;
         disposing = false;
         canvas.style.pointerEvents = '';
+        // A save that failed during the leave had no retry armed (`disposing`
+        // blocks it) — arm one now, with a fresh retry budget (the leave's
+        // attempts used it up), or the work waits for the next edit.
+        if (documentState.saveStatus !== 'saved') {
+          saveFailures = 0;
+          scheduleSave();
+        }
       },
       exportHappyPaint: async () => {
         const nodes = await engine.serializeLayersTiled();

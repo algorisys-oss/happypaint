@@ -1,9 +1,4 @@
-import { lookMetaOf } from '../engine/look-meta';
 import { A, Navigate, useNavigate, useParams } from '@solidjs/router';
-import { animMetaOf } from '../engine/animation-meta';
-import { labelMetaOf } from '../engine/label-meta';
-import { psdMetaOf } from '../engine/psd-meta';
-import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { Component } from 'solid-js';
 import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
@@ -49,7 +44,7 @@ import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
 import { saveFile, saveFileAs } from '../storage/save-file';
-import { openDocumentTab, rememberTabName } from '../state/tabs-store';
+import { beginTabSwitch, openDocumentTab, rememberTabName } from '../state/tabs-store';
 import { closeProject, openProject, projectState } from '../state/project-store';
 import PageBar from '../components/page-bar/page-bar';
 import { importHappyPaintBlob } from '../storage/import-document';
@@ -91,12 +86,10 @@ import { runAction } from '../state/action-runner';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument } from '../storage/document-db';
+import { decodeStoredNode } from '../storage/decode-stored-node';
 import { loadLastUsed } from '../state/last-used';
 import { setDocumentDpi, setDocumentPaper } from '../state/document-store';
-import { tilesToBitmap } from '../storage/tile-pixels';
 import { storedTileExtent } from '../storage/stored-extent';
-import { blobToBitmap } from '../storage/decode-image';
-import { decodeHeightField } from '../engine/wet/height-codec';
 import type { StoredWorkspace } from '../storage/document-db';
 import { embedDpi } from '../utils/image-dpi';
 import { embedIcc } from '../utils/image-icc';
@@ -161,7 +154,32 @@ interface LoadedDoc {
   projectId?: string;
 }
 
+/** The drawing the route last opened — what an abandoned switch keeps showing. */
+let shown: LoadedDoc | null = null;
+/** An abandoned switch sent the URL back to this id: that one route load keeps
+ *  `shown` as it is, rather than re-reading its older stored copy over it. */
+let returningTo: string | null = null;
+/** Set ONLY when a switch is abandoned: the id the editor must put the URL back
+ *  to. Explicit, not inferred from "URL ≠ shown drawing" — that is also true for
+ *  a moment at the start of every normal switch, and acting on it there sent
+ *  the URL back mid-switch. */
+const [abandonedSwitch, setAbandonedSwitch] = createSignal<string | null>(null);
+
+/** Re-read a document from storage (the context-restore reload). */
 async function loadDoc(id: string): Promise<LoadedDoc | null> {
+  const stored = await getDocument(id);
+  if (!stored) return null;
+  noteRouteProgress();
+  return applyLoadedDoc(stored);
+}
+
+/** The route's loader: open `id`, saving the drawing being left first. */
+async function loadForRoute(id: string): Promise<LoadedDoc | null> {
+  if (returningTo === id && shown?.id === id) {
+    returningTo = null;
+    return shown;
+  }
+  returningTo = null;
   const stored = await getDocument(id);
   if (!stored) return null;
   noteRouteProgress();
@@ -169,9 +187,20 @@ async function loadDoc(id: string): Promise<LoadedDoc | null> {
   // lines below replace its tool, brush, colour and reference, and the canvas
   // showing it is still mounted (round 21: switching files lost recent work).
   const leaving = documentState.documentId !== null && documentState.documentId !== id;
-  if (leaving) await leaveDocument();
+  if (leaving && !(await leaveDocument()) && shown?.id === documentState.documentId) {
+    // Its last changes could not be written. Opening the next drawing would
+    // dispose the only copy of them, so stay: the editor puts the URL back.
+    stayOnDocument();
+    returningTo = shown.id;
+    // After this load settles: a navigation issued while the router's
+    // transition to `id` is still pending is dropped.
+    const back = shown.id;
+    setTimeout(() => setAbandonedSwitch(back), 0);
+    return shown;
+  }
   try {
-    return await applyLoadedDoc(stored);
+    shown = await applyLoadedDoc(stored);
+    return shown;
   } catch (err) {
     if (leaving) stayOnDocument();
     throw err;
@@ -219,79 +248,8 @@ async function applyLoadedDoc(
   // after setTool/applyBrush, which both touch the live size.
   restoreToolMemory(ws?.sizeByTool, ws?.opacityByTool, ws?.brushByTool);
 
-  const decodeNode = async (n: (typeof stored.data.layers)[number]): Promise<InitialNode | null> => {
-    const common = {
-      // Keep the stored id: `InitialNode.id` is "preserved on load when
-      // present", and without it every layer is minted a fresh UUID on open,
-      // so the workspace's remembered `activeLayerId` can never match again.
-      id: n.id,
-      name: n.name,
-      visible: n.visible,
-      opacity: n.opacity,
-      blendMode: n.blendMode,
-      clipped: n.clipped ?? false,
-      locked: n.locked ?? false,
-      alphaLock: n.alphaLock ?? false,
-      metallic: n.metallic,
-      inheritAlpha: n.inheritAlpha ?? false,
-      ...animMetaOf(n),
-      ...panelMetaOf(n),
-      ...labelMetaOf(n), ...lookMetaOf(n), ...psdMetaOf(n),
-      // Back-compat: old docs stored a single `text`; lift into `texts`.
-      texts: n.texts ?? (n.text ? [n.text] : undefined),
-      paths: n.paths,
-      adjustmentKind: n.adjustmentKind,
-      adjustmentParams: n.adjustmentParams,
-      filters: n.filters,
-      styles: n.styles,
-      maskEnabled: n.maskEnabled,
-    };
-    if (n.children) {
-      const children: InitialNode[] = [];
-      for (const c of n.children) {
-        const decoded = await decodeNode(c);
-        if (decoded) children.push(decoded);
-      }
-      return { ...common, children };
-    }
-    // Adjustment layers carry no pixels — rebuild from the recipe alone.
-    if (n.adjustmentKind) return { ...common };
-    try {
-      const maskBitmap = n.maskTiles
-        ? ((await tilesToBitmap(n.maskTiles, stored.meta.width, stored.meta.height).catch(() => null)) ?? undefined)
-        : n.maskPng
-          ? await blobToBitmap(n.maskPng).catch(() => undefined)
-          : undefined;
-      const maskTilePrime = n.maskTiles?.filter(
-        (t): t is { key: number; hash: string; png: Blob } => !!t.hash,
-      );
-      // Impasto relief (v0.143.0+): decode the packed height PNG so thick-paint
-      // lighting is rebuilt into the HeightRenderer on load.
-      const heightField = n.heightPng
-        ? ((await decodeHeightField(n.heightPng, stored.meta.width, stored.meta.height)) ?? undefined)
-        : undefined;
-      // Off-canvas pixels (round 22). A bad chunk loses only them, not the layer.
-      const overflow = n.overflow
-        ? await blobToBitmap(n.overflow.png)
-            .then((bitmap) => ({ rect: n.overflow!.rect, bitmap, png: n.overflow!.png }))
-            .catch(() => undefined)
-        : undefined;
-      // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
-      // prime the engine's save cache so the first autosave re-encodes nothing.
-      if (n.tiles) {
-        const bitmap =
-          (await tilesToBitmap(n.tiles, stored.meta.width, stored.meta.height)) ?? undefined;
-        const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob } => !!t.hash);
-        return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime, heightField, overflow };
-      }
-      if (!n.png) return null;
-      const bitmap = await blobToBitmap(n.png);
-      return { ...common, bitmap, maskBitmap, heightField, overflow };
-    } catch {
-      // Corrupt layer blob — skip it rather than refusing to open the doc.
-      return null;
-    }
-  };
+  const decodeNode = (n: (typeof stored.data.layers)[number]) =>
+    decodeStoredNode(n, stored.meta.width, stored.meta.height);
 
   // Two layers decode at a time: one at a time left the decoder idle between
   // layers; more would hold several layers' decoded tiles in memory at once.
@@ -323,7 +281,18 @@ async function applyLoadedDoc(
 const Editor: Component = () => {
   const params = useParams();
   const navigate = useNavigate();
-  const [loaded] = createResource(() => params.id, loadDoc);
+  const [loaded] = createResource(() => params.id, loadForRoute);
+  // A switch abandoned because the drawing being left failed to save: the
+  // loader kept that drawing, so put the URL and the tab strip back to it.
+  createEffect(() => {
+    const id = abandonedSwitch();
+    const doc = loaded();
+    if (!id || loaded.loading || doc?.id !== id) return;
+    setAbandonedSwitch(null);
+    openDocumentTab(doc.id, doc.name);
+    beginTabSwitch(doc.id); // no tab is "heading somewhere" any more
+    navigate(`/editor/${doc.id}`, { replace: true });
+  });
   // Seed Animation Assist state from the document meta (reset for fresh docs).
   createEffect(() => {
     const doc = loaded();
@@ -689,7 +658,12 @@ const Editor: Component = () => {
     const projectId = projectState.id;
     if (!projectId) return;
     try {
-      await flushSaves();
+      if (!(await flushSaves())) {
+        // The book is read from storage, which is missing the open page's
+        // latest changes — a file without them would look like a good save.
+        flashNotice("Couldn't save the open page, so the book wasn't exported — try again in a moment.", 6000);
+        return;
+      }
       const out = await exportBook(projectId, __APP_VERSION__);
       if (!out) return;
       const safe = (projectState.name || 'book').replace(/[\\/:*?"<>|]/g, '_');
@@ -1080,7 +1054,10 @@ const Editor: Component = () => {
                     const id = loaded()?.id;
                     if (id) setSizeOverride({ id, v: { w, h } });
                   }}
-                  onRequestReloadLayers={async () => (await loadDoc(doc().id))?.layers ?? null}
+                  onRequestReloadLayers={async () => {
+                    const d = await loadDoc(doc().id);
+                    return d ? { layers: d.layers, width: d.width, height: d.height } : null;
+                  }}
                 />
                 </Show>
                 <BrushHud />

@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.9',
+    date: '2026-10-21',
+    title: 'Safer saving, and no more double Brush panels',
+    items: [
+      'Docking Brushes or Brush settings out of a panel group no longer opens a second copy of the panel.',
+      'If a drawing can’t be saved when you switch away, it now stays open with your changes, and saves again as soon as it can.',
+      'Masks on adjustment and fill layers are kept when you reopen a drawing.',
+      'After the graphics reset, a resized drawing comes back at its new size. Undoing a deleted or merged impasto layer brings its relief back.',
+      'Pen tip dips while tracing slowly join the stroke again instead of splitting it, and a cancelled finger no longer triggers two-finger undo.',
+    ],
+  },
+  {
     version: '0.204.8',
     date: '2026-10-20',
     title: 'Blend-mode preview, a leafier Mixer, pen scrolling',

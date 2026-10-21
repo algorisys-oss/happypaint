@@ -304,10 +304,12 @@ export function createGestureRecognizer(cb: GestureCallbacks): GestureRecognizer
           if (s.touches.size === 0) reset();
           break;
         case 'multi':
+          // Any cancelled finger voids the whole gesture's tap, not just the last one's.
+          if (e.type === 'pointercancel') s.moved = true; // disqualify the tap
           if (s.touches.size < 2) clearUndoRepeat();
           if (s.touches.size === 0) {
             const quick = e.timeStamp - s.multiStartT <= TAP_MAX_MS + 120;
-            if (!s.moved && !s.swipeFired && quick && e.type !== 'pointercancel') {
+            if (!s.moved && !s.swipeFired && quick) {
               if (s.maxFingers === 2) cb.twoFingerTap();
               else if (s.maxFingers === 3) cb.threeFingerTap();
               else if (s.maxFingers >= 4) cb.fourFingerTap();

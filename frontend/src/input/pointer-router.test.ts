@@ -81,3 +81,81 @@ describe('pointer-router: missed-pointerdown self-heal', () => {
     expect(calls).toEqual(['begin']);
   });
 });
+
+describe('pointer-router: pen end-grace dip recovery', () => {
+  let canvas: Fake;
+  let calls: string[];
+  let router: PointerRouter;
+
+  beforeEach(() => {
+    g.window = Object.assign(new EventTarget(), { location: { search: '' } });
+    g.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    canvas = Object.assign(new EventTarget(), { setPointerCapture() {}, releasePointerCapture() {} });
+    calls = [];
+    const paint: PaintSink = {
+      begin: (e) => calls.push(`begin@${e.clientX}`),
+      extend: (e) => calls.push(`extend@${e.clientX}`),
+      end: () => calls.push('end'),
+      cancel: () => calls.push('cancel'),
+    };
+    router = createPointerRouter(canvas as unknown as HTMLCanvasElement, paint, {} as never);
+  });
+
+  afterEach(() => {
+    router.dispose();
+    g.window = saved.window;
+    g.document = saved.document;
+  });
+
+  const hover = (clientX: number) => pointer('pointermove', { clientX, buttons: 0, pressure: 0 });
+  const lift = (clientX: number) => pointer('pointerup', { clientX, buttons: 0, pressure: 0 });
+
+  test('hover during the dip is buffered and replayed when the tip re-contacts', () => {
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 10 }));
+    canvas.dispatchEvent(lift(10));
+    canvas.dispatchEvent(hover(14));
+    canvas.dispatchEvent(hover(18));
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 22 }));
+    expect(calls).toEqual(['begin@10', 'extend@14', 'extend@18', 'extend@22']);
+  });
+
+  test('a tip-down move after a buffered dip also resumes the stroke', () => {
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 10 }));
+    canvas.dispatchEvent(lift(10));
+    canvas.dispatchEvent(hover(14));
+    canvas.dispatchEvent(pointer('pointermove', { clientX: 18 }));
+    expect(calls).toEqual(['begin@10', 'extend@14', 'extend@18']);
+  });
+
+  test('the anchor slides with the hover, so a long dip trace keeps following the pen', () => {
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 10 }));
+    canvas.dispatchEvent(lift(10));
+    // Each hop is within reach of the last hover, and the end lands 60px from the lift.
+    for (const x of [30, 50, 70]) canvas.dispatchEvent(hover(x));
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 70 }));
+    expect(calls).toEqual(['begin@10', 'extend@30', 'extend@50', 'extend@70', 'extend@70']);
+  });
+
+  test('a re-contact with no captured hover is a fresh stroke, never a blind bridge', () => {
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 10 }));
+    canvas.dispatchEvent(lift(10));
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 14 }));
+    expect(calls).toEqual(['begin@10', 'end', 'begin@14']);
+  });
+
+  test('a far hover is not buffered, so a later re-contact starts a new stroke', () => {
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 10 }));
+    canvas.dispatchEvent(lift(10));
+    canvas.dispatchEvent(hover(200));
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 200 }));
+    expect(calls).toEqual(['begin@10', 'end', 'begin@200']);
+  });
+
+  test('a genuine lift commits after the grace window and discards the buffered hover', async () => {
+    canvas.dispatchEvent(pointer('pointerdown', { clientX: 10 }));
+    canvas.dispatchEvent(lift(10));
+    canvas.dispatchEvent(hover(14));
+    await new Promise((r) => setTimeout(r, 160)); // past RECONNECT_MS (110)
+    expect(calls).toEqual(['begin@10', 'end']);
+  });
+});

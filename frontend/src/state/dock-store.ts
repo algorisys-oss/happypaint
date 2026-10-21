@@ -323,6 +323,10 @@ function writePlacement(id: DockPanelId, p: Placement): void {
  * top = 0) — see `dockInsertIndex` for deriving it from a drop point.
  */
 export function setPlacement(id: DockPanelId, p: Placement, index?: number): void {
+  // Leave a group first: otherwise the group window keeps drawing the panel as
+  // a tab while its new placement draws it again — two identical live panels
+  // (the Brush / Brushes "Dock back to the toolbar" button did exactly that).
+  if (layout[id].kind === 'group' && p.kind !== 'group') detachFromGroup(id);
   writePlacement(id, p);
   for (const side of ['left', 'right'] as const) {
     const cleaned = layout.order[side].filter((x) => x !== id);

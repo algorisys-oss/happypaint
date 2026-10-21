@@ -19,7 +19,7 @@ const FILES = [
   'storage/import-document.ts',
   'storage/recording-file.ts',
   'storage/recording-replay.ts',
-  'routes/editor.tsx',
+  'storage/decode-stored-node.ts',
 ];
 
 describe('every layer carrier spreads lookMetaOf', () => {

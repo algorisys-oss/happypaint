@@ -186,13 +186,16 @@ export function createPointerRouter(
     clearTimeout(pendingEnd.timer);
     pendingEnd.timer = setTimeout(commitEnd, RECONNECT_MS);
   };
+  /** Is `e` near where the pen last was (the lift, or the latest buffered hover)?
+   * Enough for a HOVER to join the dip path — it is what seeds the buffer. */
+  const nearAnchor = (e: PointerEvent): boolean =>
+    pendingEnd !== null &&
+    (e.clientX - pendingEnd.x) ** 2 + (e.clientY - pendingEnd.y) ** 2 <= RECONNECT_DIST2;
   /** Is `e` a re-contact that continues the deferred stroke? Requires BOTH a
    * captured dip path to replay (so we never bridge blind — no phantom connector
    * to a genuinely new stroke) AND proximity to where the pen last hovered. */
   const reconnects = (e: PointerEvent): boolean =>
-    pendingEnd !== null &&
-    pendingEnd.buffered.length > 0 &&
-    (e.clientX - pendingEnd.x) ** 2 + (e.clientY - pendingEnd.y) ** 2 <= RECONNECT_DIST2;
+    nearAnchor(e) && pendingEnd!.buffered.length > 0;
 
   /** Treat an extra touch as the constrain modifier if a pen/mouse owns input
    * and none is claimed yet. Returns true if this contact was consumed. */
@@ -422,7 +425,9 @@ export function createPointerRouter(
           debug?.log(`  pen ${e.pointerId} move re-engage → continue (bounce)`);
           resumeFromDip(); // replay the dip's real path; falls through to extend
         } else {
-          if (reconnects(e)) extendGrace(e); // nearby hover → buffer + keep waiting
+          // Nearby hover → buffer + keep waiting. Proximity only: `reconnects`
+          // also needs a non-empty buffer, which only this call can fill.
+          if (!tipDown && nearAnchor(e)) extendGrace(e);
           return;
         }
       } else if (directPointerId === null && (e.buttons & 1) !== 0 && !pressedElsewhere.has(e.pointerId)) {

@@ -6897,7 +6897,12 @@ export class PaintEngine {
       // Destroying a layer frees its mask too, so undo needs those pixels or the
       // layer comes back masked to nothing.
       mask: this.snapshotLayerMask(l),
+      // Its impasto relief is released below too; without this, undo brought
+      // the layer back flat.
+      height: this.heightRenderer.get(l.id) ? this.heightRenderer.readField(l.id) : null,
     }));
+    const w = this.doc.width;
+    const h = this.doc.height;
     for (const l of doomed) {
       destroyLayer(this.gl, l);
       this.heightRenderer.release(l.id); // impasto relief dies with the layer
@@ -6912,13 +6917,19 @@ export class PaintEngine {
     this.fixActiveLayer();
     const after = this.captureStructure();
     this.history.push({
-      bytes: snaps.reduce((n, s) => n + s.pixels.byteLength + (s.mask?.byteLength ?? 0), 64),
+      bytes: snaps.reduce((n, s) => n + s.pixels.byteLength + (s.mask?.byteLength ?? 0) + (s.height?.byteLength ?? 0), 64),
       undo: () => {
-        for (const s of snaps) this.reviveLayer(s.layer, s.pixels, s.mask);
+        for (const s of snaps) {
+          this.reviveLayer(s.layer, s.pixels, s.mask);
+          if (s.height) this.heightRenderer.uploadField(s.layer.id, w, h, s.height);
+        }
         this.restoreStructure(before);
       },
       redo: () => {
-        for (const s of snaps) destroyLayer(this.gl, s.layer);
+        for (const s of snaps) {
+          destroyLayer(this.gl, s.layer);
+          this.heightRenderer.release(s.layer.id);
+        }
         this.restoreStructure(after);
       },
     });
@@ -7823,20 +7834,34 @@ export class PaintEngine {
     clearObjectSpecs(lower);
     lower.overflow = lowerOverflowAfter;
     // Impasto relief follows the pixels: fold the upper layer's height into
-    // the survivor (dropped when the upper was hidden, like its pixels).
+    // the survivor (dropped when the upper was hidden, like its pixels). Both
+    // fields are snapshotted so undo puts each layer's relief back.
+    const hw = this.doc.width;
+    const hh = this.doc.height;
+    const heightOf = (id: string) => (this.heightRenderer.get(id) ? this.heightRenderer.readField(id) : null);
+    const restoreHeight = (id: string, r: Float32Array | null) => {
+      if (r) this.heightRenderer.uploadField(id, hw, hh, r);
+      else this.heightRenderer.release(id);
+    };
+    const upperHeight = heightOf(upper.id);
+    const lowerHeightBefore = heightOf(lower.id);
     if (upper.visible && upper.opacity > 0) this.heightRenderer.merge(upper.id, lower.id);
     else this.heightRenderer.release(upper.id);
+    const lowerHeightAfter = upperHeight || lowerHeightBefore ? heightOf(lower.id) : null;
     destroyLayer(this.gl, upper);
     loc.container.splice(loc.index, 1);
     this.activeLayerId = lower.id;
     this.history.push({
       bytes: lowerBefore.byteLength + upperPixels.byteLength + (upperMask?.byteLength ?? 0)
-        + (lowerOverflowAfter === lowerOverflowBefore ? 0 : overflowBytes(lowerOverflowAfter)),
+        + (lowerOverflowAfter === lowerOverflowBefore ? 0 : overflowBytes(lowerOverflowAfter))
+        + [upperHeight, lowerHeightBefore, lowerHeightAfter].reduce((n, r) => n + (r?.byteLength ?? 0), 0),
       undo: () => {
         this.writeLayerRegion(lower, this.fullRect(), lowerBefore);
         setObjectSpecs(lower, lowerSpecs);
         lower.overflow = lowerOverflowBefore;
+        restoreHeight(lower.id, lowerHeightBefore);
         this.reviveLayer(upper, upperPixels, upperMask);
+        restoreHeight(upper.id, upperHeight);
         this.containerOf(parentId)?.splice(index, 0, upper);
         this.activeLayerId = upper.id;
         this.layersChanged();
@@ -7845,6 +7870,8 @@ export class PaintEngine {
         blend();
         clearObjectSpecs(lower);
         lower.overflow = lowerOverflowAfter;
+        restoreHeight(lower.id, lowerHeightAfter);
+        this.heightRenderer.release(upper.id);
         destroyLayer(this.gl, upper);
         this.removeNode(upper.id);
         this.activeLayerId = lower.id;
@@ -9713,10 +9740,14 @@ export class PaintEngine {
     // Panel masks are derived, so a lost context needs no recovery — just a
     // fresh cache. They rebuild from each group's outline on the next frame.
     this.panelRenderer = new PanelRenderer(gl);
-    this.doc = createDocument(gl, this.options.docWidth, this.options.docHeight, this.backgroundFill());
-    this.strokeTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);
+    // Rebuild at the size the document HAD, not the constructor's: a resize or
+    // image scale since opening changed it, and `options.docWidth/Height` never
+    // follow (a resized drawing came back at its opening size).
+    const { width, height } = this.doc;
+    this.doc = createDocument(gl, width, height, this.backgroundFill());
+    this.strokeTexture = createTexture(gl, width, height);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
-    this.scratchTexture = createTexture(gl, this.options.docWidth, this.options.docHeight);
+    this.scratchTexture = createTexture(gl, width, height);
     this.scratchFramebuffer = createFramebuffer(gl, this.scratchTexture);
     this.clearStrokeBuffer();
     this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
