@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.10',
+    date: '2026-10-25',
+    title: 'QuickShape waits for your hand',
+    items: [
+      'QuickShape now snaps only when your pen or mouse has really been still, so a slow moment on a busy computer can’t turn a stroke into a line partway through.',
+    ],
+  },
+  {
     version: '0.204.9',
     date: '2026-10-21',
     title: 'Safer saving, and no more double Brush panels',

@@ -104,6 +104,7 @@ import type { GestureSink, PaintSink } from '../../input/pointer-router';
 import { createPointerRouter } from '../../input/pointer-router';
 import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
+import { createIdleHold } from '../../input/idle-hold';
 import {
   brushState,
   effectiveBrush,
@@ -3441,7 +3442,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           sym: ReturnType<typeof strokeSymmetry>;
         };
     let shapePts: { x: number; y: number }[] = [];
-    let shapeHoldTimer: ReturnType<typeof setTimeout> | null = null;
+    // Idle is judged from the moves' own timestamps, so a long frame mid-stroke
+    // can't pass for a hold (see input/idle-hold.ts).
+    const shapeHold = createIdleHold(HOLD_MS, () => fireQuickShape());
     let lastShift = false;
     // Last collected client position — quick-shape snaps after the pointer goes
     // idle (no re-arm) for HOLD_MS. A mouse held still emits no moves; a stylus
@@ -3476,12 +3479,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // can't drift; `moved` keeps a tap distinct from a drag.
     let shapeMove: { from: { x: number; y: number }; base: QuickShape; moved: boolean } | null = null;
 
-    const clearShapeHold = () => {
-      if (shapeHoldTimer !== null) {
-        clearTimeout(shapeHoldTimer);
-        shapeHoldTimer = null;
-      }
-    };
+    const clearShapeHold = () => shapeHold.clear();
     const resetShapeState = () => {
       clearShapeHold();
       shapePts = [];
@@ -3489,10 +3487,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       shapeLastClient = null;
       shapeDrag = null;
     };
-    const armShapeHold = () => {
-      clearShapeHold();
-      shapeHoldTimer = setTimeout(fireQuickShape, HOLD_MS);
-    };
+    const armShapeHold = (at = performance.now()) => shapeHold.arm(at);
     /** Collect a quick-shape sample, re-arming the idle timer — but only when the
      * pointer has actually moved past the jitter dead-zone, so a held stylus can
      * still go "idle" and snap (a mouse just stops emitting moves). */
@@ -3507,7 +3502,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       shapeLastClient = { x: e.clientX, y: e.clientY };
       shapePts.push(toDocRaw(e.clientX, e.clientY));
-      armShapeHold();
+      armShapeHold(e.timeStamp);
     };
     /** Re-stroke an arbitrary sampled path through the brush/smudge engine
      *  (fresh each call — cancels any in-progress stroke first). */
@@ -3559,7 +3554,6 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const shapeStrokeActive = () => engine.strokeActive || engine.smudgeActive;
     function fireQuickShape(): void {
-      shapeHoldTimer = null;
       if (!shapeCtx || shapeEdit || !shapeStrokeActive()) return;
       const shape = recognizeShape(shapePts, lastShift);
       if (!shape) return;
