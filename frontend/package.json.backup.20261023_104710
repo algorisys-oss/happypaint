@@ -1,0 +1,44 @@
+{
+  "name": "happypaint-frontend",
+  "private": true,
+  "version": "0.204.8",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "test": "bun test --conditions browser",
+    "deploy": "bash ../scripts/deploy-gh.sh",
+    "package": "bash ../scripts/package-static.sh",
+    "capture:docs": "vite build && (vite preview --port 4173 --strictPort & SERVER=$!; sleep 3; node scripts/capture-docs-screenshots.mjs; kill $SERVER)",
+    "gen:sample": "bun scripts/generate-sample.mjs",
+    "gen:sample:treehouse": "bun scripts/generate-treehouse.mjs",
+    "gen:sample:animation": "bun scripts/generate-animation.mjs",
+    "gen:sample:nebula": "bun scripts/generate-nebula.mjs",
+    "gen:sample:tracks": "bun scripts/generate-tracks.mjs",
+    "gen:samples": "bun scripts/generate-sample.mjs && bun scripts/generate-treehouse.mjs && bun scripts/generate-animation.mjs && bun scripts/generate-nebula.mjs && bun scripts/generate-tracks.mjs",
+    "img2hp": "bun scripts/image-to-happypaint.mjs",
+    "gen:pigment-strip": "bun scripts/generate-pigment-strip.ts",
+    "prerender:docs": "node scripts/prerender-docs.mjs",
+    "repograph": "bash ../scripts/repograph-refresh.sh"
+  },
+  "dependencies": {
+    "@fontsource/dancing-script": "5.2.8",
+    "@solidjs/router": "0.15.4",
+    "ag-psd": "30.1.1",
+    "gifenc": "1.0.3",
+    "lucide-solid": "1.18.0",
+    "mp4-muxer": "5.2.2",
+    "solid-js": "1.9.13"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "1.0.1",
+    "@playwright/test": "1.60.0",
+    "repograph": "github:algorisys-oss/repograph",
+    "typescript": "5.7.3",
+    "vite": "6.4.3",
+    "vite-plugin-pwa": "1.3.0",
+    "vite-plugin-solid": "2.11.12"
+  }
+}

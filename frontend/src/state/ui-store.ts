@@ -156,6 +156,8 @@ interface UiState {
   toolbar: ToolbarLayout;
   /** Transient status message shown briefly as a toast (null = hidden). */
   notice: string | null;
+  /** Quick-access command & tools search palette (Ctrl/Cmd+K). */
+  commandPaletteOpen: boolean;
 }
 
 const initialTheme = loadTheme();
@@ -184,6 +186,7 @@ const [state, setState] = createStore<UiState>({
   copyPasteOpen: false,
   toolbar: loadToolbar(),
   notice: null,
+  commandPaletteOpen: false,
 });
 
 export const uiState = state;
@@ -277,6 +280,14 @@ export function toggleDocProps(open?: boolean): void {
 
 export function toggleSettings(open?: boolean): void {
   setState('settingsOpen', (current) => open ?? !current);
+}
+
+export function toggleCommandPalette(open?: boolean): void {
+  setState('commandPaletteOpen', (current) => open ?? !current);
+}
+
+export function setCommandPaletteOpen(open: boolean): void {
+  setState('commandPaletteOpen', open);
 }
 
 export function toggleReference(open?: boolean): void {

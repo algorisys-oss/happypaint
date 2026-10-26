@@ -59,6 +59,7 @@ export type ActionId =
   | 'toggle-reference'
   | 'toggle-help'
   | 'toggle-settings'
+  | 'toggle-command-palette'
   | 'anim-toggle'
   | 'anim-play-pause'
   | 'anim-prev-frame'
@@ -155,6 +156,12 @@ export const KEY_ACTIONS: KeyAction[] = [
   // every macOS app), and nothing in the app wants it — a bare ',' stays
   // 'flip back a frame'.
   { id: 'toggle-settings', label: 'Settings', category: 'View', defaults: ['ctrl+,'] },
+  {
+    id: 'toggle-command-palette',
+    label: 'Command palette (search tools & commands)',
+    category: 'View',
+    defaults: ['ctrl+k'],
+  },
   // Animation — flipping between frames is the motion an animator repeats all
   // day, so it gets the two keys next to each other. Space is already the
   // temporary-pan hold, hence K (video-editor muscle memory) for play/pause.

@@ -219,7 +219,7 @@ import {
 import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
-import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, uiState } from '../../state/ui-store';
+import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
@@ -6894,6 +6894,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         case 'toggle-settings':
           toggleSettings();
           break;
+        case 'toggle-command-palette':
+          toggleCommandPalette();
+          break;
         case 'anim-toggle':
           setAnimationEnabled();
           flashNotice(animationState.enabled ? 'Animation mode on' : 'Animation mode off');
@@ -6969,6 +6972,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (isTextEntryTarget(e.target)) return;
       // Settings dialog (incl. shortcut capture) owns the keyboard while open.
       if (uiState.settingsOpen) return;
+      // Command palette owns the keyboard while open.
+      if (uiState.commandPaletteOpen) return;
       // An open adjustment session owns Enter/Esc (Apply/Cancel) and shouldn't
       // let tool/nav shortcuts fire underneath its panel.
       if (adjustmentsState.activeKind) return;
@@ -7171,7 +7176,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Registry-driven shortcuts (rebindable in Settings). Selection /
       // clipboard / transform combos above stay hard-wired for now.
       const action = actionForEvent(e);
-      if (!action) return;
+      if (!action || action === 'toggle-command-palette') return;
       if (runRegistryAction(action, e)) e.preventDefault();
     };
     window.addEventListener('keydown', onKeyDown);

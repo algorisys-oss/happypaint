@@ -213,7 +213,7 @@ const Docs: Component = () => {
               gallery), then the menus:{' '}
               <em>File</em> (gallery, save, Google Drive, export, insert image,
               paste image, camera), <em>Edit</em> (undo/redo, cut/copy/paste,
-              copy or cut to a new layer, fill, clear, Settings),{' '}
+              copy or cut to a new layer, fill, clear, Settings, Command palette),{' '}
               <em>View</em> (zoom and rotate, grayscale, print preview, fill
               mode, guides, rulers, symmetry, scrollbars, every panel, recording
               and replays, Zen mode, toolbar orientation, panel layout reset,
@@ -251,6 +251,12 @@ const Docs: Component = () => {
               At its right end, the zoom: it shows the current zoom, and opens
               to Zoom in, Zoom out, Fit to screen and Actual size. It stays one line for every tool and scrolls
               sideways (swipe, or the mouse wheel) when it runs out of room.
+            </li>
+            <li>
+              <strong>Command palette</strong> (<em>Ctrl/⌘ + K</em>) — a quick-access
+              search modal to find and trigger any tool, menu action, adjustment filter,
+              layer operation or setting without hunting through menus. Type to search,
+              use ↑ / ↓ arrow keys to navigate, Enter to select, and Esc to close.
             </li>
             <li>
               <strong>Tool dock</strong> — the drawing tools, pinned to the left

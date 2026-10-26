@@ -150,6 +150,12 @@ Conventions: lowercase-hyphenated file & folder names; components are
 `PascalCase` symbols inside lowercase-hyphenated files; keep code simple and
 prefer composition.
 
+## Contributing / development notes
+
+- [CLAUDE.md](CLAUDE.md) — goals, conventions, and the 8 architecture decisions
+- [todo.md](todo.md) — source of truth for scope and progress
+- [docs/learnings.md](docs/learnings.md) — non-obvious learnings as we go
+- [docs/bugs/bug-fixes.md](docs/bugs/bug-fixes.md) — fixed-bug log
 
 ## License
 

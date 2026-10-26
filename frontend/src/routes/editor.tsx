@@ -29,6 +29,7 @@ import HelpDialog from '../components/help-dialog/help-dialog';
 import OnboardingTour from '../components/onboarding-tour/onboarding-tour';
 import LayerPanel from '../components/layer-panel/layer-panel';
 import SettingsDialog from '../components/settings-dialog/settings-dialog';
+import CommandPalette from '../components/command-palette/command-palette';
 import LayerStyleHost from '../components/layer-styles/layer-style-dialog';
 import {
   settingsState,
@@ -57,7 +58,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
-import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleChrome, toggleLayersPanel, togglePalettes, toggleReference, uiState } from '../state/ui-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleChrome, toggleCommandPalette, toggleLayersPanel, togglePalettes, toggleReference, uiState } from '../state/ui-store';
 import { dockPreview, dockWidth, floatGroups, panelOpenSaved, panelsDockedTo, placement, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen } from '../components/brush-panel/brush-library';
 import DockZone from '../components/dock/dock-zone';
@@ -696,17 +697,31 @@ const Editor: Component = () => {
     }
   };
 
-  // Ctrl/Cmd+S = Save, Ctrl/Cmd+Shift+S = Save As. Taken even while typing in a
-  // field: otherwise the browser's "save this web page" dialog opens instead.
+  // Ctrl/Cmd+S = Save, Ctrl/Cmd+Shift+S = Save As, Ctrl/Cmd+K = Command Palette.
+  // Captured in the capture phase so browser address bar search is prevented
+  // and canvas handlers do not double-toggle.
   onMount(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 's') return;
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.key === 'k' || e.key === 'K' || e.code === 'KeyK')
+      ) {
+        if (uiState.settingsOpen) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        toggleCommandPalette();
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || (e.key.toLowerCase() !== 's' && e.code !== 'KeyS')) return;
       if (uiState.settingsOpen) return; // shortcut capture owns the keyboard
       e.preventDefault();
       if (!e.repeat) void saveHappyPaint(e.shiftKey);
     };
-    window.addEventListener('keydown', onKeyDown);
-    onCleanup(() => window.removeEventListener('keydown', onKeyDown));
+    window.addEventListener('keydown', onKeyDown, true);
+    onCleanup(() => window.removeEventListener('keydown', onKeyDown, true));
   });
 
   const savePsd = async () => {
@@ -1162,6 +1177,10 @@ const Editor: Component = () => {
 
             <Show when={uiState.settingsOpen}>
               <SettingsDialog />
+            </Show>
+
+            <Show when={uiState.commandPaletteOpen}>
+              <CommandPalette ctx={menuContext} />
             </Show>
 
             <LayerStyleHost />

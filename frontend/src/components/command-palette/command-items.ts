@@ -1,0 +1,670 @@
+import { type ActionId, formatCombo } from '../../input/keybindings';
+import { combosFor } from '../../state/settings-store';
+import { runAction } from '../../state/action-runner';
+import { resetPanelLayout } from '../../state/dock-store';
+import {
+  cycleProofGamutWarn,
+  flashNotice,
+  toggleAlignPanel,
+  toggleBrushPanel,
+  toggleChrome,
+  toggleDocProps,
+  toggleGrayscale,
+  toggleHelp,
+  toggleLayersPanel,
+  togglePalettes,
+  toggleProofBlackInk,
+  toggleProofPaperWhite,
+  togglePropertiesPanel,
+  toggleReference,
+  toggleScrollbars,
+  toggleSettings,
+  toggleSoftProof,
+  toggleTheme,
+  toggleToolbarOrientation,
+} from '../../state/ui-store';
+import { setTool, setTextPanelOpen } from '../../state/tool-store';
+import {
+  toggleGuidesEditing,
+  toggleMeasuring,
+  toggleRulers,
+  toggleSymmetryAxis,
+  toggleSymmetryEditing,
+} from '../../state/guides-store';
+import { redo, undo } from '../../state/history-store';
+import {
+  clearSelection,
+  contractSelection,
+  expandSelection,
+  invertSelection,
+  selectAll,
+  smoothSelectionByAmount,
+} from '../../state/selection-store';
+import {
+  copySelection,
+  cutSelection,
+  insertImageFile,
+  pasteClipboard,
+  pasteImageFromSystem,
+  selectionToLayer,
+} from '../../state/clipboard-store';
+import {
+  activeLayerClearBlock,
+  addLayer,
+  addMask,
+  clearLayer,
+  deleteLayer,
+  deleteMask,
+  documentState,
+  duplicateLayer,
+  flattenImage,
+  groupLayer,
+  invertMask,
+  maskFromSelection,
+  mergeDown,
+  rasterizePathLayer,
+  rasterizeTextLayer,
+  stampVisible,
+  toggleAlphaLock,
+  toggleClipped,
+  toggleLocked,
+  ungroupLayer,
+} from '../../state/document-store';
+import { openLayerStyle } from '../../state/layer-style-store';
+import { setAnimationEnabled } from '../../state/animation-store';
+import { toggleRecording, toggleScreenCapture } from '../../state/recording-store';
+import { openAbout } from '../about-dialog/about-dialog';
+import { openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
+import { startTour } from '../onboarding-tour/onboarding-tour';
+import {
+  addGradientFillLayer,
+  addPatternFillLayer,
+  addSolidFillLayer,
+} from '../layer-panel/layer-panel';
+import { ADJUSTMENT_LABELS, ADJUSTMENT_SECTIONS, startAdjustment } from '../../state/adjustments-store';
+import type { EditorMenuContext } from '../menu-bar/menu-model';
+
+export type CommandCategory =
+  | 'TOOLS'
+  | 'ACTIONS'
+  | 'FILE'
+  | 'LAYERS'
+  | 'SELECT'
+  | 'VIEW'
+  | 'ADJUSTMENTS'
+  | 'ANIMATION'
+  | 'PANELS'
+  | 'HELP';
+
+export interface CommandItem {
+  id: string;
+  title: string;
+  category: CommandCategory;
+  shortcut?: string;
+  keywords?: string[];
+  run: () => void;
+  disabled?: boolean;
+}
+
+const keyFor = (id: ActionId): string => {
+  const combo = combosFor(id)[0];
+  return combo ? formatCombo(combo) : '';
+};
+
+const onActive = (fn: (id: string) => void) => () => {
+  const id = documentState.activeLayerId;
+  if (!id) return flashNotice('No layer selected');
+  fn(id);
+};
+
+const clearActiveLayer = () => {
+  const block = activeLayerClearBlock();
+  if (block) return flashNotice(block);
+  const id = documentState.activeLayerId;
+  if (id) clearLayer(id);
+};
+
+/**
+ * Builds the complete dictionary of commands and tools available in HappyPaint.
+ */
+export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
+  const items: CommandItem[] = [];
+
+  const add = (
+    id: string,
+    title: string,
+    category: CommandCategory,
+    run: () => void,
+    opts: { shortcut?: string; keywords?: string[]; disabled?: boolean } = {},
+  ) => {
+    items.push({
+      id,
+      title,
+      category,
+      run,
+      shortcut: opts.shortcut,
+      keywords: opts.keywords,
+      disabled: opts.disabled,
+    });
+  };
+
+  // ─── 1. TOOLS ───
+  add('tool:brush', 'Brush Tool', 'TOOLS', () => setTool('brush'), {
+    shortcut: keyFor('tool-brush') || 'B',
+    keywords: ['paint', 'draw', 'pencil', 'ink', 'airbrush', 'stroke'],
+  });
+  add('tool:eraser', 'Eraser Tool', 'TOOLS', () => setTool('eraser'), {
+    shortcut: keyFor('tool-eraser') || 'E',
+    keywords: ['delete', 'remove', 'rub', 'clear'],
+  });
+  add('tool:fill', 'Fill (bucket) Tool', 'TOOLS', () => setTool('fill'), {
+    shortcut: keyFor('tool-fill') || 'G',
+    keywords: ['bucket', 'flood', 'color fill', 'paint bucket', 'screentone', 'wash'],
+  });
+  add('tool:eyedropper', 'Eyedropper Tool', 'TOOLS', () => setTool('eyedropper'), {
+    shortcut: keyFor('tool-eyedropper') || 'I',
+    keywords: ['picker', 'sample', 'color', 'pipette', 'magnifier'],
+  });
+  add('tool:move', 'Move / Transform Tool', 'TOOLS', () => setTool('move'), {
+    shortcut: keyFor('tool-move') || 'V',
+    keywords: ['transform', 'scale', 'rotate', 'distort', 'warp', 'pointer', 'arrow'],
+  });
+  add('tool:pan', 'Pan (hand) Tool', 'TOOLS', () => setTool('pan'), {
+    shortcut: keyFor('tool-pan') || 'H',
+    keywords: ['hand', 'scroll', 'drag canvas', 'view'],
+  });
+  add('tool:smudge', 'Smudge Tool', 'TOOLS', () => setTool('smudge'), {
+    shortcut: keyFor('tool-smudge') || 'S',
+    keywords: ['smear', 'blend', 'finger', 'blur stroke'],
+  });
+  add('tool:mixer', 'Mixer Brush Tool', 'TOOLS', () => setTool('mixer'), {
+    shortcut: keyFor('tool-mixer') || 'Shift+B',
+    keywords: ['wet', 'paint blend', 'mixer', 'canvas mix'],
+  });
+  add('tool:gradient', 'Gradient Tool', 'TOOLS', () => setTool('gradient'), {
+    keywords: ['ramp', 'linear gradient', 'radial gradient', 'fade'],
+  });
+  add('tool:liquify', 'Liquify Tool', 'TOOLS', () => setTool('liquify'), {
+    keywords: ['warp', 'push', 'twirl', 'expand', 'pinch', 'reconstruct'],
+  });
+  add('tool:text', 'Text Tool', 'TOOLS', () => {
+    setTool('text');
+    setTextPanelOpen(true);
+  }, {
+    shortcut: keyFor('tool-text') || 'T',
+    keywords: ['type', 'font', 'typography', 'letters', 'writing'],
+  });
+  add('tool:pen', 'Pen (vector path) Tool', 'TOOLS', () => setTool('pen'), {
+    shortcut: keyFor('tool-pen') || 'P',
+    keywords: ['bezier', 'path', 'vector', 'anchor', 'curves'],
+  });
+  add('tool:shape', 'Shape Tool', 'TOOLS', () => setTool('shape'), {
+    shortcut: keyFor('tool-shape') || 'U',
+    keywords: ['line', 'rectangle', 'circle', 'ellipse', 'polygon', 'square'],
+  });
+  add('tool:panel', 'Manga Panel Tool', 'TOOLS', () => setTool('panel'), {
+    keywords: ['comic', 'frame', 'split', 'border', 'gutter'],
+  });
+  add('tool:select-rect', 'Rectangle Select Tool', 'TOOLS', () => setTool('select-rect'), {
+    shortcut: keyFor('tool-select-rect') || 'M',
+    keywords: ['marquee', 'box selection', 'square selection'],
+  });
+  add('tool:select-ellipse', 'Ellipse Select Tool', 'TOOLS', () => setTool('select-ellipse'), {
+    keywords: ['circle selection', 'oval marquee', 'round selection'],
+  });
+  add('tool:select-lasso', 'Lasso Selection Tool', 'TOOLS', () => setTool('select-lasso'), {
+    shortcut: keyFor('tool-select-lasso') || 'L',
+    keywords: ['freehand selection', 'polygon lasso'],
+  });
+  add('tool:select-poly', 'Polygonal Lasso Tool', 'TOOLS', () => setTool('select-poly'), {
+    keywords: ['polygon selection', 'straight line lasso'],
+  });
+  add('tool:select-wand', 'Magic Wand Select Tool', 'TOOLS', () => setTool('select-wand'), {
+    shortcut: keyFor('tool-select-wand') || 'W',
+    keywords: ['color select', 'contiguous', 'tolerance wand'],
+  });
+
+  // ─── 2. ACTIONS & EDIT ───
+  add('action:undo', 'Undo', 'ACTIONS', () => undo(), {
+    shortcut: 'Ctrl+Z',
+    keywords: ['step backward', 'revert'],
+  });
+  add('action:redo', 'Redo', 'ACTIONS', () => redo(), {
+    shortcut: 'Ctrl+Shift+Z',
+    keywords: ['step forward', 'repeat'],
+  });
+  add('action:cut', 'Cut', 'ACTIONS', () => cutSelection(), {
+    shortcut: 'Ctrl+X',
+    keywords: ['clipboard cut'],
+  });
+  add('action:copy', 'Copy', 'ACTIONS', () => copySelection(), {
+    shortcut: 'Ctrl+C',
+    keywords: ['clipboard copy'],
+  });
+  add('action:paste', 'Paste', 'ACTIONS', () => pasteClipboard(), {
+    shortcut: 'Ctrl+V',
+    keywords: ['clipboard paste'],
+  });
+  add('action:copy-to-layer', 'Copy to new layer', 'ACTIONS', () => selectionToLayer(false), {
+    shortcut: 'Ctrl+J',
+    keywords: ['duplicate selection to layer'],
+  });
+  add('action:cut-to-layer', 'Cut to new layer', 'ACTIONS', () => selectionToLayer(true), {
+    shortcut: 'Ctrl+Shift+J',
+    keywords: ['extract selection to layer'],
+  });
+  add('action:fill-fg', 'Fill with foreground colour', 'ACTIONS', () => void runAction('fill-foreground'), {
+    shortcut: keyFor('fill-foreground') || 'Alt+Backspace',
+    keywords: ['bucket fill fg', 'foreground color fill'],
+  });
+  add('action:fill-bg', 'Fill with background colour', 'ACTIONS', () => void runAction('fill-background'), {
+    shortcut: keyFor('fill-background') || 'Ctrl+Backspace',
+    keywords: ['bucket fill bg', 'background color fill'],
+  });
+  add('action:clear-layer', 'Clear layer', 'ACTIONS', clearActiveLayer, {
+    shortcut: 'Delete',
+    keywords: ['erase all', 'empty layer', 'delete contents'],
+  });
+  add('action:color-swap', 'Swap foreground / background colour', 'ACTIONS', () => void runAction('color-swap'), {
+    shortcut: keyFor('color-swap') || 'X',
+    keywords: ['switch color', 'palette swap'],
+  });
+  add('action:color-reset', 'Reset colours to black & white', 'ACTIONS', () => void runAction('color-reset'), {
+    shortcut: keyFor('color-reset') || 'D',
+    keywords: ['default colors', 'monochrome'],
+  });
+  add('action:fill-shape-mode', 'Fill mode (silhouette)', 'ACTIONS', () => void runAction('toggle-fill-shape'), {
+    shortcut: keyFor('toggle-fill-shape') || 'F',
+    keywords: ['alchemy', 'silhouette fill', 'solid stroke'],
+  });
+  add('action:paste-image', 'Paste image from system clipboard', 'ACTIONS', () => pasteImageFromSystem(), {
+    keywords: ['clipboard image import'],
+  });
+
+  // ─── 3. FILE & DOCUMENT ───
+  if (ctx) {
+    add('file:save', 'Save document', 'FILE', ctx.saveDocument, {
+      shortcut: 'Ctrl+S',
+      keywords: ['write', 'export native', 'happypaint file'],
+    });
+    add('file:save-as', 'Save document As…', 'FILE', ctx.saveDocumentAs, {
+      shortcut: 'Ctrl+Shift+S',
+      keywords: ['save new file', 'backup'],
+    });
+    if (ctx.saveBook) {
+      add('file:save-book', 'Save book (every page)', 'FILE', ctx.saveBook, {
+        keywords: ['project book export', 'zip'],
+      });
+    }
+    add('file:export', 'Export image… (PNG · JPEG · TIFF · PSD · PPM)', 'FILE', ctx.openExport, {
+      keywords: ['save as png', 'save as jpeg', 'cmyk tiff', 'photoshop psd'],
+    });
+    add('file:gallery', 'Gallery (new / open drawing)', 'FILE', ctx.goGallery, {
+      keywords: ['home', 'documents', 'projects', 'dashboard'],
+    });
+    if (ctx.openCloud) {
+      add('file:cloud', 'Google Drive cloud storage…', 'FILE', ctx.openCloud, {
+        keywords: ['backup cloud', 'google drive sync'],
+      });
+    }
+    if (ctx.openCamera) {
+      add('file:camera', 'Insert camera photo…', 'FILE', ctx.openCamera, {
+        keywords: ['take picture', 'webcam', 'snapshot'],
+      });
+    }
+    add('file:replays', 'Replays…', 'FILE', ctx.openReplays, {
+      keywords: ['time-lapse playback', 'history playback'],
+    });
+    add('file:manual', 'Manual (online documentation)', 'FILE', ctx.openManual, {
+      keywords: ['guide', 'docs', 'help manual', 'book'],
+    });
+  }
+  add('file:insert-image', 'Insert image file…', 'FILE', () => insertImageFile(), {
+    keywords: ['import photo', 'place image', 'load image'],
+  });
+  add('file:doc-props', 'Canvas size… (resize, trim, scale)', 'FILE', () => toggleDocProps(true), {
+    keywords: ['document properties', 'crop canvas', 'dimensions', 'resolution', 'dpi'],
+  });
+
+  // ─── 4. LAYERS ───
+  add('layer:new', 'New layer', 'LAYERS', () => addLayer(), {
+    keywords: ['add layer', 'create layer'],
+  });
+  add('layer:duplicate', 'Duplicate layer', 'LAYERS', onActive(duplicateLayer), {
+    keywords: ['clone layer', 'copy layer'],
+  });
+  add('layer:delete', 'Delete layer', 'LAYERS', onActive(deleteLayer), {
+    keywords: ['remove layer', 'trash layer'],
+  });
+  add('layer:group', 'Group layer', 'LAYERS', onActive(groupLayer), {
+    keywords: ['folder', 'create group'],
+  });
+  add('layer:ungroup', 'Ungroup layer', 'LAYERS', onActive(ungroupLayer), {
+    keywords: ['remove folder', 'dissolve group'],
+  });
+  add('layer:merge-down', 'Merge down', 'LAYERS', onActive(mergeDown), {
+    keywords: ['combine layer', 'flatten down'],
+  });
+  add('layer:stamp-visible', 'Merge visible to a new layer', 'LAYERS', () => void stampVisible(), {
+    shortcut: 'Ctrl+Shift+Alt+E',
+    keywords: ['stamp visible', 'composite all to new layer'],
+  });
+  add('layer:flatten', 'Flatten image', 'LAYERS', () => void flattenImage(), {
+    keywords: ['merge all', 'flatten layers'],
+  });
+  add('layer:clipping-mask', 'Toggle clipping mask', 'LAYERS', onActive(toggleClipped), {
+    keywords: ['clip to layer below'],
+  });
+  add('layer:alpha-lock', 'Toggle alpha lock', 'LAYERS', onActive(toggleAlphaLock), {
+    keywords: ['lock transparency', 'preserve alpha'],
+  });
+  add('layer:lock', 'Toggle layer lock', 'LAYERS', onActive(toggleLocked), {
+    keywords: ['protect layer', 'lock editing'],
+  });
+  add('layer:style', 'Layer style… (effects)', 'LAYERS', onActive(openLayerStyle), {
+    keywords: ['drop shadow', 'stroke', 'glow', 'bevel', 'overlay'],
+  });
+  add('layer:add-mask', 'Add layer mask', 'LAYERS', onActive(addMask), {
+    keywords: ['reveal mask', 'hide mask', 'transparency mask'],
+  });
+  add('layer:invert-mask', 'Invert layer mask', 'LAYERS', onActive(invertMask), {
+    keywords: ['reverse mask'],
+  });
+  add('layer:delete-mask', 'Delete layer mask', 'LAYERS', onActive(deleteMask), {
+    keywords: ['remove mask'],
+  });
+  add('layer:mask-from-selection', 'Mask from selection', 'LAYERS', onActive(maskFromSelection), {
+    keywords: ['selection to mask', 'crop by selection'],
+  });
+  add('layer:fill-solid', 'New solid colour fill layer', 'LAYERS', addSolidFillLayer, {
+    keywords: ['background color layer', 'flat color'],
+  });
+  add('layer:fill-gradient', 'New gradient fill layer', 'LAYERS', addGradientFillLayer, {
+    keywords: ['gradient fill layer'],
+  });
+  add('layer:fill-pattern', 'New pattern fill layer', 'LAYERS', addPatternFillLayer, {
+    keywords: ['texture fill layer', 'pattern'],
+  });
+  add('layer:rasterize-text', 'Convert text to paint layer', 'LAYERS', onActive(rasterizeTextLayer), {
+    keywords: ['rasterize text', 'bake font to pixels'],
+  });
+  add('layer:rasterize-path', 'Convert vector path to paint layer', 'LAYERS', onActive(rasterizePathLayer), {
+    keywords: ['rasterize path', 'bake pen to pixels'],
+  });
+
+  // ─── 5. SELECT ───
+  add('select:all', 'Select all', 'SELECT', () => selectAll(), {
+    shortcut: 'Ctrl+A',
+    keywords: ['select entire canvas'],
+  });
+  add('select:deselect', 'Deselect', 'SELECT', () => clearSelection(), {
+    shortcut: 'Ctrl+D',
+    keywords: ['clear selection', 'remove marquee'],
+  });
+  add('select:invert', 'Invert selection', 'SELECT', () => invertSelection(), {
+    shortcut: 'Ctrl+Shift+I',
+    keywords: ['reverse selection'],
+  });
+  add('select:expand', 'Expand selection', 'SELECT', () => expandSelection(), {
+    keywords: ['grow selection', 'enlarge selection'],
+  });
+  add('select:contract', 'Contract selection', 'SELECT', () => contractSelection(), {
+    keywords: ['shrink selection', 'reduce selection'],
+  });
+  add('select:smooth', 'Smooth selection', 'SELECT', () => smoothSelectionByAmount(), {
+    keywords: ['soften selection', 'round selection edges'],
+  });
+
+  // ─── 6. VIEW & CANVAS ───
+  add('view:zoom-in', 'Zoom in', 'VIEW', () => void runAction('zoom-in'), {
+    shortcut: keyFor('zoom-in') || '+',
+    keywords: ['magnify', 'scale view up'],
+  });
+  add('view:zoom-out', 'Zoom out', 'VIEW', () => void runAction('zoom-out'), {
+    shortcut: keyFor('zoom-out') || '-',
+    keywords: ['scale view down', 'shrink view'],
+  });
+  add('view:zoom-fit', 'Fit to screen', 'VIEW', () => void runAction('zoom-fit'), {
+    shortcut: keyFor('zoom-fit') || '0',
+    keywords: ['fit window', 'reset zoom'],
+  });
+  add('view:zoom-100', 'Actual size (100%)', 'VIEW', () => void runAction('zoom-100'), {
+    shortcut: keyFor('zoom-100') || '1',
+    keywords: ['one hundred percent zoom', '1:1 pixel'],
+  });
+  add('view:rotate-left', 'Rotate canvas left', 'VIEW', () => void runAction('rotate-left'), {
+    shortcut: keyFor('rotate-left') || 'Ctrl+[',
+    keywords: ['turn canvas counterclockwise'],
+  });
+  add('view:rotate-right', 'Rotate canvas right', 'VIEW', () => void runAction('rotate-right'), {
+    shortcut: keyFor('rotate-right') || 'Ctrl+]',
+    keywords: ['turn canvas clockwise'],
+  });
+  add('view:rotate-reset', 'Reset canvas rotation', 'VIEW', () => void runAction('rotate-reset'), {
+    shortcut: keyFor('rotate-reset') || '5',
+    keywords: ['straighten canvas', '0 degrees'],
+  });
+  add('view:grayscale', 'Grayscale (value check)', 'VIEW', () => toggleGrayscale(), {
+    shortcut: 'Ctrl+Y',
+    keywords: ['black and white view', 'value study', 'tonal check'],
+  });
+  add('view:soft-proof', 'Print preview (CMYK soft proof)', 'VIEW', () => toggleSoftProof(), {
+    keywords: ['cmyk proof', 'press simulation', 'gamut proof'],
+  });
+  add('view:proof-paper', 'Simulate paper white', 'VIEW', () => toggleProofPaperWhite(), {
+    keywords: ['paper stock tint', 'cmyk paper'],
+  });
+  add('view:proof-ink', 'Simulate black ink', 'VIEW', () => toggleProofBlackInk(), {
+    keywords: ['cmyk black point', 'printed black'],
+  });
+  add('view:gamut-warn', 'Non-printable colours gamut warning', 'VIEW', () => cycleProofGamutWarn(), {
+    keywords: ['out of gamut alert', 'delta e', 'print warning'],
+  });
+  add('view:zen-mode', 'Zen mode (hide all chrome)', 'VIEW', () => toggleChrome(), {
+    shortcut: 'Tab',
+    keywords: ['fullscreen', 'distraction free', 'hide UI'],
+  });
+  add('view:rulers', 'Rulers on/off', 'VIEW', () => toggleRulers(), {
+    shortcut: keyFor('toggle-rulers') || 'Shift+R',
+    keywords: ['pixel ruler', 'grid measurement'],
+  });
+  add('view:guides-edit', 'Edit guides (draw / move / angle)', 'VIEW', () => toggleGuidesEditing(), {
+    shortcut: keyFor('toggle-guides-edit') || 'Shift+G',
+    keywords: ['guidelines', 'snapping lines'],
+  });
+  add('view:measure', 'Measure (distance & angle)', 'VIEW', () => toggleMeasuring(), {
+    shortcut: keyFor('toggle-measure') || 'Shift+D',
+    keywords: ['tape measure', 'protractor', 'pixel distance'],
+  });
+  add('view:symmetry-vert', 'Symmetry — vertical', 'VIEW', () => toggleSymmetryAxis('vertical'), {
+    shortcut: keyFor('toggle-symmetry') || 'Y',
+    keywords: ['mirror left right', 'vertical symmetry'],
+  });
+  add('view:symmetry-horiz', 'Symmetry — horizontal', 'VIEW', () => toggleSymmetryAxis('horizontal'), {
+    keywords: ['mirror top bottom', 'horizontal symmetry'],
+  });
+  add('view:symmetry-axis', 'Move symmetry axis', 'VIEW', () => toggleSymmetryEditing(), {
+    shortcut: keyFor('toggle-symmetry-move-axis') || 'Shift+Y',
+    keywords: ['reposition symmetry center'],
+  });
+  add('view:scrollbars', 'Toggle canvas scrollbars', 'VIEW', () => toggleScrollbars(), {
+    keywords: ['scroll bars', 'canvas bars'],
+  });
+  add('view:toolbar-orientation', 'Toggle horizontal / vertical toolbar', 'VIEW', () => toggleToolbarOrientation(), {
+    keywords: ['dock strip top', 'horizontal toolbar'],
+  });
+  add('view:reset-layout', 'Reset panel layout', 'VIEW', () => {
+    resetPanelLayout();
+    flashNotice('Panel layout reset');
+  }, {
+    keywords: ['default panels', 'restore workspace'],
+  });
+  add('view:theme', 'Toggle dark / light theme', 'VIEW', () => toggleTheme(), {
+    keywords: ['light mode', 'dark mode', 'night mode', 'appearance'],
+  });
+
+  // ─── 7. ADJUSTMENTS & FILTERS ───
+  for (const section of ADJUSTMENT_SECTIONS) {
+    for (const kind of section.kinds) {
+      const label = ADJUSTMENT_LABELS[kind] || kind;
+      add(`adj:${kind}`, `${label} (Adjustment)`, 'ADJUSTMENTS', () => startAdjustment(kind), {
+        keywords: [section.title.toLowerCase(), 'filter', 'effect', 'image adjustment'],
+      });
+    }
+  }
+
+  // ─── 8. ANIMATION ───
+  add('anim:toggle', 'Animation mode on/off', 'ANIMATION', () => setAnimationEnabled(), {
+    shortcut: keyFor('anim-toggle') || 'Shift+A',
+    keywords: ['timeline', 'frames', 'assist', 'flipbook'],
+  });
+  add('anim:play-pause', 'Animation: Play / Pause', 'ANIMATION', () => void runAction('anim-play-pause'), {
+    shortcut: keyFor('anim-play-pause') || 'K',
+    keywords: ['playback', 'start stop animation'],
+  });
+  add('anim:prev-frame', 'Animation: Previous frame', 'ANIMATION', () => void runAction('anim-prev-frame'), {
+    shortcut: keyFor('anim-prev-frame') || ',',
+    keywords: ['flip backward', 'step back'],
+  });
+  add('anim:next-frame', 'Animation: Next frame', 'ANIMATION', () => void runAction('anim-next-frame'), {
+    shortcut: keyFor('anim-next-frame') || '.',
+    keywords: ['flip forward', 'step next'],
+  });
+  add('anim:first-frame', 'Animation: First frame', 'ANIMATION', () => void runAction('anim-first-frame'), {
+    shortcut: keyFor('anim-first-frame') || '<',
+    keywords: ['jump to start'],
+  });
+  add('anim:last-frame', 'Animation: Last frame', 'ANIMATION', () => void runAction('anim-last-frame'), {
+    shortcut: keyFor('anim-last-frame') || '>',
+    keywords: ['jump to end'],
+  });
+  add('anim:add-frame', 'Animation: Add new frame', 'ANIMATION', () => void runAction('anim-add-frame'), {
+    shortcut: keyFor('anim-add-frame') || 'N',
+    keywords: ['insert frame', 'new drawing frame'],
+  });
+  add('anim:onion-skin', 'Animation: Onion skins on/off', 'ANIMATION', () => void runAction('anim-toggle-onion'), {
+    shortcut: keyFor('anim-toggle-onion') || 'O',
+    keywords: ['ghost frames', 'light table', 'previous frame outline'],
+  });
+
+  // ─── 9. PANELS ───
+  add('panel:layers', 'Layers panel', 'PANELS', () => toggleLayersPanel(), {
+    shortcut: keyFor('toggle-layers-panel') || 'Alt+L',
+    keywords: ['layer stack', 'show layers'],
+  });
+  add('panel:brush', 'Brush settings panel', 'PANELS', () => toggleBrushPanel(), {
+    shortcut: keyFor('toggle-brush-panel') || 'Alt+B',
+    keywords: ['brush options', 'nib', 'dynamics', 'stabilizer', 'jitter'],
+  });
+  add('panel:properties', 'Properties panel', 'PANELS', () => togglePropertiesPanel(), {
+    keywords: ['adjustment layer properties', 'inspector'],
+  });
+  add('panel:reference', 'Reference image window', 'PANELS', () => toggleReference(), {
+    shortcut: keyFor('toggle-reference') || 'Alt+R',
+    keywords: ['floating reference', 'moodboard photo'],
+  });
+  add('panel:align', 'Align & distribute panel', 'PANELS', () => toggleAlignPanel(), {
+    keywords: ['align layers', 'center layer', 'distribute spacing'],
+  });
+  add('panel:palettes', 'Palette manager', 'PANELS', () => togglePalettes(), {
+    keywords: ['color swatches', 'saved colors'],
+  });
+
+  // ─── 10. HELP & SETTINGS ───
+  add('help:shortcuts', 'Shortcuts & gestures reference', 'HELP', () => toggleHelp(), {
+    shortcut: keyFor('toggle-help') || '?',
+    keywords: ['keyboard guide', 'hotkeys', 'cheat sheet', 'touch gestures'],
+  });
+  add('help:settings', 'Settings dialog…', 'HELP', () => toggleSettings(), {
+    shortcut: keyFor('toggle-settings') || 'Ctrl+,',
+    keywords: ['preferences', 'configure shortcuts', 'history budget', 'cursor style'],
+  });
+  add('help:tour', 'Take the onboarding tour', 'HELP', () => startTour(), {
+    keywords: ['guided walk', 'first run tutorial'],
+  });
+  add('help:whats-new', "What's new changelog", 'HELP', () => openWhatsNew(), {
+    keywords: ['recent updates', 'release notes', 'version changes'],
+  });
+  add('help:about', 'About HappyPaint', 'HELP', () => openAbout(), {
+    keywords: ['version information', 'credits', 'license'],
+  });
+  add('help:recording', 'Record drawing (time-lapse)', 'HELP', () => toggleRecording(), {
+    keywords: ['record video', 'time-lapse speed paint'],
+  });
+  add('help:screen-capture', 'Screen capture (whole UI)', 'HELP', () => toggleScreenCapture(), {
+    keywords: ['record screen', 'video capture'],
+  });
+
+  return items;
+}
+
+/**
+ * Searches and ranks commands based on a query string.
+ */
+export function searchCommands(items: CommandItem[], rawQuery: string): CommandItem[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) {
+    return items;
+  }
+
+  interface Scored {
+    item: CommandItem;
+    score: number;
+  }
+
+  const scored: Scored[] = [];
+
+  for (const item of items) {
+    const title = item.title.toLowerCase();
+    const category = item.category.toLowerCase();
+    const shortcut = item.shortcut?.toLowerCase() ?? '';
+    const keywords = (item.keywords || []).map((k) => k.toLowerCase());
+
+    let score = -1;
+
+    // 1. Exact match on title or shortcut
+    if (title === q || shortcut === q) {
+      score = 1000;
+    }
+    // 2. Title starts with query
+    else if (title.startsWith(q)) {
+      score = 800 + (100 - title.length);
+    }
+    // 3. Word in title starts with query
+    else if (title.split(/[\s—(/-]+/).some((w) => w.startsWith(q))) {
+      score = 600;
+    }
+    // 4. Title contains query
+    else if (title.includes(q)) {
+      score = 400;
+    }
+    // 5. Shortcut contains query
+    else if (shortcut && shortcut.replace(/\s+/g, '').includes(q.replace(/\s+/g, ''))) {
+      score = 350;
+    }
+    // 6. Keyword starts with or equals query
+    else if (keywords.some((k) => k.startsWith(q))) {
+      score = 300;
+    }
+    // 7. Keyword contains query
+    else if (keywords.some((k) => k.includes(q))) {
+      score = 200;
+    }
+    // 8. Category starts with query
+    else if (category.startsWith(q)) {
+      score = 150;
+    }
+    // 9. Category contains query
+    else if (category.includes(q)) {
+      score = 100;
+    }
+
+    if (score >= 0) {
+      // Prioritize tools slightly when query is generic
+      if (item.category === 'TOOLS') score += 10;
+      scored.push({ item, score });
+    }
+  }
+
+  return scored.sort((a, b) => b.score - a.score).map((s) => s.item);
+}

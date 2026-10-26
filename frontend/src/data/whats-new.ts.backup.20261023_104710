@@ -1,0 +1,1163 @@
+/**
+ * What's-New changelog data — the source for the popup opened by tapping the
+ * version in the status bar / gallery footer (see components/whats-new-dialog).
+ *
+ * Hand-maintained, **newest first**. Add ONE entry per shipped release as part
+ * of the "ship it" ritual (CLAUDE.md, step 2), alongside the long-form
+ * `release-notes/<version>.md`. Keep the copy **user-facing and benefit-first**
+ * — what the artist gets, not the commit message. A handful of bullets is
+ * plenty; the release note carries the detail. Trim the tail occasionally so the
+ * list stays a "recent highlights" reel rather than the full history.
+ */
+
+export interface WhatsNewEntry {
+  /** Must match a real shipped version (drives the "current" badge + seen dot). */
+  version: string;
+  /** Ship date, YYYY-MM-DD. */
+  date: string;
+  /** Optional short headline for the entry. */
+  title?: string;
+  /** Benefit-first, end-user language. */
+  items: string[];
+}
+
+export const WHATS_NEW: WhatsNewEntry[] = [
+  {
+    version: '0.204.8',
+    date: '2026-10-20',
+    title: 'Blend-mode preview, a leafier Mixer, pen scrolling',
+    items: [
+      'Point at a blend mode in the Layers panel to see it on your artwork before you choose. Click to apply; move off the list to put it back.',
+      'The Mixer now keeps your brush\u2019s scatter, size variation and tip angle, so blending with a leaf or flower brush mixes as leaves, not one smooth smear.',
+      'The brush preview stays at the top of Brush settings while you scroll, so you can see every change.',
+      'Scroll panels with your pen: drag up or down anywhere in the list, and drifting sideways no longer stops it.',
+      'Fixed: impasto strokes you undid could come back, embossed, under new paint. Fixed: the drawing vanished while erasing zoomed in.',
+    ],
+  },
+  {
+    version: '0.204.7',
+    date: '2026-10-17',
+    title: 'Mix 2 to 6 colours; type exact brush sizes',
+    items: [
+      'The Mix colour grid blends 2 to 6 colours, not just four corners: set Colours to choose. Two makes a simple ramp; five and six add colours to the middle of the edges.',
+      'Type an exact brush size or opacity: tap the icon at the end of a side slider (the dots for Size, the circles for Opacity) and enter the number. The Brush settings panel now takes a typed opacity too.',
+      'Dragging a panel out of a docked or stacked group with a pen no longer leaves a stroke on the canvas along the way.',
+      'A Photo Filter layer in a Photoshop file now tints with its real colour. Filters from current Photoshop did nothing before, and some older ones went dark.',
+    ],
+  },
+  {
+    version: '0.204.6',
+    date: '2026-10-15',
+    title: 'Free for personal use',
+    items: [
+      'HappyPaint stays free for personal use: painting for yourself, learning and teaching. Using it for paid, commercial work will take a commercial licence for a small fee (write to support@algorisys.com).',
+      'HappyPaint\u2019s source code is now licensed under the PolyForm Noncommercial License 1.0.0 (it was AGPL-3.0).',
+    ],
+  },
+  {
+    version: '0.204.5',
+    date: '2026-10-15',
+    title: 'Small fixes',
+    items: ['The colour swatches\u2019 outline is no longer cut off on the left.'],
+  },
+  {
+    version: '0.204.4',
+    date: '2026-10-15',
+    title: 'Square colour swatches',
+    items: ['The foreground and background colours are now overlapping rounded squares, which makes the pair easier to read at a glance.'],
+  },
+  {
+    version: '0.204.3',
+    date: '2026-10-15',
+    title: 'A tidier top bar',
+    items: [
+      'The menus now sit right after the logo, and the drawing\u2019s name is centred, like a title bar. Click the name to rename the drawing.',
+      'Brushes, Brush settings, Guides and Layers have moved to the top row, with their names written out when the window is wide enough.',
+      'Stabilizer and Pressure are labelled: Pressure is a Size | Opacity switch instead of two pen icons. Zoom is now a menu at the end of the second row.',
+      'Desktop app on Linux and Windows: the top row is now the window\u2019s title bar, with minimise, maximise and close at its right end, so the canvas gets more room.',
+    ],
+  },
+  {
+    version: '0.204.2',
+    date: '2026-10-15',
+    title: 'Save and Save As',
+    items: [
+      'File ▸ Save As… (Ctrl/⌘+Shift+S) lets you put your .happypaint file in any folder, under any name. After that, File ▸ Save (Ctrl/⌘+S) writes back to the same file without asking.',
+      'The desktop app now opens your system\u2019s own Save dialog, for drawings, books and PSD exports, instead of dropping the file in Downloads.',
+    ],
+  },
+  {
+    version: '0.204.1',
+    date: '2026-10-14',
+    title: 'Align works on one tap',
+    items: [
+      'The Align panel now works on the layer you tapped: pick a layer, choose Align to: Canvas, and centre it or push it to an edge. On a touch screen, swipe rows right to align several at once.',
+      'The Size and Opacity side sliders are easy to tell apart: each has its own small icon, and hovering shows its name.',
+    ],
+  },
+  {
+    version: '0.204.0',
+    date: '2026-10-13',
+    title: 'Put the sliders anywhere',
+    items: [
+      'The Size & Opacity sliders now go where you want them: left or right edge, across the top or bottom, floating anywhere over the canvas, or inside the tool panel so they move with your tools.',
+      'Pull the grip away from an edge and the sliders come loose and float. Double-click a floating strip’s grip to turn it horizontal or vertical.',
+      'Choose a placement from View ▸ Sliders or Settings. It is remembered.',
+    ],
+  },
+  {
+    version: '0.203.0',
+    date: '2026-10-13',
+    title: 'Intermediate colours',
+    items: [
+      'New Mix tab in the colour picker: set four corner colours and get a grid of every blend between them, like Clip Studio Paint’s Intermediate Color palette. Tap a cell to paint with it.',
+      'Choose the grid size up to 15 × 15. One row gives a clean two-colour ramp, handy for stepping from shadow to highlight.',
+      'Perceptual mixing keeps the steps even and the blends clean; switch to RGB for Clip Studio’s look. + saves the whole grid as a palette.',
+    ],
+  },
+  {
+    version: '0.202.3',
+    date: '2026-10-13',
+    title: 'Tooltips that show',
+    items: [
+      'Hover any tool, brush button or header control to see its name and shortcut. Most of these tooltips were being cut off by their panels and never appeared.',
+      'Tooltips now stay on screen: beside the tool rail on whichever side it is docked, and above or below a control when there is no room.',
+    ],
+  },
+  {
+    version: '0.202.2',
+    date: '2026-10-11',
+    title: 'Knockout',
+    items: [
+      'Knockout (Properties panel): punch a layer’s shape through the layers under it — Shallow to below its group, Deep to the Background. Lower the Fill to see the hole.',
+      'Photoshop files open with their knockout setting live, and save it back.',
+    ],
+  },
+  {
+    version: '0.202.1',
+    date: '2026-10-11',
+    title: 'Vector masks',
+    items: [
+      'The Pen’s Create Vector Mask now makes a real vector mask: paths that hide outside them, crisp at any zoom and after any move or scale.',
+      'Properties ▸ Vector mask: Apply, Invert, Delete — each one undo step. A pixel mask and a vector mask can share a layer.',
+      'Photoshop files open with their vector masks live, and save them back.',
+    ],
+  },
+  {
+    version: '0.202.0',
+    date: '2026-10-10',
+    title: 'Blend If, and mask Density & Feather',
+    items: [
+      'Blend If (Properties panel): show a layer only where its own tones — or the tones under it — fall in range, with soft fades by splitting a slider.',
+      'Mask Density and Feather: weaken a mask or soften its edges without touching it.',
+      'Photoshop files keep all three, both ways.',
+      'Merge Down now keeps a layer’s mask (it used to reveal what the mask hid).',
+    ],
+  },
+  {
+    version: '0.201.7',
+    date: '2026-10-10',
+    title: 'Brush library: All brushes first',
+    items: ['In the brush library, “All brushes” now comes before the tool’s own list (Erasers) — the eraser’s list is still what opens.'],
+  },
+  {
+    version: '0.201.6',
+    date: '2026-10-10',
+    title: 'Color Lookup (LUTs)',
+    items: [
+      'Adjust ▸ Color ▸ Color Lookup: load a .cube or .3dl colour table — a film look or a grade from your editor — as an adjustment or adjustment layer.',
+      'Photoshop’s Color Lookup layers now open live with their table, and save back as Color Lookup layers.',
+    ],
+  },
+  {
+    version: '0.201.5',
+    date: '2026-10-10',
+    title: 'Photoshop’s Selective Color',
+    items: [
+      'Adjust ▸ Color ▸ Selective Color: pick a colour range (reds … neutrals, blacks) and add or remove cyan, magenta, yellow and black in it — Relative or Absolute.',
+      'Opens live from Photoshop files and saves back as a live adjustment layer. Our sampled-colour Selective Color+ stays alongside it.',
+    ],
+  },
+  {
+    version: '0.201.4',
+    date: '2026-10-10',
+    title: 'Brushes and Layers buttons are back',
+    items: [
+      'Brushes (the library) and Layers have buttons again, at the right of the tool options bar beside Brush settings and Guides — as in Procreate.',
+      'Esc in the brush library’s search clears it, and a second Esc closes the library.',
+    ],
+  },
+  {
+    version: '0.201.3',
+    date: '2026-10-10',
+    title: 'Black & White and Color Balance, the Photoshop way',
+    items: [
+      'Black & White: set how light each of six colours turns, plus a tint.',
+      'Color Balance: shadows, midtones and highlights each get their own sliders, with Preserve luminosity.',
+      'Both open live from Photoshop files and save back as live adjustment layers.',
+      'The size / opacity side sliders shrink to fit a short window instead of sliding under the top bar, and the colour picker opens fully in view.',
+    ],
+  },
+  {
+    version: '0.201.2',
+    date: '2026-10-10',
+    title: 'Four more Photoshop adjustments',
+    items: [
+      'New in Adjust ▸ Color, and as adjustment layers: Exposure, Vibrance, Photo Filter and Channel Mixer.',
+      'They open live from Photoshop files and save back as live adjustment layers.',
+      'Brush settings and Guides moved to the right end of the tool options bar — and their panels open fully in view again.',
+    ],
+  },
+  {
+    version: '0.201.1',
+    date: '2026-10-10',
+    title: 'Big Photoshop files open faster',
+    items: [
+      'A large PSD opens in a fraction of the time: a 5000 × 3333, 20-layer file now opens again in about 4 seconds, and imports and opens in about 20.',
+    ],
+  },
+  {
+    version: '0.201.0',
+    date: '2026-10-10',
+    title: 'Work on your Photoshop files',
+    items: [
+      'Open any Photoshop file — .psd or the large .psb — in RGB, CMYK, Lab or Grayscale, at 8, 16 or 32 bits.',
+      'Nothing in the file is lost: layers you don’t paint on go back to Photoshop exactly as they came, text, smart objects and shapes included.',
+      'Open a PSD and export it without changes, and you get the very same file back.',
+      'Paint on a CMYK or 16-bit file and the painted layer is written back in the file’s own colour mode and depth.',
+    ],
+  },
+  {
+    version: '0.200.1',
+    date: '2026-10-10',
+    title: 'Better Photoshop files',
+    items: [
+      '16-bit and 32-bit PSD files open with their real colours (they came in washed out to white).',
+      'Every Photoshop blend mode: Dissolve, Darker and Lighter Color, Vivid, Linear and Pin Light, Hard Mix and Subtract join the list.',
+      'Groups can be Pass Through, as in Photoshop, so PSD groups keep their look.',
+      'PSD files keep layer locks, colour labels, collapsed groups, resolution and guides, both when opening and when exporting.',
+      'A PSD saved without layers opens as an image instead of an empty canvas.',
+    ],
+  },
+  {
+    version: '0.200.0',
+    date: '2026-10-10',
+    title: 'Menu bar, tool options bar and side sliders',
+    items: [
+      'A menu bar across the top: File, Edit, View, Image, Layer, Select, Adjust and Help, each item with its shortcut beside it.',
+      'Things that only had a shortcut now have a menu: select all, invert, copy to a new layer, merge visible, zoom and rotate the canvas, and more.',
+      'The top bar is two steady rows, menus above and your tool’s settings below, and no longer jumps around when you switch tools.',
+      'Every tool’s settings (selection modes, fill tolerance, transform buttons, shape kinds, pen modes…) moved from the tool dock to that second row, Photoshop-style, so the dock is just tools and stops growing.',
+      'Procreate-style side sliders beside the canvas: brush size, an eyedropper square that picks one colour and goes back to your tool, opacity, undo and redo. Size follows a curve, so small sizes are easy to dial in. Move it up or down by its grip, or to the right for left-handed painting (View menu).',
+      'The tool dock starts docked to the left edge; drag it away to float it.',
+      'A red ● REC chip shows while you record; click it to stop.',
+      'On a narrow screen every menu is under one ☰ button, the same menus as on a wide one.',
+    ],
+  },
+  {
+    version: '0.199.13',
+    date: '2026-10-10',
+    title: 'Faster opening, readable book settings',
+    items: [
+      'A drawing with many layers loads two layers at a time when you open it, instead of one after another.',
+      'The book settings menu is readable in the dark theme.',
+    ],
+  },
+  {
+    version: '0.199.12',
+    date: '2026-10-10',
+    title: 'Snappier strokes and smudges',
+    items: [
+      'Smudge and Mixer strokes start without a pause on big drawings.',
+      'The frame after you finish a stroke, a smudge or drying paint draws faster on drawings with many layers.',
+    ],
+  },
+  {
+    version: '0.199.11',
+    date: '2026-10-10',
+    title: 'Fewer pauses on big drawings',
+    items: [
+      'Starting a Live watercolour or oil stroke on a big drawing no longer pauses first.',
+      'Adding a layer, finishing a stroke and drying paint pause less: the Layers panel updates its thumbnails in the background now.',
+    ],
+  },
+  {
+    version: '0.199.10',
+    date: '2026-10-10',
+    title: 'Live watercolour stays smooth while it dries',
+    items: [
+      'Live watercolour and oils no longer slow down the longer paint stays wet: a stroke on a big drawing now dries at a smooth 60 frames a second, where it dropped to about 11.',
+      'Pressing Dry is quicker after small strokes, too.',
+    ],
+  },
+  {
+    version: '0.199.9',
+    date: '2026-10-10',
+    title: 'Smooth painting on drawings with many layers',
+    items: [
+      'Painting stays smooth however many layers a drawing has: on a 30-layer drawing a stroke now runs at 60 frames a second, where it ran at about 9.',
+      'Live watercolour and oils on big drawings are faster too.',
+    ],
+  },
+  {
+    version: '0.199.8',
+    date: '2026-10-10',
+    title: 'Big drawings open without restarting',
+    items: [
+      'Opening a large drawing no longer reloads the page partway through. A safety check took any open over 12 seconds for a stuck one and started it again; a 50-layer drawing took 43 seconds instead of 20.',
+      'Large drawings also open about 2 seconds sooner.',
+    ],
+  },
+  {
+    version: '0.199.7',
+    date: '2026-10-10',
+    title: 'Layer styles without the wait',
+    items: [
+      'Drawings with layer styles open quickly, and turning on your first style no longer freezes the app for several seconds on some computers.',
+      'Styles look exactly as before.',
+    ],
+  },
+  {
+    version: '0.199.6',
+    date: '2026-10-10',
+    title: 'No more browser pop-ups',
+    items: [
+      'Deleting a palette and saving a selection now use HappyPaint’s own boxes, like Rename and Delete in the gallery. The browser’s pop-ups could be switched off, and then these did nothing.',
+    ],
+  },
+  {
+    version: '0.199.5',
+    date: '2026-10-10',
+    title: 'Drawings open in a blink',
+    items: [
+      'Opening or creating a drawing is much faster: under half a second where it took up to 13 seconds on some computers.',
+      'Drawings with layer styles still take a few seconds on those computers the first time the styles draw.',
+    ],
+  },
+  {
+    version: '0.199.4',
+    date: '2026-10-10',
+    title: 'What’s new is up to date',
+    items: [
+      'This list now always includes the version you are running. 0.199.3 had shipped without its entry.',
+    ],
+  },
+  {
+    version: '0.199.3',
+    date: '2026-10-10',
+    title: 'Rename and Delete that always answer',
+    items: [
+      'Renaming or deleting a drawing in the gallery now opens HappyPaint’s own box. The browser’s pop-ups could be switched off, and then the buttons did nothing.',
+      'Delete starts on Cancel, so a stray Enter can’t delete a drawing.',
+      'New Manual button in the Help dialog (?) opens the full manual in a new tab, next to your drawing.',
+    ],
+  },
+  {
+    version: '0.199.2',
+    date: '2026-10-09',
+    title: 'Wet-on-Wet Live feathers again',
+    items: [
+      'Wet-on-Wet Live strokes wet the paper around themselves, so their colour feathers out softly instead of stopping at a crisp edge.',
+      'New Halo slider for every Live brush (brush panel → Fluid): how far the water reaches past the colour.',
+    ],
+  },
+  {
+    version: '0.199.1',
+    date: '2026-10-09',
+    title: 'One watercolour for every drawing',
+    items: [
+      'Every drawing now paints with the new watercolour behaviour, including ones made before 0.199.',
+    ],
+  },
+  {
+    version: '0.199.0',
+    date: '2026-10-09',
+    title: 'Watercolour that behaves like paper',
+    items: [
+      'Live watercolour now acts like real paper: on dry paper a stroke stays where you put it and dries with a crisp edge, and on wet paper colour flows and blooms softly.',
+      'Tip the canvas and a very wet stroke still runs downhill.',
+    ],
+  },
+  {
+    version: '0.198.2',
+    date: '2026-10-08',
+    title: 'Papers with character',
+    items: [
+      'The handmade and recycled papers now look the part: Khadi shows its cotton fibres and dark inclusions, Washi its long silky fibres, Kraft its streaks and flecks, and most sheets a gentle cloudy tone.',
+    ],
+  },
+  {
+    version: '0.198.1',
+    date: '2026-10-08',
+    title: 'Wet-in-wet with a water wash',
+    items: [
+      'Wash → Water only: wet an area with clear water, then paint into it with a Live watercolour brush. The colour blooms out softly across the wet area and stops at its edge.',
+      'Colour washes now flow more naturally inside their area while they dry.',
+    ],
+  },
+  {
+    version: '0.198.0',
+    date: '2026-10-08',
+    title: 'Wash fill',
+    items: [
+      'Fill tool → Wash: tap an area and a live watercolour wash spreads out from where you tapped, flows around anything in the way, then blooms, granulates into the paper and dries.',
+      'The wash stays inside your line art, while it is wet and after it dries. Tap an empty layer above the lines: it finds the area in everything you can see.',
+      'Water, Pigment, Graded (fades out across the area), Soft edge and Speed shape it.',
+    ],
+  },
+  {
+    version: '0.197.0',
+    date: '2026-10-08',
+    title: 'Ten real papers',
+    items: [
+      'Pick your paper from swatches: Cold Press, Hot Press, Rough, Khadi, Washi, Laid, Canvas, Toned Sand, Kraft and Student, plus Smooth and Linen. Each swatch shows how a wash sits in its tooth.',
+      'Papers are sized in millimetres, so a sheet looks the same at any resolution, and each one changes how pencil bites and how watercolour granulates.',
+      'Picking a paper sets the Background to its colour (Kraft is brown, Toned Sand is tan). Document properties can apply it to an existing drawing.',
+      'Fixed: in 16-bit drawings a coloured Background came out lighter than the colour you picked, and layer thumbnails looked darker than the canvas.',
+    ],
+  },
+  {
+    version: '0.196.8',
+    date: '2026-10-08',
+    title: 'Photoshop style libraries',
+    items: [
+      'Import your Photoshop styles: Layer Style ▸ Styles ▸ Import Photoshop styles (.asl) adds every style in the library to yours.',
+      'Effects can now use Color, Hue, Saturation and Luminosity, so a Color Overlay can recolour art and keep its shading.',
+    ],
+  },
+  {
+    version: '0.196.7',
+    date: '2026-10-08',
+    title: 'Saved layer styles',
+    items: [
+      'Layer Style has a Styles page: apply Sticker, Ink Outline, Soft Shadow, Neon, Embossed or Gold in one click.',
+      'Save any style you make with New Style and reuse it in every drawing.',
+    ],
+  },
+  {
+    version: '0.196.6',
+    date: '2026-10-08',
+    title: 'Two strokes, and Global Light',
+    items: [
+      'Press + beside Stroke, Drop Shadow, Inner Shadow or an Overlay to add another: a white stroke inside a dark one, or two shadows at once.',
+      'Use Global Light ties shadows and bevels to one light: turn one and every linked effect in the drawing turns with it.',
+    ],
+  },
+  {
+    version: '0.196.5',
+    date: '2026-10-08',
+    title: 'Layer styles in Photoshop files',
+    items: [
+      'Exporting to PSD keeps your layer styles as live Photoshop effects you can edit there.',
+      'Opening a PSD brings its layer effects in as editable styles: strokes, shadows, glows, bevels, satin and overlays.',
+    ],
+  },
+  {
+    version: '0.196.4',
+    date: '2026-10-08',
+    title: 'Layer styles on groups',
+    items: [
+      'Give a whole group one outline or shadow: Blending options now works on groups, styling everything inside as one picture.',
+      'Inherit-alpha layers can have layer styles too.',
+    ],
+  },
+  {
+    version: '0.196.3',
+    date: '2026-10-08',
+    title: 'Blend modes for layer effects',
+    items: [
+      'Each layer effect now has its own blend mode: a Multiply shadow darkens a coloured background, a Screen glow brightens it.',
+      'New shadows start on Multiply and glows on Screen, as in Photoshop. Effects you made earlier keep their look.',
+    ],
+  },
+  {
+    version: '0.196.2',
+    date: '2026-10-08',
+    title: 'Satin and Pattern Overlay',
+    items: [
+      'Satin adds a silky sheen inside a shape; shape its bands with the same Contour curves as Bevel & Emboss.',
+      'Pattern Overlay fills a layer with dots, brick, weave and more, in two colours of your choice.',
+      'Blending Options now has every effect from Photoshop’s Layer Style list.',
+    ],
+  },
+  {
+    version: '0.196.1',
+    date: '2026-10-08',
+    title: 'Bevel & Emboss',
+    items: [
+      'Bevel & Emboss is now a layer style: Inner and Outer Bevel, Emboss and Pillow Emboss, with your own light angle, highlight and shadow.',
+      'Shape the slope with a Contour (Ring, Cone, Gaussian…) and press a pattern into it with Texture.',
+      'It replaces the Bevel slider under the Layers panel; Layer ⋯ ▸ Remove relief clears a bevel made the old way.',
+    ],
+  },
+  {
+    version: '0.196.0',
+    date: '2026-10-08',
+    title: 'Layer styles',
+    items: [
+      'Blending Options for any layer (Layer ⋯ ▸ Blending options…): Stroke, Drop and Inner Shadow, Outer and Inner Glow, Color and Gradient Overlay, and Fill opacity.',
+      'The effects follow your art: paint, erase or move the layer and its outline and shadow move with it. Change or remove them any time, or click the fx badge to reopen them.',
+      'Copy a layer style and paste it onto other layers to give a whole sheet the same outline.',
+    ],
+  },
+  {
+    version: '0.195.4',
+    date: '2026-10-08',
+    title: 'Brush angle at hand',
+    items: [
+      'Angle now sits in the top strip next to Size and Opacity: drag the little dial to turn the brush tip (Shift snaps to 15°, double-click resets), or type a number.',
+      'Shift+[ and Shift+] turn the tip 15° at a time while you paint, with the turned nib shown on the canvas.',
+    ],
+  },
+  {
+    version: '0.195.3',
+    date: '2026-10-08',
+    title: 'Live watercolor takes the brush tip',
+    items: [
+      'Live watercolor brushes now paint with their own tip. A Bristle or Chalk tip, a flattened Roundness or an Angle shapes the wet marks, and the tip turns with the stroke when the brush is set to follow direction.',
+      'On textured paper, live washes now granulate into the valleys of the paper instead of onto its ridges, as real pigment does.',
+    ],
+  },
+  {
+    version: '0.195.2',
+    date: '2026-10-08',
+    title: 'Live watercolor feels more like a real brush',
+    items: [
+      'Live watercolor brushes run out on a long stroke: the wash narrows, then turns into a dry brush that catches only the ridges of a textured paper. Press harder to reach the valleys; start a new stroke to reload.',
+      'A single tap now leaves a proper wet dab instead of a speck, and going over the same spot no longer floods it.',
+      'Wet paper looks a shade darker while it is damp, so you can see what is still workable.',
+    ],
+  },
+  {
+    version: '0.195.1',
+    date: '2026-10-07',
+    title: 'Transform fix',
+    items: [
+      'Opening a transform on a soft or feathered selection and committing it without moving anything no longer fades the selected area.',
+    ],
+  },
+  {
+    version: '0.195.0',
+    date: '2026-10-07',
+    title: 'Soft selection',
+    items: [
+      'Selections can now be soft: a pixel can be partly selected, as in Photoshop and Krita. Fills, copies, clears and strokes act in proportion.',
+      'Ctrl/⌘-click a layer to select it by its opacity, so faint brush edges stay faint when you copy or fill them.',
+      'Ctrl/⌘-click a layer mask to load its greys as a selection, with Shift to add, Alt to subtract and Shift+Alt to intersect.',
+    ],
+  },
+  {
+    version: '0.194.0',
+    date: '2026-10-07',
+    title: 'Saved selections and Sample all layers',
+    items: [
+      'Save a selection under a name and load it back any time, alone or combined with the current one. Saved selections stay with the document.',
+      'The Magic Wand can now Sample all layers, selecting by the picture as you see it.',
+    ],
+  },
+  {
+    version: '0.193.0',
+    date: '2026-10-07',
+    title: 'Photoshop round trips keep adjustments and fills',
+    items: [
+      'PSD export and import now keep Levels, Curves, Hue/Saturation, Brightness/Contrast, Gradient Map, Invert, Posterize and Threshold as live adjustment layers.',
+      'Solid Color and Gradient fill layers stay editable through Photoshop too.',
+      'Layer masks on adjustment and fill layers are no longer lost when opening a PSD, and switched-off masks stay off.',
+    ],
+  },
+  {
+    version: '0.192.0',
+    date: '2026-10-07',
+    title: 'Canvas scrollbars',
+    items: [
+      'Scrollbars along the canvas show where you are when zoomed in: drag one to pan, or click its track to jump.',
+      'They work at any rotation and can be turned off in View → Scrollbars.',
+    ],
+  },
+  {
+    version: '0.191.0',
+    date: '2026-10-07',
+    title: 'Solid Color and Pattern fill layers',
+    items: [
+      'New fill layers: Solid Color, and Pattern with eight built-in patterns in your colours, or your own image as the tile.',
+      'Scale, angle and a draggable origin let you set the pattern exactly; it stays editable until you merge it down.',
+      'Undo now works after changing a colour or curve on an adjustment layer.',
+    ],
+  },
+  {
+    version: '0.190.0',
+    date: '2026-10-07',
+    title: 'Floating panels dock into each other',
+    items: [
+      'Drop a floating panel on another floating panel\u2019s title bar and they become one window with tabs.',
+      'Drag a tab out to float it alone again; move, fold or resize the group like any panel, and it is remembered next time.',
+    ],
+  },
+  {
+    version: '0.189.0',
+    date: '2026-10-07',
+    title: 'Properties panel',
+    items: [
+      'Adjustment-layer settings now open in their own Properties panel, so the Layers panel keeps its room for your layers.',
+      'It opens when you add an adjustment layer, from Edit settings… in the Layers panel, from the View menu, or by double-clicking the layer\u2019s thumbnail. Float it or dock it like any panel.',
+      'Keyboard changes to adjustment sliders can now be undone.',
+    ],
+  },
+  {
+    version: '0.188.0',
+    date: '2026-10-07',
+    title: 'Gradient shapes, stops and fill layers',
+    items: [
+      'The Gradient tool now paints Linear, Radial, Angle, Reflected and Diamond gradients.',
+      'Its colours live in the Colour panel while the tool is active: add, move and delete stops, slide midpoints, and give each stop its own opacity.',
+      'Gradient fill layers: switch the tool to Fill layer and drag, and the gradient stays editable. Drag its ends on the canvas or change its colours any time.',
+      'Save your own gradient presets next to the built-in Foreground to Transparent and Foreground to Background.',
+    ],
+  },
+  {
+    version: '0.187.3',
+    date: '2026-10-05',
+    title: 'Off-canvas art comes back whole',
+    items: [
+      'Moving a layer back onto the canvas brings all of it back, not just the part that had been off the edge.',
+      'Layer options stay visible for layers nested inside groups within groups.',
+    ],
+  },
+  {
+    version: '0.187.2',
+    date: '2026-10-04',
+    title: 'Brush panel back on screen',
+    items: [
+      'The Brush settings panel opens fully on screen again instead of hanging off the left edge.',
+      'With rulers on, the tool strip steps clear of them so the numbers stay readable.',
+    ],
+  },
+  {
+    version: '0.187.1',
+    date: '2026-10-04',
+    title: 'Rulers that stay put, panels that fold',
+    items: [
+      'Rulers now stay on the edges of the workspace however far you zoom in, and show where you are in the drawing, so you can pull out a guide at an exact measurement without zooming out first. Drag a guide back onto a ruler to delete it.',
+      'Floating panels fold to just their title bar: tap the chevron or double-click the title. Do it again to open the panel at its old size.',
+    ],
+  },
+  {
+    version: '0.186.1',
+    date: '2026-09-29',
+    title: 'Back on the web',
+    items: [
+      'The website had been stuck on an older version since 24 September. It now updates again, so everything below — including the fix for drawings reopening cropped — is live.',
+    ],
+  },
+  {
+    version: '0.186.0',
+    date: '2026-09-29',
+    title: 'Smart filters',
+    items: [
+      'Keep a filter live instead of baking it: set it up, then press Smart Filter. It’s listed under the layer and the pixels stay untouched.',
+      'Click a smart filter to change its settings, use the eye to hide it, the arrows to reorder, ✕ to delete — any time.',
+      'Keep painting on the layer: your strokes get the filters too.',
+      'Layer ⋯ ▸ Bake smart filters when you want the result as pixels.',
+    ],
+  },
+  {
+    version: '0.185.1',
+    date: '2026-09-29',
+    title: 'No more cropped drawings',
+    items: [
+      'Fixed: switching between drawings of different sizes could save one with the other’s size, so it opened cropped. Each drawing now always keeps its own size.',
+      'A drawing already saved at the wrong size opens whole again, as long as it hasn’t been saved since it was cropped.',
+      'Fixed: a DPI or paper change no longer carries over into the next drawing you open.',
+    ],
+  },
+  {
+    version: '0.185.0',
+    date: '2026-09-29',
+    title: 'Pen: Shape, Path, Pixels and the path menu',
+    items: [
+      'The Pen has Photoshop’s Shape / Path / Pixels choice. Path makes a bare, editable outline; Pixels paints the path straight onto your layer.',
+      'Right-click with the Pen (or Path ▾): Make Selection, Fill Path, Stroke Path, Create Vector Mask, Free Transform Path and Delete Path.',
+      'Stroke Path traces the path with the Brush, Eraser, Smudge or Mixer — tick Simulate Pressure for tapered ends.',
+      'Moving, scaling, rotating or flipping a path layer keeps it an editable path instead of turning it into pixels.',
+      'Paths drawn with a scattered or jittery brush no longer change their look every time you edit them.',
+    ],
+  },
+  {
+    version: '0.184.0',
+    date: '2026-09-29',
+    title: 'Copy layers, safer switching, fixes',
+    items: [
+      'Copy a selection onto its own layer in one step: Ctrl+J, or the new buttons on the selection strip (Shift+Ctrl+J cuts it there). Copy and Paste are on the strip too.',
+      'Copy layer and Copy group in the layer menu keep everything — blend mode, mask, every layer inside a folder — and paste into this or another drawing.',
+      'A clipped adjustment layer now works right out to soft brush edges, and a clipped blur stays inside its layer.',
+      'Add Noise is truly random now — no more diagonal pattern on big canvases. Textured brushes can shift their texture per stroke (Random, in the grain settings).',
+      'Switching drawings saves the one you leave first, wet paint included, so the last few seconds of work are never cut off.',
+      'Saved canvas sizes can be named and renamed.',
+    ],
+  },
+  {
+    version: '0.183.0',
+    date: '2026-09-24',
+    title: 'Load the Mixer from the canvas',
+    items: [
+      'Alt-click with the Mixer brush to load it with the whole area under the brush, not one colour. Sample a gradient and your stroke paints the gradient back.',
+      'No keyboard? Press the swatch in the Mixer strip, then tap the canvas. The swatch shows what the brush is holding; pick a colour or Clean to unload it.',
+    ],
+  },
+  {
+    version: '0.182.1',
+    date: '2026-09-24',
+    title: 'Mixer presets, Trim preview, orientation',
+    items: [
+      'The Mixer brush has Photoshop’s presets — Dry, Moist, Wet and Very Wet, each with a light and heavy variant — one pick sets Wet, Load and Mix.',
+      'Trim to artwork now shows the crop first: adjust the edges if you like, then ✓ to apply or ✕ to cancel.',
+      'New drawing has Portrait and Landscape buttons.',
+    ],
+  },
+  {
+    version: '0.182.0',
+    date: '2026-09-22',
+    title: 'Mixer brush',
+    items: [
+      'New Mixer brush (Shift+B), like Photoshop’s: it paints your colour and picks up the colour on the canvas, mixing them as you drag. Set Wet, Load and Mix in the tool strip.',
+      'Keep colour lets the brush hold what it picked up into the next stroke. Clean it, or pick a new colour, to load fresh paint.',
+    ],
+  },
+  {
+    version: '0.181.3',
+    date: '2026-09-22',
+    title: 'Smudge with your brush',
+    items: [
+      'Smudge now uses its brush: soft brushes blend softly, hard brushes drag a crisp edge, and textured brushes leave their texture in the smear. Smudge keeps its own brush, so your painting brush stays put.',
+      'Pen pressure now works through the whole stroke on Smudge and on wet brushes.',
+    ],
+  },
+  {
+    version: '0.181.2',
+    date: '2026-09-22',
+    title: 'Adjustments by category',
+    items: [
+      'The Adjustments menus now open on categories (Color, Blur, Distort, Stylize…). Hover or tap one to see its effects, the way Photoshop’s Filter menu works.',
+      'Your last few effects sit under Recent at the top, one click away.',
+    ],
+  },
+  {
+    version: '0.181.1',
+    date: '2026-09-22',
+    title: 'Much deeper undo on real paintings',
+    items: [
+      'Undo goes much further back on a finished painting: each step now keeps only the pixels it changed, about a fifth of the memory for a normal stroke.',
+      'Settings → History shows how many steps are held and how much memory they use, and warns you if memory has started dropping old steps.',
+    ],
+  },
+  {
+    version: '0.180.1',
+    date: '2026-09-18',
+    title: 'Flatten and turn any brush tip',
+    items: [
+      'New Angle and Roundness under Tip: flatten Round into a calligraphy nib or Square into a chisel, and turn it to any angle. Thick-and-thin strokes now work with a mouse too.',
+      'A flattened brush keeps its long side at your brush Size, and its thin hairlines stay solid.',
+      'The brush cursor shows the flattened, turned nib before you paint.',
+    ],
+  },
+  {
+    version: '0.179.0',
+    date: '2026-09-12',
+    title: 'Groups that behave like folders',
+    items: [
+      'Groups go inside groups. A Character folder can hold a Head folder holding Line art, Flats and Shading — nest as deep as the drawing needs.',
+      'Duplicate a whole group in one go: ⋯ ▸ Duplicate group copies every layer, mask and nested folder inside it, as a single undo step.',
+      'A clipping mask can clip to a GROUP, not just one layer — shade or glaze a character built from a folder of parts without merging it first.',
+    ],
+  },
+  {
+    version: '0.178.0',
+    date: '2026-09-10',
+    title: 'Tidy a big layer stack',
+    items: [
+      'Groups collapse \u2014 tap the chevron on a group row to fold it away. It stays folded when you reopen the drawing.',
+      'Colour-label any layer or group: right-click a row and pick from the swatch strip. With several rows selected, the multi-select bar colours the whole set at once.',
+      'Fixed: layer thumbnails now match your canvas shape \u2014 a portrait page no longer looks squashed.',
+      'Fixed: renaming, locking, hiding or fading a layer is now saved even if you don\u2019t paint afterwards.',
+    ],
+  },
+  {
+    version: '0.176.4',
+    date: '2026-09-03',
+    title: 'About HappyPaint',
+    items: [
+      'A proper About box \u2014 the version, who built HappyPaint, the licence, and the artists whose paintings put it through real work.',
+      'Open it from the gallery footer, the View menu, or the About button in Shortcuts & gestures.',
+    ],
+  },
+  {
+    version: '0.173.3',
+    date: '2026-09-01',
+    title: 'Gradients between your two colours',
+    items: [
+      'The Gradient tool can now ramp from the foreground colour to the background one, not just fade a single colour out \u2014 and X flips the ramp.',
+      'A Reverse button paints the gradient the other way round without re-dragging it.',
+    ],
+  },
+  {
+    version: '0.173.2',
+    date: '2026-09-01',
+    title: 'Fill with a colour',
+    items: [
+      'Alt+Backspace fills your selection with the foreground colour, Ctrl/\u2318+Backspace with the background \u2014 the whole layer if nothing is selected.',
+      'Growing the canvas no longer has to expose transparency: pick Background, Foreground, White or Black under "New area" when you resize.',
+    ],
+  },
+  {
+    version: '0.173.0',
+    date: '2026-09-01',
+    title: 'Canvas size, selection modes, foreground & background',
+    items: [
+      'Resize the canvas without starting over: File \u25b8 Canvas size lets you type a size, drag the canvas edges on screen, or trim the canvas to fit your artwork \u2014 one undo step, nothing resampled.',
+      'Every selection tool now has New \u00b7 Add \u00b7 Subtract \u00b7 Intersect buttons, so you can build a selection out of pieces with a pen alone. Shift and Alt still work.',
+      'Foreground and background colours are back where you expect them: X swaps the pair, D resets it to black on white, and the little swatches do the same by tap.',
+    ],
+  },
+  {
+    version: '0.171.0',
+    date: '2026-08-28',
+    title: 'Rulers, guides and measure',
+    items: [
+      'Shift+R puts rulers along the top and left edges of your drawing — in pixels, centimetres or inches.',
+      'Drag from a ruler onto the canvas to pull out a guide. Strokes and pen anchors snap to it, so lining things up stops being a matter of squinting.',
+      'Guides go at any angle, not just across and down: Shift+G, then draw one along your drag, or Alt+drag one already there to swing it. Hold Shift for 15° steps and watch the angle in the status bar.',
+      'Shift+G also moves guides around; drag one off the drawing to throw it away. Shift+D measures: drag, and the status bar gives you the distance and the angle.',
+      'The rulers turn with the canvas, so after you rotate the paper they still measure the paper — not the screen.',
+      'All of it is saved with the drawing. So is your grid, symmetry and perspective setup, which used to vanish every time you closed a drawing.',
+      'Ctrl/⌘+Z undoes guide changes too — a nudge, a delete, a Clear — and a whole drag counts as one step.',
+    ],
+  },
+  {
+    version: '0.170.8',
+    date: '2026-08-28',
+    title: 'Tabs are on by default',
+    items: [
+      'The strip of open drawings above the canvas is on for everyone now — it was there since v0.169.0, but behind a setting nobody had reason to find.',
+      'Which means copying a layer from one drawing into another is a couple of keystrokes away by default: Ctrl/⌘+C, click the other tab, Ctrl/⌘+V.',
+      'Not for you? Settings → Documents → "Open documents in tabs" turns the strip off, and it stays off.',
+    ],
+  },
+  {
+    version: '0.170.0',
+    date: '2026-08-28',
+    title: 'Several drawings open at once',
+    items: [
+      'Turn on Settings → Documents → "Open documents in tabs" and a strip appears above the canvas — keep a few drawings open and click between them instead of going back to the gallery.',
+      'Copy in one drawing, switch, paste in another: it arrives as a new layer. Copying between files was the point of the whole thing.',
+      'Only the drawing you are looking at is loaded, so the rest cost nothing to keep open. Switching takes about half a second, and the undo history of the one you leave does not come with you.',
+      'Also fixed, and worth knowing: moving between two drawings in one session used to save the one you left over the one you opened. That is gone.',
+    ],
+  },
+  {
+    version: '0.168.0',
+    date: '2026-08-28',
+    title: 'Move several layers as one',
+    items: [
+      'Pick a few layers in the panel, press V, and the Move tool takes all of them — drag, scale, rotate, flip, distort or warp them together.',
+      'They stay separate layers the whole time. Nothing is flattened, and one undo puts the lot back.',
+      'Hidden and locked layers sit it out, so a locked background stays where you put it. Select a group and its contents move.',
+    ],
+  },
+  {
+    version: '0.167.0',
+    date: '2026-08-28',
+    title: 'Find a layer in a forty-layer file',
+    items: [
+      'The magnifier in the Layers header opens a search box — type part of a name and the list narrows to it.',
+      'The funnel beside it filters by what a layer is (paint, text, vector path, adjustment, group, has a mask) and what has been done to it (locked, hidden, clipped, alpha locked, masked, a blend mode other than Normal, selected).',
+      'A group shows up whenever it matches or anything inside it does, so you never lose a layer behind a closed folder.',
+    ],
+  },
+  {
+    version: '0.166.0',
+    date: '2026-08-28',
+    title: 'Work on several layers at once',
+    items: [
+      'Ctrl/⌘-click layer rows to pick out a few, or Shift-click to take everything in between. On a tablet, swipe a row right as before.',
+      'The bar above the list then acts on all of them: group, merge, duplicate, lock, hide or delete — and one undo puts it all back.',
+      'Drag any selected row by its grip and the whole set moves together, keeping its order.',
+    ],
+  },
+  {
+    version: '0.163.0',
+    date: '2026-08-17',
+    title: 'Build a real exposure sheet',
+    items: [
+      '+ Track adds a row, so you can finally have a line track over a colour track over a background — each with its own timing.',
+      'Drag a drawing along its row to retime it: slide it later to open a gap, or pull it back. A tap still just selects it.',
+      'Also fixed: the tool strip and its docked rail now start below the header instead of tucking under it.',
+    ],
+  },
+  {
+    version: '0.162.0',
+    date: '2026-08-16',
+    title: 'The timeline becomes an exposure sheet',
+    items: [
+      'Convert your frames into a track and the timeline turns into a grid: rows are tracks, columns are frames of time, and a cell is as wide as the drawing is held.',
+      'Gaps are allowed, which is the point — a colour track can hold still under a line track that changes every frame.',
+      'Tap a cell to pick that drawing and that moment; tap a row name to switch tracks without leaving the column you are on.',
+      'Also fixed: dragging the left tool panel could park it on top of the header.',
+    ],
+  },
+  {
+    version: '0.161.0',
+    date: '2026-08-16',
+    title: 'Out of pegs — move the onion skin, not the drawing',
+    items: [
+      'Slide, turn or resize an onion skin without moving the drawing it came from, the way you would pull the paper under your hand to keep a head turn on model.',
+      'Turn on Out of pegs in the onion panel, pick a ghost, then drag the canvas. Rotate and Scale are there too, and Reset puts everything back exactly — nothing was ever moved for real.',
+      'The offsets are saved with your drawing.',
+    ],
+  },
+  {
+    version: '0.160.0',
+    date: '2026-08-16',
+    title: 'Onion skins you can tune',
+    items: [
+      'Mute a single ghost frame: the onion panel has a pip per neighbour (−3 … +3), so you can drop one muddy drawing out of the view and keep the rest.',
+      'Up to eight neighbours each way, in colours you choose — or turn Tint off and see the neighbouring drawings in their own colours to check your light and shadow.',
+      'Draw the ghosts in front of the current frame when your drawing is too dark to see them through, and have them hide while you scrub the timeline.',
+      'Fixed: autosave could fail once you muted a neighbour — please update if you are on 0.159.0.',
+    ],
+  },
+  {
+    version: '0.159.0',
+    date: '2026-08-16',
+    title: 'Markers, and playing just the bit you are working on',
+    items: [
+      'Drop markers on the timeline (Shift + M) to label your key poses or beats, give them names and colours, and flip straight from one to the next with Alt + , and Alt + .',
+      'Mark in and mark out (Shift + I / Shift + O) to loop just a section while you work on it — the rest of the timeline is hatched out, and play always starts inside the range.',
+      'Markers and the play range are saved with the drawing.',
+    ],
+  },
+  {
+    version: '0.158.0',
+    date: '2026-08-16',
+    title: 'A timeline you can scrub — and bulk retiming',
+    items: [
+      'The animation bar now has a ruler: one cell per frame of time, so a frame you hold for six is six cells wide. Drag it to scrub anywhere in the animation.',
+      'Select a range of frames (the ☑ button, or Shift-tap) and retime them together: set their duration, split a long exposure into shorter sheets without changing the total timing, or drop in-betweens between them to draw into.',
+      'Tap the frame count to read the timeline in seconds instead of frames — handy for timing an animatic.',
+    ],
+  },
+  {
+    version: '0.157.1',
+    date: '2026-08-16',
+    title: 'Flip through your frames — and draw while it plays',
+    items: [
+      'Animation now has the keys you actually use: , and . flip a frame back and forward, < and > jump to the ends, K plays and pauses, N adds a frame, O toggles onion skins, Shift + A opens animation mode. Rebind any of them in Settings.',
+      'You always paint on the frame you are looking at — playback included. Leave it playing and dab as the frames go by to animate rain, sparks or speed lines.',
+      'No more painting into thin air: picking a frame’s layer in the Layers panel moves the playhead to it, and the playhead moves the selection back.',
+      '+ now adds a frame right after the one you are on, instead of at the end.',
+    ],
+  },
+  {
+    version: '0.155.0',
+    date: '2026-08-07',
+    title: 'Exports keep your paper — and a print preview you can trust',
+    items: [
+      'PNG, JPEG, TIFF, PPM and PSD exports now carry the surface you painted on: the paper’s tooth and any impasto relief are in the file, so a Rough or Linen drawing no longer flattens out (and unpainted pits stop reading as white speckle).',
+      'Print preview leaves printable colour alone. A muted sky or a skin tone now proofs to itself; only colours the press genuinely cannot reach shift — so when something dulls, that is real information.',
+      'New: View → Non-printable colours flags in red exactly what the press cannot reproduce, at ΔE 5 or a stricter ΔE 2.',
+      'Simulate paper white and Simulate black ink are now yours to choose, under Print preview — off by default, so the preview is no longer washed out by the stock’s tint.',
+      'Load your press .icc straight from View → Print preview → Press, not just the export dialog. The CMYK TIFF separates through the same press you proofed with, keeps black out of the light tones, and stays within a 300% ink limit.',
+    ],
+  },
+  {
+    version: '0.153.1',
+    date: '2026-08-04',
+    title: 'New drawing, made for print too',
+    items: [
+      'Size presets are now split into Print (A4, A5, A3, Letter, Legal, Tabloid, 5 × 7, 8 × 10) and Screen (HD, 4K, Square, Social, Phone) — and each one tells you its pixel size and its DPI.',
+      'Save your own sizes: set a width, height and DPI, press “+ Save”, and it is waiting for you next time.',
+      'Pixels, centimetres and inches are all shown at once, and ⇄ swaps width and height for landscape.',
+    ],
+  },
+  {
+    version: '0.153.0',
+    date: '2026-08-04',
+    title: 'Paper you can draw into',
+    items: [
+      'Your pencil now catches the paper. Draw on Rough and the stroke breaks over the ridges like real cold-press; on Fine grain it only whispers; on Smooth nothing changes.',
+      'Keep going over the same spot and the graphite works into the tooth, just like the real thing — no permanent white specks.',
+      'Erasing is untouched: one pass still clears completely, whatever paper you are on.',
+    ],
+  },
+  {
+    version: '0.152.0',
+    date: '2026-08-04',
+    title: 'Paper you can see',
+    items: [
+      'Pick Linen or Canvas and you can actually see the weave — the paper is now a lit surface on the canvas, not just something wet paint reacts to. It scales as you zoom, and Smooth stays perfectly flat.',
+      'The brush library follows your tool: with the eraser active it shows your erasers and says so. Tap “All brushes” for the full set — any brush still works as an eraser.',
+      'Three more erasers: Square Hard (clears into a corner), Square Soft, and Spatter for distressing an edge.',
+      'Choose your brush cursor in Settings — ring, crosshair, both or a dot, in your paint colour if you like, at the thickness you like.',
+      'Fixed: autosave could stop working after you adjusted a brush (a bug introduced in 0.151.0). If you are on 0.151.0, please update.',
+    ],
+  },
+  {
+    version: '0.151.0',
+    date: '2026-08-03',
+    title: 'The eraser is its own tool',
+    items: [
+      'Real erasers: a new Eraser category in the brush library — Hard (clears in one pass), Soft (feathered) and Textured (lifts tone like a kneaded eraser).',
+      'The eraser keeps its own brush. Pick a proper eraser while erasing and your brush tool is untouched — no more switching back to the pencil after every erase.',
+      'Pick up the eraser for the first time and you get Hard Eraser, not whatever you were painting with. Any brush still works as an eraser if you want its texture — it just stays on the eraser.',
+      'The Canvas/Screen brush setting is now called “Brush size follows” and explains, on screen, what changes when you zoom.',
+    ],
+  },
+  {
+    version: '0.150.1',
+    date: '2026-08-03',
+    title: 'Colour mode in plain sight',
+    items: [
+      'The New drawing dialog now tells you the colour mode: RGB (sRGB). If you are heading to print, it points you at View → Print preview (CMYK proof) and Export → TIFF (CMYK), which takes your own press .icc profile.',
+      'Document properties shows the same, for a drawing you already have open.',
+      '“Paper” is now labelled “Paper (wet media)” — it changes how watercolour spreads, dries and granulates, and is not a visible canvas texture. Picking Linen no longer looks like nothing happened.',
+    ],
+  },
+  {
+    version: '0.150.0',
+    date: '2026-08-01',
+    title: 'Pan tool · the eraser keeps its own size & opacity',
+    items: [
+      'A new Pan (hand) tool: press H, or pick the hand in the toolbar, and drag to move the canvas around — with a mouse, a stylus or one finger.',
+      'Hold Space with any tool for a quick pan, then let go and carry on painting. A middle-mouse drag pans too.',
+      'Panning never touches your pixels, so it works on text and path layers as well.',
+      'The eraser now remembers its own size and opacity — take it big and opaque to wipe an area, and your brush comes back exactly as small and as soft as you left it (smudge keeps its own settings too).',
+    ],
+  },
+  {
+    version: '0.149.2',
+    date: '2026-07-29',
+    title: 'Tidier gallery, faster new drawing',
+    items: [
+      'Gallery thumbnails no longer look half-transparent — your drawing sits on a neutral card with a soft shadow, and the checkerboard shows only where the artwork really is see-through.',
+      'In the New drawing dialog the name is ready to type the moment it opens, and Enter creates the drawing from any field.',
+    ],
+  },
+  {
+    version: '0.149.1',
+    date: '2026-07-22',
+    title: 'Beta badge · no more blank flash',
+    items: [
+      'Opening or creating a drawing no longer flashes a blank page — you get the dragon loading screen, or the gallery simply stays put until the editor is ready.',
+      'HappyPaint now wears a “Beta” badge beside the logo.',
+    ],
+  },
+  {
+    version: '0.149.0',
+    date: '2026-07-21',
+    title: 'Open & export .ppm',
+    items: [
+      'Open .ppm / .pgm / .pbm / .pnm images — a format browsers can\u2019t show at all. Start a new drawing from one, drop it on the canvas, or add it as a layer with Insert image.',
+      'Export \u2192 PPM writes an uncompressed portable pixmap (binary or plain text) for graphics and computer-vision tooling.',
+      'The Export dialog no longer clips its format buttons on a tablet \u2014 they wrap into comfortable, touch-sized chips.',
+    ],
+  },
+  {
+    version: '0.147.7',
+    date: '2026-07-10',
+    title: 'The dragon comes alive',
+    items: [
+      'The loading dragon now gently breathes, flutters its wing, and drips a drop of pink paint — on the boot splash and the empty gallery.',
+      'Respects your system “reduce motion” setting: it holds still if you’ve asked for less animation.',
+    ],
+  },
+  {
+    version: '0.147.0',
+    date: '2026-07-06',
+    title: 'Nature & Fairy brushes',
+    items: [
+      'Two new built-in brush categories: Nature Outline (grass, foliage, botanical outlines) and Fairy (sprigs, leaves, sparkles).',
+      '49 natural-media brushes with real textured tips — no import needed.',
+    ],
+  },
+  {
+    version: '0.145.0',
+    date: '2026-07-06',
+    title: 'Thick oils + velocity',
+    items: [
+      'Thick oil (RGBA) paint brushes with real loaded-brush colour — bristle ridges, picked-up value, warm/cool hue break.',
+      'Velocity sensitivity: link size and opacity to stroke speed, so a mouse gets a natural taper without pen pressure.',
+      'Recolour a colour tip and search the brush settings to find any control fast (0.146.0).',
+    ],
+  },
+  {
+    version: '0.143.0',
+    date: '2026-07-05',
+    title: 'Impasto persists',
+    items: [
+      'Thick, light-catching impasto/oil relief is now saved with your document — no more going flat when you reopen.',
+      'Rename a drawing straight from the home page, without opening it.',
+    ],
+  },
+  {
+    version: '0.142.0',
+    date: '2026-07-05',
+    title: 'Procedural FX',
+    items: [
+      'New Generate group in the Adjustments (wand) menu: Clouds, Fog, Smoke, Nebula, Starfield and Lightning.',
+      'Live-preview panel with sliders, colours and a 🎲 re-roll — always non-destructive (a fresh layer), masked to your selection.',
+    ],
+  },
+  {
+    version: '0.141.0',
+    date: '2026-07-05',
+    title: 'Animation Assist',
+    items: [
+      'A Procreate-style flipbook built on the layer stack — each layer becomes a frame.',
+      'Scrub and play back, onion-skin neighbours, hold frames, and export to GIF, MP4, WebM, a PNG sequence, or a standalone HTML player.',
+    ],
+  },
+  {
+    version: '0.140.0',
+    date: '2026-07-05',
+    title: 'Rich text',
+    items: [
+      'Style individual characters in a text object — bold, italic, underline, strike, size and colour on just the selection.',
+      'A smoother text toolbar with a real colour picker.',
+    ],
+  },
+  {
+    version: '0.138.0',
+    date: '2026-07-05',
+    title: 'Named palettes',
+    items: [
+      'Organise colours into named palettes — rename, duplicate, import/export, and extract a palette from any photo.',
+      'A dockable Palettes panel, plus harmony companions (complementary, triadic, and more) in the picker.',
+    ],
+  },
+  {
+    version: '0.137.0',
+    date: '2026-07-05',
+    title: 'Press profiles',
+    items: [
+      'Soft-proof and separate through your printer’s own .icc profile for print-accurate colour.',
+      'Part of the print/CMYK pipeline: proof it on screen, tag it, and hand it off (0.134.0).',
+    ],
+  },
+  {
+    version: '0.136.0',
+    date: '2026-07-05',
+    title: 'Live oils',
+    items: [
+      'Paint that stays wet until you dry it — smear and blend into it, re-wet dried paint, and blow wet paint around.',
+      'Textured paper that the paint catches on.',
+    ],
+  },
+  {
+    version: '0.130.0',
+    date: '2026-07-03',
+    title: 'Dockable panels',
+    items: [
+      'Tear off the Layers and Brush panels and dock them where you like.',
+      'Import Photoshop (.abr) and Procreate (.brushset) brushes (0.129.0).',
+    ],
+  },
+];

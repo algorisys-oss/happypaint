@@ -1,0 +1,43 @@
+# Implementation Audit Trail
+
+## Feature: Commands & Tools Search Menu (Ctrl/Cmd + K)
+
+### What was discussed and decided
+- Implement a command palette modal opened with `Ctrl+K` (or `Cmd+K` on macOS) matching the YappyDraw reference design.
+- Search input with placeholder "Type a command or search...".
+- Categorized search results (`TOOLS`, `ACTIONS`, `FILE`, `LAYERS`, `SELECT`, `VIEW`, `ADJUSTMENTS`, `ANIMATION`, `PANELS`, `HELP`).
+- Active item highlighting in blue with high-contrast badge styling.
+- Keyboard navigation: Arrow Up/Down with auto-scroll, Enter to execute and close, Escape to close.
+- Seamless integration with HappyPaint's SolidJS stores, menu model, shortcuts registry, and theme system.
+
+### What was implemented
+- Added `commandPaletteOpen` state and `toggleCommandPalette()` in `ui-store.ts`.
+- Registered `toggle-command-palette` action with default `['ctrl+k']` in `keybindings.ts`.
+- Built `command-items.ts` with comprehensive catalog covering 18 tools, dozens of menu actions, 30+ adjustments, view commands, and search ranking algorithms.
+- Created `command-palette.tsx` SolidJS component and `command-palette.css` styling.
+- Bound global `Ctrl/Cmd+K` keydown listener in `editor.tsx` and mounted `<CommandPalette />`.
+- Inhibited canvas shortcuts in `paint-canvas.tsx` while palette is active.
+- Added menu bar entries in `Edit` and `Help` menus.
+- Documented in `help-dialog.tsx` and `/docs`.
+- Added unit tests in `command-palette.test.ts` and release notes for v0.204.9.
+
+### Files created or changed
+- `frontend/src/state/ui-store.ts` (Modified)
+- `frontend/src/input/keybindings.ts` (Modified)
+- `frontend/src/routes/editor.tsx` (Modified)
+- `frontend/src/components/canvas/paint-canvas.tsx` (Modified)
+- `frontend/src/components/menu-bar/menu-model.ts` (Modified)
+- `frontend/src/components/command-palette/command-items.ts` (Created)
+- `frontend/src/components/command-palette/command-palette.tsx` (Created)
+- `frontend/src/components/command-palette/command-palette.css` (Created)
+- `frontend/src/components/command-palette/command-palette.test.ts` (Created)
+- `frontend/src/components/help-dialog/help-dialog.tsx` (Modified)
+- `frontend/src/routes/docs.tsx` (Modified)
+- `frontend/package.json` (Modified)
+- `frontend/src/data/whats-new.ts` (Modified)
+- `release-notes/0.204.9.md` (Created)
+- `release-notes/README.md` (Modified)
+- `CHANGELOG.md` (Created)
+
+### Current status
+Complete & verified with clean build (`tsc -b && vite build`) and unit tests.

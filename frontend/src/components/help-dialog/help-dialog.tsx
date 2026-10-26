@@ -101,6 +101,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Drag a tab out', 'Tears that panel off again; the strip becomes a plain title bar at one panel'],
       ['Drag a floating panel’s edge or corner', 'Resizes it, and the size is remembered. The Color panel resizes in width and its picker grows to fill it; View ▸ Reset panel layout clears every size'],
       ['Ctrl + ,', 'Settings — shortcuts, brush ceiling, cursor, undo depth (also Edit ▸ Settings…)'],
+      ['Ctrl/⌘ + K', 'Command palette — search through all tools, filters and commands for quick access (also Edit ▸ Command palette…)'],
       ['Help ▸ About HappyPaint', 'Version, authorship and credits'],
     ],
   },

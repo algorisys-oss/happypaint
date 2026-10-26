@@ -18,6 +18,7 @@ import {
   toggleReference,
   toggleScrollbars,
   toggleSettings,
+  toggleCommandPalette,
   toggleSoftProof,
   toggleTheme,
   toggleToolbarOrientation,
@@ -243,6 +244,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       item('Clear', clearActiveLayer, { shortcut: key('delete') }),
       SEP,
       item('Settings…', () => toggleSettings(), { shortcut: keyFor('toggle-settings') }),
+      item('Command palette…', () => toggleCommandPalette(), { shortcut: keyFor('toggle-command-palette') }),
     ],
   };
 
@@ -421,6 +423,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
     id: 'help',
     label: 'Help',
     items: () => [
+      item('Command palette…', () => toggleCommandPalette(), { shortcut: keyFor('toggle-command-palette') }),
       item('Shortcuts & gestures', () => toggleHelp(), { shortcut: keyFor('toggle-help'), checked: uiState.helpOpen }),
       item('Take the tour', () => startTour()),
       item('Manual', ctx.openManual),
