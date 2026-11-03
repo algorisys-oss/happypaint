@@ -231,7 +231,7 @@ import {
 import { createSaveQueue } from '../../state/save-queue';
 import { actionForEvent, docBrushSize, settingsState } from '../../state/settings-store';
 import { registerActionRunner } from '../../state/action-runner';
-import type { ActionId } from '../../input/keybindings';
+import { type ActionId, browserZoomAction } from '../../input/keybindings';
 import {
   fitToView,
   panBy,
@@ -250,6 +250,7 @@ import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engi
 import { dragShape } from '../../engine/stroke/shape-tool';
 import { shapeContains, translateShape } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
+import type { StampPoint } from '../../engine/stroke/stroke';
 import {
   catmullRomAnchors,
   closestSegment,
@@ -260,6 +261,8 @@ import {
   moveAnchor,
   setHandle,
   toggleAnchorKind,
+  cutOutHandle,
+  setOutHandleOnly,
   simulatedPressure,
 } from '../../engine/stroke/bezier-path';
 import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
@@ -3758,6 +3761,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let penAnchors: PathAnchor[] = [];
     let penCursor: SelPoint | null = null; // rubber-band cursor (doc space)
     let penDragIdx = -1; // anchor whose out-handle is being dragged (pointer held), -1 = none
+    // The drag moves the out-handle alone (no mirrored in-handle): pressed on
+    // the anchor just drawn, as in Photoshop. Alt held mid-drag does the same.
+    let penOutOnly = false;
     // Phase 5 — Curvature mode: click-through points fitted to a smooth curve.
     let penCurvePoints: Pt[] = [];
     // Phase 4 — editing a committed path: which handle/anchor is being dragged,
@@ -3793,6 +3799,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       penCurvePoints = [];
       penCursor = null;
       penDragIdx = -1;
+      penOutOnly = false;
       penLastTapPt = null;
     };
     /** Is a new path being built right now (either mode)? */
@@ -4176,6 +4183,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         penCommit(false);
         return;
       }
+      // Press on the anchor just drawn (Alt optional, as in Photoshop) → cut its
+      // out-handle, so the next segment leaves it straight rather than carrying
+      // the curve on; dragging from there pulls a new out-handle on its own,
+      // leaving the curve already drawn alone. Before, this stacked a duplicate
+      // anchor on the same spot (artist round 32).
+      const lastIdx = penAnchors.length - 1;
+      const last = penAnchors[lastIdx];
+      if (last && Math.hypot(p.x - last.x, p.y - last.y) < 12 / viewportState.scale) {
+        penAnchors = cutOutHandle(penAnchors, lastIdx);
+        penDragIdx = lastIdx;
+        penOutOnly = true;
+        penCursor = { x: last.x, y: last.y };
+        markDirty();
+        return;
+      }
       penAnchors = [...penAnchors, { x: sp.x, y: sp.y, kind: 'corner' }];
       penDragIdx = penAnchors.length - 1; // a drag now curves this anchor
       penCursor = sp;
@@ -4225,9 +4247,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         oy = c.y;
       }
       // Drag = smooth anchor: out-handle follows the cursor, in-handle mirrors.
-      penAnchors = penAnchors.map((an, i) =>
-        i === penDragIdx ? { ...an, outX: ox, outY: oy, inX: -ox, inY: -oy, kind: 'smooth' as const } : an,
-      );
+      // From the last anchor, or with Alt held, the out-handle moves alone.
+      penAnchors =
+        penOutOnly || e.altKey
+          ? setOutHandleOnly(penAnchors, penDragIdx, ox, oy)
+          : penAnchors.map((an, i) =>
+              i === penDragIdx ? { ...an, outX: ox, outY: oy, inX: -ox, inY: -oy, kind: 'smooth' as const } : an,
+            );
       penCursor = p;
       markDirty();
     };
@@ -4241,6 +4267,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       penDragIdx = -1;
+      penOutOnly = false;
       markDirty();
     };
     const penBackspace = () => {
@@ -5200,6 +5227,34 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // L/R and T/B pole families) or straight radial lines through the centre. The
     // curve is fixed by the stroke's anchor; the family is chosen by drag direction. ──
     let perspArc: { origin: { x: number; y: number } } | null = null;
+    // ── Shift+click straight line (Photoshop) ──
+    // Brush / Eraser: Shift+press joins the end of the last stroke to the press
+    // with a straight line; dragging before release re-aims the end, and the
+    // line's own end is where the next Shift+click chains from. Smoothing, the
+    // stabilizer and taper are off for it, or the EMA would bow the line and
+    // stop it short of the press. Remembered per document — a point from another
+    // drawing means nothing here.
+    let strokeEndDoc: { x: number; y: number } | null = null; // pointer's latest point, this dry stroke
+    let lastStrokeEnd: { x: number; y: number; docId: string | null } | null = null;
+    let shiftLine: {
+      from: { x: number; y: number };
+      eb: ReturnType<typeof effectiveBrush>;
+      color: [number, number, number];
+      erase: boolean;
+      sym: ReturnType<typeof strokeSymmetry>;
+    } | null = null;
+    /** Re-stroke the Shift+click line out to `to` (one stroke, so one undo). */
+    const restrokeShiftLine = (to: StampPoint) => {
+      if (!shiftLine) return;
+      if (engine.strokeActive) engine.cancelStroke();
+      const { from, eb, color, erase, sym } = shiftLine;
+      // Both ends take the press's pressure and tilt: no time stamps, so speed
+      // dynamics see a steady line rather than a 0 ms jump.
+      const pen = { pressure: to.pressure, tiltX: to.tiltX, tiltY: to.tiltY, twist: to.twist };
+      engine.beginStroke({ x: from.x, y: from.y, ...pen }, eb, color, erase, sym);
+      if (engine.strokeActive) engine.continueStroke([{ x: to.x, y: to.y, ...pen }]);
+      strokeEndDoc = { x: to.x, y: to.y };
+    };
     const curvedPerspActive = () => {
       const p = guidesState.perspective;
       return p.enabled && p.curved && !p.editing && p.points.length >= 5;
@@ -5895,7 +5950,26 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           fp.x = n.x;
           fp.y = n.y;
         }
+        const prevEnd = lastStrokeEnd;
+        if (e.shiftKey && prevEnd && prevEnd.docId === documentState.documentId) {
+          resetShapeState();
+          shiftLine = {
+            from: { x: prevEnd.x, y: prevEnd.y },
+            // No taper either: the line continues the last stroke, and tapered
+            // ends would pinch every joint of a chained Shift+click polyline.
+            eb: { ...eb, smoothing: 0, stabilizer: undefined, taper: undefined },
+            color,
+            erase: tool === 'eraser',
+            sym,
+          };
+          restrokeShiftLine(fp);
+          if (!engine.strokeActive) shiftLine = null;
+          else if (tool !== 'eraser') pushRecent(hex);
+          markDirty();
+          return;
+        }
         engine.beginStroke(fp, eb, color, tool === 'eraser', sym);
+        strokeEndDoc = { x: fp.x, y: fp.y };
         if (engine.strokeActive && tool !== 'eraser') pushRecent(hex);
         if (engine.strokeActive) {
           resetShapeState();
@@ -6128,6 +6202,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (!engine.strokeActive) return;
+        if (shiftLine) {
+          restrokeShiftLine(toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist));
+          markDirty();
+          return;
+        }
         // Hard perspective: re-aim the preview (line, or fish-eye arc) and
         // re-stroke it live; nothing commits until release.
         if (perspArc && shapeCtx) {
@@ -6156,6 +6235,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               sp.x = s.x;
               sp.y = s.y;
             }
+            strokeEndDoc = { x: sp.x, y: sp.y };
             return sp;
           }),
         );
@@ -6331,6 +6411,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           gradStart = null;
         } else {
           resetShapeState();
+          if (engine.strokeActive && strokeEndDoc) {
+            lastStrokeEnd = { ...strokeEndDoc, docId: documentState.documentId };
+          }
+          shiftLine = null;
+          strokeEndDoc = null;
           engine.endStroke();
         }
         // Playback keeps running while you draw, but a stroke must not be split
@@ -6341,6 +6426,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       cancel() {
         pegDrag = null;
+        // A cancelled stroke never landed: no line, and no end to chain from.
+        shiftLine = null;
+        strokeEndDoc = null;
         // A second finger took over (gesture transform): drop the one-finger pan
         // and let the recognizer drive pan/zoom/rotate from here.
         if (panDrag) {
@@ -6641,6 +6729,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
     };
     canvas.addEventListener('wheel', onWheel, { passive: false });
+    // Ctrl+wheel anywhere else in the editor (over a panel, the toolbar) is the
+    // browser's page zoom — and a tablet driver's zoom ring sends exactly that.
+    // Block it and zoom the canvas about its centre. Runs after the canvas's
+    // and any panel's own wheel handler (bubble phase), which claim theirs.
+    const onWindowWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.defaultPrevented) return;
+      e.preventDefault();
+      const center = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+      zoomAt(center, Math.exp(-e.deltaY * 0.01), viewSize());
+    };
+    window.addEventListener('wheel', onWindowWheel, { passive: false });
 
     // ── Middle-mouse-button pan (any tool) ──
     // The router only starts strokes on the LEFT button, so button 1 is free —
@@ -6965,6 +7064,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     // ── Keyboard navigation ──
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ctrl/Cmd with = - 0 is the browser's page zoom, and what tablet
+      // express keys send. Never let it through — it scales the whole app —
+      // and drive the canvas with it instead, unless something below owns the
+      // keyboard (typing, Settings, an adjustment), where it is just blocked.
+      const pageZoom = browserZoomAction(e);
+      if (pageZoom) {
+        e.preventDefault();
+        if (!isTextEntryTarget(e.target) && !uiState.settingsOpen && !adjustmentsState.activeKind) {
+          runRegistryAction(pageZoom, e);
+        }
+        return;
+      }
       // Only bail when focus is in a TEXT-ENTRY control (typing). Sliders
       // (range), checkboxes, colour swatches and buttons should NOT swallow
       // canvas shortcuts — otherwise tapping e.g. a brush-size slider parks
@@ -7235,6 +7346,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       window.removeEventListener('pointermove', clearLoupeIfNotTouch);
       window.removeEventListener('pointerdown', clearLoupeIfNotTouch);
       canvas.removeEventListener('wheel', onWheel);
+      window.removeEventListener('wheel', onWindowWheel);
       canvas.removeEventListener('pointerdown', onAuxDown);
       canvas.removeEventListener('pointermove', onAuxMove);
       window.removeEventListener('pointerup', onAuxUp);

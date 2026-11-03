@@ -9,6 +9,7 @@ import { pigmentBody } from './paint-medium';
 import { applyTipRoundness, ellipseChordFactor, tipAngleRadOf, tipRoundnessOf } from './tip-form';
 import type { SurfaceDraw } from './stamp-renderer';
 import { FLOATS_PER_INSTANCE, StampRenderer } from './stamp-renderer';
+import { buildTail, tailFactor, type Bounds, type DeferredDab } from './taper-tail';
 import type { Rgb } from '../color/color';
 import { hsvToRgb01, rgb01ToHsv } from '../color/color';
 import type { Smoother } from '../stroke/smoothing';
@@ -135,7 +136,13 @@ export class BrushEngine {
    * symmetry copies) at its base, untapered radius, plus its cumulative
    * distance. Empty when exit taper is off.
    */
-  private pending: { cumDist: number; data: Float32Array }[] = [];
+  private pending: DeferredDab[] = [];
+  /**
+   * Box drawn into the stroke target since the last `takeBodyDirty()` — only
+   * tracked with exit taper on, where the paint engine mirrors the target into
+   * its live-tail preview and needs to know what changed.
+   */
+  private bodyDirty: Bounds | null = null;
   /**
    * Impasto height dabs accrued since the last `takeHeightDabs()` — the paint
    * engine owns the height field, so the brush engine only records where thick
@@ -208,6 +215,7 @@ export class BrushEngine {
     this.tipRoundness = tipRoundnessOf(brush);
     this.tipAngle = tipAngleRadOf(brush);
     this.pending = [];
+    this.bodyDirty = null;
     this.smoother = createSmoother(brush.smoothing);
     // Opt-in pulled-string stabilizer, stacked before the EMA smoother. Off
     // unless the brush enables it with a positive strength.
@@ -590,11 +598,6 @@ export class BrushEngine {
     return this.taperEntry > 0 ? clamp01(cumDist / this.taperEntry) : 1;
   }
 
-  /** Exit ramp: 1 in the body → 0 at the stroke end (within `taperExit` px). */
-  private exitFactor(cumDist: number, total: number): number {
-    return this.taperExit > 0 ? clamp01((total - cumDist) / this.taperExit) : 1;
-  }
-
   /** Multiply a dab's radius (every symmetry copy) by `factor`, in place. */
   private scaleDabRadius(buf: Float32Array, off: number, len: number, factor: number): void {
     if (factor === 1) return;
@@ -615,42 +618,77 @@ export class BrushEngine {
     this.drawPending(ready, (cumDist) => this.entryFactor(cumDist));
   }
 
-  /** On stroke end, ramp and draw whatever tail is still deferred. */
+  /** On stroke end, ramp and draw whatever tail is still deferred — through
+   *  the same `tailFactor` the live tail used, so lifting changes nothing. */
   private finalizeTail(): void {
     if (this.pending.length === 0) return;
     const total = this.cumDist;
-    // A degenerate stroke (a tap, no travel) has no direction to taper along —
-    // draw it at full size so a dotting/stippling tap still leaves a mark.
-    const degenerate = total <= 1;
-    this.drawPending(this.pending, (cumDist) =>
-      degenerate ? 1 : this.entryFactor(cumDist) * this.exitFactor(cumDist, total),
-    );
+    this.drawPending(this.pending, (cumDist) => tailFactor(this.taperOf(), cumDist, total));
     this.pending = [];
   }
 
+  private taperOf(): { entry: number; exit: number } {
+    return { entry: this.taperEntry, exit: this.taperExit };
+  }
+
+  /** True while a stroke with exit taper is in progress (its tail is deferred). */
+  get hasDeferredTail(): boolean {
+    return this.taperExit > 0 && this.brush !== null;
+  }
+
+  /**
+   * The deferred tail as it would be drawn if the pen lifted now: tapered to a
+   * point at the current end. For the live preview only — nothing is drawn or
+   * consumed. Null when there is no deferred tail.
+   */
+  liveTail(): { data: Float32Array; count: number; bounds: Bounds | null } | null {
+    if (!this.hasDeferredTail || this.pending.length === 0) return null;
+    const total = this.cumDist;
+    return buildTail(this.pending, (cumDist) => tailFactor(this.taperOf(), cumDist, total));
+  }
+
+  /** Drain the box drawn into the stroke target since the last call. */
+  takeBodyDirty(): Bounds | null {
+    const b = this.bodyDirty;
+    this.bodyDirty = null;
+    return b;
+  }
+
   /** Concatenate deferred dab blocks, apply a per-dab radius factor, and draw. */
-  private drawPending(
-    items: { cumDist: number; data: Float32Array }[],
-    factorFor: (cumDist: number) => number,
-  ): void {
-    let total = 0;
-    for (const it of items) total += it.data.length;
-    if (total === 0) return;
-    const out = new Float32Array(total);
-    let o = 0;
-    for (const it of items) {
-      out.set(it.data, o);
-      this.scaleDabRadius(out, o, it.data.length, factorFor(it.cumDist));
-      o += it.data.length;
-    }
-    this.drawInstances(out, total / FLOATS_PER_INSTANCE);
+  private drawPending(items: DeferredDab[], factorFor: (cumDist: number) => number): void {
+    const { data, count, bounds } = buildTail(items, factorFor);
+    if (count === 0) return;
+    this.noteBodyDirty(bounds);
+    this.drawInstances(data, count);
+  }
+
+  private noteBodyDirty(b: Bounds | null): void {
+    if (!b || this.taperExit <= 0) return;
+    const d = this.bodyDirty;
+    this.bodyDirty = d
+      ? {
+          minX: Math.min(d.minX, b.minX),
+          minY: Math.min(d.minY, b.minY),
+          maxX: Math.max(d.maxX, b.maxX),
+          maxY: Math.max(d.maxY, b.maxY),
+        }
+      : { ...b };
   }
 
   /** Render an instance buffer with the current brush/tip/grain into the target. */
   private drawInstances(data: Float32Array, count: number): void {
+    if (this.target) this.drawInstancesInto(this.target.framebuffer, data, count);
+  }
+
+  /**
+   * Render an instance buffer with the current brush/tip/grain/mask into
+   * `framebuffer` (doc-sized, like the target). The live-tail preview uses it
+   * to draw the deferred tail without touching the stroke itself.
+   */
+  drawInstancesInto(framebuffer: WebGLFramebuffer, data: Float32Array, count: number): void {
     if (count === 0 || !this.brush || !this.target) return;
     this.stampRenderer.draw(
-      this.target.framebuffer,
+      framebuffer,
       this.target.width,
       this.target.height,
       data,

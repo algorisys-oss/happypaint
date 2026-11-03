@@ -23,6 +23,38 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.15',
+    date: '2026-11-03',
+    title: 'Inking brushes keep up with your pen',
+    items: [
+      'Brushes with a tapered end (Comic Inker, G-Pen and the other inkers) now draw right up to the pen tip while you draw. Before, the last stretch of the line only appeared when you lifted, so the ink seemed to lag behind. The taper now shows as you go, and lifting leaves exactly what you see.',
+    ],
+  },
+  {
+    version: '0.204.14',
+    date: '2026-11-03',
+    title: 'Shift+click for straight lines',
+    items: [
+      'Brush and Eraser: Shift+click draws a straight line from where your last stroke ended, as in Photoshop. Shift+click again to chain lines; keep the button down and drag to aim the end. One undo per line.',
+    ],
+  },
+  {
+    version: '0.204.13',
+    date: '2026-11-03',
+    title: 'Pen: cut a curve’s handle, as in Photoshop',
+    items: [
+      'Pen tool: click (or Alt+click) the point you just placed to cut its outgoing handle, so the next segment starts fresh instead of carrying the curve on. Drag from that point to aim a new handle on its own, or hold Alt mid-drag to move only the outgoing handle.',
+    ],
+  },
+  {
+    version: '0.204.12',
+    date: '2026-11-03',
+    title: 'Tablet zoom buttons zoom the canvas',
+    items: [
+      'Zoom buttons and rings on drawing tablets (XP-Pen, Wacom, Huion) now zoom the canvas instead of blowing up the whole app. Ctrl+= / Ctrl+− / Ctrl+0 zoom in, out and fit, and Ctrl+scroll zooms the canvas wherever the pointer is.',
+    ],
+  },
+  {
     version: '0.204.11',
     date: '2026-10-25',
     title: 'QuickShape waits for your hand',

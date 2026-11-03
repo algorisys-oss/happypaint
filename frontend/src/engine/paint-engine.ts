@@ -729,6 +729,18 @@ export class PaintEngine {
   private strokeFramebuffer: WebGLFramebuffer;
   private scratchTexture: WebGLTexture;
   private scratchFramebuffer: WebGLFramebuffer;
+  /**
+   * Live exit-taper preview (round 32): a copy of the stroke texture with the
+   * brush's deferred tail drawn in, tapered toward the current end, so the ink
+   * reaches the nib instead of stopping a taper-length short. Shown in place
+   * of the stroke texture while such a stroke is live; never flattened (the
+   * real tail lands in the stroke texture on lift, identically). Allocated on
+   * first use, dropped with the other aux textures.
+   */
+  private tailPreview: { texture: WebGLTexture; framebuffer: WebGLFramebuffer } | null = null;
+  private tailPreviewLive = false;
+  /** The box the last live tail was drawn into (restored from the stroke next move). */
+  private tailPreviewRect: Rect | null = null;
   private activeStroke: {
     opacity: number;
     erase: boolean;
@@ -1003,6 +1015,8 @@ export class PaintEngine {
     );
     // Record the resolved seed so replay reproduces the jitter exactly.
     this.record('beginStroke', { first, brush, color, erase, symmetry, seed: this.brushEngine.strokeSeed });
+    this.tailPreviewLive = false;
+    this.refreshLiveTail();
   }
 
   continueStroke(points: StampPoint[]): void {
@@ -1010,6 +1024,58 @@ export class PaintEngine {
     if (this.recorder) this.record('continueStroke', { points });
     this.brushEngine.add(points);
     this.drainStrokeHeight();
+    this.refreshLiveTail();
+  }
+
+  /**
+   * Redraw the live exit-taper preview after the stroke moved: restore the
+   * last tail's box (and whatever body was just drawn) from the stroke
+   * texture, then draw the deferred tail tapered toward the current end. A
+   * small blit plus a taper-length of dabs per move. No-op unless the brush
+   * has exit taper.
+   */
+  private refreshLiveTail(): void {
+    if (this.contextLost || !this.activeStroke || !this.brushEngine.hasDeferredTail) return;
+    const gl = this.gl;
+    if (!this.tailPreview) {
+      const texture = createTexture(gl, this.doc.width, this.doc.height);
+      this.tailPreview = { texture, framebuffer: createFramebuffer(gl, texture) };
+    }
+    const fb = this.tailPreview.framebuffer;
+    if (!this.tailPreviewLive) {
+      // New stroke: the stroke texture was just cleared, so the preview starts
+      // clear too — after that only the boxes that change are copied.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this.tailPreviewLive = true;
+      this.tailPreviewRect = null;
+    }
+    const tail = this.brushEngine.liveTail();
+    const body = this.brushEngine.takeBodyDirty();
+    const tailRect = tail?.bounds ? this.clampToDoc(tail.bounds) : null;
+    const copy = unionRects(unionRects(this.tailPreviewRect, body ? this.clampToDoc(body) : null), tailRect);
+    if (copy) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.strokeFramebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb);
+      const x2 = copy.x + copy.width;
+      const y2 = copy.y + copy.height;
+      gl.blitFramebuffer(copy.x, copy.y, x2, y2, copy.x, copy.y, x2, y2, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    if (tail && tail.count > 0) this.brushEngine.drawInstancesInto(fb, tail.data, tail.count);
+    this.tailPreviewRect = tailRect;
+  }
+
+  private dropTailPreview(): void {
+    if (this.tailPreview) {
+      this.gl.deleteFramebuffer(this.tailPreview.framebuffer);
+      this.gl.deleteTexture(this.tailPreview.texture);
+    }
+    this.tailPreview = null;
+    this.tailPreviewLive = false;
+    this.tailPreviewRect = null;
   }
 
   /**
@@ -1073,6 +1139,7 @@ export class PaintEngine {
     if (n <= 0) return false;
     this.airbrushAccum -= n;
     this.brushEngine.spray(n);
+    this.refreshLiveTail();
     if (this.recorder) this.record('airbrush', { n });
     return true;
   }
@@ -1087,6 +1154,7 @@ export class PaintEngine {
     this.brushEngine.end();
     this.drainStrokeHeight(); // the tail's relief too — reads `activeStroke`
     this.activeStroke = null;
+    this.tailPreviewLive = false;
     const laid = heightSnap ? this.heightRenderer.takeSnapshot(heightSnap) : null;
     const bounds = this.brushEngine.strokeBounds;
     if (this.contextLost) return;
@@ -6854,6 +6922,7 @@ export class PaintEngine {
     gl.deleteTexture(this.strokeTexture);
     gl.deleteFramebuffer(this.scratchFramebuffer);
     gl.deleteTexture(this.scratchTexture);
+    this.dropTailPreview();
     this.strokeTexture = createTexture(gl, this.doc.width, this.doc.height);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
     this.scratchTexture = createTexture(gl, this.doc.width, this.doc.height);
@@ -8869,6 +8938,7 @@ export class PaintEngine {
   cancelStroke(): void {
     const snap = this.activeStroke?.heightSnap;
     this.activeStroke = null;
+    this.tailPreviewLive = false;
     this.brushEngine.end();
     if (snap) this.heightRenderer.restoreSnapshot(snap);
   }
@@ -9513,6 +9583,7 @@ export class PaintEngine {
       this.gl.deleteTexture(this.strokeTexture);
       this.gl.deleteFramebuffer(this.scratchFramebuffer);
       this.gl.deleteTexture(this.scratchTexture);
+      this.dropTailPreview();
       if (this.selectionTexture) this.gl.deleteTexture(this.selectionTexture);
     }
   }
@@ -9543,7 +9614,7 @@ export class PaintEngine {
       return undefined;
     }
     return {
-      texture: this.strokeTexture,
+      texture: this.tailPreviewLive && this.tailPreview ? this.tailPreview.texture : this.strokeTexture,
       opacity: this.activeStroke.opacity,
       erase: this.activeStroke.erase,
       blendMode: this.activeStroke.blendMode,
@@ -9749,6 +9820,10 @@ export class PaintEngine {
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
     this.scratchTexture = createTexture(gl, width, height);
     this.scratchFramebuffer = createFramebuffer(gl, this.scratchTexture);
+    // The lost context took the old preview with it: forget it, don't delete.
+    this.tailPreview = null;
+    this.tailPreviewLive = false;
+    this.tailPreviewRect = null;
     this.clearStrokeBuffer();
     this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
     this.emitLayers();

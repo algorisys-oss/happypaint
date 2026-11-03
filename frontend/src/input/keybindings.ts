@@ -202,6 +202,32 @@ export function eventToCombo(e: KeyboardEvent): string {
   return parts.join('+');
 }
 
+/**
+ * The browser's own page-zoom keys (Ctrl/Cmd with = + - 0), resolved to canvas
+ * zoom. Tablet express keys send exactly these, so left alone they zoom the
+ * whole app instead of the canvas. Matched by `key` first, then `code`, so
+ * Shift (+, _) and numpad variants hit, and layouts that put = elsewhere too.
+ * Not configurable: these must never fall through to the browser.
+ */
+export function browserZoomAction(e: KeyboardEvent): ActionId | null {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  if (e.key === '=' || e.key === '+') return 'zoom-in';
+  if (e.key === '-' || e.key === '_') return 'zoom-out';
+  if (e.key === '0') return 'zoom-fit';
+  switch (e.code) {
+    case 'Equal':
+    case 'NumpadAdd':
+      return 'zoom-in';
+    case 'Minus':
+    case 'NumpadSubtract':
+      return 'zoom-out';
+    case 'Digit0':
+    case 'Numpad0':
+      return 'zoom-fit';
+  }
+  return null;
+}
+
 /** Pretty label for a combo (for display): "ctrl+[" → "Ctrl + [". */
 export function formatCombo(combo: string): string {
   return combo

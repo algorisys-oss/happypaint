@@ -226,6 +226,29 @@ export function setHandle(
   return out;
 }
 
+/** Drop anchor `i`'s out-handle and make it a corner, keeping the in-handle —
+ *  Photoshop's Alt+click on the anchor just drawn, so the next segment leaves
+ *  it straight instead of continuing the curve. */
+export function cutOutHandle(anchors: PathAnchor[], i: number): PathAnchor[] {
+  if (!anchors[i]) return anchors;
+  const out = anchors.map((p) => ({ ...p }));
+  delete out[i].outX;
+  delete out[i].outY;
+  out[i].kind = 'corner';
+  return out;
+}
+
+/** Set anchor `i`'s out-handle alone (a corner: the in-handle is not mirrored)
+ *  — Photoshop's Alt+drag, aiming the next segment without bending the last. */
+export function setOutHandleOnly(anchors: PathAnchor[], i: number, hx: number, hy: number): PathAnchor[] {
+  if (!anchors[i]) return anchors;
+  const out = anchors.map((p) => ({ ...p }));
+  out[i].outX = hx;
+  out[i].outY = hy;
+  out[i].kind = 'corner';
+  return out;
+}
+
 /** Convert anchor `i` corner↔smooth. Smoothing derives collinear handles from
  *  the neighbour tangent (⅓ of each adjacent chord); corner-ing drops handles.
  *  Port of yappy `convertPathAnchor` (neighbours wrap modulo n). */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ACTION_BY_ID, KEY_ACTIONS, eventToCombo, formatCombo } from './keybindings';
+import { ACTION_BY_ID, KEY_ACTIONS, browserZoomAction, eventToCombo, formatCombo } from './keybindings';
 
 /**
  * The registry is the source of truth for every configurable shortcut, and its
@@ -80,5 +80,41 @@ describe('Brush angle shortcut', () => {
   test('plain [ and ] stay brush size', () => {
     expect(ACTION_BY_ID['brush-size-down'].defaults).toEqual(['[']);
     expect(ACTION_BY_ID['brush-size-up'].defaults).toEqual([']']);
+  });
+});
+
+/**
+ * Tablet express keys (XP-Pen, Wacom, Huion) default to Ctrl+= / Ctrl+- for
+ * zoom. Unbound, those reach the browser and zoom the whole page, panels and
+ * all (field round 32). They must resolve to canvas zoom on every layout:
+ * the key may come through as '=', '+' (Shift held) or a numpad key.
+ */
+describe('browserZoomAction', () => {
+  const k = (kk: string, code: string, mods: Parameters<typeof key>[1] = { ctrl: true }) =>
+    ({ ...key(kk, mods), code }) as KeyboardEvent;
+
+  test('Ctrl/Cmd with = or + zooms in', () => {
+    expect(browserZoomAction(k('=', 'Equal'))).toBe('zoom-in');
+    expect(browserZoomAction(k('+', 'Equal', { ctrl: true, shift: true }))).toBe('zoom-in');
+    expect(browserZoomAction(k('+', 'NumpadAdd'))).toBe('zoom-in');
+    expect(browserZoomAction(k('=', 'Equal', { meta: true }))).toBe('zoom-in');
+  });
+
+  test('Ctrl with - zooms out, Ctrl+0 fits', () => {
+    expect(browserZoomAction(k('-', 'Minus'))).toBe('zoom-out');
+    expect(browserZoomAction(k('_', 'Minus', { ctrl: true, shift: true }))).toBe('zoom-out');
+    expect(browserZoomAction(k('-', 'NumpadSubtract'))).toBe('zoom-out');
+    expect(browserZoomAction(k('0', 'Digit0'))).toBe('zoom-fit');
+    expect(browserZoomAction(k('0', 'Numpad0'))).toBe('zoom-fit');
+  });
+
+  test('a layout that types = elsewhere still matches by key', () => {
+    expect(browserZoomAction(k('=', 'Digit0', { ctrl: true, shift: true }))).toBe('zoom-in');
+  });
+
+  test('without Ctrl/Cmd, or with Alt, it is not browser zoom', () => {
+    expect(browserZoomAction(k('=', 'Equal', {}))).toBeNull();
+    expect(browserZoomAction(k('-', 'Minus', { ctrl: true, alt: true }))).toBeNull();
+    expect(browserZoomAction(k('z', 'KeyZ'))).toBeNull();
   });
 });
