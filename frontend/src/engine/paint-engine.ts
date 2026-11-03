@@ -725,6 +725,8 @@ export class PaintEngine {
     origFbo: WebGLFramebuffer;
     last: { x: number; y: number };
   } | null = null;
+  /** Zoom of the last render — the stabilizer's string is measured on screen. */
+  private viewScale = 1;
   private strokeTexture: WebGLTexture;
   private strokeFramebuffer: WebGLFramebuffer;
   private scratchTexture: WebGLTexture;
@@ -940,6 +942,11 @@ export class PaintEngine {
     seed?: number,
   ): void {
     if (this.contextLost || this.interactionActive) return;
+    // Pin the stabilizer's string to the zoom it is drawn at. A replayed
+    // stroke already carries its own, so it reproduces exactly.
+    if (brush.stabilizer?.enabled && brush.stabilizer.viewScale === undefined) {
+      brush = { ...brush, stabilizer: { ...brush.stabilizer, viewScale: this.viewScale } };
+    }
     const layer = this.activeLayer();
     // Painting is disabled on text (vector/object) layers — convert to a paint
     // layer first (the UI surfaces a hint and blocks before reaching here).
@@ -9459,6 +9466,7 @@ export class PaintEngine {
   /** Composite the document to screen. viewSize in CSS px; timeSec drives ants. */
   render(viewport: ViewportState, viewSize: Size, timeSec = 0): void {
     if (this.contextLost) return;
+    this.viewScale = viewport.scale;
     const ss = this.computeSuperSample(viewport.scale);
     this.ensureTextDisplay(ss);
     // Wet paint settles INTO the layer every frame without a content change;
@@ -9501,9 +9509,14 @@ export class PaintEngine {
    * Supersample factor for crisp text when zoomed in: ~the integer zoom, capped
    * so the compositor's (and text layers') larger buffers stay within a VRAM
    * budget — big documents fall back to 1 (no supersample) rather than risk OOM.
+   * Only when a visible text layer exists: the stage is the whole document at
+   * ss² the pixels, every frame, and a document without text gains nothing
+   * from it (artist report 2026-11-03: every brush lagged once zoomed in past
+   * 125% to ink small details — GPU fill per frame tripled).
    */
   private computeSuperSample(scale: number): number {
     if (scale <= 1.25) return 1;
+    if (!flattenPaintLayers(this.doc.layers).some((l) => l.visible && isTextLayer(l))) return 1;
     const area = this.doc.width * this.doc.height;
     const budget = 512 * 1024 * 1024; // ~6 doc-buffers worth at the chosen ss
     let ss = Math.min(3, Math.ceil(scale - 1e-3));

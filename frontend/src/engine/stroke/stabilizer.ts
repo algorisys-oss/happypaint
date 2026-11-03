@@ -27,12 +27,18 @@ export interface Stabilizer {
   finish(): StampPoint[];
 }
 
-/** Max string length in document px, at full strength. */
+/**
+ * Max string length in SCREEN px, at full strength. Measured on screen like
+ * Krita's and Procreate's: the leash is felt by the hand, so it must not grow
+ * with zoom (in document px, Studio Pen's 60 px string trailed the nib by
+ * 240 px at 400% — artist report 2026-11-03, inking eyes zoomed in).
+ */
 const MAX_STRING_PX = 120;
 
-export function createStabilizer(strength: number): Stabilizer {
+/** `viewScale` = zoom (screen px per document px) the stroke is drawn at. */
+export function createStabilizer(strength: number, viewScale = 1): Stabilizer {
   const s = Math.min(1, Math.max(0, strength));
-  const len = s * MAX_STRING_PX;
+  const len = (s * MAX_STRING_PX) / (viewScale > 0 ? viewScale : 1);
   // `anchor` is the brush's current (trailing) position; `last` the latest raw
   // cursor sample. Both null until the first point primes them.
   let anchor: StampPoint | null = null;

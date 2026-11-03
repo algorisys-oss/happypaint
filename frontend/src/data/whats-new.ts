@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.17',
+    date: '2026-11-03',
+    title: 'Drawing stays fast when you zoom in',
+    items: [
+      'Every brush keeps up when you zoom in to ink small details like eyes. Past 125% zoom the canvas was doing up to nine times the drawing work each frame, even with nothing on it that needed it. That work now only happens when the document has text.',
+      'Studio Pen and Millipen feel the same at every zoom. Their stabilizer trailed the pen by a fixed distance on the canvas, so zoomed in it trailed by hundreds of pixels on screen and swallowed short strokes. It now trails by the same amount on screen at any zoom.',
+    ],
+  },
+  {
     version: '0.204.16',
     date: '2026-11-03',
     title: 'Housekeeping',

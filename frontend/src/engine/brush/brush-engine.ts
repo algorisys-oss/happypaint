@@ -221,7 +221,7 @@ export class BrushEngine {
     // unless the brush enables it with a positive strength.
     const stab = brush.stabilizer;
     this.stabilizer = stab && stab.enabled && stab.strength > 0
-      ? createStabilizer(stab.strength)
+      ? createStabilizer(stab.strength, stab.viewScale)
       : null;
     // Spacing tracks the per-dab radius so density stays constant as pressure
     // tapers the stroke (the gap is `spacing` × the current dab diameter).

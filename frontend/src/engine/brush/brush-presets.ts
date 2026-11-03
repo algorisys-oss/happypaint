@@ -55,8 +55,11 @@ export interface BrushSettings {
    * scales with `strength`; while the cursor stays inside it the brush parks,
    * and beyond it the brush is dragged along — the deliberate inker feel.
    * Off by default (absent or `enabled: false`). See `stroke/stabilizer.ts`.
+   * `viewScale` is the zoom the stroke was drawn at, stamped by the engine at
+   * stroke start (never stored in presets): the string is measured on SCREEN,
+   * so it must be divided into document px by the zoom.
    */
-  stabilizer?: { enabled: boolean; strength: number };
+  stabilizer?: { enabled: boolean; strength: number; viewScale?: number };
   /**
    * Wash (non-buildup) mode: overlapping stamps within one stroke take the
    * per-pixel maximum coverage instead of accumulating, so passing back over
