@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.16',
+    date: '2026-11-03',
+    title: 'Housekeeping',
+    items: [
+      'Behind-the-scenes tidy-up: stray backup files removed from the published source, and the release notes for 0.204.10 (QuickShape) and 0.204.11 (Command palette) put back under the versions they shipped as. Nothing changes in the app.',
+    ],
+  },
+  {
     version: '0.204.15',
     date: '2026-11-03',
     title: 'Inking brushes keep up with your pen',
@@ -56,20 +64,20 @@ export const WHATS_NEW: WhatsNewEntry[] = [
   },
   {
     version: '0.204.11',
-    date: '2026-10-25',
-    title: 'QuickShape waits for your hand',
-    items: [
-      'QuickShape now snaps only when your pen or mouse has really been still, so a slow moment on a busy computer can’t turn a stroke into a line partway through.',
-    ],
-  },
-  {
-    version: '0.204.10',
-    date: '2026-10-23',
+    date: '2026-10-26',
     title: 'Command palette: quick-access search for all tools and commands',
     items: [
       'Press Ctrl+K (or Cmd+K on Mac) to search and trigger any tool, menu action, adjustment filter, layer operation or view command instantly.',
       'Type to filter tools and commands, navigate with the up/down arrow keys, and press Enter to select.',
       'Also reachable from Edit \u25b8 Command palette\u2026 and customizable in Settings \u25b8 Keyboard shortcuts.',
+    ],
+  },
+  {
+    version: '0.204.10',
+    date: '2026-10-25',
+    title: 'QuickShape waits for your hand',
+    items: [
+      'QuickShape now snaps only when your pen or mouse has really been still, so a slow moment on a busy computer can’t turn a stroke into a line partway through.',
     ],
   },
   {

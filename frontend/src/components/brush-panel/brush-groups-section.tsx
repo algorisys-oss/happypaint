@@ -8,7 +8,7 @@ import ArrowUp from 'lucide-solid/icons/arrow-up';
 import Check from 'lucide-solid/icons/check';
 import FolderInput from 'lucide-solid/icons/folder-input';
 import FolderPlus from 'lucide-solid/icons/folder-plus';
-import MoreHorizontal from 'lucide-solid/icons/more-horizontal';
+import MoreHorizontal from 'lucide-solid/icons/ellipsis';
 import Pencil from 'lucide-solid/icons/pencil';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import X from 'lucide-solid/icons/x';

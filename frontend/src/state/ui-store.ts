@@ -39,7 +39,7 @@ export const isCompact = watchMedia(COMPACT_QUERY);
  *  where `(pointer: coarse)` is not. */
 const hasTouch =
   typeof navigator !== 'undefined' &&
-  (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
+  (navigator.maxTouchPoints > 0 || (typeof window !== 'undefined' && 'ontouchstart' in window));
 const isTabletWidth = watchMedia(TABLET_WIDTH_QUERY);
 /** True on touch tablets in portrait (≤1024px wide + a touch input). Reactive on
  *  width; width-based so it fires even on iPadOS desktop-mode Safari. */
@@ -83,6 +83,8 @@ function loadTheme(): Theme {
 }
 
 function applyTheme(theme: Theme): void {
+  // Runs at import: no DOM under the test runner, nothing to theme.
+  if (typeof document === 'undefined') return;
   document.documentElement.dataset.theme = theme;
 }
 

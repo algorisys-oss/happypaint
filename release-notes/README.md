@@ -33,12 +33,13 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.204.16](0.204.16.md) — Housekeeping: backup files, release-note order, test runner
 - [0.204.15](0.204.15.md) — Inking brushes keep up with your pen
 - [0.204.14](0.204.14.md) — Shift+click for straight lines
 - [0.204.13](0.204.13.md) — Pen: cut a curve’s handle, as in Photoshop
 - [0.204.12](0.204.12.md) — Tablet zoom buttons zoom the canvas
-- [0.204.11](0.204.11.md) — QuickShape waits for your hand
-- [0.204.10](0.204.10.md) — Command palette: quick-access search for all tools and commands
+- [0.204.11](0.204.11.md) — Command palette: quick-access search for all tools and commands
+- [0.204.10](0.204.10.md) — QuickShape waits for your hand
 - [0.204.9](0.204.9.md) — Safer saving, no more double Brush panels
 - [0.204.8](0.204.8.md) — Undo takes impasto with it, zoomed-in eraser, leafy Mixer, blend preview, pen scrolling
 - [0.204.7](0.204.7.md) — Mix 2–6 colours, exact brush sizes, clean panel drags, Photoshop Photo Filters

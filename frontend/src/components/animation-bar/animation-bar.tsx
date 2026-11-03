@@ -9,7 +9,7 @@ import X from 'lucide-solid/icons/x';
 import EllipsisVertical from 'lucide-solid/icons/ellipsis-vertical';
 import Layers2 from 'lucide-solid/icons/layers-2';
 import Download from 'lucide-solid/icons/download';
-import CheckSquare from 'lucide-solid/icons/check-square';
+import CheckSquare from 'lucide-solid/icons/square-check-big';
 import Timer from 'lucide-solid/icons/timer';
 import Scissors from 'lucide-solid/icons/scissors';
 import BetweenHorizontalStart from 'lucide-solid/icons/between-horizontal-start';

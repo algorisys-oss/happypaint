@@ -1,6 +1,6 @@
 import { type Component, createEffect, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import BoxSelect from 'lucide-solid/icons/box-select';
+import BoxSelect from 'lucide-solid/icons/square-dashed';
 import PaintBucket from 'lucide-solid/icons/paint-bucket';
 import PenLine from 'lucide-solid/icons/pen-line';
 import SquareDashed from 'lucide-solid/icons/square-dashed';

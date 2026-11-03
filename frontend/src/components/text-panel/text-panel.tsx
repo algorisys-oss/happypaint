@@ -1,8 +1,8 @@
 import { type Component, For, Show, createSignal } from 'solid-js';
 import type { BalloonShape } from '../../engine/text/text-renderer';
-import AlignCenter from 'lucide-solid/icons/align-center';
-import AlignLeft from 'lucide-solid/icons/align-left';
-import AlignRight from 'lucide-solid/icons/align-right';
+import AlignCenter from 'lucide-solid/icons/text-align-center';
+import AlignLeft from 'lucide-solid/icons/text-align-start';
+import AlignRight from 'lucide-solid/icons/text-align-end';
 import BoldIcon from 'lucide-solid/icons/bold';
 import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
 import X from 'lucide-solid/icons/x';

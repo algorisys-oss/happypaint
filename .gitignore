@@ -43,3 +43,6 @@ coverage/
 
 # Playwright MCP scratch output (snapshots, screenshots)
 .playwright-mcp/
+
+# Editor/tool backup copies (e.g. foo.tsx.backup.20261023_104710) — never commit
+*.backup.*
