@@ -1999,7 +1999,7 @@ select.toolbar__fill-select {
    scrolling underneath never show around it. */
 .brush-panel__pin {
   position: sticky;
-  top: 0;
+  top: -0.6rem; /* sticky stops at the padding edge; reach the frame's top */
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -2516,12 +2516,20 @@ select.toolbar__fill-select {
   cursor: pointer;
 }
 
-.brush-lib__search {
+/* Title bar + search, pinned to the top of whichever box scrolls the library
+   (round 32: the title — the only drag handle — used to scroll away). The
+   negative margins and `top` reach over the scroller's 0.8rem padding so the
+   list scrolling underneath never shows around or above it. */
+.brush-lib__pin {
   position: sticky;
-  top: 0;
-  z-index: 1;
+  top: -0.8rem; /* sticky stops at the padding edge; reach the frame's top */
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: -0.8rem -0.8rem 0;
+  padding: 0.8rem 0.8rem 0.5rem;
   background: var(--bg-elevated);
-  padding-bottom: 0.2rem;
 }
 
 .brush-lib__search-input {
@@ -4015,6 +4023,7 @@ select.toolbar__fill-select {
 }
 .panel-float--collapsed .panel-title ~ *,
 .panel-float--collapsed .brush-panel__pin ~ *,
+.panel-float--collapsed .brush-lib__pin ~ *,
 .panel-float--collapsed .float-resize {
   display: none !important;
 }

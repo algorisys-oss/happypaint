@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.18',
+    date: '2026-11-06',
+    title: 'Brushes panel keeps its title bar',
+    items: [
+      'Scroll as far down the Brushes panel as you like: the title bar stays at the top, so you can still drag the panel to a new spot or close it.',
+      'The pinned tops of the Brushes and Brush settings panels now sit flush, with no brushes peeking out above them.',
+    ],
+  },
+  {
     version: '0.204.17',
     date: '2026-11-03',
     title: 'Drawing stays fast when you zoom in',

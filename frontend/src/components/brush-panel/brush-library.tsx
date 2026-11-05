@@ -274,6 +274,11 @@ export const BrushLibraryBody: Component = () => {
 
   return (
     <>
+            {/* Title bar + search stay pinned while the list scrolls — the title
+                is the only drag handle, and it scrolled out of reach (artist
+                feedback round 32). Sticky to whichever box scrolls: the modal,
+                the floating window's inner scroller, or the dock section. */}
+            <div class="brush-lib__pin">
             <header
               class="brush-lib__header brush-lib__header--drag panel-title"
               onPointerDown={(e) => {
@@ -328,6 +333,7 @@ export const BrushLibraryBody: Component = () => {
                   else closeBrushLibrary();
                 }}
               />
+            </div>
             </div>
 
             <Show when={scope()}>
