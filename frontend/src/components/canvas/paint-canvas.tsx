@@ -229,7 +229,7 @@ import {
   setViewSize,
 } from '../../state/pointer-readout';
 import { createSaveQueue } from '../../state/save-queue';
-import { actionForEvent, docBrushSize, settingsState } from '../../state/settings-store';
+import { actionForEvent, autosaveMinutes, docBrushSize, settingsState } from '../../state/settings-store';
 import { registerActionRunner } from '../../state/action-runner';
 import { type ActionId, browserZoomAction } from '../../input/keybindings';
 import {
@@ -2074,7 +2074,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // attempts used it up), or the work waits for the next edit.
         if (documentState.saveStatus !== 'saved') {
           saveFailures = 0;
-          scheduleSave();
+          retrySoon();
         }
       },
       exportHappyPaint: async () => {
@@ -2185,6 +2185,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let saveTimer: ReturnType<typeof setTimeout> | null = null;
     let saving = false;
     let saveFailures = 0;
+    /** Changes not yet written. Not the same as a pending timer: with interval
+     *  or Manual auto-save there may be no timer, and every leave path must
+     *  still know there is work to write. */
+    let unsaved = false;
     let savedOnce = false;
     /** Set once cleanup starts — no new save may be scheduled after this. */
     let disposing = false;
@@ -2236,6 +2240,35 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
     };
 
+    /**
+     * The gallery thumbnail (≤320×240 JPEG). Downscaled on the GPU and read
+     * back asynchronously: reading the full composite back and shrinking it on
+     * a 2D canvas was a freeze of its own on every save. The GPU pass renders
+     * at twice the size and the 2D canvas halves it, for a smoother result
+     * than one bilinear step from full size.
+     */
+    const documentThumbnail = async (): Promise<Blob | null> => {
+      const scale = Math.min(1, 320 / engine.width, 240 / engine.height);
+      const tw = Math.max(1, Math.round(engine.width * scale));
+      const th = Math.max(1, Math.round(engine.height * scale));
+      const rw = Math.min(engine.width, tw * 2);
+      const rh = Math.min(engine.height, th * 2);
+      const px = await engine.requestDocumentThumbnail(rw, rh);
+      if (!px) return null;
+      const src = document.createElement('canvas');
+      src.width = rw;
+      src.height = rh;
+      src.getContext('2d')?.putImageData(new ImageData(px, rw, rh), 0, 0);
+      const tc = document.createElement('canvas');
+      tc.width = tw;
+      tc.height = th;
+      const ctx = tc.getContext('2d');
+      if (!ctx) return null;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, tw, th);
+      return new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
+    };
+
     const runSave = async () => {
       if (saving) return;
       if (!pixelsTrustworthy()) {
@@ -2249,26 +2282,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Mid-stroke/move: layer pixels are in flux — try again shortly.
         // Not during teardown: there is no "shortly" left, and a mid-stroke
         // layer still holds real paint — writing it beats writing nothing.
-        scheduleSave();
+        retrySoon();
         return;
       }
       saving = true;
       setSaveStatus('saving');
+      // Changes from here on are the next save's (scheduleSave sets it again).
+      unsaved = false;
+      let wrote = false;
       try {
-        const layers = await engine.serializeLayers();
+        // Reads only the layers changed since the last save. The last save
+        // before leaving reads everything, so a change that slipped past the
+        // engine's change record can never stay unsaved past the session.
+        const layers = await engine.serializeLayers({ full: disposing });
         // Diagnostics for the incremental tile save (also read by E2E tests).
         const ts = engine.lastTileSaveStats;
-        console.debug(`[tile-save] encoded=${ts.encoded} reused=${ts.reused} blank=${ts.blank}`);
-        const composite = engine.compositeToCanvas();
-        let thumbnail: Blob | null = null;
-        if (composite) {
-          const scale = Math.min(1, 320 / composite.width, 240 / composite.height);
-          const tc = document.createElement('canvas');
-          tc.width = Math.max(1, Math.round(composite.width * scale));
-          tc.height = Math.max(1, Math.round(composite.height * scale));
-          tc.getContext('2d')?.drawImage(composite, 0, 0, tc.width, tc.height);
-          thumbnail = await new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
-        }
+        console.debug(`[tile-save] encoded=${ts.encoded} reused=${ts.reused} blank=${ts.blank} skipped=${ts.skipped}`);
+        const thumbnail = await documentThumbnail();
         // Re-check after the awaits: serializing a big document takes hundreds
         // of ms, and a document switch (or a context loss) inside that window
         // would have left `layers` full of transparent tiles.
@@ -2297,8 +2327,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           },
           { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
         );
-        setSaveStatus('saved');
+        setSaveStatus(unsaved ? 'dirty' : 'saved');
         saveFailures = 0;
+        wrote = true;
       } catch (err) {
         // The engine refusing to serialize is not a save failure — it is the
         // engine telling us the pixels are gone. Retrying would only produce
@@ -2326,6 +2357,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
       } finally {
         saving = false;
+        if (!wrote) unsaved = true;
       }
     };
 
@@ -2334,21 +2366,71 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      * than dropped, and `settled()` for teardown to wait on before disposing
      * the textures the running save is reading. See `state/save-queue.ts`.
      */
-    const saveQueue = createSaveQueue({ save: runSave, rearm: () => scheduleSave() });
+    // A save asked for while one ran (a timer, Ctrl+S) is owed soon, whatever
+    // the auto-save setting — it was already requested once.
+    const saveQueue = createSaveQueue({ save: runSave, rearm: () => retrySoon() });
     const doSave = () => saveQueue.request();
 
+    const armSaveTimer = (ms: number) => {
+      saveTimer = setTimeout(() => {
+        saveTimer = null;
+        void doSave();
+      }, ms);
+    };
+    /** A save that could not run yet (mid-stroke, a failed leave): shortly,
+     *  regardless of the auto-save setting. */
+    const retrySoon = () => {
+      if (disposing) return;
+      if (saveTimer !== null) clearTimeout(saveTimer);
+      armSaveTimer(AUTOSAVE_DELAY_MS);
+    };
+
+    /** Something changed: mark it unsaved and arm a save per the setting. */
     const scheduleSave = () => {
       // Teardown (or a switch) owns the last write from here on. Checked
       // before the status: once the store describes the incoming document,
       // marking it "Unsaved" for a change to this one is wrong.
       if (disposing) return;
       setSaveStatus('dirty');
-      if (saveTimer !== null) clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        saveTimer = null;
-        void doSave();
-      }, AUTOSAVE_DELAY_MS);
+      unsaved = true;
+      const mode = settingsState.autosave;
+      if (mode === 'manual') return; // Ctrl+S, or leaving, writes it
+      const minutes = autosaveMinutes(mode);
+      if (minutes === null) {
+        // 'pause': a couple of seconds after the last change.
+        if (saveTimer !== null) clearTimeout(saveTimer);
+        armSaveTimer(AUTOSAVE_DELAY_MS);
+      } else if (saveTimer === null) {
+        // Interval: timed from the FIRST unsaved change and not pushed back
+        // by later ones, or drawing without a break would never save.
+        armSaveTimer(minutes * 60_000);
+      }
     };
+
+    // Switching the setting with unsaved work re-arms it under the new rule
+    // (to Manual: drop the timer; to a shorter interval: start counting now).
+    createEffect(
+      on(
+        () => settingsState.autosave,
+        () => {
+          if (disposing || !unsaved) return;
+          if (saveTimer !== null) clearTimeout(saveTimer);
+          saveTimer = null;
+          scheduleSave();
+        },
+        { defer: true },
+      ),
+    );
+
+    // Closing the tab cannot wait for a save to finish. With saves that are
+    // not a moment away (an interval, Manual), ask before letting work go.
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!unsaved || settingsState.autosave === 'pause') return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    onCleanup(() => window.removeEventListener('beforeunload', onBeforeUnload));
 
     /**
      * This document's name, as of the last moment the global store was still
@@ -2380,8 +2462,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     });
 
     const flushSave = () => {
-      if (saveTimer !== null) {
-        clearTimeout(saveTimer);
+      if (saveTimer !== null || unsaved) {
+        if (saveTimer !== null) clearTimeout(saveTimer);
         saveTimer = null;
         void doSave();
       }
@@ -7376,7 +7458,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // half-deposited (a no-op once `leaveDocument` has already dried it).
       const wasWet = !disposing && engine.wetActive;
       if (wasWet) engine.dryWet();
-      const hadPending = saveTimer !== null || saveQueue.takePending() || wasWet;
+      const hadPending = saveTimer !== null || unsaved || saveQueue.takePending() || wasWet;
       if (saveTimer !== null) clearTimeout(saveTimer);
       saveTimer = null;
       disposing = true;

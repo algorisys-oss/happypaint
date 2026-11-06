@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.205.0',
+    date: '2026-11-06',
+    title: 'Saving never interrupts your drawing',
+    items: [
+      'Keep drawing while your work saves. Saving used to freeze the app for a moment after every pause, and for several seconds on big drawings; now it only saves what you changed, a little at a time.',
+      'Choose when it saves: Settings ▸ Documents ▸ Auto-save. When you pause (as before), every 2, 5, 10 or 15 minutes, or Manual with Ctrl/Cmd+S. Leaving a drawing always saves it.',
+      'Ctrl/Cmd+S now saves to the browser as well as to your .happypaint file.',
+    ],
+  },
+  {
     version: '0.204.19',
     date: '2026-11-06',
     title: 'No more stray lines between quick strokes',

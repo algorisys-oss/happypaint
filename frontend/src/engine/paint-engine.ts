@@ -1254,7 +1254,7 @@ export class PaintEngine {
     if (carveId) entry = this.withHeightRegionHistory(entry, carveId, rect, heightBefore);
     else if (laid) entry = this.withHeightRegionHistory(entry, layerId, laid.rect, laid.before);
     this.history.push(entry);
-    this.contentChanged(layer.id);
+    this.contentChanged(layer.id, rect);
   }
 
   // ── Selection ──
@@ -3346,7 +3346,7 @@ export class PaintEngine {
     const after = this.readLayerRegion(s.layer, rect);
     const entry = this.buildRegionEntry(s.layer, rect, before, after);
     this.history.push(laid ? this.withHeightRegionHistory(entry, s.layer.id, laid.rect, laid.before) : entry);
-    this.contentChanged(s.layer.id);
+    this.contentChanged(s.layer.id, rect);
   }
 
   cancelSmudge(): void {
@@ -4005,6 +4005,7 @@ export class PaintEngine {
     this.wetHeightBefore = null;
     const laid = heightSnap ? this.heightRenderer.takeSnapshot(heightSnap) : null;
     const layer = this.paintLayerById(s.layerId);
+    let wetRect: Rect | null = null;
     if (layer) {
       // Everything still suspended lies inside the active rect; the layer
       // changed wherever the sim ever ran.
@@ -4012,6 +4013,7 @@ export class PaintEngine {
       if (dryRect) this.wetRenderer.dryNow(layer.framebuffer, dryRect);
       grow(s.touched, s.bounds);
       const rect = this.clampToDoc(s.touched);
+      wetRect = rect;
       if (rect && this.wetBefore) {
         const before = this.readLayerRegion({ ...layer, framebuffer: this.wetBefore.framebuffer }, rect);
         const after = this.readLayerRegion(layer, rect);
@@ -4021,7 +4023,7 @@ export class PaintEngine {
     }
     this.wetRenderer.release();
     // Only the session's layer changed (contentChanged also asks for the render).
-    this.contentChanged(layer ? s.layerId : undefined);
+    this.contentChanged(layer ? s.layerId : undefined, wetRect);
   }
 
   // ── Gradient tool ──
@@ -7988,11 +7990,44 @@ export class PaintEngine {
   requestLayerThumbnail(id: string, width: number, height: number, mask = false): Promise<Uint8ClampedArray | null> {
     const fbo = this.drawThumbnail(id, width, height, mask);
     if (!fbo) return Promise.resolve(null);
+    return this.readTargetAsync(fbo, width, height);
+  }
+
+  /**
+   * The composited picture, downscaled on the GPU to `width`×`height` and read
+   * back behind a fence (straight-alpha RGBA rows for ImageData, or null on a
+   * lost context). Autosave's gallery thumbnail: it used to read the whole
+   * composite back synchronously and shrink it on a 2D canvas — a second
+   * freeze of ~0.2 s at 1600×1200 float, ~0.7 s at 3200×2400.
+   */
+  requestDocumentThumbnail(width: number, height: number): Promise<Uint8ClampedArray | null> {
+    if (this.contextLost || this.isDisposed) return Promise.resolve(null);
+    this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, false);
+    const target = this.thumbTarget(width, height);
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.compositor.drawTextureOnto(target.framebuffer, this.scratchTexture, { width, height }, 1, 'normal');
+    return this.readTargetAsync(target.framebuffer, width, height);
+  }
+
+  /** Read `width`×`height` from `fbo` through a pixel-pack buffer + fence;
+   *  resolves on a later tick. Falls back to a blocking read without PBOs. */
+  private readTargetAsync(fbo: WebGLFramebuffer, width: number, height: number): Promise<Uint8ClampedArray | null> {
     const gl = this.gl;
     const float = isFloatColor(gl);
     const n = width * height * 4;
+    const blocking = () => {
+      const pixels = float ? new Float32Array(n) : new Uint8Array(n);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return Promise.resolve(thumbnailPixels(pixels, float));
+    };
     const pbo = gl.createBuffer();
-    if (!pbo) return Promise.resolve(this.layerThumbnail(id, width, height, mask));
+    if (!pbo) return blocking();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, n * (float ? 4 : 1), gl.STREAM_READ);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -8003,12 +8038,24 @@ export class PaintEngine {
     gl.flush();
     if (!sync) {
       gl.deleteBuffer(pbo);
-      return Promise.resolve(this.layerThumbnail(id, width, height, mask));
+      return blocking();
     }
     return new Promise((resolve) => {
       this.thumbPending.push({ sync, pbo, float, n, resolve });
       this.pollThumbnails();
     });
+  }
+
+  /** The thumbnail render target for one size, created on first use. */
+  private thumbTarget(width: number, height: number): { texture: WebGLTexture; framebuffer: WebGLFramebuffer } {
+    const key = `${width}x${height}`;
+    let target = this.thumbTargets.get(key);
+    if (!target) {
+      const texture = createTexture(this.gl, width, height);
+      target = { texture, framebuffer: createFramebuffer(this.gl, texture) };
+      this.thumbTargets.set(key, target);
+    }
+    return target;
   }
 
   /** Thumbnail render targets, one per size (the panel uses one or two). */
@@ -8030,13 +8077,7 @@ export class PaintEngine {
     const layer = node;
     if (mask && !layer.maskTexture) return null;
     const gl = this.gl;
-    const key = `${width}x${height}`;
-    let target = this.thumbTargets.get(key);
-    if (!target) {
-      const texture = createTexture(gl, width, height);
-      target = { texture, framebuffer: createFramebuffer(gl, texture) };
-      this.thumbTargets.set(key, target);
-    }
+    const target = this.thumbTarget(width, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -8103,8 +8144,55 @@ export class PaintEngine {
    *  it was made from — skips a full-canvas readback + PNG when relief is
    *  unchanged between saves. */
   private heightSaveCache = new Map<string, { version: number; png: Blob | null }>();
-  /** Stats of the most recent tiled serialize (verification/diagnostics). */
-  lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
+  /** Stats of the most recent tiled serialize (verification/diagnostics).
+   *  `skipped`: layers left unread because nothing on them changed. */
+  lastTileSaveStats = { encoded: 0, reused: 0, blank: 0, skipped: 0 };
+
+  // ── What changed since the last autosave ──
+  // Autosave used to read back and hash EVERY layer in full on every save, in
+  // one main-thread block: ~0.7 s for 8 layers at 1600×1200 float, ~3 s at
+  // 3200×2400, after a single short stroke (field report 2026-11-06). Now a
+  // save reads only what changed. Commits that know they touched one layer in
+  // one rect (stroke, smudge, wet) say so via `contentChanged(id, rect)`; every
+  // other change marks everything, so an unaccounted-for edit costs a full
+  // pass, never a lost tile. A full pass also runs on the first save and
+  // whenever the caller asks (`serializeLayers({ full: true })`, teardown).
+  /** Layers changed since the last serialize, and where (`'all'` = anywhere). */
+  private saveDirty = new Map<string, Rect | 'all'>();
+  /** Everything may have changed — the next serialize reads every layer. */
+  private saveDirtyAll = true;
+  /** Cache keys whose tile cache holds the layer's FULL tile set (built by a
+   *  complete read this session), so a partial read can fill in the rest. */
+  private tileCacheComplete = new Set<string>();
+
+  private noteSaveDirty(onlyLayer?: string, rect?: Rect | null): void {
+    if (!onlyLayer) {
+      this.saveDirtyAll = true;
+      return;
+    }
+    const prev = this.saveDirty.get(onlyLayer);
+    if (prev === 'all' || !rect) {
+      this.saveDirty.set(onlyLayer, 'all');
+      return;
+    }
+    if (!prev) {
+      this.saveDirty.set(onlyLayer, { ...rect });
+      return;
+    }
+    const x = Math.min(prev.x, rect.x);
+    const y = Math.min(prev.y, rect.y);
+    const x2 = Math.max(prev.x + prev.width, rect.x + rect.width);
+    const y2 = Math.max(prev.y + prev.height, rect.y + rect.height);
+    this.saveDirty.set(onlyLayer, { x, y, width: x2 - x, height: y2 - y });
+  }
+
+  /** Hand the main thread back (input, frames) if this slice ran long. */
+  private saveSliceStart = 0;
+  private async saveYield(): Promise<void> {
+    if (performance.now() - this.saveSliceStart < 8) return;
+    await new Promise<void>((r) => setTimeout(r, 0));
+    this.saveSliceStart = performance.now();
+  }
 
   /**
    * Encode a layer's pixels (or its mask, `mask = true`) as 256² tiles,
@@ -8116,11 +8204,12 @@ export class PaintEngine {
    * One full-canvas GPU readback per call (same as the old whole-layer path)
    * — the saving is in the PNG encodes, which dominate.
    */
-  private async layerTiles(layer: Layer, mask = false): Promise<TilePng[]> {
+  private async layerTiles(layer: Layer, mask = false, region: Rect | 'all' | null = 'all'): Promise<TilePng[]> {
     const { width: w, height: h } = this.doc;
     const dims = `${w}x${h}`;
     if (this.tileSaveDims !== dims) {
       this.tileSaveCache.clear();
+      this.tileCacheComplete.clear();
       this.tileSaveDims = dims;
     }
     const cacheKey = mask ? `${layer.id}:mask` : layer.id;
@@ -8129,38 +8218,66 @@ export class PaintEngine {
       cache = new Map();
       this.tileSaveCache.set(cacheKey, cache);
     }
-    const pixels = this.readLayerRegion(layer, this.fullRect(), mask);
-    const out: TilePng[] = [];
-    for (let ty = 0; ty * TILE_SIZE < h; ty++) {
-      for (let tx = 0; tx * TILE_SIZE < w; tx++) {
+    // A partial read (one rect, or nothing) is only valid on top of a cache
+    // that already holds every other tile of this layer.
+    if (region !== 'all' && !this.tileCacheComplete.has(cacheKey)) region = 'all';
+    const cols = Math.ceil(w / TILE_SIZE);
+    const rows = Math.ceil(h / TILE_SIZE);
+    let tx0 = 0, tx1 = cols, ty0 = 0, ty1 = rows;
+    if (region === null) {
+      ty1 = ty0; // nothing to read: the cache is the answer
+    } else if (region !== 'all') {
+      tx0 = Math.max(0, Math.floor(region.x / TILE_SIZE));
+      ty0 = Math.max(0, Math.floor(region.y / TILE_SIZE));
+      tx1 = Math.min(cols, Math.ceil((region.x + region.width) / TILE_SIZE));
+      ty1 = Math.min(rows, Math.ceil((region.y + region.height) / TILE_SIZE));
+    }
+    const readW = Math.max(0, Math.min(w, tx1 * TILE_SIZE) - tx0 * TILE_SIZE);
+    // One strip of tile rows per readback, yielding between strips: the
+    // readback is a pipeline stall and the hashing is plain JS, and a whole
+    // big layer of either in one go froze drawing for seconds.
+    for (let ty = ty0; ty < ty1 && readW > 0; ty++) {
+      const strip = {
+        x: tx0 * TILE_SIZE,
+        y: ty * TILE_SIZE,
+        width: readW,
+        height: Math.min(TILE_SIZE, h - ty * TILE_SIZE),
+      };
+      const pixels = this.readLayerRegion(layer, strip, mask);
+      for (let tx = tx0; tx < tx1; tx++) {
         const key = packTile(tx, ty);
         const rect = {
-          x: tx * TILE_SIZE,
-          y: ty * TILE_SIZE,
+          x: (tx - tx0) * TILE_SIZE,
+          y: 0,
           width: Math.min(TILE_SIZE, w - tx * TILE_SIZE),
-          height: Math.min(TILE_SIZE, h - ty * TILE_SIZE),
+          height: strip.height,
         };
-        const px = extractRegion(pixels, w, rect);
+        const px = extractRegion(pixels, strip.width, rect);
         if (!mask && tileIsTransparent(px)) {
           cache.delete(key);
           this.lastTileSaveStats.blank++;
+          await this.saveYield();
           continue;
         }
         const hash = tileHash(px);
         const hit = cache.get(key);
         if (hit && hit.hash === hash) {
-          out.push(hit);
           this.lastTileSaveStats.reused++;
+          await this.saveYield();
           continue;
         }
         const png = await canvasToBlob(pixelsToCanvas(px, rect.width, rect.height, mask), 'image/png');
-        const tile: TilePng = { key, hash, png };
-        cache.set(key, tile);
-        out.push(tile);
+        cache.set(key, { key, hash, png });
         this.lastTileSaveStats.encoded++;
+        await this.saveYield();
       }
+      await this.saveYield();
     }
-    return out;
+    // A full read visited every tile (dropping the ones now blank), so from
+    // here the cache is this layer's whole tile set.
+    if (region === 'all') this.tileCacheComplete.add(cacheKey);
+    // Row-major, as the full read always produced.
+    return [...cache.values()].sort((a, b) => (a.key & 0xffff) - (b.key & 0xffff) || (a.key >>> 16) - (b.key >>> 16));
   }
 
   /**
@@ -8187,7 +8304,10 @@ export class PaintEngine {
   private pruneTileSaveCache(): void {
     const live = new Set(flattenPaintLayers(this.doc.layers).map((l) => l.id));
     for (const id of this.tileSaveCache.keys()) {
-      if (!live.has(id.endsWith(':mask') ? id.slice(0, -5) : id)) this.tileSaveCache.delete(id);
+      if (!live.has(id.endsWith(':mask') ? id.slice(0, -5) : id)) {
+        this.tileSaveCache.delete(id);
+        this.tileCacheComplete.delete(id);
+      }
     }
     for (const id of this.heightSaveCache.keys()) if (!live.has(id)) this.heightSaveCache.delete(id);
   }
@@ -8197,12 +8317,20 @@ export class PaintEngine {
    * unchanged tiles reuse their cached PNG) plus metadata — for IndexedDB
    * storage. Masks stay full-canvas PNGs.
    */
-  async serializeLayers(): Promise<SerializedNode[]> {
+  async serializeLayers(opts: { full?: boolean } = {}): Promise<SerializedNode[]> {
     if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayers');
-    this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
+    this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0, skipped: 0 };
     this.pruneTileSaveCache();
+    // Take the change record now: edits landing while this save yields are
+    // recorded afresh and picked up by the next save.
+    const all = opts.full || this.saveDirtyAll;
+    const dirty = this.saveDirty;
+    this.saveDirty = new Map();
+    this.saveDirtyAll = false;
+    this.saveSliceStart = performance.now();
+    const regionOf = (id: string): Rect | 'all' | null => (all ? 'all' : (dirty.get(id) ?? null));
     const walk = async (node: LayerNode): Promise<SerializedNode> => {
-      if (!isGroup(node)) return this.serializeLayer(node);
+      if (!isGroup(node)) return this.serializeLayer(node, regionOf(node.id));
       const children: SerializedNode[] = [];
       for (const child of node.children) children.push(await walk(child));
       return {
@@ -8218,9 +8346,14 @@ export class PaintEngine {
         children,
       };
     };
-    const out: SerializedNode[] = [];
-    for (const node of this.doc.layers) out.push(await walk(node));
-    return out;
+    try {
+      const out: SerializedNode[] = [];
+      for (const node of this.doc.layers) out.push(await walk(node));
+      return out;
+    } catch (err) {
+      this.saveDirtyAll = true; // this save's changes never landed — redo them all
+      throw err;
+    }
   }
 
   /**
@@ -8304,9 +8437,10 @@ export class PaintEngine {
     return out;
   }
 
-  private async serializeLayer(layer: Layer): Promise<SerializedNode> {
-    const tiles = layer.adjustmentKind ? undefined : await this.layerTiles(layer);
-    const maskTiles = layer.maskTexture ? await this.layerTiles(layer, true) : undefined;
+  private async serializeLayer(layer: Layer, region: Rect | 'all' | null = 'all'): Promise<SerializedNode> {
+    if (region === null) this.lastTileSaveStats.skipped++;
+    const tiles = layer.adjustmentKind ? undefined : await this.layerTiles(layer, false, region);
+    const maskTiles = layer.maskTexture ? await this.layerTiles(layer, true, region) : undefined;
     const heightPng = layer.adjustmentKind ? undefined : await this.layerHeightPng(layer);
     return {
       id: layer.id,
@@ -8356,7 +8490,8 @@ export class PaintEngine {
    */
   async serializeLayersTiled(): Promise<FileLayerData[]> {
     if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayersTiled');
-    this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0 };
+    this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0, skipped: 0 };
+    this.saveSliceStart = performance.now();
     this.pruneTileSaveCache();
     const walk = async (node: LayerNode): Promise<FileLayerData> => {
       if (isGroup(node)) {
@@ -8632,6 +8767,11 @@ export class PaintEngine {
   private restoreLayers(saved: InitialNode[]): void {
     const gl = this.gl;
     for (const layer of flattenPaintLayers(this.doc.layers)) destroyLayer(gl, layer);
+    // New pixels under the same ids: no cached tile set can be trusted whole
+    // (a layer loaded empty keeps its old cache), so the next save reads all.
+    this.tileCacheComplete.clear();
+    this.saveDirty.clear();
+    this.saveDirtyAll = true;
     const buildLayer = (s: InitialNode): Layer => {
       const layer = createLayer(gl, this.doc.width, this.doc.height, s.name, undefined, s.id);
       layer.visible = s.visible;
@@ -8905,7 +9045,13 @@ export class PaintEngine {
     this.contentChanged();
   }
 
-  private contentChanged(onlyLayer?: string): void {
+  /**
+   * `onlyLayer` (+ `rect`, doc space): the commit touched only that layer,
+   * only inside `rect`. Without them, any pixel of any layer may have changed.
+   * Both feed the autosave (`noteSaveDirty`) as well as the composite cache.
+   */
+  private contentChanged(onlyLayer?: string, rect?: Rect | null): void {
+    this.noteSaveDirty(onlyLayer, rect);
     // Any pixel may have changed — smart-filter results are recomputed lazily
     // on the next composite (see Compositor.filteredTex).
     this.compositor.invalidateFilters();

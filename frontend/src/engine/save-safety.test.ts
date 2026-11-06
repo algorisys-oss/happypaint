@@ -69,7 +69,7 @@ describe('save safety — the canvas', () => {
 
   test('the second check sits between serialization and the write', () => {
     const save = canvasSrc.indexOf('const runSave = async () => {');
-    const serialize = canvasSrc.indexOf('const layers = await engine.serializeLayers();', save);
+    const serialize = canvasSrc.indexOf('const layers = await engine.serializeLayers(', save);
     const guard = canvasSrc.indexOf('if (!pixelsTrustworthy()) {', serialize);
     const write = canvasSrc.indexOf('await putDocument(', serialize);
     expect(save).toBeGreaterThan(-1);

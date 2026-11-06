@@ -4,6 +4,8 @@ import { toggleSettings } from '../../state/ui-store';
 import { DEFAULT_MAX_HISTORY_ENTRIES, HISTORY_MEMORY_BUDGET } from '../../engine/history/history';
 import { historyState } from '../../state/history-store';
 import {
+  AUTOSAVE_MODES,
+  type AutosaveMode,
   BRUSH_SIZE_HARD_MAX,
   type BrushCursorStyle,
   actionForEvent,
@@ -21,6 +23,7 @@ import {
   setCursorTipShape,
   setCursorUseColor,
   setKeybinding,
+  setAutosave,
   setDocumentTabs,
   setSideSliders,
   setSideSlidersMode,
@@ -154,6 +157,27 @@ const SettingsDialog: Component = () => {
 
         <section class="settings__group">
           <h3 class="settings__group-title">Documents</h3>
+          <div class="settings__row">
+            <span class="settings__label">
+              Auto-save
+              <span class="settings__sublabel">
+                When your drawing is saved to this browser, so the gallery has it. Saving
+                runs alongside drawing and only writes what changed. On Manual, save with
+                Ctrl/Cmd+S; switching drawings or leaving the editor still saves, and
+                closing the tab with unsaved changes asks first.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <select
+                class="settings__select"
+                aria-label="Auto-save"
+                value={settingsState.autosave}
+                onChange={(e) => setAutosave(e.currentTarget.value as AutosaveMode)}
+              >
+                <For each={AUTOSAVE_MODES}>{(m) => <option value={m.id}>{m.label}</option>}</For>
+              </select>
+            </div>
+          </div>
           <div class="settings__row">
             <span class="settings__label">
               Open documents in tabs

@@ -686,6 +686,10 @@ const Editor: Component = () => {
   const saveHappyPaint = async (asNew = false) => {
     const id = documentState.documentId;
     if (!id) return;
+    // Save means the browser copy too — with Manual auto-save it is the only
+    // thing that writes it, and it must not depend on the file dialog (which
+    // the user can cancel). A failure here is reported by the save status.
+    await flushSaves();
     try {
       const blob = await exportHappyPaint();
       if (!blob) return;

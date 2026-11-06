@@ -41,6 +41,35 @@ export type BrushSizeScaling = 'canvas' | 'screen';
  */
 export type BrushCursorStyle = 'ring' | 'crosshair' | 'both' | 'dot';
 
+/**
+ * When the open drawing is written to the browser's storage (the copy the
+ * gallery opens). Artist request 2026-11-06, alongside making each save cheap:
+ *   'pause'  — a couple of seconds after you stop (the default; always was)
+ *   '2m' … '15m' — at most that often while there are unsaved changes, timed
+ *     from the first one, so continuous drawing still gets saved
+ *   'manual' — only on Ctrl/Cmd+S or File › Save. Switching drawings, leaving
+ *     the editor and hiding the tab still save, because the browser copy is
+ *     the only copy, and closing the tab with unsaved changes asks first.
+ */
+export type AutosaveMode = 'pause' | '2m' | '5m' | '10m' | '15m' | 'manual';
+export const AUTOSAVE_MODES: { id: AutosaveMode; label: string }[] = [
+  { id: 'pause', label: 'When you pause' },
+  { id: '2m', label: 'Every 2 minutes' },
+  { id: '5m', label: 'Every 5 minutes' },
+  { id: '10m', label: 'Every 10 minutes' },
+  { id: '15m', label: 'Every 15 minutes' },
+  { id: 'manual', label: 'Manual (Ctrl+S)' },
+];
+export const DEFAULT_AUTOSAVE: AutosaveMode = 'pause';
+function coerceAutosave(v: unknown): AutosaveMode {
+  return AUTOSAVE_MODES.some((m) => m.id === v) ? (v as AutosaveMode) : DEFAULT_AUTOSAVE;
+}
+/** Minutes between interval saves, or null for 'pause' / 'manual'. */
+export function autosaveMinutes(mode: AutosaveMode): number | null {
+  const m = /^(\d+)m$/.exec(mode);
+  return m ? Number(m[1]) : null;
+}
+
 /** How the animation timeline counts: frame numbers or elapsed seconds. */
 export type TimelineMetric = 'frames' | 'seconds';
 
@@ -94,6 +123,8 @@ interface SettingsState {
   sideSlidersOffset: number;
   /** When floating: stage-relative position and orientation. */
   sideSlidersFloat: FloatPlace;
+  /** When the drawing autosaves to browser storage (see AutosaveMode). */
+  autosave: AutosaveMode;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -201,6 +232,7 @@ function load(): SettingsState {
           sideSlidersMode: coerceMode(parsed.sideSlidersMode),
           sideSlidersOffset: Number.isFinite(parsed.sideSlidersOffset) ? parsed.sideSlidersOffset : 0,
           sideSlidersFloat: coerceFloat(parsed.sideSlidersFloat),
+          autosave: coerceAutosave(parsed.autosave),
         };
       }
     }
@@ -225,6 +257,7 @@ function load(): SettingsState {
     sideSlidersMode: 'left',
     sideSlidersOffset: 0,
     sideSlidersFloat: { ...DEFAULT_FLOAT },
+    autosave: DEFAULT_AUTOSAVE,
   };
 }
 
@@ -291,6 +324,11 @@ export function resetAllKeybindings(): void {
 /** Configured upper limit for brush size (doc px). */
 export function setMaxBrushSize(n: number): void {
   setState('maxBrushSize', clampMaxBrushSize(n));
+  persist();
+}
+
+export function setAutosave(mode: AutosaveMode): void {
+  setState('autosave', coerceAutosave(mode));
   persist();
 }
 
