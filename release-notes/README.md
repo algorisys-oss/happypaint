@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.204.19](0.204.19.md) — No stray lines between quick pen strokes
 - [0.204.18](0.204.18.md) — The Brushes panel keeps its title bar while you scroll
 - [0.204.17](0.204.17.md) — Drawing stays fast when you zoom in
 - [0.204.16](0.204.16.md) — Housekeeping: backup files, release-note order, test runner

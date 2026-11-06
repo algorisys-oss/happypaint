@@ -107,9 +107,11 @@ export function createPointerRouter(
   // lift), the buffer is DISCARDED on commit, so no phantom trail is left.
   //
   // The proximity anchor SLIDES to follow each buffered hover (not pinned to the
-  // lift): a continuous chatter-trace can wander a whole letter away from where
-  // the dip began, and we must keep following it — replaying the real path makes
-  // that safe (no long straight bridge results). The hard cap (RECONNECT_MAX_MS)
+  // lift): a slow chatter-trace drifts on from where the dip began, and we keep
+  // following it. But sliding alone would follow a LIFTED pen anywhere, so the
+  // dip is bounded in distance from the lift and in speed (DIP_MAX_TRAVEL2 /
+  // DIP_MAX_SPEED): a hop to the next stroke commits the lift instead of being
+  // replayed as ink. The hard cap (RECONNECT_MAX_MS)
   // still commits a pen left resting; `strokeDeferred` pauses QuickShape's hold
   // timer meanwhile so a dip isn't mistaken for an intentional draw-and-hold.
   // Continue a stroke across a lift ONLY when real positions were captured in
@@ -122,10 +124,23 @@ export function createPointerRouter(
   const RECONNECT_MAX_MS = 500; // absolute cap from the lift — still rides the H64's ~400ms dips
   const RECONNECT_DIST2 = 24 * 24; // CSS px², squared distance from the (sliding) anchor
   const MAX_DIP_POINTS = 256; // defensive cap on a single dip's buffered path
+  // A dip is the tip fluttering during SLOW tracing: the pen stays close to the
+  // lift and moves slowly. A hop to the next stroke is fast, or goes further.
+  // The sliding anchor alone can't tell them apart — hover events arrive every
+  // few px, so it follows a lifted pen anywhere — and v0.204.9 → v0.204.18
+  // replayed such hops as ink, joining each new stroke to the last one with a
+  // stroke along the hover path (field video 2026-11-06). Either limit below
+  // marks the lift as genuine and commits it at once.
+  const DIP_MAX_TRAVEL2 = 40 * 40; // CSS px², squared distance from the LIFT point (not the anchor)
+  const DIP_MAX_SPEED = 0.35; // CSS px/ms (350 px/s) over the last DIP_SPEED_WINDOW_MS
+  const DIP_SPEED_WINDOW_MS = 40;
   let pendingEnd: {
     id: number;
     x: number;
     y: number;
+    /** Where the pen lifted — fixed, unlike the sliding anchor (x, y). */
+    liftX: number;
+    liftY: number;
     startedAt: number;
     /** Real hover positions captured during the dip, replayed on re-contact. */
     buffered: PointerEvent[];
@@ -165,18 +180,48 @@ export function createPointerRouter(
   const scheduleEnd = (e: PointerEvent) => {
     clearPendingEnd();
     const timer = setTimeout(commitEnd, RECONNECT_MS);
-    pendingEnd = { id: e.pointerId, x: e.clientX, y: e.clientY, startedAt: e.timeStamp, buffered: [], timer };
+    pendingEnd = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      liftX: e.clientX,
+      liftY: e.clientY,
+      startedAt: e.timeStamp,
+      buffered: [],
+      timer,
+    };
     paint.strokeDeferred?.(); // pause draw-and-hold detection while the tip is up
+  };
+  /** Does this hover look like the pen leaving for a new stroke rather than a
+   * tip dip? Too far from the lift, or moving fast over the last few events. */
+  const leftTheDip = (e: PointerEvent): boolean => {
+    if (!pendingEnd) return false;
+    const { liftX, liftY, startedAt, buffered } = pendingEnd;
+    if ((e.clientX - liftX) ** 2 + (e.clientY - liftY) ** 2 > DIP_MAX_TRAVEL2) return true;
+    // Speed against the newest point at least a window old (else the lift):
+    // one event-to-event step is too noisy, and a dt under the window would
+    // inflate it, so divide by at least the window.
+    let ref = { x: liftX, y: liftY, t: startedAt };
+    for (let i = buffered.length - 1; i >= 0; i--) {
+      const b = buffered[i];
+      if (e.timeStamp - b.timeStamp >= DIP_SPEED_WINDOW_MS) {
+        ref = { x: b.clientX, y: b.clientY, t: b.timeStamp };
+        break;
+      }
+    }
+    const dist = Math.hypot(e.clientX - ref.x, e.clientY - ref.y);
+    return dist / Math.max(e.timeStamp - ref.t, DIP_SPEED_WINDOW_MS) > DIP_MAX_SPEED;
   };
   /**
    * A nearby hover during the grace window: the pen is still tracing on, below
    * its tip-activation threshold. Capture its position (to replay on resume),
    * slide the anchor to follow it, and re-arm the short timer. Past the hard cap,
-   * commit now (a resting pen).
+   * or once the hover has left the dip (see `leftTheDip`), commit now.
    */
   const extendGrace = (e: PointerEvent) => {
     if (!pendingEnd) return;
-    if (e.timeStamp - pendingEnd.startedAt >= RECONNECT_MAX_MS) {
+    if (e.timeStamp - pendingEnd.startedAt >= RECONNECT_MAX_MS || leftTheDip(e)) {
+      debug?.log(`  pen ${e.pointerId} hover left the dip → commit lift`);
       flushPendingEnd();
       return;
     }

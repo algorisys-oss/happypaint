@@ -10,8 +10,11 @@ type Fake = EventTarget & Record<string, unknown>;
 const g = globalThis as unknown as Record<string, unknown>;
 const saved = { window: g.window, document: g.document };
 
-function pointer(type: string, init: Partial<Record<'pointerId' | 'buttons' | 'button' | 'pressure' | 'clientX' | 'clientY', number>> & { pointerType?: string } = {}): PointerEvent {
+function pointer(type: string, init: Partial<Record<'pointerId' | 'buttons' | 'button' | 'pressure' | 'clientX' | 'clientY' | 'timeStamp', number>> & { pointerType?: string } = {}): PointerEvent {
   const e = new Event(type, { bubbles: true, cancelable: true });
+  // `timeStamp` is a read-only accessor on Event: define it on the instance.
+  const { timeStamp, ...rest } = init;
+  if (timeStamp !== undefined) Object.defineProperty(e, 'timeStamp', { value: timeStamp });
   Object.assign(e, {
     pointerType: 'pen',
     pointerId: 2,
@@ -23,7 +26,7 @@ function pointer(type: string, init: Partial<Record<'pointerId' | 'buttons' | 'b
     tiltX: 0,
     tiltY: 0,
     twist: 0,
-    ...init,
+    ...rest,
   });
   return e as unknown as PointerEvent;
 }
@@ -127,13 +130,35 @@ describe('pointer-router: pen end-grace dip recovery', () => {
     expect(calls).toEqual(['begin@10', 'extend@14', 'extend@18']);
   });
 
-  test('the anchor slides with the hover, so a long dip trace keeps following the pen', () => {
-    canvas.dispatchEvent(pointer('pointerdown', { clientX: 10 }));
-    canvas.dispatchEvent(lift(10));
-    // Each hop is within reach of the last hover, and the end lands 60px from the lift.
-    for (const x of [30, 50, 70]) canvas.dispatchEvent(hover(x));
-    canvas.dispatchEvent(pointer('pointerdown', { clientX: 70 }));
-    expect(calls).toEqual(['begin@10', 'extend@30', 'extend@50', 'extend@70', 'extend@70']);
+  // Timed events: a dip happens during SLOW tracing, so these move ~0.1 px/ms.
+  const at = (type: string, clientX: number, timeStamp: number, tip: boolean) =>
+    pointer(type, tip ? { clientX, timeStamp } : { clientX, timeStamp, buttons: 0, pressure: 0 });
+
+  test('the anchor slides with the hover, so a slow dip trace keeps following the pen', () => {
+    canvas.dispatchEvent(at('pointerdown', 10, 1000, true));
+    canvas.dispatchEvent(at('pointerup', 10, 1000, false));
+    // Each hop is within reach of the last hover, and the end lands 30px from the lift.
+    for (const [x, t] of [[20, 1100], [30, 1200], [40, 1300]]) canvas.dispatchEvent(at('pointermove', x, t, false));
+    canvas.dispatchEvent(at('pointerdown', 40, 1310, true));
+    expect(calls).toEqual(['begin@10', 'extend@20', 'extend@30', 'extend@40', 'extend@40']);
+  });
+
+  test('a fast hop after a lift is a new stroke, not a dip — its hover path is never inked', () => {
+    // Field video 2026-11-06: write a letter, lift, hop away, tap — the hover
+    // path was replayed as ink, joining every new stroke to the last one.
+    canvas.dispatchEvent(at('pointerdown', 10, 1000, true));
+    canvas.dispatchEvent(at('pointerup', 10, 1000, false));
+    for (const [x, t] of [[20, 1008], [30, 1016], [40, 1024]]) canvas.dispatchEvent(at('pointermove', x, t, false));
+    canvas.dispatchEvent(at('pointerdown', 40, 1040, true));
+    expect(calls).toEqual(['begin@10', 'end', 'begin@40']);
+  });
+
+  test('a slow hover that wanders too far from the lift is a new stroke too', () => {
+    canvas.dispatchEvent(at('pointerdown', 10, 1000, true));
+    canvas.dispatchEvent(at('pointerup', 10, 1000, false));
+    for (let i = 1; i <= 7; i++) canvas.dispatchEvent(at('pointermove', 10 + i * 10, 1000 + i * 60, false));
+    canvas.dispatchEvent(at('pointerdown', 80, 1430, true));
+    expect(calls).toEqual(['begin@10', 'end', 'begin@80']);
   });
 
   test('a re-contact with no captured hover is a fresh stroke, never a blind bridge', () => {

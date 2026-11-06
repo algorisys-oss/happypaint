@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.204.19',
+    date: '2026-11-06',
+    title: 'No more stray lines between quick strokes',
+    items: [
+      'Lift your pen, move to a new spot and touch down again as quickly as you like: the new stroke starts where you touch. Before, a quick hop could leave a thin line joining it to the end of your last stroke.',
+    ],
+  },
+  {
     version: '0.204.18',
     date: '2026-11-06',
     title: 'Brushes panel keeps its title bar',
