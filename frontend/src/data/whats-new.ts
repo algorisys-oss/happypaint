@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.205.1',
+    date: '2026-11-09',
+    title: 'A tidier brush library, and two fixes',
+    items: [
+      'Recent brushes: the last eight brushes you picked sit at the top of the library. The eraser keeps its own list.',
+      'Fold any section of the brush library (Recent, your groups, a category, My brushes) by tapping its name. It stays folded next time.',
+      'Export, Save current, Capture brush and Import are now at the top of the library, so you no longer scroll past every brush to reach them.',
+      'A drawing reopens on the layer you were working on, instead of always the top layer.',
+      'The Move tool moves a group: tap it (or make one with Group), press V and drag.',
+    ],
+  },
+  {
     version: '0.205.0',
     date: '2026-11-06',
     title: 'Saving never interrupts your drawing',

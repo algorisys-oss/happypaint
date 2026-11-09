@@ -23,7 +23,8 @@ import { addCapturedBrush, addCustomBrush, customBrushes, removeCustomBrush } fr
 import { captureBrushTip } from '../../state/document-store';
 import { flashNotice, isCompact } from '../../state/ui-store';
 import { toolState } from '../../state/tool-store';
-import { BrushDragGhost, BrushGroupMenu, BrushGroupsSection, BrushTile } from './brush-groups-section';
+import { BrushDragGhost, BrushGroupMenu, BrushGroupsSection, BrushTile, resolveBrush, SectionHead, sectionOpen, type GroupableBrush } from './brush-groups-section';
+import { recentBrushIds } from '../../state/brush-library-prefs';
 
 /**
  * BrushLibrary — modal listing built-in presets and the user's saved brushes,
@@ -271,6 +272,11 @@ export const BrushLibraryBody: Component = () => {
     return [s, ...BRUSH_CATEGORIES.filter((c) => c !== s)];
   };
   const title = () => (scope() && scoped() ? `${scope()} brushes` : 'Brushes');
+  const searching = () => query().trim() !== '';
+  const recentTiles = () =>
+    recentBrushIds(toolState.tool)
+      .map(resolveBrush)
+      .filter((b): b is GroupableBrush => !!b);
 
   return (
     <>
@@ -362,90 +368,9 @@ export const BrushLibraryBody: Component = () => {
               </div>
             </Show>
 
-            {/* The user's own groups lead: they are the quick-access shelf
-                (artist feedback round 15). Hidden under a tool scope like the
-                saved brushes, for the same reason — "All brushes" shows them. */}
-            <Show when={!scoped()}>
-              <BrushGroupsSection
-                matches={(n) => matches(n)}
-                searching={query().trim() !== ''}
-                onPicked={closeAfterPick}
-              />
-            </Show>
-
-            <For each={categories()}>
-              {(cat) => {
-                const presets = () => presetsFor(cat);
-                return (
-                  <Show when={presets().length > 0}>
-                    <div class="brush-lib__section">{cat}</div>
-                    <div class="brush-lib__grid">
-                      <For each={presets()}>
-                        {(p) => (
-                          <BrushTile
-                            id={p.id}
-                            name={p.name}
-                            settings={p}
-                            onPick={() => {
-                              setPreset(p.id);
-                              closeAfterPick();
-                            }}
-                          />
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-                );
-              }}
-            </For>
-
-            <Show when={!anyResults()}>
-              <div class="brush-lib__empty">No brushes match “{query()}”.</div>
-            </Show>
-
-            {/* Saved brushes carry no category, so they'd read as erasers if
-                shown under an Eraser-scoped list — "All brushes" reveals them. */}
-            <Show when={customMatches().length > 0 && !scoped()}>
-              <div class="brush-lib__section">My brushes</div>
-              <div class="brush-lib__grid">
-                <For each={customMatches()}>
-                  {(b) => (
-                    <div class="brush-lib__custom" classList={{ 'is-active': brushState.presetId === b.id }}>
-                      <BrushTile
-                        id={b.id}
-                        name={b.name}
-                        settings={b}
-                        custom
-                        onPick={() => {
-                          applyBrush(b);
-                          closeAfterPick();
-                        }}
-                      />
-                      <button
-                        class="brush-lib__del brush-lib__export"
-                        aria-label={`Export ${b.name}`}
-                        data-tip="Export as .happybrush (open format)"
-                        onClick={() => {
-                          const { id: _i, name: _n, tip: _t, ...settings } = b;
-                          void exportHappyBrush(b.name, settings);
-                        }}
-                      >
-                        <Download size={14} />
-                      </button>
-                      <button
-                        class="brush-lib__del"
-                        aria-label={`Delete ${b.name}`}
-                        data-tip="Delete brush"
-                        onClick={() => removeCustomBrush(b.id)}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  )}
-                </For>
-              </div>
-            </Show>
-
+            {/* Save / Export / Capture / Import sit at the top of the list,
+                not under every brush: reaching them meant scrolling the whole
+                library (artist feedback round 34). */}
             <Show
               when={captured()}
               fallback={
@@ -526,6 +451,117 @@ export const BrushLibraryBody: Component = () => {
                 </div>
               )}
             </Show>
+
+            {/* Recently picked brushes, per tool (round 34). */}
+            <Show when={!searching() && recentTiles().length > 0}>
+              <SectionHead key="recent" label="Recent" />
+              <Show when={sectionOpen('recent', false)}>
+                <div class="brush-lib__grid">
+                  <For each={recentTiles()}>
+                    {(b) => (
+                      <BrushTile
+                        id={b.id}
+                        name={b.name}
+                        settings={b.settings}
+                        onPick={() => {
+                          b.pick();
+                          closeAfterPick();
+                        }}
+                      />
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </Show>
+
+            {/* The user's own groups lead: they are the quick-access shelf
+                (artist feedback round 15). Hidden under a tool scope like the
+                saved brushes, for the same reason — "All brushes" shows them. */}
+            <Show when={!scoped()}>
+              <BrushGroupsSection
+                matches={(n) => matches(n)}
+                searching={searching()}
+                onPicked={closeAfterPick}
+              />
+            </Show>
+
+            <For each={categories()}>
+              {(cat) => {
+                const presets = () => presetsFor(cat);
+                return (
+                  <Show when={presets().length > 0}>
+                    <SectionHead key={`cat:${cat}`} label={cat} />
+                    <Show when={sectionOpen(`cat:${cat}`, searching())}>
+                    <div class="brush-lib__grid">
+                      <For each={presets()}>
+                        {(p) => (
+                          <BrushTile
+                            id={p.id}
+                            name={p.name}
+                            settings={p}
+                            onPick={() => {
+                              setPreset(p.id);
+                              closeAfterPick();
+                            }}
+                          />
+                        )}
+                      </For>
+                    </div>
+                    </Show>
+                  </Show>
+                );
+              }}
+            </For>
+
+            <Show when={!anyResults()}>
+              <div class="brush-lib__empty">No brushes match “{query()}”.</div>
+            </Show>
+
+            {/* Saved brushes carry no category, so they'd read as erasers if
+                shown under an Eraser-scoped list — "All brushes" reveals them. */}
+            <Show when={customMatches().length > 0 && !scoped()}>
+              <SectionHead key="mine" label="My brushes" />
+              <Show when={sectionOpen('mine', searching())}>
+              <div class="brush-lib__grid">
+                <For each={customMatches()}>
+                  {(b) => (
+                    <div class="brush-lib__custom" classList={{ 'is-active': brushState.presetId === b.id }}>
+                      <BrushTile
+                        id={b.id}
+                        name={b.name}
+                        settings={b}
+                        custom
+                        onPick={() => {
+                          applyBrush(b);
+                          closeAfterPick();
+                        }}
+                      />
+                      <button
+                        class="brush-lib__del brush-lib__export"
+                        aria-label={`Export ${b.name}`}
+                        data-tip="Export as .happybrush (open format)"
+                        onClick={() => {
+                          const { id: _i, name: _n, tip: _t, ...settings } = b;
+                          void exportHappyBrush(b.name, settings);
+                        }}
+                      >
+                        <Download size={14} />
+                      </button>
+                      <button
+                        class="brush-lib__del"
+                        aria-label={`Delete ${b.name}`}
+                        data-tip="Delete brush"
+                        onClick={() => removeCustomBrush(b.id)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+              </Show>
+            </Show>
+
             <BrushGroupMenu />
             <BrushDragGhost />
     </>

@@ -535,6 +535,17 @@ const Docs: Component = () => {
             several groups, and a saved brush you delete leaves every group it
             was in. Groups are stored in this browser.
           </p>
+          <p>
+            <strong>Recent</strong> sits above your groups: the last eight
+            brushes you picked from the library, newest first. The brush and
+            the eraser keep separate lists, so the eraser's Recent shows the
+            erasers you used. <strong>Fold any section</strong> (Recent, a
+            group, a category, My brushes) by tapping its name or the arrow
+            beside it; folded sections stay folded next time. A search still
+            shows matches inside folded sections. The <em>Export</em>,{' '}
+            <em>Save current</em>, <em>Capture brush</em> and <em>Import</em>{' '}
+            buttons sit at the top of the library, under the search box.
+          </p>
 
           <h3>Creating, saving &amp; importing brushes</h3>
           <ol>
@@ -550,7 +561,7 @@ const Docs: Component = () => {
               feel without touching your artwork.
             </li>
             <li>
-              Reopen the Library, type a name, and click <strong>Save current</strong>{' '}
+              Reopen the Library, type a name in the box at the top, and click <strong>Save current</strong>{' '}
               — it captures every setting as a new brush under <strong>My brushes</strong>{' '}
               (built-ins can’t be overwritten). Custom brushes persist in your
               browser and can be deleted from the library.
@@ -1045,7 +1056,7 @@ const Docs: Component = () => {
               { k: 'Collapse a group', v: 'The ▸ / ⌄ chevron at the left of a group row folds its contents away, so a stack of eighty layers can be read as a handful of folders. A collapsed group stays collapsed when you reopen the drawing (it is saved with the document), and folding is not an undo step — Ctrl/⌘+Z steps back through your painting, never through your folders. Searching or filtering opens folded groups for as long as the filter is on, so a match is never hidden behind a twirl.' },
               { k: 'Colour labels', v: 'Right-click any row (or its ⋯ menu) and pick one of seven colours from the swatch strip at the top: the row gets a coloured bar down its leading edge. Groups take a label as well as layers, ⊘ clears it, and the strip stays open so a mis-pick is one more click rather than a re-open. With several rows multi-selected, the same swatches in the multi-select bar colour the whole set in one undo step — labelling every face in an expression sheet is one action. Labels are saved with the document and are purely organisational: they never touch a pixel or affect export.' },
               { k: 'Search & filter', v: 'The magnifier in the panel header opens a search box: type to narrow the list by layer name. The funnel beside it filters by kind (paint, text, vector path, adjustment, group, has-a-mask) and by attribute (locked, hidden, clipped, alpha-locked, masked, blend ≠ Normal, selected). Kinds and attributes are OR-ed within each list and AND-ed across them, so "text or adjustment, locked" is one filter. A group comes through whenever it matches or any layer inside it does. Reordering is off while a filter is on — a drop position means nothing when the row above isn\'t the layer above.' },
-              { k: 'Select several layers', v: 'Ctrl/⌘-click a row to add or remove it, Shift-click to take everything between — or swipe a row right on touch. The bar above the list then acts on the whole set: Group, Merge, Duplicate, Lock, Hide, Colour, Delete. Dragging any selected row’s grip reorders them all together, and each action is a single undo step. The Move tool works on the whole set too: pick several layers, press V, and they move, scale, rotate, flip, distort or warp as one — each layer stays its own layer, nothing is flattened. Hidden and locked layers sit it out; selecting a group transforms what is inside it.' },
+              { k: 'Select several layers', v: 'Ctrl/⌘-click a row to add or remove it, Shift-click to take everything between — or swipe a row right on touch. The bar above the list then acts on the whole set: Group, Merge, Duplicate, Lock, Hide, Colour, Delete. Dragging any selected row’s grip reorders them all together, and each action is a single undo step. The Move tool works on the whole set too: pick several layers, press V, and they move, scale, rotate, flip, distort or warp as one — each layer stays its own layer, nothing is flattened. Hidden and locked layers sit it out; selecting a group transforms what is inside it, and so does a group that is just the active layer (tapped, or just made with Group).' },
               { k: 'Actions', v: 'Add, duplicate, merge down, clear, delete, reorder (drag the grip), rename (double-click), and “Select pixels” (selection from the layer’s opaque pixels). Most of these also work on several layers at once.' },
               { k: 'Select pixels, combined', v: 'Ctrl/⌘-click a layer’s thumbnail selects it by its opacity — a solid pixel fully, a 30% brush edge 30% (a soft selection, as in Photoshop and Krita), so a copy or a fill keeps the soft edge instead of growing a hard halo. Hold Shift to add them to the selection, Alt to subtract them, Shift+Alt to keep only the overlap — Photoshop’s own modifiers, and the quickest way to refine a selection against artwork you have already painted. With a selection live, the same four sit in the layer’s right-click menu as Add / Subtract / Intersect, which is how you reach them on a tablet with no keyboard.' },
               { k: 'Merge visible', v: 'Combine all visible layers into a new “Merged” layer on top, leaving the originals intact (Photoshop “Stamp Visible”). The panel header’s ⋯ menu → Merge visible, or Ctrl/⌘+Shift+Alt+E.' },

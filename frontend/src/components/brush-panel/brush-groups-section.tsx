@@ -6,6 +6,7 @@ import ArrowLeft from 'lucide-solid/icons/arrow-left';
 import ArrowRight from 'lucide-solid/icons/arrow-right';
 import ArrowUp from 'lucide-solid/icons/arrow-up';
 import Check from 'lucide-solid/icons/check';
+import ChevronDown from 'lucide-solid/icons/chevron-down';
 import FolderInput from 'lucide-solid/icons/folder-input';
 import FolderPlus from 'lucide-solid/icons/folder-plus';
 import MoreHorizontal from 'lucide-solid/icons/ellipsis';
@@ -26,6 +27,8 @@ import {
 } from '../../state/brush-groups';
 import { applyBrush, brushState, setPreset } from '../../state/brush-store';
 import { customBrushes } from '../../state/custom-brushes';
+import { isSectionCollapsed, noteRecentBrush, toggleSectionCollapsed } from '../../state/brush-library-prefs';
+import { toolState } from '../../state/tool-store';
 import { flashNotice } from '../../state/ui-store';
 import { pushEscape } from '../../utils/escape-stack';
 import { brushThumbnail } from './brush-thumbnail';
@@ -444,6 +447,7 @@ export const BrushTile: Component<{
         classList={{ 'is-active': brushState.presetId === props.id, 'brush-lib__item--custom': props.custom }}
         onClick={() => {
           if (performance.now() < suppressClickUntil) return;
+          noteRecentBrush(toolState.tool, props.id);
           props.onPick();
         }}
         onContextMenu={(e) => {
@@ -471,6 +475,40 @@ export const BrushTile: Component<{
   );
 };
 
+// ── Collapsible section headers (artist feedback round 34) ─────────────────
+
+/**
+ * The fold chevron every library section header carries. Searching shows
+ * every match regardless, so a folded section never hides a search hit.
+ */
+export const SectionFold: Component<{ key: string; label: string }> = (props) => (
+  <button
+    class="brush-lib__fold"
+    classList={{ 'is-collapsed': isSectionCollapsed(props.key) }}
+    aria-expanded={!isSectionCollapsed(props.key)}
+    aria-label={`${isSectionCollapsed(props.key) ? 'Expand' : 'Collapse'} ${props.label}`}
+    onClick={() => toggleSectionCollapsed(props.key)}
+  >
+    <ChevronDown size={14} />
+  </button>
+);
+
+/** A plain section header (category, My brushes, Recent): the whole row folds. */
+export const SectionHead: Component<{ key: string; label: string }> = (props) => (
+  <button
+    class="brush-lib__section brush-lib__section--fold"
+    classList={{ 'is-collapsed': isSectionCollapsed(props.key) }}
+    aria-expanded={!isSectionCollapsed(props.key)}
+    onClick={() => toggleSectionCollapsed(props.key)}
+  >
+    <ChevronDown size={14} class="brush-lib__fold-icon" />
+    {props.label}
+  </button>
+);
+
+/** Whether a section's grid shows: folded sections open while searching. */
+export const sectionOpen = (key: string, searching: boolean): boolean => searching || !isSectionCollapsed(key);
+
 // ── The groups section ───────────────────────────────────────────────────────
 
 const GroupHeader: Component<{ group: BrushGroup; count: number }> = (props) => {
@@ -488,6 +526,7 @@ const GroupHeader: Component<{ group: BrushGroup; count: number }> = (props) => 
   };
   return (
     <div class="brush-lib__section brush-group__head">
+      <SectionFold key={`group:${props.group.id}`} label={props.group.name} />
       <Show
         when={renaming() === props.group.id}
         fallback={
@@ -541,6 +580,7 @@ export const BrushGroupsSection: Component<{
         return (
           <Show when={!props.searching || tiles().length > 0}>
             <GroupHeader group={group} count={group.brushIds.length} />
+            <Show when={sectionOpen(`group:${group.id}`, props.searching)}>
             <div
               class="brush-lib__grid brush-group__grid"
               classList={{ 'is-drop-target': isTarget(), 'is-drag-live': !!drag() }}
@@ -565,6 +605,7 @@ export const BrushGroupsSection: Component<{
                 <div class="brush-group__empty">Drag brushes here, or use ⋯ on any brush</div>
               </Show>
             </div>
+            </Show>
           </Show>
         );
       }}

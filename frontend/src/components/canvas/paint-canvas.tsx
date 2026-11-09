@@ -2461,6 +2461,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       scheduleSave();
     });
 
+    // Set by the workspace autosave below (it owns the debounce timer).
+    let flushWorkspace = (): void => {};
     const flushSave = () => {
       if (saveTimer !== null || unsaved) {
         if (saveTimer !== null) clearTimeout(saveTimer);
@@ -2469,7 +2471,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
     };
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flushSave();
+      if (document.visibilityState !== 'hidden') return;
+      flushSave();
+      flushWorkspace();
     };
     document.addEventListener('visibilitychange', onVisibility);
 
@@ -2478,6 +2482,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // meta (debounced) instead of re-encoding every layer like doSave.
     let wsTimer: number | null = null;
     let wsFirstRun = true;
+    const writeWorkspace = () => {
+      wsTimer = null;
+      const ws = captureWorkspace();
+      saveLastUsed(ws); // app-level defaults for the NEXT new document
+      void updateDocumentWorkspace(engine.documentId, ws).catch(() => {});
+    };
+    // Hiding the tab inside the debounce (switching apps on a tablet, where
+    // the OS may then discard the tab) must not lose a layer picked a moment
+    // ago (artist round 34): write it now.
+    flushWorkspace = () => {
+      if (wsTimer === null || left || replayActive || replayState.exporting) return;
+      clearTimeout(wsTimer);
+      writeWorkspace();
+    };
     createEffect(() => {
       void viewportState.scale;
       void viewportState.rotation;
@@ -2495,12 +2513,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       if (replayActive || replayState.exporting || left) return;
       if (wsTimer !== null) clearTimeout(wsTimer);
-      wsTimer = window.setTimeout(() => {
-        wsTimer = null;
-        const ws = captureWorkspace();
-        saveLastUsed(ws); // app-level defaults for the NEXT new document
-        void updateDocumentWorkspace(engine.documentId, ws).catch(() => {});
-      }, 1500);
+      wsTimer = window.setTimeout(writeWorkspace, 1500);
     });
     onCleanup(() => {
       if (wsTimer !== null) clearTimeout(wsTimer);
@@ -2974,10 +2987,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // Workspace restore: reopen the document exactly as it was left — the
     // saved view wins over the default fit, and the active layer comes back
     // (only if it still exists; imports/deletes can invalidate the id).
+    // Asked of the ENGINE, which built the tree in its constructor: the store's
+    // layer list is still empty at this point, so checking it with
+    // `findLayerMeta` silently skipped the restore on every open (artist
+    // round 34: "it always opens on Layer 1"). The engine ignores unknown ids.
     if (props.workspace?.viewport) restoreViewport(props.workspace.viewport);
-    if (props.workspace?.activeLayerId && findLayerMeta(props.workspace.activeLayerId)) {
-      setActiveLayer(props.workspace.activeLayerId);
-    }
+    if (props.workspace?.activeLayerId) engine.setActiveLayer(props.workspace.activeLayerId);
 
     // ── Input: all pointer handling goes through the router ──
     let pressureOf: PressureProvider | null = null;

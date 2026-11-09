@@ -2555,6 +2555,50 @@ select.toolbar__fill-select {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+/* Foldable section headers (round 34): a category / My brushes / Recent row
+   is one button; a group header carries just the chevron (.brush-lib__fold). */
+.brush-lib__section--fold {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+  min-height: 24px;
+  padding: 0;
+  background: none;
+  border: 0;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brush-lib__section--fold:hover {
+  color: var(--fg);
+}
+.brush-lib__fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  flex: none;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+}
+.brush-lib__fold:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.15));
+}
+.brush-lib__fold svg,
+.brush-lib__fold-icon {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+.brush-lib__fold.is-collapsed svg,
+.brush-lib__section--fold.is-collapsed .brush-lib__fold-icon {
+  transform: rotate(-90deg);
+}
 
 .brush-lib__grid {
   display: grid;
@@ -2819,8 +2863,9 @@ select.toolbar__fill-select {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-  border-top: 1px solid var(--border);
-  padding-top: 0.6rem;
+  /* At the top of the list now (round 34): the rule sits below it. */
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.6rem;
 }
 .brush-lib__save .brush-lib__name {
   flex-basis: 100%;
@@ -2844,8 +2889,8 @@ select.toolbar__fill-select {
   grid-template-rows: auto auto;
   gap: 0.5rem 0.6rem;
   align-items: center;
-  border-top: 1px solid var(--border);
-  padding-top: 0.6rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.6rem;
 }
 .brush-lib__capture-preview {
   grid-row: 1 / span 2;

@@ -80,7 +80,12 @@ export function subjectIds(
   return transformableIds(layers, ids);
 }
 
-/** The current selection resolved to transformable layer ids. */
+/**
+ * What the Move tool lifts: the multi-selection, else the active layer — and an
+ * active GROUP means its children. Grouping clears the selection and makes the
+ * new group active, so resolving only the selection left a fresh group
+ * unmovable (artist round 34).
+ */
 export function selectedTransformableIds(): string[] {
-  return transformableIds(documentState.layers, selectedLayerIds());
+  return subjectIds(documentState.layers, selectedLayerIds(), documentState.activeLayerId);
 }
