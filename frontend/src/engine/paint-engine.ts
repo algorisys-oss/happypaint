@@ -38,6 +38,7 @@ import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
+import { assertAllocated, canvasTextureBytes, FIXED_CANVAS_TARGETS } from './memory-budget';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
 import { getGrain, grainTile, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
@@ -4766,8 +4767,17 @@ export class PaintEngine {
   private materializeMask(node: Layer, pixels: Uint8Array | Float32Array | null): void {
     const gl = this.gl;
     if (!node.maskTexture) {
-      node.maskTexture = createTexture(gl, this.doc.width, this.doc.height);
-      node.maskFramebuffer = createFramebuffer(gl, node.maskTexture);
+      const tex = createTexture(gl, this.doc.width, this.doc.height);
+      const fbo = createFramebuffer(gl, tex);
+      try {
+        assertAllocated(gl, fbo, 'a mask at this canvas size');
+      } catch (err) {
+        gl.deleteFramebuffer(fbo);
+        gl.deleteTexture(tex);
+        throw err;
+      }
+      node.maskTexture = tex;
+      node.maskFramebuffer = fbo;
     }
     if (pixels) {
       gl.bindTexture(gl.TEXTURE_2D, node.maskTexture);
@@ -8323,6 +8333,31 @@ export class PaintEngine {
     if (region === 'all') this.tileCacheComplete.add(cacheKey);
     // Row-major, as the full read always produced.
     return [...cache.values()].sort((a, b) => (a.key & 0xffff) - (b.key & 0xffff) || (a.key >>> 16) - (b.key >>> 16));
+  }
+
+  /**
+   * GPU memory the drawing holds in canvas-sized textures (review F15): every
+   * layer (adjustment layers too), mask and relief field, plus the fixed
+   * working targets. An estimate for warnings — temporary buffers of a running
+   * operation come and go on top of it.
+   */
+  gpuResidentBytes(): number {
+    const { width: w, height: h } = this.doc;
+    const color = canvasTextureBytes(w, h, this.activeColorDepth);
+    const relief = canvasTextureBytes(w, h, '16-bit-float'); // RGBA16F fields
+    let bytes = FIXED_CANVAS_TARGETS * color;
+    const walk = (nodes: LayerNode[]) => {
+      for (const n of nodes) {
+        if (isGroup(n)) walk(n.children);
+        else {
+          bytes += color;
+          if (n.maskTexture) bytes += color;
+          if (this.heightRenderer.get(n.id)) bytes += relief;
+        }
+      }
+    };
+    walk(this.doc.layers);
+    return bytes;
   }
 
   /** How this engine's float layers are stored: f16 for RGBA16F, f32 for

@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.208.1](0.208.1.md) — Know what a canvas costs: graphics memory estimates, safe allocation failures, browser test suite
 - [0.208.0](0.208.0.md) — Lighter saves, safer recovery: tiled relief, bounded decoding, reset at the stored size
 - [0.207.0](0.207.0.md) — Float drawings keep every value: 16/32-bit saves are exact
 - [0.206.0](0.206.0.md) — One drawing, one tab: no more two tabs saving over each other

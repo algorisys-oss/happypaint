@@ -1,6 +1,8 @@
 import { type Component, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { PAPER_PRESETS, PAPER_SCALE_MAX, PAPER_SCALE_MIN, paperPresetId } from '../../utils/paper-presets';
+import { documentMemory } from '../../engine/memory-budget';
+import { deviceMemoryBudget } from '../../utils/device-memory';
 import { artworkBounds, documentState, fillBackground, resizeCanvas, scaleImage } from '../../state/document-store';
 import PaperPicker from '../paper-picker/paper-picker';
 import {
@@ -33,6 +35,12 @@ const DEPTH_LABEL: Record<ColorDepth, string> = {
 };
 
 /** Total paint-layer count, descending into groups. */
+function countMasks(layers: LayerMeta[]): number {
+  let n = 0;
+  for (const l of layers) n += l.children ? countMasks(l.children) : l.hasMask ? 1 : 0;
+  return n;
+}
+
 function countLayers(layers: LayerMeta[]): number {
   let n = 0;
   for (const l of layers) n += l.children ? countLayers(l.children) : 1;
@@ -125,12 +133,12 @@ const DocumentProperties: Component<{
   const active = () => documentState.activeColorDepth;
   const downgraded = () => active() != null && active() !== props.depth;
 
-  // Live (uncompressed) GPU footprint, dominated by the layer textures:
-  // layers × W×H×4 channels × bytes-per-channel (depth-dependent). Auxiliary
-  // textures (stroke/scratch) are a small constant on top, hence "~".
-  const bytesPerChannel = (d: ColorDepth) => (d === '32-bit-float' ? 4 : d === '16-bit-float' ? 2 : 1);
-  const memBytes = () =>
-    countLayers(documentState.layers) * props.width * props.height * 4 * bytesPerChannel(active() ?? props.depth);
+  // Graphics memory (review F15): every layer and mask is a canvas-sized
+  // texture, plus the engine's fixed working targets. An estimate — relief
+  // fields and an operation's temporary buffers come on top.
+  const textures = () => countLayers(documentState.layers) + countMasks(documentState.layers);
+  const memoryAt = (w: number, h: number) =>
+    documentMemory(w, h, active() ?? props.depth, textures(), deviceMemoryBudget());
 
   const rows = (): { label: string; value: string }[] => [
     { label: 'Name', value: documentState.documentName || 'Untitled' },
@@ -146,7 +154,10 @@ const DocumentProperties: Component<{
     { label: 'Color mode', value: 'RGB' },
     { label: 'Color space', value: props.colorSpace === 'display-p3' ? 'Display-P3' : 'sRGB' },
     { label: 'Layers', value: String(countLayers(documentState.layers)) },
-    { label: 'Memory', value: `~${formatBytes(memBytes())}` },
+    {
+      label: 'Memory',
+      value: `~${formatBytes(memoryAt(props.width, props.height).bytes)}${memoryAt(props.width, props.height).over ? ' — over this device’s likely budget' : ''}`,
+    },
     { label: 'Size on disk', value: diskSize() },
   ];
 
@@ -352,6 +363,11 @@ const DocumentProperties: Component<{
               Resize
             </button>
           </div>
+          <Show when={changed()}>
+            <p class="dialog__hint" classList={{ 'dialog__hint--warn': memoryAt(rw(), rh()).over }}>
+              At {rw()} × {rh()}: {memoryAt(rw(), rh()).text}
+            </p>
+          </Show>
           {/* Photoshop's "Canvas extension color" — what fills the area a
               GROWN canvas exposes. Shared with the edge-drag session, so the
               choice holds whichever way you resize. */}
@@ -450,6 +466,11 @@ const DocumentProperties: Component<{
               Scale
             </button>
           </div>
+          <Show when={scaleChanged()}>
+            <p class="dialog__hint" classList={{ 'dialog__hint--warn': memoryAt(sw(), sh()).over }}>
+              At {sw()} × {sh()}: {memoryAt(sw(), sh()).text}
+            </p>
+          </Show>
         </section>
 
         <div class="dialog__actions">

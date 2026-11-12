@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.208.1',
+    date: '2026-11-12',
+    title: 'Know what a canvas costs',
+    items: [
+      'New drawing and Document Properties now show how much graphics memory a canvas needs, and roughly how many layers fit on your device — very large sizes are flagged before you start.',
+      'If your graphics card runs out of room for another layer or mask, nothing breaks: the layer isn’t added and a notice explains what to do.',
+    ],
+  },
+  {
     version: '0.208.0',
     date: '2026-11-12',
     title: 'Lighter saves, safer recovery',

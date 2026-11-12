@@ -2,6 +2,7 @@ import type { VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import { createFramebuffer, createTexture } from './renderer/gl-utils';
+import { assertAllocated } from './memory-budget';
 import type { TextSpec } from './text/text-renderer';
 import type { PathSpec } from './stroke/bezier-path';
 import type { PanelSpec } from './panel/panel-meta';
@@ -299,6 +300,15 @@ export function createLayer(
 ): Layer {
   const texture = createTexture(gl, width, height);
   const framebuffer = createFramebuffer(gl, texture);
+  // A canvas-sized texture the driver could not give us (review F15): fail
+  // here, before the caller inserts the layer, so the drawing is unchanged.
+  try {
+    assertAllocated(gl, framebuffer, 'another layer at this canvas size');
+  } catch (err) {
+    gl.deleteFramebuffer(framebuffer);
+    gl.deleteTexture(texture);
+    throw err;
+  }
 
   // Initialize pixels — either the fill color or fully transparent.
   const [r, g, b, a] = fill ?? [0, 0, 0, 0];

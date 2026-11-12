@@ -1,6 +1,8 @@
 import type { Component } from 'solid-js';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
+import { sizeAdvice } from '../../engine/memory-budget';
+import { deviceMemoryBudget } from '../../utils/device-memory';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../../engine/renderer/gl-utils';
 import { DEFAULT_DPI } from '../../storage/document-db';
 import { pushEscape } from '../../utils/escape-stack';
@@ -298,6 +300,7 @@ const NewDocumentDialog: Component<{
   // unmounts under it. So it has to say it is working: an un-guarded Create
   // button let an artist whose navigation had hung click it five more times,
   // making five stray drawings they never asked for (report, 2026-09-03).
+  const memoryAdvice = () => sizeAdvice(widthPx(), heightPx(), depth(), deviceMemoryBudget());
   const [busy, setBusy] = createSignal(false);
 
   const create = () => {
@@ -557,6 +560,16 @@ const NewDocumentDialog: Component<{
           </select>
         </label>
         <p class="dialog__hint">{depthHint()}</p>
+        {/* Graphics memory this size and depth need (review F15). A warning,
+            never a refusal: browsers don't report GPU memory, so the budget is
+            a guess. */}
+        <p
+          class="dialog__hint"
+          classList={{ 'dialog__hint--warn': memoryAdvice().level !== 'ok' }}
+          role={memoryAdvice().level === 'ok' ? undefined : 'status'}
+        >
+          {memoryAdvice().text}
+        </p>
 
         <div class="dialog__field">
           Color mode

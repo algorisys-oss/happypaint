@@ -97,6 +97,8 @@ import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from
 import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
 import type { StoredDocData, StoredDocMeta, StoredWorkspace } from '../../storage/document-db';
 import { DocumentConflictError, keepConflictCopy } from '../../storage/doc-revision';
+import { formatBytes, GpuMemoryError } from '../../engine/memory-budget';
+import { deviceMemoryBudget } from '../../utils/device-memory';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
 import { guidesToPsd } from '../../storage/psd-file';
@@ -860,6 +862,27 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      * gallery"), overwriting the last good copy is not.
      */
     let restoringPixels = false;
+    /**
+     * Graphics memory (review F15): warn once when the drawing's canvas-sized
+     * textures pass this device's likely budget, and again only after it has
+     * dropped back under. A warning, not a refusal — the budget is a guess;
+     * an allocation the GPU actually refuses is caught as GpuMemoryError.
+     */
+    let overBudget = false;
+    const checkMemoryBudget = () => {
+      if (disposing) return;
+      const bytes = engine.gpuResidentBytes();
+      const budget = deviceMemoryBudget();
+      if (bytes > budget && !overBudget) {
+        overBudget = true;
+        flashNotice(
+          `This drawing now needs about ${formatBytes(bytes)} of graphics memory — more than this device is likely to have. If it slows down or the graphics reset, merge or delete layers, or use a smaller canvas.`,
+          9000,
+        );
+      } else if (bytes <= budget * 0.9) {
+        overBudget = false;
+      }
+    };
 
     let restoringSavedSelections = false;
     const engine = new PaintEngine(canvas, {
@@ -883,7 +906,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             : undefined,
       onNeedsRender: markDirty,
       onHistoryChange: setHistoryAvailability,
-      onLayersChanged: setLayersMeta,
+      onLayersChanged: (layers, activeId) => {
+        setLayersMeta(layers, activeId);
+        // Deferred: this also fires while the engine is still being built.
+        queueMicrotask(checkMemoryBudget);
+      },
       // Metadata-only edits (rename, lock, hide, opacity, colour label, group
       // collapse) never bump `contentVersion`, so nothing scheduled a save for
       // them and they were lost on reload. Schedule one directly — deliberately
@@ -933,6 +960,26 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
     });
     registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo() });
+    // A layer or mask the GPU refused to allocate (review F15) fails before
+    // anything is inserted, so the drawing is unchanged — say why, instead of
+    // an uncaught error.
+    const onGpuMemory = (err: unknown): boolean => {
+      if (!(err instanceof GpuMemoryError)) return false;
+      flashNotice(`${err.message}. Merge or delete layers, or use a smaller canvas or bit depth.`, 8000);
+      return true;
+    };
+    const onWindowError = (e: ErrorEvent) => {
+      if (onGpuMemory(e.error)) e.preventDefault();
+    };
+    const onRejection = (e: PromiseRejectionEvent) => {
+      if (onGpuMemory(e.reason)) e.preventDefault();
+    };
+    window.addEventListener('error', onWindowError);
+    window.addEventListener('unhandledrejection', onRejection);
+    onCleanup(() => {
+      window.removeEventListener('error', onWindowError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    });
     // Saved selections come back with the document; restoring them is not an
     // edit, so it must not schedule a save.
     restoringSavedSelections = true;
