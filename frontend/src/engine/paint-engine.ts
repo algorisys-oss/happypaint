@@ -38,7 +38,7 @@ import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
-import { encodeFloatTile, floatFormatFor, floatToPremul8, type FloatTileFormat } from '../storage/tile-float';
+import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
 import { getGrain, grainTile, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
@@ -191,7 +191,7 @@ export interface InitialNode {
   maskTilePrime?: TilePng[];
   /** Float tiles (review F07): exact premultiplied scene-linear samples per
    *  grid key, uploaded over `bitmap` (which holds any 8-bit tiles). */
-  floatTiles?: Array<{ key: number; pixels: Float32Array }>;
+  floatTiles?: Array<{ key: number; pixels: Float32Array | Uint16Array }>;
   /** Non-destructive mask bitmap (grayscale coverage); rebuilt into the mask FBO. */
   maskBitmap?: ImageBitmap;
   /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
@@ -203,7 +203,7 @@ export interface InitialNode {
   heightField?: Float32Array;
   /** Off-canvas pixels (round 22): decoded PNG + its doc rect; `png` primes
    *  the save cache so an untouched overflow is never re-encoded. */
-  overflow?: { rect: Rect; bitmap?: ImageBitmap; pixels?: Float32Array; png?: Blob; fmt?: FloatTileFormat };
+  overflow?: { rect: Rect; bitmap?: ImageBitmap; pixels?: Float32Array | Uint16Array; png?: Blob; fmt?: FloatTileFormat };
   /** Present ⇒ rebuild as a text (vector/object) layer. */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -461,9 +461,12 @@ export interface SerializedNode {
   maskEnabled?: boolean;
   /** Mask coverage as 256² tiles (v0.134.5+; ALL tiles present — see layerTiles). */
   maskTiles?: TilePng[];
-  /** Impasto relief height field (v0.143.0+): the R channel packed 16-bit into a
-   *  full-canvas PNG. Absent ⇒ the layer carries no thick-paint relief. */
+  /** @deprecated pre-v0.208.0 relief: the whole field as one full-canvas PNG
+   *  (R packed 16-bit). Still read; saves write `heightTiles`. */
   heightPng?: Blob;
+  /** Impasto relief as 256² tiles (v0.208.0+, review F14): R packed 16-bit
+   *  into one PNG per tile that has any relief. Absent ⇒ no relief. */
+  heightTiles?: TilePng[];
   /** Off-canvas pixels (round 22); absent = none. */
   overflow?: StoredOverflow;
   /** Present ⇒ text (vector/object) layer (keeps it re-editable after reload). */
@@ -538,8 +541,10 @@ export interface FileLayerData {
   /** Non-destructive mask as a full-canvas PNG (grayscale); absent = none. */
   maskPng?: Blob;
   /** Impasto relief height field (file v9+): R channel packed 16-bit into a
-   *  full-canvas PNG; absent = no relief. */
+   *  full-canvas PNG; absent = no relief. Recordings still write this form. */
   heightPng?: Blob;
+  /** Impasto relief as 256² tiles (file v11+); replaces `heightPng` on save. */
+  heightTiles?: TilePng[];
   /** Off-canvas pixels (round 22; additive key); absent = none. */
   overflow?: StoredOverflow;
   /** Present ⇒ text (vector/object) layer. */
@@ -1250,7 +1255,7 @@ export class PaintEngine {
         0,
         maskTarget ? false : layer.alphaLock,
       );
-      if (carveId) this.heightRenderer.eraseCoverage(carveId, flattenSource, opacity);
+      if (carveId) this.heightRenderer.eraseCoverage(carveId, flattenSource, opacity, rect);
     };
 
     let entry: HistoryEntry;
@@ -8346,16 +8351,104 @@ export class PaintEngine {
     return png ?? undefined;
   }
 
+  /** The relief version the cached relief tiles were read at, per layer. */
+  private heightTilesVersion = new Map<string, number>();
+
+  /**
+   * A layer's impasto relief as 256² tiles (review F14), or undefined when it
+   * has none. Like `layerTiles`, it reads back only what changed: the height
+   * renderer records where each change landed, and an unchanged field reads
+   * nothing. Tiles with no relief are dropped; the rest are PNGs of the R
+   * channel packed 16-bit (`encodeHeightPng`), reused while their hash holds.
+   */
+  private async layerHeightTiles(layer: Layer): Promise<TilePng[] | undefined> {
+    const cacheKey = `${layer.id}:height`;
+    // Taken together, before any read: a change landing mid-save bumps the
+    // version again and records its own rect for the next save.
+    const version = this.heightRenderer.version(layer.id);
+    const changed = this.heightRenderer.takeChanged(layer.id);
+    if (version === 0 || !this.heightRenderer.get(layer.id)) {
+      this.tileSaveCache.delete(cacheKey);
+      this.tileCacheComplete.delete(cacheKey);
+      this.heightTilesVersion.delete(layer.id);
+      return undefined;
+    }
+    const { width: w, height: h } = this.doc;
+    const dims = `${w}x${h}`;
+    if (this.tileSaveDims !== dims) {
+      this.tileSaveCache.clear();
+      this.tileCacheComplete.clear();
+      this.tileSaveDims = dims;
+    }
+    let cache = this.tileSaveCache.get(cacheKey);
+    if (!cache) {
+      cache = new Map();
+      this.tileSaveCache.set(cacheKey, cache);
+    }
+    const complete = this.tileCacheComplete.has(cacheKey);
+    let region: Rect | 'all' | null;
+    if (!complete) region = 'all';
+    else if (this.heightTilesVersion.get(layer.id) === version) region = null;
+    else region = changed ?? 'all'; // a version change with no rect: assume anywhere
+    if (region !== null) {
+      const cols = Math.ceil(w / TILE_SIZE);
+      const rows = Math.ceil(h / TILE_SIZE);
+      let tx0 = 0, tx1 = cols, ty0 = 0, ty1 = rows;
+      if (region !== 'all') {
+        tx0 = Math.max(0, Math.floor(region.x / TILE_SIZE));
+        ty0 = Math.max(0, Math.floor(region.y / TILE_SIZE));
+        tx1 = Math.min(cols, Math.ceil((region.x + region.width) / TILE_SIZE));
+        ty1 = Math.min(rows, Math.ceil((region.y + region.height) / TILE_SIZE));
+      }
+      const readW = Math.max(0, Math.min(w, tx1 * TILE_SIZE) - tx0 * TILE_SIZE);
+      for (let ty = ty0; ty < ty1 && readW > 0; ty++) {
+        const strip = { x: tx0 * TILE_SIZE, y: ty * TILE_SIZE, width: readW, height: Math.min(TILE_SIZE, h - ty * TILE_SIZE) };
+        const r = this.heightRenderer.readFieldRegion(layer.id, strip);
+        if (!r) return undefined; // float readback unsupported: as before, relief is not saved
+        for (let tx = tx0; tx < tx1; tx++) {
+          const key = packTile(tx, ty);
+          const tw = Math.min(TILE_SIZE, w - tx * TILE_SIZE);
+          const th = strip.height;
+          const tile = new Float32Array(tw * th);
+          const ox = (tx - tx0) * TILE_SIZE;
+          let any = false;
+          for (let y = 0; y < th; y++) {
+            const row = r.subarray(y * readW + ox, y * readW + ox + tw);
+            tile.set(row, y * tw);
+            if (!any) for (let i = 0; i < tw; i++) if (row[i] > 0) { any = true; break; }
+          }
+          if (!any) {
+            cache.delete(key);
+            continue;
+          }
+          const hash = tileHash(tile);
+          if (cache.get(key)?.hash === hash) continue;
+          const png = await encodeHeightPng(tile, tw, th);
+          if (png) cache.set(key, { key, hash, png });
+          else cache.delete(key);
+          await this.saveYield();
+        }
+        await this.saveYield();
+      }
+      if (region === 'all') this.tileCacheComplete.add(cacheKey);
+      this.heightTilesVersion.set(layer.id, version);
+    }
+    if (cache.size === 0) return undefined;
+    return [...cache.values()].sort((a, b) => (a.key & 0xffff) - (b.key & 0xffff) || (a.key >>> 16) - (b.key >>> 16));
+  }
+
   /** Drop save-cache entries for layers that no longer exist. */
   private pruneTileSaveCache(): void {
     const live = new Set(flattenPaintLayers(this.doc.layers).map((l) => l.id));
     for (const id of this.tileSaveCache.keys()) {
-      if (!live.has(id.endsWith(':mask') ? id.slice(0, -5) : id)) {
+      const owner = id.endsWith(':mask') ? id.slice(0, -5) : id.endsWith(':height') ? id.slice(0, -7) : id;
+      if (!live.has(owner)) {
         this.tileSaveCache.delete(id);
         this.tileCacheComplete.delete(id);
       }
     }
     for (const id of this.heightSaveCache.keys()) if (!live.has(id)) this.heightSaveCache.delete(id);
+    for (const id of this.heightTilesVersion.keys()) if (!live.has(id)) this.heightTilesVersion.delete(id);
   }
 
   /**
@@ -8495,7 +8588,7 @@ export class PaintEngine {
     if (region === null) this.lastTileSaveStats.skipped++;
     const tiles = layer.adjustmentKind ? undefined : await this.layerTiles(layer, false, region);
     const maskTiles = layer.maskTexture ? await this.layerTiles(layer, true, region) : undefined;
-    const heightPng = layer.adjustmentKind ? undefined : await this.layerHeightPng(layer);
+    const heightTiles = layer.adjustmentKind ? undefined : await this.layerHeightTiles(layer);
     return {
       id: layer.id,
       name: layer.name,
@@ -8517,7 +8610,7 @@ export class PaintEngine {
       tiles,
       maskTiles,
       maskEnabled: layer.maskEnabled,
-      heightPng,
+      heightTiles,
       overflow: await this.overflowToStored(layer),
     };
   }
@@ -8801,6 +8894,7 @@ export class PaintEngine {
   private uploadFloatTiles(layer: Layer, tiles: NonNullable<InitialNode['floatTiles']>): void {
     const gl = this.gl;
     const float = isFloatColor(gl);
+    const half = colorFormatOf(gl).type === gl.HALF_FLOAT;
     gl.bindTexture(gl.TEXTURE_2D, layer.texture);
     // Raw samples: no flip, no premultiply (they are premultiplied already).
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -8809,8 +8903,11 @@ export class PaintEngine {
     for (const t of tiles) {
       const rect = tileKeyToRect(t.key, this.doc.width, this.doc.height);
       if (!rect || t.pixels.length !== rect.width * rect.height * 4) continue;
-      if (float) {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, t.pixels);
+      if (float && half && t.pixels instanceof Uint16Array) {
+        // Half bits into a half texture: exact, and no widened copy.
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.HALF_FLOAT, t.pixels);
+      } else if (float) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, halvesToFloat(t.pixels));
       } else {
         const bytes = floatToPremul8(t.pixels, linearToSrgb);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
@@ -8832,7 +8929,7 @@ export class PaintEngine {
       // Exact float samples (review F07): already in the layer format on a
       // float device; an 8-bit one gets the nearest premultiplied sRGB bytes.
       if (rect.width <= 0 || rect.height <= 0 || saved.pixels.length !== rect.width * rect.height * 4) return null;
-      const px = isFloatColor(gl) ? saved.pixels : floatToPremul8(saved.pixels, linearToSrgb);
+      const px = isFloatColor(gl) ? halvesToFloat(saved.pixels) : floatToPremul8(saved.pixels, linearToSrgb);
       const ov = overflowFromRegion(px, rect, this.doc.width, this.doc.height);
       const r = ov?.rect;
       if (ov && saved.png && isFloatColor(gl) && r && r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height) {

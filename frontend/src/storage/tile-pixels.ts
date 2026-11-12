@@ -25,12 +25,12 @@ export async function tilesToBitmap(
   // Resilient decode: a single bad tile (iOS createImageBitmap throwing past
   // its retries, a corrupt blob) must not reject the whole layer and drop it
   // (the Background especially). It costs that tile, and the caller is told.
-  const { decoded, failed } = await decodeTilesSettled(tiles, blobToBitmap);
-  for (const key of failed) onTileFailed?.(key);
-  for (const { key, bitmap } of decoded) {
+  // Through a small pool, each tile drawn and closed as it lands (review
+  // F13): decoding them all at once held every decoded tile until the last.
+  const failed = await decodeTilesSettled(tiles, blobToBitmap, (key, bitmap) => {
     const rect = tileKeyToRect(key, width, height);
     if (rect) ctx.drawImage(bitmap, rect.x, rect.y);
-    bitmap.close?.();
-  }
+  });
+  for (const key of failed) onTileFailed?.(key);
   return bitmapWithRetry(canvas);
 }

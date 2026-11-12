@@ -54,7 +54,11 @@ const MAGIC = 'HPNT';
 // not a PNG. Masks stay PNG. v≤9 files read fine; v≤9 readers cannot open a
 // float drawing written by v10, hence the bump. A file with no float tile is
 // still written as v9, so older versions keep opening 8-bit drawings.
-const VERSION = 10;
+// v11: impasto relief as 256² tiles (node.heightTiles, review F14) in place
+// of the full-canvas `height` PNG. A v10 reader would drop it silently, so a
+// file holding tiled relief says v11; without relief it says v10 or v9.
+const VERSION = 11;
+const VERSION_FLOAT = 10;
 const VERSION_BEFORE_FLOAT = 9;
 /** A stored `fmt` as a float tile format; anything else is a broken file. */
 function floatFmtOf(fmt: unknown): 'f16' | 'f32' | undefined {
@@ -146,6 +150,8 @@ interface ManifestNode {
   maskEnabled?: boolean;
   /** Impasto relief height field (v9+): full-canvas PNG, R packed 16-bit. */
   height?: ManifestChunk;
+  /** Tiled relief (v11+): 256² PNG tiles with any relief; `height` absent. */
+  heightTiles?: Array<{ key: number; hash?: string; chunk: ManifestChunk }>;
   /** Off-canvas pixels (round 22): trimmed rect + PNG chunk. Additive — the
    *  version stays 9; an older reader ignores the key and drops them. */
   overflow?: { rect: { x: number; y: number; width: number; height: number }; chunk: ManifestChunk; fmt?: 'f16' | 'f32' };
@@ -251,6 +257,8 @@ export interface DecodedNode {
   maskPng?: Blob;
   /** Impasto relief height field (v9+ files): full-canvas PNG, R packed 16-bit. */
   heightPng?: Blob;
+  /** Tiled relief (v11+ files). */
+  heightTiles?: Array<{ key: number; hash?: string; png: Blob }>;
   /** Off-canvas pixels (round 22); absent = none. */
   overflow?: StoredOverflow;
   /** Present ⇒ text (vector/object) layer. */
@@ -304,6 +312,8 @@ export async function encodeHappyPaint(
   const tileChunkByHash = new Map<string, ManifestChunk>();
   /** Any float tile written ⇒ the file needs a v10 reader. */
   let hasFloat = false;
+  /** Any tiled relief written ⇒ the file needs a v11 reader. */
+  let needsTiledRelief = false;
   const pushTile = (hash: string, b: Blob): ManifestChunk => {
     const hit = tileChunkByHash.get(hash);
     if (hit && hit.len === b.size) return hit;
@@ -349,7 +359,11 @@ export async function encodeHappyPaint(
     } else if (n.maskPng) {
       m.mask = push(n.maskPng);
     }
-    if (n.heightPng) m.height = push(n.heightPng);
+    if (n.heightTiles) {
+      needsTiledRelief = true;
+      // Prefixed: a relief tile's hash must never dedup against a colour tile's.
+      m.heightTiles = n.heightTiles.map((t) => ({ key: t.key, hash: t.hash, chunk: pushTile(`h:${t.hash}`, t.png) }));
+    } else if (n.heightPng) m.height = push(n.heightPng);
     if (n.overflow?.fmt) hasFloat = true;
     if (n.overflow) m.overflow = { rect: n.overflow.rect, chunk: push(n.overflow.png), ...(n.overflow.fmt ? { fmt: n.overflow.fmt } : {}) };
     return m;
@@ -375,7 +389,7 @@ export async function encodeHappyPaint(
   const header = new ArrayBuffer(HEADER_BYTES);
   const dv = new DataView(header);
   for (let i = 0; i < 4; i++) dv.setUint8(i, MAGIC.charCodeAt(i));
-  dv.setUint16(4, hasFloat ? VERSION : VERSION_BEFORE_FLOAT, true);
+  dv.setUint16(4, needsTiledRelief ? VERSION : hasFloat ? VERSION_FLOAT : VERSION_BEFORE_FLOAT, true);
   dv.setUint16(6, 0, true); // flags (reserved)
   dv.setUint32(8, manifestBytes.byteLength, true);
 
@@ -431,6 +445,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     const maskTiles = n.maskTiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
     const maskPng = slice(n.mask, 'image/png');
     const heightPng = slice(n.height, 'image/png');
+    const heightTiles = n.heightTiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
     const overflowFmt = floatFmtOf(n.overflow?.fmt);
     const overflowPng = n.overflow ? slice(n.overflow.chunk, overflowFmt ? FLOAT_TILE_MIME : 'image/png') : null;
     // Back-compat: v3 files carry a single `text`; lift it into `texts`.
@@ -441,7 +456,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
       ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdFromManifest(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
-      heightPng: heightPng ?? undefined, texts, paths: n.paths,
+      heightPng: heightPng ?? undefined, heightTiles, texts, paths: n.paths,
       overflow: n.overflow && overflowPng
         ? { rect: n.overflow.rect, png: overflowPng, ...(overflowFmt ? { fmt: overflowFmt } : {}) }
         : undefined,

@@ -59,7 +59,8 @@ export async function decodedToStored(
     if (n.maskTiles) node.maskTiles = n.maskTiles;
     else if (n.maskPng) node.maskPng = n.maskPng;
     // Impasto relief (v9+): the height PNG is the store form — pass it through.
-    if (n.heightPng) node.heightPng = n.heightPng;
+    if (n.heightTiles) node.heightTiles = n.heightTiles;
+    else if (n.heightPng) node.heightPng = n.heightPng;
     // Off-canvas pixels (round 22): the rect + PNG is the store form too.
     if (n.overflow) node.overflow = n.overflow;
     out.push(node);

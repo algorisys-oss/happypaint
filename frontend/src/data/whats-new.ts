@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.208.0',
+    date: '2026-11-12',
+    title: 'Lighter saves, safer recovery',
+    items: [
+      'Impasto relief now saves only where you painted, instead of re-reading the whole canvas after every stroke — big impasto drawings stay smoother while they save.',
+      'Opening a large drawing decodes its pieces a few at a time, using far less memory at once.',
+      'If the graphics reset just after you resized the canvas, your drawing now comes back from its last save instead of staying blank until reopened.',
+    ],
+  },
+  {
     version: '0.207.0',
     date: '2026-11-12',
     title: 'Float drawings keep every value',

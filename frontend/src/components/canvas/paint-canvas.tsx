@@ -905,27 +905,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // stored copy we are in the middle of reading.
         restoringPixels = true;
         void (async () => {
-          try {
-            const stored = await props.onRequestReloadLayers?.();
-            const layers = stored?.layers;
-            if (stored && (stored.width !== engine.width || stored.height !== engine.height)) {
-              // A resize that never reached storage: the stored layers are the
-              // wrong size for this canvas. Loading them would mismatch every
-              // texture, so keep autosave barred (the stored copy stays intact)
-              // and send the artist back through the gallery to reopen it.
-              console.warn(`[restore] stored ${stored.width}×${stored.height} ≠ canvas ${engine.width}×${engine.height}`);
-              flashNotice('Graphics were reset — reopen from the gallery to restore', 6000);
-            } else if (layers && layers.length > 0) {
-              engine.loadLayers(layers, documentState.activeLayerId);
-              restoringPixels = false;
-              markDirty();
-              flashNotice('Drawing restored from your last save', 3000);
-            } else {
-              flashNotice('Graphics were reset — reopen from the gallery to restore', 6000);
-            }
-          } catch {
-            flashNotice('Could not restore after a graphics reset — reopen from the gallery', 6000);
-          }
+          // The stored copy is the drawing now, at the size it was saved at: a
+          // resize that had not been saved yet is undone with the rest of the
+          // unsaved work (review F04 — this used to refuse, and the drawing
+          // stayed blank until reopened). Undo history cannot come back: its
+          // steps point at the textures the reset destroyed.
+          const ok = await reloadFromStorage(documentState.activeLayerId);
+          flashNotice(
+            ok
+              ? 'Graphics were reset — your drawing is back from its last save. Undo history was cleared.'
+              : 'Could not restore after a graphics reset — reopen the drawing from the gallery.',
+            ok ? 5000 : 8000,
+          );
         })();
       },
       onSelectionChanged: setSelectionActive,
@@ -1364,32 +1355,41 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       return false;
     };
     /**
-     * Load the stored drawing back after a replay/export. Saves stay barred
+     * Load the stored drawing back into the engine — after a replay/export,
+     * and after a GPU reset (review F04). Saves stay barred
      * (`restoringPixels`) and the canvas takes no input until it is back, so
-     * nothing can write the recording's state over the drawing in between.
-     * Call it BEFORE clearing `replayActive`/`exporting`, so there is no gap.
+     * nothing can write a blank or replayed engine over the drawing in
+     * between; on failure they stay barred (the stored copy is intact). The
+     * canvas takes the stored size first: a recording can resize it, and a
+     * resize may not have been saved before a reset. Call it BEFORE clearing
+     * `replayActive`/`exporting`, so there is no gap. True when restored.
      */
-    const restoreAfterReplay = async (activeId: string | null): Promise<void> => {
+    const reloadFromStorage = async (activeId: string | null): Promise<boolean> => {
       restoringPixels = true;
       canvas.style.pointerEvents = 'none';
       try {
         const stored = await props.onRequestReloadLayers?.();
         if (stored && stored.layers.length > 0 && engine.pixelsReadable) {
-          // A recording can resize the canvas; put the drawing's size back.
           if (stored.width !== engine.width || stored.height !== engine.height) {
             engine.resizeCanvas(stored.width, stored.height, 0, 0, null);
           }
           engine.loadLayers(stored.layers, activeId);
           restoringPixels = false;
           markDirty();
-          return;
+          return true;
         }
-        flashNotice("Couldn't bring your drawing back after the replay — reopen it from the gallery.", 8000);
+        console.warn('[restore] nothing usable to reload', stored ? `${stored.layers.length} layers` : 'no stored copy');
+        return false;
       } catch (err) {
-        console.error('[replay] restore failed', err);
-        flashNotice("Couldn't bring your drawing back after the replay — reopen it from the gallery.", 8000);
+        console.error('[restore] reload failed', err);
+        return false;
       } finally {
         if (!left) canvas.style.pointerEvents = '';
+      }
+    };
+    const restoreAfterReplay = async (activeId: string | null): Promise<void> => {
+      if (!(await reloadFromStorage(activeId))) {
+        flashNotice("Couldn't bring your drawing back after the replay — reopen it from the gallery.", 8000);
       }
     };
     // The loaded recording's start state, kept so "replay again" can reload it.

@@ -104,7 +104,7 @@ function nodeRefs(n: Record<string, unknown>): unknown[] {
   if (ov) refs.push(ov.chunk);
   const psd = n.psd as { chunk?: unknown } | undefined;
   if (psd) refs.push(psd.chunk);
-  for (const list of [n.tiles, n.maskTiles]) {
+  for (const list of [n.tiles, n.maskTiles, n.heightTiles]) {
     if (list === undefined) continue;
     if (!Array.isArray(list)) refs.push(false);
     else for (const t of list) refs.push((t as { chunk?: unknown } | null)?.chunk ?? false);

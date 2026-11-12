@@ -512,3 +512,23 @@ describe('float drawings keep exact samples (review F07)', () => {
     expect(await header(blob)).toBe(9);
   });
 });
+
+describe('tiled impasto relief (review F14)', () => {
+  const header = async (b: Blob) => new DataView(await b.slice(0, 12).arrayBuffer()).getUint16(4, true);
+  test('relief tiles round-trip, never dedup against colour tiles, and need v11', async () => {
+    const same = new Blob(['same-bytes'], { type: 'image/png' });
+    const nodes = [
+      leaf('L', {
+        tiles: [{ key: 0, hash: 'x', png: same }],
+        heightTiles: [{ key: 0, hash: 'x', png: new Blob(['relief!!!!'], { type: 'image/png' }) }],
+      }),
+    ];
+    const blob = await encodeHappyPaint(meta(), nodes, null, '0.0.0-test');
+    expect(await header(blob)).toBe(11);
+    const out = await decodeHappyPaint(blob);
+    const l = out.nodes[0];
+    expect(await l.heightTiles?.[0].png.text()).toBe('relief!!!!');
+    expect(await l.tiles?.[0].png.text()).toBe('same-bytes');
+    expect(l.heightPng).toBeUndefined();
+  });
+});

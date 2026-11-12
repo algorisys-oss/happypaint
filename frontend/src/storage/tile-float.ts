@@ -181,10 +181,23 @@ function parseHeader(head: Uint8Array): { width: number; height: number; format:
   return { width: dv.getUint32(8, true), height: dv.getUint32(12, true), format };
 }
 
-/** Decode a float tile back to its float32 RGBA samples. */
+/**
+ * Decode a float tile back to its RGBA samples: float32, or — with `halves`
+ * and an f16 tile — the raw half bits, half the memory, for a half-float
+ * texture to take as they are.
+ */
 export async function decodeFloatTile(
   blob: Blob,
-): Promise<{ width: number; height: number; format: FloatTileFormat; pixels: Float32Array }> {
+  opts?: { halves?: false },
+): Promise<{ width: number; height: number; format: FloatTileFormat; pixels: Float32Array }>;
+export async function decodeFloatTile(
+  blob: Blob,
+  opts: { halves: true },
+): Promise<{ width: number; height: number; format: FloatTileFormat; pixels: Float32Array | Uint16Array }>;
+export async function decodeFloatTile(
+  blob: Blob,
+  opts: { halves?: boolean } = {},
+): Promise<{ width: number; height: number; format: FloatTileFormat; pixels: Float32Array | Uint16Array }> {
   const all = new Uint8Array(await blob.arrayBuffer());
   const h = parseHeader(all.subarray(0, HEADER));
   if (!h) throw new FloatTileError('not a float tile');
@@ -196,8 +209,10 @@ export async function decodeFloatTile(
   const planes = await pump(all.subarray(HEADER), new DecompressionStream('deflate-raw'), expect);
   if (planes.length !== expect) throw new FloatTileError('float tile is truncated');
   const bytes = fromPlanes(planes, bps);
-  let pixels: Float32Array;
-  if (format === 'f16') {
+  let pixels: Float32Array | Uint16Array;
+  if (format === 'f16' && opts.halves) {
+    pixels = new Uint16Array(bytes.buffer);
+  } else if (format === 'f16') {
     const halves = new Uint16Array(bytes.buffer);
     pixels = new Float32Array(halves.length);
     for (let i = 0; i < halves.length; i++) pixels[i] = fromHalf(halves[i]);
@@ -205,6 +220,14 @@ export async function decodeFloatTile(
     pixels = new Float32Array(bytes.buffer);
   }
   return { width, height, format, pixels };
+}
+
+/** Samples as float32 (half bits are widened; float32 passes through). */
+export function halvesToFloat(src: Float32Array | Uint16Array): Float32Array {
+  if (src instanceof Float32Array) return src;
+  const out = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i++) out[i] = fromHalf(src[i]);
+  return out;
 }
 
 /** The float format a drawing's depth is stored in; null = 8-bit (PNG). */
@@ -219,7 +242,8 @@ export function floatFormatFor(depth: string | null | undefined): FloatTileForma
  * an 8-bit layer texture holds — for opening a float drawing on a device
  * without float textures.
  */
-export function floatToPremul8(px: Float32Array, linearToSrgb: (v: number) => number): Uint8Array {
+export function floatToPremul8(src: Float32Array | Uint16Array, linearToSrgb: (v: number) => number): Uint8Array {
+  const px = halvesToFloat(src);
   const out = new Uint8Array(px.length);
   for (let i = 0; i < px.length; i += 4) {
     const a = Math.min(1, Math.max(0, px[i + 3]));

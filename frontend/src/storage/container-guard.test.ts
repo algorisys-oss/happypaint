@@ -59,3 +59,12 @@ describe('container-guard (review F10)', () => {
     expect(() => checkNodes([deep], 8, 'file')).toThrow('too deeply');
   });
 });
+
+describe('tiled relief refs are checked too (v11)', () => {
+  test('a relief tile pointing past the chunks is refused', async () => {
+    const { checkNodes, FileFormatError } = await import('./container-guard');
+    const node = (len: number) => [{ id: 'a', name: 'L', heightTiles: [{ key: 0, chunk: { offset: 0, len } }] }];
+    expect(() => checkNodes(node(10), 10, 'file')).not.toThrow();
+    expect(() => checkNodes(node(11), 10, 'file')).toThrow(FileFormatError);
+  });
+});

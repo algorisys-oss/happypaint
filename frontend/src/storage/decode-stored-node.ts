@@ -9,6 +9,8 @@ import { blobToBitmap } from './decode-image';
 import type { StoredNode } from './document-db';
 import { tilesToBitmap } from './tile-pixels';
 import { decodeFloatTile } from './tile-float';
+import { forEachPooled } from './tile-decode';
+import { composeHeightTiles } from './height-tiles';
 
 /**
  * decode-stored-node — turn one stored (IndexedDB) layer-tree node back into
@@ -121,7 +123,12 @@ async function decodeLeaf(
   // Impasto relief (v0.143.0+): decode the packed height PNG so thick-paint
   // lighting is rebuilt into the HeightRenderer on load.
   let heightField: Float32Array | undefined;
-  if (n.heightPng) {
+  if (n.heightTiles && n.heightTiles.length > 0) {
+    // Tiled relief (v0.208.0+): one bad tile stays flat, the rest come back.
+    let bad = false;
+    heightField = await composeHeightTiles(n.heightTiles, width, height, decoders.decodeHeightField, () => (bad = true));
+    if (bad) damaged('relief');
+  } else if (n.heightPng) {
     heightField = (await decoders.decodeHeightField(n.heightPng, width, height).catch(() => null)) ?? undefined;
     if (!heightField) damaged('relief');
   }
@@ -174,18 +181,23 @@ async function decodeLeaf(
   return { ...common, bitmap, maskBitmap, heightField, overflow };
 }
 
-/** Decode float tiles one by one; one that won't decode costs only itself. */
+/**
+ * Decode float tiles through the bounded pool (review F13); one that won't
+ * decode costs only itself. f16 tiles stay as half bits — half the memory
+ * while the layer waits for its upload, and what a half texture takes.
+ */
 async function decodeFloatTiles(
   tiles: Array<{ key: number; png: Blob }>,
   decoders: NodeDecoders,
   onFailed: () => void,
-): Promise<Array<{ key: number; pixels: Float32Array }> | undefined> {
+): Promise<Array<{ key: number; pixels: Float32Array | Uint16Array }> | undefined> {
   if (tiles.length === 0) return undefined;
-  const results = await Promise.allSettled(tiles.map((t) => decoders.decodeFloatTile(t.png)));
-  const out: Array<{ key: number; pixels: Float32Array }> = [];
-  results.forEach((r, i) => {
-    if (r.status === 'fulfilled') out.push({ key: tiles[i].key, pixels: r.value.pixels });
-    else onFailed();
-  });
-  return out;
+  const out: Array<{ key: number; pixels: Float32Array | Uint16Array }> = [];
+  await forEachPooled(
+    tiles,
+    (t) => decoders.decodeFloatTile(t.png, { halves: true }),
+    (t, r) => out.push({ key: t.key, pixels: r.pixels }),
+    () => onFailed(),
+  );
+  return out.sort((a, b) => a.key - b.key);
 }

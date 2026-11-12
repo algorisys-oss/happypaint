@@ -273,6 +273,8 @@ export class HeightRenderer {
    *  save layer cache an encoded height PNG and skip re-encoding when nothing
    *  moved since the last save. */
   private versions = new Map<string, number>();
+  /** Where each field changed since the save last read it (see bump). */
+  private changed = new Map<string, FieldRect | 'all'>();
   /** Open snapshots (painting ops in progress); a field reused between them. */
   private snaps = new Set<Snap>();
   private spare: Field | null = null;
@@ -375,8 +377,29 @@ export class HeightRenderer {
     return this.versions.get(layerId) ?? 0;
   }
 
-  private bump(layerId: string): void {
+  /**
+   * Record a change to a layer's field: a new version, and where it landed —
+   * `rect` in field pixels, or everywhere. The save reads back only what
+   * changed (review F14); a change of unknown extent costs one full read.
+   */
+  private bump(layerId: string, rect: FieldRect | null = null): void {
     this.versions.set(layerId, (this.versions.get(layerId) ?? 0) + 1);
+    const prev = this.changed.get(layerId);
+    const r = rect && this.width && this.height ? clampRect(rect, this.width, this.height) : null;
+    if (prev === 'all' || (rect && !r && prev)) return;
+    if (!rect) this.changed.set(layerId, 'all');
+    else if (!r) return; // entirely off the field: nothing changed
+    else this.changed.set(layerId, prev ? unionRect(prev, r) : r);
+  }
+
+  /**
+   * Where a layer's field changed since this was last asked, and forget it:
+   * a rect, `'all'`, or null for no change. The save calls it once per read.
+   */
+  takeChanged(layerId: string): FieldRect | 'all' | null {
+    const c = this.changed.get(layerId) ?? null;
+    this.changed.delete(layerId);
+    return c;
   }
 
   /**
@@ -497,7 +520,7 @@ export class HeightRenderer {
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.bump(layerId);
+    this.bump(layerId, dabsRect(dabs));
   }
 
   /**
@@ -570,7 +593,7 @@ export class HeightRenderer {
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.bump(layerId);
+    this.bump(layerId, dabsRect(dabs));
   }
 
   /** Additively draw `from`'s height into `to`'s field (allocating it). */
@@ -811,7 +834,7 @@ export class HeightRenderer {
    * paint (the "ghost strokes" report). `clearLayer` has always done the same
    * thing via {@link maskClear} / {@link release}; the eraser did not.
    */
-  eraseCoverage(layerId: string, coverage: WebGLTexture, opacity: number): void {
+  eraseCoverage(layerId: string, coverage: WebGLTexture, opacity: number, rect: FieldRect | null = null): void {
     const f = this.fields.get(layerId);
     if (!f || opacity <= 0) return;
     const gl = this.gl;
@@ -829,7 +852,7 @@ export class HeightRenderer {
     gl.bindVertexArray(null);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    this.bump(layerId);
+    this.bump(layerId, rect); // the stroke's box when the caller knows it
   }
 
   /**
@@ -945,7 +968,9 @@ export class HeightRenderer {
       const f = this.fields.get(s.layerId);
       if (f && s.copy) {
         this.straightCopy(s.copy.tex, f.fbo);
-        this.bump(s.layerId);
+        // Only the op's box can differ from the copy.
+        const b = s.box;
+        this.bump(s.layerId, { x: Math.floor(b.x0), y: Math.floor(b.y0), width: Math.ceil(b.x1 - b.x0) + 1, height: Math.ceil(b.y1 - b.y0) + 1 });
       } else if (f) {
         this.release(s.layerId); // the op created the field
       }
@@ -988,7 +1013,7 @@ export class HeightRenderer {
     gl.bindTexture(gl.TEXTURE_2D, f.tex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, rgba);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    this.bump(layerId);
+    this.bump(layerId, rect);
   }
 
   /** Drop one layer's height field (layer deleted / height discarded). */
@@ -1030,4 +1055,36 @@ export class HeightRenderer {
       this.gl.deleteProgram(this.paintedProgram);
     }
   }
+}
+
+/** The box a batch of dabs can touch (radius + 1, as `touch` grows it). */
+function dabsRect(dabs: HeightDab[]): FieldRect | null {
+  if (dabs.length === 0) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const d of dabs) {
+    const r = d.radius + 1;
+    x0 = Math.min(x0, d.x - r);
+    y0 = Math.min(y0, d.y - r);
+    x1 = Math.max(x1, d.x + r);
+    y1 = Math.max(y1, d.y + r);
+  }
+  const x = Math.floor(x0);
+  const y = Math.floor(y0);
+  return { x, y, width: Math.ceil(x1) - x, height: Math.ceil(y1) - y };
+}
+
+/** `r` clipped to a `w×h` field; null when nothing of it is left. */
+export function clampRect(r: FieldRect, w: number, h: number): FieldRect | null {
+  const x0 = Math.max(0, Math.floor(r.x));
+  const y0 = Math.max(0, Math.floor(r.y));
+  const x1 = Math.min(w, Math.ceil(r.x + r.width));
+  const y1 = Math.min(h, Math.ceil(r.y + r.height));
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
+}
+
+/** Smallest rect covering both. */
+export function unionRect(a: FieldRect, b: FieldRect): FieldRect {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
 }

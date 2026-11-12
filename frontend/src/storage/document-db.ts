@@ -78,6 +78,9 @@ export interface StoredNode {
   /** Impasto relief height field (v0.143.0+): R channel packed 16-bit into a
    *  full-canvas PNG; absent = no thick-paint relief. */
   heightPng?: Blob;
+  /** Impasto relief as 256² tiles, R packed 16-bit per tile (v0.208.0+,
+   *  review F14); replaces `heightPng` on save. */
+  heightTiles?: { key: number; hash?: string; png: Blob }[];
   /** Off-canvas pixels (round 22); absent = none. */
   overflow?: StoredOverflow;
   /** Present ⇒ a text (vector/object) layer (re-editable after reload). */
