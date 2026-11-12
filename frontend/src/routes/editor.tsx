@@ -39,7 +39,7 @@ import {
 import StatusBar from '../components/status-bar/status-bar';
 import SideSliders from '../components/side-sliders/side-sliders';
 import Toolbar from '../components/toolbar/toolbar';
-import type { InitialNode } from '../engine/paint-engine';
+import { EnginePixelsUnavailableError, type InitialNode } from '../engine/paint-engine';
 import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, fillsReady, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
@@ -86,7 +86,8 @@ import { openBrushLibrary } from '../components/brush-panel/brush-library';
 import { runAction } from '../state/action-runner';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
-import { DEFAULT_DPI, getDocument } from '../storage/document-db';
+import { DEFAULT_DPI, getDocument, listDocuments, putDocument } from '../storage/document-db';
+import { keepRecoveryCopy } from '../storage/recovery-copy';
 import { decodeStoredNode } from '../storage/decode-stored-node';
 import { loadLastUsed } from '../state/last-used';
 import { setDocumentDpi, setDocumentPaper } from '../state/document-store';
@@ -249,8 +250,11 @@ async function applyLoadedDoc(
   // after setTool/applyBrush, which both touch the live size.
   restoreToolMemory(ws?.sizeByTool, ws?.opacityByTool, ws?.brushByTool);
 
+  // A part of a layer that would not decode is reported, not dropped: say
+  // which layers came back incomplete so it isn't discovered later.
+  const damaged = new Set<string>();
   const decodeNode = (n: (typeof stored.data.layers)[number]) =>
-    decodeStoredNode(n, stored.meta.width, stored.meta.height);
+    decodeStoredNode(n, stored.meta.width, stored.meta.height, undefined, (d) => damaged.add(d.name || 'Untitled layer'));
 
   // Two layers decode at a time: one at a time left the decoder idle between
   // layers; more would hold several layers' decoded tiles in memory at once.
@@ -258,6 +262,26 @@ async function applyLoadedDoc(
   // decode, so each layer that lands is reported to it.
   const decodedNodes = await mapPool(stored.data.layers, LAYER_DECODE_CONCURRENCY, decodeNode, () => noteRouteProgress());
   const layers: InitialNode[] = decodedNodes.filter((n): n is InitialNode => !!n);
+  if (damaged.size > 0) {
+    const names = [...damaged];
+    const list = names.slice(0, 3).map((n) => `“${n}”`).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+    console.warn('[open] layers that did not fully decode:', names);
+    // The next save writes the blank parts, so keep the stored bytes first —
+    // as they were saved, before any size rescue above.
+    const copy = await keepRecoveryCopy(storedAsSaved, {
+      list: listDocuments,
+      put: putDocument,
+      newId: () => crypto.randomUUID(),
+      now: () => Date.now(),
+    });
+    const kept =
+      copy.kind === 'written' || copy.kind === 'exists'
+        ? ` The drawing as it was stored is kept in the gallery as “${copy.name}”.`
+        : copy.kind === 'failed'
+          ? ' Check before drawing — the next save keeps what you see.'
+          : '';
+    flashNotice(`Part of ${list} couldn't be read and is shown blank.${kept}`, 10000);
+  }
   return {
     id: stored.meta.id,
     name: stored.meta.name,
@@ -645,6 +669,12 @@ const Editor: Component = () => {
   // over the one the user picked in the save dialog.
   const exportFailed = (err: unknown) => {
     console.error('[export] failed:', err);
+    if (err instanceof EnginePixelsUnavailableError) {
+      // A GPU reset the drawing could not be restored from: retrying won't help,
+      // and the saved copy in the gallery is the real one.
+      flashNotice("The drawing isn't loaded after a graphics reset — reopen it from the gallery, then save.", 6000);
+      return;
+    }
     flashNotice("Couldn't read the artwork to export — try again in a moment.", 5000);
   };
 

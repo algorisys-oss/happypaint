@@ -4,7 +4,7 @@ import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
 import type { DocTransform, InitialNode, SmudgeDab } from '../../engine/paint-engine';
-import { docTransformAffine, EnginePixelsUnavailableError, PaintEngine } from '../../engine/paint-engine';
+import { docTransformAffine, EnginePixelsUnavailableError, EngineSaveStaleError, PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { circleThrough, drawGuides, guidesActive, RULER_PX, VP_HANDLE_RADIUS } from './guides-overlay';
 import {
@@ -1439,12 +1439,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             flashNotice('Stop recording before replaying');
             return;
           }
-          // Persist any pending edits before swapping to the replay state.
+          // Persist any pending edits before swapping to the replay state,
+          // and let a save already running finish: loadLayers frees the
+          // textures it is reading, and those read back as blank.
           if (saveTimer !== null) {
             clearTimeout(saveTimer);
             saveTimer = null;
             await doSave();
           }
+          await saveQueue.settled();
           const rec = await getRecording(meta.id);
           if (!rec) return;
           if (!replayActive) {
@@ -1606,12 +1609,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       exportVideo: (meta: RecordingMeta, format: 'webm' | 'mp4' | 'gif') => {
         void (async () => {
           if (replayActive || replayState.exporting || engine.isRecording) return;
-          // Persist any pending edits before swapping to the export render state.
+          // Persist any pending edits before swapping to the export render
+          // state, and let a save already running finish (see play).
           if (saveTimer !== null) {
             clearTimeout(saveTimer);
             saveTimer = null;
             await doSave();
           }
+          await saveQueue.settled();
           const rec = await getRecording(meta.id);
           if (!rec) return;
           await prepareCommands(rec.commands); // decode any inserted-image payloads
@@ -2023,6 +2028,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // then take no more saves. `disposing` does exactly that (and writes a
         // mid-stroke layer rather than waiting for a "later" there isn't).
         if (disposing) return true;
+        if (restoringPixels) {
+          // The GPU reset and the artwork is not back (the reload is still
+          // running, or it failed). What is on screen is a blank rebuild, and
+          // the stored copy is the drawing — there is nothing here to save,
+          // so a failed "save" must not hold the artist on this blank page.
+          disposing = true;
+          left = true;
+          canvas.style.pointerEvents = 'none';
+          if (saveTimer !== null) clearTimeout(saveTimer);
+          saveTimer = null;
+          if (wsTimer !== null) clearTimeout(wsTimer);
+          wsTimer = null;
+          await saveQueue.settled();
+          return true;
+        }
         // Wet paint (oils never dry by themselves) is still settling into the
         // layer; a save now would catch the stroke half-deposited — "appears
         // cut off". Dry it first, the way undo and export already do.
@@ -2078,6 +2098,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
       },
       exportHappyPaint: async () => {
+        // After a GPU reset that has not been restored the canvas is a blank
+        // rebuild that still reads as "readable" — exporting it would write
+        // an empty drawing over the artist's file.
+        if (restoringPixels) throw new EnginePixelsUnavailableError('exportHappyPaint');
         const nodes = await engine.serializeLayersTiled();
         const composite = engine.compositeToCanvas();
         let thumbnail: Blob | null = null;
@@ -2112,6 +2136,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         );
       },
       exportPsd: async () => {
+        if (restoringPixels) throw new EnginePixelsUnavailableError('exportPsd'); // see exportHappyPaint
         // Pattern fills are written as pixels: wait for imported images.
         await engine.patternsReady();
         // Smart filters bake (Photoshop can't run ours); layer styles go out as
@@ -2271,6 +2296,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     const runSave = async () => {
       if (saving) return;
+      if (replayActive || replayState.exporting) {
+        // The engine holds the recording's state, not this document. A retry
+        // armed before replay began must not write it over the real drawing;
+        // leaving replay reloads the document and schedules its own save.
+        setSaveStatus('dirty');
+        return;
+      }
       if (!pixelsTrustworthy()) {
         // Context lost / restoring / disposed: whatever we read now is blank.
         // Leave the document dirty and let the restore (or the next edit)
@@ -2307,6 +2339,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           setSaveStatus('dirty');
           return;
         }
+        // A replay/export that started mid-save swapped the recording in.
+        if (replayActive || replayState.exporting) {
+          setSaveStatus('dirty');
+          return;
+        }
         await putDocument(
           {
             id: engine.documentId,
@@ -2337,6 +2374,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (err instanceof EnginePixelsUnavailableError) {
           console.warn('[save] skipped:', err.message);
           setSaveStatus('dirty');
+          return;
+        }
+        // A layer op landed while the save yielded: nothing failed, the
+        // snapshot is just out of date. Save again shortly (a leave retries
+        // at once on its own).
+        if (err instanceof EngineSaveStaleError) {
+          console.debug('[save] tree changed mid-save — saving again');
+          setSaveStatus('dirty');
+          retrySoon();
           return;
         }
         // Never swallow the cause — "Save failed" was undiagnosable in the

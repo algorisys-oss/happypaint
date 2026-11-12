@@ -3,6 +3,7 @@ import { cloneVectorMask, transformVectorMask, vectorMaskFromPathSpecs, type Vec
 import type { BlendIf, Knockout } from './look-meta';
 import { patchCoverage, patchSwatch } from './brush/mixer-patch';
 import { animMetaOf } from './animation-meta';
+import { sameTree, snapshotTree, type SnapNode } from './tree-snapshot';
 import { BrushEngine } from './brush/brush-engine';
 import type { SymmetryTransform } from './brush/brush-engine';
 import { applyTransform } from './brush/symmetry';
@@ -684,6 +685,18 @@ export class EnginePixelsUnavailableError extends Error {
   constructor(op: string) {
     super(`${op}: the paint engine cannot read pixels (GL context lost or engine disposed)`);
     this.name = 'EnginePixelsUnavailableError';
+  }
+}
+
+/**
+ * The layer tree changed shape while `serializeLayers` was yielding, so what
+ * it read is not one consistent document. Not a failure: the caller saves
+ * again shortly (everything is marked dirty for that save).
+ */
+export class EngineSaveStaleError extends Error {
+  constructor() {
+    super('serializeLayers: the layer tree changed during the save');
+    this.name = 'EngineSaveStaleError';
   }
 }
 
@@ -8329,10 +8342,13 @@ export class PaintEngine {
     this.saveDirtyAll = false;
     this.saveSliceStart = performance.now();
     const regionOf = (id: string): Rect | 'all' | null => (all ? 'all' : (dirty.get(id) ?? null));
-    const walk = async (node: LayerNode): Promise<SerializedNode> => {
+    // Walk a frozen copy of the tree's shape: this loop yields, and layer ops
+    // splice the live arrays (a delete mid-save skipped the layer after it).
+    const snapshot = snapshotTree<LayerNode>(this.doc.layers);
+    const walk = async ({ node, children: kids }: SnapNode<LayerNode>): Promise<SerializedNode> => {
       if (!isGroup(node)) return this.serializeLayer(node, regionOf(node.id));
       const children: SerializedNode[] = [];
-      for (const child of node.children) children.push(await walk(child));
+      for (const child of kids ?? []) children.push(await walk(child));
       return {
         id: node.id,
         name: node.name,
@@ -8348,7 +8364,11 @@ export class PaintEngine {
     };
     try {
       const out: SerializedNode[] = [];
-      for (const node of this.doc.layers) out.push(await walk(node));
+      for (const node of snapshot.root) out.push(await walk(node));
+      // The tree changed shape while we yielded. A layer that left it may have
+      // had its textures freed mid-read (merge, reload), and those read back
+      // transparent — so this snapshot is not the document. Save again.
+      if (!sameTree(snapshot, this.doc.layers)) throw new EngineSaveStaleError();
       return out;
     } catch (err) {
       this.saveDirtyAll = true; // this save's changes never landed — redo them all

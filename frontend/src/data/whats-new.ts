@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.205.2',
+    date: '2026-11-12',
+    title: 'Safer saving',
+    items: [
+      'Deleting or moving a layer while the drawing saves can no longer leave a layer out of the saved copy.',
+      'If part of a layer can’t be read when a drawing opens, the layer still opens (with that part blank) instead of disappearing — and the drawing as it was stored is kept in the gallery as “(original)”.',
+      'After a graphics reset that couldn’t restore the drawing, you can leave it again, and saving a file refuses instead of writing a blank one.',
+      'Autosave waits while a timelapse replay or video export is running.',
+    ],
+  },
+  {
     version: '0.205.1',
     date: '2026-11-09',
     title: 'A tidier brush library, and two fixes',

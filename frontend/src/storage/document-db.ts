@@ -242,6 +242,13 @@ export interface StoredDocMeta {
    * `pageIds` wins and `repairProject` reconciles.
    */
   projectId?: string | null;
+  /**
+   * Set on a copy the app made of another document because part of it would
+   * not decode on open (review F03): that document's id and its `updatedAt`
+   * when copied. One copy per stored state of the source; a copy is never
+   * copied again.
+   */
+  recoveryOf?: { id: string; savedAt: number };
 }
 
 /** A reference image saved with the document (companion, not a layer). */

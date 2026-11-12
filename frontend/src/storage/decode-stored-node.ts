@@ -25,11 +25,22 @@ export interface NodeDecoders {
 
 const browserDecoders: NodeDecoders = { tilesToBitmap, blobToBitmap, decodeHeightField };
 
+/** Which part of a layer could not be decoded. */
+export type DamagedPart = 'pixels' | 'mask' | 'relief' | 'off-canvas';
+
+/**
+ * Reported once per layer and part that would not decode. The layer itself is
+ * always kept — dropping it is what made a bad tile delete a whole layer,
+ * permanently, on the next save (review F03, 2026-11-11).
+ */
+export type OnDecodeDamage = (d: { id: string; name: string; part: DamagedPart }) => void;
+
 export async function decodeStoredNode(
   n: StoredNode,
   width: number,
   height: number,
   decoders: NodeDecoders = browserDecoders,
+  onDamage?: OnDecodeDamage,
 ): Promise<InitialNode | null> {
   const common = {
     // Keep the stored id: `InitialNode.id` is "preserved on load when
@@ -60,46 +71,84 @@ export async function decodeStoredNode(
   if (n.children) {
     const children: InitialNode[] = [];
     for (const c of n.children) {
-      const decoded = await decodeStoredNode(c, width, height, decoders);
+      const decoded = await decodeStoredNode(c, width, height, decoders, onDamage);
       if (decoded) children.push(decoded);
     }
     return { ...common, children };
   }
   try {
-    const maskBitmap = n.maskTiles
-      ? ((await decoders.tilesToBitmap(n.maskTiles, width, height).catch(() => null)) ?? undefined)
-      : n.maskPng
-        ? await decoders.blobToBitmap(n.maskPng).catch(() => undefined)
-        : undefined;
-    const maskTilePrime = n.maskTiles?.filter(
-      (t): t is { key: number; hash: string; png: Blob } => !!t.hash,
-    );
-    // Adjustment and fill layers carry no pixels — rebuild from the recipe,
-    // but keep their mask: the serializer writes it like any layer's.
-    if (n.adjustmentKind) return { ...common, maskBitmap, maskTilePrime };
-    // Impasto relief (v0.143.0+): decode the packed height PNG so thick-paint
-    // lighting is rebuilt into the HeightRenderer on load.
-    const heightField = n.heightPng
-      ? ((await decoders.decodeHeightField(n.heightPng, width, height)) ?? undefined)
-      : undefined;
-    // Off-canvas pixels (round 22). A bad chunk loses only them, not the layer.
-    const overflow = n.overflow
-      ? await decoders.blobToBitmap(n.overflow.png)
-          .then((bitmap) => ({ rect: n.overflow!.rect, bitmap, png: n.overflow!.png }))
-          .catch(() => undefined)
-      : undefined;
-    // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
-    // prime the engine's save cache so the first autosave re-encodes nothing.
-    if (n.tiles) {
-      const bitmap = (await decoders.tilesToBitmap(n.tiles, width, height)) ?? undefined;
-      const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob } => !!t.hash);
-      return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime, heightField, overflow };
-    }
-    if (!n.png) return null;
-    const bitmap = await decoders.blobToBitmap(n.png);
-    return { ...common, bitmap, maskBitmap, heightField, overflow };
+    return await decodeLeaf(n, width, height, decoders, common, onDamage);
   } catch {
-    // Corrupt layer blob — skip it rather than refusing to open the doc.
-    return null;
+    // Something the per-part guards didn't foresee. Still keep the layer.
+    onDamage?.({ id: n.id, name: n.name, part: 'pixels' });
+    return common;
   }
+}
+
+async function decodeLeaf(
+  n: StoredNode,
+  width: number,
+  height: number,
+  decoders: NodeDecoders,
+  common: InitialNode,
+  onDamage?: OnDecodeDamage,
+): Promise<InitialNode | null> {
+  const reported = new Set<DamagedPart>();
+  const damaged = (part: DamagedPart) => {
+    if (reported.has(part)) return;
+    reported.add(part);
+    onDamage?.({ id: n.id, name: n.name, part });
+  };
+  const maskBitmap = n.maskTiles
+    ? ((await decoders.tilesToBitmap(n.maskTiles, width, height, () => damaged('mask')).catch(() => {
+        damaged('mask');
+        return null;
+      })) ?? undefined)
+    : n.maskPng
+      ? await decoders.blobToBitmap(n.maskPng).catch(() => {
+          damaged('mask');
+          return undefined;
+        })
+      : undefined;
+  const maskTilePrime = n.maskTiles?.filter(
+    (t): t is { key: number; hash: string; png: Blob } => !!t.hash,
+  );
+  // Adjustment and fill layers carry no pixels — rebuild from the recipe,
+  // but keep their mask: the serializer writes it like any layer's.
+  if (n.adjustmentKind) return { ...common, maskBitmap, maskTilePrime };
+  // Impasto relief (v0.143.0+): decode the packed height PNG so thick-paint
+  // lighting is rebuilt into the HeightRenderer on load.
+  let heightField: Float32Array | undefined;
+  if (n.heightPng) {
+    heightField = (await decoders.decodeHeightField(n.heightPng, width, height).catch(() => null)) ?? undefined;
+    if (!heightField) damaged('relief');
+  }
+  // Off-canvas pixels (round 22). A bad chunk loses only them, not the layer.
+  const overflow = n.overflow
+    ? await decoders.blobToBitmap(n.overflow.png)
+        .then((bitmap) => ({ rect: n.overflow!.rect, bitmap, png: n.overflow!.png }))
+        .catch(() => {
+          damaged('off-canvas');
+          return undefined;
+        })
+    : undefined;
+  // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
+  // prime the engine's save cache so the first autosave re-encodes nothing.
+  if (n.tiles) {
+    const bitmap =
+      (await decoders.tilesToBitmap(n.tiles, width, height, () => damaged('pixels')).catch(() => {
+        damaged('pixels');
+        return null;
+      })) ?? undefined;
+    const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob } => !!t.hash);
+    return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime, heightField, overflow };
+  }
+  if (!n.png) return null;
+  // A whole-layer PNG (older storage) that won't decode: keep the layer, empty,
+  // so its name, mask, text and place in the stack survive.
+  const bitmap = await decoders.blobToBitmap(n.png).catch(() => {
+    damaged('pixels');
+    return undefined;
+  });
+  return { ...common, bitmap, maskBitmap, heightField, overflow };
 }

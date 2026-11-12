@@ -80,3 +80,84 @@ describe('decodeStoredNode: paint layers (unchanged behaviour)', () => {
     expect(await decodeStoredNode(base({}), 64, 64, fakeDecoders())).toBeNull();
   });
 });
+
+describe('decodeStoredNode: a decode failure damages the layer, never drops it (F03)', () => {
+  const damageLog = () => {
+    const log: string[] = [];
+    return { log, onDamage: (d: { id: string; part: string }) => log.push(`${d.id}:${d.part}`) };
+  };
+
+  test('tiles that fail to compose keep the layer, blank, and report it', async () => {
+    const d = fakeDecoders();
+    d.tilesToBitmap = async () => {
+      throw new Error('2D context unavailable');
+    };
+    const { log, onDamage } = damageLog();
+    const out = await decodeStoredNode(base({ name: 'Ink', tiles: [tile(0)] }), 64, 64, d, onDamage);
+    expect(out?.name).toBe('Ink');
+    expect(out?.bitmap).toBeUndefined();
+    expect(log).toEqual(['L1:pixels']);
+  });
+
+  test('some tiles failing is reported once, and the layer keeps the rest', async () => {
+    const d = fakeDecoders();
+    d.tilesToBitmap = async (tiles, _w, _h, onTileFailed) => {
+      onTileFailed?.(tiles[0].key);
+      onTileFailed?.(tiles[1].key);
+      return bitmapOf('partial');
+    };
+    const { log, onDamage } = damageLog();
+    const out = await decodeStoredNode(base({ tiles: [tile(0), tile(1), tile(2)] }), 64, 64, d, onDamage);
+    expect((out?.bitmap as unknown as { tag: string }).tag).toBe('partial');
+    expect(log).toEqual(['L1:pixels']);
+  });
+
+  test('a legacy whole-layer PNG that fails keeps an empty layer', async () => {
+    const d = fakeDecoders();
+    d.blobToBitmap = async () => {
+      throw new Error('bad png');
+    };
+    const { log, onDamage } = damageLog();
+    const out = await decodeStoredNode(base({ png: new Blob(['x']) }), 64, 64, d, onDamage);
+    expect(out?.id).toBe('L1');
+    expect(out?.bitmap).toBeUndefined();
+    expect(log).toEqual(['L1:pixels']);
+  });
+
+  test('a relief decode that throws drops only the relief', async () => {
+    const d = fakeDecoders();
+    d.decodeHeightField = async () => {
+      throw new Error('bad height png');
+    };
+    const { log, onDamage } = damageLog();
+    const out = await decodeStoredNode(base({ tiles: [tile(0)], heightPng: new Blob(['h']) }), 64, 64, d, onDamage);
+    expect((out?.bitmap as unknown as { tag: string }).tag).toBe('tiles:0');
+    expect(out?.heightField).toBeUndefined();
+    expect(log).toEqual(['L1:relief']);
+  });
+
+  test('a mask that fails is reported, and the pixels still load', async () => {
+    const d = fakeDecoders();
+    const inner = d.tilesToBitmap;
+    d.tilesToBitmap = async (tiles, w, h, cb) => {
+      if (tiles[0].key === 9) throw new Error('mask decode');
+      return inner(tiles, w, h, cb);
+    };
+    const { log, onDamage } = damageLog();
+    const out = await decodeStoredNode(base({ tiles: [tile(0)], maskTiles: [tile(9)] }), 64, 64, d, onDamage);
+    expect((out?.bitmap as unknown as { tag: string }).tag).toBe('tiles:0');
+    expect(out?.maskBitmap).toBeUndefined();
+    expect(log).toEqual(['L1:mask']);
+  });
+
+  test('damage inside a group is reported with the child id', async () => {
+    const d = fakeDecoders();
+    d.tilesToBitmap = async () => {
+      throw new Error('x');
+    };
+    const { log, onDamage } = damageLog();
+    const out = await decodeStoredNode(base({ id: 'G', children: [base({ id: 'A', tiles: [tile(0)] })] }), 64, 64, d, onDamage);
+    expect(out?.children?.map((c) => c.id)).toEqual(['A']);
+    expect(log).toEqual(['A:pixels']);
+  });
+});

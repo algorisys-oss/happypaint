@@ -1,6 +1,7 @@
 import type { TilePng } from '../engine/paint-engine';
 import { tileKeyToRect } from '../engine/history/tile-grid';
 import { bitmapWithRetry, blobToBitmap } from './decode-image';
+import { decodeTilesSettled } from './tile-decode';
 
 /**
  * tile-pixels — compose a layer's stored 256² tiles back into one full-canvas
@@ -12,6 +13,8 @@ export async function tilesToBitmap(
   tiles: Array<Pick<TilePng, 'key' | 'png'>>,
   width: number,
   height: number,
+  /** Called once per tile that would not decode; that tile composes as blank. */
+  onTileFailed?: (key: number) => void,
 ): Promise<ImageBitmap | null> {
   if (tiles.length === 0) return null; // blank layer
   const canvas = document.createElement('canvas');
@@ -19,13 +22,15 @@ export async function tilesToBitmap(
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('2D context unavailable for tile compose');
-  // Resilient decode: a single flaky tile (iOS createImageBitmap throwing) must
-  // not reject the whole layer and drop it (the Background especially).
-  const bitmaps = await Promise.all(tiles.map((t) => blobToBitmap(t.png)));
-  bitmaps.forEach((bmp, i) => {
-    const rect = tileKeyToRect(tiles[i].key, width, height);
-    if (rect) ctx.drawImage(bmp, rect.x, rect.y);
-    bmp.close?.();
-  });
+  // Resilient decode: a single bad tile (iOS createImageBitmap throwing past
+  // its retries, a corrupt blob) must not reject the whole layer and drop it
+  // (the Background especially). It costs that tile, and the caller is told.
+  const { decoded, failed } = await decodeTilesSettled(tiles, blobToBitmap);
+  for (const key of failed) onTileFailed?.(key);
+  for (const { key, bitmap } of decoded) {
+    const rect = tileKeyToRect(key, width, height);
+    if (rect) ctx.drawImage(bitmap, rect.x, rect.y);
+    bitmap.close?.();
+  }
   return bitmapWithRetry(canvas);
 }
