@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  ellipsePolygon,
   rasterizeContoursCoverage,
   rasterizeContoursEvenOdd,
   rasterizePolygon,
@@ -338,5 +339,19 @@ describe('resolveSelMode', () => {
     expect(resolveSelMode('subtract', true, false)).toBe('add');
     expect(resolveSelMode('intersect', true, false)).toBe('add');
     expect(resolveSelMode('add', true, true)).toBe('intersect');
+  });
+});
+
+describe('ellipsePolygon — segment count follows the size', () => {
+  // A fixed 64-gon left 1 px+ flats on big ellipses (round 35). The chord's
+  // sagitta must stay within ~0.1 px at any radius.
+  const sagitta = (r: number, n: number) => r * (1 - Math.cos(Math.PI / n));
+  test.each([10, 100, 1000, 4000])('radius %p keeps flats under 0.15 px', (r) => {
+    const poly = ellipsePolygon({ x: 0, y: 0 }, { x: 2 * r, y: 2 * r });
+    expect(poly.length).toBeGreaterThanOrEqual(64);
+    expect(sagitta(r, poly.length)).toBeLessThan(0.15);
+  });
+  test('an explicit segment count is honoured', () => {
+    expect(ellipsePolygon({ x: 0, y: 0 }, { x: 10, y: 10 }, 12)).toHaveLength(12);
   });
 });

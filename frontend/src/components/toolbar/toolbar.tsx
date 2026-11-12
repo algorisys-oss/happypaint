@@ -198,6 +198,7 @@ import {
   SELECTION_REFINE_MAX,
   selectionState,
   setSelectionFeather,
+  SELECTION_FEATHER_MAX,
   setSelectionRefineAmount,
   smoothSelectionByAmount,
 } from '../../state/selection-store';
@@ -232,6 +233,7 @@ import {
   togglePenFill,
   togglePenSnap,
   setGradientOutput,
+  toggleSelectAntiAlias,
   toggleSelectContiguous,
   toggleSelectSampleAll,
   toggleTransformFromCenter,
@@ -2691,6 +2693,30 @@ const Toolbar: Component<{
                 </div>
               </Show>
 
+              {/* Photoshop's Anti-alias checkbox (round 35): a soft edge on curved
+                  and freehand selections. Not offered for the rectangle — its edges
+                  are axis-aligned, so there is nothing to smooth. */}
+              <Show
+                when={
+                  toolState.tool === 'select-ellipse' ||
+                  toolState.tool === 'select-lasso' ||
+                  toolState.tool === 'select-poly'
+                }
+              >
+                <label
+                  class="toolbar__control"
+                  data-tip="Anti-alias — smooth the curved edge with partly selected pixels. Off gives a hard, stair-stepped edge"
+                >
+                  <input
+                    type="checkbox"
+                    checked={toolState.selectAntiAlias}
+                    aria-label="Anti-alias selection edge"
+                    onChange={(e) => toggleSelectAntiAlias(e.currentTarget.checked)}
+                  />
+                  Anti-alias
+                </label>
+              </Show>
+
               <Show when={toolState.tool === 'select-wand'}>
                 <label class="toolbar__control" data-tip="Magic-wand colour tolerance">
                   Tolerance
@@ -3051,17 +3077,31 @@ const Toolbar: Component<{
                   />
                   <span class="toolbar__value">px</span>
                 </label>
-                <label class="toolbar__control" data-tip="Feather — soft selection edge">
+                {/* Feather is a number, like Photoshop's (round 35): 50 px used to
+                    be the slider's ceiling, which is nothing on a large canvas, and a
+                    typed value is what precise work wants. It stays enabled with no
+                    selection so it can be set before drawing one. Applied on commit
+                    (Enter / blur / the spinner), not per keystroke — a big radius on a
+                    big canvas is a noticeable blur. */}
+                <label
+                  class="toolbar__control"
+                  data-tip={`Feather — soften the selection edge by this many pixels (0–${SELECTION_FEATHER_MAX}; same scale as Photoshop)`}
+                >
                   Feather
                   <input
-                    type="range"
+                    class="toolbar__value toolbar__value--edit"
+                    type="number"
                     min="0"
-                    max="50"
+                    max={SELECTION_FEATHER_MAX}
+                    step="1"
                     value={selectionState.feather}
-                    disabled={!selectionState.active}
-                    onInput={(e) => setSelectionFeather(Number(e.currentTarget.value))}
+                    aria-label="Selection feather, in pixels"
+                    onChange={(e) => {
+                      setSelectionFeather(Number(e.currentTarget.value));
+                      e.currentTarget.value = String(selectionState.feather); // show the clamped value
+                    }}
                   />
-                  <span class="toolbar__value">{selectionState.feather}</span>
+                  <span class="toolbar__value">px</span>
                 </label>
               </Show>
             </div>

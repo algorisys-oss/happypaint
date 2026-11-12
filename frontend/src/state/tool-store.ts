@@ -105,6 +105,11 @@ const [state, setState] = createStore<{
   /** Magic wand: match the visible composite (Photoshop's Sample All Layers)
    *  instead of the active layer (v0.194.0). */
   selectSampleAll: boolean;
+  /** Ellipse / Lasso / Polygonal lasso: commit a soft, anti-aliased edge
+   *  (Photoshop's Anti-alias checkbox, on by default there too). Off gives the
+   *  hard 0/255 staircase. The rectangle marquee has no such option — its
+   *  edges are axis-aligned, so there is nothing to smooth (round 35). */
+  selectAntiAlias: boolean;
   /** Paint the gradient the other way round (Photoshop's Reverse checkbox). */
   gradientReverse: boolean;
   /** What a Gradient drag makes (v0.188.0): 'pixels' paints into the layer
@@ -178,6 +183,7 @@ const [state, setState] = createStore<{
   fillShapeMode: false,
   selectTolerance: 0.15,
   selectContiguous: true,
+  selectAntiAlias: true,
   selectSampleAll: false,
   selectMode: 'replace',
   gradientReverse: false,
@@ -441,6 +447,11 @@ export function setSelectTolerance(tolerance: number): void {
 
 export function toggleSelectContiguous(on?: boolean): void {
   setState('selectContiguous', (current) => on ?? !current);
+}
+
+/** Ellipse / lasso selections: anti-aliased edge on or off. */
+export function toggleSelectAntiAlias(on?: boolean): void {
+  setState('selectAntiAlias', (current) => on ?? !current);
 }
 
 /** Magic wand: sample all layers (the visible picture) vs the active layer. */

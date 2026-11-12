@@ -10,6 +10,9 @@ import AlignVerticalDistributeCenter from 'lucide-solid/icons/align-vertical-dis
 import AlignHorizontalSpaceAround from 'lucide-solid/icons/align-horizontal-space-around';
 import AlignVerticalSpaceAround from 'lucide-solid/icons/align-vertical-space-around';
 import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
+import Link2 from 'lucide-solid/icons/link-2';
+import Link2Off from 'lucide-solid/icons/link-2-off';
+import Check from 'lucide-solid/icons/check';
 import X from 'lucide-solid/icons/x';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
@@ -17,7 +20,13 @@ import {
   documentState,
   layerContentBounds,
   selectionBounds,
+  transformApply,
+  transformCancel,
+  transformFields,
+  transformSetFields,
 } from '../../state/document-store';
+import { toggleTransformUniform, toolState } from '../../state/tool-store';
+import type { TransformFields } from '../canvas/transform-numeric';
 import { selectedLayerIds, subjectIds } from '../../state/layer-selection';
 import {
   applyPanelDrop,
@@ -44,7 +53,14 @@ import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleD
 import './align-panel.css';
 
 /**
- * AlignPanel — align, distribute and space whole layers by their content
+ * Transform & Align panel. The Transform section (artist feedback round 35)
+ * types exact X / Y / W / H in px and an angle into the Move tool's live box —
+ * the maths is `canvas/transform-numeric.ts`. Editing a field arms the Move
+ * tool, so the result is the same pending transform a handle drag makes:
+ * Enter / Apply commits it, Esc / Cancel drops it. The W–H link is the Move
+ * tool's own Uniform toggle, so "keep the aspect ratio" is one switch.
+ *
+ * The Align section — align, distribute and space whole layers by their content
  * boxes (artist feedback round 11). The maths is `utils/layer-align.ts`; this
  * file only decides WHAT to measure and WHERE to align it to.
  *
@@ -117,6 +133,101 @@ export const alignDrag = createFloatDrag(
     },
   },
 );
+
+/** Up to two decimals, no trailing zeros; blank when there is no box. */
+const fmt = (v: number | undefined): string => (v === undefined ? '' : String(Number(v.toFixed(2))));
+
+const FIELDS: { key: keyof TransformFields; label: string; tip: string; unit: string }[] = [
+  { key: 'x', label: 'X', tip: 'Left edge of the box on the canvas, in pixels', unit: 'px' },
+  { key: 'y', label: 'Y', tip: 'Top edge of the box on the canvas, in pixels', unit: 'px' },
+  { key: 'w', label: 'W', tip: 'Width in pixels', unit: 'px' },
+  { key: 'h', label: 'H', tip: 'Height in pixels', unit: 'px' },
+  { key: 'angle', label: '∠', tip: 'Rotation in degrees, about the box centre', unit: '°' },
+];
+
+/** The Transform section: typed position, size and angle for the live box. */
+const TransformFieldsSection: Component = () => {
+  const busy = () => documentState.distortMode || documentState.warpMode;
+  /** Focusing a field opens the box, so it shows the numbers being edited. */
+  const open = (): void => {
+    if (transformFields() || busy()) return;
+    if (!transformSetFields({}, toolState.transformUniform)) {
+      flashNotice('Choose a visible, unlocked layer to transform');
+    }
+  };
+  const commit = (key: keyof TransformFields, input: HTMLInputElement): void => {
+    const raw = input.value.trim();
+    const v = Number(raw);
+    if (raw !== '' && Number.isFinite(v)) transformSetFields({ [key]: v }, toolState.transformUniform);
+    input.value = fmt(transformFields()?.[key]); // show what took (clamped / rejected)
+  };
+  const field = (f: (typeof FIELDS)[number]) => (
+    <label class="align-panel__field" data-tip={f.tip}>
+      <span class="align-panel__field-name">{f.label}</span>
+      <input
+        type="number"
+        step={f.key === 'angle' ? '0.1' : '1'}
+        inputmode="decimal"
+        value={fmt(transformFields()?.[f.key])}
+        placeholder="—"
+        disabled={busy()}
+        aria-label={f.key === 'angle' ? 'Rotation angle, in degrees' : `${f.label}, in pixels`}
+        onFocus={open}
+        onChange={(e) => commit(f.key, e.currentTarget)}
+      />
+      <span class="align-panel__field-unit">{f.unit}</span>
+    </label>
+  );
+  return (
+    <div class="align-panel__group" role="group" aria-label="Transform">
+      <span class="align-panel__label">Transform</span>
+      <div class="align-panel__fields">
+        {field(FIELDS[0])}
+        {field(FIELDS[1])}
+        {field(FIELDS[2])}
+        {field(FIELDS[3])}
+        <button
+          class="button button--icon align-panel__link"
+          classList={{ 'is-active': toolState.transformUniform }}
+          data-tip={
+            toolState.transformUniform
+              ? 'Width and height linked — changing one keeps the aspect ratio (also the Move tool’s Uniform)'
+              : 'Width and height unlinked — tap to keep the aspect ratio'
+          }
+          aria-label="Link width and height"
+          aria-pressed={toolState.transformUniform}
+          onClick={() => toggleTransformUniform()}
+        >
+          {toolState.transformUniform ? <Link2 size={ICON} /> : <Link2Off size={ICON} />}
+        </button>
+        {field(FIELDS[4])}
+      </div>
+      <Show when={documentState.transformPending}>
+        <div class="align-panel__row">
+          <button
+            class="button button--icon"
+            data-tip="Apply transform (Enter)"
+            aria-label="Apply transform"
+            onClick={() => transformApply()}
+          >
+            <Check size={ICON} />
+          </button>
+          <button
+            class="button button--icon"
+            data-tip="Cancel transform (Esc)"
+            aria-label="Cancel transform"
+            onClick={() => transformCancel()}
+          >
+            <X size={ICON} />
+          </button>
+        </div>
+      </Show>
+      <Show when={busy()}>
+        <p class="align-panel__hint">Distort and Warp move corners freely — apply them to type numbers again.</p>
+      </Show>
+    </div>
+  );
+};
 
 const ALIGN_BUTTONS: { mode: AlignMode; label: string; icon: Component }[] = [
   { mode: 'left', label: 'Align left edges', icon: () => <AlignStartVertical size={ICON} /> },
@@ -203,7 +314,7 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
         onDblClick={onFloatTitleDblClick('align', () => !props.docked)}
       >
         <GripHorizontal size={14} class="align-panel__grip panel-title__grip" />
-        <span class="panel-title__name">Align</span>
+        <span class="panel-title__name">Transform &amp; Align</span>
         <div class="align-panel__title-actions">
           <Show when={!props.docked}>
             <FloatCollapseButton id="align" />
@@ -211,7 +322,7 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
           <button
             class="button button--icon panel-title__close"
             data-tip="Close"
-            aria-label="Close align panel"
+            aria-label="Close transform and align panel"
             onClick={() => toggleAlignPanel(false)}
           >
             <X size={14} />
@@ -220,6 +331,8 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
       </div>
 
       <div class="align-panel__body">
+        <TransformFieldsSection />
+
         <div class="align-panel__group" role="group" aria-label="Align">
           <span class="align-panel__label">Align</span>
           <div class="align-panel__row">
@@ -327,7 +440,7 @@ const AlignPanel: Component = () => (
     classList={{ ...floatCollapsedClass('align', true), ...floatDropClass('align') }}
     style={{ left: `${panelPos().x}px`, top: `${panelPos().y}px`, ...panelSizeStyle('align') }}
     role="dialog"
-    aria-label="Align"
+    aria-label="Transform and align"
   >
     <AlignPanelBody />
     <FloatResizeHandles

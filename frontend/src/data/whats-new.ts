@@ -23,6 +23,24 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.209.0',
+    date: '2026-11-12',
+    title: 'Exact transforms, real feather, smooth curves',
+    items: [
+      'Type exact X, Y, width, height and angle in the new Transform section of View ▸ Transform & align — with a link to keep the aspect ratio.',
+      'Feather now softens fills too, not just brush strokes, and uses Photoshop’s scale: type up to 1000 px.',
+      'Ellipse, Lasso and Polygon selections have an Anti-alias option (on by default), so a filled circle gets a smooth edge instead of stair steps.',
+    ],
+  },
+  {
+    version: '0.208.4',
+    date: '2026-11-12',
+    title: 'Steadier release checks',
+    items: [
+      'Behind the scenes: an impasto test that failed at random now gives the same answer every run, so release checks catch real problems instead of noise.',
+    ],
+  },
+  {
     version: '0.208.3',
     date: '2026-11-12',
     title: 'Merge any selected layers',

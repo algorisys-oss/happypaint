@@ -309,7 +309,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
         shortcut: keyFor('toggle-reference'),
         checked: uiState.referenceOpen,
       }),
-      item('Align & distribute', () => toggleAlignPanel(), { checked: uiState.alignOpen }),
+      item('Transform & align', () => toggleAlignPanel(), { checked: uiState.alignOpen }),
       item('Animation', () => setAnimationEnabled(), { shortcut: keyFor('anim-toggle'), checked: animationState.enabled }),
       SEP,
       header('Capture'),

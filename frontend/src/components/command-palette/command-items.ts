@@ -565,8 +565,8 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     shortcut: keyFor('toggle-reference'),
     keywords: ['floating reference', 'moodboard photo'],
   });
-  add('panel:align', 'Align & distribute panel', 'PANELS', () => toggleAlignPanel(), {
-    keywords: ['align layers', 'center layer', 'distribute spacing'],
+  add('panel:align', 'Transform & align panel', 'PANELS', () => toggleAlignPanel(), {
+    keywords: ['align layers', 'center layer', 'distribute spacing', 'exact position size', 'width height pixels', 'rotation angle', 'align distribute'],
   });
   add('panel:palettes', 'Palette manager', 'PANELS', () => togglePalettes(), {
     keywords: ['color swatches', 'saved colors'],

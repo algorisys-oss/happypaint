@@ -1294,8 +1294,32 @@ export class PaintEngine {
   /** Pending preview (base ± the shape being dragged). */
   private selectionWorking: Uint8Array | null = null;
   private selectionTexture: WebGLTexture | null = null;
-  /** Feather (soft-edge) radius in doc px applied to the committed mask. */
+  /** Feather (soft-edge) radius in doc px applied to the committed mask — a
+   *  Gaussian sigma, Photoshop's meaning (see `featherMask`). */
   private featherRadius = 0;
+  /** The last feathered mask, kept while its base and radius are current. */
+  private featherCache: { base: Uint8Array; radius: number; mask: Uint8Array } | null = null;
+
+  /**
+   * The committed selection AS IT APPLIES — feathered when a radius is set.
+   * Every operation that works inside the selection must read this, not
+   * `selectionBase`: until v0.209.0 only GPU strokes saw the feather (through
+   * the uploaded texture) while bucket fill, Fill mode, wash, path fill, copy
+   * and the transform's bounds read the raw mask, so a feathered rectangle
+   * filled hard-edged (artist round 35). `selectionBase` stays the source of
+   * truth for edits to the selection itself (combine, grow, invert, save).
+   * Cached by identity: the base is always replaced, never written in place.
+   */
+  private selectionCoverage(): Uint8Array | null {
+    const base = this.selectionBase;
+    if (!base || this.featherRadius <= 0) return base;
+    const c = this.featherCache;
+    if (c && c.base === base && c.radius === this.featherRadius) return c.mask;
+    const { width: w, height: h } = this.doc;
+    const mask = featherMask(base, w, h, this.featherRadius);
+    this.featherCache = { base, radius: this.featherRadius, mask };
+    return mask;
+  }
 
   get hasSelection(): boolean {
     return this.selectionBase !== null || this.selectionWorking !== null;
@@ -1307,11 +1331,18 @@ export class PaintEngine {
    * committed selection.
    */
   /** Last shape preview, recorded as one command on commit. */
-  private lastSelPreview: { points: SelPoint[]; mode: SelMode } | null = null;
+  private lastSelPreview: { points: SelPoint[]; mode: SelMode; antialias?: boolean } | null = null;
 
-  setSelectionPreview(points: SelPoint[], mode: SelMode): void {
+  /**
+   * `antialias` (round 35, Photoshop's Anti-alias checkbox): the committed
+   * shape gets soft 0..255 coverage along its edge instead of a 0/255
+   * staircase. The live preview stays hard either way — it is redrawn on every
+   * pointer move, and the 4×-supersampled rasterizer is only worth paying for
+   * once, at commit.
+   */
+  setSelectionPreview(points: SelPoint[], mode: SelMode, antialias = false): void {
     if (this.contextLost) return;
-    this.lastSelPreview = { points, mode };
+    this.lastSelPreview = antialias ? { points, mode, antialias } : { points, mode };
     const { width: w, height: h } = this.doc;
     const poly = new Uint8Array(w * h);
     rasterizePolygon(poly, w, h, points, 255);
@@ -1324,9 +1355,16 @@ export class PaintEngine {
   /** Make the previewed selection the committed one (empty → deselect). */
   commitSelectionPreview(): void {
     if (!this.selectionWorking) return;
-    if (this.lastSelPreview) this.record('selectShape', this.lastSelPreview);
+    const shape = this.lastSelPreview;
+    if (shape) this.record('selectShape', shape);
     const before = this.snapshotMask();
-    const working = this.selectionWorking;
+    let working = this.selectionWorking;
+    if (shape?.antialias) {
+      const { width: w, height: h } = this.doc;
+      const poly = new Uint8Array(w * h);
+      rasterizePolygonCoverage(poly, w, h, shape.points);
+      working = combineCoverage(this.selectionBase, poly, shape.mode);
+    }
     this.selectionWorking = null;
     if (maskHasContent(working)) {
       this.selectionBase = working;
@@ -1468,10 +1506,7 @@ export class PaintEngine {
     const { width: w, height: h } = this.doc;
     const gl = this.gl;
     // Coverage 0..255 from the (optionally feathered) selection.
-    const cov =
-      this.featherRadius > 0
-        ? featherMask(this.selectionBase, w, h, this.featherRadius)
-        : this.selectionBase.slice();
+    const cov = this.selectionCoverage()!.slice();
     this.record('maskFromSelection', { id });
     // Snapshot prior state so the op is undoable: whether a mask already existed,
     // its pixels (to restore an overwrite), and the active/enabled flags.
@@ -1739,7 +1774,12 @@ export class PaintEngine {
     gl.bindTexture(gl.TEXTURE_2D, this.selectionTexture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     // Coverage 0..255 → shader .r 0..1, feathered on top when a radius is set.
-    const bytes = feather && this.featherRadius > 0 ? featherMask(mask, w, h, this.featherRadius) : mask;
+    const bytes =
+      feather && this.featherRadius > 0
+        ? mask === this.selectionBase
+          ? this.selectionCoverage()!
+          : featherMask(mask, w, h, this.featherRadius)
+        : mask;
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.UNSIGNED_BYTE, bytes);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -1934,7 +1974,7 @@ export class PaintEngine {
       color,
       tolerance,
       layer.alphaLock,
-      this.selectionBase,
+      this.selectionCoverage(),
       grow,
     );
     if (!res) return;
@@ -1982,7 +2022,7 @@ export class PaintEngine {
       color,
       tolerance,
       s.layer.alphaLock,
-      this.selectionBase,
+      this.selectionCoverage(),
       grow,
     );
     if (res) {
@@ -2051,7 +2091,7 @@ export class PaintEngine {
     } else {
       rasterizePolygonCoverage(mask, w, h, points);
     }
-    const sel = this.selectionBase;
+    const sel = this.selectionCoverage();
     let minX = w;
     let minY = h;
     let maxX = -1;
@@ -2265,7 +2305,7 @@ export class PaintEngine {
     // The handle box encloses everything that moves: the selection bbox when
     // selecting (shared by every layer), else the union of their content bboxes.
     const bounds = !ignoreSelection && this.selectionBase
-      ? this.maskBoundsRect(this.selectionBase)
+      ? this.maskBoundsRect(this.selectionCoverage()!)
       : unionRect(targets.map((t) => this.transformTargetBounds(t))) ?? this.fullRect();
 
     if (mask) this.clearSelection(); // the lifted pixels carry the selection with them
@@ -3690,11 +3730,11 @@ export class PaintEngine {
     // replay, and settling it changes the pixels the region is found in.
     if (this.wetSession && (this.wetSession.layerId !== layer.id || this.wetSession.oil)) this.dryWet();
     const pixels = opts.sampleAll ? this.readCompositePixels() : this.readLayerRegion(layer, this.fullRect());
-    const mask = this.colorMatchMask(pixels, sx, sy, opts.tolerance, this.selectionBase, true);
+    const mask = this.colorMatchMask(pixels, sx, sy, opts.tolerance, this.selectionCoverage(), true);
     if (!mask) return false;
     // Grow (4-connected dilation, inside the selection) so the wash tucks
     // under anti-aliased line art, like the Fill tool's Grow.
-    const sel = this.selectionBase;
+    const sel = this.selectionCoverage();
     for (let g = 0; g < Math.max(0, Math.round(opts.grow ?? 0)); g++) {
       const add: number[] = [];
       for (let i = 0; i < mask.length; i++) {
@@ -4307,7 +4347,7 @@ export class PaintEngine {
 
       // Selection
       case 'selectShape':
-        this.setSelectionPreview(a.points as SelPoint[], a.mode as SelMode);
+        this.setSelectionPreview(a.points as SelPoint[], a.mode as SelMode, a.antialias === true);
         this.commitSelectionPreview();
         break;
       case 'selectAll': this.selectAll(); break;
@@ -6044,7 +6084,7 @@ export class PaintEngine {
     const mask = this.pathCoverage(pathLayer);
     if (!mask) return false;
     const { width: w, height: h } = this.doc;
-    const sel = this.selectionBase;
+    const sel = this.selectionCoverage();
     let minX = w, minY = h, maxX = -1, maxY = -1;
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -6311,7 +6351,7 @@ export class PaintEngine {
     if (!layer) return null;
     const { width: w, height: h } = this.doc;
     const full = this.readLayerRegion(layer, this.fullRect());
-    const sel = this.selectionBase;
+    const sel = this.selectionCoverage();
     if (!sel) {
       // Whole layer — bail if fully transparent.
       let any = false;

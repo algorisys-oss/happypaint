@@ -24,6 +24,8 @@ export interface SelectionHandler {
 
 /** Default Expand/Contract/Smooth amount, doc px. */
 export const SELECTION_REFINE_STEP = 2;
+/** Largest feather radius, doc px — Photoshop's ceiling too (round 35). */
+export const SELECTION_FEATHER_MAX = 1000;
 /** The engine caps a single grow/shrink pass here (see PaintEngine.growSelection). */
 export const SELECTION_REFINE_MAX = 200;
 
@@ -73,7 +75,9 @@ export function invertSelection(): void {
 }
 
 export function setSelectionFeather(radiusPx: number): void {
-  const px = Math.min(100, Math.max(0, Math.round(radiusPx)));
+  const n = Math.round(radiusPx);
+  if (!Number.isFinite(n)) return;
+  const px = Math.min(SELECTION_FEATHER_MAX, Math.max(0, n));
   setState('feather', px);
   handler?.feather(px);
 }

@@ -46,7 +46,7 @@ const TOC = [
   ['color', 'Color'],
   ['documents', 'Several drawings at once'],
   ['layers', 'Layers'],
-  ['align', 'Align & distribute'],
+  ['align', 'Transform & align'],
   ['masks', 'Masks & clipping'],
   ['adjustment-layers', 'Adjustment layers'],
   ['fill-layers', 'Fill layers'],
@@ -426,7 +426,7 @@ const Docs: Component = () => {
               { k: 'Print preview', v: 'View → Print preview (CMYK proof) shows your artwork as the press prints it: separated into C/M/Y/K inks with realistic (impure) ink colours and dot gain, then printed back. Colours the press can reach are left alone — a muted sky or a skin tone should barely move — and only genuinely unprintable ones shift, which is what makes the preview worth trusting. Saturated screen greens and blues are the ones that dull. Non-destructive: toggle it off and the screen is back to normal.' },
               { k: 'Proof options', v: 'Under Print preview, once it is on. Press names the press being simulated — the built-in generic coated model, or click to load your own .icc. Simulate paper white tints the whole preview with the stock’s own colour, and Simulate black ink shows ink black as the dark grey it really is instead of screen black. Both are off by default (as in other proofing apps): they make the preview look washed out, which reads as a broken preview rather than as information. Turn them on when you want the absolute rendering — what the printed sheet will look like next to your monitor.' },
               { k: 'Non-printable colours', v: 'View → Non-printable colours paints every pixel the press cannot reproduce in flat red — the gamut warning proofing apps show. Click again to tighten the threshold from ΔE 5 (visibly different) to ΔE 2 (strict), and once more to turn it off. It works with or without Print preview: the preview shows what a colour becomes, this shows where the press had to move it.' },
-              { k: 'View menu', v: 'The menu bar\'s View menu holds everything that changes how you see the work, not the pixels: zoom and canvas rotation, Grayscale, Print preview (with its press and proof options), Non-printable colours and Fill mode; a Guides section (show guides, rulers, edit guides, measure, symmetry mirrors and their axis, scrollbars); a Panels section (Layers, Properties, Brush settings, Reference, Align & distribute, Animation); Capture (record, screen capture, replays); and Workspace (Zen mode, toolbar orientation, reset panel layout, theme). Pixel-changing filters are in Adjust.' },
+              { k: 'View menu', v: 'The menu bar\'s View menu holds everything that changes how you see the work, not the pixels: zoom and canvas rotation, Grayscale, Print preview (with its press and proof options), Non-printable colours and Fill mode; a Guides section (show guides, rulers, edit guides, measure, symmetry mirrors and their axis, scrollbars); a Panels section (Layers, Properties, Brush settings, Reference, Transform & align, Animation); Capture (record, screen capture, replays); and Workspace (Zen mode, toolbar orientation, reset panel layout, theme). Pixel-changing filters are in Adjust.' },
               { k: 'Transparency', v: 'Transparent areas show a checkerboard so you can see the canvas bounds.' },
             ]}
           />
@@ -1088,12 +1088,35 @@ const Docs: Component = () => {
         </section>
 
         <section id="align">
-          <h2>Align &amp; distribute</h2>
+          <h2>Transform &amp; align</h2>
           <p>
-            Line several layers up with each other, or with the page. Open it
-            from <em>View ▸ Align &amp; distribute</em>;
-            it docks and tears off like any other panel.
+            Type an exact position, size or angle, and line several layers up
+            with each other or with the page. Open it from{' '}
+            <em>View ▸ Transform &amp; align</em>; it docks and tears off like
+            any other panel.
           </p>
+          <h3>Transform: exact numbers</h3>
+          <p>
+            For precise design work that is hard to hit with a pen or mouse, the
+            Transform section types numbers straight into the Move tool’s box.
+            Clicking a field arms the Move tool, so the box appears around the
+            layer (or the selected pixels). Typing changes it the same way a
+            handle drag does. <strong>Enter</strong> in a field sets that value;
+            the box stays pending until you press <strong>✓ / Enter</strong> on
+            the canvas, or cancel with <strong>✕ / Esc</strong>. Dragging the
+            handles updates the numbers as you go.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'X · Y', v: 'Where the box sits, in pixels: its top-left corner on the canvas. On a rotated box it is the top-left of the area the box covers.' },
+              { k: 'W · H', v: 'Its size in pixels — the layer’s own width and height, before rotation. Changing either keeps X and Y where they are.' },
+              { k: 'Link', v: 'The chain button between them keeps the aspect ratio: change W and H follows, and the other way round. It is the same switch as the Move tool’s Uniform button, so the side handles honour it too.' },
+              { k: 'Angle (∠)', v: 'Rotation in degrees, about the box centre — the same turn as the rotate handle.' },
+              { k: 'Text and paths', v: 'Stay editable through a uniform resize or a turn, like a drag. A stretch (W and H changed separately) bakes text to pixels.' },
+              { k: 'Distort / Warp', v: 'Have no such numbers; the fields grey out until you apply them.' },
+            ]}
+          />
+          <h3>Align &amp; distribute</h3>
           <p>
             It acts on the layers you have <strong>multi-selected</strong> in the
             Layers panel (swipe rows right on a touch screen, or Ctrl/⌘-click or
@@ -1314,19 +1337,22 @@ const Docs: Component = () => {
             Everything then happens in proportion — a stroke, fill, clear, copy
             or adjustment over a 40%-selected pixel does 40% of its work. The
             marching ants trace the half-way line, so a very faint selection
-            (nothing above 50%) can be live with no ants showing. The shape
-            tools and the magic wand make hard selections, exactly as before.
+            (nothing above 50%) can be live with no ants showing. The ellipse,
+            lasso and polygon tools anti-alias their edge (see below); the
+            rectangle and the magic wand make hard selections.
           </p>
           <PropTable
             rows={[
               { k: 'Make', v: 'Rect (M) / ellipse / lasso (L) / polygon / magic wand (W, tap a colour). Hold Shift while dragging a rect/ellipse to constrain to a square/circle; with the polygon lasso, Shift constrains a segment to 45°.' },
               { k: 'Selection modes', v: 'Four buttons in the options row — New, Add, Subtract, Intersect — shared by every selection tool. The mode sticks until you change it, so building a selection out of several pieces needs no keyboard at all (the reason it exists: a pen-only tablet has no modifier keys). Shift = add, Alt = subtract, Shift+Alt = intersect still work and override the button for that one gesture. Subtracting everything away simply clears the selection.' },
+              { k: 'Anti-alias', v: 'A checkbox in the options row of the Ellipse, Lasso and Polygon tools, on by default as in Photoshop. On, pixels along a curved edge are partly selected, so a filled circle has a smooth rim instead of stair steps when you zoom in. Turn it off for a hard, pixel-exact edge (pixel art). The rectangle has no such option: its edges run along the pixel grid, so there is nothing to smooth.' },
+              { k: 'Feather', v: 'Type a radius in pixels (0–1000) in the selection strip, and the selection edge fades out over that distance — the same scale as Photoshop, so a 50 px feather here looks like one there. It applies to everything done inside the selection: brushes, fills, Fill mode, washes, copy, cut and transform. It stays live, so you can change it after selecting, and you can set it before drawing a selection too. On a big canvas, a large radius takes a moment to compute.' },
               { k: 'Magic wand', v: 'Selects a colour region — Contiguous (connected) or global (all matching), with a Tolerance slider. The layers icon is Sample all layers: off, it looks at the active layer only; on, it selects by the picture as you see it (all visible layers together), as in Photoshop.' },
               { k: 'Save / load selection', v: 'The bookmark-plus button in the selection strip saves the current selection under a name (Photoshop’s Select › Save Selection). The bookmark button lists the saved ones: click a name to load it using the current mode — New replaces the selection, Add / Subtract / Intersect combine with it. The bin deletes one. They are kept with the document (saved, reopened, exported as .happypaint), and follow Canvas Size, crop, Trim and Image Size. A soft selection saves with its softness. Loading, saving and deleting are each one undo step.' },
-              { k: 'Refine', v: 'Expand / Contract / Smooth the selection by a set Amount in pixels — type it in the toolbar field (1–200) and click, so trimming 20px off a lasso is one click rather than ten. Expand and Contract keep a soft edge soft; Smooth tidies the outline and gives a hard edge. Feather gives the edge a soft falloff — it stays live, so you can change it after selecting.' },
+              { k: 'Refine', v: 'Expand / Contract / Smooth the selection by a set Amount in pixels — type it in the toolbar field (1–200) and click, so trimming 20px off a lasso is one click rather than ten. Expand and Contract keep a soft edge soft; Smooth tidies the outline and gives a hard edge.' },
               { k: 'Commands', v: 'Select all (Ctrl+A), invert (Ctrl+Shift+I), deselect (Ctrl+D).' },
               { k: 'Selection ↔ mask', v: 'Turn a selection into a layer mask, or load a mask back as a selection (layer ⋯ menu, or Ctrl/⌘-click the mask thumbnail — +Shift add, +Alt subtract, +Shift+Alt intersect). Both ways keep every shade of grey, so selection → mask → selection comes back exactly.' },
-              { k: 'Transform (Move tool)', v: 'Move/scale/rotate the layer or just the selected pixels. Enter commits, Esc cancels.' },
+              { k: 'Transform (Move tool)', v: 'Move/scale/rotate the layer or just the selected pixels. Enter commits, Esc cancels. For exact numbers (X, Y, width, height, angle) use the Transform & align panel.' },
               { k: 'Transform handles', v: 'Corner handles scale uniformly; the bars on each side stretch that one axis. The pinned point is always the handle opposite the one you drag, so the far edge stays where it is. The stem above the box rotates.' },
               { k: 'Shift / Alt while scaling', v: 'Shift on a side handle keeps the aspect ratio, so a middle handle scales the layer proportionally instead of stretching it (corners already do). Alt scales from the centre — the box grows or shrinks on all sides at once — and Shift+Alt combines the two. Either modifier can be pressed or let go mid-drag and the box updates on the spot.' },
               { k: 'Shift while moving', v: 'Dragging the layer with Shift held snaps the move to horizontal, vertical or 45°, measured from where the drag started.' },

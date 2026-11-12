@@ -130,13 +130,54 @@ describe('grow / shrink (greyscale dilate / erode)', () => {
 });
 
 describe('feather / smooth', () => {
-  test('feathering a hard mask is what it always was (a 0/1 box blur)', () => {
-    const m = new Uint8Array(15).fill(0);
-    m.fill(255, 5, 10);
-    const f = featherMask(m, 15, 1, 2);
-    expect(f[7]).toBe(255);
-    expect(f[5]).toBe(Math.round((3 / 5) * 255));
-    expect(f[2]).toBe(0);
+  // Photoshop's feather radius is a Gaussian's sigma (artist feedback round
+  // 35: a 50 px feather looked like nothing). A hard edge feathered by R must
+  // therefore follow the normal CDF: 50% on the edge, ~16% at R outside it,
+  // ~2% at 2R, and nothing left by 4R.
+  test('feather radius is a Gaussian sigma (Photoshop parity)', () => {
+    const W = 1200;
+    const edge = 600; // pixels [edge, W) selected
+    const m = new Uint8Array(W);
+    m.fill(255, edge);
+    for (const R of [10, 50, 100]) {
+      const f = featherMask(m, W, 1, R);
+      // Pixel centres sit at i + 0.5, so the edge falls between edge-1 and edge.
+      expect(Math.abs((f[edge - 1] + f[edge]) / 2 - 127.5)).toBeLessThan(4);
+      expect(Math.abs(f[edge - R] / 255 - 0.159)).toBeLessThan(0.03);
+      expect(Math.abs(f[edge + R - 1] / 255 - 0.841)).toBeLessThan(0.03);
+      expect(f[edge - 2 * R] / 255).toBeLessThan(0.05);
+      expect(f[edge - 4 * R]).toBe(0);
+      expect(f[edge + 4 * R]).toBe(255);
+    }
+  });
+  test('a large feather is visibly soft — the 50 px case the artist reported', () => {
+    const m = new Uint8Array(400 * 400);
+    for (let y = 100; y < 300; y++) m.fill(255, y * 400 + 100, y * 400 + 300);
+    const f = featherMask(m, 400, 400, 50);
+    expect(f[200 * 400 + 200]).toBeGreaterThan(200); // centre still mostly selected
+    expect(f[200 * 400 + 100]).toBeLessThan(160); // on the edge: about half
+    expect(f[200 * 400 + 60]).toBeGreaterThan(20); // 40 px outside still catches some
+  });
+  test('radius up to 1000 px stays finite and monotone across an edge', () => {
+    const W = 3000;
+    const m = new Uint8Array(W);
+    m.fill(255, 1500);
+    const f = featherMask(m, W, 1, 1000);
+    for (let i = 1; i < W; i++) expect(f[i]).toBeGreaterThanOrEqual(f[i - 1]);
+  });
+  test('cropping to the selection does not change the result', () => {
+    // A blob feathered alone in a big canvas must match the same blob in a
+    // canvas just large enough to hold its blur.
+    const blob = (w: number, h: number, ox: number, oy: number) => {
+      const m = new Uint8Array(w * h);
+      for (let y = 0; y < 12; y++) for (let x = 0; x < 9; x++) m[(oy + y) * w + ox + x] = (x * 31 + y * 17) % 256;
+      return m;
+    };
+    const big = featherMask(blob(300, 200, 140, 90), 300, 200, 6);
+    const small = featherMask(blob(80, 80, 30, 30), 80, 80, 6);
+    for (let y = 0; y < 80; y++) {
+      for (let x = 0; x < 80; x++) expect(big[(y + 60) * 300 + x + 110]).toBe(small[y * 80 + x]);
+    }
   });
   test('feather blurs soft coverage proportionally', () => {
     const m = new Uint8Array(9).fill(102); // 40%

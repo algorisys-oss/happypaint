@@ -1,4 +1,5 @@
-/* Align & distribute panel (artist feedback round 11). Same dockable shell as
+/* Transform & Align panel (align: artist feedback round 11; transform fields:
+   round 35). Same dockable shell as
    the palettes panel — floating window by default, filling a dock section when
    docked — so the two behave identically under a drag. */
 
@@ -8,7 +9,7 @@
   display: flex;
   flex-direction: column;
   width: 232px;
-  max-height: min(72vh, 480px);
+  max-height: min(80vh, 620px);
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -77,6 +78,45 @@
 .align-panel__row .button--icon:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* Transform fields: X Y / W H on two rows (the link sits between W and H's
+   row and the angle), each a compact label · number · unit. */
+.align-panel__fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 6px;
+  align-items: center;
+}
+.align-panel__field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.75rem;
+}
+.align-panel__field-name {
+  width: 1em;
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  text-align: center;
+}
+.align-panel__field input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.align-panel__field input:disabled {
+  opacity: 0.45;
+}
+.align-panel__field-unit {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  font-size: 0.68rem;
+}
+.align-panel__link {
+  justify-self: start;
 }
 
 .align-panel__target {

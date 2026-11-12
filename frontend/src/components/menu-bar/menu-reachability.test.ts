@@ -30,7 +30,7 @@ const MUST_REACH: Record<string, string> = {
   Replays: 'ctx.openReplays',
   Reference: 'toggleReference()',
   Animation: 'setAnimationEnabled()',
-  'Align & distribute': 'toggleAlignPanel()',
+  'Transform & align': 'toggleAlignPanel()',
   'Reset panel layout': 'resetPanelLayout()',
   Shortcuts: 'toggleHelp()',
   Theme: 'toggleTheme()',

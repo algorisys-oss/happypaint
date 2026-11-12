@@ -3,8 +3,10 @@
  * Uint8Array of COVERAGE, 0..255 (v0.195.0 — before that it was binary, 1 =
  * selected): 255 is fully selected, 0 not at all, anything between is partly
  * selected, the way a Photoshop or Krita selection is a greyscale mask. The
- * shape tools still rasterize hard polygons (even-odd scanline fill, 0/255);
- * soft coverage comes from layer alpha, layer masks and saved selections.
+ * rectangle marquee rasterizes a hard polygon (even-odd scanline fill, 0/255);
+ * the ellipse and lassos anti-alias their edge by default (v0.209.0); soft
+ * coverage also comes from feather, layer alpha, layer masks and saved
+ * selections.
  *
  * Every operation here reduces to the old binary one on a 0/255 mask, so a
  * hard selection behaves exactly as it did.
@@ -147,8 +149,9 @@ const COVERAGE_SUBSAMPLES = 4;
  * copy unions the copies, and an overlap can't darken a soft edge twice.
  *
  * Used by Fill mode (`paint-engine.fillShape`), which needs a real alpha per
- * pixel so the fill can composite at the brush opacity; the selection tools keep
- * the binary version, whose feathering happens later on the GPU mask.
+ * pixel so the fill can composite at the brush opacity, and by the ellipse /
+ * lasso selections at commit when Anti-alias is on (v0.209.0; their live
+ * preview stays on the cheaper binary version).
  */
 export function rasterizePolygonCoverage(
   cov: Uint8Array,
@@ -356,11 +359,21 @@ export function rectPolygon(a: SelPoint, b: SelPoint): SelPoint[] {
   ];
 }
 
-export function ellipsePolygon(a: SelPoint, b: SelPoint, segments = 64): SelPoint[] {
+/**
+ * An ellipse as a polygon. With no `segments`, the count follows the size so
+ * each flat strays at most ~0.1 px from the true curve (a chord of angle 2π/n
+ * on radius r bows by r·(1 − cos π/n) ≈ r·π²/2n²). A fixed 64-gon showed 1 px+
+ * flats on large ellipses (round 35).
+ */
+export function ellipsePolygon(a: SelPoint, b: SelPoint, segments?: number): SelPoint[] {
   const cx = (a.x + b.x) / 2;
   const cy = (a.y + b.y) / 2;
   const rx = Math.abs(b.x - a.x) / 2;
   const ry = Math.abs(b.y - a.y) / 2;
+  if (segments === undefined) {
+    const r = Math.max(rx, ry);
+    segments = Math.min(2048, Math.max(64, Math.ceil(Math.PI * Math.sqrt(r / 0.2))));
+  }
   const out: SelPoint[] = [];
   for (let i = 0; i < segments; i++) {
     const t = (i / segments) * Math.PI * 2;
@@ -370,9 +383,73 @@ export function ellipsePolygon(a: SelPoint, b: SelPoint, segments = 64): SelPoin
 }
 
 /**
- * Feather a coverage mask into a softer 0..255 mask via a separable box blur
- * of the given pixel radius. Returns a fresh Uint8Array (the input is unchanged
- * — feather is a live radius applied on top of the stored selection).
+ * Box radii for three successive box blurs whose combined variance matches a
+ * Gaussian of standard deviation `sigma` (a box of radius r has variance
+ * r(r+1)/3; variances add). Mixes two neighbouring integer radii so the match
+ * holds at small sigmas too — the classic "boxes for Gauss" construction.
+ */
+export function gaussBoxRadii(sigma: number): [number, number, number] {
+  const target = sigma * sigma;
+  const lo = Math.max(0, Math.floor(Math.sqrt(target + 0.25) - 0.5));
+  const vLo = (lo * (lo + 1)) / 3;
+  const vHi = ((lo + 1) * (lo + 2)) / 3;
+  // m passes at `lo`, the rest at `lo + 1`: m·vLo + (3 − m)·vHi ≈ target.
+  const m = Math.min(3, Math.max(0, Math.round((3 * vHi - target) / (vHi - vLo))));
+  return [0, 1, 2].map((i) => (i < m ? lo : lo + 1)) as [number, number, number];
+}
+
+/** Running-sum box blur of radius `r` along every row of a w×h float image
+ *  (edge samples extended). */
+function boxRows(src: Float32Array, dst: Float32Array, w: number, h: number, r: number): void {
+  if (r <= 0) return dst.set(src);
+  const win = 2 * r + 1;
+  const last = w - 1;
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += src[o + (k < 0 ? 0 : k > last ? last : k)];
+    for (let i = 0; i < w; i++) {
+      dst[o + i] = sum / win;
+      const add = i + r + 1;
+      const sub = i - r;
+      sum += src[o + (add > last ? last : add)] - src[o + (sub < 0 ? 0 : sub)];
+    }
+  }
+}
+
+/** The same down every column, swept row by row so memory is read in order. */
+function boxCols(src: Float32Array, dst: Float32Array, w: number, h: number, r: number, sum: Float64Array): void {
+  if (r <= 0) return dst.set(src);
+  const win = 2 * r + 1;
+  const last = h - 1;
+  sum.fill(0, 0, w);
+  for (let k = -r; k <= r; k++) {
+    const o = (k < 0 ? 0 : k > last ? last : k) * w;
+    for (let x = 0; x < w; x++) sum[x] += src[o + x];
+  }
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    const add = y + r + 1;
+    const sub = y - r;
+    const oa = (add > last ? last : add) * w;
+    const os = (sub < 0 ? 0 : sub) * w;
+    for (let x = 0; x < w; x++) {
+      dst[o + x] = sum[x] / win;
+      sum[x] += src[oa + x] - src[os + x];
+    }
+  }
+}
+
+/**
+ * Feather a coverage mask into a softer 0..255 mask. `radius` is a Gaussian's
+ * **sigma** in doc px — Photoshop's definition of its feather radius, so a
+ * "Feather 50" here looks like one there (artist feedback round 35; before
+ * v0.209.0 this was one box blur of that radius, about half as soft, and a
+ * hard ramp rather than a smooth falloff). Three box passes per axis
+ * approximate the Gaussian at O(area) whatever the radius, and only the
+ * selection's bounding box grown by the blur's reach is processed — outside
+ * it every window is all-zero. Returns a fresh Uint8Array (the input is
+ * unchanged — feather is a live radius applied on top of the stored selection).
  */
 export function featherMask(
   coverage: Uint8Array,
@@ -380,31 +457,47 @@ export function featherMask(
   height: number,
   radius: number,
 ): Uint8Array {
-  const r = Math.max(1, Math.round(radius));
-  const win = 2 * r + 1;
-  const clamp = (v: number, hi: number) => (v < 0 ? 0 : v > hi ? hi : v);
-
-  const src = new Float32Array(width * height);
-  for (let i = 0; i < coverage.length; i++) src[i] = coverage[i] / 255;
-
-  const tmp = new Float32Array(width * height);
+  const out = new Uint8Array(width * height);
+  let minX = width, minY = height, maxX = -1, maxY = -1;
   for (let y = 0; y < height; y++) {
-    const row = y * width;
-    let sum = 0;
-    for (let k = -r; k <= r; k++) sum += src[row + clamp(k, width - 1)];
+    const o = y * width;
     for (let x = 0; x < width; x++) {
-      tmp[row + x] = sum / win;
-      sum += src[row + clamp(x + r + 1, width - 1)] - src[row + clamp(x - r, width - 1)];
+      if (!coverage[o + x]) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
     }
   }
+  if (maxX < 0) return out; // nothing selected, nothing to soften
 
-  const out = new Uint8Array(width * height);
-  for (let x = 0; x < width; x++) {
-    let sum = 0;
-    for (let k = -r; k <= r; k++) sum += tmp[clamp(k, height - 1) * width + x];
-    for (let y = 0; y < height; y++) {
-      out[y * width + x] = Math.round(Math.min(1, sum / win) * 255);
-      sum += tmp[clamp(y + r + 1, height - 1) * width + x] - tmp[clamp(y - r, height - 1) * width + x];
+  const radii = gaussBoxRadii(Math.max(0.5, radius));
+  const reach = radii[0] + radii[1] + radii[2];
+  const x0 = Math.max(0, minX - reach);
+  const y0 = Math.max(0, minY - reach);
+  const w = Math.min(width - 1, maxX + reach) - x0 + 1;
+  const h = Math.min(height - 1, maxY + reach) - y0 + 1;
+
+  let a = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const src = (y + y0) * width + x0;
+    for (let x = 0; x < w; x++) a[y * w + x] = coverage[src + x] / 255;
+  }
+  let b = new Float32Array(w * h);
+  for (const r of radii) {
+    boxRows(a, b, w, h, r);
+    [a, b] = [b, a];
+  }
+  const sum = new Float64Array(w);
+  for (const r of radii) {
+    boxCols(a, b, w, h, r, sum);
+    [a, b] = [b, a];
+  }
+  for (let y = 0; y < h; y++) {
+    const dst = (y + y0) * width + x0;
+    for (let x = 0; x < w; x++) {
+      const v = a[y * w + x];
+      out[dst + x] = v <= 0 ? 0 : v >= 1 ? 255 : Math.round(v * 255);
     }
   }
   return out;
@@ -465,7 +558,11 @@ export function erodeMask(mask: Uint8Array, width: number, height: number, radiu
  *  rounding jagged corners and filling small nicks. The result is hard (0/255)
  *  — Smooth is an edge clean-up, so a soft selection comes out hard-edged. */
 export function smoothMask(mask: Uint8Array, width: number, height: number, radius: number): Uint8Array {
-  const soft = featherMask(mask, width, height, radius); // 0..255 coverage
+  // featherMask takes a Gaussian sigma since v0.209.0; Smooth by r keeps the
+  // strength of the box blur it always used (variance r(r+1)/3), so a given
+  // Smooth amount rounds corners exactly as much as before.
+  const r = Math.max(1, Math.round(radius));
+  const soft = featherMask(mask, width, height, Math.sqrt((r * (r + 1)) / 3)); // 0..255 coverage
   const out = new Uint8Array(width * height);
   for (let i = 0; i < out.length; i++) out[i] = soft[i] >= 128 ? 255 : 0;
   return out;

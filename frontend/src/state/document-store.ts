@@ -1,7 +1,9 @@
 import type { SmartFilter } from '../engine/layer';
 import type { LookPatch } from '../engine/paint-engine';
 import type { GlobalLight, LayerStyles } from '../engine/styles/layer-styles';
+import { createSignal } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
+import type { TransformFields } from '../components/canvas/transform-numeric';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 import type { LayerMeta } from '../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
@@ -177,6 +179,9 @@ export interface DocumentHandler {
   transformFlip(axis: 'x' | 'y'): void;
   transformApply(): void;
   transformCancel(): void;
+  /** Set the live transform from typed values (Transform panel, round 35);
+   *  starts a session if none is open. False when nothing can be transformed. */
+  transformSetFields(patch: Partial<TransformFields>, lockAspect: boolean): boolean;
   /** Crop/extend the canvas (not a resample); content offset by (dx,dy) top-left.
    *  `extend` fills the newly exposed area on the bottom layer (null = transparent). */
   resizeCanvas(
@@ -503,4 +508,18 @@ export const transformRotate = (d: number) => handler?.transformRotate(d);
 export const transformScale = (f: number) => handler?.transformScale(f);
 export const transformFlip = (axis: 'x' | 'y') => handler?.transformFlip(axis);
 export const transformApply = () => handler?.transformApply();
+export const transformSetFields = (patch: Partial<TransformFields>, lockAspect: boolean): boolean =>
+  handler?.transformSetFields(patch, lockAspect) ?? false;
+
+/**
+ * The live transform box as the Transform panel shows it (X/Y/W/H/angle), or
+ * null with no affine session open (none, or Distort/Warp, which have no such
+ * numbers). Published by the canvas on every change to the box — a signal,
+ * not store state: it is a handful of numbers replaced wholesale per frame.
+ */
+const [transformFieldsSig, setTransformFieldsSig] = createSignal<TransformFields | null>(null);
+export const transformFields = transformFieldsSig;
+export const publishTransformFields = (f: TransformFields | null): void => {
+  setTransformFieldsSig(f);
+};
 export const transformCancel = () => handler?.transformCancel();

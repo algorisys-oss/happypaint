@@ -84,6 +84,7 @@ import {
   type ScaleKind,
   type ScaleMods,
 } from './transform-drag';
+import { applyTransformFields, readTransformFields } from './transform-numeric';
 import {
   distanceToPolygonEdge,
   nearestVertex,
@@ -156,6 +157,7 @@ import {
   setLayersMeta,
   setSaveStatus,
   setTransformPending,
+  publishTransformFields,
   updateTextObject,
   setDocumentSize,
   previewAdjustmentParams,
@@ -2274,6 +2276,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         else t.scaleY = -t.scaleY;
         pushXform();
       },
+      transformSetFields: (patch, lockAspect) => {
+        // Typing into the Transform panel is a transform: it arms the Move tool
+        // (whose effect opens the session) so the box shows and Enter/Apply or
+        // leaving the tool commits it, exactly as after a handle drag.
+        if (toolState.tool !== 'move') setTool('move');
+        const t = ensureXform();
+        const b = engine.transformBounds;
+        if (!t || !b || engine.distortActive || engine.warpActive) return false;
+        xform = applyTransformFields(b, t, docSize(), patch, lockAspect);
+        pushXform();
+        return true;
+      },
       transformApply: () => applyXform(),
       transformCancel: () => cancelXform(),
       resizeCanvas: (w, h, dx, dy, extend) => engine.resizeCanvas(w, h, dx, dy, extend),
@@ -3470,14 +3484,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (!engine.moveActive) return null; // e.g. hidden layer
         xform = { dx: 0, dy: 0, scale: 1, rotation: 0 };
         setTransformPending(true);
+        publishXformFields();
       }
       return xform;
+    };
+    /** Tell the Transform panel what the box is now (null: no affine box). */
+    const publishXformFields = () => {
+      const b = engine.transformBounds;
+      publishTransformFields(
+        xform && b && !engine.distortActive && !engine.warpActive ? readTransformFields(b, xform, docSize()) : null,
+      );
     };
     const pushXform = () => {
       if (xform) {
         engine.setTransformParams(xform);
         markDirty();
       }
+      publishXformFields();
     };
     const applyXform = () => {
       if (!xform) return;
@@ -3494,6 +3517,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       xform = null;
       dragBase = null;
       setTransformPending(false);
+      publishXformFields();
       markDirty();
     };
     const cancelXform = () => {
@@ -3502,6 +3526,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       xform = null;
       dragBase = null;
       setTransformPending(false);
+      publishXformFields();
       markDirty();
     };
     // A layer op (Clear, etc.) invoked while Move is armed: discard the pending
@@ -3537,6 +3562,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (dm && engine.moveActive && !engine.distortActive) {
             engine.beginDistort();
             markDirty();
+            publishXformFields();
           }
         },
         { defer: true },
@@ -3551,6 +3577,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (wm && engine.moveActive && !engine.warpActive) {
             engine.beginWarp();
             markDirty();
+            publishXformFields();
           }
         },
         { defer: true },
@@ -5005,9 +5032,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       };
     };
 
+    /** Anti-alias the committed edge? Never for the rectangle marquee (round 35). */
+    const selAntiAlias = () => toolState.tool !== 'select-rect' && toolState.selectAntiAlias;
+
     const commitPoly = () => {
       if (polyPoints.length > 2) {
-        engine.setSelectionPreview(polyPoints, selMode);
+        engine.setSelectionPreview(polyPoints, selMode, selAntiAlias());
         engine.commitSelectionPreview();
       } else {
         engine.cancelSelectionPreview();
@@ -5047,7 +5077,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         const last = polyPoints[polyPoints.length - 1];
         polyPoints.push(last && e.shiftKey ? constrainTo45(last, p) : p);
-        engine.setSelectionPreview(polyPoints, selMode);
+        engine.setSelectionPreview(polyPoints, selMode, selAntiAlias());
         markDirty();
         return;
       }
@@ -5060,6 +5090,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       engine.setSelectionPreview(
         tool === 'select-lasso' ? lassoPoints : rectPolygon(p, p),
         selMode,
+        selAntiAlias(),
       );
       markDirty();
     };
@@ -5071,7 +5102,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (tool === 'select-lasso') {
         if (lassoPoints.length === 0) return;
         lassoPoints.push(p);
-        engine.setSelectionPreview(lassoPoints, selMode);
+        engine.setSelectionPreview(lassoPoints, selMode, selAntiAlias());
       } else if (selDragStart) {
         selLastDoc = p;
         selShift = e.shiftKey;
@@ -5091,14 +5122,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         toolState.tool === 'select-ellipse'
           ? ellipsePolygon(selDragStart, end)
           : rectPolygon(selDragStart, end);
-      engine.setSelectionPreview(poly, selMode);
+      engine.setSelectionPreview(poly, selMode, selAntiAlias());
     };
 
     const selectionEnd = (cancel: boolean) => {
       // Poly commits on close; the wand commits immediately on tap (no drag).
       if (toolState.tool === 'select-poly' || toolState.tool === 'select-wand') return;
       if (cancel) engine.cancelSelectionPreview();
-      else engine.commitSelectionPreview();
+      else engine.commitSelectionPreview(); // anti-aliases per the last preview's flag
       selDragStart = null;
       selLastDoc = null;
       lassoPoints = [];

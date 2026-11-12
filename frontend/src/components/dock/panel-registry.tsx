@@ -35,7 +35,7 @@ export const PANEL_LABEL: Record<DockPanelId, string> = {
   reference: 'Reference',
   color: 'Color',
   palettes: 'Palettes',
-  align: 'Align',
+  align: 'Transform & Align',
   properties: 'Properties',
 };
 
