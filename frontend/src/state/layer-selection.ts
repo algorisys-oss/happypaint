@@ -54,7 +54,9 @@ export function transformableIds(
     for (const n of nodes) {
       const picked = inSelectedGroup || selected.has(n.id);
       if (n.kind === 'group') {
-        walk(n.children ?? [], picked);
+        // A hidden group hides everything in it, whatever the children's own
+        // flags say: moving them would change pixels nobody can see (N8).
+        if (n.visible) walk(n.children ?? [], picked);
         continue;
       }
       if (picked && n.visible && !n.locked) out.push(n.id);

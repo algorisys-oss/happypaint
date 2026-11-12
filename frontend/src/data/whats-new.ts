@@ -23,6 +23,21 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.205.3',
+    date: '2026-11-12',
+    title: 'Every way out saves first',
+    items: [
+      'Going back to the gallery, closing the last tab or pressing Back now saves your drawing before it leaves — and if the save fails, the drawing stays open instead of losing the changes.',
+      'An app update waits until you lift the pen and your drawing is saved before it reloads.',
+      'Closing the browser tab with unsaved changes now asks first in every auto-save mode.',
+      'Saving when you switch away from the app (or hide the tab) finishes in a moment instead of crawling.',
+      'Watching or exporting a timelapse gives your drawing back complete, including anything moved past the canvas edge.',
+      'The command palette follows its shortcut in Settings, stays out of the way while you type, and works better with the keyboard and screen readers.',
+      'Moving a hidden group no longer moves its invisible layers.',
+      'A damaged file now says so when you open it, instead of hanging.',
+    ],
+  },
+  {
     version: '0.205.2',
     date: '2026-11-12',
     title: 'Safer saving',

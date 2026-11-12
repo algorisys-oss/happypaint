@@ -5,47 +5,108 @@ import { encodePng } from './png-encode';
  * of storing an imported PSD (~6 ms per 256² tile, ~2000 tiles for a big
  * file) and the browser runs it on the calling thread, so one page gets one
  * core; workers get one each. Falls back to encoding in place where workers
- * are unavailable (tests, old browsers).
+ * are unavailable (tests, old browsers) — or once one has failed.
+ *
+ * A worker that fails to load, throws, or gets a message it can't read used to
+ * leave its jobs waiting forever (only `onmessage` was handled), so an import
+ * hung with no error (review F17). Now those jobs reject, and the pool stops
+ * using workers for the rest of the session.
  */
 
 type Job = { resolve: (b: Blob) => void; reject: (e: Error) => void };
 
-let workers: Worker[] | null = null;
-let next = 0;
-let seq = 0;
-const jobs = new Map<number, Job>();
+/** What the pool needs from a worker (a real `Worker` fits). */
+export interface PoolWorker {
+  onmessage: ((e: MessageEvent) => void) | null;
+  onerror: ((e: ErrorEvent) => void) | null;
+  onmessageerror: ((e: MessageEvent) => void) | null;
+  postMessage(msg: unknown, transfer: Transferable[]): void;
+  terminate(): void;
+}
 
-function pool(): Worker[] | null {
-  if (workers) return workers;
-  if (typeof Worker === 'undefined') return null;
-  try {
-    // Leave a couple of cores for the page; deflate scales with workers.
-    const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
-    workers = Array.from({ length: n }, () => {
-      const w = new Worker(new URL('./png-worker.ts', import.meta.url), { type: 'module' });
+export interface PngPool {
+  encode(rgba: Uint8ClampedArray, width: number, height: number): Promise<Blob>;
+}
+
+export function createPngPool(
+  makeWorkers: () => PoolWorker[] | null,
+  fallback: (rgba: Uint8ClampedArray, width: number, height: number) => Promise<Blob>,
+): PngPool {
+  let workers: PoolWorker[] | null = null;
+  let broken = false;
+  let next = 0;
+  let seq = 0;
+  /** Pending jobs, by worker, so a failing worker fails exactly its own. */
+  const jobs = new Map<PoolWorker, Map<number, Job>>();
+
+  const fail = (reason: string) => {
+    if (broken) return;
+    broken = true;
+    console.warn(`[png-pool] ${reason} — encoding on the page from now on`);
+    for (const [w, pending] of jobs) {
+      for (const job of pending.values()) job.reject(new Error(`PNG worker failed: ${reason}`));
+      pending.clear();
+      try {
+        w.terminate();
+      } catch {
+        /* already gone */
+      }
+    }
+    jobs.clear();
+    workers = null;
+  };
+
+  const pool = (): PoolWorker[] | null => {
+    if (broken) return null;
+    if (workers) return workers;
+    try {
+      workers = makeWorkers();
+    } catch {
+      workers = null;
+    }
+    for (const w of workers ?? []) {
+      const pending = new Map<number, Job>();
+      jobs.set(w, pending);
       w.onmessage = (e: MessageEvent<{ id: number; blob?: Blob; error?: string }>) => {
-        const job = jobs.get(e.data.id);
+        const job = pending.get(e.data?.id);
         if (!job) return;
-        jobs.delete(e.data.id);
+        pending.delete(e.data.id);
         if (e.data.blob) job.resolve(e.data.blob);
         else job.reject(new Error(e.data.error ?? 'PNG encode failed'));
       };
-      return w;
-    });
-  } catch {
-    workers = null;
-  }
-  return workers;
+      w.onerror = (e) => fail(e?.message || 'worker error');
+      w.onmessageerror = () => fail('unreadable worker message');
+    }
+    return workers;
+  };
+
+  return {
+    encode(rgba, width, height) {
+      const ws = pool();
+      if (!ws || ws.length === 0) return fallback(rgba, width, height);
+      const id = ++seq;
+      const w = ws[next++ % ws.length];
+      return new Promise<Blob>((resolve, reject) => {
+        jobs.get(w)?.set(id, { resolve, reject });
+        try {
+          w.postMessage({ id, rgba, width, height }, [rgba.buffer]);
+        } catch (err) {
+          jobs.get(w)?.delete(id);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      });
+    },
+  };
 }
+
+const browserPool = createPngPool(() => {
+  if (typeof Worker === 'undefined') return null;
+  // Leave a couple of cores for the page; deflate scales with workers.
+  const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
+  return Array.from({ length: n }, () => new Worker(new URL('./png-worker.ts', import.meta.url), { type: 'module' }));
+}, encodePng);
 
 /** Encode in a worker (the pixels are transferred — don't reuse `rgba`). */
 export function encodePngPooled(rgba: Uint8ClampedArray, width: number, height: number): Promise<Blob> {
-  const ws = pool();
-  if (!ws || ws.length === 0) return encodePng(rgba, width, height);
-  const id = ++seq;
-  const w = ws[next++ % ws.length];
-  return new Promise<Blob>((resolve, reject) => {
-    jobs.set(id, { resolve, reject });
-    w.postMessage({ id, rgba, width, height }, [rgba.buffer]);
-  });
+  return browserPool.encode(rgba, width, height);
 }

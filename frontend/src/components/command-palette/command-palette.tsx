@@ -22,7 +22,7 @@ interface CommandPaletteProps {
 export const CommandPalette: Component<CommandPaletteProps> = (props) => {
   let inputEl: HTMLInputElement | undefined;
   let listEl: HTMLUListElement | undefined;
-  const itemEls: Record<number, HTMLElement> = {};
+  let dialogEl: HTMLDivElement | undefined;
 
   const [query, setQuery] = createSignal('');
   const [selectedIndex, setSelectedIndex] = createSignal(0);
@@ -39,21 +39,29 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
     setSelectedIndex(0);
   });
 
-  // Keep highlighted item visible during arrow navigation
+  // Keep the highlighted item visible during arrow navigation. Looked up at
+  // scroll time: <For> reuses an item's <li> when filtering moves it, so a
+  // map filled in when each row was created went stale (review N6).
   createEffect(() => {
     const idx = selectedIndex();
-    const el = itemEls[idx];
-    if (el) {
-      el.scrollIntoView({ block: 'nearest' });
-    }
+    void filtered();
+    const el = listEl?.querySelectorAll<HTMLElement>('[role="option"]')[idx];
+    el?.scrollIntoView({ block: 'nearest' });
   });
 
-  // Focus input and register Escape stack handler
+  // Focus input and register Escape stack handler; hand focus back to where
+  // it was when the palette closes (review N9).
   onMount(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputEl?.focus();
     const unregister = pushEscape(() => toggleCommandPalette(false));
-    onCleanup(unregister);
+    onCleanup(() => {
+      unregister();
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    });
   });
+
+  const optionId = (i: number) => `command-palette-opt-${i}`;
 
   const runItem = (item: CommandItem) => {
     if (item.disabled) return;
@@ -80,6 +88,16 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
     } else if (e.key === 'Escape') {
       e.preventDefault();
       toggleCommandPalette(false);
+    } else if (e.key === 'Tab') {
+      // aria-modal: Tab cycles inside the palette, never behind it (N9).
+      const focusables = [...(dialogEl?.querySelectorAll<HTMLElement>('input, button') ?? [])].filter(
+        (el) => !el.hasAttribute('disabled'),
+      );
+      if (focusables.length === 0) return;
+      e.preventDefault();
+      const at = focusables.indexOf(document.activeElement as HTMLElement);
+      const next = (at + (e.shiftKey ? -1 : 1) + focusables.length) % focusables.length;
+      focusables[next].focus();
     }
   };
 
@@ -91,6 +109,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
       }}
     >
       <div
+        ref={dialogEl}
         class="command-palette"
         role="dialog"
         aria-label="Command and tool search"
@@ -107,8 +126,12 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
             onInput={(e) => setQuery(e.currentTarget.value)}
             spellcheck={false}
             autocomplete="off"
+            role="combobox"
+            aria-expanded="true"
+            aria-label="Search commands and tools"
             aria-autocomplete="list"
             aria-controls="command-palette-list"
+            aria-activedescendant={filtered().length > 0 ? optionId(selectedIndex()) : undefined}
           />
           <Show when={query()}>
             <button
@@ -143,7 +166,7 @@ export const CommandPalette: Component<CommandPaletteProps> = (props) => {
                 const isSelected = () => index() === selectedIndex();
                 return (
                   <li
-                    ref={(el) => (itemEls[index()] = el)}
+                    id={optionId(index())}
                     class="command-palette__item"
                     classList={{ 'is-selected': isSelected() }}
                     role="option"

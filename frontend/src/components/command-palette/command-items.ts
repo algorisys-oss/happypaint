@@ -106,6 +106,8 @@ export interface CommandItem {
   disabled?: boolean;
 }
 
+/** The action's current binding; '' when the user unbound it. No fallback
+ *  letters: a shortcut the user removed must not be shown or matched (N7). */
 const keyFor = (id: ActionId): string => {
   const combo = combosFor(id)[0];
   return combo ? formatCombo(combo) : '';
@@ -150,35 +152,35 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
 
   // ─── 1. TOOLS ───
   add('tool:brush', 'Brush Tool', 'TOOLS', () => setTool('brush'), {
-    shortcut: keyFor('tool-brush') || 'B',
+    shortcut: keyFor('tool-brush'),
     keywords: ['paint', 'draw', 'pencil', 'ink', 'airbrush', 'stroke'],
   });
   add('tool:eraser', 'Eraser Tool', 'TOOLS', () => setTool('eraser'), {
-    shortcut: keyFor('tool-eraser') || 'E',
+    shortcut: keyFor('tool-eraser'),
     keywords: ['delete', 'remove', 'rub', 'clear'],
   });
   add('tool:fill', 'Fill (bucket) Tool', 'TOOLS', () => setTool('fill'), {
-    shortcut: keyFor('tool-fill') || 'G',
+    shortcut: keyFor('tool-fill'),
     keywords: ['bucket', 'flood', 'color fill', 'paint bucket', 'screentone', 'wash'],
   });
   add('tool:eyedropper', 'Eyedropper Tool', 'TOOLS', () => setTool('eyedropper'), {
-    shortcut: keyFor('tool-eyedropper') || 'I',
+    shortcut: keyFor('tool-eyedropper'),
     keywords: ['picker', 'sample', 'color', 'pipette', 'magnifier'],
   });
   add('tool:move', 'Move / Transform Tool', 'TOOLS', () => setTool('move'), {
-    shortcut: keyFor('tool-move') || 'V',
+    shortcut: keyFor('tool-move'),
     keywords: ['transform', 'scale', 'rotate', 'distort', 'warp', 'pointer', 'arrow'],
   });
   add('tool:pan', 'Pan (hand) Tool', 'TOOLS', () => setTool('pan'), {
-    shortcut: keyFor('tool-pan') || 'H',
+    shortcut: keyFor('tool-pan'),
     keywords: ['hand', 'scroll', 'drag canvas', 'view'],
   });
   add('tool:smudge', 'Smudge Tool', 'TOOLS', () => setTool('smudge'), {
-    shortcut: keyFor('tool-smudge') || 'S',
+    shortcut: keyFor('tool-smudge'),
     keywords: ['smear', 'blend', 'finger', 'blur stroke'],
   });
   add('tool:mixer', 'Mixer Brush Tool', 'TOOLS', () => setTool('mixer'), {
-    shortcut: keyFor('tool-mixer') || 'Shift+B',
+    shortcut: keyFor('tool-mixer'),
     keywords: ['wet', 'paint blend', 'mixer', 'canvas mix'],
   });
   add('tool:gradient', 'Gradient Tool', 'TOOLS', () => setTool('gradient'), {
@@ -191,36 +193,36 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     setTool('text');
     setTextPanelOpen(true);
   }, {
-    shortcut: keyFor('tool-text') || 'T',
+    shortcut: keyFor('tool-text'),
     keywords: ['type', 'font', 'typography', 'letters', 'writing'],
   });
   add('tool:pen', 'Pen (vector path) Tool', 'TOOLS', () => setTool('pen'), {
-    shortcut: keyFor('tool-pen') || 'P',
+    shortcut: keyFor('tool-pen'),
     keywords: ['bezier', 'path', 'vector', 'anchor', 'curves'],
   });
   add('tool:shape', 'Shape Tool', 'TOOLS', () => setTool('shape'), {
-    shortcut: keyFor('tool-shape') || 'U',
+    shortcut: keyFor('tool-shape'),
     keywords: ['line', 'rectangle', 'circle', 'ellipse', 'polygon', 'square'],
   });
   add('tool:panel', 'Manga Panel Tool', 'TOOLS', () => setTool('panel'), {
     keywords: ['comic', 'frame', 'split', 'border', 'gutter'],
   });
   add('tool:select-rect', 'Rectangle Select Tool', 'TOOLS', () => setTool('select-rect'), {
-    shortcut: keyFor('tool-select-rect') || 'M',
+    shortcut: keyFor('tool-select-rect'),
     keywords: ['marquee', 'box selection', 'square selection'],
   });
   add('tool:select-ellipse', 'Ellipse Select Tool', 'TOOLS', () => setTool('select-ellipse'), {
     keywords: ['circle selection', 'oval marquee', 'round selection'],
   });
   add('tool:select-lasso', 'Lasso Selection Tool', 'TOOLS', () => setTool('select-lasso'), {
-    shortcut: keyFor('tool-select-lasso') || 'L',
+    shortcut: keyFor('tool-select-lasso'),
     keywords: ['freehand selection', 'polygon lasso'],
   });
   add('tool:select-poly', 'Polygonal Lasso Tool', 'TOOLS', () => setTool('select-poly'), {
     keywords: ['polygon selection', 'straight line lasso'],
   });
   add('tool:select-wand', 'Magic Wand Select Tool', 'TOOLS', () => setTool('select-wand'), {
-    shortcut: keyFor('tool-select-wand') || 'W',
+    shortcut: keyFor('tool-select-wand'),
     keywords: ['color select', 'contiguous', 'tolerance wand'],
   });
 
@@ -254,11 +256,11 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     keywords: ['extract selection to layer'],
   });
   add('action:fill-fg', 'Fill with foreground colour', 'ACTIONS', () => void runAction('fill-foreground'), {
-    shortcut: keyFor('fill-foreground') || 'Alt+Backspace',
+    shortcut: keyFor('fill-foreground'),
     keywords: ['bucket fill fg', 'foreground color fill'],
   });
   add('action:fill-bg', 'Fill with background colour', 'ACTIONS', () => void runAction('fill-background'), {
-    shortcut: keyFor('fill-background') || 'Ctrl+Backspace',
+    shortcut: keyFor('fill-background'),
     keywords: ['bucket fill bg', 'background color fill'],
   });
   add('action:clear-layer', 'Clear layer', 'ACTIONS', clearActiveLayer, {
@@ -266,15 +268,15 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     keywords: ['erase all', 'empty layer', 'delete contents'],
   });
   add('action:color-swap', 'Swap foreground / background colour', 'ACTIONS', () => void runAction('color-swap'), {
-    shortcut: keyFor('color-swap') || 'X',
+    shortcut: keyFor('color-swap'),
     keywords: ['switch color', 'palette swap'],
   });
   add('action:color-reset', 'Reset colours to black & white', 'ACTIONS', () => void runAction('color-reset'), {
-    shortcut: keyFor('color-reset') || 'D',
+    shortcut: keyFor('color-reset'),
     keywords: ['default colors', 'monochrome'],
   });
   add('action:fill-shape-mode', 'Fill mode (silhouette)', 'ACTIONS', () => void runAction('toggle-fill-shape'), {
-    shortcut: keyFor('toggle-fill-shape') || 'F',
+    shortcut: keyFor('toggle-fill-shape'),
     keywords: ['alchemy', 'silhouette fill', 'solid stroke'],
   });
   add('action:paste-image', 'Paste image from system clipboard', 'ACTIONS', () => pasteImageFromSystem(), {
@@ -417,31 +419,31 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
 
   // ─── 6. VIEW & CANVAS ───
   add('view:zoom-in', 'Zoom in', 'VIEW', () => void runAction('zoom-in'), {
-    shortcut: keyFor('zoom-in') || '+',
+    shortcut: keyFor('zoom-in'),
     keywords: ['magnify', 'scale view up'],
   });
   add('view:zoom-out', 'Zoom out', 'VIEW', () => void runAction('zoom-out'), {
-    shortcut: keyFor('zoom-out') || '-',
+    shortcut: keyFor('zoom-out'),
     keywords: ['scale view down', 'shrink view'],
   });
   add('view:zoom-fit', 'Fit to screen', 'VIEW', () => void runAction('zoom-fit'), {
-    shortcut: keyFor('zoom-fit') || '0',
+    shortcut: keyFor('zoom-fit'),
     keywords: ['fit window', 'reset zoom'],
   });
   add('view:zoom-100', 'Actual size (100%)', 'VIEW', () => void runAction('zoom-100'), {
-    shortcut: keyFor('zoom-100') || '1',
+    shortcut: keyFor('zoom-100'),
     keywords: ['one hundred percent zoom', '1:1 pixel'],
   });
   add('view:rotate-left', 'Rotate canvas left', 'VIEW', () => void runAction('rotate-left'), {
-    shortcut: keyFor('rotate-left') || 'Ctrl+[',
+    shortcut: keyFor('rotate-left'),
     keywords: ['turn canvas counterclockwise'],
   });
   add('view:rotate-right', 'Rotate canvas right', 'VIEW', () => void runAction('rotate-right'), {
-    shortcut: keyFor('rotate-right') || 'Ctrl+]',
+    shortcut: keyFor('rotate-right'),
     keywords: ['turn canvas clockwise'],
   });
   add('view:rotate-reset', 'Reset canvas rotation', 'VIEW', () => void runAction('rotate-reset'), {
-    shortcut: keyFor('rotate-reset') || '5',
+    shortcut: keyFor('rotate-reset'),
     keywords: ['straighten canvas', '0 degrees'],
   });
   add('view:grayscale', 'Grayscale (value check)', 'VIEW', () => toggleGrayscale(), {
@@ -465,26 +467,26 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     keywords: ['fullscreen', 'distraction free', 'hide UI'],
   });
   add('view:rulers', 'Rulers on/off', 'VIEW', () => toggleRulers(), {
-    shortcut: keyFor('toggle-rulers') || 'Shift+R',
+    shortcut: keyFor('toggle-rulers'),
     keywords: ['pixel ruler', 'grid measurement'],
   });
   add('view:guides-edit', 'Edit guides (draw / move / angle)', 'VIEW', () => toggleGuidesEditing(), {
-    shortcut: keyFor('toggle-guides-edit') || 'Shift+G',
+    shortcut: keyFor('toggle-guides-edit'),
     keywords: ['guidelines', 'snapping lines'],
   });
   add('view:measure', 'Measure (distance & angle)', 'VIEW', () => toggleMeasuring(), {
-    shortcut: keyFor('toggle-measure') || 'Shift+D',
+    shortcut: keyFor('toggle-measure'),
     keywords: ['tape measure', 'protractor', 'pixel distance'],
   });
   add('view:symmetry-vert', 'Symmetry — vertical', 'VIEW', () => toggleSymmetryAxis('vertical'), {
-    shortcut: keyFor('toggle-symmetry') || 'Y',
+    shortcut: keyFor('toggle-symmetry'),
     keywords: ['mirror left right', 'vertical symmetry'],
   });
   add('view:symmetry-horiz', 'Symmetry — horizontal', 'VIEW', () => toggleSymmetryAxis('horizontal'), {
     keywords: ['mirror top bottom', 'horizontal symmetry'],
   });
   add('view:symmetry-axis', 'Move symmetry axis', 'VIEW', () => toggleSymmetryEditing(), {
-    shortcut: keyFor('toggle-symmetry-move-axis') || 'Shift+Y',
+    shortcut: keyFor('toggle-symmetry-move-axis'),
     keywords: ['reposition symmetry center'],
   });
   add('view:scrollbars', 'Toggle canvas scrollbars', 'VIEW', () => toggleScrollbars(), {
@@ -515,52 +517,52 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
 
   // ─── 8. ANIMATION ───
   add('anim:toggle', 'Animation mode on/off', 'ANIMATION', () => setAnimationEnabled(), {
-    shortcut: keyFor('anim-toggle') || 'Shift+A',
+    shortcut: keyFor('anim-toggle'),
     keywords: ['timeline', 'frames', 'assist', 'flipbook'],
   });
   add('anim:play-pause', 'Animation: Play / Pause', 'ANIMATION', () => void runAction('anim-play-pause'), {
-    shortcut: keyFor('anim-play-pause') || 'K',
+    shortcut: keyFor('anim-play-pause'),
     keywords: ['playback', 'start stop animation'],
   });
   add('anim:prev-frame', 'Animation: Previous frame', 'ANIMATION', () => void runAction('anim-prev-frame'), {
-    shortcut: keyFor('anim-prev-frame') || ',',
+    shortcut: keyFor('anim-prev-frame'),
     keywords: ['flip backward', 'step back'],
   });
   add('anim:next-frame', 'Animation: Next frame', 'ANIMATION', () => void runAction('anim-next-frame'), {
-    shortcut: keyFor('anim-next-frame') || '.',
+    shortcut: keyFor('anim-next-frame'),
     keywords: ['flip forward', 'step next'],
   });
   add('anim:first-frame', 'Animation: First frame', 'ANIMATION', () => void runAction('anim-first-frame'), {
-    shortcut: keyFor('anim-first-frame') || '<',
+    shortcut: keyFor('anim-first-frame'),
     keywords: ['jump to start'],
   });
   add('anim:last-frame', 'Animation: Last frame', 'ANIMATION', () => void runAction('anim-last-frame'), {
-    shortcut: keyFor('anim-last-frame') || '>',
+    shortcut: keyFor('anim-last-frame'),
     keywords: ['jump to end'],
   });
   add('anim:add-frame', 'Animation: Add new frame', 'ANIMATION', () => void runAction('anim-add-frame'), {
-    shortcut: keyFor('anim-add-frame') || 'N',
+    shortcut: keyFor('anim-add-frame'),
     keywords: ['insert frame', 'new drawing frame'],
   });
   add('anim:onion-skin', 'Animation: Onion skins on/off', 'ANIMATION', () => void runAction('anim-toggle-onion'), {
-    shortcut: keyFor('anim-toggle-onion') || 'O',
+    shortcut: keyFor('anim-toggle-onion'),
     keywords: ['ghost frames', 'light table', 'previous frame outline'],
   });
 
   // ─── 9. PANELS ───
   add('panel:layers', 'Layers panel', 'PANELS', () => toggleLayersPanel(), {
-    shortcut: keyFor('toggle-layers-panel') || 'Alt+L',
+    shortcut: keyFor('toggle-layers-panel'),
     keywords: ['layer stack', 'show layers'],
   });
   add('panel:brush', 'Brush settings panel', 'PANELS', () => toggleBrushPanel(), {
-    shortcut: keyFor('toggle-brush-panel') || 'Alt+B',
+    shortcut: keyFor('toggle-brush-panel'),
     keywords: ['brush options', 'nib', 'dynamics', 'stabilizer', 'jitter'],
   });
   add('panel:properties', 'Properties panel', 'PANELS', () => togglePropertiesPanel(), {
     keywords: ['adjustment layer properties', 'inspector'],
   });
   add('panel:reference', 'Reference image window', 'PANELS', () => toggleReference(), {
-    shortcut: keyFor('toggle-reference') || 'Alt+R',
+    shortcut: keyFor('toggle-reference'),
     keywords: ['floating reference', 'moodboard photo'],
   });
   add('panel:align', 'Align & distribute panel', 'PANELS', () => toggleAlignPanel(), {
@@ -572,11 +574,11 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
 
   // ─── 10. HELP & SETTINGS ───
   add('help:shortcuts', 'Shortcuts & gestures reference', 'HELP', () => toggleHelp(), {
-    shortcut: keyFor('toggle-help') || '?',
+    shortcut: keyFor('toggle-help'),
     keywords: ['keyboard guide', 'hotkeys', 'cheat sheet', 'touch gestures'],
   });
   add('help:settings', 'Settings dialog…', 'HELP', () => toggleSettings(), {
-    shortcut: keyFor('toggle-settings') || 'Ctrl+,',
+    shortcut: keyFor('toggle-settings'),
     keywords: ['preferences', 'configure shortcuts', 'history budget', 'cursor style'],
   });
   add('help:tour', 'Take the onboarding tour', 'HELP', () => startTour(), {

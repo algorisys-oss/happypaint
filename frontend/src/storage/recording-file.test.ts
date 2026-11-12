@@ -122,3 +122,21 @@ describe('recording container — structure', () => {
     expect(decoded.durationMs).toBe(1234);
   });
 });
+
+describe('a damaged recording fails cleanly (review F10)', () => {
+  test('a manifest length past the end of the file', async () => {
+    const good = new Uint8Array(await (await encodeRecording(rec([leaf('a')]))).arrayBuffer());
+    new DataView(good.buffer).setUint32(8, good.byteLength * 4, true);
+    await expect(decodeRecording(new Blob([good]))).rejects.toThrow('past the end');
+  });
+
+  test('an unreadable step', async () => {
+    const r = rec([leaf('a')]);
+    (r as unknown as { commands: unknown[] }).commands = [{ op: 'endStroke', t: 'soon' }];
+    await expect(decodeRecording(await encodeRecording(r))).rejects.toThrow('step is unreadable');
+  });
+
+  test('a valid recording still decodes', async () => {
+    expect((await roundTrip([leaf('a')]))[0].id).toBe('a');
+  });
+});

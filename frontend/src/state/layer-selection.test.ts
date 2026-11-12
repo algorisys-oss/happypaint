@@ -74,8 +74,13 @@ describe('transformableIds', () => {
     expect(transformableIds(t, new Set(['folder']))).toEqual(['a']);
   });
 
-  test('a hidden group takes its children with it only if they are eligible', () => {
+  test('a hidden group takes none of its children (review N8: nothing visible would move)', () => {
     const t = [group('folder', [layer('a'), layer('b', { visible: false })], { visible: false })];
+    expect(transformableIds(t, new Set(['folder']))).toEqual([]);
+  });
+
+  test('a visible group takes only its eligible children', () => {
+    const t = [group('folder', [layer('a'), layer('b', { visible: false })])];
     expect(transformableIds(t, new Set(['folder']))).toEqual(['a']);
   });
 
@@ -113,5 +118,24 @@ describe('subjectIds', () => {
 
   test('no active layer and no selection → nothing', () => {
     expect(subjectIds(tree(), new Set(), null)).toEqual([]);
+  });
+});
+
+describe('a hidden group (review N8)', () => {
+  const hiddenTree = (): LayerMeta[] => [
+    group("folder", [layer("inner1"), layer("inner2")], { visible: false }),
+    layer("top"),
+  ];
+
+  test('a plain tap on a hidden group moves nothing', () => {
+    expect(subjectIds(hiddenTree(), new Set(), 'folder')).toEqual([]);
+  });
+
+  test('selecting a hidden group moves nothing inside it', () => {
+    expect(transformableIds(hiddenTree(), new Set(['folder']))).toEqual([]);
+  });
+
+  test('a visible layer inside a hidden group stays put even when picked', () => {
+    expect(transformableIds(hiddenTree(), new Set(['inner1', 'top']))).toEqual(['top']);
   });
 });

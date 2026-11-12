@@ -118,7 +118,7 @@ describe('save safety — the canvas', () => {
 
   test('a switch saves the drawing it leaves before the next one loads (round 21)', () => {
     const editorSrc = readFileSync(join(import.meta.dir, '..', 'routes/editor.tsx'), 'utf8');
-    const load = editorSrc.slice(editorSrc.indexOf('async function loadDoc('), editorSrc.indexOf('async function applyLoadedDoc('));
+    const load = editorSrc.slice(editorSrc.indexOf('async function loadForRoute('), editorSrc.indexOf('type StoredDoc ='));
     expect(load).toContain('await leaveDocument()');
     // Wet paint is dried before that save, or it is written half-settled.
     const leave = canvasSrc.slice(canvasSrc.indexOf('leaveDocument: async () => {'));

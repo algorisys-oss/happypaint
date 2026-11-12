@@ -39,21 +39,40 @@ const [state, setState] = createStore<ReferenceState>({
 
 export const referenceState = state;
 
+/**
+ * Bumped by every change of image. A decode that finishes after a newer
+ * change is stale — opening drawing A and then B before A's reference had
+ * decoded put A's image on B, and B's next save kept it (review F16).
+ */
+let generation = 0;
+
+/** Swap in a new bitmap, closing the one it replaces (GPU/heap memory). */
+function swapImage(image: ImageBitmap | null, rest: Partial<ReferenceState>): void {
+  const old = state.image;
+  setState({ ...rest, image });
+  if (old && old !== image) old.close?.();
+}
+
 /** Set the reference from an image blob (decodes to a bitmap); resets pan/zoom. */
 export async function setReferenceImage(blob: Blob): Promise<void> {
+  const gen = ++generation;
   let image: ImageBitmap | null = null;
   try {
     image = await createImageBitmap(blob);
   } catch {
     return; // not a decodable image — ignore
   }
-  setState({ image, srcBlob: blob, panX: 0, panY: 0, zoom: 1 });
+  if (gen !== generation) {
+    image.close?.();
+    return;
+  }
+  swapImage(image, { srcBlob: blob, panX: 0, panY: 0, zoom: 1 });
 }
 
 /** Clear the reference image (keeps the window open/position). */
 export function clearReference(): void {
-  state.image?.close?.();
-  setState({ image: null, srcBlob: null, panX: 0, panY: 0, zoom: 1 });
+  generation++;
+  swapImage(null, { srcBlob: null, panX: 0, panY: 0, zoom: 1 });
 }
 
 export function setReferencePan(panX: number, panY: number): void {
@@ -102,14 +121,10 @@ export async function loadReference(saved: StoredReference | null | undefined): 
     setState({ pos: { ...DEFAULT_POS }, size: { ...DEFAULT_SIZE } });
     return;
   }
-  let image: ImageBitmap | null = null;
-  try {
-    image = await createImageBitmap(saved.png);
-  } catch {
-    /* corrupt — leave empty */
-  }
-  setState({
-    image,
+  // What a save reads (the blob and view) is this document's at once; only
+  // the bitmap waits for the decode.
+  const gen = ++generation;
+  swapImage(null, {
     srcBlob: saved.png,
     panX: saved.panX,
     panY: saved.panY,
@@ -117,4 +132,15 @@ export async function loadReference(saved: StoredReference | null | undefined): 
     pos: { ...saved.pos },
     size: { ...saved.size },
   });
+  let image: ImageBitmap | null = null;
+  try {
+    image = await createImageBitmap(saved.png);
+  } catch {
+    /* corrupt — leave empty */
+  }
+  if (gen !== generation) {
+    image?.close?.();
+    return;
+  }
+  swapImage(image, {});
 }

@@ -15,6 +15,7 @@ import { labelMetaOf } from '../engine/label-meta';
 import type { PsdLayerRaw } from '../engine/psd-meta';
 import { panelMetaOf, type PanelSpec } from '../engine/panel/panel-meta';
 import { DEFAULT_DPI, type StoredAnimation, type StoredGuides, type StoredPsdDoc } from './document-db';
+import { checkCanvas, checkManifestSpan, checkNodes, checkRef, FileFormatError, inflateLimited, MAX_MANIFEST_BYTES, parseManifest } from './container-guard';
 
 /**
  * happypaint-file — the native `.happypaint` document format.
@@ -268,10 +269,6 @@ async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
 
 /** Encode a document to a `.happypaint` Blob. */
 export async function encodeHappyPaint(
@@ -373,13 +370,24 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   const version = dv.getUint16(4, true);
   if (version > VERSION) throw new Error(`Unsupported .happypaint version ${version}`);
   const manifestLen = dv.getUint32(8, true);
+  // Budgets before trust (review F10): see container-guard.ts.
+  const what = '.happypaint file';
+  checkManifestSpan(HEADER_BYTES, manifestLen, file.size, what);
 
   const manifestBytes = new Uint8Array(
     await file.slice(HEADER_BYTES, HEADER_BYTES + manifestLen).arrayBuffer(),
   );
-  const manifest = JSON.parse(new TextDecoder().decode(await inflate(manifestBytes))) as Manifest;
-
+  const raw = parseManifest(await inflateLimited(manifestBytes, MAX_MANIFEST_BYTES, what), what);
   const base = HEADER_BYTES + manifestLen;
+  const chunkBytes = file.size - base;
+  const rawDoc = raw.doc as Record<string, unknown> | undefined;
+  if (!rawDoc || typeof rawDoc !== 'object') throw new FileFormatError(`This ${what} is damaged (no document inside).`);
+  checkCanvas(rawDoc.width, rawDoc.height, what);
+  checkRef(raw.thumbnail, chunkBytes, what);
+  checkRef((rawDoc.psd as { chunk?: unknown } | undefined)?.chunk, chunkBytes, what);
+  checkNodes(raw.nodes, chunkBytes, what);
+  const manifest = raw as unknown as Manifest;
+
   const slice = (c: ManifestChunk | undefined, type: string): Blob | null =>
     c ? file.slice(base + c.offset, base + c.offset + c.len, type) : null;
 

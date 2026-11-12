@@ -446,3 +446,36 @@ describe('PSD originals survive a .happypaint round trip', () => {
     expect([out.meta.psd!.layersIn, out.meta.psd!.layerCount, out.meta.psd!.layerTrailing]).toEqual(['Lr16', -3, 2]);
   });
 });
+
+describe('a damaged or hostile file fails cleanly (review F10)', () => {
+  const HEADER = 12;
+  const rebuild = async (manifest: object, chunks = new Uint8Array(0)) => {
+    const z = new Uint8Array(await new Response(new Blob([new TextEncoder().encode(JSON.stringify(manifest))]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+    const h = new DataView(new ArrayBuffer(HEADER));
+    'HPNT'.split('').forEach((c, i) => h.setUint8(i, c.charCodeAt(0)));
+    h.setUint16(4, 7, true);
+    h.setUint32(8, z.byteLength, true);
+    return new Blob([h.buffer, z, chunks]);
+  };
+  const base = { doc: { id: 'd', name: 'x', width: 64, height: 48 }, nodes: [] as object[] };
+
+  test('a manifest length past the end of the file', async () => {
+    const good = new Uint8Array(await (await encodeHappyPaint(meta(), [leaf('a')], null, 't')).arrayBuffer());
+    new DataView(good.buffer).setUint32(8, good.byteLength * 4, true);
+    await expect(decodeHappyPaint(new Blob([good]))).rejects.toThrow('past the end');
+  });
+
+  test('an impossible canvas size', async () => {
+    await expect(decodeHappyPaint(await rebuild({ ...base, doc: { ...base.doc, width: 1e9 } }))).rejects.toThrow('impossible canvas size');
+  });
+
+  test('a tile pointing outside the file', async () => {
+    const nodes = [{ id: 'a', name: 'a', visible: true, opacity: 1, blendMode: 'normal', tiles: [{ key: 0, hash: 'h', chunk: { offset: 0, len: 999 } }] }];
+    await expect(decodeHappyPaint(await rebuild({ ...base, nodes }, new Uint8Array(10)))).rejects.toThrow('outside the file');
+  });
+
+  test('a valid file still opens', async () => {
+    const d = await decodeHappyPaint(await encodeHappyPaint(meta(), [group('g', [leaf('a')])], null, 't'));
+    expect(d.nodes[0].children?.[0].id).toBe('a');
+  });
+});

@@ -1,4 +1,4 @@
-import { A, Navigate, useNavigate, useParams } from '@solidjs/router';
+import { A, Navigate, useBeforeLeave, useNavigate, useParams } from '@solidjs/router';
 import type { Component } from 'solid-js';
 import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
 import Minimize2 from 'lucide-solid/icons/minimize-2';
@@ -35,6 +35,7 @@ import {
   settingsState,
   toggleForceSizePressure,
   toggleForceOpacityPressure,
+  actionForEvent,
 } from '../state/settings-store';
 import StatusBar from '../components/status-bar/status-bar';
 import SideSliders from '../components/side-sliders/side-sliders';
@@ -88,6 +89,8 @@ import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument, listDocuments, putDocument } from '../storage/document-db';
 import { keepRecoveryCopy } from '../storage/recovery-copy';
+import { leaveNeedsSave } from './leave-gate';
+import { isTextEntryTarget } from '../utils/text-entry';
 import { decodeStoredNode } from '../storage/decode-stored-node';
 import { loadLastUsed } from '../state/last-used';
 import { setDocumentDpi, setDocumentPaper } from '../state/document-store';
@@ -167,14 +170,6 @@ let returningTo: string | null = null;
  *  the URL back mid-switch. */
 const [abandonedSwitch, setAbandonedSwitch] = createSignal<string | null>(null);
 
-/** Re-read a document from storage (the context-restore reload). */
-async function loadDoc(id: string): Promise<LoadedDoc | null> {
-  const stored = await getDocument(id);
-  if (!stored) return null;
-  noteRouteProgress();
-  return applyLoadedDoc(stored);
-}
-
 /** The route's loader: open `id`, saving the drawing being left first. */
 async function loadForRoute(id: string): Promise<LoadedDoc | null> {
   if (returningTo === id && shown?.id === id) {
@@ -207,6 +202,60 @@ async function loadForRoute(id: string): Promise<LoadedDoc | null> {
     if (leaving) stayOnDocument();
     throw err;
   }
+}
+
+type StoredDoc = NonNullable<Awaited<ReturnType<typeof getDocument>>>;
+
+/**
+ * Decode a stored document's layer tree for the engine. A part of a layer that
+ * would not decode is reported, not dropped (review F03): the damaged layers
+ * are named in a notice, and the stored bytes are first kept as a gallery copy,
+ * since the next save writes what is on screen.
+ */
+async function decodeStoredLayers(storedAsSaved: StoredDoc, width: number, height: number): Promise<InitialNode[]> {
+  const damaged = new Set<string>();
+  const decodeNode = (n: StoredDoc['data']['layers'][number]) =>
+    decodeStoredNode(n, width, height, undefined, (d) => damaged.add(d.name || 'Untitled layer'));
+
+  // Two layers decode at a time: one at a time left the decoder idle between
+  // layers; more would hold several layers' decoded tiles in memory at once.
+  // A big drawing can take longer than the stuck-route watchdog's window to
+  // decode, so each layer that lands is reported to it.
+  const decodedNodes = await mapPool(storedAsSaved.data.layers, LAYER_DECODE_CONCURRENCY, decodeNode, () => noteRouteProgress());
+  const layers: InitialNode[] = decodedNodes.filter((n): n is InitialNode => !!n);
+  if (damaged.size > 0) {
+    const names = [...damaged];
+    const list = names.slice(0, 3).map((n) => `“${n}”`).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+    console.warn('[open] layers that did not fully decode:', names);
+    // Keep the stored bytes first — as they were saved, before any size rescue.
+    const copy = await keepRecoveryCopy(storedAsSaved, {
+      list: listDocuments,
+      put: putDocument,
+      newId: () => crypto.randomUUID(),
+      now: () => Date.now(),
+    });
+    const kept =
+      copy.kind === 'written' || copy.kind === 'exists'
+        ? ` The drawing as it was stored is kept in the gallery as “${copy.name}”.`
+        : copy.kind === 'failed'
+          ? ' Check before drawing — the next save keeps what you see.'
+          : '';
+    flashNotice(`Part of ${list} couldn't be read and is shown blank.${kept}`, 10000);
+  }
+  return layers;
+}
+
+/**
+ * Just the stored layers of an open document, for the canvas to load back in
+ * after a GPU reset or a replay/export (review F04/F05). Unlike `loadDoc` it
+ * leaves the tool, brush, colour and reference alone: the artist is still in
+ * this drawing, holding whatever they picked since it was opened.
+ */
+async function reloadStoredLayers(id: string): Promise<{ layers: InitialNode[]; width: number; height: number } | null> {
+  const stored = await getDocument(id);
+  if (!stored) return null;
+  const { width, height } = stored.meta;
+  return { layers: await decodeStoredLayers(stored, width, height), width, height };
 }
 
 async function applyLoadedDoc(
@@ -250,38 +299,7 @@ async function applyLoadedDoc(
   // after setTool/applyBrush, which both touch the live size.
   restoreToolMemory(ws?.sizeByTool, ws?.opacityByTool, ws?.brushByTool);
 
-  // A part of a layer that would not decode is reported, not dropped: say
-  // which layers came back incomplete so it isn't discovered later.
-  const damaged = new Set<string>();
-  const decodeNode = (n: (typeof stored.data.layers)[number]) =>
-    decodeStoredNode(n, stored.meta.width, stored.meta.height, undefined, (d) => damaged.add(d.name || 'Untitled layer'));
-
-  // Two layers decode at a time: one at a time left the decoder idle between
-  // layers; more would hold several layers' decoded tiles in memory at once.
-  // A big drawing can take longer than the stuck-route watchdog's window to
-  // decode, so each layer that lands is reported to it.
-  const decodedNodes = await mapPool(stored.data.layers, LAYER_DECODE_CONCURRENCY, decodeNode, () => noteRouteProgress());
-  const layers: InitialNode[] = decodedNodes.filter((n): n is InitialNode => !!n);
-  if (damaged.size > 0) {
-    const names = [...damaged];
-    const list = names.slice(0, 3).map((n) => `“${n}”`).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
-    console.warn('[open] layers that did not fully decode:', names);
-    // The next save writes the blank parts, so keep the stored bytes first —
-    // as they were saved, before any size rescue above.
-    const copy = await keepRecoveryCopy(storedAsSaved, {
-      list: listDocuments,
-      put: putDocument,
-      newId: () => crypto.randomUUID(),
-      now: () => Date.now(),
-    });
-    const kept =
-      copy.kind === 'written' || copy.kind === 'exists'
-        ? ` The drawing as it was stored is kept in the gallery as “${copy.name}”.`
-        : copy.kind === 'failed'
-          ? ' Check before drawing — the next save keeps what you see.'
-          : '';
-    flashNotice(`Part of ${list} couldn't be read and is shown blank.${kept}`, 10000);
-  }
+  const layers = await decodeStoredLayers(storedAsSaved, stored.meta.width, stored.meta.height);
   return {
     id: stored.meta.id,
     name: stored.meta.name,
@@ -317,6 +335,28 @@ const Editor: Component = () => {
     openDocumentTab(doc.id, doc.name);
     beginTabSwitch(doc.id); // no tab is "heading somewhere" any more
     navigate(`/editor/${doc.id}`, { replace: true });
+  });
+  // Leaving the editor for the gallery (or Back, or closing the last tab):
+  // write the drawing BEFORE the router unmounts it, and stay if that fails —
+  // the teardown save nobody awaited could fail silently (review F02).
+  let leaveCleared = false;
+  useBeforeLeave((e) => {
+    if (leaveCleared || e.defaultPrevented) return;
+    const openId = loaded()?.id ?? null;
+    if (!leaveNeedsSave(e.to, openId)) return;
+    e.preventDefault();
+    void leaveDocument().then((ok) => {
+      if (ok) {
+        leaveCleared = true;
+        e.retry(true);
+        return;
+      }
+      // leaveDocument said why. Undo the leave, and put back a tab the close
+      // button already took off the strip.
+      stayOnDocument();
+      const doc = loaded();
+      if (doc) openDocumentTab(doc.id, doc.name);
+    });
   });
   // Seed Animation Assist state from the document meta (reset for fresh docs).
   createEffect(() => {
@@ -731,18 +771,20 @@ const Editor: Component = () => {
     }
   };
 
-  // Ctrl/Cmd+S = Save, Ctrl/Cmd+Shift+S = Save As, Ctrl/Cmd+K = Command Palette.
-  // Captured in the capture phase so browser address bar search is prevented
-  // and canvas handlers do not double-toggle.
+  // Ctrl/Cmd+S = Save, Ctrl/Cmd+Shift+S = Save As, and the Command Palette on
+  // whatever key it is bound to (Ctrl/Cmd+K by default). Captured in the
+  // capture phase so the browser's address-bar search is prevented and canvas
+  // handlers do not double-toggle. The palette key used to be hard-coded:
+  // rebinding it did nothing, it swallowed any action bound to Ctrl+K, and it
+  // fired while typing in a text field (review follow-up N5).
   onMount(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        (e.ctrlKey || e.metaKey) &&
-        !e.altKey &&
-        !e.shiftKey &&
-        (e.key === 'k' || e.key === 'K' || e.code === 'KeyK')
-      ) {
+      if (actionForEvent(e) === 'toggle-command-palette') {
         if (uiState.settingsOpen) return;
+        // Typing in a field keeps its keys — except the palette's own search
+        // box, where the same key closes the palette again.
+        const inPalette = e.target instanceof Element && !!e.target.closest('.command-palette');
+        if (isTextEntryTarget(e.target) && !inPalette) return;
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -1103,10 +1145,7 @@ const Editor: Component = () => {
                     const id = loaded()?.id;
                     if (id) setSizeOverride({ id, v: { w, h } });
                   }}
-                  onRequestReloadLayers={async () => {
-                    const d = await loadDoc(doc().id);
-                    return d ? { layers: d.layers, width: d.width, height: d.height } : null;
-                  }}
+                  onRequestReloadLayers={() => reloadStoredLayers(doc().id)}
                 />
                 </Show>
                 <BrushHud />

@@ -6,6 +6,7 @@ import { labelMetaOf } from '../engine/label-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { FileLayerData } from '../engine/paint-engine';
 import type { RecCommand, RecInteraction, Recording } from '../engine/recording/recorder';
+import { checkCanvas, checkManifestSpan, checkNodes, FileFormatError, inflateLimited, MAX_MANIFEST_BYTES, parseManifest } from './container-guard';
 
 /**
  * recording-file — the portable `.happypaint-rec` container for a recording.
@@ -84,10 +85,6 @@ async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
-}
 
 /** Encode a recording into a downloadable `.happypaint-rec` Blob. */
 export async function encodeRecording(rec: Recording): Promise<Blob> {
@@ -157,13 +154,27 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
   const version = dv.getUint16(4, true);
   if (version > VERSION) throw new Error(`Unsupported recording version ${version}`);
   const manifestLen = dv.getUint32(8, true);
+  // Budgets before trust (review F10): see container-guard.ts.
+  const what = 'recording';
+  checkManifestSpan(HEADER_BYTES, manifestLen, file.size, what);
 
   const manifestBytes = new Uint8Array(
     await file.slice(HEADER_BYTES, HEADER_BYTES + manifestLen).arrayBuffer(),
   );
-  const manifest = JSON.parse(new TextDecoder().decode(await inflate(manifestBytes))) as Manifest;
-
+  const raw = parseManifest(await inflateLimited(manifestBytes, MAX_MANIFEST_BYTES, what), what);
   const base = HEADER_BYTES + manifestLen;
+  const rawDoc = raw.doc as Record<string, unknown> | undefined;
+  if (!rawDoc || typeof rawDoc !== 'object') throw new FileFormatError(`This ${what} is damaged (no document inside).`);
+  checkCanvas(rawDoc.width, rawDoc.height, what);
+  checkNodes(raw.nodes, file.size - base, what);
+  if (!Array.isArray(raw.commands) || (raw.interactions !== undefined && !Array.isArray(raw.interactions))) {
+    throw new FileFormatError(`This ${what} is damaged (its steps are unreadable).`);
+  }
+  if (!raw.commands.every((c) => !!c && typeof c === 'object' && typeof (c as { op?: unknown }).op === 'string' && Number.isFinite((c as { t?: unknown }).t))) {
+    throw new FileFormatError(`This ${what} is damaged (a step is unreadable).`);
+  }
+  const manifest = raw as unknown as Manifest;
+
   const slice = (c?: ChunkRef): Blob | undefined =>
     c ? file.slice(base + c.offset, base + c.offset + c.len, 'image/png') : undefined;
 

@@ -3,6 +3,8 @@ import { cloneVectorMask, transformVectorMask, vectorMaskFromPathSpecs, type Vec
 import type { BlendIf, Knockout } from './look-meta';
 import { patchCoverage, patchSwatch } from './brush/mixer-patch';
 import { animMetaOf } from './animation-meta';
+import { replayBrush } from './recording/replay-brush';
+import { saveMustRush, yieldToMain } from './save-yield';
 import { sameTree, snapshotTree, type SnapNode } from './tree-snapshot';
 import { BrushEngine } from './brush/brush-engine';
 import type { SymmetryTransform } from './brush/brush-engine';
@@ -4163,7 +4165,9 @@ export class PaintEngine {
     const a = cmd.args as Record<string, unknown>;
     switch (cmd.op) {
       case 'beginStroke':
-        this.beginStroke(a.first as StampPoint, a.brush as BrushSettings, a.color as Rgb,
+        // A recording from before v0.204.17 has no stabilizer viewScale; it
+        // was drawn at an effective 1, not at today's zoom (review N4).
+        this.beginStroke(a.first as StampPoint, replayBrush(a.brush as BrushSettings), a.color as Rgb,
           a.erase as boolean, a.symmetry as SymmetryTransform[] | undefined, a.seed as number);
         break;
       case 'continueStroke': this.continueStroke(a.points as StampPoint[]); break;
@@ -8013,7 +8017,7 @@ export class PaintEngine {
    * composite back synchronously and shrink it on a 2D canvas — a second
    * freeze of ~0.2 s at 1600×1200 float, ~0.7 s at 3200×2400.
    */
-  requestDocumentThumbnail(width: number, height: number): Promise<Uint8ClampedArray | null> {
+  requestDocumentThumbnail(width: number, height: number, opts: { now?: boolean } = {}): Promise<Uint8ClampedArray | null> {
     if (this.contextLost || this.isDisposed) return Promise.resolve(null);
     this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, false);
     const target = this.thumbTarget(width, height);
@@ -8023,12 +8027,16 @@ export class PaintEngine {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.compositor.drawTextureOnto(target.framebuffer, this.scratchTexture, { width, height }, 1, 'normal');
-    return this.readTargetAsync(target.framebuffer, width, height);
+    // Hidden or leaving: the fence poll below runs on a timer, which a hidden
+    // tab clamps to ~1/s — read it now instead (nobody is watching frames).
+    const now = opts.now || (typeof document !== 'undefined' && document.visibilityState === 'hidden');
+    return this.readTargetAsync(target.framebuffer, width, height, now);
   }
 
   /** Read `width`×`height` from `fbo` through a pixel-pack buffer + fence;
-   *  resolves on a later tick. Falls back to a blocking read without PBOs. */
-  private readTargetAsync(fbo: WebGLFramebuffer, width: number, height: number): Promise<Uint8ClampedArray | null> {
+   *  resolves on a later tick. Falls back to a blocking read without PBOs
+   *  (or when `blockingRead` asks for one). */
+  private readTargetAsync(fbo: WebGLFramebuffer, width: number, height: number, blockingRead = false): Promise<Uint8ClampedArray | null> {
     const gl = this.gl;
     const float = isFloatColor(gl);
     const n = width * height * 4;
@@ -8039,6 +8047,7 @@ export class PaintEngine {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return Promise.resolve(thumbnailPixels(pixels, float));
     };
+    if (blockingRead) return blocking();
     const pbo = gl.createBuffer();
     if (!pbo) return blocking();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
@@ -8201,9 +8210,14 @@ export class PaintEngine {
 
   /** Hand the main thread back (input, frames) if this slice ran long. */
   private saveSliceStart = 0;
+  /** The running save must finish, not stay smooth (a leave). See save-yield.ts. */
+  private saveUrgent = false;
   private async saveYield(): Promise<void> {
     if (performance.now() - this.saveSliceStart < 8) return;
-    await new Promise<void>((r) => setTimeout(r, 0));
+    // Hidden (or leaving): no yields — a hidden tab's timers run ~1/s, and a
+    // hidden tab may be killed any moment (review N2).
+    if (saveMustRush(this.saveUrgent, typeof document === 'undefined' ? undefined : document.visibilityState)) return;
+    await yieldToMain();
     this.saveSliceStart = performance.now();
   }
 
@@ -8330,8 +8344,9 @@ export class PaintEngine {
    * unchanged tiles reuse their cached PNG) plus metadata — for IndexedDB
    * storage. Masks stay full-canvas PNGs.
    */
-  async serializeLayers(opts: { full?: boolean } = {}): Promise<SerializedNode[]> {
+  async serializeLayers(opts: { full?: boolean; urgent?: boolean } = {}): Promise<SerializedNode[]> {
     if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayers');
+    this.saveUrgent = !!opts.urgent;
     this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0, skipped: 0 };
     this.pruneTileSaveCache();
     // Take the change record now: edits landing while this save yields are
@@ -8511,6 +8526,7 @@ export class PaintEngine {
   async serializeLayersTiled(): Promise<FileLayerData[]> {
     if (!this.pixelsReadable) throw new EnginePixelsUnavailableError('serializeLayersTiled');
     this.lastTileSaveStats = { encoded: 0, reused: 0, blank: 0, skipped: 0 };
+    this.saveUrgent = false;
     this.saveSliceStart = performance.now();
     this.pruneTileSaveCache();
     const walk = async (node: LayerNode): Promise<FileLayerData> => {

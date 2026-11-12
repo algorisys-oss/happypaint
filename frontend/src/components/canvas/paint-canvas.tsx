@@ -229,6 +229,7 @@ import {
   setViewSize,
 } from '../../state/pointer-readout';
 import { createSaveQueue } from '../../state/save-queue';
+import { isTextEntryTarget } from '../../utils/text-entry';
 import { actionForEvent, autosaveMinutes, docBrushSize, settingsState } from '../../state/settings-store';
 import { registerActionRunner } from '../../state/action-runner';
 import { type ActionId, browserZoomAction } from '../../input/keybindings';
@@ -338,20 +339,6 @@ const AUTOSAVE_DELAY_MS = 2000;
 const PANEL_GRAB_PX = 12;
 /** Below this (document px) a panel drag is a tap: it commits nothing. */
 const PANEL_MIN_DRAG = 4;
-
-/** True only for controls you TYPE into — text/number/search inputs,
- *  textareas, contenteditable. Range sliders, checkboxes, colour swatches and
- *  buttons return false so global canvas shortcuts keep firing while they hold
- *  focus. */
-function isTextEntryTarget(target: EventTarget | null): boolean {
-  if (target instanceof HTMLTextAreaElement) return true;
-  if (target instanceof HTMLElement && target.isContentEditable) return true;
-  if (target instanceof HTMLInputElement) {
-    const nonText = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file']);
-    return !nonText.has(target.type);
-  }
-  return false;
-}
 
 const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   const navigate = useNavigate();
@@ -1344,8 +1331,59 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let replayElapsed = 0; // playback ms consumed so far
     let replayClock = 0; // performance.now() at last resume
     let replayDuration = 0;
-    let savedDoc: Awaited<ReturnType<typeof engine.serializeLayersForFile>> | null = null;
     let savedActive: string | null = null;
+    /**
+     * Before a replay or video export swaps the recording into the engine,
+     * write everything: the stored copy is then the drawing to come back to
+     * (review F05). It used to snapshot through `serializeLayersForFile`,
+     * which drops off-canvas pixels and impasto relief, and restore through a
+     * converter that drops PSD metadata — the open path keeps all of them.
+     */
+    const saveBeforeReplay = async (): Promise<boolean> => {
+      const wasWet = engine.wetActive;
+      engine.dryWet();
+      if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      await saveQueue.settled();
+      if (unsaved || wasWet || saveQueue.takePending() || documentState.saveStatus !== 'saved') {
+        await doSave();
+      }
+      if (documentState.saveStatus === 'saved') return true;
+      flashNotice("Couldn't save your drawing first, so that didn't start — try again in a moment.", 6000);
+      retrySoon();
+      return false;
+    };
+    /**
+     * Load the stored drawing back after a replay/export. Saves stay barred
+     * (`restoringPixels`) and the canvas takes no input until it is back, so
+     * nothing can write the recording's state over the drawing in between.
+     * Call it BEFORE clearing `replayActive`/`exporting`, so there is no gap.
+     */
+    const restoreAfterReplay = async (activeId: string | null): Promise<void> => {
+      restoringPixels = true;
+      canvas.style.pointerEvents = 'none';
+      try {
+        const stored = await props.onRequestReloadLayers?.();
+        if (stored && stored.layers.length > 0 && engine.pixelsReadable) {
+          // A recording can resize the canvas; put the drawing's size back.
+          if (stored.width !== engine.width || stored.height !== engine.height) {
+            engine.resizeCanvas(stored.width, stored.height, 0, 0, null);
+          }
+          engine.loadLayers(stored.layers, activeId);
+          restoringPixels = false;
+          markDirty();
+          return;
+        }
+        flashNotice("Couldn't bring your drawing back after the replay — reopen it from the gallery.", 8000);
+      } catch (err) {
+        console.error('[replay] restore failed', err);
+        flashNotice("Couldn't bring your drawing back after the replay — reopen it from the gallery.", 8000);
+      } finally {
+        if (!left) canvas.style.pointerEvents = '';
+      }
+    };
     // The loaded recording's start state, kept so "replay again" can reload it.
     let replayInit: import('../../engine/paint-engine').InitialNode[] | null = null;
     let replayInitActive: string | null = null;
@@ -1439,20 +1477,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             flashNotice('Stop recording before replaying');
             return;
           }
-          // Persist any pending edits before swapping to the replay state,
-          // and let a save already running finish: loadLayers frees the
-          // textures it is reading, and those read back as blank.
-          if (saveTimer !== null) {
-            clearTimeout(saveTimer);
-            saveTimer = null;
-            await doSave();
-          }
-          await saveQueue.settled();
+          if (restoringPixels) return; // the drawing isn't back yet
+          // First entry: write everything (the stored copy is what comes back
+          // afterwards), and let a running save finish — loadLayers frees the
+          // textures it reads, and those read back blank.
+          if (!replayActive && !(await saveBeforeReplay())) return;
           const rec = await getRecording(meta.id);
           if (!rec) return;
           if (!replayActive) {
-            // First entry: snapshot the user's current document + UI to restore.
-            savedDoc = await engine.serializeLayersForFile();
+            // First entry: remember the user's layer + UI to restore.
             savedActive = documentState.activeLayerId;
             savedUi = {
               tool: toolState.tool,
@@ -1547,12 +1580,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // navigate to. Avoids overwriting the open document.
         if (!replayActive) return;
         replayStop();
+        // Bar saves before replay ends: the engine still holds the replay, and
+        // the navigation below leaves without saving it (`leaveDocument`).
+        restoringPixels = true;
         replayActive = false;
         replayInteractions = [];
         replayGhost = null;
         restoreUi();
         void (async () => {
-          const layers = await engine.serializeLayers(); // the replayed-to-here state
+          // The replayed-to-here state (a full read: the save cache belongs to
+          // the drawing, not the replay).
+          const layers = await engine.serializeLayers({ full: true });
           const composite = engine.compositeToCanvas();
           let thumbnail: Blob | null = null;
           if (composite) {
@@ -1579,53 +1617,38 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             },
             { id: newId, layers, reference: referenceForSave() ?? undefined },
           );
-          // Restore the user's original document, then open the new branch doc.
-          if (savedDoc) {
-            engine.loadLayers(await fileLayersToInitial(savedDoc, engine.width, engine.height), savedActive);
-            markDirty();
-          }
-          savedDoc = null;
+          // The original stays as stored; open the new branch doc.
           patchReplay({ active: null, playing: false });
           flashNotice('Branched to a new document');
           navigate(`/editor/${newId}`);
         })();
       },
       exit: () => {
+        if (!replayActive) return;
         replayStop();
+        // Restore first (it bars saves synchronously), then end replay.
+        void restoreAfterReplay(savedActive);
         replayActive = false;
         replayInteractions = [];
         replayGhost = null;
         restoreUi();
-        // Restore the user's document.
-        if (savedDoc) {
-          void fileLayersToInitial(savedDoc, engine.width, engine.height).then((init) => {
-            engine.loadLayers(init, savedActive);
-            markDirty();
-          });
-        }
-        savedDoc = null;
         patchReplay({ active: null, playing: false });
       },
       exportVideo: (meta: RecordingMeta, format: 'webm' | 'mp4' | 'gif') => {
         void (async () => {
-          if (replayActive || replayState.exporting || engine.isRecording) return;
-          // Persist any pending edits before swapping to the export render
-          // state, and let a save already running finish (see play).
-          if (saveTimer !== null) {
-            clearTimeout(saveTimer);
-            saveTimer = null;
-            await doSave();
-          }
-          await saveQueue.settled();
+          if (replayActive || replayState.exporting || engine.isRecording || restoringPixels) return;
+          // Write everything first: the stored copy is what comes back (see play).
+          if (!(await saveBeforeReplay())) return;
           const rec = await getRecording(meta.id);
           if (!rec) return;
           await prepareCommands(rec.commands); // decode any inserted-image payloads
           const w = engine.width;
           const h = engine.height;
-          // Snapshot the user's doc, then rebuild the recording's start state.
-          const snap = await engine.serializeLayersForFile();
           const snapActive = documentState.activeLayerId;
-          engine.loadLayers(await fileLayersToInitial(rec.docInit.layers, w, h), rec.docInit.activeLayerId);
+          const init = await fileLayersToInitial(rec.docInit.layers, w, h);
+          // Exporting from here on: no save may write the recording's state.
+          patchReplay({ exporting: true, exportPct: 0 });
+          engine.loadLayers(init, rec.docInit.activeLayerId);
 
           // GIF is far heavier per pixel and frame, so cap it smaller + slower.
           const fps = format === 'gif' ? 12 : 30;
@@ -1738,10 +1761,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           } finally {
             clearInterval(watchdog);
             if (exportAbort === abort) exportAbort = null;
-            // Restore the user's document.
-            engine.loadLayers(await fileLayersToInitial(snap, w, h), snapActive);
-            markDirty();
+            // Restore the user's document (bars saves until it is back).
+            const restored = restoreAfterReplay(snapActive);
             patchReplay({ exporting: false, exportPct: 0 });
+            await restored;
           }
         })();
       },
@@ -2278,7 +2301,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const th = Math.max(1, Math.round(engine.height * scale));
       const rw = Math.min(engine.width, tw * 2);
       const rh = Math.min(engine.height, th * 2);
-      const px = await engine.requestDocumentThumbnail(rw, rh);
+      const px = await engine.requestDocumentThumbnail(rw, rh, { now: disposing });
       if (!px) return null;
       const src = document.createElement('canvas');
       src.width = rw;
@@ -2326,7 +2349,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Reads only the layers changed since the last save. The last save
         // before leaving reads everything, so a change that slipped past the
         // engine's change record can never stay unsaved past the session.
-        const layers = await engine.serializeLayers({ full: disposing });
+        // A leave also skips the yields: the canvas is already off, and the
+        // wait is the artist's (review N2).
+        const layers = await engine.serializeLayers({ full: disposing, urgent: disposing });
         // Diagnostics for the incremental tile save (also read by E2E tests).
         const ts = engine.lastTileSaveStats;
         console.debug(`[tile-save] encoded=${ts.encoded} reused=${ts.reused} blank=${ts.blank} skipped=${ts.skipped}`);
@@ -2468,10 +2493,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ),
     );
 
-    // Closing the tab cannot wait for a save to finish. With saves that are
-    // not a moment away (an interval, Manual), ask before letting work go.
+    // Closing the tab cannot wait for a save to finish, so with anything
+    // unwritten — in every auto-save mode, including the default "pause",
+    // whose debounce is a real window (review F12) — start the save and ask
+    // before letting the work go. Staying gives the save time to land.
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (!unsaved || settingsState.autosave === 'pause') return;
+      if (left || replayActive || replayState.exporting) return;
+      if (!unsaved && !saving && saveTimer === null) return;
+      flushSave();
       e.preventDefault();
       e.returnValue = '';
     };

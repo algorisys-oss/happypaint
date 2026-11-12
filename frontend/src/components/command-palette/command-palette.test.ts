@@ -100,3 +100,24 @@ describe('command palette dictionary and search', () => {
     expect(res.length).toBe(0);
   });
 });
+
+describe('palette shortcuts follow the bindings (review N7)', () => {
+  const ctx = {
+    goGallery: () => {}, saveDocument: () => {}, saveDocumentAs: () => {}, saveBook: null,
+    openCloud: null, openExport: () => {}, openCamera: null, openReplays: () => {}, openManual: () => {},
+  };
+
+  test('a rebound tool shows its new key, and its old letter is no exact match', async () => {
+    const { setKeybinding, resetKeybinding } = await import('../../state/settings-store');
+    setKeybinding('tool-brush', 'n');
+    try {
+      const items = buildAllCommands(ctx);
+      const brush = items.find((i) => i.category === 'TOOLS' && i.title === 'Brush Tool');
+      expect(brush?.shortcut).toBe('N');
+      const top = searchCommands(items, 'b')[0];
+      expect(top?.shortcut?.toLowerCase()).not.toBe('b');
+    } finally {
+      resetKeybinding('tool-brush');
+    }
+  });
+});
