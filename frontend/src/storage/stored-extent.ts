@@ -12,8 +12,9 @@
  * the canvas big enough to hold them.
  */
 import { TILE_SIZE } from '../engine/history/tile-grid';
+import { floatTileSize } from './tile-float';
 
-type TileRef = { key: number; png: Blob };
+type TileRef = { key: number; png: Blob; fmt?: string };
 interface NodeWithTiles {
   tiles?: TileRef[];
   maskTiles?: TileRef[];
@@ -53,7 +54,7 @@ export async function storedTileExtent(nodes: NodeWithTiles[]): Promise<{ width:
   // All at once: each header read of a tile stored in IndexedDB is a round trip
   // to the storage process, and one at a time a 30-layer 2048² drawing's 450
   // edge tiles held its open for over 20 s (2026-10-10).
-  const sizes = await Promise.all(edge.map((t) => pngSize(t.png).catch(() => null)));
+  const sizes = await Promise.all(edge.map((t) => (t.fmt ? floatTileSize(t.png) : pngSize(t.png)).catch(() => null)));
   let width = 0;
   let height = 0;
   edge.forEach((t, i) => {

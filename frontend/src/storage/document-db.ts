@@ -63,8 +63,10 @@ export interface StoredNode {
   inheritAlpha?: boolean;
   /** @deprecated pre-v0.134.4 full-canvas layer PNG; new saves write `tiles`. */
   png?: Blob;
-  /** Layer pixels as non-empty 256² tiles (v0.134.4+; [] = blank layer). */
-  tiles?: { key: number; hash?: string; png: Blob }[];
+  /** Layer pixels as non-empty 256² tiles (v0.134.4+; [] = blank layer).
+   *  `fmt` set ⇒ `png` holds exact float samples (storage/tile-float.ts) of a
+   *  16/32-bit drawing (v0.207.0, review F07); a layer may mix both. */
+  tiles?: { key: number; hash?: string; png: Blob; fmt?: 'f16' | 'f32' }[];
   /** @deprecated pre-v0.134.5 full-canvas mask PNG; new saves write maskTiles. */
   maskPng?: Blob;
   /** Mask coverage as 256² tiles (v0.134.5+; all tiles present). */

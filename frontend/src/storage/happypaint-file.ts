@@ -15,6 +15,7 @@ import { labelMetaOf } from '../engine/label-meta';
 import type { PsdLayerRaw } from '../engine/psd-meta';
 import { panelMetaOf, type PanelSpec } from '../engine/panel/panel-meta';
 import { DEFAULT_DPI, type StoredAnimation, type StoredGuides, type StoredPsdDoc } from './document-db';
+import { FLOAT_TILE_MIME } from './tile-float';
 import { checkCanvas, checkManifestSpan, checkNodes, checkRef, FileFormatError, inflateLimited, MAX_MANIFEST_BYTES, parseManifest } from './container-guard';
 
 /**
@@ -48,7 +49,19 @@ const MAGIC = 'HPNT';
 // would read back as "hidden") replace the full-canvas mask chunk on write.
 // v9: impasto relief height field (node.height — a full-canvas PNG with the R
 // channel packed 16-bit); additive — v≤8 files read fine (no relief stored).
-const VERSION = 9;
+// v10: float drawings store exact samples (review F07, v0.207.0): a tile or
+// overflow with `fmt: 'f16' | 'f32'` is a float tile (storage/tile-float.ts),
+// not a PNG. Masks stay PNG. v≤9 files read fine; v≤9 readers cannot open a
+// float drawing written by v10, hence the bump. A file with no float tile is
+// still written as v9, so older versions keep opening 8-bit drawings.
+const VERSION = 10;
+const VERSION_BEFORE_FLOAT = 9;
+/** A stored `fmt` as a float tile format; anything else is a broken file. */
+function floatFmtOf(fmt: unknown): 'f16' | 'f32' | undefined {
+  if (fmt === undefined) return undefined;
+  if (fmt === 'f16' || fmt === 'f32') return fmt;
+  throw new FileFormatError(`This file stores pixels in an unknown format (${String(fmt).slice(0, 20)}).`);
+}
 const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
 
 export const HAPPYPAINT_EXT = '.happypaint';
@@ -122,7 +135,7 @@ interface ManifestNode {
   chunk?: ManifestChunk;
   /** Tiled layer pixels (v7+): non-empty 256² tiles; identical tiles share a
    *  chunk (content-hash dedup). Present ⇒ `bbox`/`chunk` absent. */
-  tiles?: Array<{ key: number; hash?: string; chunk: ManifestChunk }>;
+  tiles?: Array<{ key: number; hash?: string; chunk: ManifestChunk; fmt?: 'f16' | 'f32' }>;
   /** Non-destructive mask (full-canvas grayscale PNG); absent = none (v5+). */
   mask?: ManifestChunk;
   /** Tiled mask coverage (v8+); `mask` absent then. Deduped like `tiles`. */
@@ -135,7 +148,7 @@ interface ManifestNode {
   height?: ManifestChunk;
   /** Off-canvas pixels (round 22): trimmed rect + PNG chunk. Additive — the
    *  version stays 9; an older reader ignores the key and drops them. */
-  overflow?: { rect: { x: number; y: number; width: number; height: number }; chunk: ManifestChunk };
+  overflow?: { rect: { x: number; y: number; width: number; height: number }; chunk: ManifestChunk; fmt?: 'f16' | 'f32' };
   /** Present ⇒ text (vector/object) layer (v4+). */
   texts?: TextSpec[];
   /** @deprecated v3 single-text field; read via back-compat into `texts`. */
@@ -215,8 +228,9 @@ export interface DecodedNode {
   inheritAlpha?: boolean;
   bbox?: { x: number; y: number; width: number; height: number };
   png?: Blob;
-  /** Tiled layer pixels (v7+ files); [] = blank layer. */
-  tiles?: Array<{ key: number; hash?: string; png: Blob }>;
+  /** Tiled layer pixels (v7+ files); [] = blank layer. `fmt` (v10+) ⇒ a
+   *  float tile (tile-float.ts), not a PNG. */
+  tiles?: Array<{ key: number; hash?: string; png: Blob; fmt?: 'f16' | 'f32' }>;
   /** Organisational metadata (engine/label-meta.ts): colour label (both kinds),
    *  collapsed (groups). Additive keys — an older reader ignores them. */
   colorLabel?: LayerColor;
@@ -288,6 +302,8 @@ export async function encodeHappyPaint(
   // Content-hash dedup for tiled layers: identical tiles (flat fills, repeated
   // texture) are written once and referenced from every occurrence.
   const tileChunkByHash = new Map<string, ManifestChunk>();
+  /** Any float tile written ⇒ the file needs a v10 reader. */
+  let hasFloat = false;
   const pushTile = (hash: string, b: Blob): ManifestChunk => {
     const hit = tileChunkByHash.get(hash);
     if (hit && hit.len === b.size) return hit;
@@ -320,7 +336,10 @@ export async function encodeHappyPaint(
       maskEnabled: n.maskEnabled,
     };
     if (n.tiles) {
-      m.tiles = n.tiles.map((t) => ({ key: t.key, hash: t.hash, chunk: pushTile(t.hash, t.png) }));
+      m.tiles = n.tiles.map((t) => {
+        if (t.fmt) hasFloat = true;
+        return { key: t.key, hash: t.hash, chunk: pushTile(t.hash, t.png), ...(t.fmt ? { fmt: t.fmt } : {}) };
+      });
     } else if (n.png && n.bbox) {
       m.bbox = n.bbox;
       m.chunk = push(n.png);
@@ -331,7 +350,8 @@ export async function encodeHappyPaint(
       m.mask = push(n.maskPng);
     }
     if (n.heightPng) m.height = push(n.heightPng);
-    if (n.overflow) m.overflow = { rect: n.overflow.rect, chunk: push(n.overflow.png) };
+    if (n.overflow?.fmt) hasFloat = true;
+    if (n.overflow) m.overflow = { rect: n.overflow.rect, chunk: push(n.overflow.png), ...(n.overflow.fmt ? { fmt: n.overflow.fmt } : {}) };
     return m;
   };
 
@@ -355,7 +375,7 @@ export async function encodeHappyPaint(
   const header = new ArrayBuffer(HEADER_BYTES);
   const dv = new DataView(header);
   for (let i = 0; i < 4; i++) dv.setUint8(i, MAGIC.charCodeAt(i));
-  dv.setUint16(4, VERSION, true);
+  dv.setUint16(4, hasFloat ? VERSION : VERSION_BEFORE_FLOAT, true);
   dv.setUint16(6, 0, true); // flags (reserved)
   dv.setUint32(8, manifestBytes.byteLength, true);
 
@@ -403,11 +423,16 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       };
     }
     const png = slice(n.chunk, 'image/png');
-    const tiles = n.tiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
+    const tiles = n.tiles?.map((t) => {
+      const fmt = floatFmtOf(t.fmt);
+      const png = slice(t.chunk, fmt ? FLOAT_TILE_MIME : 'image/png')!;
+      return fmt ? { key: t.key, hash: t.hash, png, fmt } : { key: t.key, hash: t.hash, png };
+    });
     const maskTiles = n.maskTiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
     const maskPng = slice(n.mask, 'image/png');
     const heightPng = slice(n.height, 'image/png');
-    const overflowPng = n.overflow ? slice(n.overflow.chunk, 'image/png') : null;
+    const overflowFmt = floatFmtOf(n.overflow?.fmt);
+    const overflowPng = n.overflow ? slice(n.overflow.chunk, overflowFmt ? FLOAT_TILE_MIME : 'image/png') : null;
     // Back-compat: v3 files carry a single `text`; lift it into `texts`.
     const texts = n.texts ?? (n.text ? [n.text] : undefined);
     return {
@@ -417,7 +442,9 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdFromManifest(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, texts, paths: n.paths,
-      overflow: n.overflow && overflowPng ? { rect: n.overflow.rect, png: overflowPng } : undefined,
+      overflow: n.overflow && overflowPng
+        ? { rect: n.overflow.rect, png: overflowPng, ...(overflowFmt ? { fmt: overflowFmt } : {}) }
+        : undefined,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
       maskEnabled: n.maskEnabled,
     };

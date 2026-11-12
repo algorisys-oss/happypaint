@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.207.0](0.207.0.md) — Float drawings keep every value: 16/32-bit saves are exact
 - [0.206.0](0.206.0.md) — One drawing, one tab: no more two tabs saving over each other
 - [0.205.3](0.205.3.md) — Every way out of a drawing saves first, intact replays, command palette fixes
 - [0.205.2](0.205.2.md) — Safer saving: no lost layers mid-save, damaged drawings kept as an original

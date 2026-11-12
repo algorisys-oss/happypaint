@@ -74,3 +74,12 @@ describe('stored tile extent', () => {
     expect(await storedTileExtent([{}, { children: [] }])).toEqual({ width: 0, height: 0 });
   });
 });
+
+describe('float tiles (review F07)', () => {
+  test('a float edge tile is measured from its header', async () => {
+    const { encodeFloatTile } = await import('./tile-float');
+    const { storedTileExtent } = await import('./stored-extent');
+    const png = await encodeFloatTile(new Float32Array(100 * 30 * 4), 100, 30, 'f16');
+    expect(await storedTileExtent([{ tiles: [{ key: (2 << 16) | 1, png, fmt: 'f16' }] }])).toEqual({ width: 612, height: 286 });
+  });
+});

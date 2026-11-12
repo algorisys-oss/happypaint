@@ -29,10 +29,11 @@ import type { StoredNode } from './document-db';
  * and only for documents old enough to lack hashes at all.
  */
 function withHash(
-  t: { key: number; hash?: string; png: Blob },
+  t: { key: number; hash?: string; png: Blob; fmt?: 'f16' | 'f32' },
   scope: string,
-): { key: number; hash: string; png: Blob } {
-  return { key: t.key, hash: t.hash ?? `${scope}:${t.key}`, png: t.png };
+): { key: number; hash: string; png: Blob; fmt?: 'f16' | 'f32' } {
+  const out = { key: t.key, hash: t.hash ?? `${scope}:${t.key}`, png: t.png };
+  return t.fmt ? { ...out, fmt: t.fmt } : out;
 }
 
 /**

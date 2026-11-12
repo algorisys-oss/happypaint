@@ -19,7 +19,14 @@ function fakeDecoders(): NodeDecoders & { calls: string[] } {
       return bitmapOf(`blob:${await blob.text()}`);
     },
     decodeHeightField: async () => new Uint16Array(4),
-  };
+    decodeFloatTile: async (blob) => {
+      calls.push('float');
+      const text = await blob.text();
+      if (text === 'bad') throw new Error('corrupt');
+      const [w, h] = text.split('x').map(Number);
+      return { width: w, height: h, format: 'f32' as const, pixels: new Float32Array(w * h * 4).fill(0.25) };
+    },
+  } as NodeDecoders & { calls: string[] };
 }
 
 const base = (extra: Partial<StoredNode>): StoredNode =>
@@ -159,5 +166,46 @@ describe('decodeStoredNode: a decode failure damages the layer, never drops it (
     const out = await decodeStoredNode(base({ id: 'G', children: [base({ id: 'A', tiles: [tile(0)] })] }), 64, 64, d, onDamage);
     expect(out?.children?.map((c) => c.id)).toEqual(['A']);
     expect(log).toEqual(['A:pixels']);
+  });
+});
+
+describe('decodeStoredNode: float tiles (review F07)', () => {
+  const ftile = (key: number, body: string) => ({ key, hash: `f${key}`, png: new Blob([body]), fmt: 'f32' as const });
+
+  test('8-bit tiles go to the bitmap, float tiles come back as exact samples', async () => {
+    const d = fakeDecoders();
+    const out = await decodeStoredNode(base({ tiles: [tile(1), ftile(2, '256x256'), tile(3)] }), 1024, 1024, d);
+    expect((out?.bitmap as unknown as { tag: string }).tag).toBe('tiles:1,3');
+    expect(out?.floatTiles?.map((t) => t.key)).toEqual([2]);
+    expect(out?.floatTiles?.[0].pixels[0]).toBe(0.25);
+    // Every tile primes the save cache, keeping its format.
+    expect(out?.tilePrime?.map((t) => [t.key, t.fmt])).toEqual([[1, undefined], [2, 'f32'], [3, undefined]]);
+  });
+
+  test('an all-float layer composes no bitmap', async () => {
+    const d = fakeDecoders();
+    const out = await decodeStoredNode(base({ tiles: [ftile(0, '4x4')] }), 4, 4, d);
+    expect(out?.bitmap).toBeUndefined();
+    expect(out?.floatTiles).toHaveLength(1);
+  });
+
+  test('a float tile that will not decode costs that tile, and is reported', async () => {
+    const d = fakeDecoders();
+    const damage: string[] = [];
+    const out = await decodeStoredNode(base({ tiles: [ftile(0, 'bad'), ftile(1, '4x4')] }), 8, 4, d, (x) => damage.push(x.part));
+    expect(out?.floatTiles?.map((t) => t.key)).toEqual([1]);
+    expect(damage).toEqual(['pixels']);
+  });
+
+  test('float off-canvas pixels come back as samples; a size mismatch is damage', async () => {
+    const d = fakeDecoders();
+    const rect = { x: -4, y: 0, width: 4, height: 2 };
+    const ok = await decodeStoredNode(base({ tiles: [], overflow: { rect, png: new Blob(['4x2']), fmt: 'f16' } }), 8, 8, d);
+    expect(ok?.overflow?.pixels?.length).toBe(32);
+    expect(ok?.overflow?.fmt).toBe('f16');
+    const damage: string[] = [];
+    const bad = await decodeStoredNode(base({ tiles: [], overflow: { rect, png: new Blob(['3x2']), fmt: 'f16' } }), 8, 8, d, (x) => damage.push(x.part));
+    expect(bad?.overflow).toBeUndefined();
+    expect(damage).toEqual(['off-canvas']);
   });
 });

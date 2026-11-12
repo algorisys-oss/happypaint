@@ -8,6 +8,7 @@ import { decodeHeightField } from '../engine/wet/height-codec';
 import { blobToBitmap } from './decode-image';
 import type { StoredNode } from './document-db';
 import { tilesToBitmap } from './tile-pixels';
+import { decodeFloatTile } from './tile-float';
 
 /**
  * decode-stored-node — turn one stored (IndexedDB) layer-tree node back into
@@ -21,9 +22,10 @@ export interface NodeDecoders {
   tilesToBitmap: typeof tilesToBitmap;
   blobToBitmap: typeof blobToBitmap;
   decodeHeightField: typeof decodeHeightField;
+  decodeFloatTile: typeof decodeFloatTile;
 }
 
-const browserDecoders: NodeDecoders = { tilesToBitmap, blobToBitmap, decodeHeightField };
+const browserDecoders: NodeDecoders = { tilesToBitmap, blobToBitmap, decodeHeightField, decodeFloatTile };
 
 /** Which part of a layer could not be decoded. */
 export type DamagedPart = 'pixels' | 'mask' | 'relief' | 'off-canvas';
@@ -124,24 +126,43 @@ async function decodeLeaf(
     if (!heightField) damaged('relief');
   }
   // Off-canvas pixels (round 22). A bad chunk loses only them, not the layer.
-  const overflow = n.overflow
-    ? await decoders.blobToBitmap(n.overflow.png)
-        .then((bitmap) => ({ rect: n.overflow!.rect, bitmap, png: n.overflow!.png }))
-        .catch(() => {
-          damaged('off-canvas');
-          return undefined;
-        })
-    : undefined;
+  const ov = n.overflow;
+  const overflow = !ov
+    ? undefined
+    : ov.fmt
+      ? // Exact float samples (review F07).
+        await decoders.decodeFloatTile(ov.png)
+          .then((t) => {
+            if (t.width !== ov.rect.width || t.height !== ov.rect.height) throw new Error('overflow size mismatch');
+            return { rect: ov.rect, pixels: t.pixels, png: ov.png, fmt: ov.fmt };
+          })
+          .catch(() => {
+            damaged('off-canvas');
+            return undefined;
+          })
+      : await decoders.blobToBitmap(ov.png)
+          .then((bitmap) => ({ rect: ov.rect, bitmap, png: ov.png }))
+          .catch(() => {
+            damaged('off-canvas');
+            return undefined;
+          });
   // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
   // prime the engine's save cache so the first autosave re-encodes nothing.
   if (n.tiles) {
+    // 8-bit tiles compose into the bitmap; float tiles (review F07) are
+    // decoded to their exact samples and uploaded over it. A layer may hold
+    // both: an unchanged tile keeps the encoding it was saved in.
+    const pngTiles = n.tiles.filter((t) => !t.fmt);
     const bitmap =
-      (await decoders.tilesToBitmap(n.tiles, width, height, () => damaged('pixels')).catch(() => {
-        damaged('pixels');
-        return null;
-      })) ?? undefined;
-    const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob } => !!t.hash);
-    return { ...common, bitmap, maskBitmap, tilePrime, maskTilePrime, heightField, overflow };
+      pngTiles.length === 0
+        ? undefined
+        : ((await decoders.tilesToBitmap(pngTiles, width, height, () => damaged('pixels')).catch(() => {
+            damaged('pixels');
+            return null;
+          })) ?? undefined);
+    const floatTiles = await decodeFloatTiles(n.tiles.filter((t) => t.fmt), decoders, () => damaged('pixels'));
+    const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob; fmt?: 'f16' | 'f32' } => !!t.hash);
+    return { ...common, bitmap, floatTiles, maskBitmap, tilePrime, maskTilePrime, heightField, overflow };
   }
   if (!n.png) return null;
   // A whole-layer PNG (older storage) that won't decode: keep the layer, empty,
@@ -151,4 +172,20 @@ async function decodeLeaf(
     return undefined;
   });
   return { ...common, bitmap, maskBitmap, heightField, overflow };
+}
+
+/** Decode float tiles one by one; one that won't decode costs only itself. */
+async function decodeFloatTiles(
+  tiles: Array<{ key: number; png: Blob }>,
+  decoders: NodeDecoders,
+  onFailed: () => void,
+): Promise<Array<{ key: number; pixels: Float32Array }> | undefined> {
+  if (tiles.length === 0) return undefined;
+  const results = await Promise.allSettled(tiles.map((t) => decoders.decodeFloatTile(t.png)));
+  const out: Array<{ key: number; pixels: Float32Array }> = [];
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') out.push({ key: tiles[i].key, pixels: r.value.pixels });
+    else onFailed();
+  });
+  return out;
 }

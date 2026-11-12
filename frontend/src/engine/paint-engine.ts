@@ -38,6 +38,7 @@ import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
+import { encodeFloatTile, floatFormatFor, floatToPremul8, type FloatTileFormat } from '../storage/tile-float';
 import { getGrain, grainTile, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
@@ -133,11 +134,15 @@ export type { DocTransform };
 
 /** A decoded saved node, ready for GPU upload (children ⇒ group). */
 /** One stored 256² tile of a layer: grid key (packTile), content hash (save
- *  cache + file dedup) and the tile's straight-alpha PNG. */
+ *  cache + file dedup) and the tile's encoded pixels in `png`: a straight-alpha
+ *  8-bit PNG, or — when `fmt` is set — the exact float samples of a 16/32-bit
+ *  drawing (storage/tile-float.ts, review F07). */
 export interface TilePng {
   key: number;
   hash: string;
   png: Blob;
+  /** Present ⇒ `png` holds a float tile (tile-float.ts), not a PNG. */
+  fmt?: FloatTileFormat;
 }
 
 /** A look edit: a value sets it, its neutral value (1 / 0 / null) clears it. */
@@ -184,6 +189,9 @@ export interface InitialNode {
   tilePrime?: TilePng[];
   /** Tiled source of `maskBitmap` (v0.134.5+): primes the mask save-cache. */
   maskTilePrime?: TilePng[];
+  /** Float tiles (review F07): exact premultiplied scene-linear samples per
+   *  grid key, uploaded over `bitmap` (which holds any 8-bit tiles). */
+  floatTiles?: Array<{ key: number; pixels: Float32Array }>;
   /** Non-destructive mask bitmap (grayscale coverage); rebuilt into the mask FBO. */
   maskBitmap?: ImageBitmap;
   /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
@@ -195,7 +203,7 @@ export interface InitialNode {
   heightField?: Float32Array;
   /** Off-canvas pixels (round 22): decoded PNG + its doc rect; `png` primes
    *  the save cache so an untouched overflow is never re-encoded. */
-  overflow?: { rect: Rect; bitmap: ImageBitmap; png?: Blob };
+  overflow?: { rect: Rect; bitmap?: ImageBitmap; pixels?: Float32Array; png?: Blob; fmt?: FloatTileFormat };
   /** Present ⇒ rebuild as a text (vector/object) layer. */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -8293,8 +8301,13 @@ export class PaintEngine {
           await this.saveYield();
           continue;
         }
-        const png = await canvasToBlob(pixelsToCanvas(px, rect.width, rect.height, mask), 'image/png');
-        cache.set(key, { key, hash, png });
+        // A float drawing keeps its exact samples (review F07); masks are
+        // coverage, and 8 bits hold it.
+        const fmt = !mask && px instanceof Float32Array ? this.floatTileFormat() : null;
+        const png = fmt
+          ? await encodeFloatTile(px as Float32Array, rect.width, rect.height, fmt)
+          : await canvasToBlob(pixelsToCanvas(px, rect.width, rect.height, mask), 'image/png');
+        cache.set(key, fmt ? { key, hash, png, fmt } : { key, hash, png });
         this.lastTileSaveStats.encoded++;
         await this.saveYield();
       }
@@ -8305,6 +8318,12 @@ export class PaintEngine {
     if (region === 'all') this.tileCacheComplete.add(cacheKey);
     // Row-major, as the full read always produced.
     return [...cache.values()].sort((a, b) => (a.key & 0xffff) - (b.key & 0xffff) || (a.key >>> 16) - (b.key >>> 16));
+  }
+
+  /** How this engine's float layers are stored: f16 for RGBA16F, f32 for
+   *  RGBA32F; f32 if the format is somehow unknown (never loses precision). */
+  private floatTileFormat(): FloatTileFormat {
+    return floatFormatFor(this.activeColorDepth) ?? 'f32';
   }
 
   /**
@@ -8503,17 +8522,23 @@ export class PaintEngine {
     };
   }
 
-  /** PNG-encode a layer's off-canvas pixels, once per (immutable) overflow. */
-  private overflowPngCache = new WeakMap<LayerOverflow, Blob>();
+  /** Encode a layer's off-canvas pixels, once per (immutable) overflow: PNG
+   *  for an 8-bit drawing, exact float samples for a float one (review F07). */
+  private overflowPngCache = new WeakMap<LayerOverflow, { png: Blob; fmt?: FloatTileFormat }>();
   private async overflowToStored(layer: Layer): Promise<StoredOverflow | undefined> {
     const ov = this.overflowOf(layer);
     if (!ov) return undefined;
-    let png = this.overflowPngCache.get(ov);
-    if (!png) {
-      png = await canvasToBlob(pixelsToCanvas(ov.pixels, ov.rect.width, ov.rect.height), 'image/png');
-      this.overflowPngCache.set(ov, png);
+    let enc = this.overflowPngCache.get(ov);
+    if (!enc) {
+      if (ov.pixels instanceof Float32Array) {
+        const fmt = this.floatTileFormat();
+        enc = { png: await encodeFloatTile(ov.pixels, ov.rect.width, ov.rect.height, fmt), fmt };
+      } else {
+        enc = { png: await canvasToBlob(pixelsToCanvas(ov.pixels, ov.rect.width, ov.rect.height), 'image/png') };
+      }
+      this.overflowPngCache.set(ov, enc);
     }
-    return { rect: { ...ov.rect }, png };
+    return enc.fmt ? { rect: { ...ov.rect }, png: enc.png, fmt: enc.fmt } : { rect: { ...ov.rect }, png: enc.png };
   }
 
   /**
@@ -8768,14 +8793,54 @@ export class PaintEngine {
     return data ? { size: TIP_SIZE, data } : null;
   }
 
+  /**
+   * Write stored float tiles (review F07) into a layer's texture at their grid
+   * positions, rows as the GPU read them. On a device without float textures
+   * the samples become the nearest premultiplied sRGB bytes.
+   */
+  private uploadFloatTiles(layer: Layer, tiles: NonNullable<InitialNode['floatTiles']>): void {
+    const gl = this.gl;
+    const float = isFloatColor(gl);
+    gl.bindTexture(gl.TEXTURE_2D, layer.texture);
+    // Raw samples: no flip, no premultiply (they are premultiplied already).
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    for (const t of tiles) {
+      const rect = tileKeyToRect(t.key, this.doc.width, this.doc.height);
+      if (!rect || t.pixels.length !== rect.width * rect.height * 4) continue;
+      if (float) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, t.pixels);
+      } else {
+        const bytes = floatToPremul8(t.pixels, linearToSrgb);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+      }
+    }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
   /** Replace the default layers with the saved tree (constructor path). */
   /** Rebuild an overflow from its saved PNG: upload exactly as layer pixels are
    *  (premultiply, linearize for float docs), read back in the layer format,
    *  and re-trim against this canvas so the no-overlap invariant holds even
    *  for a hand-edited file. */
-  private decodeOverflow(saved: { rect: Rect; bitmap: ImageBitmap; png?: Blob }): LayerOverflow | null {
+  private decodeOverflow(saved: NonNullable<InitialNode['overflow']>): LayerOverflow | null {
     const gl = this.gl;
     const { rect, bitmap } = saved;
+    if (saved.pixels) {
+      // Exact float samples (review F07): already in the layer format on a
+      // float device; an 8-bit one gets the nearest premultiplied sRGB bytes.
+      if (rect.width <= 0 || rect.height <= 0 || saved.pixels.length !== rect.width * rect.height * 4) return null;
+      const px = isFloatColor(gl) ? saved.pixels : floatToPremul8(saved.pixels, linearToSrgb);
+      const ov = overflowFromRegion(px, rect, this.doc.width, this.doc.height);
+      const r = ov?.rect;
+      if (ov && saved.png && isFloatColor(gl) && r && r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height) {
+        this.overflowPngCache.set(ov, { png: saved.png, fmt: saved.fmt });
+      }
+      return ov;
+    }
+    if (!bitmap) return null;
     if (rect.width <= 0 || rect.height <= 0 || bitmap.width !== rect.width || bitmap.height !== rect.height) return null;
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     if (rect.width > maxTex || rect.height > maxTex) return null;
@@ -8791,7 +8856,7 @@ export class PaintEngine {
       const ov = overflowFromRegion(this.readFramebuffer(fbo, rect.width, rect.height), rect, this.doc.width, this.doc.height);
       const r = ov?.rect;
       if (ov && saved.png && r && r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height) {
-        this.overflowPngCache.set(ov, saved.png);
+        this.overflowPngCache.set(ov, { png: saved.png });
       }
       return ov;
     } finally {
@@ -8852,6 +8917,9 @@ export class PaintEngine {
         // Saved pixels are 8-bit sRGB PNG; scene-linear docs decode to linear.
         this.compositor.linearizeUpload(layer.framebuffer, this.doc.width, this.doc.height);
       }
+      // After the linearize, which must not touch them: these are already
+      // exactly what the texture holds.
+      if (s.floatTiles && s.floatTiles.length > 0) this.uploadFloatTiles(layer, s.floatTiles);
       if (s.maskBitmap) {
         // The mask is a coverage map (grayscale), not colour — upload raw, no
         // premultiply / linearize (its red channel is sampled directly).

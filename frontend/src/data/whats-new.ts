@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.207.0',
+    date: '2026-11-12',
+    title: 'Float drawings keep every value',
+    items: [
+      '16- and 32-bit drawings now save exactly what you painted — smooth gradients stay smooth and colours brighter than white come back after reopening. Before, saving rounded them to 8 bits.',
+      'Works for autosave and .happypaint files alike. Float drawings take more room to save: about 2× (16-bit) or 5× (32-bit) an 8-bit drawing.',
+    ],
+  },
+  {
     version: '0.206.0',
     date: '2026-11-12',
     title: 'One drawing, one tab',

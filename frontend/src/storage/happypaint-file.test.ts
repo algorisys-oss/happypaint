@@ -479,3 +479,36 @@ describe('a damaged or hostile file fails cleanly (review F10)', () => {
     expect(d.nodes[0].children?.[0].id).toBe('a');
   });
 });
+
+describe('float drawings keep exact samples (review F07)', () => {
+  const header = async (b: Blob) => new DataView(await b.slice(0, 12).arrayBuffer()).getUint16(4, true);
+
+  test('float tiles and off-canvas pixels round-trip with their format, as v10', async () => {
+    const { encodeFloatTile, decodeFloatTile } = await import('./tile-float');
+    const px = new Float32Array(16 * 4).map((_, i) => (i % 5) * 1.25 + 0.5001000165939331);
+    const t = await encodeFloatTile(px, 4, 4, 'f32');
+    const ov = await encodeFloatTile(px, 8, 2, 'f32');
+    const nodes = [
+      leaf('L', {
+        tiles: [
+          { key: 0, hash: 'a', png: t, fmt: 'f32' },
+          { key: 1 << 16, hash: 'b', png: new Blob(['png-bytes'], { type: 'image/png' }) },
+        ],
+        overflow: { rect: { x: -8, y: 0, width: 8, height: 2 }, png: ov, fmt: 'f32' },
+      }),
+    ];
+    const blob = await encodeHappyPaint(meta(), nodes, null, '0.0.0-test');
+    expect(await header(blob)).toBe(10);
+    const out = await decodeHappyPaint(blob);
+    const l = out.nodes[0];
+    expect(l.tiles?.map((x) => x.fmt)).toEqual(['f32', undefined]);
+    expect(l.overflow?.fmt).toBe('f32');
+    const back = await decodeFloatTile(l.tiles![0].png);
+    expect(Array.from(back.pixels)).toEqual(Array.from(px));
+  });
+
+  test('a file with no float tile is still written as v9, for older versions', async () => {
+    const blob = await encodeHappyPaint(meta(), [leaf('L', { tiles: [{ key: 0, hash: 'a', png: new Blob(['p']) }] })], null, '0.0.0-test');
+    expect(await header(blob)).toBe(9);
+  });
+});

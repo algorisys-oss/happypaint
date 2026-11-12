@@ -43,11 +43,10 @@ export interface NewDocumentSpec {
 
 const DEPTHS: { value: ColorDepth; label: string; hint: string }[] = [
   { value: '8-bit', label: '8-bit', hint: 'Standard, smallest memory' },
-  { value: '16-bit-float', label: '16-bit float', hint: 'Smoother gradients — recommended' },
-  // Not "HDR": every save and file stores 8 bits per channel today, so values
-  // beyond white don't survive a reload (review F07). The extra precision is
-  // for blending while you paint.
-  { value: '32-bit-float', label: '32-bit float', hint: 'Most precise blending while painting, ~2× the memory' },
+  // Float drawings save their exact values, beyond white included (v0.207.0,
+  // review F07) — at a storage cost the hints state.
+  { value: '16-bit-float', label: '16-bit float', hint: 'Smoother gradients and colours brighter than white — recommended. Saves ~2× the size of 8-bit' },
+  { value: '32-bit-float', label: '32-bit float', hint: 'Most precise, ~2× the memory of 16-bit. Saves ~5× the size of 8-bit' },
 ];
 
 const COLOR_SPACES: { value: ColorSpace; label: string; hint: string }[] = [

@@ -38,6 +38,9 @@ export interface LayerOverflow {
 export interface StoredOverflow {
   rect: Rect;
   png: Blob;
+  /** Present ⇒ `png` holds exact float samples (storage/tile-float.ts) of a
+   *  16/32-bit drawing, not a PNG (review F07, v0.207.0). */
+  fmt?: 'f16' | 'f32';
 }
 
 /** Bytes an overflow holds (for history budgeting). */
