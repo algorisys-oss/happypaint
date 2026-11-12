@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.206.0',
+    date: '2026-11-12',
+    title: 'One drawing, one tab',
+    items: [
+      'A drawing open in one browser tab no longer opens a second editor in another — that tab offers Edit here instead (your latest strokes come along), Open a copy here, or Back to gallery.',
+      'If the other tab is asleep and doesn’t answer, you can take the drawing over.',
+      'Two tabs can no longer save over each other: if one ever finds the drawing was saved elsewhere meanwhile, its version is kept in the gallery as a conflict copy.',
+    ],
+  },
+  {
     version: '0.205.3',
     date: '2026-11-12',
     title: 'Every way out saves first',

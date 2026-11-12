@@ -95,7 +95,8 @@ import { getDocumentPsd, putDocument, updateDocumentPaper, updateDocumentWorkspa
 import { saveLastUsed } from '../../state/last-used';
 import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from '../../state/press-profile-store';
 import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
-import type { StoredWorkspace } from '../../storage/document-db';
+import type { StoredDocData, StoredDocMeta, StoredWorkspace } from '../../storage/document-db';
+import { DocumentConflictError, keepConflictCopy } from '../../storage/doc-revision';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
 import { guidesToPsd } from '../../storage/psd-file';
@@ -328,6 +329,13 @@ interface PaintCanvasProps {
    * stored copy's size.
    */
   onRequestReloadLayers?: () => Promise<{ layers: InitialNode[]; width: number; height: number } | null>;
+  /** The stored revision this drawing was loaded at (review F11); absent = 0. */
+  storedRev?: number;
+  /**
+   * Another tab saved this drawing since it was loaded here, so this tab's
+   * version was kept as a new gallery drawing (`copy`) and saving here stopped.
+   */
+  onSaveConflict?: (copy: { id: string; name: string }, deleted: boolean) => void;
   /** Saved working state to restore on open (viewport, active layer). */
   workspace?: StoredWorkspace;
 }
@@ -2050,7 +2058,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // stroke could be cut off (artist feedback round 21). So: write now,
         // then take no more saves. `disposing` does exactly that (and writes a
         // mid-stroke layer rather than waiting for a "later" there isn't).
-        if (disposing) return true;
+        if (disposing || conflicted) return true;
         if (restoringPixels) {
           // The GPU reset and the artwork is not back (the reload is still
           // running, or it failed). What is on screen is a blank rebuild, and
@@ -2108,7 +2116,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       stayOnDocument: () => {
         // The switch didn't happen after all: autosave back on.
-        if (!left) return;
+        if (!left || conflicted) return;
         left = false;
         disposing = false;
         canvas.style.pointerEvents = '';
@@ -2244,6 +2252,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      *  document, so nothing here may read them into a save or workspace. */
     let left = false;
     /**
+     * The stored revision this tab last loaded or wrote (review F11). Every
+     * autosave expects it; a save refused because another tab wrote in between
+     * keeps this tab's version as a conflict copy and sets `conflicted`, after
+     * which nothing more is saved to this drawing from here.
+     */
+    let storedRev = props.storedRev ?? 0;
+    let conflicted = false;
+    /**
      * Is a save allowed to *write* right now? A read from a lost or disposed GL
      * context comes back transparent rather than failing, so persisting one
      * silently empties the document — the "artwork gets cleared when switching
@@ -2317,8 +2333,42 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       return new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
     };
 
+    /**
+     * Write this tab's version of a drawing another tab has since saved as a
+     * new gallery drawing, and stop saving here (review F11). False if even
+     * the copy could not be written — then nothing changes and the next save
+     * tries again.
+     */
+    const keepConflictVersion = async (version: { meta: StoredDocMeta; data: StoredDocData }, deleted: boolean): Promise<boolean> => {
+      try {
+        const copy = await keepConflictCopy(version, {
+          put: putDocument,
+          newId: () => crypto.randomUUID(),
+          now: () => Date.now(),
+        });
+        conflicted = true;
+        left = true;
+        disposing = true;
+        canvas.style.pointerEvents = 'none';
+        if (saveTimer !== null) clearTimeout(saveTimer);
+        saveTimer = null;
+        if (wsTimer !== null) clearTimeout(wsTimer);
+        wsTimer = null;
+        setSaveStatus('saved');
+        flashNotice(
+          `“${ownName}” was ${deleted ? 'deleted' : 'saved'} from another tab meanwhile. Your version is kept in the gallery as “${copy.name}”.`,
+          8000,
+        );
+        props.onSaveConflict?.(copy, deleted);
+        return true;
+      } catch (err) {
+        console.error('[save] conflict copy failed:', err);
+        return false;
+      }
+    };
+
     const runSave = async () => {
-      if (saving) return;
+      if (saving || conflicted) return;
       if (replayActive || replayState.exporting) {
         // The engine holds the recording's state, not this document. A retry
         // armed before replay began must not write it over the real drawing;
@@ -2345,6 +2395,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Changes from here on are the next save's (scheduleSave sets it again).
       unsaved = false;
       let wrote = false;
+      let toWrite: { meta: StoredDocMeta; data: StoredDocData } | null = null;
       try {
         // Reads only the layers changed since the last save. The last save
         // before leaving reads everything, so a change that slipped past the
@@ -2369,8 +2420,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           setSaveStatus('dirty');
           return;
         }
-        await putDocument(
-          {
+        toWrite = {
+          meta: {
             id: engine.documentId,
             name: ownName,
             width: engine.width,
@@ -2387,8 +2438,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             savedSelections: engine.savedSelectionsForSave(),
             workspace: captureWorkspace(),
           },
-          { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
-        );
+          data: { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
+        };
+        // Only if no other tab has written this drawing since (review F11).
+        storedRev = await putDocument(toWrite.meta, toWrite.data, { expectRev: storedRev });
         setSaveStatus(unsaved ? 'dirty' : 'saved');
         saveFailures = 0;
         wrote = true;
@@ -2408,6 +2461,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           console.debug('[save] tree changed mid-save — saving again');
           setSaveStatus('dirty');
           retrySoon();
+          return;
+        }
+        // Another tab saved this drawing since this one loaded it (review
+        // F11). Writing would replace that tab's artwork with this one's, so
+        // keep this version as its own drawing and stop saving here.
+        if (err instanceof DocumentConflictError && toWrite) {
+          console.warn('[save] refused:', err.message);
+          if (await keepConflictVersion(toWrite, err.storedRev === null)) {
+            wrote = true;
+            return;
+          }
+          setSaveStatus('error');
           return;
         }
         // Never swallow the cause — "Save failed" was undiagnosable in the

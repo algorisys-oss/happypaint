@@ -3563,6 +3563,35 @@ select.toolbar__fill-select {
   color: var(--accent);
 }
 
+/* A drawing this tab may not edit: open in another tab (review F11). */
+.doc-elsewhere {
+  max-width: 34rem;
+  padding: 0 16px;
+  text-align: center;
+}
+.doc-elsewhere h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+  color: var(--fg);
+}
+.doc-elsewhere p {
+  margin: 0 0 0.75rem;
+}
+.doc-elsewhere__note {
+  color: var(--fg);
+}
+.doc-elsewhere__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 1rem;
+}
+.editor--message .doc-elsewhere__actions a.button {
+  color: var(--fg);
+  text-decoration: none;
+}
+
 /* Zoom: a menu at the end of row 2 that reads as the current zoom. */
 .editor__zoom {
   margin-left: auto;

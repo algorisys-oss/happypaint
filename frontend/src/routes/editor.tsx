@@ -87,7 +87,9 @@ import { openBrushLibrary } from '../components/brush-panel/brush-library';
 import { runAction } from '../state/action-runner';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
-import { DEFAULT_DPI, getDocument, listDocuments, putDocument } from '../storage/document-db';
+import { DEFAULT_DPI, getDocument, getDocumentMeta, listDocuments, putDocument } from '../storage/document-db';
+import { docOwnership } from '../storage/doc-ownership';
+import DocElsewhere, { type ElsewhereInfo } from '../components/doc-elsewhere/doc-elsewhere';
 import { keepRecoveryCopy } from '../storage/recovery-copy';
 import { leaveNeedsSave } from './leave-gate';
 import { isTextEntryTarget } from '../utils/text-entry';
@@ -157,6 +159,8 @@ interface LoadedDoc {
   workspace?: StoredWorkspace;
   /** The book this page belongs to (v0.176.0); absent = a plain drawing. */
   projectId?: string;
+  /** The stored revision loaded (review F11): autosave expects it. */
+  rev: number;
 }
 
 /** The drawing the route last opened — what an abandoned switch keeps showing. */
@@ -170,6 +174,13 @@ let returningTo: string | null = null;
  *  the URL back mid-switch. */
 const [abandonedSwitch, setAbandonedSwitch] = createSignal<string | null>(null);
 
+/**
+ * A drawing the editor is not showing because this tab may not edit it: it is
+ * open in another tab, moved to one, or was saved from one meanwhile (review
+ * F11). Shown in place of the editor while the route is on that id.
+ */
+const [elsewhere, setElsewhere] = createSignal<ElsewhereInfo | null>(null);
+
 /** The route's loader: open `id`, saving the drawing being left first. */
 async function loadForRoute(id: string): Promise<LoadedDoc | null> {
   if (returningTo === id && shown?.id === id) {
@@ -177,16 +188,26 @@ async function loadForRoute(id: string): Promise<LoadedDoc | null> {
     return shown;
   }
   returningTo = null;
-  const stored = await getDocument(id);
-  if (!stored) return null;
+  // One tab edits a drawing at a time (review F11): take it before reading it,
+  // so no other tab can save it between this read and this tab's first save.
+  const owned = await docOwnership().acquire(id);
+  const stored = owned ? await getDocument(id) : null;
+  const otherTabs = owned ? null : await getDocumentMeta(id);
+  if (!stored && !otherTabs) {
+    if (owned) docOwnership().release(id);
+    setElsewhere(null);
+    return null;
+  }
   noteRouteProgress();
   // Save the drawing being left while the stores still describe it — the
   // lines below replace its tool, brush, colour and reference, and the canvas
   // showing it is still mounted (round 21: switching files lost recent work).
-  const leaving = documentState.documentId !== null && documentState.documentId !== id;
+  const leavingId = documentState.documentId;
+  const leaving = leavingId !== null && leavingId !== id;
   if (leaving && !(await leaveDocument()) && shown?.id === documentState.documentId) {
     // Its last changes could not be written. Opening the next drawing would
     // dispose the only copy of them, so stay: the editor puts the URL back.
+    if (owned) docOwnership().release(id);
     stayOnDocument();
     returningTo = shown.id;
     // After this load settles: a navigation issued while the router's
@@ -194,6 +215,17 @@ async function loadForRoute(id: string): Promise<LoadedDoc | null> {
     const back = shown.id;
     setTimeout(() => setAbandonedSwitch(back), 0);
     return shown;
+  }
+  // Saved and closed: another tab may have it now.
+  if (leaving) docOwnership().release(leavingId);
+  // Set only here, after the awaits: the router runs this loader inside a
+  // transition, and a write made in its synchronous start is committed when
+  // the transition ends, over this one. Also replaces a conflict notice the
+  // drawing being left raised during its last save (its own notice said so).
+  setElsewhere(stored ? null : { id, name: otherTabs?.name ?? '', why: 'elsewhere' });
+  if (!stored) {
+    shown = null;
+    return null;
   }
   try {
     shown = await applyLoadedDoc(stored);
@@ -318,13 +350,34 @@ async function applyLoadedDoc(
     layers,
     workspace: stored.meta.workspace,
     projectId: stored.meta.projectId ?? undefined,
+    rev: stored.meta.rev ?? 0,
   };
 }
 
 const Editor: Component = () => {
   const params = useParams();
   const navigate = useNavigate();
-  const [loaded] = createResource(() => params.id, loadForRoute);
+  const [loaded, { refetch }] = createResource(() => params.id, loadForRoute);
+  // Another tab asks for the open drawing (review F11): save it, close it, and
+  // say where it went. A take-over (no asking) gets the same, after a last save
+  // the revision check keeps from overwriting anything.
+  const movedAway = (id: string) => setElsewhere({ id, name: loaded()?.name ?? '', why: 'moved' });
+  docOwnership().onReleaseAsked(async (id) => {
+    if (loaded()?.id !== id) return true;
+    const ok = await leaveDocument();
+    if (ok) movedAway(id);
+    return ok;
+  });
+  docOwnership().onLost((id) => {
+    if (loaded()?.id !== id) return;
+    void leaveDocument().finally(() => movedAway(id));
+  });
+  onCleanup(() => {
+    docOwnership().onReleaseAsked(null);
+    docOwnership().onLost(null);
+    const id = loaded()?.id;
+    if (id) docOwnership().release(id);
+  });
   // A switch abandoned because the drawing being left failed to save: the
   // loader kept that drawing, so put the URL and the tab strip back to it.
   createEffect(() => {
@@ -348,6 +401,7 @@ const Editor: Component = () => {
     void leaveDocument().then((ok) => {
       if (ok) {
         leaveCleared = true;
+        if (openId) docOwnership().release(openId);
         e.retry(true);
         return;
       }
@@ -812,6 +866,9 @@ const Editor: Component = () => {
   return (
     <Show when={params.id} fallback={<Navigate href="/" />}>
       <Show
+        when={elsewhere()}
+        fallback={
+      <Show
         when={!loaded.error}
         fallback={
           <div class="editor editor--message">
@@ -1146,6 +1203,8 @@ const Editor: Component = () => {
                     if (id) setSizeOverride({ id, v: { w, h } });
                   }}
                   onRequestReloadLayers={() => reloadStoredLayers(doc().id)}
+                  storedRev={doc().rev}
+                  onSaveConflict={(copy, deleted) => setElsewhere({ id: doc().id, name: doc().name, why: 'conflict', copy, deleted })}
                 />
                 </Show>
                 <BrushHud />
@@ -1467,6 +1526,19 @@ const Editor: Component = () => {
           </div>
         )}
       </Show>
+      </Show>
+        }
+      >
+        {(info) => (
+          <DocElsewhere
+            info={info()}
+            onOpenHere={() => {
+              setElsewhere(null);
+              void refetch();
+            }}
+            onOpenDoc={(id) => navigate(`/editor/${id}`)}
+          />
+        )}
       </Show>
     </Show>
   );

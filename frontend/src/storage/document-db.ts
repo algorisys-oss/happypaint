@@ -8,6 +8,7 @@ import type { StoredSavedSelection } from '../engine/selection/saved-selection';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
+import { DocumentConflictError, nextRevision } from './doc-revision';
 import type { PanelSpec } from '../engine/panel/panel-meta';
 import type { StoredOverflow } from '../engine/layer-overflow';
 import { createWriteBarrier } from './write-barrier';
@@ -249,6 +250,14 @@ export interface StoredDocMeta {
    * copied again.
    */
   recoveryOf?: { id: string; savedAt: number };
+  /**
+   * Write counter (review F11): every `putDocument` stores one more than the
+   * stored value; absent = 0 (saved before v0.206.0). Meta-only patches
+   * (workspace, rename, paper, DPI, book) keep it. The editor's autosave passes
+   * the revision it loaded, so a save from a tab that missed another tab's
+   * write is refused rather than overwriting it — see doc-revision.ts.
+   */
+  rev?: number;
 }
 
 /** A reference image saved with the document (companion, not a layer). */
@@ -361,6 +370,16 @@ export async function listDocuments(): Promise<StoredDocMeta[]> {
  */
 const writes = createWriteBarrier();
 
+/** A document's meta only (no layer reads), or null if it is not stored. */
+export async function getDocumentMeta(id: string): Promise<StoredDocMeta | null> {
+  await writes.drain(id);
+  const db = await openDb();
+  const meta = await requestAsPromise(
+    db.transaction(META, 'readonly').objectStore(META).get(id) as IDBRequest<StoredDocMeta | undefined>,
+  );
+  return meta ?? null;
+}
+
 /** A PSD-born document's original file shell (meta only — no layer reads). */
 export async function getDocumentPsd(id: string): Promise<StoredPsdDoc | null> {
   await writes.drain(id);
@@ -385,11 +404,17 @@ export async function getDocument(
   return { meta, data: data ?? { id, layers: [] } };
 }
 
-export function putDocument(meta: StoredDocMeta, data: StoredDocData): Promise<void> {
-  return writes.track(meta.id, writeDocument(meta, data));
+/**
+ * Write a drawing (meta + layers), replacing the stored one. Resolves to the
+ * revision stored. With `expectRev`, the write is refused with
+ * `DocumentConflictError` unless the stored revision is still that one
+ * (review F11) — the check and the write share one transaction.
+ */
+export function putDocument(meta: StoredDocMeta, data: StoredDocData, opts?: { expectRev?: number }): Promise<number> {
+  return writes.track(meta.id, writeDocument(meta, data, opts?.expectRev));
 }
 
-async function writeDocument(meta: StoredDocMeta, data: StoredDocData): Promise<void> {
+async function writeDocument(meta: StoredDocMeta, data: StoredDocData, expectRev: number | undefined): Promise<number> {
   const db = await openDb();
   const tx = db.transaction([META, DATA], 'readwrite');
   const metaStore = tx.objectStore(META);
@@ -410,13 +435,15 @@ async function writeDocument(meta: StoredDocMeta, data: StoredDocData): Promise<
    */
   // The same rule carries a PSD-born document's original file shell (`psd`):
   // owned by the PSD import, so autosave never has to know about it.
-  if (meta.projectId === undefined || meta.psd === undefined) {
-    const prev = await requestAsPromise(
-      metaStore.get(meta.id) as IDBRequest<StoredDocMeta | undefined>,
-    );
-    if (meta.projectId === undefined && prev?.projectId) meta = { ...meta, projectId: prev.projectId };
-    if (meta.psd === undefined && prev?.psd) meta = { ...meta, psd: prev.psd };
+  const prev = await requestAsPromise(metaStore.get(meta.id) as IDBRequest<StoredDocMeta | undefined>);
+  const rev = nextRevision(prev, expectRev);
+  if (rev === null) {
+    tx.abort();
+    throw new DocumentConflictError(meta.id, prev ? (prev.rev ?? 0) : null, expectRev ?? 0);
   }
+  meta = { ...meta, rev };
+  if (meta.projectId === undefined && prev?.projectId) meta = { ...meta, projectId: prev.projectId };
+  if (meta.psd === undefined && prev?.psd) meta = { ...meta, psd: prev.psd };
   if (meta.projectId === null) meta = { ...meta, projectId: undefined };
   if (meta.psd === null) meta = { ...meta, psd: undefined };
   metaStore.put(meta);
@@ -426,6 +453,7 @@ async function writeDocument(meta: StoredDocMeta, data: StoredDocData): Promise<
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
   });
+  return rev;
 }
 
 /**

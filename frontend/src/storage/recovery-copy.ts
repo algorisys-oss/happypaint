@@ -35,7 +35,7 @@ export function recoveryCopyOf(src: Stored, id: string, now: number): Stored {
 
 export interface RecoveryDeps {
   list: () => Promise<StoredDocMeta[]>;
-  put: (meta: StoredDocMeta, data: StoredDocData) => Promise<void>;
+  put: (meta: StoredDocMeta, data: StoredDocData) => Promise<unknown>;
   newId: () => string;
   now: () => number;
 }
