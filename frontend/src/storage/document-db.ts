@@ -12,6 +12,7 @@ import { DocumentConflictError, nextRevision } from './doc-revision';
 import type { PanelSpec } from '../engine/panel/panel-meta';
 import type { StoredOverflow } from '../engine/layer-overflow';
 import { createWriteBarrier } from './write-barrier';
+import { storedBlobBytes } from './stored-size';
 
 /**
  * document-db — IndexedDB persistence for documents.
@@ -462,22 +463,13 @@ async function writeDocument(meta: StoredDocMeta, data: StoredDocData, expectRev
 }
 
 /**
- * Approximate on-disk size of a stored document: the sum of every layer's PNG
- * blob plus the thumbnail (Blob.size is exact and instant — no decode). Text
- * specs and metadata JSON are negligible and not counted. Returns 0 if absent.
+ * Bytes a stored document's blobs take — tiles, masks, relief, off-canvas
+ * pixels, PSD data, reference image and thumbnail (see stored-size.ts; review
+ * F25). Returns 0 if absent.
  */
 export async function getDocumentSize(id: string): Promise<number> {
   const stored = await getDocument(id);
-  if (!stored) return 0;
-  let bytes = stored.meta.thumbnail?.size ?? 0;
-  const walk = (nodes: StoredNode[]): void => {
-    for (const n of nodes) {
-      if (n.png) bytes += n.png.size;
-      if (n.children) walk(n.children);
-    }
-  };
-  walk(stored.data.layers);
-  return bytes;
+  return stored ? storedBlobBytes(stored.meta, stored.data) : 0;
 }
 
 /**

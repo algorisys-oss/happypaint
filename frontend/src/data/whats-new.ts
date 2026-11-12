@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.208.2',
+    date: '2026-11-12',
+    title: 'Accurate stored size',
+    items: [
+      'Document Properties now shows how much space a drawing really takes in storage — every layer, mask and relief, not just the thumbnail.',
+      'Closing a drawing while Liquify is open no longer leaves its snapshot taking up graphics memory.',
+      'The desktop app now runs under a strict content security policy.',
+    ],
+  },
+  {
     version: '0.208.1',
     date: '2026-11-12',
     title: 'Know what a canvas costs',

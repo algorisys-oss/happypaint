@@ -240,3 +240,25 @@ removed; re-running `tauri icon` regenerates them if you ever add mobile targets
   stops at a pkg-config error like *"The system library `webkit2gtk-4.1` …
   was not found"* — that is the missing-deps gap (run the `apt install` above),
   not a project-config problem.
+
+## Content Security Policy
+
+`src-tauri/tauri.conf.json` sets a CSP for the webview (review F22, v0.208.2;
+it was `null`). Each source is there for a feature:
+
+| Directive | Allows | Why |
+| --- | --- | --- |
+| `script-src 'self'` | the bundled scripts only | no inline scripts, no `eval`, no WebAssembly in the app |
+| `worker-src 'self' blob:` | the PNG encoder worker | PSD import / export encode tiles off the main thread |
+| `style-src 'self' 'unsafe-inline' https:` | inline style attributes; stylesheet links | Solid templates carry static `style="…"`; custom Google Fonts are added as `<link>` to the URL the artist pastes |
+| `img-src` / `font-src 'self' data: blob: https:` | decoded tiles, thumbnails, fonts | blobs and data URLs throughout; fonts and images loaded from a URL |
+| `connect-src 'self' ipc: http://ipc.localhost https: data: blob:` | Tauri IPC; fetches | the native Save/Open commands; Insert image from URL, font and pattern URLs, Google Drive; `fetch(dataURL)` in replay |
+| `media-src 'self' data: blob:` | recorded video | timelapse export |
+| `object-src`, `frame-src 'none'`; `base-uri`, `form-action 'self'` | nothing else | containment |
+
+`https:` on connect/img/font/style is deliberate: the URL features accept any
+https address. Narrow it if those features go. `docs/testing/csp-2026-11-12/
+test-csp.mjs` serves the production build with this exact policy as a header
+and drives the main workflows, failing on any violation — it runs in Chromium,
+so check a release build in the native webview (WebKitGTK / WKWebView /
+WebView2) on each platform too.

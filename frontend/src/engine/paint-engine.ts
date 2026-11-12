@@ -9467,9 +9467,16 @@ export class PaintEngine {
       const after = this.readLayerRegion(layer, rect);
       this.pushRasterizingEntry(layer, rect, s.before, after);
     }
+    this.freeLiquifyTargets(s);
+    this.contentChanged();
+  }
+
+  /** Delete a Liquify session's canvas-sized snapshot. Idempotent per
+   *  session; skipped on a lost context, whose objects are already gone. */
+  private freeLiquifyTargets(s: NonNullable<PaintEngine['liquifyState']>): void {
+    if (this.contextLost) return;
     this.gl.deleteFramebuffer(s.origFbo);
     this.gl.deleteTexture(s.origTexture);
-    this.contentChanged();
   }
 
   cancelLiquify(): void {
@@ -9478,8 +9485,7 @@ export class PaintEngine {
     const layer = this.paintLayerById(s.layerId);
     this.liquifyState = null;
     if (layer) this.writeLayerRegion(layer, this.fullRect(), s.before);
-    this.gl.deleteFramebuffer(s.origFbo);
-    this.gl.deleteTexture(s.origTexture);
+    this.freeLiquifyTargets(s);
     this.contentChanged();
   }
 
@@ -9958,6 +9964,11 @@ export class PaintEngine {
         this.gl.deleteFramebuffer(this.adjustState.originalFbo);
         this.gl.deleteTexture(this.adjustState.originalTexture);
         this.adjustState = null;
+      }
+      // A Liquify session open at teardown (review F26): its snapshot was
+      // only freed by end/cancel, so it outlived the engine.
+      if (this.liquifyState) {
+        this.freeLiquifyTargets(this.liquifyState);
         this.liquifyState = null;
       }
       destroyDocument(this.gl, this.doc);

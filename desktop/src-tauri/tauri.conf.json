@@ -25,7 +25,20 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline' https:",
+        "img-src": "'self' data: blob: https:",
+        "font-src": "'self' data: blob: https:",
+        "connect-src": "'self' ipc: http://ipc.localhost https: data: blob:",
+        "media-src": "'self' data: blob:",
+        "worker-src": "'self' blob:",
+        "object-src": "'none'",
+        "frame-src": "'none'",
+        "base-uri": "'self'",
+        "form-action": "'self'"
+      }
     },
     "withGlobalTauri": true
   },
