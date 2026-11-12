@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.208.3',
+    date: '2026-11-12',
+    title: 'Merge any selected layers',
+    items: [
+      'Select layers that aren’t next to each other — say Layer 1 and Layer 3 — and Merge combines them, leaving the layers in between untouched.',
+      'Alt-click to pick a colour no longer leaves the brush stuck picking colours after you let go of Alt.',
+    ],
+  },
+  {
     version: '0.208.2',
     date: '2026-11-12',
     title: 'Accurate stored size',

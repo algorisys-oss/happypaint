@@ -502,21 +502,25 @@ function selectedLayerRows(): ReturnType<typeof flatRows> {
 }
 
 /**
- * The selection as a mergeable run, top-first, or null. Merging folds each
- * layer into the one below it, so the set has to be ≥2 paint layers, in one
- * container, adjacent in the stack — and every row below the top one must
- * have pixels to receive (an adjustment layer has none).
+ * The selection as a mergeable set, top-first, or null: ≥2 paint layers, and
+ * every one below the top must have pixels to receive (an adjustment layer
+ * has none). They need not be next to each other — `mergeSelected` gathers
+ * them first (field request 2026-11-12: select Layer 1 and Layer 3, merge,
+ * Layer 2 untouched).
  */
 function mergeableRun(): ReturnType<typeof flatRows> | null {
-  const rows = flatRows();
-  const picked = rows.filter((r) => selectedIds().has(r.id));
+  const picked = selectedRows();
   if (picked.length < 2) return null;
   if (picked.some((r) => r.node.kind !== 'layer')) return null;
-  if (picked.some((r) => r.parentId !== picked[0].parentId)) return null;
-  const first = rows.indexOf(picked[0]);
-  for (let i = 0; i < picked.length; i += 1) if (rows[first + i] !== picked[i]) return null;
   if (picked.slice(1).some((r) => r.node.adjustmentKind)) return null;
   return picked;
+}
+
+/** Are these rows (top-first) already one unbroken run in one container? */
+function isStackedRun(run: ReturnType<typeof flatRows>): boolean {
+  const rows = flatRows();
+  const first = rows.indexOf(run[0]);
+  return run.every((r, i) => r.parentId === run[0].parentId && rows[first + i] === r);
 }
 
 const allSelectedLocked = () => {
@@ -551,6 +555,10 @@ function mergeSelected(): void {
   const run = mergeableRun();
   if (!run) return;
   batchHistory(() => {
+    // Scattered: gather the rest directly under the topmost selected layer
+    // (the result keeps its place in the stack), so the merge sees one run.
+    // Layers in between keep their place; one undo step covers both.
+    if (!isStackedRun(run)) moveNodesTo(run.map((r) => r.id), run[0].parentId, run[0].engIndex + 1);
     // Each call folds a row into the next one down, which is the next selected
     // row — so the whole run collapses into the bottom-most layer.
     for (let i = 0; i < run.length - 1; i += 1) mergeDown(run[i].id);
@@ -1927,7 +1935,7 @@ const LayerPanel: Component = () => {
             data-tip={
               mergeableRun()
                 ? 'Merge selected layers into one'
-                : 'Merge needs two or more stacked paint layers, next to each other'
+                : 'Merge needs two or more paint layers selected'
             }
             onClick={() => mergeSelected()}
           >

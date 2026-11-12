@@ -219,6 +219,7 @@ import {
   setAdjustmentParam,
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
+import { createAltKey, isAltPress, releaseWasLost } from '../../input/alt-key';
 import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
@@ -2728,6 +2729,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // sampling live (loupe follows), release commits. Touch uses the hold gesture
     // instead. While true, the orphan-clearing move listener leaves the loupe be.
     let eyedropDrag = false;
+    /** Physical Alt, from the keyboard — see input/alt-key.ts for why a
+     *  pointer event's own altKey can't be trusted alone. */
+    const altKey = createAltKey();
+    /** Finish a mouse/pen eyedropper drag. `commit` files the colour under
+     *  Recents (a deliberate lift); a cancel just drops the loupe. */
+    const endEyedropDrag = (commit: boolean) => {
+      eyedropDrag = false;
+      loupe = null;
+      if (commit) {
+        pushRecent(currentHex());
+        endOneShotEyedropper(); // the side-bar square's single pick
+      }
+      markDirty();
+    };
     /** Out-of-pegs drag: the ghost being slid, and where it started. */
     let pegDrag: { id: string; doc: { x: number; y: number }; dx: number; dy: number } | null = null;
     // Pan drag (Pan tool / held Space / middle mouse button): the last pointer
@@ -5751,6 +5766,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           loupe = null;
           markDirty();
         }
+        // A press while an eyedropper drag is still open means its release
+        // never reached us (field video 2026-11-12): finish it, so this press
+        // is read afresh instead of sampling colour.
+        if (eyedropDrag) endEyedropDrag(true);
         // An adjustment's eyedropper is armed: this click samples the target
         // colour from the canvas (composited doc) and feeds it to the
         // adjustment, which decides where it lands (single target, or one row
@@ -5913,7 +5932,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // after arming the strip's swatch (no Alt on a tablet) loads the brush
         // with the brush-sized area under the cursor instead of one colour.
         // Before the Alt-eyedropper, which would otherwise take this press.
-        if (tool === 'mixer' && (e.altKey || toolState.mixerSampleArmed)) {
+        if (tool === 'mixer' && (isAltPress(e, altKey) || toolState.mixerSampleArmed)) {
           setMixerSampleArmed(false);
           loadMixerPatchAt(e.clientX, e.clientY);
           return;
@@ -5925,7 +5944,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Alt on a transform handle means "scale from the centre", so it must
         // not be eaten by the eyedropper.
         if (
-          (e.altKey && !(tool === 'move' && xform && overTransformHandle(toDocRaw(e.clientX, e.clientY)))) ||
+          (isAltPress(e, altKey) && !(tool === 'move' && xform && overTransformHandle(toDocRaw(e.clientX, e.clientY)))) ||
           tool === 'eyedropper'
         ) {
           eyedropDrag = true;
@@ -6559,11 +6578,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // the loupe and file the colour under Recents — a lift is the deliberate
         // "this is the colour I want" moment (live drag would spam the strip).
         if (eyedropDrag) {
-          eyedropDrag = false;
-          loupe = null;
-          pushRecent(currentHex());
-          endOneShotEyedropper(); // the side-bar square's single pick
-          markDirty();
+          endEyedropDrag(true);
           return;
         }
         // Pen: releasing ends the current anchor's handle drag; the path keeps
@@ -6720,9 +6735,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (eyedropDrag) {
-          eyedropDrag = false;
-          loupe = null;
-          markDirty();
+          endEyedropDrag(false);
           return;
         }
         pressureOf = null;
@@ -6990,6 +7003,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // — so a lingering loupe is an orphan; clear it. Touch moves keep it alive via
     // holdMove, so they're excluded here.
     const clearLoupeIfNotTouch = (e: PointerEvent) => {
+      // A hover with nothing pressed while an eyedropper drag is open: its
+      // release was lost (field video 2026-11-12 — the loupe froze and every
+      // stroke sampled until a zoom). Commit the pick now.
+      if (eyedropDrag && releaseWasLost(e)) endEyedropDrag(true);
       if (e.pointerType !== 'touch' && !eyedropDrag) clearLoupe();
     };
     window.addEventListener('pointerup', clearLoupe);
@@ -7609,6 +7626,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (eraserHoldFrom !== null) endEraserHold(true);
     };
     window.addEventListener('blur', releaseEraserHold);
+    // Alt tracking for the Alt-eyedropper (input/alt-key.ts). Separate from
+    // onKeyDown, whose early returns (palette open, adjustment session) must
+    // not leave it stale. A lone Alt keyup is kept from opening the browser's
+    // menu mode, which is what strands the modifier on Windows.
+    const onAltKeyDown = (e: KeyboardEvent) => altKey.keyDown(e);
+    const onAltKeyUp = (e: KeyboardEvent) => {
+      if (altKey.keyUp(e)) e.preventDefault();
+    };
+    const resetAltKey = () => altKey.reset();
+    window.addEventListener('keydown', onAltKeyDown, true);
+    window.addEventListener('keyup', onAltKeyUp, true);
+    window.addEventListener('blur', resetAltKey);
 
     onCleanup(() => {
       cancelAnimationFrame(rafId);
@@ -7644,6 +7673,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', releaseSpacePan);
       window.removeEventListener('blur', releaseEraserHold);
+      window.removeEventListener('keydown', onAltKeyDown, true);
+      window.removeEventListener('keyup', onAltKeyUp, true);
+      window.removeEventListener('blur', resetAltKey);
       document.removeEventListener('visibilitychange', onVisibility);
       // Persist pending edits, then dispose — disposing first would delete the
       // textures mid-serialization. Never persist a replay/export state: the
