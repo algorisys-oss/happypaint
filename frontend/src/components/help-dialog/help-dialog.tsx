@@ -220,6 +220,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Line · Spacing (Text panel)', 'Slider, or type an exact value in the field beside it'],
       ['Balloon row (Text panel)', 'Wrap the text in a speech balloon — Speech, Rounded, Shout (spiky) or Thought (cloud)'],
       ['Balloon fill / outline', 'Its two colours, set beside the shape'],
+      ['Drag the Text panel’s title to an edge', 'Docks it — a docked Text panel stays shown under every tool. Floating, it shows only with the Text tool'],
+      ['View ▸ Text', 'Show or hide the Text panel (✕ closes it)'],
       ['Tail', 'Aim it at whoever is speaking; it travels with the text when you retype, restyle or rotate'],
       ['Move tool (V)', 'Scale/rotate stays crisp & editable (corners = uniform)'],
       ['Layer menu', '“Convert to paint layer” bakes text to pixels'],

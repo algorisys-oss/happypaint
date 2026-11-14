@@ -25,7 +25,7 @@ import {
   uiState,
 } from '../../state/ui-store';
 import { clearPressProfile, loadPressProfileFile, pressProfile } from '../../state/press-profile-store';
-import { toolState } from '../../state/tool-store';
+import { toggleTextPanel, toolState } from '../../state/tool-store';
 import {
   guidesState,
   toggleGuidesEditing,
@@ -310,6 +310,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
         checked: uiState.referenceOpen,
       }),
       item('Transform & align', () => toggleAlignPanel(), { checked: uiState.alignOpen }),
+      item('Text', () => toggleTextPanel(), { checked: toolState.textPanelOpen }),
       item('Animation', () => setAnimationEnabled(), { shortcut: keyFor('anim-toggle'), checked: animationState.enabled }),
       SEP,
       header('Capture'),

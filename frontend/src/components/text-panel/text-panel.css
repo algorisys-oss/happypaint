@@ -12,9 +12,35 @@
   box-shadow: 0 12px 34px var(--shadow);
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  max-height: calc(100vh - 24px);
   font-size: 0.82rem;
   color: var(--fg);
+}
+
+/* The rows, below the title: scrolls when the panel is sized (resize grips,
+   a dock section) shorter than its contents. */
+.text-panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Docked (round 36): DockZone / a panel group hosts the body, so it fills
+   its section instead of floating over the canvas. */
+.text-panel--docked {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  padding: 0.45rem 0.6rem 0.6rem;
+  font-size: 0.82rem;
+  color: var(--fg);
+  overflow: hidden;
+}
+.text-panel--docked .text-panel__body {
+  flex: 1;
 }
 
 .text-panel--moved {
@@ -40,8 +66,13 @@
 .text-panel__grip {
   opacity: 0.6;
 }
-.text-panel__close {
+.text-panel__title-actions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+.text-panel__close {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -99,12 +130,19 @@
 }
 .text-panel__btns {
   display: flex;
+  flex-wrap: wrap; /* a narrow dock wraps the align group under the styles */
   align-items: center;
   gap: 0.25rem;
   flex: 1;
+  min-width: 0;
 }
 .text-panel__spacer {
   flex: 1;
+}
+/* Alignment wraps as one unit, never split across lines. */
+.text-panel__btn-group {
+  display: flex;
+  gap: 0.25rem;
 }
 
 .text-panel__divider {

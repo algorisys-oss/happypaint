@@ -31,48 +31,82 @@ import {
   textState,
 } from '../../state/text-store';
 import { setTextPanelOpen } from '../../state/tool-store';
+import { createFloatDrag } from '../../utils/float-drag';
+import {
+  applyPanelDrop,
+  FLOAT_RESIZE,
+  floatHome,
+  panelDropPreview,
+  panelSizeStyle,
+  registerFloatPositioner,
+  setDockPreview,
+  setPanelSize,
+} from '../../state/dock-store';
+import { FloatResizeHandles } from '../dock/float-resize-handles';
+import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { currentHex, setHex } from '../../state/color-store';
 import './text-panel.css';
 
+// Module scope, like every dockable panel: docking re-mounts the component
+// and the drag has to outlive that.
+let textPanelEl: HTMLElement | undefined;
+export const setTextPanelEl = (el: HTMLElement): void => {
+  textPanelEl = el;
+};
+
+const POS_KEY = 'happypaint:text-panel-pos';
+
+/** Saved floating spot, or null = the default (centred above the bottom bar, in CSS). */
+function loadPos(): { x: number; y: number } | null {
+  try {
+    const raw = localStorage.getItem(POS_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as { x: number; y: number };
+      if (typeof p?.x === 'number' && typeof p?.y === 'number') return p;
+    }
+  } catch {
+    /* non-fatal — the panel just opens at its default spot */
+  }
+  return null;
+}
+
+const [panelPos, setPanelPosSignal] = createSignal(loadPos());
+function setPanelPos(p: { x: number; y: number }): void {
+  setPanelPosSignal(p);
+  try {
+    localStorage.setItem(POS_KEY, JSON.stringify(p));
+  } catch {
+    /* non-fatal */
+  }
+}
+// A floating group dissolving down to this panel floats it where the group was.
+registerFloatPositioner('text', (p) => setPanelPos(p));
+
+export const textDrag = createFloatDrag(
+  () => textPanelEl,
+  (p) => {
+    floatHome('text'); // leave a dock or a floating group first
+    setPanelPos(p);
+  },
+  {
+    onMove: (e) => setDockPreview(panelDropPreview(e, textPanelEl)),
+    onDrop: (e) => {
+      setDockPreview(null);
+      applyPanelDrop('text', e, textPanelEl);
+    },
+  },
+);
+
 /**
- * TextPanel — floating, draggable options for the Text tool: font (built-in +
- * custom), size, weight/style, alignment, spacing, and custom-font management
- * (upload a file or load a web font by URL). Shown while the Text tool is active.
+ * TextPanelBody — the Text tool's options: font (built-in + custom), size,
+ * weight/style, alignment, spacing, colours, balloon, outline, and custom-font
+ * management (upload a file or load a web font by URL). Hosted by its own
+ * floating window (shown under the Text tool) or, once docked, by a side dock
+ * or panel group — where it stays shown under every tool (round 36).
  */
-const TextPanel: Component = () => {
-  const [pos, setPos] = createSignal<{ x: number; y: number } | null>(null);
+export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
   const [urlName, setUrlName] = createSignal('');
   const [url, setUrl] = createSignal('');
-  let panelEl: HTMLDivElement | undefined;
-  let off = { x: 0, y: 0 };
-  let dragging = false;
-
-  const onDown = (e: PointerEvent) => {
-    if ((e.target as HTMLElement).closest('input,select,button')) return;
-    e.preventDefault();
-    const r = panelEl!.getBoundingClientRect();
-    off = { x: e.clientX - r.left, y: e.clientY - r.top };
-    setPos({ x: r.left, y: r.top });
-    dragging = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const onMove = (e: PointerEvent) => {
-    if (!dragging) return;
-    const w = panelEl?.offsetWidth ?? 0;
-    const h = panelEl?.offsetHeight ?? 0;
-    setPos({
-      x: Math.max(4, Math.min(window.innerWidth - w - 4, e.clientX - off.x)),
-      y: Math.max(4, Math.min(window.innerHeight - h - 4, e.clientY - off.y)),
-    });
-  };
-  const onUp = (e: PointerEvent) => {
-    dragging = false;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      /* already released */
-    }
-  };
 
   const s = () => textState.style;
   /**
@@ -137,321 +171,353 @@ const TextPanel: Component = () => {
   };
 
   return (
-    <div
-      ref={panelEl}
-      class="text-panel"
-      classList={{ 'text-panel--moved': !!pos() }}
-      style={pos() ? { left: `${pos()!.x}px`, top: `${pos()!.y}px` } : undefined}
-      role="dialog"
-      aria-label="Text options"
-    >
-      <div class="text-panel__title" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp}>
-        <GripHorizontal size={15} class="text-panel__grip" />
-        Text
-        <button
-          type="button"
-          class="text-panel__close"
-          aria-label="Close text options"
-          title="Close (re-select the Text tool to reopen)"
-          onClick={() => setTextPanelOpen(false)}
-        >
-          <X size={15} />
-        </button>
-      </div>
-
-      <label class="text-panel__row">
-        <span class="text-panel__label">Font</span>
-        <select
-          class="brush-panel__select"
-          value={s().fontFamily}
-          onChange={(e) => setFontFamily(e.currentTarget.value)}
-        >
-          <For each={allFonts()}>{(f) => <option value={f.family}>{f.label}</option>}</For>
-        </select>
-      </label>
-
-      <label class="text-panel__row">
-        <span class="text-panel__label">Size</span>
-        <input
-          type="range"
-          min="6"
-          max="400"
-          value={Math.round(s().fontSizePx)}
-          onInput={(e) => setFontSize(Number(e.currentTarget.value))}
-        />
-        <input
-          type="number"
-          class="text-panel__num"
-          min="6"
-          max="1000"
-          value={Math.round(s().fontSizePx)}
-          onInput={(e) => setFontSize(Number(e.currentTarget.value))}
-        />
-      </label>
-
-      <div class="text-panel__row">
-        <span class="text-panel__label">Style</span>
-        <div class="text-panel__btns">
+    <>
+      <div
+        class="text-panel__title panel-title"
+        onPointerDown={textDrag.down}
+        onDblClick={onFloatTitleDblClick('text', () => !props.docked)}
+      >
+        <GripHorizontal size={15} class="text-panel__grip panel-title__grip" />
+        <span class="panel-title__name">Text</span>
+        <div class="text-panel__title-actions">
+          <Show when={!props.docked}>
+            <FloatCollapseButton id="text" />
+          </Show>
           <button
-            class="button button--icon"
-            classList={{ 'is-active': s().bold }}
-            data-tip="Bold"
-            aria-label="Bold"
-            onClick={() => setBold(!s().bold)}
+            type="button"
+            class="text-panel__close panel-title__close"
+            aria-label="Close text options"
+            title="Close (re-select the Text tool or View ▸ Text to reopen)"
+            onClick={() => setTextPanelOpen(false)}
           >
-            <BoldIcon size={16} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': s().italic }}
-            data-tip="Italic"
-            aria-label="Italic"
-            onClick={() => setItalic(!s().italic)}
-          >
-            <ItalicIcon size={16} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': !!s().underline }}
-            data-tip="Underline"
-            aria-label="Underline"
-            onClick={() => setUnderline(!s().underline)}
-          >
-            <UnderlineIcon size={16} />
-          </button>
-          <span class="text-panel__spacer" />
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': s().align === 'left' }}
-            aria-label="Align left"
-            onClick={() => setTextAlign('left')}
-          >
-            <AlignLeft size={16} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': s().align === 'center' }}
-            aria-label="Align center"
-            onClick={() => setTextAlign('center')}
-          >
-            <AlignCenter size={16} />
-          </button>
-          <button
-            class="button button--icon"
-            classList={{ 'is-active': s().align === 'right' }}
-            aria-label="Align right"
-            onClick={() => setTextAlign('right')}
-          >
-            <AlignRight size={16} />
+            <X size={15} />
           </button>
         </div>
       </div>
 
-      <label class="text-panel__row">
-        <span class="text-panel__label">Line</span>
-        <input
-          type="range"
-          min="50"
-          max="300"
-          value={Math.round(s().lineHeight * 100)}
-          onInput={(e) => setLineHeight(Number(e.currentTarget.value) / 100)}
-        />
-        <input
-          type="number"
-          class="text-panel__num"
-          min="0.5"
-          max="3"
-          step="0.05"
-          aria-label="Line height"
-          value={Math.round(s().lineHeight * 100) / 100}
-          onInput={(e) => typedNumber(e.currentTarget.value, setLineHeight)}
-        />
-      </label>
+      <div class="text-panel__body" data-testid="text-panel-body">
+        <label class="text-panel__row">
+          <span class="text-panel__label">Font</span>
+          <select
+            class="brush-panel__select"
+            value={s().fontFamily}
+            onChange={(e) => setFontFamily(e.currentTarget.value)}
+          >
+            <For each={allFonts()}>{(f) => <option value={f.family}>{f.label}</option>}</For>
+          </select>
+        </label>
 
-      <label class="text-panel__row">
-        <span class="text-panel__label">Spacing</span>
-        <input
-          type="range"
-          min="-10"
-          max="40"
-          value={Math.round(s().letterSpacing)}
-          onInput={(e) => setLetterSpacing(Number(e.currentTarget.value))}
-        />
-        {/* The field takes the store's full range; the slider keeps the common one. */}
-        <input
-          type="number"
-          class="text-panel__num"
-          min="-20"
-          max="80"
-          aria-label="Letter spacing"
-          value={Math.round(s().letterSpacing)}
-          onInput={(e) => typedNumber(e.currentTarget.value, setLetterSpacing)}
-        />
-      </label>
-
-      <div class="text-panel__row" data-tip="Foreground (fill) and an optional background block behind the text.">
-        <span class="text-panel__label">Colour</span>
-        <input
-          type="color"
-          class="text-panel__color"
-          value={currentHex()}
-          onInput={(e) => setHex(e.currentTarget.value)}
-          aria-label="Text colour (foreground)"
-          data-tip="Foreground (fill)"
-        />
-        <span class="text-panel__color-sep">BG</span>
-        <input
-          type="color"
-          class="text-panel__color"
-          value={s().bgColor ?? '#ffeb3b'}
-          onInput={(e) => applyBg(e.currentTarget.value)}
-          onChange={(e) => applyBg(e.currentTarget.value)}
-          aria-label="Text background colour"
-          data-tip="Background block"
-        />
-        <button
-          class="button button--ghost"
-          classList={{ 'is-active': !s().bgColor }}
-          aria-label="No text background (transparent)"
-          onClick={() => setTextBgColor(undefined)}
-        >
-          None
-        </button>
-      </div>
-
-      {/* Speech balloon (docs/manga-spec.md P3). Mutually exclusive with the
-          background block in the UI — a balloon IS a background block with a
-          shape — so picking one clears the other. */}
-      <div class="text-panel__row" data-tip="Speech balloon around the text">
-        <span class="text-panel__label">Balloon</span>
-        <select
-          value={s().balloon?.shape ?? 'none'}
-          aria-label="Balloon shape"
-          onChange={(e) => {
-            const v = e.currentTarget.value;
-            if (v === 'none') setTextBalloon(undefined);
-            else {
-              setTextBgColor(undefined);
-              patchTextBalloon({ shape: v as BalloonShape });
-            }
-          }}
-        >
-          <option value="none">None</option>
-          <option value="oval">Speech</option>
-          <option value="rounded">Rounded</option>
-          <option value="burst">Shout</option>
-          <option value="cloud">Thought</option>
-        </select>
-        <Show when={s().balloon}>
-          <input
-            type="color"
-            class="text-panel__color"
-            value={s().balloon?.fill ?? '#ffffff'}
-            onInput={(e) => patchTextBalloon({ fill: e.currentTarget.value })}
-            aria-label="Balloon fill colour"
-            data-tip="Balloon fill"
-          />
-          <input
-            type="color"
-            class="text-panel__color"
-            value={s().balloon?.stroke ?? '#000000'}
-            onInput={(e) => patchTextBalloon({ stroke: e.currentTarget.value })}
-            aria-label="Balloon outline colour"
-            data-tip="Balloon outline"
-          />
-        </Show>
-      </div>
-
-      <Show when={s().balloon}>
-        <label class="text-panel__row" data-tip="Tail direction — drag to point the balloon at whoever is speaking">
-          <span class="text-panel__label">Tail</span>
+        <label class="text-panel__row">
+          <span class="text-panel__label">Size</span>
           <input
             type="range"
-            min="0"
-            max="360"
-            value={Math.round(tailAngle())}
-            onInput={(e) => setTailFromAngle(Number(e.currentTarget.value))}
-            aria-label="Balloon tail direction"
+            min="6"
+            max="400"
+            value={Math.round(s().fontSizePx)}
+            onInput={(e) => setFontSize(Number(e.currentTarget.value))}
+          />
+          <input
+            type="number"
+            class="text-panel__num"
+            min="6"
+            max="1000"
+            value={Math.round(s().fontSizePx)}
+            onInput={(e) => setFontSize(Number(e.currentTarget.value))}
+          />
+        </label>
+
+        <div class="text-panel__row">
+          <span class="text-panel__label">Style</span>
+          <div class="text-panel__btns">
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': s().bold }}
+              data-tip="Bold"
+              aria-label="Bold"
+              onClick={() => setBold(!s().bold)}
+            >
+              <BoldIcon size={16} />
+            </button>
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': s().italic }}
+              data-tip="Italic"
+              aria-label="Italic"
+              onClick={() => setItalic(!s().italic)}
+            >
+              <ItalicIcon size={16} />
+            </button>
+            <button
+              class="button button--icon"
+              classList={{ 'is-active': !!s().underline }}
+              data-tip="Underline"
+              aria-label="Underline"
+              onClick={() => setUnderline(!s().underline)}
+            >
+              <UnderlineIcon size={16} />
+            </button>
+            <span class="text-panel__spacer" />
+            <span class="text-panel__btn-group">
+              <button
+                class="button button--icon"
+                classList={{ 'is-active': s().align === 'left' }}
+                aria-label="Align left"
+                onClick={() => setTextAlign('left')}
+              >
+                <AlignLeft size={16} />
+              </button>
+              <button
+                class="button button--icon"
+                classList={{ 'is-active': s().align === 'center' }}
+                aria-label="Align center"
+                onClick={() => setTextAlign('center')}
+              >
+                <AlignCenter size={16} />
+              </button>
+              <button
+                class="button button--icon"
+                classList={{ 'is-active': s().align === 'right' }}
+                aria-label="Align right"
+                onClick={() => setTextAlign('right')}
+              >
+                <AlignRight size={16} />
+              </button>
+            </span>
+          </div>
+        </div>
+
+        <label class="text-panel__row">
+          <span class="text-panel__label">Line</span>
+          <input
+            type="range"
+            min="50"
+            max="300"
+            value={Math.round(s().lineHeight * 100)}
+            onInput={(e) => setLineHeight(Number(e.currentTarget.value) / 100)}
+          />
+          <input
+            type="number"
+            class="text-panel__num"
+            min="0.5"
+            max="3"
+            step="0.05"
+            aria-label="Line height"
+            value={Math.round(s().lineHeight * 100) / 100}
+            onInput={(e) => typedNumber(e.currentTarget.value, setLineHeight)}
+          />
+        </label>
+
+        <label class="text-panel__row">
+          <span class="text-panel__label">Spacing</span>
+          <input
+            type="range"
+            min="-10"
+            max="40"
+            value={Math.round(s().letterSpacing)}
+            onInput={(e) => setLetterSpacing(Number(e.currentTarget.value))}
+          />
+          {/* The field takes the store's full range; the slider keeps the common one. */}
+          <input
+            type="number"
+            class="text-panel__num"
+            min="-20"
+            max="80"
+            aria-label="Letter spacing"
+            value={Math.round(s().letterSpacing)}
+            onInput={(e) => typedNumber(e.currentTarget.value, setLetterSpacing)}
+          />
+        </label>
+
+        <div class="text-panel__row" data-tip="Foreground (fill) and an optional background block behind the text.">
+          <span class="text-panel__label">Colour</span>
+          <input
+            type="color"
+            class="text-panel__color"
+            value={currentHex()}
+            onInput={(e) => setHex(e.currentTarget.value)}
+            aria-label="Text colour (foreground)"
+            data-tip="Foreground (fill)"
+          />
+          <span class="text-panel__color-sep">BG</span>
+          <input
+            type="color"
+            class="text-panel__color"
+            value={s().bgColor ?? '#ffeb3b'}
+            onInput={(e) => applyBg(e.currentTarget.value)}
+            onChange={(e) => applyBg(e.currentTarget.value)}
+            aria-label="Text background colour"
+            data-tip="Background block"
           />
           <button
             class="button button--ghost"
-            classList={{ 'is-active': !s().balloon?.tail }}
-            aria-label="No balloon tail"
-            onClick={() => patchTextBalloon({ tail: undefined })}
+            classList={{ 'is-active': !s().bgColor }}
+            aria-label="No text background (transparent)"
+            onClick={() => setTextBgColor(undefined)}
           >
             None
           </button>
-        </label>
-      </Show>
-
-      <label class="text-panel__row" data-tip="Outline (stroke) around the glyphs — width in px; 0 = none">
-        <span class="text-panel__label">Outline</span>
-        <input
-          type="range"
-          min="0"
-          max="20"
-          value={Math.round(s().outlineWidth ?? 0)}
-          onInput={(e) => setOutlineWidth(Number(e.currentTarget.value))}
-        />
-        <input
-          type="color"
-          class="text-panel__color"
-          value={s().outlineColor ?? '#000000'}
-          onInput={(e) => setOutlineColor(e.currentTarget.value)}
-          aria-label="Outline colour"
-        />
-      </label>
-
-      <div class="text-panel__divider" />
-
-      <div class="text-panel__row">
-        <button class="button button--ghost text-panel__add" onClick={pickFontFile}>
-          <Plus size={14} /> Upload font file
-        </button>
-      </div>
-      <div class="text-panel__url">
-        <input
-          class="text-panel__input"
-          placeholder="Font name"
-          value={urlName()}
-          onInput={(e) => setUrlName(e.currentTarget.value)}
-        />
-        <input
-          class="text-panel__input"
-          placeholder="Font / Google Fonts URL"
-          value={url()}
-          onInput={(e) => setUrl(e.currentTarget.value)}
-        />
-        <button class="button button--ghost" onClick={() => void addUrlFont()}>
-          Add
-        </button>
-      </div>
-
-      <Show when={textState.customFonts.length > 0}>
-        <div class="text-panel__fonts">
-          <For each={textState.customFonts}>
-            {(f) => (
-              <div class="text-panel__font">
-                <span style={{ 'font-family': f.family }}>{f.label}</span>
-                <button
-                  class="button button--icon button--bare"
-                  aria-label={`Remove ${f.label}`}
-                  onClick={() => removeCustomFont(f.family)}
-                >
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            )}
-          </For>
         </div>
-      </Show>
 
-      <p class="text-panel__hint">
-        Click the canvas to place text. Esc cancels · ⌘/Ctrl+Enter commits. Re-edit
-        by selecting a text layer and clicking with the Text tool.
-      </p>
-    </div>
+        {/* Speech balloon (docs/manga-spec.md P3). Mutually exclusive with the
+            background block in the UI — a balloon IS a background block with a
+            shape — so picking one clears the other. */}
+        <div class="text-panel__row" data-tip="Speech balloon around the text">
+          <span class="text-panel__label">Balloon</span>
+          <select
+            value={s().balloon?.shape ?? 'none'}
+            aria-label="Balloon shape"
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              if (v === 'none') setTextBalloon(undefined);
+              else {
+                setTextBgColor(undefined);
+                patchTextBalloon({ shape: v as BalloonShape });
+              }
+            }}
+          >
+            <option value="none">None</option>
+            <option value="oval">Speech</option>
+            <option value="rounded">Rounded</option>
+            <option value="burst">Shout</option>
+            <option value="cloud">Thought</option>
+          </select>
+          <Show when={s().balloon}>
+            <input
+              type="color"
+              class="text-panel__color"
+              value={s().balloon?.fill ?? '#ffffff'}
+              onInput={(e) => patchTextBalloon({ fill: e.currentTarget.value })}
+              aria-label="Balloon fill colour"
+              data-tip="Balloon fill"
+            />
+            <input
+              type="color"
+              class="text-panel__color"
+              value={s().balloon?.stroke ?? '#000000'}
+              onInput={(e) => patchTextBalloon({ stroke: e.currentTarget.value })}
+              aria-label="Balloon outline colour"
+              data-tip="Balloon outline"
+            />
+          </Show>
+        </div>
+
+        <Show when={s().balloon}>
+          <label class="text-panel__row" data-tip="Tail direction — drag to point the balloon at whoever is speaking">
+            <span class="text-panel__label">Tail</span>
+            <input
+              type="range"
+              min="0"
+              max="360"
+              value={Math.round(tailAngle())}
+              onInput={(e) => setTailFromAngle(Number(e.currentTarget.value))}
+              aria-label="Balloon tail direction"
+            />
+            <button
+              class="button button--ghost"
+              classList={{ 'is-active': !s().balloon?.tail }}
+              aria-label="No balloon tail"
+              onClick={() => patchTextBalloon({ tail: undefined })}
+            >
+              None
+            </button>
+          </label>
+        </Show>
+
+        <label class="text-panel__row" data-tip="Outline (stroke) around the glyphs — width in px; 0 = none">
+          <span class="text-panel__label">Outline</span>
+          <input
+            type="range"
+            min="0"
+            max="20"
+            value={Math.round(s().outlineWidth ?? 0)}
+            onInput={(e) => setOutlineWidth(Number(e.currentTarget.value))}
+          />
+          <input
+            type="color"
+            class="text-panel__color"
+            value={s().outlineColor ?? '#000000'}
+            onInput={(e) => setOutlineColor(e.currentTarget.value)}
+            aria-label="Outline colour"
+          />
+        </label>
+
+        <div class="text-panel__divider" />
+
+        <div class="text-panel__row">
+          <button class="button button--ghost text-panel__add" onClick={pickFontFile}>
+            <Plus size={14} /> Upload font file
+          </button>
+        </div>
+        <div class="text-panel__url">
+          <input
+            class="text-panel__input"
+            placeholder="Font name"
+            value={urlName()}
+            onInput={(e) => setUrlName(e.currentTarget.value)}
+          />
+          <input
+            class="text-panel__input"
+            placeholder="Font / Google Fonts URL"
+            value={url()}
+            onInput={(e) => setUrl(e.currentTarget.value)}
+          />
+          <button class="button button--ghost" onClick={() => void addUrlFont()}>
+            Add
+          </button>
+        </div>
+
+        <Show when={textState.customFonts.length > 0}>
+          <div class="text-panel__fonts">
+            <For each={textState.customFonts}>
+              {(f) => (
+                <div class="text-panel__font">
+                  <span style={{ 'font-family': f.family }}>{f.label}</span>
+                  <button
+                    class="button button--icon button--bare"
+                    aria-label={`Remove ${f.label}`}
+                    onClick={() => removeCustomFont(f.family)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+
+        <p class="text-panel__hint">
+          Click the canvas to place text. Esc cancels · ⌘/Ctrl+Enter commits. Re-edit
+          by selecting a text layer and clicking with the Text tool.
+        </p>
+      </div>
+    </>
   );
 };
+
+/** The floating window (placement 'home'/'float'); docked form lives in DockZone. */
+const TextPanel: Component = () => (
+  <div
+    ref={setTextPanelEl}
+    class="text-panel"
+    data-float-panel="text"
+    classList={{ 'text-panel--moved': !!panelPos(), ...floatCollapsedClass('text', true), ...floatDropClass('text') }}
+    style={{
+      ...(panelPos() ? { left: `${panelPos()!.x}px`, top: `${panelPos()!.y}px` } : {}),
+      ...panelSizeStyle('text'),
+    }}
+    role="dialog"
+    aria-label="Text options"
+  >
+    <TextPanelBody />
+    <FloatResizeHandles
+      getEl={() => textPanelEl}
+      min={FLOAT_RESIZE.text.min}
+      onResize={(r) => {
+        setPanelPos({ x: r.x, y: r.y });
+        setPanelSize('text', { w: r.w, h: r.h });
+      }}
+    />
+  </div>
+);
 
 export default TextPanel;

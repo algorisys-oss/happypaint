@@ -23,7 +23,7 @@ import {
   toggleTheme,
   toggleToolbarOrientation,
 } from '../../state/ui-store';
-import { setTool, setTextPanelOpen } from '../../state/tool-store';
+import { setTool, setTextPanelOpen, toggleTextPanel } from '../../state/tool-store';
 import {
   toggleGuidesEditing,
   toggleMeasuring,
@@ -567,6 +567,9 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   });
   add('panel:align', 'Transform & align panel', 'PANELS', () => toggleAlignPanel(), {
     keywords: ['align layers', 'center layer', 'distribute spacing', 'exact position size', 'width height pixels', 'rotation angle', 'align distribute'],
+  });
+  add('panel:text', 'Text options panel', 'PANELS', () => toggleTextPanel(), {
+    keywords: ['font', 'typography', 'character panel', 'dock text panel'],
   });
   add('panel:palettes', 'Palette manager', 'PANELS', () => togglePalettes(), {
     keywords: ['color swatches', 'saved colors'],

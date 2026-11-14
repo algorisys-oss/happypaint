@@ -7,7 +7,9 @@ import { refDrag, ReferenceBody, setRefPanelEl } from '../reference-window/refer
 import { palDrag, PalettePanelBody, setPalettePanelEl } from '../palette-panel/palette-panel';
 import { alignDrag, AlignPanelBody, setAlignPanelEl } from '../align-panel/align-panel';
 import { propertiesDrag, PropertiesPanelBody, setPropertiesPanelEl } from '../properties-panel/properties-panel';
+import { setTextPanelEl, textDrag, TextPanelBody } from '../text-panel/text-panel';
 import type { DockPanelId } from '../../state/dock-store';
+import { setTextPanelOpen, toolState } from '../../state/tool-store';
 import {
   setBrushPanelOpen,
   setLayersPanelOpen,
@@ -37,6 +39,7 @@ export const PANEL_LABEL: Record<DockPanelId, string> = {
   palettes: 'Palettes',
   align: 'Transform & Align',
   properties: 'Properties',
+  text: 'Text',
 };
 
 /** Each panel's own tear-off drag, so a tab drags exactly like its title bar. */
@@ -49,6 +52,7 @@ export const PANEL_DRAG: Record<DockPanelId, { begin: (e: PointerEvent) => void 
   palettes: palDrag,
   align: alignDrag,
   properties: propertiesDrag,
+  text: textDrag,
 };
 
 /** Closing a panel from its tab — the counterpart of `isOpen` below. */
@@ -61,6 +65,7 @@ export const CLOSE_PANEL: Record<DockPanelId, () => void> = {
   palettes: () => togglePalettes(false),
   align: () => toggleAlignPanel(false),
   properties: () => togglePropertiesPanel(false),
+  text: () => setTextPanelOpen(false),
 };
 
 // A Record, not a ternary chain: the chain's last branch was a fallback, so a
@@ -74,6 +79,8 @@ export const PANEL_OPEN: Record<DockPanelId, () => boolean> = {
   palettes: () => uiState.palettesOpen,
   align: () => uiState.alignOpen,
   properties: () => uiState.propertiesOpen,
+  // Under any tool once docked: setTool leaves a docked panel's flag alone.
+  text: () => toolState.textPanelOpen,
 };
 export const isPanelOpen = (id: DockPanelId): boolean => PANEL_OPEN[id]();
 
@@ -116,6 +123,11 @@ export const DockedPanelBody: Component<{ id: DockPanelId }> = (props) => (
     <Show when={props.id === 'properties'}>
       <div ref={setPropertiesPanelEl} class="properties-panel--docked">
         <PropertiesPanelBody docked />
+      </div>
+    </Show>
+    <Show when={props.id === 'text'}>
+      <div ref={setTextPanelEl} class="text-panel--docked">
+        <TextPanelBody docked />
       </div>
     </Show>
   </>

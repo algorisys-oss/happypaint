@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.210.0',
+    date: '2026-11-14',
+    title: 'Dock the Text panel',
+    items: [
+      'Drag the Text panel to the left or right edge to dock it, or group it with other panels.',
+      'Once docked it stays open while you switch tools, so font and size are always one click away.',
+      'Show or hide it any time from View ▸ Text.',
+    ],
+  },
+  {
     version: '0.209.1',
     date: '2026-11-14',
     title: 'Balloons and text backgrounds that stick',

@@ -5,6 +5,7 @@ import type { ShapeKind } from '../engine/stroke/shape-tool';
 import type { SelMode } from '../engine/selection/selection';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
+import { hostedElsewhere } from './dock-store';
 
 /**
  * Tool store — which tool is active plus tool-specific settings that don't
@@ -131,8 +132,9 @@ const [state, setState] = createStore<{
   /** The text object currently showing the per-object transform box (Text tool).
    *  Null = none selected. Cleared when leaving the Text tool. */
   activeText: { layerId: string; objIndex: number } | null;
-  /** Whether the floating Text options panel is shown. The user can close it to
-   *  clear the canvas; re-selecting the Text tool re-opens it. */
+  /** Whether the Text options panel is shown. Floating, it lives under the Text
+   *  tool (closed on every tool switch; re-selecting Text re-opens it). Docked
+   *  or grouped it stays shown under every tool (`textPanelPinned`). */
   textPanelOpen: boolean;
   /** Pen tool: persistent "clock method" 45° constrain toggle — the keyboard-free
    *  stand-in for Shift (also reachable by holding a second finger while dragging). */
@@ -229,7 +231,10 @@ export function setTool(tool: Tool): void {
   // programmatic path — doc open / workspace restore / replay, and SPA
   // gallery→editor navigation that keeps this store in memory — lands with the
   // panel closed instead of inheriting a stale open state.
-  setState('textPanelOpen', false);
+  // Exception (artist feedback round 36): a Text panel the artist DOCKED (side
+  // dock or panel group) is workspace furniture, like Photoshop's Character
+  // panel — it stays shown under every tool, and only its ✕ closes it.
+  if (!textPanelPinned()) setState('textPanelOpen', false);
   recordUiAction('tool.set', tool);
 }
 
@@ -260,9 +265,22 @@ export function oneShotEyedropperPending(): boolean {
   return eyedropReturn !== null && state.tool === 'eyedropper';
 }
 
-/** Show/hide the floating Text options panel (without leaving the Text tool). */
+/** Show/hide the Text options panel (without leaving the Text tool). */
 export function setTextPanelOpen(open: boolean): void {
   setState('textPanelOpen', open);
+}
+
+/** Flip the Text options panel (View menu / command palette). */
+export function toggleTextPanel(open?: boolean): void {
+  setState('textPanelOpen', (cur) => open ?? !cur);
+}
+
+/**
+ * Is the Text panel docked (a side dock or a floating panel group)? Then it
+ * outlives tool switches; a lone floating Text panel belongs to the Text tool.
+ */
+export function textPanelPinned(): boolean {
+  return hostedElsewhere('text');
 }
 
 /** Select (or clear) the text object that shows the per-object transform box. */

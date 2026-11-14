@@ -318,8 +318,8 @@ const Docs: Component = () => {
             </li>
             <li>
               <strong>Dockable panels</strong> — drag the <em>Layers</em>,{' '}
-              <em>Brush</em>, <em>Brushes &amp; presets</em>, <em>Reference</em>,
-              or <em>Color</em> panel by its title bar to tear it off into a
+              <em>Brush</em>, <em>Brushes &amp; presets</em>, <em>Reference</em>,{' '}
+              <em>Color</em> or <em>Text</em> panel by its title bar to tear it off into a
               floating window, or drop it at the{' '}
               <strong>left or right edge</strong> to dock it there
               (Photoshop/Krita style). A docked color palette stays open while
@@ -1436,9 +1436,13 @@ const Docs: Component = () => {
             — a dedicated, non-raster layer kind. Text stays{' '}
             <strong>editable and resolution-independent</strong> until you
             rasterize it. Set font, size, colour, alignment, bold/italic, outline,
-            background, line height and letter spacing in the floating Text panel;
+            background, line height and letter spacing in the Text panel;
             size, line height and letter spacing take a typed number as well as
-            the slider. With a text object selected, every change applies to it
+            the slider. The Text panel floats over the canvas while the Text tool
+            is active; drag its title to the left or right edge to{' '}
+            <strong>dock</strong> it, and a docked Text panel stays shown under
+            every tool, like Photoshop's Character panel (its ✕, or{' '}
+            <em>View ▸ Text</em>, hides it). With a text object selected, every change applies to it
             straight away. Commit with ⌘/Ctrl+Enter or by clicking away; Esc cancels.
           </p>
           <PropTable

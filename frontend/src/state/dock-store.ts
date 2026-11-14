@@ -27,7 +27,7 @@ import {
 
 // Order breaks ties when docked panels have no saved order: 'properties' right
 // after 'layers' puts it under Layers in the right dock, as in Photoshop.
-export const DOCK_PANEL_IDS = ['layers', 'properties', 'brush', 'library', 'reference', 'color', 'palettes', 'align'] as const;
+export const DOCK_PANEL_IDS = ['layers', 'properties', 'brush', 'library', 'reference', 'color', 'palettes', 'align', 'text'] as const;
 export type DockPanelId = (typeof DOCK_PANEL_IDS)[number];
 export type DockSide = 'left' | 'right';
 
@@ -61,6 +61,7 @@ export interface Layout {
   palettes: Placement;
   align: Placement;
   properties: Placement;
+  text: Placement;
   width: Record<DockSide, number>;
   /** Vertical order of panels within each side dock (top → bottom). */
   order: Record<DockSide, DockPanelId[]>;
@@ -114,6 +115,7 @@ export const FLOAT_RESIZE: Record<DockPanelId, { min: Size; axes: 'both' | 'x' }
   palettes: { min: { w: 220, h: 180 }, axes: 'both' },
   align: { min: { w: 200, h: 160 }, axes: 'both' },
   properties: { min: { w: 220, h: 160 }, axes: 'both' },
+  text: { min: { w: 240, h: 160 }, axes: 'both' },
 };
 
 const DEFAULTS: Layout = {
@@ -125,12 +127,13 @@ const DEFAULTS: Layout = {
   palettes: { kind: 'home' }, // its floating window (palette-panel pos)
   align: { kind: 'home' }, // its floating window, until docked
   properties: { kind: 'dock', side: 'right' }, // under Layers, as in Photoshop (closed until used)
+  text: { kind: 'home' }, // its floating window over the canvas, shown under the Text tool
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
   order: { left: [], right: [] },
-  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1, properties: 1 },
-  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
-  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
-  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false },
+  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1, properties: 1, text: 1 },
+  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false },
+  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false },
+  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false },
   toolsDock: 'left', // pinned as a rail by default (2026-10-10); null = floating
   tabbed: { left: false, right: false },
   activeTab: { left: null, right: null },

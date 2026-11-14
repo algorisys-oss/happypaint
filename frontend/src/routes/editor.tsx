@@ -69,7 +69,7 @@ import RecordingsDialog from '../components/recordings/recordings-dialog';
 import ReplayBar from '../components/recordings/replay-bar';
 import { viewportState } from '../state/viewport-store';
 import { applyStoredGuides } from '../state/guides-store';
-import { setTool, toolState } from '../state/tool-store';
+import { setTextPanelOpen, setTool, textPanelPinned, toolState } from '../state/tool-store';
 import type { Tool } from '../state/tool-store';
 import {
   applyBrush,
@@ -497,6 +497,9 @@ const Editor: Component = () => {
     if (placement('palettes').kind !== 'home' && panelOpenSaved('palettes')) togglePalettes(true);
     if (placement('align').kind !== 'home' && panelOpenSaved('align')) toggleAlignPanel(true);
     if (placement('properties').kind !== 'home' && panelOpenSaved('properties')) togglePropertiesPanel(true);
+    // Only a docked/grouped Text panel is furniture; a floating one belongs to
+    // the Text tool and opens on an explicit Text gesture (test-text-panel-restore).
+    if (textPanelPinned() && panelOpenSaved('text')) setTextPanelOpen(true);
   });
   createEffect(() => savePanelOpen('layers', uiState.layersPanelOpen));
   createEffect(() => savePanelOpen('brush', uiState.brushPanelOpen));
@@ -506,6 +509,7 @@ const Editor: Component = () => {
   createEffect(() => savePanelOpen('palettes', uiState.palettesOpen));
   createEffect(() => savePanelOpen('align', uiState.alignOpen));
   createEffect(() => savePanelOpen('properties', uiState.propertiesOpen));
+  createEffect(() => savePanelOpen('text', toolState.textPanelOpen));
   // The guided tour is opt-in only (v0.176.5). It used to auto-start on the
   // first editor visit, which meant every new canvas opened behind a dimmed
   // overlay the artist had to dismiss before drawing — the one thing they came
@@ -1210,7 +1214,16 @@ const Editor: Component = () => {
                 <BrushHud />
                 <ColorDropHud />
                 <ReplayBar />
-                <Show when={toolState.tool === 'text' && toolState.textPanelOpen}>
+                {/* Floating Text panel; when docked or grouped, DockZone / the
+                    group hosts it — and it stays open under every tool (round
+                    36). Phones have no docks: there it is a bottom sheet, and
+                    only under the Text tool, where it would not cover painting. */}
+                <Show
+                  when={
+                    toolState.textPanelOpen &&
+                    (isCompact() ? toolState.tool === 'text' : rendersOwnWindow('text'))
+                  }
+                >
                   <TextPanel />
                 </Show>
                 {/* Floating reference window; when docked, DockZone hosts it. */}

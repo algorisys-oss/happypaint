@@ -31,6 +31,7 @@ const MUST_REACH: Record<string, string> = {
   Reference: 'toggleReference()',
   Animation: 'setAnimationEnabled()',
   'Transform & align': 'toggleAlignPanel()',
+  'Text panel': 'toggleTextPanel()',
   'Reset panel layout': 'resetPanelLayout()',
   Shortcuts: 'toggleHelp()',
   Theme: 'toggleTheme()',

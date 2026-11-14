@@ -7949,7 +7949,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 // Done/Cancel bar is handled explicitly (and keeps focus), so
                 // ignore it here too.
                 const rt = e.relatedTarget as HTMLElement | null;
-                if (rt && (rt.closest('.text-panel') || rt.closest('.text-editor-actions'))) return;
+                if (rt && rt.closest('.text-panel, .text-panel--docked, .text-editor-actions')) return;
                 void commitTextEditor();
               }}
             />
