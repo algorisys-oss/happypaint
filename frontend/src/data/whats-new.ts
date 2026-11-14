@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.209.1',
+    date: '2026-11-14',
+    title: 'Balloons and text backgrounds that stick',
+    items: [
+      'Speech balloons and the text background colour now apply every time, including on a selected text object, and None removes the background.',
+      'Picking a background colour replaces a balloon, and picking a balloon replaces the background, so one never hides the other.',
+      'Type exact Line and Spacing values in the Text panel, beside the sliders.',
+    ],
+  },
+  {
     version: '0.209.0',
     date: '2026-11-12',
     title: 'Exact transforms, real feather, smooth curves',

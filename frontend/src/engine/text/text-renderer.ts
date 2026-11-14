@@ -59,6 +59,16 @@ export interface BalloonSpec {
 
 export type BalloonShape = 'oval' | 'rounded' | 'burst' | 'cloud';
 
+/** Field-wise balloon equality (absent ≡ absent); key order does not matter. */
+export function sameBalloon(a: BalloonSpec | undefined, b: BalloonSpec | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return (
+    a.shape === b.shape && a.fill === b.fill && a.stroke === b.stroke &&
+    a.strokeWidth === b.strokeWidth && a.pad === b.pad &&
+    a.tail?.x === b.tail?.x && a.tail?.y === b.tail?.y && a.tail?.width === b.tail?.width
+  );
+}
+
 export interface TextSpec {
   /** The text content (may contain newlines). Always the plain mirror of
    *  `runs` when runs are present (the canonical fallback for old readers,

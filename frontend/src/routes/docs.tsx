@@ -657,7 +657,9 @@ const Docs: Component = () => {
             <strong>Tail</strong> at whoever is speaking. The balloon travels
             with the text: retype it, restyle it or rotate it and the balloon
             reflows and turns with it, because it is part of the text object
-            rather than a shape drawn behind it.
+            rather than a shape drawn behind it. A balloon and the plain{' '}
+            <strong>BG</strong> colour block are alternatives: choosing one turns
+            the other off.
             <br />
             <strong>Focus Lines</strong> and <strong>Speed Lines</strong> live at
             the bottom of the same menu — the manga effect lines. Focus lines
@@ -1434,8 +1436,10 @@ const Docs: Component = () => {
             — a dedicated, non-raster layer kind. Text stays{' '}
             <strong>editable and resolution-independent</strong> until you
             rasterize it. Set font, size, colour, alignment, bold/italic, outline,
-            background, line height and letter spacing in the floating Text panel.
-            Commit with ⌘/Ctrl+Enter or by clicking away; Esc cancels.
+            background, line height and letter spacing in the floating Text panel;
+            size, line height and letter spacing take a typed number as well as
+            the slider. With a text object selected, every change applies to it
+            straight away. Commit with ⌘/Ctrl+Enter or by clicking away; Esc cancels.
           </p>
           <PropTable
             rows={[

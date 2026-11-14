@@ -216,6 +216,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Clear the text', 'Deletes that object'],
       ['⌘/Ctrl + Enter', 'Commit · Esc cancels'],
       ['Select characters', 'Style just the selection: B · I · U · S · A− · A+ · colour · font (bar above the text)'],
+      ['BG swatch · None (Text panel)', 'A colour block behind the text, or none · replaces a balloon'],
+      ['Line · Spacing (Text panel)', 'Slider, or type an exact value in the field beside it'],
       ['Balloon row (Text panel)', 'Wrap the text in a speech balloon — Speech, Rounded, Shout (spiky) or Thought (cloud)'],
       ['Balloon fill / outline', 'Its two colours, set beside the shape'],
       ['Tail', 'Aim it at whoever is speaking; it travels with the text when you retype, restyle or rotate'],

@@ -223,7 +223,7 @@ import {
 } from '../../state/adjustments-store';
 import { createAltKey, isAltPress, releaseWasLost } from '../../input/alt-key';
 import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
-import { textObjectQuad, scaleRunSizes } from '../../engine/text/text-renderer';
+import { textObjectQuad, scaleRunSizes, sameBalloon } from '../../engine/text/text-renderer';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
@@ -490,7 +490,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       setTextStyle({
         fontFamily: s.fontFamily, fontSizePx: s.fontSizePx, align: s.align,
         lineHeight: s.lineHeight, bold: s.bold, italic: s.italic, letterSpacing: s.letterSpacing,
-        bgColor: s.bgColor, outlineWidth: s.outlineWidth, outlineColor: s.outlineColor, underline: s.underline,
+        bgColor: s.bgColor, balloon: s.balloon, outlineWidth: s.outlineWidth, outlineColor: s.outlineColor,
+        underline: s.underline,
       });
       setHex(s.color);
       setTextEdit({ x: s.x, y: s.y, layerId: hit.id, objIndex: hit.index, baseSpec: s });
@@ -532,6 +533,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       italic: spec.italic,
       letterSpacing: spec.letterSpacing,
       bgColor: spec.bgColor,
+      // The balloon too: leaving it out kept the PREVIOUS object's balloon in
+      // the panel, which the next commit then wrote onto this one (round 36).
+      balloon: spec.balloon,
       outlineWidth: spec.outlineWidth,
       outlineColor: spec.outlineColor,
       underline: spec.underline,
@@ -3174,6 +3178,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         spec.italic === s.italic &&
         spec.letterSpacing === s.letterSpacing &&
         spec.bgColor === s.bgColor &&
+        sameBalloon(spec.balloon, s.balloon) &&
         spec.outlineWidth === s.outlineWidth &&
         spec.outlineColor === s.outlineColor &&
         spec.underline === s.underline &&
@@ -3181,7 +3186,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ) {
         return;
       }
-      updateTextObject(sel.layerId, sel.objIndex, { ...spec, ...s, color: hex });
+      // bgColor / balloon are named explicitly: the store DELETES a key set to
+      // undefined, so `...s` alone never cleared them — background "None" left
+      // the old colour on the object (artist round 36).
+      updateTextObject(sel.layerId, sel.objIndex, { ...spec, ...s, bgColor: s.bgColor, balloon: s.balloon, color: hex });
     });
 
     // ── Sizing (CSS px × devicePixelRatio) ──

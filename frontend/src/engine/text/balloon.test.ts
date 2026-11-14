@@ -5,6 +5,7 @@ import {
   balloonExtraLocalPoints,
   balloonPad,
   specAabb,
+  sameBalloon,
   specFontSize,
   type BalloonSpec,
   type TextSpec,
@@ -207,5 +208,21 @@ describe('the bounds callers include the balloon', () => {
     // Growing it would move the handles on every label already out there, so
     // the balloon path is deliberately the only one that widens the quad.
     expect(bodyOf('textObjectQuad')).toMatch(/!spec\.balloon && extra\.length === 0/);
+  });
+});
+
+describe('sameBalloon (artist round 36)', () => {
+  const b: BalloonSpec = { shape: 'oval', fill: '#fff', stroke: '#000', strokeWidth: 3, tail: { x: 1, y: 2, width: 8 } };
+  test('absent equals absent, not a balloon', () => {
+    expect(sameBalloon(undefined, undefined)).toBe(true);
+    expect(sameBalloon(b, undefined)).toBe(false);
+    expect(sameBalloon(undefined, b)).toBe(false);
+  });
+  test('key order does not matter; any field change does', () => {
+    expect(sameBalloon(b, { tail: { width: 8, y: 2, x: 1 }, strokeWidth: 3, stroke: '#000', fill: '#fff', shape: 'oval' })).toBe(true);
+    expect(sameBalloon(b, { ...b, shape: 'cloud' })).toBe(false);
+    expect(sameBalloon(b, { ...b, fill: '#eee' })).toBe(false);
+    expect(sameBalloon(b, { ...b, tail: undefined })).toBe(false);
+    expect(sameBalloon(b, { ...b, tail: { x: 1, y: 3, width: 8 } })).toBe(false);
   });
 });

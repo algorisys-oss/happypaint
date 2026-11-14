@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.209.1](0.209.1.md) — Text panel: balloon and background colour apply every time; typed Line / Spacing values
 - [0.209.0](0.209.0.md) — Transform panel with exact X/Y/W/H/angle; feather fixed and Photoshop-scaled; anti-aliased ellipse/lasso selections
 - [0.208.4](0.208.4.md) — Deterministic impasto regression test (round30)
 - [0.208.3](0.208.3.md) — Merge layers that aren’t next to each other; Alt-eyedropper no longer sticks

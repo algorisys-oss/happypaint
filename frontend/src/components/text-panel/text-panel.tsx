@@ -96,6 +96,24 @@ const TextPanel: Component = () => {
     });
   };
 
+  /**
+   * Apply a background block. It clears any balloon, which draws on top of the
+   * block and hid it — the Balloon menu already clears the block the other way.
+   * Wired to `change` as well as `input`: accepting the colour the swatch
+   * already shows fires only `change`, and was never applied (round 36).
+   */
+  const applyBg = (hex: string) => {
+    if (s().balloon) setTextBalloon(undefined);
+    if (s().bgColor !== hex) setTextBgColor(hex);
+  };
+
+  /** A typed number field: ignore the empty / partial states mid-typing
+   *  instead of clamping them and rewriting what the artist is typing. */
+  const typedNumber = (raw: string, set: (v: number) => void) => {
+    const v = Number(raw);
+    if (raw.trim() !== '' && Number.isFinite(v)) set(v);
+  };
+
   const pickFontFile = () => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -238,7 +256,16 @@ const TextPanel: Component = () => {
           value={Math.round(s().lineHeight * 100)}
           onInput={(e) => setLineHeight(Number(e.currentTarget.value) / 100)}
         />
-        <span class="text-panel__val">{s().lineHeight.toFixed(2)}</span>
+        <input
+          type="number"
+          class="text-panel__num"
+          min="0.5"
+          max="3"
+          step="0.05"
+          aria-label="Line height"
+          value={Math.round(s().lineHeight * 100) / 100}
+          onInput={(e) => typedNumber(e.currentTarget.value, setLineHeight)}
+        />
       </label>
 
       <label class="text-panel__row">
@@ -250,7 +277,16 @@ const TextPanel: Component = () => {
           value={Math.round(s().letterSpacing)}
           onInput={(e) => setLetterSpacing(Number(e.currentTarget.value))}
         />
-        <span class="text-panel__val">{Math.round(s().letterSpacing)}</span>
+        {/* The field takes the store's full range; the slider keeps the common one. */}
+        <input
+          type="number"
+          class="text-panel__num"
+          min="-20"
+          max="80"
+          aria-label="Letter spacing"
+          value={Math.round(s().letterSpacing)}
+          onInput={(e) => typedNumber(e.currentTarget.value, setLetterSpacing)}
+        />
       </label>
 
       <div class="text-panel__row" data-tip="Foreground (fill) and an optional background block behind the text.">
@@ -268,7 +304,8 @@ const TextPanel: Component = () => {
           type="color"
           class="text-panel__color"
           value={s().bgColor ?? '#ffeb3b'}
-          onInput={(e) => setTextBgColor(e.currentTarget.value)}
+          onInput={(e) => applyBg(e.currentTarget.value)}
+          onChange={(e) => applyBg(e.currentTarget.value)}
           aria-label="Text background colour"
           data-tip="Background block"
         />
