@@ -64,6 +64,7 @@ const TOC = [
   ['animation', 'Animation (flipbook)'],
   ['documents', 'Documents, save & export'],
   ['settings', 'Settings & customization'],
+  ['scripting', 'Scripting API'],
   ['shortcuts', 'Shortcuts & gestures'],
 ] as const;
 
@@ -1745,6 +1746,50 @@ const Docs: Component = () => {
               { k: 'Help', v: 'Press ? (or Help ▸ Shortcuts & gestures) for the in-app shortcut & gesture reference at any time. Its Manual button opens this guide in a new tab, so you can read it beside your drawing.' },
             ]}
           />
+        </section>
+
+        <section id="scripting">
+          <h2>Scripting API</h2>
+          <p>
+            happypaint can be driven from JavaScript: the browser console, a bookmarklet, or a
+            test tool such as Playwright. The API is off by default. Turn it on by adding{' '}
+            <code>?api=1</code> to the address, before the <code>#</code>: for example{' '}
+            <code>https://www.happypaint.art/app/?api=1#/</code>. Open a drawing and{' '}
+            <code>window.happypaint</code> is there.
+          </p>
+          <p>
+            Everything it does goes through the same paths as your pen, so a scripted stroke
+            uses the current brush, shows up in the layer panel, can be undone, and is
+            autosaved. Positions and sizes are in document pixels, whatever the zoom.
+            Smoothing and the stabilizer are off for scripted strokes, so the brush follows
+            the points exactly.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'doc()', v: 'Width, height, the active layer id, and every layer (id, name, visible, opacity, blend mode, kind: layer, group, text, path or adjustment).' },
+              { k: 'brushes() / setBrush(id, {size, opacity})', v: 'List the brushes (built-in and your own) and pick one, optionally with a size and opacity. The toolbar follows.' },
+              { k: 'setColor("#rrggbb")', v: 'Set the paint colour.' },
+              { k: 'stroke(points, options)', v: 'Paint one stroke. A point is [x, y], [x, y, pressure] or {x, y, pressure, tiltX, tiltY, twist}. Pressure is 0 to 1 and defaults to 1; tiltX and tiltY are −1 to 1 (degrees of lean divided by 90); twist is in degrees. Options: color, size, opacity, erase, and simulatePressure for a natural taper at both ends. Painting switches to the Brush tool. Returns false if the active layer cannot be painted (locked, hidden, a group, text, path, or an adjustment layer without its mask selected; erasing on an alpha-locked layer) or you are in the middle of a stroke. Wet and fluid brushes (watercolour, oils, blenders and the like) are not supported yet and throw an error: pick a dry brush.' },
+              { k: 'line(x0, y0, x1, y1, options)', v: 'A straight two-point stroke.' },
+              { k: 'fill(x, y, {color, tolerance})', v: 'Flood fill from a point, like the Fill tool (its Grow setting applies). Tolerance is 0 to 1 and defaults to the Fill tool’s. Returns false outside the canvas or on a layer that cannot be filled.' },
+              { k: 'addLayer(name) / setActiveLayer(id)', v: 'Add a layer above the active one (returns its id; adding and naming is one undo step), or switch layers.' },
+              { k: 'setLayerProps(id, {name, opacity, visible, blendMode})', v: 'Change layer settings as one undo step.' },
+              { k: 'undo() / redo()', v: 'Step through history. Returns false when there is nothing to undo or redo.' },
+              { k: 'exportPng()', v: 'The flattened drawing as a PNG Blob, as File ▸ Export makes it.' },
+              { k: 'version', v: 'The app version.' },
+            ]}
+          />
+          <p>Bad arguments (a missing coordinate, an unknown brush, a malformed colour) throw an error that says what was wrong. After switching drawings, read <code>window.happypaint</code> again: it always belongs to the drawing on screen, and a reference kept from a closed drawing stops working.</p>
+          <pre>
+            <code>{`const hp = window.happypaint;
+hp.setBrush('manga-g-pen', { size: 24 });
+hp.addLayer('Waves');
+for (let i = 0; i < 5; i++) {
+  const pts = [];
+  for (let x = 100; x <= 900; x += 10) pts.push([x, 200 + i * 60 + 20 * Math.sin(x / 40)]);
+  hp.stroke(pts, { color: '#2b6cb0', simulatePressure: true });
+}`}</code>
+          </pre>
         </section>
 
         <section id="shortcuts">

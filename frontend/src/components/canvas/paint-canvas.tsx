@@ -277,6 +277,7 @@ import { registerPathOpsHandler, setPathMenuAt, type StrokePathTool } from '../.
 import CanvasScrollbars from './canvas-scrollbars';
 import { smudgeMotionOf } from '../../engine/brush/smudge-motion';
 import { randomSeed } from '../../engine/util/rng';
+import { apiEnabled, createPaintingApi, installPaintingApi } from '../../api/painting-api';
 
 /** Said when a bake or export is asked for before an imported fill pattern
  *  has decoded (it would bake as nothing). */
@@ -2302,6 +2303,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       alignLayers: (offsets) => engine.alignLayers(offsets),
       scaleImage: (w, h) => engine.scaleImage(w, h),
     });
+    // Opt-in scripting API (`?api=1`): window.happypaint, see docs/painting-api-spec.md.
+    if (apiEnabled()) onCleanup(installPaintingApi(createPaintingApi({ engine, markDirty })));
 
     // ── Autosave: debounce content/name changes; flush when tab hides ──
     let saveTimer: ReturnType<typeof setTimeout> | null = null;

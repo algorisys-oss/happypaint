@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.0',
+    date: '2026-11-18',
+    title: 'Paint from JavaScript',
+    items: [
+      'Add ?api=1 to the address and window.happypaint lets you paint from the browser console or a script.',
+      'Strokes with pressure, fills, layers, undo and PNG export, all through your real brushes.',
+      'Scripted edits undo and autosave like anything you draw by hand. See Scripting API in the manual.',
+    ],
+  },
+  {
     version: '0.210.0',
     date: '2026-11-14',
     title: 'Dock the Text panel',

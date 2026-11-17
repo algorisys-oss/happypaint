@@ -126,6 +126,18 @@
   background: var(--bg-elevated);
 }
 
+.docs__body pre {
+  margin: 0.6rem 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  overflow-x: auto;
+}
+.docs__body pre code {
+  padding: 0;
+  background: none;
+}
+
 /* ── Tables ── */
 .docs__table {
   width: 100%;
