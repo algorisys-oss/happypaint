@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.3',
+    date: '2026-11-18',
+    title: 'Behind the scenes',
+    items: [
+      'Maintenance only: a steadier test suite and refreshed developer docs. Nothing changes in how you paint.',
+    ],
+  },
+  {
     version: '0.211.2',
     date: '2026-11-18',
     title: 'Stroke Path with wet brushes',

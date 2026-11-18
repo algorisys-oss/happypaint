@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.211.3](0.211.3.md) — Steadier browser test suite and a refreshed wet-engine tutorial chapter (no app change)
 - [0.211.2](0.211.2.md) — Stroke Path paints wet and live brushes wet
 - [0.211.1](0.211.1.md) — Scripting API paints with every brush: wet and live brushes route like the pen
 - [0.211.0](0.211.0.md) — A scripting API: paint from JavaScript with `?api=1` (`window.happypaint`)
