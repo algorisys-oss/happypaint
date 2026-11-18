@@ -1524,8 +1524,20 @@ const Docs: Component = () => {
             Draw a freehand stroke with the brush or eraser and <strong>hold
             still</strong> at the end (~0.6s): the stroke snaps to a clean{' '}
             <strong>line, ellipse, rectangle or polygon</strong> (it detects
-            corners). Hold <kbd>Shift</kbd> once it has snapped to lock to 45°, a
+            corners). Hold <kbd>Shift</kbd> while you draw and hold to lock to 45°, a
             perfect circle, or a square.
+          </p>
+          <p>
+            <strong>Keep the pen down and you can keep going.</strong> Once it
+            has snapped, drag on without lifting: a line’s end follows the pen,
+            so you can lengthen it or swing it to a new angle in the same
+            gesture, and a closed shape grows, shrinks and turns about its
+            centre as you pull away from it or around it. <kbd>Shift</kbd> (or
+            a second finger resting on the canvas) locks the line to 45° and
+            the turn to 15° steps. A small wobble right after the snap is
+            ignored, so holding still and lifting leaves the shape exactly as
+            it snapped. Lift when it looks right; the handles are still there
+            afterwards.
           </p>
           <p>
             It has to recognise what you drew, so it has limits the Shape tool
@@ -1542,7 +1554,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'Line weight', v: 'Set by the brush: the Size and Opacity sliders in the top strip apply to shapes exactly as they do to a stroke, and [ / ] resize while the tool is active. The brush library button beside them picks which brush the shape is drawn with.' },
               { k: 'Move it', v: 'Drag the shape itself — anywhere inside it, or on the line for a line — and it slides, handles and all. The cursor turns into the move arrows when you are over it. A tap without a drag commits instead, so tapping anywhere still finishes the shape.' },
-              { k: 'Handles', v: 'The shape stays editable after you lift: drag a bbox corner to resize, the round knob to rotate, or a polygon vertex to move just that one corner. Polygons rotate from the knob as well — it sits just past the first vertex and points the way the shape faces. Hold Shift while rotating to snap to 15°.' },
+              { k: 'Handles', v: 'The shape stays editable after you lift: drag a bbox corner to resize, the round knob to rotate, or a polygon vertex to move just that one corner. A line has a handle at each end; hold Shift while dragging one to lock the line to 45°. Polygons rotate from the knob as well — it sits just past the first vertex and points the way the shape faces. Hold Shift while rotating to snap to 15°.' },
               { k: 'Commit', v: 'Enter, or tap anywhere off the shape. Switching tools commits it too.' },
               { k: 'Drawing the next one', v: 'You do not have to commit first — starting a drag anywhere off the current shape commits it and draws the new one in the same gesture. Starting the drag ON the shape moves it instead, so leave a gap if you want a fresh one.' },
               { k: 'Cancel', v: 'Esc throws it away.' },

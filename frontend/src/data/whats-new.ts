@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.5',
+    date: '2026-11-18',
+    title: 'QuickShape: keep dragging after the snap',
+    items: [
+      'Draw a line, hold until it straightens, then keep dragging without lifting: the end follows your pen, so you can extend or re-aim it in one gesture.',
+      'The same works for circles, rectangles and polygons: after the snap, pull away to resize or swing around to turn the shape about its centre.',
+      'Shift (or a second finger) locks the line to 45° and the turn to 15° steps. Shift now also locks a line to 45° when you drag one of its end handles.',
+    ],
+  },
+  {
     version: '0.211.4',
     date: '2026-11-18',
     title: 'Safer .happypaint files',

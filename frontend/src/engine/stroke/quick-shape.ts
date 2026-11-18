@@ -336,10 +336,14 @@ export function shapeHandles(shape: QuickShape, rotMargin = ROT_MARGIN): Handle[
  * Drag one handle to a new document-space point.
  *
  * `constrain` (Shift) snaps a rotation to 15° steps, matching what the Shape
- * tool's polygon drag does — so the knob and the drag agree.
+ * tool's polygon drag does — so the knob and the drag agree. On a line it
+ * locks the dragged end to 45° rays from the other end.
  */
 export function moveHandle(shape: QuickShape, id: string, p: Pt, constrain = false): QuickShape {
-  if (shape.kind === 'line') return id === 'a' ? { ...shape, a: p } : { ...shape, b: p };
+  if (shape.kind === 'line') {
+    if (id === 'a') return { ...shape, a: constrain ? snap45(shape.b, p) : p };
+    return { ...shape, b: constrain ? snap45(shape.a, p) : p };
+  }
   if (shape.kind === 'polygon') {
     if (id === 'rot') {
       // No stored angle: rotate every vertex rigidly by the change in vertex 0's
@@ -375,4 +379,52 @@ export function moveHandle(shape: QuickShape, id: string, p: Pt, constrain = fal
   const newCenter = rotatePt({ x: oppWorld.x + lx / 2, y: oppWorld.y + ly / 2 }, oppWorld, b.rot);
   if (shape.kind === 'ellipse') return { kind: 'ellipse', cx: newCenter.x, cy: newCenter.y, rx: hw, ry: hh, rot: b.rot };
   return { kind: 'rect', cx: newCenter.x, cy: newCenter.y, hw, hh, rot: b.rot };
+}
+
+/**
+ * QuickShape, pen still down after the snap: reshape `base` (the shape as it
+ * snapped) for a pen that was at `from` when it snapped and is now at `to`.
+ *
+ * A line's free end follows the pen. A closed shape scales and turns about its
+ * centre so that the outline point the pen was holding stays under the pen —
+ * distance from the centre sets the size, bearing sets the angle. Always
+ * computed from `base`, never from the previous result, so it cannot drift.
+ *
+ * `constrain` (Shift) locks a line to 45° and a turn to 15° steps.
+ */
+export function holdDragShape(base: QuickShape, from: Pt, to: Pt, constrain = false): QuickShape {
+  if (base.kind === 'line') {
+    return { kind: 'line', a: { ...base.a }, b: constrain ? snap45(base.a, to) : { ...to } };
+  }
+  const c = base.kind === 'polygon' ? polyCenter(base.pts) : { x: base.cx, y: base.cy };
+  const r0 = dist(from, c);
+  const r1 = dist(to, c);
+  // A pen that snapped on the centre has no lever arm: no ratio, no bearing.
+  if (r0 < 1) return base;
+  // Dragged onto the centre: keep a 1px shape at the angle it had, not a point.
+  const turn =
+    r1 < 1e-6 ? 0 : Math.atan2(to.y - c.y, to.x - c.x) - Math.atan2(from.y - c.y, from.x - c.x);
+  return scaleTurn(base, c, Math.max(1, r1) / r0, turn, constrain);
+}
+
+/** Scale `shape` by `k` and turn it by `turn` radians about `c`. */
+function scaleTurn(shape: Exclude<QuickShape, { kind: 'line' }>, c: Pt, k: number, turn: number, constrain: boolean): QuickShape {
+  const snap = (a: number) => (constrain ? Math.round(a / ANGLE_STEP) * ANGLE_STEP : a);
+  if (shape.kind === 'polygon') {
+    // Like the rotate knob, the first vertex's bearing is the polygon's angle.
+    const from = Math.atan2(shape.pts[0].y - c.y, shape.pts[0].x - c.x);
+    const d = snap(from + turn) - from;
+    return {
+      kind: 'polygon',
+      pts: shape.pts.map((v) => {
+        const r = rotatePt(v, c, d);
+        return { x: c.x + (r.x - c.x) * k, y: c.y + (r.y - c.y) * k };
+      }),
+    };
+  }
+  const rot = snap(shape.rot + turn);
+  if (shape.kind === 'ellipse') {
+    return { ...shape, rx: Math.max(1, shape.rx * k), ry: Math.max(1, shape.ry * k), rot };
+  }
+  return { ...shape, hw: Math.max(1, shape.hw * k), hh: Math.max(1, shape.hh * k), rot };
 }

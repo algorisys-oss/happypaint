@@ -60,6 +60,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Shape + Alt', 'Draw from the centre instead of a corner (line, ellipse, rectangle)'],
       ['Draw & hold', 'QuickShape — draw freehand with the brush or eraser and hold still to snap to line / ellipse / rect / polygon'],
       ['Hold + Shift', 'Constrain QuickShape (45° · circle · square)'],
+      ['Hold, then keep dragging', 'Adjust the snapped shape without lifting — a line’s end follows the pen; other shapes scale and turn about their centre (Shift: 45° line · 15° turn)'],
       ['Shift + click', 'Straight line from where the last brush/eraser stroke ended · again to chain · drag to aim'],
       ['After a shape', 'Drag handles to edit · Enter/tap-off commits · Esc cancels'],
       ['Alt + click', 'Eyedropper — transient, from any tool (I latches the dedicated tool)'],

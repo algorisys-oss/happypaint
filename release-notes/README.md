@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.211.5](0.211.5.md) — QuickShape: keep dragging after the snap to extend a line or resize and turn a shape
 - [0.211.4](0.211.4.md) — Checksums and must-understand flags in .happypaint files (no format break)
 - [0.211.3](0.211.3.md) — Steadier browser test suite and a refreshed wet-engine tutorial chapter (no app change)
 - [0.211.2](0.211.2.md) — Stroke Path paints wet and live brushes wet

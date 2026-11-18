@@ -1,5 +1,24 @@
 # Changelog
 
+## [2026-11-18 23:25]
+- QuickShape: after a draw-and-hold snap, the pen that is still down reshapes the shape (line end follows; closed shapes scale and turn about their centre). Shift locks a line end-handle drag to 45°. v0.211.5, from field feedback.
+- Files affected:
+  - `frontend/src/engine/stroke/quick-shape.ts`
+  - `frontend/src/engine/stroke/quick-shape.test.ts`
+  - `frontend/src/components/canvas/paint-canvas.tsx`
+  - `frontend/src/components/help-dialog/help-dialog.tsx`
+  - `frontend/src/routes/docs.tsx`
+  - `frontend/public/docs/index.html`
+  - `frontend/src/data/whats-new.ts`
+  - `frontend/scripts/run-browser-tests.mjs`
+  - `frontend/package.json`
+  - `docs/testing/quickshape-hold-drag-2026-11-18/test-quickshape-hold-drag.mjs`
+  - `docs/graphics/07-shapes-warps-guides-text.md`
+  - `docs/learnings.md`
+  - `todo.md`
+  - `release-notes/0.211.5.md`
+  - `release-notes/README.md`
+
 ## [2026-10-26 12:52]
 - Shipped QuickShape hold hardening as v0.204.11 and aligned the package version, npm lockfile, and related documentation.
 - Files affected:

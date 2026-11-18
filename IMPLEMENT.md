@@ -41,3 +41,20 @@
 
 ### Current status
 Complete & verified with clean build (`tsc -b && vite build`) and unit tests.
+
+## Feature: QuickShape, keep dragging after the snap (v0.211.5)
+
+### What was discussed and decided
+- Field feedback: after holding at the end of a stroke it straightens, but extending it needs a lift and a press on an end handle. Asked for: extend straight after the hold.
+- Confirmed in code: moves were ignored between the snap and the lift.
+- Decided: do the line case, then the other shapes. A line's end follows the pen. Closed shapes scale and turn about their centre.
+
+### What was implemented
+- `holdDragShape(base, from, to, constrain)` in `quick-shape.ts` (pure geometry, 14 unit tests).
+- `shapeHoldDrag` state in `paint-canvas.tsx`: set when the snap fires, applied on move after an 8 CSS px slop, cleared on lift, gesture takeover, commit and cancel.
+- `moveHandle` locks a line end to 45° under Shift.
+- Browser regression script, added to `test:browser`.
+- Manual, prerendered `/docs`, help dialog, What's New, release note, graphics doc, learnings, todo.
+
+### Current status
+Complete. Shipped as v0.211.5.

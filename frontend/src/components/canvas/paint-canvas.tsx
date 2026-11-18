@@ -252,7 +252,7 @@ import {
   zoomAt,
 } from '../../state/viewport-store';
 import { documentToScreen, screenToDocument } from '../../utils/coords';
-import { moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
+import { holdDragShape, moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
 import { dragShape } from '../../engine/stroke/shape-tool';
 import { shapeContains, translateShape } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
@@ -3817,10 +3817,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // it was at press, so the move is always an absolute offset from there and
     // can't drift; `moved` keeps a tap distinct from a drag.
     let shapeMove: { from: { x: number; y: number }; base: QuickShape; moved: boolean } | null = null;
+    // The pen is still down when a QuickShape snaps, and what it does next
+    // reshapes the snap (Procreate): a line's end follows it, a closed shape
+    // scales and turns about its centre. `client` is the pen at the snap; the
+    // drag only goes `live` once the pen leaves the slop around it, so the hand
+    // that just held still to trigger the snap can't smear what it snapped to.
+    let shapeHoldDrag: {
+      client: { x: number; y: number };
+      from: { x: number; y: number };
+      base: QuickShape;
+      live: boolean;
+    } | null = null;
+    const HOLD_DRAG_SLOP = 8; // CSS px
 
     const clearShapeHold = () => shapeHold.clear();
     const resetShapeState = () => {
       clearShapeHold();
+      shapeHoldDrag = null;
       shapePts = [];
       shapeCtx = null;
       shapeLastClient = null;
@@ -3898,6 +3911,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!shape) return;
       restrokeShape(shape, shapeCtx);
       shapeEdit = { shape, ctx: shapeCtx, fill: null }; // becomes editable after lift
+      if (shapeLastClient) {
+        shapeHoldDrag = {
+          client: { ...shapeLastClient },
+          from: toDocRaw(shapeLastClient.x, shapeLastClient.y),
+          base: shape,
+          live: false,
+        };
+      }
       markDirty();
     }
     /** Handles for the editable shape. The rotate knob is offset in SCREEN px
@@ -6390,6 +6411,30 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         // QuickShape edit: drag the shape to move it, a handle to reshape it.
         if (shapeEdit) {
+          if (shapeHoldDrag) {
+            const hd = shapeHoldDrag;
+            if (!hd.live) {
+              if (Math.hypot(e.clientX - hd.client.x, e.clientY - hd.client.y) < HOLD_DRAG_SLOP) return;
+              hd.live = true;
+              // A line's end belongs under the pen, so it jumps the slop. A
+              // closed shape would visibly pop in size instead, so it measures
+              // from where the pen left the slop.
+              if (hd.base.kind !== 'line') {
+                hd.from = toDocRaw(e.clientX, e.clientY);
+                return;
+              }
+            }
+            const shape = holdDragShape(
+              hd.base,
+              hd.from,
+              toDocRaw(e.clientX, e.clientY),
+              e.shiftKey || touchConstrain,
+            );
+            shapeEdit = { ...shapeEdit, shape };
+            restrokeShape(shape, shapeEdit.ctx);
+            markDirty();
+            return;
+          }
           if (shapeMove) {
             const at = toDocRaw(e.clientX, e.clientY);
             const dx = at.x - shapeMove.from.x;
@@ -6654,6 +6699,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // handle drag. Commit happens on tap-off / Enter / tool switch.
         if (shapeEdit) {
           shapeDragHandle = null;
+          shapeHoldDrag = null;
           if (shapeMove) {
             const moved = shapeMove.moved;
             shapeMove = null;
@@ -6773,6 +6819,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // it halfway.
         if (shapeEdit) {
           shapeDragHandle = null;
+          shapeHoldDrag = null;
           if (shapeMove) {
             const base = shapeMove.base;
             shapeMove = null;
