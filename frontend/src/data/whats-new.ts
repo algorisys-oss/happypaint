@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.4',
+    date: '2026-11-18',
+    title: 'Safer .happypaint files',
+    items: [
+      'Saved .happypaint files now carry checksums. If a file gets damaged in storage or transfer, happypaint opens what is intact, blanks only the broken part and tells you, instead of showing silently wrong pixels.',
+      'Files saved now still open in earlier versions of happypaint.',
+    ],
+  },
+  {
     version: '0.211.3',
     date: '2026-11-18',
     title: 'Behind the scenes',

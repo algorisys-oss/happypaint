@@ -98,7 +98,7 @@ export function checkCanvas(width: unknown, height: unknown, what: string): void
 }
 
 /** The chunk references a manifest node may carry (both formats). */
-function nodeRefs(n: Record<string, unknown>): unknown[] {
+export function nodeRefs(n: Record<string, unknown>): unknown[] {
   const refs: unknown[] = [n.chunk, n.mask, n.height];
   const ov = n.overflow as { chunk?: unknown } | undefined;
   if (ov) refs.push(ov.chunk);

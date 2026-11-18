@@ -16,7 +16,8 @@ import type { PsdLayerRaw } from '../engine/psd-meta';
 import { panelMetaOf, type PanelSpec } from '../engine/panel/panel-meta';
 import { DEFAULT_DPI, type StoredAnimation, type StoredGuides, type StoredPsdDoc } from './document-db';
 import { FLOAT_TILE_MIME } from './tile-float';
-import { checkCanvas, checkManifestSpan, checkNodes, checkRef, FileFormatError, inflateLimited, MAX_MANIFEST_BYTES, parseManifest } from './container-guard';
+import { checkCanvas, checkManifestSpan, checkNodes, checkRef, FileFormatError, inflateLimited, MAX_MANIFEST_BYTES, nodeRefs, parseManifest } from './container-guard';
+import { crc32 } from './crc32';
 
 /**
  * happypaint-file — the native `.happypaint` document format.
@@ -26,6 +27,7 @@ import { checkCanvas, checkManifestSpan, checkNodes, checkRef, FileFormatError, 
  *   [magic "HPNT"][u16 version][u16 flags][u32 manifestLen]
  *   [manifest JSON — deflate-raw compressed, `manifestLen` bytes]
  *   [chunk 0][chunk 1] …                  ← thumbnail + per-layer PNG blobs
+ *   ["HPCK"][u32 crc32 of header + manifest]   ← only when FLAG_CHECKSUMS
  *
  * The manifest holds the layer tree plus a TOC (each chunk's offset/length into
  * the chunk section), so a reader can pull the manifest + thumbnail without
@@ -68,6 +70,28 @@ function floatFmtOf(fmt: unknown): 'f16' | 'f32' | undefined {
 }
 const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
 
+/*
+ * Header flags (v0.211.4). Two classes, like PNG's ancillary/critical chunks:
+ *
+ * - Bits 0–7 are OPTIONAL: a reader that doesn't know one ignores it, and loses
+ *   nothing it needs to show the drawing.
+ * - Bits 8–15 are REQUIRED: a reader refuses a file that sets one it doesn't
+ *   know, rather than opening it and dropping data on the next save. Readers
+ *   before v0.211.4 ignore every flag, so a writer that sets a required bit
+ *   must also stamp the file v12 or later, which those readers refuse.
+ *
+ * A new feature an older reader would silently drop gets a required bit.
+ * Additive manifest keys without one (overflow, guides, …) are the old way,
+ * and the reason for this field.
+ */
+/** Optional: chunk refs carry `crc`, and the file ends with the HPCK trailer. */
+const FLAG_CHECKSUMS = 0x0001;
+const REQUIRED_FLAGS = 0xff00;
+/** Required bits this reader understands. None defined yet. */
+const KNOWN_REQUIRED_FLAGS = 0x0000;
+const TRAILER_MAGIC = 'HPCK';
+const TRAILER_BYTES = 8; // magic(4) + crc32(4)
+
 export const HAPPYPAINT_EXT = '.happypaint';
 export const HAPPYPAINT_MIME = 'application/x-happypaint';
 
@@ -105,6 +129,8 @@ export interface HappyPaintMeta {
 interface ManifestChunk {
   offset: number;
   len: number;
+  /** CRC-32 of the chunk's bytes; present when the file has FLAG_CHECKSUMS. */
+  crc?: number;
 }
 
 /** A PSD-imported node's original record (engine/psd-meta.ts) as a chunk. */
@@ -300,10 +326,13 @@ export async function encodeHappyPaint(
   appVersion: string,
 ): Promise<Blob> {
   const chunks: Blob[] = [];
+  /** `refs[i]` describes `chunks[i]`; its `crc` is filled in once the tree is built. */
+  const refs: ManifestChunk[] = [];
   let offset = 0;
   const push = (b: Blob): ManifestChunk => {
-    const ref = { offset, len: b.size };
+    const ref: ManifestChunk = { offset, len: b.size };
     chunks.push(b);
+    refs.push(ref);
     offset += b.size;
     return ref;
   };
@@ -384,16 +413,29 @@ export async function encodeHappyPaint(
     nodes: nodes.map(toManifestNode),
   };
 
+  // A deduplicated chunk has one ref object shared by every user, so each is
+  // checksummed once.
+  for (let i = 0; i < chunks.length; i++) refs[i].crc = crc32(new Uint8Array(await chunks[i].arrayBuffer()));
+
   const manifestBytes = await deflate(new TextEncoder().encode(JSON.stringify(manifest)));
 
   const header = new ArrayBuffer(HEADER_BYTES);
   const dv = new DataView(header);
   for (let i = 0; i < 4; i++) dv.setUint8(i, MAGIC.charCodeAt(i));
   dv.setUint16(4, needsTiledRelief ? VERSION : hasFloat ? VERSION_FLOAT : VERSION_BEFORE_FLOAT, true);
-  dv.setUint16(6, 0, true); // flags (reserved)
+  dv.setUint16(6, FLAG_CHECKSUMS, true);
   dv.setUint32(8, manifestBytes.byteLength, true);
 
-  return new Blob([header, manifestBytes, ...chunks], { type: HAPPYPAINT_MIME });
+  // Older readers find chunks by offset from the manifest's end, so bytes past
+  // the last chunk are invisible to them.
+  const sealed = new Uint8Array(HEADER_BYTES + manifestBytes.byteLength);
+  sealed.set(new Uint8Array(header), 0);
+  sealed.set(manifestBytes, HEADER_BYTES);
+  const trailer = new DataView(new ArrayBuffer(TRAILER_BYTES));
+  for (let i = 0; i < 4; i++) trailer.setUint8(i, TRAILER_MAGIC.charCodeAt(i));
+  trailer.setUint32(4, crc32(sealed), true);
+
+  return new Blob([header, manifestBytes, ...chunks, trailer.buffer], { type: HAPPYPAINT_MIME });
 }
 
 /** Decode a `.happypaint` Blob. Layer pixels are returned as lazily-sliced Blobs. */
@@ -403,17 +445,31 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   if (magic !== MAGIC) throw new Error('Not a .happypaint file');
   const version = dv.getUint16(4, true);
   if (version > VERSION) throw new Error(`Unsupported .happypaint version ${version}`);
+  const flags = dv.getUint16(6, true);
   const manifestLen = dv.getUint32(8, true);
   // Budgets before trust (review F10): see container-guard.ts.
   const what = '.happypaint file';
-  checkManifestSpan(HEADER_BYTES, manifestLen, file.size, what);
+  if (flags & REQUIRED_FLAGS & ~KNOWN_REQUIRED_FLAGS) {
+    throw new FileFormatError(`This ${what} was made by a newer version of happypaint and uses features this version can't read. Update happypaint to open it.`);
+  }
+  const checksums = (flags & FLAG_CHECKSUMS) !== 0;
+  const trailerBytes = checksums ? TRAILER_BYTES : 0;
+  checkManifestSpan(HEADER_BYTES, manifestLen, file.size - trailerBytes, what);
 
-  const manifestBytes = new Uint8Array(
-    await file.slice(HEADER_BYTES, HEADER_BYTES + manifestLen).arrayBuffer(),
-  );
-  const raw = parseManifest(await inflateLimited(manifestBytes, MAX_MANIFEST_BYTES, what), what);
   const base = HEADER_BYTES + manifestLen;
-  const chunkBytes = file.size - base;
+  const manifestBytes = new Uint8Array(await file.slice(HEADER_BYTES, base).arrayBuffer());
+  if (checksums) {
+    const t = new DataView(await file.slice(file.size - TRAILER_BYTES).arrayBuffer());
+    const magicOk = [0, 1, 2, 3].every((i) => t.getUint8(i) === TRAILER_MAGIC.charCodeAt(i));
+    const sealed = new Uint8Array(base);
+    sealed.set(new Uint8Array(dv.buffer), 0);
+    sealed.set(manifestBytes, HEADER_BYTES);
+    if (!magicOk || t.getUint32(4, true) !== crc32(sealed)) {
+      throw new FileFormatError(`This ${what} is damaged (its layer list failed its checksum).`);
+    }
+  }
+  const raw = parseManifest(await inflateLimited(manifestBytes, MAX_MANIFEST_BYTES, what), what);
+  const chunkBytes = file.size - base - trailerBytes;
   const rawDoc = raw.doc as Record<string, unknown> | undefined;
   if (!rawDoc || typeof rawDoc !== 'object') throw new FileFormatError(`This ${what} is damaged (no document inside).`);
   checkCanvas(rawDoc.width, rawDoc.height, what);
@@ -421,12 +477,18 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   checkRef((rawDoc.psd as { chunk?: unknown } | undefined)?.chunk, chunkBytes, what);
   checkNodes(raw.nodes, chunkBytes, what);
   const manifest = raw as unknown as Manifest;
+  const bad = checksums ? await corruptChunks(file, base, manifest) : new Set<string>();
+  const isBad = (c: ManifestChunk | undefined) => !!c && bad.has(chunkKey(c));
 
+  // A chunk that failed its checksum reads as an empty blob: the decoders fail
+  // on it, and the damage path blanks that part, keeps the layer and says so
+  // (decode-stored-node.ts).
   const slice = (c: ManifestChunk | undefined, type: string): Blob | null =>
-    c ? file.slice(base + c.offset, base + c.offset + c.len, type) : null;
+    !c ? null : isBad(c) ? new Blob([], { type }) : file.slice(base + c.offset, base + c.offset + c.len, type);
 
   const psdFromManifest = (n: ManifestNode): { psd?: PsdLayerRaw } => {
-    const raw = n.psd && slice(n.psd.chunk, 'application/octet-stream');
+    // A damaged PSD record is dropped: PSD export falls back to mapping the layer.
+    const raw = n.psd && !isBad(n.psd.chunk) && slice(n.psd.chunk, 'application/octet-stream');
     return n.psd && raw ? { psd: { raw, pixelSig: n.psd.pixelSig, maskSig: n.psd.maskSig, mappedSig: n.psd.mappedSig } } : {};
   };
   const toDecoded = (n: ManifestNode): DecodedNode => {
@@ -470,7 +532,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
       dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections,
-      ...(d.psd
+      ...(d.psd && !isBad(d.psd.chunk)
         ? { psd: { shell: slice(d.psd.chunk, 'application/octet-stream')!, layersIn: d.psd.layersIn, layerCount: d.psd.layerCount, layerTrailing: d.psd.layerTrailing } }
         : {}),
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
@@ -478,7 +540,36 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     },
     width: d.width,
     height: d.height,
-    thumbnail: slice(manifest.thumbnail, 'image/jpeg'),
+    thumbnail: isBad(manifest.thumbnail) ? null : slice(manifest.thumbnail, 'image/jpeg'),
     nodes: manifest.nodes.map(toDecoded),
   };
+}
+
+const chunkKey = (c: ManifestChunk) => `${c.offset}:${c.len}`;
+
+/**
+ * Every chunk whose bytes don't match its stored CRC, as `offset:len` keys.
+ * Reads each distinct chunk once (dedup shares them). A ref without a `crc`
+ * is taken as is. Refs are already bounds-checked (checkNodes / checkRef).
+ */
+async function corruptChunks(file: Blob, base: number, manifest: Manifest): Promise<Set<string>> {
+  const refs: unknown[] = [manifest.thumbnail, manifest.doc.psd?.chunk];
+  const stack: ManifestNode[] = [...manifest.nodes];
+  while (stack.length) {
+    const n = stack.pop()!;
+    refs.push(...nodeRefs(n as unknown as Record<string, unknown>));
+    if (n.children) stack.push(...n.children);
+  }
+  const seen = new Set<string>();
+  const bad = new Set<string>();
+  for (const r of refs) {
+    const c = r as ManifestChunk | undefined;
+    if (!c || typeof c.crc !== 'number') continue;
+    const key = chunkKey(c);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const bytes = new Uint8Array(await file.slice(base + c.offset, base + c.offset + c.len).arrayBuffer());
+    if (crc32(bytes) !== c.crc) bad.add(key);
+  }
+  return bad;
 }

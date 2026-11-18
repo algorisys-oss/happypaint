@@ -532,3 +532,106 @@ describe('tiled impasto relief (review F14)', () => {
     expect(l.heightPng).toBeUndefined();
   });
 });
+
+describe('header flags and chunk checksums', () => {
+  const enc = new TextEncoder();
+  const bytesOf = async (b: Blob) => new Uint8Array(await b.arrayBuffer());
+  const flagsOf = (u: Uint8Array) => new DataView(u.buffer).getUint16(6, true);
+  /** Position of `marker` in the file (the test tiles hold unique text). */
+  const find = (u: Uint8Array, marker: string): number => {
+    const m = enc.encode(marker);
+    outer: for (let i = 0; i + m.length <= u.length; i++) {
+      for (let j = 0; j < m.length; j++) if (u[i + j] !== m[j]) continue outer;
+      return i;
+    }
+    throw new Error(`marker ${marker} not in file`);
+  };
+  const twoTiles = () => [
+    leaf('L', {
+      tiles: [
+        { key: 0, hash: 'a', png: new Blob(['tile-one-bytes'], { type: 'image/png' }) },
+        { key: 1, hash: 'b', png: new Blob(['tile-two-bytes'], { type: 'image/png' }) },
+      ],
+    }),
+  ];
+  const encode = (nodes: FileLayerData[], thumb: Blob | null = null) => encodeHappyPaint(meta(), nodes, thumb, '0.0.0-test');
+
+  test('a new file says it carries checksums and ends with the HPCK trailer', async () => {
+    const u = await bytesOf(await encode(twoTiles()));
+    expect(flagsOf(u) & 0x0001).toBe(1);
+    expect(String.fromCharCode(...u.slice(u.length - 8, u.length - 4))).toBe('HPCK');
+    // Still stamped with the lowest version that reads it: checksums need no bump.
+    expect(new DataView(u.buffer).getUint16(4, true)).toBe(9);
+  });
+
+  test('a corrupt tile costs only that tile: it comes back empty, the rest intact', async () => {
+    const u = await bytesOf(await encode(twoTiles()));
+    u[find(u, 'tile-two-bytes') + 3] ^= 0xff;
+    const out = await decodeHappyPaint(new Blob([u]));
+    const tiles = out.nodes[0].tiles!;
+    expect(await tiles[0].png.text()).toBe('tile-one-bytes');
+    expect(tiles[1].png.size).toBe(0);
+    expect(tiles[1].png.type).toBe('image/png');
+  });
+
+  test('a deduplicated tile that is corrupt is empty everywhere it is used', async () => {
+    const same = () => new Blob(['shared-tile'], { type: 'image/png' });
+    const u = await bytesOf(await encode([leaf('L', { tiles: [{ key: 0, hash: 's', png: same() }, { key: 1, hash: 's', png: same() }] })]));
+    u[find(u, 'shared-tile')] ^= 0x01;
+    const tiles = (await decodeHappyPaint(new Blob([u]))).nodes[0].tiles!;
+    expect(tiles.map((t) => t.png.size)).toEqual([0, 0]);
+  });
+
+  test('a corrupt thumbnail reads as no thumbnail; a corrupt PSD record is dropped', async () => {
+    const nodes = [leaf('a', { psd: { raw: new Blob(['psd-record-bytes']), pixelSig: 'p' } })];
+    const u = await bytesOf(await encode(nodes, new Blob(['thumb-bytes'], { type: 'image/jpeg' })));
+    u[find(u, 'thumb-bytes')] ^= 0x01;
+    u[find(u, 'psd-record-bytes')] ^= 0x01;
+    const out = await decodeHappyPaint(new Blob([u]));
+    expect(out.thumbnail).toBeNull();
+    expect(out.nodes[0].psd).toBeUndefined();
+    expect(out.nodes[0].id).toBe('a');
+  });
+
+  test('a corrupt manifest is refused', async () => {
+    const u = await bytesOf(await encode(twoTiles()));
+    u[12 + 2] ^= 0x01; // inside the deflated manifest
+    await expect(decodeHappyPaint(new Blob([u]))).rejects.toThrow('damaged');
+  });
+
+  test('a file that says it has checksums but lost its trailer is refused', async () => {
+    const u = await bytesOf(await encode(twoTiles()));
+    await expect(decodeHappyPaint(new Blob([u.slice(0, u.length - 8)]))).rejects.toThrow('damaged');
+  });
+
+  test('an unknown required flag is refused; an unknown optional flag is ignored', async () => {
+    const u = await bytesOf(await encode(twoTiles()));
+    const dv = new DataView(u.buffer);
+    // The trailer's CRC covers the header, so flip the bit and re-seal it as a
+    // newer writer would.
+    const { crc32 } = await import('./crc32');
+    const manifestLen = dv.getUint32(8, true);
+    const reseal = (flags: number) => {
+      dv.setUint16(6, flags, true);
+      dv.setUint32(u.length - 4, crc32(u.subarray(0, 12 + manifestLen)), true);
+      return new Blob([u]);
+    };
+    await expect(decodeHappyPaint(reseal(0x0001 | 0x0100))).rejects.toThrow('newer version');
+    const out = await decodeHappyPaint(reseal(0x0001 | 0x0080));
+    expect(await out.nodes[0].tiles![0].png.text()).toBe('tile-one-bytes');
+  });
+
+  test('a file written before checksums (flags 0, no crc, no trailer) still opens', async () => {
+    const manifest = {
+      doc: { id: 'd', name: 'x', width: 64, height: 48 },
+      nodes: [{ id: 'a', name: 'a', visible: true, opacity: 1, blendMode: 'normal', tiles: [{ key: 0, hash: 'h', chunk: { offset: 0, len: 5 } }] }],
+    };
+    const z = new Uint8Array(await new Response(new Blob([enc.encode(JSON.stringify(manifest))]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+    const h = new DataView(new ArrayBuffer(12));
+    'HPNT'.split('').forEach((c, i) => h.setUint8(i, c.charCodeAt(0)));
+    h.setUint16(4, 9, true);
+    h.setUint32(8, z.byteLength, true);
+    const out = await decodeHappyPaint(new Blob([h.buffer, z, enc.encode('hello')]));
+    expect(await out.nodes[0].tiles![0].png.text()).toBe('hello');
+  });
+});
