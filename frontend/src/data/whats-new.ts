@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.2',
+    date: '2026-11-18',
+    title: 'Stroke Path with wet brushes',
+    items: [
+      'Stroke Path and the Pen’s Pixels mode now paint watercolour, oils and the live wet brushes wet, the way your pen does.',
+    ],
+  },
+  {
     version: '0.211.1',
     date: '2026-11-18',
     title: 'Script with any brush',

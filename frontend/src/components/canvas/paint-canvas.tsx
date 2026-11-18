@@ -122,7 +122,6 @@ import { tipAngleRadOf, tipRoundnessOf } from '../../engine/brush/tip-form';
 import { DIAL_SNAP_DEG } from '../../utils/angle-dial';
 import { getTip } from '../../engine/brush/brush-tips';
 import { tipOutlinePath } from '../../engine/brush/tip-outline';
-import { pigmentBody } from '../../engine/brush/paint-medium';
 import { backgroundHex, currentHex, pushRecent, resetColors, setHex, swapColors } from '../../state/color-store';
 import {
   applyCanvasResize,
@@ -275,7 +274,6 @@ import {
 import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
 import { registerPathOpsHandler, setPathMenuAt, type StrokePathTool } from '../../state/path-ops-store';
 import CanvasScrollbars from './canvas-scrollbars';
-import { smudgeMotionOf } from '../../engine/brush/smudge-motion';
 import { randomSeed } from '../../engine/util/rng';
 import { apiEnabled, createPaintingApi, installPaintingApi } from '../../api/painting-api';
 import { routeBrush } from '../../engine/brush/brush-route';
@@ -4216,9 +4214,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // ── Stroking a path through the real tools (Stroke Path, Pixels mode) ──
     /**
      * Stroke `subpaths` onto `targetId` with a tool, exactly as if the pointer
-     * had traced them: the same `beginStroke` / `beginSmudge` entry points, so
-     * brush dynamics, the eraser, smudge and the Mixer all behave as they do by
-     * hand. The current brush is used (Photoshop gives each tool its own; ours
+     * had traced them: the same `beginStroke` / `beginSmudge` /
+     * `beginWetStroke` entry points, routed by the same `routeBrush` the
+     * pointer uses (v0.211.2 — Brush mode used to paint wet and live brushes
+     * as dry dabs), so brush dynamics, wet media, the eraser, smudge and the
+     * Mixer all behave as they do by hand. The current brush is used (Photoshop gives each tool its own; ours
      * share one). Smoothing is off so the brush follows the curve exactly, and
      * `simulate` feeds a taper profile in as pen pressure — the brush's own
      * pressure settings decide what that changes, as in Photoshop.
@@ -4240,8 +4240,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (poly.length < 2) continue;
         const pr = simulate ? simulatedPressure(poly) : poly.map(() => 1);
         const pts = poly.map((p, i) => ({ x: p.x, y: p.y, pressure: pr[i] }));
-        if (tool === 'brush' || tool === 'eraser') {
-          engine.beginStroke(pts[0], eb, color, tool === 'eraser');
+        if (tool === 'eraser') {
+          engine.beginStroke(pts[0], eb, color, true);
           if (!engine.strokeActive) return;
           engine.continueStroke(pts.slice(1));
           engine.endStroke();
@@ -4258,24 +4258,36 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           engine.continueSmudge(pts.slice(1));
           engine.endSmudge();
         } else {
-          const wet = {
-            mix: toolState.mixerMix,
-            load: toolState.mixerLoad,
-            pigment: true,
-            wetness: toolState.mixerWet,
-            tipId: eb.tipId,
-            keep: toolState.mixerKeep,
-            patch: true,
-            hardness: eb.hardness,
-            spacing: eb.spacing,
-            motion: smudgeMotionOf(eb, randomSeed()),
-            sizePressure: eb.forceSizePressure ? 1 : eb.sizePressure,
-            flowPressure: eb.forceFlowPressure ? 1 : eb.flowPressure,
-          };
-          engine.beginSmudge(pts[0], eb.size, eb.opacity, color, undefined, wet, pigmentBody(eb.impasto?.depth ?? 0, wet.load));
-          if (!engine.smudgeActive) return;
-          engine.continueSmudge(pts.slice(1));
-          engine.endSmudge();
+          // Brush or Mixer: fluid, wet or dry, exactly as the pointer routes it.
+          const route = routeBrush(eb, {
+            fluid: tool === 'brush' && engine.wetSupported,
+            mixer:
+              tool === 'mixer'
+                ? {
+                    mix: toolState.mixerMix,
+                    load: toolState.mixerLoad,
+                    wetness: toolState.mixerWet,
+                    keep: toolState.mixerKeep,
+                    seed: randomSeed(),
+                  }
+                : null,
+          });
+          if (route.kind === 'fluid') {
+            engine.beginWetStroke(pts[0], eb.size, route.fluid, color, undefined, route.impasto, route.tip);
+            if (!engine.wetStrokeActive) return;
+            engine.continueWetStroke(pts.slice(1));
+            engine.endWetStroke();
+          } else if (route.kind === 'wet') {
+            engine.beginSmudge(pts[0], eb.size, route.strength, color, undefined, route.wet, route.impasto);
+            if (!engine.smudgeActive) return;
+            engine.continueSmudge(pts.slice(1));
+            engine.endSmudge();
+          } else {
+            engine.beginStroke(pts[0], eb, color, false);
+            if (!engine.strokeActive) return;
+            engine.continueStroke(pts.slice(1));
+            engine.endStroke();
+          }
         }
       }
       if (tool === 'brush' || tool === 'mixer') pushRecent(hex);
