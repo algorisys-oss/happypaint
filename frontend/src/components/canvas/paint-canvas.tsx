@@ -278,6 +278,7 @@ import CanvasScrollbars from './canvas-scrollbars';
 import { smudgeMotionOf } from '../../engine/brush/smudge-motion';
 import { randomSeed } from '../../engine/util/rng';
 import { apiEnabled, createPaintingApi, installPaintingApi } from '../../api/painting-api';
+import { routeBrush } from '../../engine/brush/brush-route';
 
 /** Said when a bake or export is asked for before an imported fill pattern
  *  has decoded (it would bake as nothing). */
@@ -6184,95 +6185,36 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const eb0 = effectiveBrush();
         const ebSize = docBrushSize(eb0.size, viewportState.scale);
         const eb = ebSize === eb0.size ? eb0 : { ...eb0, size: ebSize };
-        // Fluid brush (wet engine): deposits water + suspended pigment into
-        // the drying simulation — the paint keeps blooming after pointer-up.
-        // No QuickShape arming: natural media doesn't snap to shapes.
-        if (tool === 'brush' && eb.fluid && engine.wetSupported) {
+        // Fluid, wet or dry: the decision and the parameters are shared with
+        // the scripting API (engine/brush/brush-route.ts). No QuickShape
+        // arming for fluid: natural media doesn't snap to shapes.
+        const route = routeBrush(eb, {
+          fluid: tool === 'brush' && engine.wetSupported,
+          mixer:
+            tool === 'mixer'
+              ? {
+                  mix: toolState.mixerMix,
+                  load: toolState.mixerLoad,
+                  wetness: toolState.mixerWet,
+                  keep: toolState.mixerKeep,
+                  seed: randomSeed(),
+                }
+              : null,
+        });
+        if (route.kind === 'fluid') {
           const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist);
-          // The brush Opacity slider scales the pigment load (water unchanged),
-          // so lower opacity = a more transparent wash — same contract as the
-          // mixer-wet path (v0.119.3). Without this, Opacity was ignored.
-          const fluid = {
-            water: eb.fluid.water,
-            pigment: eb.fluid.pigment * eb.opacity,
-            // Re-wet scrubbing strength rides Opacity too (gentler lift at low
-            // opacity); blow passes through unscaled.
-            rewet: eb.fluid.rewet !== undefined ? eb.fluid.rewet * eb.opacity : undefined,
-            blow: eb.fluid.blow,
-            oil: eb.fluid.oil,
-            halo: eb.fluid.halo,
-          };
-          // The brush's own tip shapes the live dabs (v0.195.3).
-          const tip = {
-            tipId: eb.tipId,
-            roundness: eb.tipRoundness,
-            angleDeg: eb.tipAngleDeg,
-            rotation: eb.dynamics?.rotation
-              ? { source: eb.dynamics.rotation.source, offset: eb.dynamics.rotation.offset }
-              : undefined,
-            tiltStrength: eb.tiltStrength,
-          };
-          engine.beginWetStroke(fp, eb.size, fluid, hexToRgb01(hex), strokeSymmetry(), eb.impasto?.depth ?? 0, tip);
+          engine.beginWetStroke(fp, eb.size, route.fluid, hexToRgb01(hex), strokeSymmetry(), route.impasto, route.tip);
           pushRecent(hex);
           markDirty();
           return;
         }
-        // Wet brush: route through the smudge pickup path, depositing fresh
-        // colour at the wet rate while dragging the underlying colour.
-        // The Mixer tool always takes this path, with the TOOL's Wet / Load /
-        // Mix (Photoshop's Mixer Brush options) over whatever brush is loaded:
-        // its tip textures the dab, pigment mixing on, Keep colour honoured.
-        const mixer = tool === 'mixer';
-        const bw = mixer
-          ? {
-              mix: toolState.mixerMix,
-              load: toolState.mixerLoad,
-              pigment: true,
-              wetness: toolState.mixerWet,
-              tip: true,
-              blend: undefined,
-            }
-          : eb.wet;
-        if (bw && (mixer || bw.wetness > 0)) {
+        if (route.kind === 'wet') {
           const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist);
           const p = { x: fp.x, y: fp.y };
           const sym = strokeSymmetry();
           const wetColor = hexToRgb01(hex);
-          const wet = {
-            mix: bw.mix,
-            load: bw.load,
-            pigment: bw.pigment,
-            wetness: bw.wetness,
-            // Textured wet dab: the brush's own tip shapes the mixer stamp, so
-            // blending keeps the mark's tooth instead of wiping it smooth.
-            tipId: bw.tip ? eb.tipId : undefined,
-            blend: bw.blend,
-            keep: mixer ? toolState.mixerKeep : undefined,
-            // Load from the Alt-click patch, when one is loaded (round 20).
-            patch: mixer || undefined,
-            // The Mixer follows its brush's edge and spacing, as Smudge does;
-            // wet presets keep their classic soft disc.
-            hardness: mixer ? eb.hardness : undefined,
-            spacing: mixer ? eb.spacing : undefined,
-            // …and its scatter, random size and tip rotation (round 30), so a
-            // leaf brush blends as leaves rather than one smooth smear.
-            motion: mixer ? smudgeMotionOf(eb, randomSeed()) : undefined,
-            // Carry the brush's pressure dynamics into the wet path, so a brush
-            // pen keeps its taper when you wet it (the scalar knobs, plus the
-            // global force-pressure overrides — the wet path has no dab loop to
-            // evaluate full sensor→curve bindings against).
-            sizePressure: eb.forceSizePressure ? 1 : eb.sizePressure,
-            flowPressure: eb.forceFlowPressure ? 1 : eb.flowPressure,
-          };
-          // The brush Opacity slider IS the wet mark's master coverage now.
-          // Wetness no longer scales it — it only controls how much canvas paint
-          // the brush drags (see smudge-renderer's wet model).
-          const wetStrength = eb.opacity;
-          // Pigment thins the paint's BODY as well as its colour (v0.157.0), so
-          // a wet oil brush at low Pigment glazes without piling up relief —
-          // the same rule the dry stamp path applies.
-          const wetImpasto = pigmentBody(eb.impasto?.depth ?? 0, bw.load);
-          engine.beginSmudge(fp, eb.size, wetStrength, wetColor, sym, wet, wetImpasto);
+          const { wet, strength: wetStrength } = route;
+          engine.beginSmudge(fp, eb.size, wetStrength, wetColor, sym, wet, route.impasto);
           armSnap(p);
           pushRecent(hex);
           if (engine.smudgeActive) {

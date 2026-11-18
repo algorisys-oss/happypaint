@@ -17,11 +17,12 @@ import type { BrushSettings } from '../engine/brush/brush-presets';
 import { BRUSH_PRESETS } from '../engine/brush/brush-presets';
 import { hexToRgb01, type Rgb } from '../engine/color/color';
 import type { BlendMode } from '../engine/layer';
-import type { LayerMeta } from '../engine/paint-engine';
+import { type FluidParams, routeBrush, type WetSmudgeParams } from '../engine/brush/brush-route';
+import type { LayerMeta, WetStrokeTip } from '../engine/paint-engine';
 import { simulatedPressure } from '../engine/stroke/bezier-path';
 import type { StampPoint } from '../engine/stroke/stroke';
 import { BLEND_MODES, GROUP_BLEND_MODES } from '../components/layer-panel/blend-modes';
-import { applyBrush, brushState, effectiveBrush, setOpacity, setPreset, setSize } from '../state/brush-store';
+import { applyBrush, effectiveBrush, setOpacity, setPreset, setSize } from '../state/brush-store';
 import { currentHex, setHex } from '../state/color-store';
 import { customBrushes } from '../state/custom-brushes';
 import { historyState } from '../state/history-store';
@@ -36,9 +37,21 @@ export interface ApiEngine {
   readonly strokeActive: boolean;
   readonly interactionActive: boolean;
   readonly pixelsReadable: boolean;
+  /** The GPU can run the wet simulation (fluid brushes). */
+  readonly wetSupported: boolean;
+  /** Wet paint still simulating: it commits to history when it dries. */
+  readonly wetActive: boolean;
+  readonly wetStrokeActive: boolean;
+  readonly smudgeActive: boolean;
   beginStroke(first: StampPoint, brush: BrushSettings, color: Rgb, erase: boolean): void;
   continueStroke(points: StampPoint[]): void;
   endStroke(): void;
+  beginWetStroke(first: StampPoint, size: number, fluid: FluidParams, color: Rgb, symmetry?: undefined, impasto?: number, tip?: WetStrokeTip): void;
+  continueWetStroke(points: StampPoint[]): void;
+  endWetStroke(): void;
+  beginSmudge(first: StampPoint, size: number, strength: number, color: Rgb | null, symmetry: undefined, wet: WetSmudgeParams, impasto?: number): void;
+  continueSmudge(points: StampPoint[]): void;
+  endSmudge(): void;
   floodFill(point: { x: number; y: number }, color: Rgb, tolerance: number, grow?: number): void;
   /** False while an imported pattern fill is still decoding (it would export as nothing). */
   fillsReady(): boolean;
@@ -261,12 +274,6 @@ export function createPaintingApi({ engine, markDirty }: PaintingApiDeps): Happy
     if (!ready()) return false;
     useBrushTool();
     const base = effectiveBrush();
-    // Wet and fluid brushes start on other engine paths (beginSmudge /
-    // beginWetStroke) that only the pointer drives today. Painting them
-    // through beginStroke would lay down dry dabs, so refuse loudly.
-    if (base.fluid || (base.wet && base.wet.wetness > 0)) {
-      fail(`brush '${brushState.presetId}' is wet media, which the API cannot paint yet; pick a dry brush`);
-    }
     const target = activeLayer();
     if (!paintable(target, false)) return false;
     // Erasing on an alpha-locked layer changes nothing (the engine drops it).
@@ -288,17 +295,37 @@ export function createPaintingApi({ engine, markDirty }: PaintingApiDeps): Happy
       smoothing: 0,
       stabilizer: undefined,
     };
-    engine.beginStroke(pts[0], brush, color, !!opts.erase);
-    if (!engine.strokeActive) return false;
-    if (pts.length > 1) engine.continueStroke(pts.slice(1));
-    engine.endStroke();
+    // Fluid and wet brushes start on their own engine paths, exactly as the
+    // pointer routes them (engine/brush/brush-route.ts). Erasing is always a
+    // dry alpha-erase.
+    const route = opts.erase ? ({ kind: 'dry' } as const) : routeBrush(brush, { fluid: engine.wetSupported });
+    const rest = pts.slice(1);
+    if (route.kind === 'fluid') {
+      engine.beginWetStroke(pts[0], brush.size, route.fluid, color, undefined, route.impasto, route.tip);
+      if (!engine.wetStrokeActive) return false;
+      if (rest.length) engine.continueWetStroke(rest);
+      engine.endWetStroke();
+    } else if (route.kind === 'wet') {
+      engine.beginSmudge(pts[0], brush.size, route.strength, color, undefined, route.wet, route.impasto);
+      if (!engine.smudgeActive) return false;
+      if (rest.length) engine.continueSmudge(rest);
+      engine.endSmudge();
+    } else {
+      engine.beginStroke(pts[0], brush, color, !!opts.erase);
+      if (!engine.strokeActive) return false;
+      if (rest.length) engine.continueStroke(rest);
+      engine.endStroke();
+    }
     markDirty();
     return true;
   };
 
   const historyStep = (dir: 'undo' | 'redo'): boolean => {
     if (!ready()) return false;
-    if (!(dir === 'undo' ? historyState.canUndo : historyState.canRedo)) return false;
+    // Wet paint has no history entry until it dries; undo dries it first and
+    // then takes it back, so it counts as something to undo.
+    const can = dir === 'undo' ? historyState.canUndo || engine.wetActive : historyState.canRedo;
+    if (!can) return false;
     engine[dir]();
     markDirty();
     return true;

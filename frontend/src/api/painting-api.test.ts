@@ -24,6 +24,8 @@ function layer(id: string, extra: Partial<LayerMeta> = {}): LayerMeta {
 function fakeEngine(over: Partial<ApiEngine> = {}) {
   const calls: Call[] = [];
   let active: { erase: boolean } | null = null;
+  let wetStroke = false;
+  let smudge = false;
   let layers: LayerMeta[] = [layer('L1')];
   const eng: ApiEngine = {
     activeLayerId: 'L1',
@@ -32,7 +34,37 @@ function fakeEngine(over: Partial<ApiEngine> = {}) {
       return active !== null;
     },
     get interactionActive() {
-      return active !== null;
+      return active !== null || wetStroke || smudge;
+    },
+    wetSupported: true,
+    wetActive: false,
+    get wetStrokeActive() {
+      return wetStroke;
+    },
+    get smudgeActive() {
+      return smudge;
+    },
+    beginWetStroke(first, size, fluid, color, _sym, impasto, tip) {
+      calls.push(['beginWet', first, size, fluid, color, impasto, tip]);
+      wetStroke = true;
+    },
+    continueWetStroke(pts) {
+      calls.push(['continueWet', pts]);
+    },
+    endWetStroke() {
+      calls.push(['endWet']);
+      wetStroke = false;
+    },
+    beginSmudge(first, size, strength, color, _sym, wet, impasto) {
+      calls.push(['beginSmudge', first, size, strength, color, wet, impasto]);
+      smudge = true;
+    },
+    continueSmudge(pts) {
+      calls.push(['continueSmudge', pts]);
+    },
+    endSmudge() {
+      calls.push(['endSmudge']);
+      smudge = false;
     },
     beginStroke(first: StampPoint, brush: BrushSettings, color, erase) {
       calls.push(['begin', first, brush, color, erase]);
@@ -336,14 +368,50 @@ describe('review fixes', () => {
     expect(normalizePoints([{ x: 0, y: 0, tiltX: -0.5, twist: 270 }])[0]).toEqual({ x: 0, y: 0, pressure: 1, tiltX: -0.5, twist: 270 });
   });
 
-  test('wet and fluid brushes are refused with a clear error', () => {
-    for (const id of ['watercolor', 'blow']) {
-      const { api, calls } = fakeEngine();
-      api.setBrush(id);
-      expect(() => api.stroke([[1, 1]])).toThrow(/wet media/);
-      expect(calls.length).toBe(0);
-    }
+  test('a wet brush paints through the smudge path, as the pointer does', () => {
+    const { api, calls } = fakeEngine();
+    api.setBrush('watercolor', { size: 30, opacity: 0.6 });
+    expect(api.stroke([[1, 1], [20, 1]], { color: '#0000ff' })).toBe(true);
+    expect(calls.map((c) => c[0])).toEqual(['beginSmudge', 'continueSmudge', 'endSmudge']);
+    const [, , size, strength, color, wet] = calls[0] as [string, StampPoint, number, number, number[], { wetness: number }];
+    expect(size).toBe(30);
+    expect(strength).toBe(0.6);
+    expect(color).toEqual([0, 0, 1]);
+    expect(wet.wetness).toBeGreaterThan(0);
     setPreset(BRUSH_PRESETS[0].id);
+  });
+
+  test('a fluid brush paints into the wet simulation, or dry without GPU support', () => {
+    const { api, calls } = fakeEngine();
+    api.setBrush('watercolor-live');
+    expect(api.stroke([[1, 1], [20, 1]])).toBe(true);
+    expect(calls.map((c) => c[0])).toEqual(['beginWet', 'continueWet', 'endWet']);
+    const noGpu = fakeEngine({ wetSupported: false });
+    expect(noGpu.api.stroke([[1, 1]])).toBe(true);
+    expect(noGpu.calls[0][0]).not.toBe('beginWet');
+    setPreset(BRUSH_PRESETS[0].id);
+  });
+
+  test('erasing with a wet brush is a dry alpha-erase', () => {
+    const { api, calls } = fakeEngine();
+    api.setBrush('watercolor');
+    api.stroke([[1, 1]], { erase: true });
+    expect(calls[0][0]).toBe('begin');
+    expect(calls[0][4]).toBe(true);
+    setPreset(BRUSH_PRESETS[0].id);
+  });
+
+  test('a refused wet stroke returns false', () => {
+    const { api } = fakeEngine({ beginSmudge: () => {} });
+    api.setBrush('watercolor');
+    expect(api.stroke([[1, 1]])).toBe(false);
+    setPreset(BRUSH_PRESETS[0].id);
+  });
+
+  test('undo counts still-wet paint as undoable', () => {
+    setHistoryAvailability(false, false);
+    const { api } = fakeEngine({ wetActive: true });
+    expect(api.undo()).toBe(true);
   });
 
   test('painting switches to the Brush tool so it uses the brush, not the eraser', () => {

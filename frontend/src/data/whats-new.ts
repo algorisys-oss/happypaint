@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.1',
+    date: '2026-11-18',
+    title: 'Script with any brush',
+    items: [
+      'The scripting API now paints with watercolour, oils, blenders and the live wet brushes, exactly as your pen does.',
+      'A scripted live wash spreads and settles like a hand-painted one, and undo dries it first.',
+    ],
+  },
+  {
     version: '0.211.0',
     date: '2026-11-18',
     title: 'Paint from JavaScript',
