@@ -3829,11 +3829,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       live: boolean;
     } | null = null;
     const HOLD_DRAG_SLOP = 8; // CSS px
+    // Where the pointer last was during a live shape drag (hold-drag or handle),
+    // with the Shift state it carried. A modifier that changes under a pointer
+    // standing still gets no move event, so the key handlers replay from here.
+    let shapeDragAt: { p: { x: number; y: number }; shift: boolean } | null = null;
 
     const clearShapeHold = () => shapeHold.clear();
     const resetShapeState = () => {
       clearShapeHold();
       shapeHoldDrag = null;
+      shapeDragAt = null;
       shapePts = [];
       shapeCtx = null;
       shapeLastClient = null;
@@ -3921,6 +3926,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       markDirty();
     }
+    /** Reshape the editable shape for a live drag with the pointer at `p`: the
+     *  hold-drag that follows a QuickShape snap, or a grabbed handle. */
+    const applyShapeDrag = (p: { x: number; y: number }, shift: boolean) => {
+      if (!shapeEdit) return;
+      const constrain = shift || touchConstrain;
+      let shape: QuickShape;
+      if (shapeHoldDrag?.live) shape = holdDragShape(shapeHoldDrag.base, shapeHoldDrag.from, p, constrain);
+      else if (shapeDragHandle) shape = moveHandle(shapeEdit.shape, shapeDragHandle, p, constrain);
+      else return;
+      shapeDragAt = { p, shift };
+      shapeEdit = { ...shapeEdit, shape };
+      restrokeShape(shape, shapeEdit.ctx);
+      markDirty();
+    };
+    /** Shift (or the second finger) changed under a stationary pointer. */
+    const refreshShapeDrag = (shift = shapeDragAt?.shift ?? false) => {
+      if (shapeDragAt) applyShapeDrag(shapeDragAt.p, shift);
+    };
     /** Handles for the editable shape. The rotate knob is offset in SCREEN px
      *  (like the transform + text boxes), so it stays reachable when zoomed out
      *  — a doc-px offset put it under the vertex handle at low zoom. */
@@ -6424,15 +6447,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 return;
               }
             }
-            const shape = holdDragShape(
-              hd.base,
-              hd.from,
-              toDocRaw(e.clientX, e.clientY),
-              e.shiftKey || touchConstrain,
-            );
-            shapeEdit = { ...shapeEdit, shape };
-            restrokeShape(shape, shapeEdit.ctx);
-            markDirty();
+            applyShapeDrag(toDocRaw(e.clientX, e.clientY), e.shiftKey);
             return;
           }
           if (shapeMove) {
@@ -6449,17 +6464,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             markDirty();
             return;
           }
-          if (shapeDragHandle) {
-            const shape = moveHandle(
-              shapeEdit.shape,
-              shapeDragHandle,
-              toDocRaw(e.clientX, e.clientY),
-              e.shiftKey || touchConstrain,
-            );
-            shapeEdit = { ...shapeEdit, shape };
-            restrokeShape(shape, shapeEdit.ctx);
-            markDirty();
-          }
+          if (shapeDragHandle) applyShapeDrag(toDocRaw(e.clientX, e.clientY), e.shiftKey);
           return;
         }
         if (measureDrag && guidesState.measuring) {
@@ -6700,6 +6705,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (shapeEdit) {
           shapeDragHandle = null;
           shapeHoldDrag = null;
+          shapeDragAt = null;
           if (shapeMove) {
             const moved = shapeMove.moved;
             shapeMove = null;
@@ -6820,6 +6826,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (shapeEdit) {
           shapeDragHandle = null;
           shapeHoldDrag = null;
+          shapeDragAt = null;
           if (shapeMove) {
             const base = shapeMove.base;
             shapeMove = null;
@@ -6885,6 +6892,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // painting has no effect.
       secondaryContact(active: boolean) {
         touchConstrain = active;
+        refreshShapeDrag();
         if (selDragStart && selLastDoc) {
           pushMarquee(selLastDoc);
           markDirty();
@@ -7438,6 +7446,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         refreshTransformMods(e.shiftKey, e.altKey);
         return;
       }
+      // The same for a shape drag: Shift locks a line to 45° and a turn to 15°.
+      if (shapeDragAt && e.key === 'Shift') {
+        if (!e.repeat) refreshShapeDrag(true);
+        return;
+      }
       // Space = temporary pan while held (any tool). preventDefault stops the
       // page from scrolling AND stops Space from "clicking" a focused toolbar
       // button — after tapping a tool the focus is still on it. Auto-repeat
@@ -7655,6 +7668,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.key === ' ') releaseSpacePan();
       if (lastDragDoc && (e.key === 'Shift' || e.key === 'Alt')) refreshTransformMods(e.shiftKey, e.altKey);
+      if (shapeDragAt && e.key === 'Shift') refreshShapeDrag(false);
       if (eraserHoldCode !== null && e.code === eraserHoldCode) {
         // Drew while holding ⇒ always a hold, however brief. Otherwise fall back
         // to the duration, so a quick tap still latches the eraser as before.

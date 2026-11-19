@@ -1,5 +1,17 @@
 # Changelog
 
+## [2026-11-19 00:40]
+- Shape drags (QuickShape hold-drag and shape handles) re-apply when Shift is pressed or released under a still pointer, and when a second finger lands or lifts. v0.211.6.
+- Files affected:
+  - `frontend/src/components/canvas/paint-canvas.tsx`
+  - `docs/testing/quickshape-hold-drag-2026-11-18/test-quickshape-hold-drag.mjs`
+  - `frontend/src/data/whats-new.ts`
+  - `frontend/package.json`
+  - `docs/bugs/bug-fixes.md`
+  - `todo.md`
+  - `release-notes/0.211.6.md`
+  - `release-notes/README.md`
+
 ## [2026-11-18 23:25]
 - QuickShape: after a draw-and-hold snap, the pen that is still down reshapes the shape (line end follows; closed shapes scale and turn about their centre). Shift locks a line end-handle drag to 45°. v0.211.5, from field feedback.
 - Files affected:

@@ -58,3 +58,6 @@ Complete & verified with clean build (`tsc -b && vite build`) and unit tests.
 
 ### Current status
 Complete. Shipped as v0.211.5.
+
+### Follow-up (v0.211.6)
+- Shift pressed or released under a still pointer now re-applies the shape drag at once (`applyShapeDrag` / `refreshShapeDrag` in `paint-canvas.tsx`). Shipped.

@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.6',
+    date: '2026-11-19',
+    title: 'Shift responds at once on shapes',
+    items: [
+      'While dragging a QuickShape or a shape handle, pressing or releasing Shift now takes effect straight away, even if your pen or mouse is standing still. Before, nothing happened until the next move.',
+    ],
+  },
+  {
     version: '0.211.5',
     date: '2026-11-18',
     title: 'QuickShape: keep dragging after the snap',
