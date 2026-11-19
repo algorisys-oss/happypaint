@@ -61,3 +61,20 @@ Complete. Shipped as v0.211.5.
 
 ### Follow-up (v0.211.6)
 - Shift pressed or released under a still pointer now re-applies the shape drag at once (`applyShapeDrag` / `refreshShapeDrag` in `paint-canvas.tsx`). Shipped.
+
+## Feature: Pen dip recovery is opt-in (v0.211.7)
+
+### What was discussed and decided
+- Field report (round 37, 2026-11-19): a small unwanted line after a brief pen lift, worst when inking zoomed in. Reproduced: hops under 40 px at under 350 px/s fused into one stroke.
+- Krita has no such recovery; a tablet release ends the stroke.
+- Decided by the user: make dip recovery opt-in, off by default.
+
+### What was implemented
+- `createPointerRouter(canvas, paint, gestures, { dipRecovery })`; a pen lift defers its end only when the option returns true.
+- `settingsState.penDipRecovery` (default false, persisted) with `setPenDipRecovery`; a checkbox row under Settings ▸ Brush.
+- Unit tests for the default-off path; existing dip tests opt in. Browser script `docs/testing/round37-2026-11-19/test-pen-hop.mjs`, in `test:browser`.
+- Manual, prerendered `/docs`, tutorial chapter 4, What's New, release note, bug log, learnings, todo.
+
+### Current status
+Complete. Shipped as v0.211.7.
+

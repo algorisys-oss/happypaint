@@ -1,5 +1,26 @@
 # Changelog
 
+## [2026-11-19 19:00]
+- Pen dip recovery (rejoining a stroke across a brief lift) is opt-in, off by default: Settings ▸ Brush ▸ Rejoin broken pen strokes. It fused deliberate short hops into one stroke. v0.211.7, from field feedback (round 37).
+- Files affected:
+  - `frontend/src/input/pointer-router.ts`
+  - `frontend/src/input/pointer-router.test.ts`
+  - `docs/testing/round37-2026-11-19/test-pen-hop.mjs`
+  - `frontend/scripts/run-browser-tests.mjs`
+  - `frontend/src/state/settings-store.ts`
+  - `frontend/src/components/settings-dialog/settings-dialog.tsx`
+  - `frontend/src/components/canvas/paint-canvas.tsx`
+  - `frontend/src/routes/docs.tsx`
+  - `frontend/public/docs/index.html`
+  - `frontend/src/data/whats-new.ts`
+  - `frontend/package.json`
+  - `docs/tutorial/04-pointer-input-pressure-gestures.md`
+  - `docs/bugs/bug-fixes.md`
+  - `docs/learnings.md`
+  - `todo.md`
+  - `release-notes/0.211.7.md`
+  - `release-notes/README.md`
+
 ## [2026-11-19 00:40]
 - Shape drags (QuickShape hold-drag and shape handles) re-apply when Shift is pressed or released under a still pointer, and when a second finger lands or lifts. v0.211.6.
 - Files affected:

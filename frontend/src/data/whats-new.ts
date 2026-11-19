@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.7',
+    date: '2026-11-19',
+    title: 'Close marks stay separate',
+    items: [
+      'Lifting the pen and touching down again nearby no longer joins the two marks into one stroke. Hatching and small details when zoomed in now come out as the separate strokes you drew, each with its own undo.',
+      'If your pen breaks one slow line into dashes, turn on Settings ▸ Brush ▸ Rejoin broken pen strokes. It was always on before; it is now off unless you ask for it.',
+    ],
+  },
+  {
     version: '0.211.6',
     date: '2026-11-19',
     title: 'Shift responds at once on shapes',

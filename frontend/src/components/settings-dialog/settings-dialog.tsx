@@ -22,6 +22,7 @@ import {
   setCursorThickness,
   setCursorTipShape,
   setCursorUseColor,
+  setPenDipRecovery,
   setKeybinding,
   setAutosave,
   setDocumentTabs,
@@ -322,6 +323,27 @@ const SettingsDialog: Component = () => {
                 <option value="canvas">Relative to canvas</option>
                 <option value="screen">Relative to screen</option>
               </select>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Rejoin broken pen strokes
+              <span class="settings__sublabel">
+                For pens whose tip cuts out at light pressure, so one slow line comes
+                out as dashes. Joins a stroke across a brief lift. Leave it off
+                otherwise: it also joins marks you make close together on purpose,
+                such as hatching or small details when zoomed in.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.penDipRecovery}
+                  onChange={(e) => setPenDipRecovery(e.currentTarget.checked)}
+                />
+                Rejoin after a brief lift
+              </label>
             </div>
           </div>
           <div class="settings__row">

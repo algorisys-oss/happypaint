@@ -7006,7 +7006,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
     };
 
-    const router = createPointerRouter(canvas, paintSink, gestureSink);
+    const router = createPointerRouter(canvas, paintSink, gestureSink, {
+      dipRecovery: () => settingsState.penDipRecovery,
+    });
 
     // ── Interaction track: sample the primary pointer (document space) while
     // recording, so replay/export can show a ghost cursor tracing the user's

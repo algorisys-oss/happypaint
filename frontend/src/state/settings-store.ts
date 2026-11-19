@@ -95,6 +95,10 @@ interface SettingsState {
   forceSizePressure: boolean;
   /** Global "always use pen pressure for Opacity" (drives per-dab flow). */
   forceOpacityPressure: boolean;
+  /** Rejoin a pen stroke across a brief tip dip (budget pens whose tip cuts
+   *  out at light pressure). Off by default: it cannot tell a dip from a short
+   *  slow hop, so it fuses close marks into one stroke (`input/pointer-router`). */
+  penDipRecovery: boolean;
   /** Brush-cursor style on the canvas. */
   brushCursor: BrushCursorStyle;
   /** Draw the cursor in the current paint colour instead of the neutral
@@ -222,6 +226,7 @@ function load(): SettingsState {
           brushSizeScaling: coerceScaling(parsed.brushSizeScaling),
           forceSizePressure: !!parsed.forceSizePressure,
           forceOpacityPressure: !!parsed.forceOpacityPressure,
+          penDipRecovery: parsed.penDipRecovery === true,
           brushCursor: coerceCursor(parsed.brushCursor),
           cursorUseColor: !!parsed.cursorUseColor,
           cursorTipShape: parsed.cursorTipShape !== false,
@@ -247,6 +252,7 @@ function load(): SettingsState {
     brushSizeScaling: DEFAULT_BRUSH_SIZE_SCALING,
     forceSizePressure: false,
     forceOpacityPressure: false,
+    penDipRecovery: false,
     brushCursor: DEFAULT_BRUSH_CURSOR,
     cursorUseColor: false,
     cursorTipShape: true,
@@ -346,6 +352,12 @@ export function setMaxOpenTabs(n: number): void {
 /** Set how brush size is measured (canvas/doc px vs screen px). */
 export function setBrushSizeScaling(mode: BrushSizeScaling): void {
   setState('brushSizeScaling', coerceScaling(mode));
+  persist();
+}
+
+/** Rejoin pen strokes across a brief tip dip (opt-in; see `penDipRecovery`). */
+export function setPenDipRecovery(on: boolean): void {
+  setState('penDipRecovery', on);
   persist();
 }
 

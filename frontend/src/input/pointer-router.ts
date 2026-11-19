@@ -49,10 +49,20 @@ export interface PointerRouter {
   dispose(): void;
 }
 
+export interface PointerRouterOptions {
+  /**
+   * Rejoin a pen stroke across a brief tip dip (the end-grace logic below)?
+   * Read at each pen lift. Off, and when absent: a lift ends the stroke at
+   * once. The router stays store-free, so the canvas passes the setting in.
+   */
+  dipRecovery?: () => boolean;
+}
+
 export function createPointerRouter(
   canvas: HTMLCanvasElement,
   paint: PaintSink,
   gestures: GestureSink,
+  options: PointerRouterOptions = {},
 ): PointerRouter {
   const debug = createInputDebug();
   const palm = createPalmRejector();
@@ -81,7 +91,14 @@ export function createPointerRouter(
   /** Debug: log the first few moves of each stroke (pressure visibility). */
   let moveLogBudget = 0;
 
-  // ── Pen end-grace (bounce de-splitting) ──
+  // ── Pen end-grace (bounce de-splitting) ── OPT-IN, off by default ──
+  // Settings ▸ Brush ▸ "Rejoin broken pen strokes" (`options.dipRecovery`).
+  // No rule here can tell a tip dip from a deliberate short, slow hop to the
+  // next mark — both are a lift, a slow hover nearby, a re-contact — so with
+  // this on, close hatching and zoomed-in detail work fuse into one stroke
+  // (field report 2026-11-19). It is therefore for pens that need it only;
+  // off, a pen lift ends the stroke at once (see `onPointerEnd`), as in Krita.
+  //
   // Budget digitisers (and some drivers) emit a spurious pointerup mid-stroke
   // when tip pressure momentarily dips to ~0; the tip then re-engages and the
   // stroke visually continues. Without coalescing, that commits one undo entry
@@ -509,15 +526,16 @@ export function createPointerRouter(
       // Pen: defer the end briefly so a contact/pressure bounce (spurious up
       // followed by re-contact) continues the same stroke instead of splitting
       // it into a second undo entry. Pen ink is deliberate, so both up and
-      // cancel commit — just after the grace window.
-      if (e.pointerType === 'pen') {
+      // cancel commit — just after the grace window. Only with dip recovery
+      // on; otherwise the lift is final here and now.
+      if (e.pointerType === 'pen' && options.dipRecovery?.()) {
         scheduleEnd(e);
         return;
       }
       directPointerId = null;
       releaseConstrainTouch(); // the interaction owning the modifier ended
-      // Mouse cancel drops the stroke; mouse up commits.
-      if (e.type === 'pointercancel') paint.cancel();
+      // Mouse cancel drops the stroke; mouse up commits; pen commits on both.
+      if (e.type === 'pointercancel' && e.pointerType !== 'pen') paint.cancel();
       else paint.end();
     } else if (e.pointerId === constrainTouchId) {
       releaseConstrainTouch();

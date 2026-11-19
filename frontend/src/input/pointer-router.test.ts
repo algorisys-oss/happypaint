@@ -85,7 +85,7 @@ describe('pointer-router: missed-pointerdown self-heal', () => {
   });
 });
 
-describe('pointer-router: pen end-grace dip recovery', () => {
+describe('pointer-router: pen end-grace dip recovery (opted in)', () => {
   let canvas: Fake;
   let calls: string[];
   let router: PointerRouter;
@@ -101,7 +101,9 @@ describe('pointer-router: pen end-grace dip recovery', () => {
       end: () => calls.push('end'),
       cancel: () => calls.push('cancel'),
     };
-    router = createPointerRouter(canvas as unknown as HTMLCanvasElement, paint, {} as never);
+    router = createPointerRouter(canvas as unknown as HTMLCanvasElement, paint, {} as never, {
+      dipRecovery: () => true,
+    });
   });
 
   afterEach(() => {
@@ -182,5 +184,91 @@ describe('pointer-router: pen end-grace dip recovery', () => {
     canvas.dispatchEvent(hover(14));
     await new Promise((r) => setTimeout(r, 160)); // past RECONNECT_MS (110)
     expect(calls).toEqual(['begin@10', 'end']);
+  });
+});
+
+// Dip recovery is opt-in (field report 2026-11-19: zoomed-in inking, every
+// short slow hop between two marks was fused into one stroke). Off, a pen lift
+// ends the stroke there and then, as in Krita.
+describe('pointer-router: pen lift with dip recovery off (the default)', () => {
+  let canvas: Fake;
+  let calls: string[];
+  let deferred: number;
+  let on: boolean;
+  let router: PointerRouter;
+
+  beforeEach(() => {
+    g.window = Object.assign(new EventTarget(), { location: { search: '' } });
+    g.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    canvas = Object.assign(new EventTarget(), { setPointerCapture() {}, releasePointerCapture() {} });
+    calls = [];
+    deferred = 0;
+    on = false;
+    const paint: PaintSink = {
+      begin: (e) => calls.push(`begin@${e.clientX}`),
+      extend: (e) => calls.push(`extend@${e.clientX}`),
+      end: () => calls.push('end'),
+      cancel: () => calls.push('cancel'),
+      strokeDeferred: () => deferred++,
+    };
+    router = createPointerRouter(canvas as unknown as HTMLCanvasElement, paint, {} as never, {
+      dipRecovery: () => on,
+    });
+  });
+
+  afterEach(() => {
+    router.dispose();
+    g.window = saved.window;
+    g.document = saved.document;
+  });
+
+  const at = (type: string, clientX: number, timeStamp: number, tip: boolean) =>
+    pointer(type, tip ? { clientX, timeStamp } : { clientX, timeStamp, buttons: 0, pressure: 0 });
+
+  test('a lift ends the stroke at once, with no deferral', () => {
+    canvas.dispatchEvent(at('pointerdown', 10, 1000, true));
+    canvas.dispatchEvent(at('pointerup', 10, 1050, false));
+    expect(calls).toEqual(['begin@10', 'end']);
+    expect(deferred).toBe(0);
+  });
+
+  test('a short slow hop to the next mark is two strokes, and its hover is never inked', () => {
+    canvas.dispatchEvent(at('pointerdown', 10, 1000, true));
+    canvas.dispatchEvent(at('pointerup', 10, 1000, false));
+    for (const [x, t] of [[20, 1100], [30, 1200], [40, 1300]]) canvas.dispatchEvent(at('pointermove', x, t, false));
+    canvas.dispatchEvent(at('pointerdown', 40, 1310, true));
+    expect(calls).toEqual(['begin@10', 'end', 'begin@40']);
+  });
+
+  test('a pointercancel still commits pen ink', () => {
+    canvas.dispatchEvent(at('pointerdown', 10, 1000, true));
+    canvas.dispatchEvent(at('pointercancel', 10, 1050, false));
+    expect(calls).toEqual(['begin@10', 'end']);
+  });
+
+  test('no options at all means off', () => {
+    router.dispose();
+    calls = [];
+    router = createPointerRouter(canvas as unknown as HTMLCanvasElement, {
+      begin: (e) => calls.push(`begin@${e.clientX}`),
+      extend: (e) => calls.push(`extend@${e.clientX}`),
+      end: () => calls.push('end'),
+      cancel: () => calls.push('cancel'),
+    }, {} as never);
+    canvas.dispatchEvent(at('pointerdown', 10, 1000, true));
+    canvas.dispatchEvent(at('pointerup', 10, 1000, false));
+    canvas.dispatchEvent(at('pointermove', 14, 1100, false));
+    canvas.dispatchEvent(at('pointerdown', 18, 1110, true));
+    expect(calls).toEqual(['begin@10', 'end', 'begin@18']);
+  });
+
+  test('the setting is read at each lift, so turning it on needs no reload', () => {
+    on = true;
+    canvas.dispatchEvent(at('pointerdown', 10, 1000, true));
+    canvas.dispatchEvent(at('pointerup', 10, 1000, false));
+    canvas.dispatchEvent(at('pointermove', 14, 1100, false));
+    canvas.dispatchEvent(at('pointerdown', 18, 1110, true));
+    expect(calls).toEqual(['begin@10', 'extend@14', 'extend@18']);
+    expect(deferred).toBe(1);
   });
 });
