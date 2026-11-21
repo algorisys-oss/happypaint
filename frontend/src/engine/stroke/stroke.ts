@@ -105,7 +105,13 @@ export function createStrokeSampler(
         out.push(s);
         distToNext = Math.max(0.5, spacingFor(s, dir)); // recompute from the new dab size
       }
-      distToNext = Math.max(0.5, distToNext - remaining); // carry the leftover
+      // Carry the leftover: the next dab is that much closer. The 0.5 px floor
+      // belongs on the spacing (above), not here — floored, a move shorter
+      // than 0.5 px never ran the distance down, so a slow stroke zoomed in
+      // (0.1 doc px per move at 542%) drew nothing past its first dab
+      // (round 38). The loop leaves remaining < distToNext unless the stamp
+      // cap cut it short; then start the spacing afresh.
+      distToNext = remaining < distToNext ? distToNext - remaining : Math.max(0.5, spacingFor(p, dir));
       prev = p;
       return out;
     },

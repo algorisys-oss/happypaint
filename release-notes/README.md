@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.211.9](0.211.9.md) — Dock and undock a floating panel group as one unit
+- [0.211.8](0.211.8.md) — Slow strokes zoomed in no longer break into dashes
 - [0.211.7](0.211.7.md) — Close pen marks stay separate; dip recovery is now an opt-in setting
 - [0.211.6](0.211.6.md) — Shift applies at once on shape drags, even under a still pointer
 - [0.211.5](0.211.5.md) — QuickShape: keep dragging after the snap to extend a line or resize and turn a shape

@@ -23,6 +23,24 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.9',
+    date: '2026-11-22',
+    title: 'Dock a panel group in one go',
+    items: [
+      'Drag a floating panel group to the left or right edge and all its panels dock there together, with the same tab showing.',
+      'Drag a dock’s tab strip by its empty space, or press Float, and its panels come back out as one floating group.',
+    ],
+  },
+  {
+    version: '0.211.8',
+    date: '2026-11-22',
+    title: 'Slow strokes stay unbroken',
+    items: [
+      'Drawing slowly, especially zoomed in, now gives a continuous line. Before, it could lag and break into dashes, or leave only a dot.',
+      'If you turned on Rejoin broken pen strokes because slow lines came out dashed, you can probably turn it off again: that was this bug.',
+    ],
+  },
+  {
     version: '0.211.7',
     date: '2026-11-19',
     title: 'Close marks stay separate',

@@ -4,8 +4,11 @@ import ChevronRight from 'lucide-solid/icons/chevron-right';
 import X from 'lucide-solid/icons/x';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
+  applyGroupDrop,
   floatDropPreview,
   floatGroups,
+  groupDropPreview,
+  setDockPreview,
   groupMinSize,
   setGroupActive,
   setGroupPos,
@@ -27,12 +30,34 @@ import './float-group-window.css';
  *   group dissolves and that panel floats where the group was.
  * - Dragging the strip's empty space moves the whole window; its chevron (or
  *   a double-click) folds it to the strip; ✕ closes every panel in it.
+ * - Released at a dock edge, or on a docked panel's header, the whole group
+ *   docks as one unit (round 38; `createGroupDrag`).
  * - A closed tab keeps its place: reopening the panel brings it back here.
  *
  * Bodies are the same `DockedPanelBody` the side docks use, inside
  * `dock__section--tabbed`, which hides each panel's own title chrome — the
  * strip says it once.
  */
+/**
+ * The drag that moves a group window, and docks the whole group when it is
+ * released over a dock edge or a docked header (artist feedback round 38).
+ * Shared with the side dock, which floats its panels as a group and hands the
+ * same gesture on to this (`DockZone`'s tab strip).
+ */
+export function createGroupDrag(gid: string, getEl: () => HTMLElement | null | undefined) {
+  return createFloatDrag(getEl, (pos) => setGroupPos(gid, pos), {
+    onMove: (e) => setDockPreview(groupDropPreview(e, getEl())),
+    onDrop: (e) => {
+      setDockPreview(null);
+      applyGroupDrop(gid, e, getEl());
+    },
+  });
+}
+
+/** The live window of group `gid`, if mounted. */
+export const groupWindowEl = (gid: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`[data-float-group="${CSS.escape(gid)}"]`);
+
 const FloatGroupWindow: Component<{ gid: string }> = (props) => {
   let el: HTMLDivElement | undefined;
   const g = () => floatGroups()[props.gid];
@@ -40,10 +65,7 @@ const FloatGroupWindow: Component<{ gid: string }> = (props) => {
   const active = () => (g() ? activeGroupTab(g(), openIds()) : null);
   const collapsed = () => !!g()?.collapsed;
 
-  const drag = createFloatDrag(
-    () => el,
-    (pos) => setGroupPos(props.gid, pos),
-  );
+  const drag = createGroupDrag(props.gid, () => el);
 
   return (
     <Show when={g() && openIds().length > 0}>
@@ -102,7 +124,7 @@ const FloatGroupWindow: Component<{ gid: string }> = (props) => {
               </div>
             )}
           </For>
-          <span class="float-group__grab" aria-hidden="true" />
+          <span class="float-group__grab" aria-hidden="true" title="Drag to move; drop at a side to dock the whole group" />
           <button
             class="button button--icon float-group__btn"
             data-tip={collapsed() ? 'Unfold' : 'Fold to the tab strip'}

@@ -396,6 +396,22 @@ const Docs: Component = () => {
               keeps its usual phone form.
             </li>
             <li>
+              <strong>Docking a group as one unit</strong> — drag a floating
+              group by its strip's empty space and drop it{' '}
+              <strong>at the left or right edge</strong>: every panel in it docks
+              there together, in tab order, with the same tab showing. On a side
+              with nothing else docked they arrive as tabs, as the group showed
+              them; beside panels already docked they slot in together and the
+              side keeps its own stacked or tabbed mode. Drop the group on a
+              docked panel's header instead and they join that side's tab strip.
+              The way back is one move too: drag a dock's{' '}
+              <strong>tab strip by its empty space</strong>, or press{' '}
+              <strong>Float</strong> (the picture-in-picture icon in the tab
+              strip, or the button at the foot of a stacked dock), and every open panel on that side
+              leaves together as one floating group. A closed panel stays docked
+              until you open it again.
+            </li>
+            <li>
               <strong>Pick up where you left off</strong> — each document
               remembers its working state: zoom/pan/rotation, active tool and
               layer, the brush (with your tweaks) and color. Reopen the

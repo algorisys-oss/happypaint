@@ -4241,11 +4241,25 @@ select.toolbar__fill-select {
 /* In stacked mode the same control sits at the foot of the dock, where it
    costs no height a panel wanted. */
 .dock__tabs-mode--stacked {
+  flex: 1 1 0%;
   justify-content: center;
   margin: 0;
   padding: 0.3rem;
   font-size: 0.7rem;
+}
+/* The foot holds Tabs and Float side by side (round 38). */
+.dock__foot {
+  display: flex;
+  flex: 0 0 auto;
   border-top: 1px solid var(--border);
+}
+.dock__foot > .dock__tabs-mode + .dock__tabs-mode {
+  border-left: 1px solid var(--border);
+}
+/* In the tab strip the first of the two right-hand buttons takes the auto
+   margin; the second sits beside it. */
+.dock__float-all + .dock__tabs-mode--next {
+  margin-left: 0;
 }
 /* Docked panels stretch to the dock and drop their own window chrome. */
 .dock .layer-panel {

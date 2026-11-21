@@ -1,15 +1,19 @@
 import type { Component } from 'solid-js';
 import { For, Show } from 'solid-js';
 import Columns3 from 'lucide-solid/icons/columns-3';
+import PictureInPicture2 from 'lucide-solid/icons/picture-in-picture-2';
 import Rows3 from 'lucide-solid/icons/rows-3';
 import X from 'lucide-solid/icons/x';
 import type { DockPanelId, DockSide } from '../../state/dock-store';
 import { CLOSE_PANEL, DockedPanelBody, isPanelOpen as isOpen, PANEL_LABEL, tabTearOff } from './panel-registry';
+import { createGroupDrag, groupWindowEl } from './float-group-window';
 import {
   activeDockTab,
   dockPreview,
   dockWeight,
   dockWidth,
+  floatDockedAsGroup,
+  groupMinSize,
   isDockCollapsed,
   isDockTabbed,
   panelsDockedTo,
@@ -17,6 +21,7 @@ import {
   setDockTabbed,
   setDockWeights,
   setDockWidth,
+  setGroupRect,
   toggleDockCollapsed,
 } from '../../state/dock-store';
 /**
@@ -32,6 +37,11 @@ import {
  * body, the rest one click away. Sections let you watch two panels at once;
  * tabs give the height back to whichever panel you are actually using — a
  * tall Layers list on a laptop is the case that asked for it.
+ *
+ * The panels docked here also leave TOGETHER, as one floating group (artist
+ * feedback round 38): drag the tab strip's empty space, or press Float
+ * (an icon in the strip; a button at the foot of a stacked dock). Dropping a group back on a side docks it whole
+ * (`float-group-window.tsx`, `dockGroup`).
  */
 
 const DockZone: Component<{ side: DockSide }> = (props) => {
@@ -52,6 +62,56 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
    */
   const onTabDown = (id: DockPanelId) => (e: PointerEvent) =>
     tabTearOff(e, id, active() === id, () => setActiveDockTab(props.side, id));
+
+  let zoneEl: HTMLDivElement | undefined;
+
+  /** Float this side's open panels as one group at `at` (default: just inside
+   *  the dock, clear of the edge so it doesn't read as a dock drop). */
+  const floatTogether = (at?: { x: number; y: number }): string | null => {
+    const r = zoneEl?.getBoundingClientRect();
+    if (!r) return null;
+    const ids = openIds();
+    const tmp = floatDockedAsGroup(props.side, ids, { x: 0, y: 0, w: 0, h: 0 });
+    if (!tmp) return null;
+    const min = groupMinSize(tmp);
+    const w = Math.max(min.w, Math.round(r.width));
+    const h = Math.max(min.h, Math.min(Math.round(r.height), 560));
+    const x = at?.x ?? (props.side === 'left' ? r.left + 64 : r.right - w - 64);
+    const y = at?.y ?? r.top + 24;
+    setGroupRect(tmp, { x, y, w, h });
+    return tmp;
+  };
+
+  /**
+   * Pointer-down on the tab strip's empty space: past 6px, the whole side
+   * floats as one group under the pointer and the gesture becomes that
+   * group's own drag — so it can be dropped on the other side, or back.
+   */
+  const onStripDown = (e: PointerEvent) => {
+    if ((e.target as HTMLElement).closest('.dock__tab, button')) return;
+    const r = zoneEl?.getBoundingClientRect();
+    if (!r) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pid = e.pointerId;
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+      stop();
+      // Keep the grab point under the pointer: the group's strip sits where
+      // this one was, so the window starts at the dock's own corner.
+      const gid = floatTogether({ x: r.left + (ev.clientX - startX), y: r.top + (ev.clientY - startY) });
+      if (gid) createGroupDrag(gid, () => groupWindowEl(gid)).begin(ev);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
 
   /** Insertion-slot preview: the section index a dragged panel would land in
    *  (null unless a drag is hovering this zone's side; −1 = rail drag). */
@@ -124,6 +184,7 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
   return (
     <Show when={openIds().length > 0}>
       <div
+        ref={zoneEl}
         class="dock"
         classList={{
           'dock--left': props.side === 'left',
@@ -137,7 +198,12 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
           {/* The strip IS the title bar in this mode: it carries the name, the
               tear-off drag and the close, and CSS strips those three from the
               panel's own title row below so nothing is said twice. */}
-          <div class="dock__tabs" role="tablist" aria-label={`${props.side} dock panels`}>
+          <div
+            class="dock__tabs"
+            role="tablist"
+            aria-label={`${props.side} dock panels`}
+            onPointerDown={onStripDown}
+          >
             <For each={openIds()}>
               {(id) => (
                 <div
@@ -169,7 +235,15 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
               )}
             </For>
             <button
-              class="dock__tabs-mode"
+              class="dock__tabs-mode dock__float-all"
+              data-tip="Float these panels together, as one group"
+              aria-label="Float panels together"
+              onClick={() => floatTogether()}
+            >
+              <PictureInPicture2 size={13} />
+            </button>
+            <button
+              class="dock__tabs-mode dock__tabs-mode--next"
               data-tip="Stack the panels instead of tabbing them"
               aria-label="Stack panels"
               onClick={() => setDockTabbed(props.side, false)}
@@ -231,15 +305,26 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
         {/* Only offered from two panels up — one panel in a tab strip is just
             a title bar that costs a row of height. */}
         <Show when={!tabbed() && openIds().length > 1}>
-          <button
-            class="dock__tabs-mode dock__tabs-mode--stacked"
-            data-tip="Stack these panels as tabs (Photoshop style)"
-            aria-label="Tab panels"
-            onClick={() => setDockTabbed(props.side, true)}
-          >
-            <Columns3 size={13} />
-            <span>Tabs</span>
-          </button>
+          <div class="dock__foot">
+            <button
+              class="dock__tabs-mode dock__tabs-mode--stacked"
+              data-tip="Stack these panels as tabs (Photoshop style)"
+              aria-label="Tab panels"
+              onClick={() => setDockTabbed(props.side, true)}
+            >
+              <Columns3 size={13} />
+              <span>Tabs</span>
+            </button>
+            <button
+              class="dock__tabs-mode dock__tabs-mode--stacked"
+              data-tip="Float these panels together, as one group"
+              aria-label="Float panels together"
+              onClick={() => floatTogether()}
+            >
+              <PictureInPicture2 size={13} />
+              <span>Float</span>
+            </button>
+          </div>
         </Show>
       </div>
     </Show>

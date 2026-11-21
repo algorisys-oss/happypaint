@@ -705,6 +705,94 @@ export function toggleGroupCollapsed(gid: string, collapsed?: boolean): void {
   persist();
 }
 
+// ── A group docks and undocks as one unit (artist feedback round 38) ────────
+
+/**
+ * Where a GROUP drag would land if released now: a docked panel's header
+ * (join that side as tabs) or an edge band (the section slot). A group does
+ * not join another floating window, so the floating targets are skipped.
+ */
+export function groupDropPreview(e: PointerEvent, el?: HTMLElement | null): DockPreview | null {
+  const join = dockTabDropSide(e);
+  if (join) return { side: join, index: -1, tab: true };
+  const side = dropDockSide(e, el);
+  return side ? { side, index: dockInsertIndex(side, e.clientY) } : null;
+}
+
+/**
+ * Dock every member of a floating group to `side`, in tab order, and end the
+ * group. `tab` (a drop on a docked header) joins that side's tab strip. An
+ * edge drop inserts the members together at `index`; on a side with nothing
+ * else docked they arrive as tabs, which is how the group looked. Otherwise
+ * the side keeps its own stacked or tabbed mode. The group's showing tab
+ * stays the one showing.
+ */
+export function dockGroup(gid: string, side: DockSide, opts: { tab: boolean; index?: number }): void {
+  const g = layout.groups[gid];
+  if (!g) return;
+  const members = [...g.members];
+  const active = g.active && members.includes(g.active) ? g.active : members[0];
+  const rest = { ...layout.groups };
+  delete rest[gid];
+  setLayout('groups', reconcile(rest));
+  const others = panelsDockedTo(side).filter((p) => !members.includes(p));
+  for (const id of members) writePlacement(id, { kind: 'dock', side });
+  for (const s of ['left', 'right'] as const) {
+    const cleaned = layout.order[s].filter((x) => !members.includes(x));
+    if (s === side) {
+      // `others` is in display order; slot the members in after `index` of them.
+      const at = opts.tab ? others.length : Math.min(opts.index ?? others.length, others.length);
+      const before = others.slice(0, at);
+      const after = others.slice(at);
+      setLayout('order', s, [...before, ...members, ...after, ...cleaned.filter((x) => !others.includes(x))]);
+    } else {
+      setLayout('order', s, cleaned);
+    }
+  }
+  if (opts.tab || others.length === 0) setLayout('tabbed', side, members.length + others.length > 1);
+  if (active) setLayout('activeTab', side, active);
+  // Docked ⇒ the colour picker is not floating (as for a single-panel drop).
+  if (members.includes('color')) setPickerPos(null);
+  persist();
+}
+
+/** Release of a group drag: dock it if over a target, else it just floats. */
+export function applyGroupDrop(gid: string, e: PointerEvent, el?: HTMLElement | null): void {
+  const p = groupDropPreview(e, el);
+  if (p) dockGroup(gid, p.side, p.tab ? { tab: true } : { tab: false, index: p.index });
+}
+
+/**
+ * The reverse: the panels docked to a side leave it together as one floating
+ * group at `rect`, the side's showing tab still showing. `ids` are the OPEN
+ * panels there (the caller knows which are open); a closed one stays docked
+ * for when it is opened again. Needs two: one panel is a plain tear-off.
+ * Returns the new group's id, or null.
+ */
+export function floatDockedAsGroup(
+  side: DockSide,
+  ids: readonly DockPanelId[],
+  rect: { x: number; y: number; w: number; h: number },
+): string | null {
+  const members = ids.filter((id) => dockSideOf(id) === side);
+  if (members.length < 2) return null;
+  const gid = newGroupId();
+  const active = isDockTabbed(side) ? activeDockTab(side, members) : members[0];
+  for (const id of members) writePlacement(id, { kind: 'group', group: gid });
+  setLayout('order', side, layout.order[side].filter((x) => !members.includes(x)));
+  setLayout('groups', gid, {
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    w: Math.round(rect.w),
+    h: Math.round(rect.h),
+    members: [...members],
+    active,
+    collapsed: false,
+  });
+  persist();
+  return gid;
+}
+
 /** The largest member minimum: the group window must fit every tab. */
 export function groupMinSize(gid: string): Size {
   const g = layout.groups[gid];
