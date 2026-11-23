@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.211.11](0.211.11.md) — Gradient stops take picked colours; grouping keeps blend modes
+- [0.211.10](0.211.10.md) — Desktop upgrades load the new version without clearing saved drawings
 - [0.211.9](0.211.9.md) — Dock and undock a floating panel group as one unit
 - [0.211.8](0.211.8.md) — Slow strokes zoomed in no longer break into dashes
 - [0.211.7](0.211.7.md) — Close pen marks stay separate; dip recovery is now an opt-in setting

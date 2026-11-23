@@ -1,3 +1,4 @@
+import { createSignal, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import type { Hsv } from '../engine/color/color';
 import { hexToHsv, hsvToHex } from '../engine/color/color';
@@ -342,4 +343,77 @@ export function moveSwatch(from: number, to: number): void {
     return next;
   });
   savePalettes();
+}
+
+// ── Picker edit target (v0.211.11) ──────────────────────────────────────────
+// The picker (square / wheel / sliders / hex / swatches) normally edits the
+// foreground colour. While the Gradient section is open it edits whatever the
+// selected stop is: an Fg stop → the foreground, a Bg stop → the background, a
+// Colour stop (or any stop of a Gradient fill layer) → that stop's own colour.
+// Round 39: the artist picked colours with the stop selected and the gradient
+// never changed — the picker had only ever written the foreground.
+
+export type PickerTarget = 'fg' | 'bg' | 'stop';
+
+const [targetKind, setTargetKind] = createSignal<PickerTarget>('fg');
+const [targetLabel, setTargetLabel] = createSignal('');
+const [stopHsv, setStopHsv] = createSignal<Hsv>({ h: 0, s: 0, v: 0 });
+let stopSink: ((hex: string) => void) | null = null;
+
+/** What the picker edits right now. */
+export function pickerTarget(): PickerTarget {
+  return targetKind();
+}
+
+/** Shown above the picker when it isn't editing the foreground. */
+export function pickerTargetLabel(): string {
+  return targetLabel();
+}
+
+/** Route the picker: `stop` needs the stop's colour and a sink for edits. */
+export function routePicker(kind: PickerTarget, opts: { hex?: string; sink?: (hex: string) => void; label?: string } = {}): void {
+  stopSink = kind === 'stop' ? (opts.sink ?? null) : null;
+  if (kind === 'stop' && opts.hex) setStopHsv({ ...hexToHsv(opts.hex) });
+  setTargetLabel(opts.label ?? '');
+  setTargetKind(kind);
+}
+
+/** A stop's colour changed outside the picker (native input, undo): show it,
+ *  keeping the picker's hue where the hex carries none. Reads untracked: the
+ *  caller is an effect on the stop, and if it also tracked the picker, every
+ *  picker edit would re-run it and put the stop's previous colour back. */
+export function syncPickerStop(hex: string): void {
+  const cur = untrack(stopHsv);
+  if (untrack(targetKind) !== 'stop' || hsvToHex(cur.h, cur.s, cur.v) === hex) return;
+  const hsv = hexToHsv(hex);
+  setStopHsv({ h: hsv.s === 0 ? cur.h : hsv.h, s: hsv.v === 0 ? cur.s : hsv.s, v: hsv.v });
+}
+
+/** The HSV the picker shows. */
+export function pickerHsv(): Hsv {
+  const kind = targetKind();
+  if (kind === 'bg') return state.bg;
+  if (kind === 'stop') return stopHsv();
+  return { h: state.h, s: state.s, v: state.v };
+}
+
+export function pickerHex(): string {
+  const c = pickerHsv();
+  return hsvToHex(c.h, c.s, c.v);
+}
+
+export function setPickerHsv(partial: Partial<Hsv>): void {
+  const kind = targetKind();
+  if (kind === 'fg') return setHsv(partial);
+  if (kind === 'bg') return setState('bg', { ...state.bg, ...partial });
+  setStopHsv({ ...stopHsv(), ...partial });
+  stopSink?.(pickerHex());
+}
+
+/** As `setHex`, through the picker's target. */
+export function setPickerHex(hex: string): void {
+  if (targetKind() === 'fg') return setHex(hex);
+  const cur = pickerHsv();
+  const hsv = hexToHsv(hex);
+  setPickerHsv({ h: hsv.s === 0 ? cur.h : hsv.h, s: hsv.v === 0 ? cur.s : hsv.s, v: hsv.v });
 }

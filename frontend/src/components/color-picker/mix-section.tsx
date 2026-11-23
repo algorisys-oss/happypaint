@@ -1,6 +1,6 @@
 import { type Component, For, Index, Show, createMemo } from 'solid-js';
 import Plus from 'lucide-solid/icons/plus';
-import { createPalette, currentHex, setHex } from '../../state/color-store';
+import { createPalette, pickerHex, setPickerHex } from '../../state/color-store';
 import { mixGridState, setMixCols, setMixCount, setMixRows, setMixSpace, setMixWell } from '../../state/mix-grid-store';
 import {
   MIX_COLS_MAX,
@@ -46,7 +46,7 @@ const Well: Component<{ slot: MixSlot }> = (props) => (
     style={{ background: mixGridState.wells[props.slot] }}
     data-tip={`${WELL_NAMES[props.slot]} colour, ${mixGridState.wells[props.slot]}. Tap to set it to your colour`}
     aria-label={`Set the ${WELL_NAMES[props.slot].toLowerCase()} colour to the current colour`}
-    onClick={() => setMixWell(props.slot, currentHex())}
+    onClick={() => setMixWell(props.slot, pickerHex())}
   />
 );
 
@@ -108,11 +108,11 @@ const MixSection: Component = () => {
           {(hex) => (
             <button
               class="mix__cell"
-              classList={{ 'is-current': hex() === currentHex() }}
+              classList={{ 'is-current': hex() === pickerHex() }}
               style={{ background: hex() }}
               data-tip={hex()}
               aria-label={`Use ${hex()}`}
-              onClick={() => setHex(hex())}
+              onClick={() => setPickerHex(hex())}
             />
           )}
         </Index>

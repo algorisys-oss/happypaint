@@ -86,6 +86,8 @@ export async function checkForAppUpdate(): Promise<'updating' | 'current' | 'una
  * Renders nothing — there's no toast in autoUpdate mode.
  */
 const PwaUpdate: Component = () => {
+  if (import.meta.env.MODE === 'desktop') return null;
+
   useRegisterSW({
     onNeedReload: reloadForUpdate,
     onRegisteredSW(_swUrl, registration) {

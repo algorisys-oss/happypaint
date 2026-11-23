@@ -20,7 +20,7 @@ import {
   removeSwatchAt,
   renamePalette,
   setActivePalette,
-  setHex,
+  setPickerHex,
 } from '../../state/color-store';
 import type { Palette } from '../../state/color-store';
 import { exportSwatches, parsePaletteFile } from '../../storage/palette-io';
@@ -145,7 +145,7 @@ export const PaletteSwatchGrid: Component<{ large?: boolean }> = (props) => {
     setDragIdx(-1);
   };
   const onSwatchUp = (hex: string) => {
-    if (from >= 0 && !dragging) setHex(hex);
+    if (from >= 0 && !dragging) setPickerHex(hex);
     endDrag();
   };
 

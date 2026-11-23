@@ -6,12 +6,13 @@
   "build": {
     "beforeDevCommand": "cd ../frontend && bun run dev -- --port 1420 --strictPort",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "cd ../frontend && bun run build",
+    "beforeBuildCommand": "cd ../frontend && bun run build:desktop",
     "frontendDist": "../../frontend/dist"
   },
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "HappyPaint",
         "url": "app/index.html",
         "width": 1280,

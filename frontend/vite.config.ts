@@ -3,7 +3,7 @@ import solid from 'vite-plugin-solid';
 import { VitePWA } from 'vite-plugin-pwa';
 import pkg from './package.json';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     solid(),
     // PWA: installable + offline app shell. User documents already persist in
@@ -18,6 +18,7 @@ export default defineConfig({
     // <PwaUpdate> component (via virtual:pwa-register/solid), so we disable
     // auto-inject.
     VitePWA({
+      disable: mode === 'desktop',
       registerType: 'autoUpdate',
       injectRegister: null,
       // The service worker lives NEXT TO THE APP, at /app/sw.js, and is
@@ -166,4 +167,4 @@ export default defineConfig({
   server: {
     port: 5173,
   },
-});
+}));

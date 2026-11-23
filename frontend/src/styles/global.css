@@ -2992,6 +2992,13 @@ select.toolbar__fill-select {
   letter-spacing: 0.04em;
 }
 
+/* The picker is editing a gradient stop / the background, not the foreground. */
+.color-picker__target {
+  font-size: 0.72rem;
+  color: var(--accent);
+  padding: 2px 0;
+}
+
 .color-picker__grid {
   display: flex;
   flex-wrap: wrap;

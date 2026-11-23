@@ -4,11 +4,14 @@ import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal';
 import {
   addSwatch,
   colorState,
-  currentHex,
+  pickerHex,
+  pickerHsv,
+  pickerTarget,
+  pickerTargetLabel,
   setActivePalette,
   setHarmonyType,
-  setHex,
-  setHsv,
+  setPickerHex,
+  setPickerHsv,
   setPickerMode,
 } from '../../state/color-store';
 import type { HarmonyType, PickerMode } from '../../state/color-store';
@@ -178,20 +181,20 @@ const PaletteSection: Component = () => (
 );
 
 const ColorPicker: Component = () => {
-  const hueColor = () => `hsl(${colorState.h}, 100%, 50%)`;
+  const hueColor = () => `hsl(${pickerHsv().h}, 100%, 50%)`;
 
   const svDrag = makeDrag((el, e) => {
     const r = el.getBoundingClientRect();
-    setHsv({ s: clamp01((e.clientX - r.left) / r.width), v: 1 - clamp01((e.clientY - r.top) / r.height) });
+    setPickerHsv({ s: clamp01((e.clientX - r.left) / r.width), v: 1 - clamp01((e.clientY - r.top) / r.height) });
   });
   const hueDrag = makeDrag((el, e) => {
     const r = el.getBoundingClientRect();
-    setHsv({ h: clamp01((e.clientX - r.left) / r.width) * 360 });
+    setPickerHsv({ h: clamp01((e.clientX - r.left) / r.width) * 360 });
   });
   const ringDrag = makeDrag((el, e) => {
     const r = el.getBoundingClientRect();
     const deg = (Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180) / Math.PI;
-    setHsv({ h: (((deg + 90) % 360) + 360) % 360 });
+    setPickerHsv({ h: (((deg + 90) % 360) + 360) % 360 });
   });
 
   // Position of a hue on the ring (red at top, clockwise), in % of the box.
@@ -199,10 +202,10 @@ const ColorPicker: Component = () => {
     const a = ((hue - 90) * Math.PI) / 180;
     return { x: 50 + 42 * Math.cos(a), y: 50 + 42 * Math.sin(a) };
   };
-  const ringCursor = () => ringPos(colorState.h);
+  const ringCursor = () => ringPos(pickerHsv().h);
 
   /** Companion hues for the selected harmony, at the current S/V. */
-  const harmonyHues = () => HARMONIES[colorState.harmonyType].map((d) => (((colorState.h + d) % 360) + 360) % 360);
+  const harmonyHues = () => HARMONIES[colorState.harmonyType].map((d) => (((pickerHsv().h + d) % 360) + 360) % 360);
 
   const triDrag = makeDrag((el, e) => {
     const r = el.getBoundingClientRect();
@@ -215,14 +218,14 @@ const ColorPicker: Component = () => {
     const sum = wHue + wWhite + wBlack || 1;
     const v = (wHue + wWhite) / sum;
     const s = v > 0 ? wHue / sum / v : 0;
-    setHsv({ s: clamp01(s), v: clamp01(v) });
+    setPickerHsv({ s: clamp01(s), v: clamp01(v) });
   });
 
   // Triangle cursor: place at the barycentric position of the current S/V.
   const triCursor = () => {
-    const wHue = colorState.s * colorState.v;
-    const wWhite = colorState.v * (1 - colorState.s);
-    const wBlack = 1 - colorState.v;
+    const wHue = pickerHsv().s * pickerHsv().v;
+    const wWhite = pickerHsv().v * (1 - pickerHsv().s);
+    const wBlack = 1 - pickerHsv().v;
     return {
       x: (wHue * TRI.hue.x + wWhite * TRI.white.x + wBlack * TRI.black.x) * 100,
       y: (wHue * TRI.hue.y + wWhite * TRI.white.y + wBlack * TRI.black.y) * 100,
@@ -232,7 +235,7 @@ const ColorPicker: Component = () => {
   const TriangleSv: Component = () => {
     let canvas: HTMLCanvasElement | undefined;
     createEffect(() => {
-      const h = colorState.h; // re-render the triangle whenever hue changes
+      const h = pickerHsv().h; // re-render the triangle whenever hue changes
       const ctx = canvas?.getContext('2d');
       if (ctx) drawTriangle(ctx, canvas!.width, h);
     });
@@ -259,7 +262,7 @@ const ColorPicker: Component = () => {
       onPointerUp={svDrag.onPointerUp}
       onPointerCancel={svDrag.onPointerCancel}
     >
-      <div class="color-picker__sv-cursor" style={{ left: `${colorState.s * 100}%`, top: `${(1 - colorState.v) * 100}%` }} />
+      <div class="color-picker__sv-cursor" style={{ left: `${pickerHsv().s * 100}%`, top: `${(1 - pickerHsv().v) * 100}%` }} />
     </div>
   );
 
@@ -289,6 +292,11 @@ const ColorPicker: Component = () => {
       <Show when={toolState.tool === 'gradient' || activeGradientFillId() !== null}>
         <GradientSection />
       </Show>
+      <Show when={pickerTarget() !== 'fg'}>
+        <div class="color-picker__target" data-testid="picker-target">
+          Editing: {pickerTargetLabel()}
+        </div>
+      </Show>
       <div class="color-picker__modes" role="group" aria-label="Picker style">
         <For each={MODES}>
           {(m) => (
@@ -315,7 +323,7 @@ const ColorPicker: Component = () => {
             onPointerUp={hueDrag.onPointerUp}
             onPointerCancel={hueDrag.onPointerCancel}
           >
-            <div class="color-picker__hue-cursor" style={{ left: `${(colorState.h / 360) * 100}%` }} />
+            <div class="color-picker__hue-cursor" style={{ left: `${(pickerHsv().h / 360) * 100}%` }} />
           </div>
         </Match>
 
@@ -357,20 +365,20 @@ const ColorPicker: Component = () => {
 
         <Match when={colorState.pickerMode === 'sliders'}>
           <div class="color-picker__sliders">
-            <GradientRange label="H" max={360} value={colorState.h} track={HUE_GRADIENT} onInput={(v) => setHsv({ h: v })} />
+            <GradientRange label="H" max={360} value={pickerHsv().h} track={HUE_GRADIENT} onInput={(v) => setPickerHsv({ h: v })} />
             <GradientRange
               label="S"
               max={100}
-              value={colorState.s * 100}
-              track={`linear-gradient(to right, ${hsvToHex(colorState.h, 0, colorState.v)}, ${hsvToHex(colorState.h, 1, colorState.v)})`}
-              onInput={(v) => setHsv({ s: v / 100 })}
+              value={pickerHsv().s * 100}
+              track={`linear-gradient(to right, ${hsvToHex(pickerHsv().h, 0, pickerHsv().v)}, ${hsvToHex(pickerHsv().h, 1, pickerHsv().v)})`}
+              onInput={(v) => setPickerHsv({ s: v / 100 })}
             />
             <GradientRange
               label="V"
               max={100}
-              value={colorState.v * 100}
-              track={`linear-gradient(to right, #000, ${hsvToHex(colorState.h, colorState.s, 1)})`}
-              onInput={(v) => setHsv({ v: v / 100 })}
+              value={pickerHsv().v * 100}
+              track={`linear-gradient(to right, #000, ${hsvToHex(pickerHsv().h, pickerHsv().s, 1)})`}
+              onInput={(v) => setPickerHsv({ v: v / 100 })}
             />
           </div>
         </Match>
@@ -395,7 +403,7 @@ const ColorPicker: Component = () => {
                     style={{
                       left: `${ringPos(h).x}%`,
                       top: `${ringPos(h).y}%`,
-                      background: hsvToHex(h, colorState.s, colorState.v),
+                      background: hsvToHex(h, pickerHsv().s, pickerHsv().v),
                     }}
                     aria-hidden="true"
                   />
@@ -420,8 +428,8 @@ const ColorPicker: Component = () => {
               data-tip="Save all harmony colours to the palette"
               aria-label="Save harmony colours to palette"
               onClick={() => {
-                addSwatch(currentHex());
-                for (const h of harmonyHues()) addSwatch(hsvToHex(h, colorState.s, colorState.v));
+                addSwatch(pickerHex());
+                for (const h of harmonyHues()) addSwatch(hsvToHex(h, pickerHsv().s, pickerHsv().v));
               }}
             >
               <Plus size={12} />
@@ -430,20 +438,20 @@ const ColorPicker: Component = () => {
           <div class="color-picker__grid" data-harmony-swatches>
             <button
               class="color-picker__swatch color-picker__swatch--current"
-              style={{ background: currentHex() }}
-              data-tip={`${currentHex()} (current)`}
+              style={{ background: pickerHex() }}
+              data-tip={`${pickerHex()} (current)`}
               aria-label="Current colour"
             />
             <For each={harmonyHues()}>
               {(h) => {
-                const hex = () => hsvToHex(h, colorState.s, colorState.v);
+                const hex = () => hsvToHex(h, pickerHsv().s, pickerHsv().v);
                 return (
                   <button
                     class="color-picker__swatch"
                     style={{ background: hex() }}
                     data-tip={hex()}
                     aria-label={`Use ${hex()}`}
-                    onClick={() => setHsv({ h })}
+                    onClick={() => setPickerHsv({ h })}
                   />
                 );
               }}
@@ -457,19 +465,19 @@ const ColorPicker: Component = () => {
       </Switch>
 
       <div class="color-picker__row">
-        <span class="color-picker__preview" style={{ background: currentHex() }} />
+        <span class="color-picker__preview" style={{ background: pickerHex() }} />
         <input
           class="color-picker__hex"
-          value={currentHex()}
+          value={pickerHex()}
           spellcheck={false}
           aria-label="Hex color"
-          onChange={(e) => setHex(e.currentTarget.value)}
+          onChange={(e) => setPickerHex(e.currentTarget.value)}
         />
         <button
           class="button button--icon"
           data-tip="Save as swatch"
           aria-label="Save as swatch"
-          onClick={() => addSwatch(currentHex())}
+          onClick={() => addSwatch(pickerHex())}
         >
           <Plus size={14} />
         </button>
@@ -484,7 +492,7 @@ const ColorPicker: Component = () => {
               style={{ background: m.hex }}
               data-tip={`${m.name} — enable Metallic paint on the layer (layer menu) for the glint`}
               aria-label={`Use ${m.name}`}
-              onClick={() => setHex(m.hex)}
+              onClick={() => setPickerHex(m.hex)}
             />
           )}
         </For>
@@ -502,7 +510,7 @@ const ColorPicker: Component = () => {
                 style={{ background: hex }}
                 data-tip={hex}
                 aria-label={`Use ${hex}`}
-                onClick={() => setHex(hex)}
+                onClick={() => setPickerHex(hex)}
               />
             )}
           </For>

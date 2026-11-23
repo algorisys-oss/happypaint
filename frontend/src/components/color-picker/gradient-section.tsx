@@ -1,8 +1,8 @@
-import { type Component, createEffect, createSignal, For, Index, Show } from 'solid-js';
+import { type Component, createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show } from 'solid-js';
 import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right';
 import Plus from 'lucide-solid/icons/plus';
 import Trash2 from 'lucide-solid/icons/trash-2';
-import { backgroundHex, currentHex } from '../../state/color-store';
+import { backgroundHex, currentHex, routePicker, syncPickerStop } from '../../state/color-store';
 import {
   allGradientPresets,
   applyGradientPreset,
@@ -190,6 +190,52 @@ const GradientSection: Component = () => {
     target().setStops(stops().filter((_, j) => j !== i));
     setSelected(0);
   };
+
+  // The picker below edits the selected stop (round 39): Fg → foreground,
+  // Bg → background, a Colour stop (every stop of a fill layer) → its own
+  // colour. Picker drags preview live; the stop commits once they pause, so a
+  // fill layer gets one undo step per pick, not one per pointer move.
+  let commitTimer: ReturnType<typeof setTimeout> | undefined;
+  let pending: { i: number; color: ColorStop['color'] } | null = null;
+  const flush = () => {
+    clearTimeout(commitTimer);
+    commitTimer = undefined;
+    const p = pending;
+    pending = null;
+    if (p && stops()[p.i]) patchStop(p.i, { color: p.color });
+  };
+  const sink = (hex: string) => {
+    const i = sel();
+    const color = hexToRgb01(hex) as ColorStop['color'];
+    patchStop(i, { color }, false);
+    pending = { i, color };
+    clearTimeout(commitTimer);
+    commitTimer = setTimeout(flush, 300);
+  };
+  // Re-route only when WHICH stop / what kind changes. Keyed on a memo string:
+  // the stops array changes on every picker edit, and re-routing then would
+  // commit each move (one undo step per move on a fill layer) and re-read the
+  // hue from hex (dragging to the grey edge snapped the hue to red).
+  const routeKey = createMemo(() => `${sel()}|${selStop()?.source ?? ''}|${isFill()}|${target().layerId ?? ''}`);
+  createEffect(
+    on(routeKey, () => {
+      flush();
+      const i = sel();
+      const stop = selStop();
+      if (!stop || (!isFill() && stop.source === 'fg')) routePicker('fg');
+      else if (!isFill() && stop.source === 'bg') routePicker('bg', { label: `background colour (stop ${i + 1})` });
+      else routePicker('stop', { hex: toHex(stop.color), sink, label: `stop ${i + 1}` });
+    }),
+  );
+  // A stop changed outside the picker (its swatch input, undo): show it.
+  createEffect(() => {
+    const stop = selStop();
+    if (stop && (isFill() || stop.source === 'fixed')) syncPickerStop(toHex(stop.color));
+  });
+  onCleanup(() => {
+    flush();
+    routePicker('fg');
+  });
 
   const presetLive = (stopsOf: ColorStop[]) => () => liveStops(stopsOf);
 

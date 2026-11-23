@@ -133,15 +133,17 @@ const WhatsNewDialog: Component = () => {
           </div>
 
           <footer class="whatsnew__foot">
-            <button
-              class="button whatsnew__update"
-              onClick={checkUpdates}
-              disabled={checking()}
-              data-tip="Force a check for a newer build"
-            >
-              <RotateCw size={15} classList={{ 'whatsnew__spin': checking() }} />
-              Check for updates
-            </button>
+            <Show when={import.meta.env.MODE !== 'desktop'}>
+              <button
+                class="button whatsnew__update"
+                onClick={checkUpdates}
+                disabled={checking()}
+                data-tip="Force a check for a newer build"
+              >
+                <RotateCw size={15} classList={{ 'whatsnew__spin': checking() }} />
+                Check for updates
+              </button>
+            </Show>
             <button class="button button--primary" onClick={() => closeWhatsNew()}>
               Close
             </button>

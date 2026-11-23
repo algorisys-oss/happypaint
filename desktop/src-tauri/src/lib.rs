@@ -22,7 +22,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, State, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
 /// Paths the user picked this session; a target id is an index into this.
@@ -115,11 +115,15 @@ pub fn run() {
         // goes. The window starts hidden (tauri.conf.json) and is shown after,
         // or the system title bar would flash up first. macOS keeps its own.
         .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
-                #[cfg(not(target_os = "macos"))]
-                window.set_decorations(false)?;
-                window.show()?;
-            }
+            let config = app.config().app.windows.first().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "main window config missing")
+            })?;
+            let window = WebviewWindowBuilder::from_config(app.handle(), config)?
+                .initialization_script(include_str!("desktop-webview-cleanup.js"))
+                .build()?;
+            #[cfg(not(target_os = "macos"))]
+            window.set_decorations(false)?;
+            window.show()?;
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())

@@ -23,6 +23,23 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.11',
+    date: '2026-11-23',
+    title: 'Gradient stops and groups behave',
+    items: [
+      'Select a gradient stop and pick a colour: the stop changes. An F stop recolours the foreground, a B stop the background, a Colour stop just itself.',
+      'Grouping layers no longer changes their colours. New groups are Pass Through, so Color Dodge and other blend modes keep working on the painting below.',
+    ],
+  },
+  {
+    version: '0.211.10',
+    date: '2026-11-23',
+    title: 'Desktop upgrades load the new version',
+    items: [
+      'Installing a desktop update now replaces the cached app shell too, without removing your saved drawings.',
+    ],
+  },
+  {
     version: '0.211.9',
     date: '2026-11-22',
     title: 'Dock a panel group in one go',

@@ -31,7 +31,7 @@ Mind the two different base directories:
 | --------------------- | ------------------------------ | -------------------- | ------------------------------------ |
 | `build.devUrl`        | `http://localhost:1420`        | —                    | Vite dev server (dev mode)           |
 | `build.beforeDevCommand`  | `cd ../frontend && bun run dev -- --port 1420 --strictPort`   | `desktop/` (the parent of `src-tauri/`) | auto-starts Vite before `tauri dev` |
-| `build.beforeBuildCommand`| `cd ../frontend && bun run build` | `desktop/`           | builds the frontend before bundling  |
+| `build.beforeBuildCommand`| `cd ../frontend && bun run build:desktop` | `desktop/`           | builds the frontend without the browser service worker |
 | `build.frontendDist`  | `../../frontend/dist`          | `src-tauri/` (the config file's dir) | static assets bundled into the app (prod) |
 
 > **Why port 1420, not 5173?** The frontend's Vite defaults to `5173` *without*
@@ -46,7 +46,8 @@ Mind the two different base directories:
 like `frontendDist` are resolved relative to the **config file** (`src-tauri/`),
 so it uses `../../frontend/dist`. Both land on `happypaint/frontend`.
 `bun run dev` runs Vite on port **5173** (set in `frontend/vite.config.ts`), and
-`bun run build` runs `tsc -b && vite build` → `frontend/dist`.
+`bun run build` runs `tsc -b && vite build` → `frontend/dist`. Tauri uses
+`bun run build:desktop`, which builds the same frontend in `desktop` mode.
 
 ## The Vite `base` path — already handled, no action needed
 
@@ -63,8 +64,20 @@ the bundle from its root (`tauri://localhost` / `https://tauri.localhost`), and
 relative paths resolve correctly there. Verified directly against a build:
 `index.html` contains `src="./assets/index-*.js"` and `href="./favicon.svg"`.
 
-So the desktop build works with the committed frontend **unchanged** — no env
-var, no `vite.config.ts` edit required.
+The desktop build keeps this relative base unchanged; its dedicated Vite mode
+only disables the browser PWA service worker.
+
+## Desktop upgrades and the WebView cache
+
+Browser/PWA builds use a service worker to cache the app shell and update it
+while online. Desktop builds disable that worker because the NSIS/MSI/DMG
+installer replaces the bundled frontend. The WebView profile survives an
+in-place install, so startup also removes any service-worker registration and
+CacheStorage left by older desktop builds, then reloads once from the installed
+bundle. This cleanup does not clear IndexedDB or local storage, where documents
+and settings are kept. Desktop updates are installed by running the new
+installer over the existing installation; the What's New dialog does not offer
+the browser service-worker update check in desktop mode.
 
 ### Follow-up (only if `base` ever changes to a non-root subpath)
 
@@ -74,19 +87,17 @@ If someone later changes `frontend/vite.config.ts` to a hard subpath such as
 breaking the GitHub Pages deploy — is to make `base` conditional on an env var:
 
 ```ts
-// frontend/vite.config.ts (illustrative — NOT applied; frontend is untouched)
-base: process.env.VITE_DESKTOP ? './' : '/happypaint/',
+// frontend/vite.config.ts (illustrative)
+base: mode === 'desktop' ? './' : '/happypaint/',
 ```
 
-Then build the desktop bundle with:
+The Tauri build already selects `desktop` mode with:
 
 ```sh
-VITE_DESKTOP=1 bun run build
+bun run build:desktop
 ```
 
-and set `beforeBuildCommand` to `cd ../../frontend && VITE_DESKTOP=1 bun run build`.
-This is a **follow-up note only**; nothing in `frontend/` was modified, and with
-the current `base: './'` it is unnecessary.
+With the current `base: './'`, no base-path change is needed.
 
 ## Opens straight into the app, not the landing page
 

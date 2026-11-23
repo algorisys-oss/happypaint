@@ -7825,6 +7825,10 @@ export class PaintEngine {
     if (!loc) return;
     const before = this.captureStructure();
     const group = createGroup(undefined, groupId);
+    // Pass Through (round 39): a layer's blend mode keeps blending with the
+    // painting below once grouped, as in Procreate and Photoshop — an isolated
+    // group made a Color Dodge layer lose its glow.
+    group.blendMode = 'pass-through';
     this.record('groupLayer', { id, groupId: group.id });
     group.children = [loc.node];
     loc.container.splice(loc.index, 1, group);
@@ -7874,6 +7878,10 @@ export class PaintEngine {
       if (selected.has(container[i].id)) container.splice(i, 1);
     }
     const group = createGroup(undefined, groupId);
+    // Pass Through (round 39): a layer's blend mode keeps blending with the
+    // painting below once grouped, as in Procreate and Photoshop — an isolated
+    // group made a Color Dodge layer lose its glow.
+    group.blendMode = 'pass-through';
     this.record('groupLayers', { ids, groupId: group.id });
     group.children = children;
     container.splice(topIndex - removedBelowTop, 0, group);
