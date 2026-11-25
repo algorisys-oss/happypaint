@@ -170,10 +170,11 @@ export function buildPressProfile(bytes: Uint8Array): PressProfile {
   return { name: profile.description, bytes, ...baked };
 }
 
-/** Separate an RGBA buffer through the baked profile LUT (trilinear). */
-export function separateThroughLut(p: PressProfile, rgba: Uint8ClampedArray): Uint8Array {
+/** Run every pixel of `rgba` through a baked GRID³×4 table (trilinear),
+ *  writing the 4 interpolated channels to `out`. Shared by separation and
+ *  proofing so both read the tables the same way. */
+function sampleLut(lut: Uint8Array, rgba: Uint8ClampedArray, out: Uint8Array | Uint8ClampedArray): void {
   const n = rgba.length / 4;
-  const out = new Uint8Array(n * 4);
   const g = SEP_GRID;
   const g1 = g - 1;
   for (let i = 0; i < n; i++) {
@@ -195,10 +196,37 @@ export function separateThroughLut(p: PressProfile, rgba: Uint8ClampedArray): Ui
         const w = (dr ? fr : 1 - fr) * (dg ? fg : 1 - fg) * (db ? fb : 1 - fb);
         if (w === 0) continue;
         const idx = (((b0 + db) * g + (g0 + dg)) * g + (r0 + dr)) * 4 + ch;
-        acc += w * p.sepLut[idx];
+        acc += w * lut[idx];
       }
       out[i * 4 + ch] = Math.round(acc);
     }
   }
+}
+
+/** Separate an RGBA buffer through the baked profile LUT (trilinear). */
+export function separateThroughLut(p: PressProfile, rgba: Uint8ClampedArray): Uint8Array {
+  const out = new Uint8Array(rgba.length);
+  sampleLut(p.sepLut, rgba, out);
   return out;
+}
+
+/**
+ * Soft-proof an RGBA buffer in place: each pixel becomes what the press prints
+ * for it, media-relative (paper white → display white) — the same view Print
+ * preview shows, on the CPU. Alpha is left alone. Used by the export dialog's
+ * CMYK TIFF preview.
+ */
+export function proofThroughLut(p: PressProfile, rgba: Uint8ClampedArray): void {
+  const proofed = new Uint8ClampedArray(rgba.length);
+  sampleLut(p.proofLut, rgba, proofed);
+  for (let i = 0; i < rgba.length; i += 4) {
+    const rgb = normalizeProof(
+      [proofed[i] / 255, proofed[i + 1] / 255, proofed[i + 2] / 255],
+      p.white,
+      p.black,
+    );
+    rgba[i] = Math.round(rgb[0] * 255);
+    rgba[i + 1] = Math.round(rgb[1] * 255);
+    rgba[i + 2] = Math.round(rgb[2] * 255);
+  }
 }

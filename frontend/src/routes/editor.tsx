@@ -108,6 +108,7 @@ import {
   requirePressProfile,
 } from '../state/press-profile-store';
 import { separateThroughLut } from '../engine/color/press-profile';
+import { ExportPreview } from '../components/export-preview/export-preview';
 import { noteRouteProgress } from '../utils/route-progress';
 import { mapPool } from '../utils/map-pool';
 
@@ -1337,6 +1338,7 @@ const Editor: Component = () => {
               >
                 <div class="dialog dialog--export" role="dialog" aria-label="Export image">
                   <h2 class="dialog__title">Export image</h2>
+                  <ExportPreview format={exportFormat()} />
                   <div class="export__row">
                     <span class="export__label">Format</span>
                     <div class="export__seg">

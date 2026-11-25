@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.211.12',
+    date: '2026-11-25',
+    title: 'See your export before you save it',
+    items: [
+      'The Export dialog now shows a preview of the image at the top.',
+      'The preview follows the format: PNG and PSD show transparency on a checkerboard, JPEG and PPM show the white they flatten onto, and TIFF shows the colours your press will print.',
+    ],
+  },
+  {
     version: '0.211.11',
     date: '2026-11-23',
     title: 'Gradient stops and groups behave',

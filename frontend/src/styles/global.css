@@ -810,6 +810,37 @@ body {
 .dialog--export {
   width: min(420px, 92vw);
 }
+/* Preview thumbnail (v0.211.12): what the file will hold. Transparent formats
+   sit on a checkerboard; flattened ones are already opaque white. */
+.export__preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  max-height: 240px;
+  margin-bottom: 0.9rem;
+  padding: 0.5rem;
+  border-radius: 6px;
+  background: var(--bg-sunken, rgba(0, 0, 0, 0.18));
+  overflow: hidden;
+}
+.export__preview-canvas {
+  max-width: 100%;
+  height: auto;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.export__preview-canvas.is-transparent {
+  background-color: #fff;
+  background-image: conic-gradient(#d4d4d4 25%, #fff 0 50%, #d4d4d4 0 75%, #fff 0);
+  background-size: 12px 12px;
+}
+.export__preview-canvas.is-hidden {
+  display: none;
+}
+.export__preview-loading {
+  color: var(--fg-muted);
+  font-size: 0.8rem;
+}
 .export__row {
   display: flex;
   align-items: center;
