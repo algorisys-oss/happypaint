@@ -8,6 +8,7 @@ import {
   type FloatPlace,
   type SideSlidersMode,
 } from '../utils/side-sliders-placement';
+import { coercePenCurve, DEFAULT_PEN_CURVE, type PenPressureCurve } from '../input/pen-pressure-curve';
 
 /**
  * Settings store — persisted user preferences. For now it holds keyboard
@@ -99,6 +100,10 @@ interface SettingsState {
    *  out at light pressure). Off by default: it cannot tell a dip from a short
    *  slow hop, so it fuses close marks into one stroke (`input/pointer-router`). */
   penDipRecovery: boolean;
+  /** App-wide pen pressure response, applied before any brush's own curve
+   *  (`input/pen-pressure-curve.ts`). Lets a pen that reports low raw values
+   *  reach full pressure without pressing hard (round 40). */
+  penPressure: PenPressureCurve;
   /** Brush-cursor style on the canvas. */
   brushCursor: BrushCursorStyle;
   /** Draw the cursor in the current paint colour instead of the neutral
@@ -227,6 +232,7 @@ function load(): SettingsState {
           forceSizePressure: !!parsed.forceSizePressure,
           forceOpacityPressure: !!parsed.forceOpacityPressure,
           penDipRecovery: parsed.penDipRecovery === true,
+          penPressure: coercePenCurve(parsed.penPressure),
           brushCursor: coerceCursor(parsed.brushCursor),
           cursorUseColor: !!parsed.cursorUseColor,
           cursorTipShape: parsed.cursorTipShape !== false,
@@ -253,6 +259,7 @@ function load(): SettingsState {
     forceSizePressure: false,
     forceOpacityPressure: false,
     penDipRecovery: false,
+    penPressure: { ...DEFAULT_PEN_CURVE },
     brushCursor: DEFAULT_BRUSH_CURSOR,
     cursorUseColor: false,
     cursorTipShape: true,
@@ -358,6 +365,18 @@ export function setBrushSizeScaling(mode: BrushSizeScaling): void {
 /** Rejoin pen strokes across a brief tip dip (opt-in; see `penDipRecovery`). */
 export function setPenDipRecovery(on: boolean): void {
   setState('penDipRecovery', on);
+  persist();
+}
+
+/** Set the app-wide pen pressure curve (clamped; partial updates allowed). */
+export function setPenPressure(c: Partial<PenPressureCurve>): void {
+  setState('penPressure', coercePenCurve({ ...state.penPressure, ...c }));
+  persist();
+}
+
+/** Back to the built-in pen curve. */
+export function resetPenPressure(): void {
+  setState('penPressure', { ...DEFAULT_PEN_CURVE });
   persist();
 }
 

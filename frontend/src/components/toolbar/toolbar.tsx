@@ -250,6 +250,7 @@ import {
   setBrushSizeScaling,
 } from '../../state/settings-store';
 import { formatCombo } from '../../input/keybindings';
+import { createPressureProvider, type PressureProvider } from '../../input/pressure';
 import {
   applyCanvasResize,
   cancelCanvasResize,
@@ -433,6 +434,9 @@ const BrushTryView: Component = () => {
   let canvas!: HTMLCanvasElement;
   let scratch: BrushTryCanvas | undefined;
   let drawing = false;
+  // Same pressure path as the canvas (pen curve, velocity for mouse/touch), so
+  // the pad feels like the real stroke.
+  let pressureOf: PressureProvider = createPressureProvider('mouse');
 
   const toPoint = (e: PointerEvent): StampPoint => {
     const rect = canvas.getBoundingClientRect();
@@ -442,7 +446,7 @@ const BrushTryView: Component = () => {
       x: (e.clientX - rect.left) * sx,
       // FBO stores doc orientation (y up); flip from top-left screen coords.
       y: canvas.height - (e.clientY - rect.top) * sy,
-      pressure: e.pressure > 0 ? e.pressure : 0.5,
+      pressure: pressureOf(e.clientX, e.clientY, e.timeStamp, e.pressure),
       tiltX: (e.tiltX ?? 0) / 90,
       tiltY: (e.tiltY ?? 0) / 90,
       t: e.timeStamp,
@@ -466,6 +470,7 @@ const BrushTryView: Component = () => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     drawing = true;
+    pressureOf = createPressureProvider(e.pointerType, { ...settingsState.penPressure });
     scratch.begin(effectiveBrush(), hexToRgb01(currentHex()), toPoint(e));
   };
   const onMove = (e: PointerEvent) => {

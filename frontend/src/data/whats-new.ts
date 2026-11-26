@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.212.0',
+    date: '2026-11-26',
+    title: 'Set your pen pressure',
+    items: [
+      'New in Settings ▸ Brush: Pen pressure. If you have to press hard to get a full line, lower Full pressure at, or press Calibrate and draw a few strokes at your normal pressure.',
+      'It works for every brush. Each brush’s own Pressure setting still applies on top.',
+    ],
+  },
+  {
     version: '0.211.12',
     date: '2026-11-25',
     title: 'See your export before you save it',

@@ -4,7 +4,7 @@
  * Brush dynamics consume a single normalized 0..1 pressure value; capability
  * detection happens here, once, so tools never branch on device type:
  *  - pen WITH real hardware pressure (Apple Pencil, Wacom, Surface, …): the raw
- *    value through a response curve.
+ *    value through the user's pen pressure curve (Settings ▸ Brush).
  *  - pen WITHOUT pressure hardware, plus mouse / touch: the browser reports a
  *    constant — the Pointer Events spec mandates a flat 0.5 for a pen whose
  *    hardware has no pressure — so we synthesize pressure from stroke velocity
@@ -14,6 +14,8 @@
  * paint-canvas on pointerdown), so the pen flat-pressure detector below resets
  * each stroke.
  */
+
+import { applyPenCurve, DEFAULT_PEN_CURVE, type PenPressureCurve } from './pen-pressure-curve';
 
 export type PressureProvider = (
   x: number,
@@ -45,18 +47,12 @@ function createVelocitySynth(): (x: number, y: number, t: number) => number {
 }
 
 /**
- * Hardware pen pressure through a response curve. gamma < 1 lifts the light end
- * so fast light handwriting (0.02–0.15 raw) doesn't render sub-pixel. We sit at
- * 0.7 (gentler than the original 0.6): closer to Procreate's near-linear pen
- * curve, so the thin→thick taper keeps its dynamic range instead of the low end
- * bunching up into an already-thick line. The 15% radius floor in the brush
- * engine (radiusFor) keeps the very lightest touch visible. 0.08 → ~0.18, full
- * pressure stays at 1.
+ * Hardware pen pressure goes through the app-wide pen curve
+ * (`input/pen-pressure-curve.ts`). Its default, raw^0.7, lifts the light end so
+ * fast light handwriting (0.02–0.15 raw) doesn't render sub-pixel while staying
+ * close to Procreate's near-linear pen curve. The 15% radius floor in the brush
+ * engine (radiusFor) keeps the very lightest touch visible.
  */
-function hardwarePressure(raw: number): number {
-  return Math.pow(clamp(raw, 0.02, 1), 0.7);
-}
-
 /**
  * Raw pen pressure within this of 0.5 is treated as the spec's "no pressure
  * hardware" sentinel rather than a genuine mid-range press. A real pen starts
@@ -65,7 +61,10 @@ function hardwarePressure(raw: number): number {
  */
 const FLAT_EPS = 0.02;
 
-export function createPressureProvider(pointerType: string): PressureProvider {
+export function createPressureProvider(
+  pointerType: string,
+  penCurve: PenPressureCurve = DEFAULT_PEN_CURVE,
+): PressureProvider {
   const velocity = createVelocitySynth();
 
   if (pointerType !== 'pen') {
@@ -82,7 +81,7 @@ export function createPressureProvider(pointerType: string): PressureProvider {
     const near05 = Math.abs(raw - 0.5) < FLAT_EPS;
     if (mode === 'unknown') mode = near05 ? 'flat' : 'hardware';
     else if (mode === 'flat' && !near05) mode = 'hardware'; // real pressure appeared
-    return mode === 'hardware' ? hardwarePressure(raw) : velocity(x, y, t);
+    return mode === 'hardware' ? applyPenCurve(raw, penCurve) : velocity(x, y, t);
   };
 }
 

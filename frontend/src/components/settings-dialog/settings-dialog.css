@@ -183,3 +183,116 @@
   font-size: 0.78rem;
   opacity: 0.7;
 }
+
+/* ── Pen pressure (round 40) ── */
+.settings__row--stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.45rem;
+  padding: 0.5rem 0;
+}
+
+.settings__btn {
+  padding: 0.24rem 0.6rem;
+  font: inherit;
+  font-size: 0.78rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.settings__btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.settings__btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.pen-pressure {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+}
+
+.pen-pressure__graph {
+  flex: none;
+}
+
+.pen-pressure__frame {
+  fill: var(--bg);
+  stroke: var(--border);
+}
+
+.pen-pressure__diag {
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+}
+
+.pen-pressure__curve {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.pen-pressure__dot {
+  fill: var(--fg);
+}
+
+.pen-pressure__side {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.pen-pressure__pad {
+  width: 100%;
+  height: 96px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.pen-pressure__pad--calibrating {
+  border-color: var(--accent);
+}
+
+.pen-pressure__readout {
+  font-size: 0.7rem;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pen-pressure__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.pen-pressure__slider {
+  display: grid;
+  grid-template-columns: 7.5rem 1fr 3.2rem;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+
+.pen-pressure__value {
+  text-align: right;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pen-pressure__buttons {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}

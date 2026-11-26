@@ -6160,7 +6160,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (tool === 'smudge') {
-          pressureOf = createPressureProvider(e.pointerType);
+          pressureOf = createPressureProvider(e.pointerType, { ...settingsState.penPressure });
           const fp = toDocPoint(e.clientX, e.clientY, e.timeStamp, e.pressure, e.tiltX, e.tiltY, e.twist);
           const p = { x: fp.x, y: fp.y };
           const sym = strokeSymmetry();
@@ -6233,7 +6233,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
-        pressureOf = createPressureProvider(e.pointerType);
+        pressureOf = createPressureProvider(e.pointerType, { ...settingsState.penPressure });
         const hex = currentHex();
         // Bake the size-scaling mode at stroke start: in 'screen' mode the UI
         // size is screen px, converted to doc px here so the mark's on-screen

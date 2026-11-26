@@ -41,6 +41,7 @@ import {
   eventToCombo,
   formatCombo,
 } from '../../input/keybindings';
+import PenPressureSetting from './pen-pressure-setting';
 import './settings-dialog.css';
 
 const CATEGORIES: KeyAction['category'][] = ['Tools', 'Brush', 'View', 'Animation'];
@@ -346,6 +347,7 @@ const SettingsDialog: Component = () => {
               </label>
             </div>
           </div>
+          <PenPressureSetting />
           <div class="settings__row">
             <span class="settings__label">
               Brush cursor
