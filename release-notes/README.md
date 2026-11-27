@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.212.1](0.212.1.md) — No brush lag with a selection active
 - [0.212.0](0.212.0.md) — Pen pressure setting, with calibration
 - [0.211.12](0.211.12.md) — Export dialog shows a preview
 - [0.211.11](0.211.11.md) — Gradient stops take picked colours; grouping keeps blend modes

@@ -2833,10 +2833,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // during replay — the command log drives the sim there).
       if (!replayActive && engine.wetTick(performance.now())) dirty = true;
       if (engine.wetActive !== wetUi()) setWetUi(engine.wetActive);
-      // A live selection animates its marching ants — render every frame.
+      // A live selection animates its marching ants — render every frame, but
+      // a frame where only the ants moved re-presents the last composite
+      // instead of compositing every layer again (brush lag with a selection,
+      // 2026-11-27).
       if (dirty || engine.hasSelection) {
+        const antsOnly = !dirty;
         dirty = false;
-        engine.render(viewportState, viewSize(), performance.now() / 1000);
+        engine.render(viewportState, viewSize(), performance.now() / 1000, antsOnly);
         if (overlayCtx) {
           const v = viewSize();
           overlayCtx.clearRect(0, 0, v.width, v.height);

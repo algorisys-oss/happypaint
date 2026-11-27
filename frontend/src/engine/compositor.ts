@@ -1034,8 +1034,13 @@ export class Compositor {
     stroke?: ActiveStrokeState,
     selection?: SelectionOverlay,
     superSample = 1,
+    /** Nothing changed since the last render but the ants: present the stage
+     *  composited then instead of compositing every layer again. Ignored when
+     *  that stage is gone (see stageReusable). */
+    reuseStage = false,
   ): void {
     const gl = this.gl;
+    const reuse = reuseStage && this.stageReusable(doc, superSample);
     this.currentSS = superSample;
     this.viewRotation = viewport.rotation;
     // Supersample: composite into a stage `ss`× the document so text layers
@@ -1055,11 +1060,14 @@ export class Compositor {
     // document space — advanced blend modes need the backdrop in a shader, which
     // only works when layer and backdrop are pixel-aligned. The stage is then
     // drawn to screen through the viewport transform.
-    const stageTarget = { fbo: this.stageFramebuffer, matrix: DOC_SPACE_MATRIX };
-    this.bindTarget(stageTarget, renderDoc);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    this.compositeDoc(stageTarget, renderDoc, stroke, true);
+    if (!reuse) {
+      const stageTarget = { fbo: this.stageFramebuffer, matrix: DOC_SPACE_MATRIX };
+      this.bindTarget(stageTarget, renderDoc);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      this.compositeDoc(stageTarget, renderDoc, stroke, true);
+      this.stageKey = `${renderDoc.width}x${renderDoc.height}`;
+    }
 
     // Draw the stage onto the screen over the stage-colour background.
     gl.useProgram(this.program);
@@ -1166,6 +1174,7 @@ export class Compositor {
     // composites into the stage first and the tooth rides the stage→target blit
     // (per-layer shading would multiply it once per layer).
     const paper = surface && this.paperTex !== null && this.paperAmt > 0.001;
+    if (paper) this.stageKey = null; // the stage becomes scratch here
     const target = { fbo: paper ? this.stageFramebuffer : framebuffer, matrix: DOC_SPACE_MATRIX };
     this.bindTarget(target, doc);
     gl.clearColor(0, 0, 0, 0);
@@ -1214,6 +1223,16 @@ export class Compositor {
   /** Full-document composite ("stage") drawn to screen each frame. */
   private stageTexture: WebGLTexture | null = null;
   private stageFramebuffer: WebGLFramebuffer | null = null;
+  /** Size of the picture render() last composited into the stage; null once
+   *  the stage is reallocated or borrowed as scratch. */
+  private stageKey: string | null = null;
+
+  /** Can render() present the last stage as-is (reuseStage)? Only the
+   *  on-screen render writes a key; anything else that writes the stage
+   *  clears it. Whether the picture is still CURRENT is the caller's call. */
+  stageReusable(doc: Size, superSample = 1): boolean {
+    return this.stageKey === `${doc.width * superSample}x${doc.height * superSample}`;
+  }
   /** Backdrop copy read by the blend shader for advanced modes. */
   private backdropTexture: WebGLTexture | null = null;
   private backdropFramebuffer: WebGLFramebuffer | null = null;
@@ -1256,6 +1275,7 @@ export class Compositor {
     free(this.familyTexture, this.familyFramebuffer);
     this.freeGroupScratch();
     free(this.stageTexture, this.stageFramebuffer);
+    this.stageKey = null;
     free(this.backdropTexture, this.backdropFramebuffer);
     free(this.contentTexture, this.contentFramebuffer);
     free(this.maskScratchTexture, this.maskScratchFramebuffer);

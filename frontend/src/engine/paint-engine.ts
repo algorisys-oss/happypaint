@@ -9899,11 +9899,23 @@ export class PaintEngine {
     }
   }
 
-  /** Composite the document to screen. viewSize in CSS px; timeSec drives ants. */
-  render(viewport: ViewportState, viewSize: Size, timeSec = 0): void {
+  /**
+   * Composite the document to screen. viewSize in CSS px; timeSec drives ants.
+   *
+   * `antsOnly`: nothing changed since the last render but the marching ants'
+   * clock, so present the stage composited then and redraw the ants over it.
+   * Re-compositing every layer each frame just to crawl the ants made every
+   * brush lag while a selection was active (Shriraj, round 41).
+   */
+  render(viewport: ViewportState, viewSize: Size, timeSec = 0, antsOnly = false): void {
     if (this.contextLost) return;
     this.viewScale = viewport.scale;
     const ss = this.computeSuperSample(viewport.scale);
+    const selection = this.activeSelectionTexture();
+    if (antsOnly && selection && this.compositor.stageReusable(this.doc, ss)) {
+      this.compositor.render(this.doc, viewport, viewSize, undefined, { texture: selection, time: timeSec }, ss, true);
+      return;
+    }
     this.ensureTextDisplay(ss);
     // Wet paint settles INTO the layer every frame without a content change;
     // a smart-filtered wet layer must re-filter as it settles.

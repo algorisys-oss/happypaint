@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.212.1',
+    date: '2026-11-27',
+    title: 'No more brush lag with a selection',
+    items: [
+      'Painting inside a selection is smooth again. While a selection was active, the whole drawing was redrawn every frame just to move the marching ants, so the brush fell behind the pen on large drawings with many layers.',
+    ],
+  },
+  {
     version: '0.212.0',
     date: '2026-11-26',
     title: 'Set your pen pressure',
