@@ -49,7 +49,7 @@ describe('formatKey', () => {
 describe('isKeyComplete', () => {
   test('only a full key counts', () => {
     expect(isKeyComplete('HP-AB12-CD34-EF56-GH78')).toBe(true);
-    expect(isKeyComplete('HP-34CA-19B9-8F7B-98DC')).toBe(true); // the shape the server issues
+    expect(isKeyComplete('HP-9Z3K-07QX-M4T1-B8C6')).toBe(true); // mixed digits and letters, as the server issues
     expect(isKeyComplete('HP-AB12-CD34-EF56')).toBe(false);
     expect(isKeyComplete('HP-AB12-CD34-EF56-GH78-JK90')).toBe(false);
     expect(isKeyComplete('HP-XXXX-XXXX-XXXX-XXX')).toBe(false);
