@@ -14,7 +14,7 @@ import {
 const DAY = 24 * 60 * 60 * 1000;
 const rec = (over: Partial<LicenceRecord> = {}): LicenceRecord => ({
   email: 'a@b.co',
-  key: 'HP-AAAA-BBBB-CCCC-DDDD-EEEE',
+  key: 'HP-AAAA-BBBB-CCCC-DDDD',
   activatedAt: 0,
   validatedAt: 0,
   checkedAt: 0,
@@ -28,14 +28,14 @@ describe('formatKey', () => {
     expect(formatKey('abcde')).toBe('HP-ABCD-E');
   });
   test('accepts a pasted key with or without prefix, spaces or dashes', () => {
-    const want = 'HP-AB12-CD34-EF56-GH78-JK90';
+    const want = 'HP-AB12-CD34-EF56-GH78';
     expect(formatKey(want)).toBe(want);
-    expect(formatKey('hp ab12 cd34 ef56 gh78 jk90')).toBe(want);
-    expect(formatKey('AB12CD34EF56GH78JK90')).toBe(want);
-    expect(formatKey(' hp-ab12-cd34-ef56-gh78-jk90 \n')).toBe(want);
+    expect(formatKey('hp ab12 cd34 ef56 gh78')).toBe(want);
+    expect(formatKey('AB12CD34EF56GH78')).toBe(want);
+    expect(formatKey(' hp-ab12-cd34-ef56-gh78 \n')).toBe(want);
   });
   test('caps the length and drops junk', () => {
-    expect(formatKey('AB12CD34EF56GH78JK90XYZ')).toBe('HP-AB12-CD34-EF56-GH78-JK90');
+    expect(formatKey('AB12CD34EF56GH78JK90XYZ')).toBe('HP-AB12-CD34-EF56-GH78');
     expect(formatKey('#$%')).toBe('');
     expect(formatKey('')).toBe('');
   });
@@ -48,15 +48,17 @@ describe('formatKey', () => {
 
 describe('isKeyComplete', () => {
   test('only a full key counts', () => {
-    expect(isKeyComplete('HP-AB12-CD34-EF56-GH78-JK90')).toBe(true);
-    expect(isKeyComplete('HP-AB12-CD34-EF56-GH78')).toBe(false);
-    expect(isKeyComplete('HP-XXXX-XXXX-XXXX-XXXX-XXX')).toBe(false);
+    expect(isKeyComplete('HP-AB12-CD34-EF56-GH78')).toBe(true);
+    expect(isKeyComplete('HP-34CA-19B9-8F7B-98DC')).toBe(true); // the shape the server issues
+    expect(isKeyComplete('HP-AB12-CD34-EF56')).toBe(false);
+    expect(isKeyComplete('HP-AB12-CD34-EF56-GH78-JK90')).toBe(false);
+    expect(isKeyComplete('HP-XXXX-XXXX-XXXX-XXX')).toBe(false);
     expect(isKeyComplete('hp-ab12-cd34-ef56-gh78-jk90')).toBe(false);
   });
 });
 
 test('maskKey shows only the last group', () => {
-  expect(maskKey('HP-AB12-CD34-EF56-GH78-JK90')).toBe('HP-••••-••••-••••-••••-JK90');
+  expect(maskKey('HP-AB12-CD34-EF56-GH78')).toBe('HP-••••-••••-••••-GH78');
 });
 
 test('isEmailValid', () => {

@@ -94,7 +94,15 @@ Since v0.214.0 the desktop app updates itself through
   user downloads by hand once. Keep it backed up outside this machine.
 - **Manifest:** the workflow's `updater-manifest` job, after all builds,
   collects the `.sig` files into `latest.json` and fails if one is missing.
-- Dev builds (`cargo tauri dev`) never check.
+- Dev builds (`cargo tauri dev`) never find an update: `check_update` answers
+  "current" in debug builds.
+- **Testing an update end to end** (Linux, done for v0.215.0): build an
+  AppImage that claims an older version and polls a local feed, e.g.
+  `--config '{"version":"0.213.99","plugins":{"updater":{"endpoints":["http://127.0.0.1:8765/latest.json"],"dangerousInsecureTransportProtocol":true}}}'`
+  with the signing key in the environment, serve a `latest.json` that points
+  at the new AppImage and its `.sig`, run the old one, and drive it with
+  `WEBKIT_INSPECTOR_HTTP_SERVER` set. Locally `linuxdeploy` needs
+  `APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true`.
 
 ## Where the desktop app keeps its data (Linux)
 

@@ -1300,6 +1300,8 @@ dependencies = [
 name = "happypaint-desktop"
 version = "0.1.0"
 dependencies = [
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

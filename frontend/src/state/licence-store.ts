@@ -2,6 +2,7 @@ import { createMemo, createRoot } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import {
   formatKey,
+  KEY_PLACEHOLDER,
   isEmailValid,
   isKeyComplete,
   licenceStatus,
@@ -20,6 +21,8 @@ import { isOnline } from '../utils/online-status';
  * (`licence/licence.ts` holds the grace rule).
  *
  * Nothing is gated on it yet. Premium features will read `isPremium()`.
+ * The device id is this install's seat on the licence server
+ * (`licence/licence-api.ts`).
  */
 
 const RECORD_KEY = 'happypaint-licence';
@@ -125,7 +128,7 @@ export async function activateLicence(emailIn: string, keyIn: string): Promise<b
     return false;
   }
   if (!isKeyComplete(key)) {
-    setState('error', 'Enter the full licence key, like HP-XXXX-XXXX-XXXX-XXXX-XXXX.');
+    setState('error', `Enter the full licence key, like ${KEY_PLACEHOLDER}.`);
     return false;
   }
   if (!deps.online()) {
@@ -171,10 +174,28 @@ export async function recheckLicence(force = false): Promise<void> {
   }
 }
 
-/** Forget the licence on this device. */
-export function removeLicence(): void {
+/**
+ * Remove the licence from this device and free its seat on the server, so the
+ * key can be activated on another device. The local licence goes either way;
+ * when the server could not be reached, the result says so, because the seat
+ * then stays in use until someone frees it.
+ */
+export async function removeLicence(): Promise<'released' | 'kept-seat'> {
+  const rec = state.record;
+  let released = false;
+  if (rec && deps.online()) {
+    setState('busy', true);
+    try {
+      const res = await deps.api.deactivate({ email: rec.email, key: rec.key, deviceId: deviceId() });
+      // "Not activated" (already freed elsewhere) also means the seat is free.
+      released = res.kind === 'ok' || res.kind === 'rejected';
+    } finally {
+      setState('busy', false);
+    }
+  }
   save(null);
   setState('error', null);
+  return released || !rec ? 'released' : 'kept-seat';
 }
 
 export function clearLicenceError(): void {

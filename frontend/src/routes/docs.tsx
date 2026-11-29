@@ -1789,10 +1789,11 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Activate', v: 'Enter the email address you bought HappyPaint with and the licence key from your receipt (HP-XXXX-XXXX-XXXX-XXXX-XXXX). Paste the key any way you like: spaces, dashes and lower case are tidied up for you. Activation needs the internet.' },
+              { k: 'Activate', v: 'Enter the email address you bought HappyPaint with and the licence key from your receipt (HP-XXXX-XXXX-XXXX-XXXX). Paste the key any way you like: spaces, dashes and lower case are tidied up for you. Activation needs the internet.' },
               { k: 'Working offline', v: 'Once activated, the licence keeps working without the internet. Whenever the device is online, HappyPaint confirms the licence in the background, about once a day. If it cannot reach the licence server for 30 days in a row, premium features pause until it can; your drawings are never affected.' },
               { k: 'Check now', v: 'Confirms the licence with the server straight away, for example after a long time offline.' },
-              { k: 'Remove from this device', v: 'Forgets the licence on this device (asks first). You can activate again with the same email and key.' },
+              { k: 'Remove from this device', v: 'Forgets the licence on this device (asks first) and frees its seat on the licence server, so you can activate the same key on another device. Each key has a set number of devices (seats); activating again on a device that already has the key does not use another. If the server cannot be reached when you remove it, the seat stays in use: write to support@algorisys.com to free it.' },
+              { k: 'Devices', v: 'Each browser and each desktop app counts as its own device. The Linux AppImage and the .deb or .rpm install are separate devices too, because they keep separate data.' },
               { k: 'What is sent', v: 'Only your email, licence key and a random ID for this device go to the licence server. Your drawings never leave the device.' },
             ]}
           />

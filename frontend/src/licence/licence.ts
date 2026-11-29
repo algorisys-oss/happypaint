@@ -9,11 +9,11 @@
  * `isPremium()` in the store is the seam premium features will read.
  */
 
-/** Keys look like HP-XXXX-XXXX-XXXX-XXXX-XXXX (A–Z, 0–9). */
+/** Keys look like HP-XXXX-XXXX-XXXX-XXXX (A–Z, 0–9), as the licence server issues them. */
 export const KEY_PREFIX = 'HP';
-export const KEY_GROUPS = 5;
+export const KEY_GROUPS = 4;
 export const KEY_GROUP_LEN = 4;
-export const KEY_PLACEHOLDER = 'HP-XXXX-XXXX-XXXX-XXXX-XXXX';
+export const KEY_PLACEHOLDER = 'HP-XXXX-XXXX-XXXX-XXXX';
 
 /** Re-check with the server at most this often while online. */
 export const RECHECK_MS = 24 * 60 * 60 * 1000;

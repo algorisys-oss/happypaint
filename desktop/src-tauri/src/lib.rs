@@ -25,6 +25,12 @@
 //   install_update — downloads it (progress over a channel), installs it and
 //                    restarts. On Windows the installer takes over and quits
 //                    the app itself.
+//
+// Licence: `licence_request` makes the licence server calls (frontend
+// `licence/licence-api.ts`). From the webview they would be cross-origin, and
+// the server does not allow the Tauri origins; from Rust there is no CORS.
+// The page names only the call; the URL is fixed here, so the command cannot
+// be used to reach any other address.
 
 use std::fs;
 use std::path::PathBuf;
@@ -158,11 +164,17 @@ struct DownloadProgress {
 }
 
 /// Is there a newer version? `None` when this one is current.
+///
+/// Debug builds (`cargo tauri dev`) always answer "current": there is no
+/// installed app to replace, and a dev build must never install a release.
 #[tauri::command]
 async fn check_update(
     app: AppHandle,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
+    if cfg!(debug_assertions) {
+        return Ok(None);
+    }
     let update = app
         .updater()
         .map_err(|e| e.to_string())?
@@ -206,6 +218,42 @@ async fn install_update(
     app.restart();
 }
 
+/// The licence server (docs: wp-algorisys-web shared-docs/happypaint-licence-api.md).
+const LICENCE_API: &str = "https://algorisys.com/wp-json/algo-license/v1";
+
+#[derive(Serialize)]
+struct LicenceReply {
+    status: u16,
+    body: String,
+}
+
+/// POST `body` to the licence server's `call` (activate, check, deactivate).
+/// Returns the HTTP status and raw body; the page reads them as it would a
+/// fetch. A network failure is an `Err`, which the page treats as "no answer".
+#[tauri::command]
+async fn licence_request(call: String, body: serde_json::Value) -> Result<LicenceReply, String> {
+    if !matches!(call.as_str(), "activate" | "check" | "deactivate") {
+        return Err(format!("unknown licence call: {call}"));
+    }
+    // reqwest is built without a default TLS crypto provider (shared with the
+    // updater, which installs ring the same way before its first request).
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let res = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?
+        .post(format!("{LICENCE_API}/{call}"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = res.status().as_u16();
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(LicenceReply { status, body })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -236,7 +284,8 @@ pub fn run() {
             pick_save_path,
             write_save_target,
             check_update,
-            install_update
+            install_update,
+            licence_request
         ])
         .run(tauri::generate_context!())
         .expect("error while running HappyPaint");

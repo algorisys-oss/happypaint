@@ -8,6 +8,7 @@ import { pushEscape } from '../../utils/escape-stack';
 import { flashNotice } from '../../state/ui-store';
 import { checkForAppUpdate } from '../pwa-update/pwa-update';
 import { checkForDesktopUpdate } from '../desktop-update/desktop-update';
+import { desktopUpdatesAvailable } from '../desktop-update/desktop-update-state';
 import './whats-new-dialog.css';
 
 /**
@@ -81,8 +82,8 @@ const WhatsNewDialog: Component = () => {
   const checkUpdates = async () => {
     setChecking(true);
     flashNotice('Checking for updates…');
-    if (import.meta.env.MODE === 'desktop') {
-      // Desktop: the updater shows its own card when it finds a version.
+    if (desktopUpdatesAvailable()) {
+      // Desktop app: the updater shows its own card when it finds a version.
       const result = await checkForDesktopUpdate();
       if (result === 'available') closeWhatsNew();
       else if (result === 'current') flashNotice('You’re on the latest version');
@@ -144,17 +145,15 @@ const WhatsNewDialog: Component = () => {
           </div>
 
           <footer class="whatsnew__foot">
-            <Show when={import.meta.env.MODE !== 'desktop' || !import.meta.env.DEV}>
-              <button
-                class="button whatsnew__update"
-                onClick={checkUpdates}
-                disabled={checking()}
-                data-tip="Check for a newer version"
-              >
-                <RotateCw size={15} classList={{ 'whatsnew__spin': checking() }} />
-                Check for updates
-              </button>
-            </Show>
+            <button
+              class="button whatsnew__update"
+              onClick={checkUpdates}
+              disabled={checking()}
+              data-tip="Check for a newer version"
+            >
+              <RotateCw size={15} classList={{ 'whatsnew__spin': checking() }} />
+              Check for updates
+            </button>
             <button class="button button--primary" onClick={() => closeWhatsNew()}>
               Close
             </button>

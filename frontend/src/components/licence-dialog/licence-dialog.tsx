@@ -8,6 +8,7 @@ import BadgeCheck from 'lucide-solid/icons/badge-check';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import { pushEscape } from '../../utils/escape-stack';
 import { isOnline } from '../../utils/online-status';
+import { flashNotice } from '../../state/ui-store';
 import { formatKey, KEY_PLACEHOLDER, maskKey } from '../../licence/licence';
 import {
   activateLicence,
@@ -156,7 +157,18 @@ const LicenceDialog: Component = () => {
                       </button>
                     }
                   >
-                    <button class="button button--danger" onClick={() => removeLicence()}>
+                    <button
+                      class="button button--danger"
+                      disabled={licenceState.busy}
+                      onClick={async () => {
+                        const r = await removeLicence();
+                        flashNotice(
+                          r === 'released'
+                            ? 'Licence removed. You can activate it on another device now.'
+                            : 'Licence removed here, but the server could not be reached, so its seat is still in use. Write to support@algorisys.com to free it.',
+                        );
+                      }}
+                    >
                       Yes, remove
                     </button>
                     <button class="button" onClick={() => setConfirmRemove(false)}>

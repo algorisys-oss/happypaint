@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.0',
+    date: '2026-11-29',
+    title: 'Licence activation works, and desktop updates install',
+    items: [
+      'Help ▸ Licence… now activates for real: enter the email and licence key (HP-XXXX-XXXX-XXXX-XXXX) from your purchase. It works in the browser and in the desktop app.',
+      'Remove from this device frees the licence for another device.',
+      'Desktop app: Install and restart on the update card works. It saves your drawing, downloads the update, checks it and reopens HappyPaint on the new version.',
+    ],
+  },
+  {
     version: '0.214.0',
     date: '2026-11-29',
     title: 'The desktop app updates itself',

@@ -12,7 +12,7 @@ import {
 } from './licence-store';
 
 const DAY = 24 * 60 * 60 * 1000;
-const KEY = 'HP-AB12-CD34-EF56-GH78-JK90';
+const KEY = 'HP-AB12-CD34-EF56-GH78';
 
 function memStorage() {
   const m = new Map<string, string>();
@@ -27,10 +27,12 @@ function memStorage() {
 let clock = 0;
 let online = true;
 let reply: LicenceCheck = { kind: 'ok' };
+let deactivateReply: LicenceCheck = { kind: 'ok' };
 let calls: string[] = [];
 const api: LicenceApi = {
   activate: async (r) => (calls.push(`activate ${r.email} ${r.key}`), reply),
   validate: async (r) => (calls.push(`validate ${r.key}`), reply),
+  deactivate: async (r) => (calls.push(`deactivate ${r.key}`), deactivateReply),
 };
 let storage = memStorage();
 
@@ -38,6 +40,7 @@ beforeEach(() => {
   clock = 1_000_000;
   online = true;
   reply = { kind: 'ok' };
+  deactivateReply = { kind: 'ok' };
   calls = [];
   storage = memStorage();
   configureLicence({ api, storage, now: () => clock, online: () => online });
@@ -86,7 +89,7 @@ describe('activation', () => {
 
   test('every request sends the same device id', async () => {
     const ids: string[] = [];
-    configureLicence({ api: { activate: async (r) => (ids.push(r.deviceId), reply), validate: async (r) => (ids.push(r.deviceId), reply) } });
+    configureLicence({ api: { activate: async (r) => (ids.push(r.deviceId), reply), validate: async (r) => (ids.push(r.deviceId), reply), deactivate: async () => reply } });
     await activateLicence('me@example.com', KEY);
     clock += RECHECK_MS;
     await recheckLicence();
@@ -148,11 +151,25 @@ describe('offline use and re-checks', () => {
     expect(isPremium()).toBe(true);
   });
 
-  test('remove forgets the licence on this device', () => {
-    removeLicence();
+  test('remove frees the seat on the server and forgets the licence', async () => {
+    expect(await removeLicence()).toBe('released');
+    expect(calls).toContain(`deactivate ${KEY}`);
     expect(licenceState.record).toBeNull();
     expect(storage.m.has('happypaint-licence')).toBe(false);
     expect(isPremium()).toBe(false);
+  });
+
+  test('remove while the server cannot be reached still forgets, and says the seat is kept', async () => {
+    deactivateReply = { kind: 'unreachable', message: 'down' };
+    expect(await removeLicence()).toBe('kept-seat');
+    expect(licenceState.record).toBeNull();
+  });
+
+  test('remove offline does not call the server', async () => {
+    online = false;
+    expect(await removeLicence()).toBe('kept-seat');
+    expect(calls.some((c) => c.startsWith('deactivate'))).toBe(false);
+    expect(licenceState.record).toBeNull();
   });
 
   test('a corrupt stored entry reads as no licence', () => {

@@ -11,8 +11,9 @@ interface ImportMetaEnv {
   readonly VITE_GOOGLE_CLIENT_SECRET?: string;
   readonly VITE_ENABLE_CLOUD_STORAGE?: string;
   readonly VITE_ENABLE_GOOGLE_DRIVE?: string;
-  /** Licence server base URL (licence/licence-api.ts). Unset = activation
-   *  reports "not available yet". */
+  /** Licence server base URL for the web build (licence/licence-api.ts), e.g.
+   *  a staging server. Unset = the Algorisys server. The desktop app always
+   *  uses the URL fixed in Rust. */
   readonly VITE_LICENCE_API_URL?: string;
 }
 

@@ -26,11 +26,12 @@ const mb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
  * DesktopUpdate — the desktop app's update card. Checks the GitHub release
  * feed in the background and, when a newer version exists, offers to install
  * it. Nothing installs without the artist's click. Renders nothing in the
- * browser and in a dev build (`cargo tauri dev` has no installer to update).
+ * browser. A dev build (`cargo tauri dev`) never finds an update: the Rust
+ * `check_update` answers "current" in debug builds.
  * Mounted once in the app shell.
  */
 const DesktopUpdate: Component = () => {
-  if (!desktopUpdatesAvailable() || import.meta.env.DEV) return null;
+  if (!desktopUpdatesAvailable()) return null;
 
   onMount(() => {
     const first = setTimeout(() => void checkDesktopUpdate(deps), FIRST_CHECK_MS);
@@ -83,11 +84,13 @@ const DesktopUpdate: Component = () => {
                       Downloading…{' '}
                       {d().total ? `${mb(d().downloaded)} of ${mb(d().total!)} MB` : `${mb(d().downloaded)} MB`}
                     </p>
-                    <progress
-                      class="update-card__progress"
-                      max={d().total ?? undefined}
-                      value={d().total ? d().downloaded : undefined}
-                    />
+                    {/* Two elements, not one with an optional value: setting
+                        `value` to undefined throws ("non-finite"), and that
+                        throw happened inside the phase change, before the
+                        install was ever called (found in the v0.214.0 e2e). */}
+                    <Show when={d().total} fallback={<progress class="update-card__progress" />}>
+                      {(total) => <progress class="update-card__progress" max={total()} value={d().downloaded} />}
+                    </Show>
                   </>
                 );
               })()}
