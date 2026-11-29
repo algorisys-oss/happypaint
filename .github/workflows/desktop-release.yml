@@ -7,9 +7,11 @@
 # named after the app version. Publish the draft by hand once you have
 # checked the installers; publishing creates the `v<version>` tag.
 #
-# Builds are UNSIGNED for now: macOS Gatekeeper and Windows SmartScreen will
-# warn on first launch. Signing needs secrets (Apple Developer ID +
-# notarization, a Windows certificate) and is a later step.
+# Builds are not CODE-signed for now: macOS Gatekeeper and Windows SmartScreen
+# warn on first launch. That needs an Apple Developer ID + notarization and a
+# Windows certificate, a later step. UPDATE packages are signed (minisign,
+# secrets TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]), and the updater-manifest job
+# writes latest.json, the feed installed apps check for new versions.
 #
 # The version comes from frontend/package.json (tauri.conf.json points there).
 
@@ -97,6 +99,10 @@ jobs:
         uses: tauri-apps/tauri-action@action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update packages (tauri.conf.json createUpdaterArtifacts);
+          # the app checks every download against the matching public key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Optional compile-time config. Unset = the feature is off in the build.
           VITE_LICENCE_API_URL: ${{ vars.VITE_LICENCE_API_URL }}
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
@@ -119,3 +125,80 @@ jobs:
             "More info" → "Run anyway" in the SmartScreen prompt.
           releaseDraft: true
           prerelease: false
+          # latest.json is written once, by the updater-manifest job below:
+          # four jobs editing it at the same time could drop each other's entry.
+          uploadUpdaterJson: false
+
+  updater-manifest:
+    # Collects every platform's signature into one latest.json, the feed the
+    # installed apps poll (releases/latest/download/latest.json). It only
+    # becomes visible to them when the draft is published.
+    if: github.repository == 'algorisys-oss/happypaint'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: frontend/package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Build and upload latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./frontend/package.json').version")
+          TAG="v$VERSION"
+          RELEASE_ID=$(gh api "repos/$REPO/releases?per_page=30" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -1)
+          [ -n "$RELEASE_ID" ] || { echo "no release for $TAG"; exit 1; }
+          mkdir -p sigs
+          gh api "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
+            --jq '.[] | select(.name | endswith(".sig")) | "\(.id) \(.name)"' |
+          while read -r id name; do
+            gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$id" > "sigs/$name"
+          done
+          ls sigs
+          VERSION="$VERSION" TAG="$TAG" REPO="$REPO" node <<'JS'
+          const fs = require('fs');
+          const { VERSION: v, TAG: tag, REPO: repo } = process.env;
+          // The updater looks up "{os}-{arch}-{installer}" first, then "{os}-{arch}".
+          // Linux gets NO bare "linux-x86_64": a .deb install would fall back to it
+          // and try to dpkg-install an AppImage.
+          const files = {
+            'linux-x86_64-appimage': `HappyPaint_${v}_amd64.AppImage`,
+            'linux-x86_64-deb': `HappyPaint_${v}_amd64.deb`,
+            'linux-x86_64-rpm': `HappyPaint-${v}-1.x86_64.rpm`,
+            'windows-x86_64-nsis': `HappyPaint_${v}_x64-setup.exe`,
+            'windows-x86_64-msi': `HappyPaint_${v}_x64_en-US.msi`,
+            'windows-x86_64': `HappyPaint_${v}_x64-setup.exe`,
+            'darwin-aarch64-app': `HappyPaint_${v}_aarch64.app.tar.gz`,
+            'darwin-aarch64': `HappyPaint_${v}_aarch64.app.tar.gz`,
+            'darwin-x86_64-app': `HappyPaint_${v}_x64.app.tar.gz`,
+            'darwin-x86_64': `HappyPaint_${v}_x64.app.tar.gz`,
+          };
+          const platforms = {};
+          const missing = [];
+          for (const [key, file] of Object.entries(files)) {
+            const sig = `sigs/${file}.sig`;
+            if (!fs.existsSync(sig)) { missing.push(`${key}: ${file}.sig`); continue; }
+            platforms[key] = {
+              signature: fs.readFileSync(sig, 'utf8').trim(),
+              url: `https://github.com/${repo}/releases/download/${tag}/${file}`,
+            };
+          }
+          if (missing.length) {
+            console.error('Missing signatures:\n  ' + missing.join('\n  '));
+            process.exit(1);
+          }
+          const manifest = {
+            version: v,
+            notes: `HappyPaint ${v}. See What's New in the app for the changes.`,
+            pub_date: new Date().toISOString(),
+            platforms,
+          };
+          fs.writeFileSync('latest.json', JSON.stringify(manifest, null, 2) + '\n');
+          console.log(Object.keys(platforms).join('\n'));
+          JS
+          gh release upload "$TAG" latest.json --clobber -R "$REPO"

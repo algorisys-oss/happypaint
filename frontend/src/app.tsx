@@ -9,6 +9,7 @@ import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
 import AboutDialog from './components/about-dialog/about-dialog';
 import LicenceDialog from './components/licence-dialog/licence-dialog';
 import { StorageWarning } from './components/storage-warning/storage-warning';
+import DesktopUpdate from './components/desktop-update/desktop-update';
 import { initLicence } from './state/licence-store';
 import AskDialog from './components/ask-dialog/ask-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
@@ -138,6 +139,8 @@ const App: ParentComponent = (props) => {
       {/* Drawings database fell back to memory (storage/idb-open.ts): say so
           on every route. Self-gated. */}
       <StorageWarning />
+      {/* Desktop app only: offers a newer version from the release feed. */}
+      <DesktopUpdate />
       {/* In-app confirm/prompt (askConfirm / askText) — replaces the native
           boxes, which the browser can silently block. Self-gated. */}
       <AskDialog />

@@ -67,6 +67,35 @@ relative paths resolve correctly there. Verified directly against a build:
 The desktop build keeps this relative base unchanged; its dedicated Vite mode
 only disables the browser PWA service worker.
 
+## Auto-update
+
+Since v0.214.0 the desktop app updates itself through
+[tauri-plugin-updater](https://v2.tauri.app/plugin/updater/):
+
+- **Feed:** `https://github.com/algorisys-oss/happypaint/releases/latest/download/latest.json`
+  (`plugins.updater.endpoints` in `tauri.conf.json`). It only changes when a
+  release is **published**, so a draft is never offered.
+- **Flow:** the page (`frontend/src/components/desktop-update`) calls
+  `check_update` about 10 s after start and every 6 h. On **Install and
+  restart** it saves the drawing, then calls `install_update`, which downloads
+  with progress, verifies the signature, installs and restarts.
+- **Per install type** (`latest.json` keys): `windows-x86_64-nsis` / `-msi`
+  (passive installer, reopens the app), `darwin-aarch64-app` /
+  `darwin-x86_64-app` (replaces the `.app`), `linux-x86_64-appimage` (replaces
+  the file), `linux-x86_64-deb` / `-rpm` (`dpkg -i` / `rpm -U` through a
+  `pkexec` password prompt). There is deliberately **no** bare
+  `linux-x86_64` key: the updater falls back to it, and a `.deb` install must
+  never be handed the AppImage.
+- **Signing:** CI signs every update package with the minisign key in the
+  mirror's secrets `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public half is
+  `plugins.updater.pubkey`. **If the private key is lost, installed apps can
+  never be updated again** (they only accept that key); a new key means every
+  user downloads by hand once. Keep it backed up outside this machine.
+- **Manifest:** the workflow's `updater-manifest` job, after all builds,
+  collects the `.sig` files into `latest.json` and fails if one is missing.
+- Dev builds (`cargo tauri dev`) never check.
+
 ## Where the desktop app keeps its data (Linux)
 
 The `.deb`, `.rpm` and dev builds share `~/.local/share/com.happypaint.desktop`.

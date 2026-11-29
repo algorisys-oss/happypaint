@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.214.0',
+    date: '2026-11-29',
+    title: 'The desktop app updates itself',
+    items: [
+      'Desktop app (Windows, macOS, Linux): when a new version is out, a card offers Install and restart. HappyPaint saves your drawing, installs the update and reopens. Nothing installs until you click.',
+      'What\'s New ▸ Check for updates now works in the desktop app too.',
+      'This is the first version that can update itself: from here on you will not need to download HappyPaint again by hand.',
+    ],
+  },
+  {
     version: '0.213.2',
     date: '2026-11-29',
     title: 'HappyPaint opens even when storage fails',

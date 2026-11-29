@@ -6307,3 +6307,38 @@ select.toolbar__fill-select {
   font: inherit;
   cursor: pointer;
 }
+
+/* ── Desktop update offer (components/desktop-update) ── */
+.update-card {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  /* Same layer as .storage-warning: above editor chrome, below dialogs. */
+  z-index: 150;
+  width: min(360px, calc(100vw - 32px));
+  padding: 14px 16px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.update-card p {
+  margin: 0 0 8px;
+}
+.update-card__title {
+  font-weight: 600;
+}
+.update-card__error {
+  color: var(--danger);
+}
+.update-card__actions {
+  display: flex;
+  gap: 8px;
+}
+.update-card__progress {
+  width: 100%;
+  accent-color: var(--accent);
+}

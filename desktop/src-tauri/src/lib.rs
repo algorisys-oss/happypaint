@@ -15,15 +15,26 @@
 //
 // The page never names a path itself, so it can only ever write to a file the
 // user picked in the dialog — the same guarantee a FileSystemFileHandle gives.
+//
+// Updates: two more commands drive tauri-plugin-updater (frontend
+// `components/desktop-update`). The manifest is `latest.json` on the newest
+// GitHub release of the OSS mirror, and every download is checked against the
+// public key in tauri.conf.json before it is installed.
+//
+//   check_update   — asks for a newer version; keeps the found update here.
+//   install_update — downloads it (progress over a channel), installs it and
+//                    restarts. On Windows the installer takes over and quits
+//                    the app itself.
 
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::ipc::{InvokeBody, Request};
+use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::{AppHandle, State, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// Paths the user picked this session; a target id is an index into this.
 #[derive(Default)]
@@ -129,6 +140,72 @@ fn appimage_data_dir(app: &AppHandle) -> Option<PathBuf> {
         .map(|d| d.join("appimage-webview"))
 }
 
+/// The update `check_update` found, waiting for `install_update`.
+#[derive(Default)]
+struct PendingUpdate(Mutex<Option<Update>>);
+
+#[derive(Serialize)]
+struct UpdateInfo {
+    version: String,
+    current_version: String,
+    notes: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+struct DownloadProgress {
+    downloaded: u64,
+    total: Option<u64>,
+}
+
+/// Is there a newer version? `None` when this one is current.
+#[tauri::command]
+async fn check_update(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+) -> Result<Option<UpdateInfo>, String> {
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
+    let info = update.as_ref().map(|u| UpdateInfo {
+        version: u.version.clone(),
+        current_version: u.current_version.clone(),
+        notes: u.body.clone(),
+    });
+    *pending.0.lock().map_err(|e| e.to_string())? = update;
+    Ok(info)
+}
+
+/// Download, verify and install the update `check_update` found, then restart.
+/// The page saves the open drawing before it calls this.
+#[tauri::command]
+async fn install_update(
+    app: AppHandle,
+    pending: State<'_, PendingUpdate>,
+    on_progress: Channel<DownloadProgress>,
+) -> Result<(), String> {
+    let update = pending
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .take()
+        .ok_or("no update to install; check again")?;
+    let mut downloaded: u64 = 0;
+    update
+        .download_and_install(
+            |chunk, total| {
+                downloaded += chunk as u64;
+                let _ = on_progress.send(DownloadProgress { downloaded, total });
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -152,8 +229,15 @@ pub fn run() {
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SaveTargets::default())
-        .invoke_handler(tauri::generate_handler![pick_save_path, write_save_target])
+        .manage(PendingUpdate::default())
+        .invoke_handler(tauri::generate_handler![
+            pick_save_path,
+            write_save_target,
+            check_update,
+            install_update
+        ])
         .run(tauri::generate_context!())
         .expect("error while running HappyPaint");
 }

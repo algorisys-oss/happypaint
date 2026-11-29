@@ -38,6 +38,10 @@ The installers are **not code-signed** yet, so the system warns the first time:
   choose **Open**, then **Open** again. If macOS says the app is damaged, run
   `xattr -dr com.apple.quarantine /Applications/HappyPaint.app` once.
 
+**Updates:** from v0.214.0 the desktop app checks for new versions and offers
+to install them (Install and restart). Earlier versions need one manual
+download of the current version.
+
 ### Ubuntu / Debian (.deb)
 
 ```bash
