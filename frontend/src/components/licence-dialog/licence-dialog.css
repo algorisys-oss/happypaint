@@ -1,0 +1,244 @@
+/* Licence dialog — on the shared .dialog-backdrop/.dialog shell (global.css),
+   with the purchase screen's own purple for the brand tile and the Activate
+   button (from the design mock, 2026-11-27). */
+
+.dialog.dialog--licence {
+  --licence-accent: #7b46c9;
+  --licence-accent-hover: #6a39b3;
+  width: min(520px, 94vw);
+  gap: 0.9rem;
+}
+
+.licence__head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.licence__logo {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--licence-accent);
+  color: #fff;
+}
+.licence__logo svg {
+  flex: 0 0 auto;
+}
+
+.licence__brand {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.licence__name {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--fg);
+}
+.licence__tagline {
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
+/* Online / offline pill. */
+.licence__net {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+}
+.licence__net--off {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+}
+.licence__net svg {
+  flex: 0 0 auto;
+}
+
+.licence__close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.licence__close:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.licence__close svg {
+  flex: 0 0 auto;
+}
+
+.licence__rule {
+  width: 100%;
+  margin: 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.licence__form,
+.licence__status {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.licence__title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+.licence__ok-icon {
+  flex: 0 0 auto;
+  color: var(--success);
+}
+
+.licence__lead {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--fg);
+  opacity: 0.85;
+}
+
+.licence__field {
+  font-size: 0.85rem;
+  color: var(--fg);
+}
+.licence__field input {
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  font-size: 1rem;
+}
+.licence__field input:focus-visible {
+  outline: 2px solid var(--licence-accent);
+  outline-offset: 0;
+  border-color: var(--licence-accent);
+}
+
+.licence__mono {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  letter-spacing: 0.03em;
+}
+
+.licence__activate {
+  width: 100%;
+  padding: 0.7rem 1rem;
+  border: none;
+  border-radius: 8px;
+  background: var(--licence-accent);
+  color: #fff;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.licence__activate:hover:not(:disabled) {
+  background: var(--licence-accent-hover);
+}
+.licence__activate:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.licence__center {
+  text-align: center;
+}
+.licence__small {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
+.licence__note,
+.licence__warn,
+.licence__error {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.licence__note {
+  color: var(--fg-muted);
+}
+.licence__warn {
+  color: var(--warning);
+}
+.licence__error {
+  color: var(--danger);
+}
+
+.licence__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.3rem 1rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+.licence__facts dt {
+  color: var(--fg-muted);
+}
+.licence__facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.licence__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.licence__row .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.licence__row svg {
+  flex: 0 0 auto;
+}
+.licence__remove {
+  margin-left: auto;
+}
+
+.licence__spin {
+  animation: licence-spin 0.9s linear infinite;
+}
+@keyframes licence-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .licence__spin {
+    animation: none;
+  }
+}
+
+.licence__privacy {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+}

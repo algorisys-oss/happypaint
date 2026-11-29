@@ -74,6 +74,7 @@ import { openLayerStyle } from '../../state/layer-style-store';
 import { setAnimationEnabled } from '../../state/animation-store';
 import { toggleRecording, toggleScreenCapture } from '../../state/recording-store';
 import { openAbout } from '../about-dialog/about-dialog';
+import { openLicence } from '../licence-dialog/licence-dialog';
 import { openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
 import { startTour } from '../onboarding-tour/onboarding-tour';
 import {
@@ -591,7 +592,10 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     keywords: ['recent updates', 'release notes', 'version changes'],
   });
   add('help:about', 'About HappyPaint', 'HELP', () => openAbout(), {
-    keywords: ['version information', 'credits', 'license'],
+    keywords: ['version information', 'credits'],
+  });
+  add('help:licence', 'Licence: activate or check', 'HELP', () => openLicence(), {
+    keywords: ['license key', 'activate', 'activation', 'premium', 'purchase', 'serial'],
   });
   add('help:recording', 'Record drawing (time-lapse)', 'HELP', () => toggleRecording(), {
     keywords: ['record video', 'time-lapse speed paint'],

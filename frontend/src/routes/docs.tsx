@@ -64,6 +64,7 @@ const TOC = [
   ['animation', 'Animation (flipbook)'],
   ['documents', 'Documents, save & export'],
   ['settings', 'Settings & customization'],
+  ['licence', 'Licence'],
   ['scripting', 'Scripting API'],
   ['shortcuts', 'Shortcuts & gestures'],
 ] as const;
@@ -1775,6 +1776,23 @@ const Docs: Component = () => {
               { k: 'Tool dock layout', v: 'Drag to move, flip vertical/horizontal, and resize the column count — remembered.' },
               { k: 'Floating panels', v: 'The colour picker and Guides panel can be dragged out to float and stay open while you work; their positions persist.' },
               { k: 'Help', v: 'Press ? (or Help ▸ Shortcuts & gestures) for the in-app shortcut & gesture reference at any time. Its Manual button opens this guide in a new tab, so you can read it beside your drawing.' },
+            ]}
+          />
+        </section>
+
+        <section id="licence">
+          <h2>Licence</h2>
+          <p>
+            Help ▸ Licence… (also the gallery footer, About, and the command palette) opens the licence screen. Its
+            header shows whether this device is <b>Online</b> or <b>Offline</b>.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Activate', v: 'Enter the email address you bought HappyPaint with and the licence key from your receipt (HP-XXXX-XXXX-XXXX-XXXX-XXXX). Paste the key any way you like: spaces, dashes and lower case are tidied up for you. Activation needs the internet.' },
+              { k: 'Working offline', v: 'Once activated, the licence keeps working without the internet. Whenever the device is online, HappyPaint confirms the licence in the background, about once a day. If it cannot reach the licence server for 30 days in a row, premium features pause until it can; your drawings are never affected.' },
+              { k: 'Check now', v: 'Confirms the licence with the server straight away, for example after a long time offline.' },
+              { k: 'Remove from this device', v: 'Forgets the licence on this device (asks first). You can activate again with the same email and key.' },
+              { k: 'What is sent', v: 'Only your email, licence key and a random ID for this device go to the licence server. Your drawings never leave the device.' },
             ]}
           />
         </section>

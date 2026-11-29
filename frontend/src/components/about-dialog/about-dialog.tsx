@@ -6,6 +6,7 @@ import ExternalLink from 'lucide-solid/icons/external-link';
 import AppLogo from '../app-logo/app-logo';
 import { pushEscape } from '../../utils/escape-stack';
 import { openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
+import { openLicence } from '../licence-dialog/licence-dialog';
 import './about-dialog.css';
 
 /**
@@ -144,6 +145,15 @@ const AboutDialog: Component = () => {
           </p>
 
           <div class="dialog__actions">
+            <button
+              class="button"
+              onClick={() => {
+                closeAbout();
+                openLicence();
+              }}
+            >
+              Licence…
+            </button>
             <button class="button button--primary" onClick={() => closeAbout()}>
               Close
             </button>

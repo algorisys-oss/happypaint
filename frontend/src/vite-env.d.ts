@@ -11,6 +11,9 @@ interface ImportMetaEnv {
   readonly VITE_GOOGLE_CLIENT_SECRET?: string;
   readonly VITE_ENABLE_CLOUD_STORAGE?: string;
   readonly VITE_ENABLE_GOOGLE_DRIVE?: string;
+  /** Licence server base URL (licence/licence-api.ts). Unset = activation
+   *  reports "not available yet". */
+  readonly VITE_LICENCE_API_URL?: string;
 }
 
 interface ImportMeta {

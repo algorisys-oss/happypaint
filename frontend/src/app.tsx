@@ -7,6 +7,8 @@ import PwaUpdate from './components/pwa-update/pwa-update';
 import Notice from './components/notice/notice';
 import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
 import AboutDialog from './components/about-dialog/about-dialog';
+import LicenceDialog from './components/licence-dialog/licence-dialog';
+import { initLicence } from './state/licence-store';
 import AskDialog from './components/ask-dialog/ask-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
 import { CUSTOM_TITLE_BAR, DesktopTitleBar } from './components/window-controls/window-controls';
@@ -72,6 +74,8 @@ function recoverStuckRoute(): void {
  * white page (PwaUpdate stays outside it so update prompts survive a crash).
  */
 const App: ParentComponent = (props) => {
+  // Load the stored licence and start its background re-check (no-op offline).
+  initLicence();
   const isRouting = useIsRouting();
   const location = useLocation();
   createEffect(() => {
@@ -127,6 +131,9 @@ const App: ParentComponent = (props) => {
       {/* About dialog: mounted once here for the same reason — the gallery
           footer and the editor's View menu both open it. Self-gated. */}
       <AboutDialog />
+      {/* Licence activation + status, with the online/offline indicator.
+          Self-gated, same reason as About. */}
+      <LicenceDialog />
       {/* In-app confirm/prompt (askConfirm / askText) — replaces the native
           boxes, which the browser can silently block. Self-gated. */}
       <AskDialog />

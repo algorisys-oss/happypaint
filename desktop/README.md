@@ -222,6 +222,47 @@ Notes:
 - The **first** release build is slow (it compiles the whole Rust/Tauri
   dependency tree in release mode); later builds are incremental.
 
+## Release builds in CI (Windows, macOS, Linux)
+
+Tauri cannot cross-compile, so the installers for all three systems are built on
+GitHub's runners, in the **public OSS mirror** (`algorisys-oss/happypaint`). The
+workflow is `.github/workflows/desktop-release.yml`; it runs only in the mirror.
+
+From the work repo, after a normal ship (the mirror must already carry the
+version):
+
+```sh
+./scripts/release.sh --dry-run   # checks only
+./scripts/release.sh --watch     # start the builds and follow them
+```
+
+`release.sh` refuses when the mirror's `frontend/package.json` version differs
+from the local one, when the workflow is not in the mirror yet, or when
+`v<version>` is already published. The run builds four jobs at once:
+
+| Job            | Runner          | Artifacts                         |
+| -------------- | --------------- | --------------------------------- |
+| `linux-x64`    | `ubuntu-22.04`  | `.AppImage`, `.deb`, `.rpm`       |
+| `windows-x64`  | `windows-latest`| `.exe` (NSIS), `.msi`             |
+| `macos-arm64`  | `macos-latest`  | `.dmg` (Apple Silicon)            |
+| `macos-x64`    | `macos-latest`  | `.dmg` (Intel)                    |
+
+All of them land in one **draft** release `v<version>`. Check the installers,
+then publish the draft by hand; publishing creates the tag.
+
+Notes:
+
+- The builds are **not code-signed** yet. macOS Gatekeeper and Windows
+  SmartScreen warn on first launch. Signing needs an Apple Developer ID with
+  notarization and a Windows certificate, stored as repo secrets.
+- Optional build config comes from the mirror's Actions settings:
+  variables `VITE_LICENCE_API_URL`, `VITE_GOOGLE_CLIENT_ID`, secret
+  `VITE_GOOGLE_CLIENT_SECRET`. Unset means the feature is off in the build.
+- The mirror's `frontend/package.json` keeps the `build:desktop` script
+  (`publish-oss.sh` patches the scripts block); `beforeBuildCommand` needs it.
+- Dependencies install with `npm install` (no `bun.lock` in the mirror), the
+  same as the web host.
+
 ## Icons
 
 The desktop icon set under `src-tauri/icons/` is **generated from the frontend

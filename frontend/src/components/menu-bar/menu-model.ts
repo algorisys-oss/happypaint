@@ -81,6 +81,7 @@ import { animationState, setAnimationEnabled } from '../../state/animation-store
 import { recordingState, toggleRecording, toggleScreenCapture } from '../../state/recording-store';
 import { resetPanelLayout } from '../../state/dock-store';
 import { isAboutOpen, openAbout } from '../about-dialog/about-dialog';
+import { isLicenceOpen, openLicence } from '../licence-dialog/licence-dialog';
 import { openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
 import { startTour } from '../onboarding-tour/onboarding-tour';
 import {
@@ -429,6 +430,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       item('Take the tour', () => startTour()),
       item('Manual', ctx.openManual),
       item("What's new", () => openWhatsNew()),
+      item('Licence…', () => openLicence(), { checked: isLicenceOpen() ? true : undefined }),
       item('About HappyPaint', () => openAbout(), { checked: isAboutOpen() ? true : undefined }),
     ],
   };

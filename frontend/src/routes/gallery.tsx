@@ -29,6 +29,7 @@ import { createBook } from '../storage/project-pages';
 import { isCameraAvailable } from '../utils/camera';
 import { hasUnseenWhatsNew, openWhatsNew } from '../components/whats-new-dialog/whats-new-dialog';
 import { openAbout } from '../components/about-dialog/about-dialog';
+import { openLicence } from '../components/licence-dialog/licence-dialog';
 import { askConfirm, askText } from '../components/ask-dialog/ask';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
@@ -499,6 +500,10 @@ const Gallery: Component = () => {
             page above is the marketing site, this is the app's own about box. */}
         <button type="button" class="gallery__about" onClick={() => openAbout()}>
           About HappyPaint
+        </button>{' '}
+        ·{' '}
+        <button type="button" class="gallery__about" onClick={() => openLicence()}>
+          Licence
         </button>{' '}
         ·{' '}
         <a href="/privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a> ·{' '}

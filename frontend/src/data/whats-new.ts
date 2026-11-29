@@ -23,6 +23,23 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.213.1',
+    date: '2026-11-29',
+    title: 'Desktop apps on the way',
+    items: [
+      'HappyPaint desktop apps for Windows, macOS (Apple Silicon and Intel) and Linux are now built automatically for each release, and published on the project\'s GitHub releases page.',
+    ],
+  },
+  {
+    version: '0.213.0',
+    date: '2026-11-27',
+    title: 'Activate your licence',
+    items: [
+      'New: Help ▸ Licence… Enter the email you bought HappyPaint with and your licence key to activate it. The screen shows whether you are online or offline.',
+      'Once activated, your licence keeps working offline. HappyPaint confirms it in the background whenever you are online.',
+    ],
+  },
+  {
     version: '0.212.1',
     date: '2026-11-27',
     title: 'No more brush lag with a selection',
