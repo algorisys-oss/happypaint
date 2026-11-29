@@ -67,6 +67,17 @@ relative paths resolve correctly there. Verified directly against a build:
 The desktop build keeps this relative base unchanged; its dedicated Vite mode
 only disables the browser PWA service worker.
 
+## Where the desktop app keeps its data (Linux)
+
+The `.deb`, `.rpm` and dev builds share `~/.local/share/com.happypaint.desktop`.
+The **AppImage** uses `~/.local/share/com.happypaint.desktop/appimage-webview/`
+instead (`appimage_data_dir` in `src-tauri/src/lib.rs`, keyed on the `APPIMAGE`
+variable its runtime sets). The AppImage bundles the WebKitGTK of Ubuntu 22.04,
+and WebKit cannot open IndexedDB files that a newer WebKit wrote: in v0.213.1 a
+shared folder upgraded by the system's WebKitGTK 2.52 failed with "Unable to
+establish IDB database file". So drawings in the AppImage and in the `.deb`
+build are separate; Save and Open move a drawing between them.
+
 ## Desktop upgrades and the WebView cache
 
 Browser/PWA builds use a service worker to cache the app shell and update it

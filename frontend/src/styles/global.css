@@ -6256,3 +6256,54 @@ select.toolbar__fill-select {
   border-radius: 4px;
   border: 1px solid var(--border);
 }
+
+/* ── Storage fell back to memory (components/storage-warning) ── */
+.storage-warning {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  /* Above the editor's chrome (<= 90), below dialogs (.dialog-backdrop 200):
+     it must never cover a dialog's buttons, e.g. New drawing's Create. */
+  z-index: 150;
+  width: min(560px, calc(100vw - 32px));
+  padding: 14px 16px;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.storage-warning p {
+  margin: 0 0 8px;
+}
+.storage-warning__title {
+  font-weight: 600;
+  color: var(--warning);
+}
+.storage-warning__details {
+  color: var(--fg-muted);
+}
+.storage-warning__details code {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.8rem;
+  word-break: break-word;
+}
+.storage-warning__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.storage-warning__toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}

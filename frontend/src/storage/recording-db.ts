@@ -1,4 +1,5 @@
 import type { Recording } from '../engine/recording/recorder';
+import { openIdb } from './idb-open';
 
 /**
  * recording-db — IndexedDB persistence for recordings (separate DB so it never
@@ -44,20 +45,16 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
+  dbPromise = openIdb(DB_NAME, DB_VERSION, {
+    upgrade: (db) => {
       if (!db.objectStoreNames.contains(META)) {
         db.createObjectStore(META, { keyPath: 'id' }).createIndex('docId', 'docId');
       }
       if (!db.objectStoreNames.contains(DATA)) db.createObjectStore(DATA, { keyPath: 'id' });
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => {
-      dbPromise = null;
-      reject(req.error ?? new Error('IndexedDB open failed'));
-    };
+    },
+  }).catch((err) => {
+    dbPromise = null;
+    throw err;
   });
   return dbPromise;
 }

@@ -13,6 +13,7 @@ import type { PanelSpec } from '../engine/panel/panel-meta';
 import type { StoredOverflow } from '../engine/layer-overflow';
 import { createWriteBarrier } from './write-barrier';
 import { storedBlobBytes } from './stored-size';
+import { openIdb } from './idb-open';
 
 /**
  * document-db — IndexedDB persistence for documents.
@@ -313,14 +314,12 @@ export class IndexedDbBlockedError extends Error {
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
+  dbPromise = openIdb(DB_NAME, DB_VERSION, {
+    upgrade: (db) => {
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(DATA)) db.createObjectStore(DATA, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(PROJECTS)) db.createObjectStore(PROJECTS, { keyPath: 'id' });
-    };
+    },
     /**
      * Another tab is holding the previous version open, so the upgrade cannot
      * run. Without this handler the promise NEVER SETTLES: no success, no
@@ -329,12 +328,9 @@ function openDb(): Promise<IDBDatabase> {
      * the difference between a clear message and a white screen the first time
      * it does (docs/manga-spec.md P5 risk 1).
      */
-    req.onblocked = () => {
-      dbPromise = null;
-      reject(new IndexedDbBlockedError());
-    };
-    req.onsuccess = () => {
-      const db = req.result;
+    onBlocked: () => new IndexedDbBlockedError(),
+  }).then(
+    (db) => {
       /**
        * A newer tab wants to upgrade and we are the one in its way. Close the
        * connection so it can proceed — holding on would block *them* forever,
@@ -344,13 +340,13 @@ function openDb(): Promise<IDBDatabase> {
         db.close();
         dbPromise = null;
       };
-      resolve(db);
-    };
-    req.onerror = () => {
+      return db;
+    },
+    (err) => {
       dbPromise = null;
-      reject(req.error ?? new Error('IndexedDB open failed'));
-    };
-  });
+      throw err;
+    },
+  );
   return dbPromise;
 }
 

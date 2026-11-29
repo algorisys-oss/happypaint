@@ -41,7 +41,21 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 
 const Gallery: Component = () => {
   const navigate = useNavigate();
-  const [docs, { refetch }] = createResource(listDocuments);
+  const [docsRes, { refetch }] = createResource(listDocuments);
+  /**
+   * Reading a resource in its error state rethrows the error, and an effect
+   * that does so takes the whole app to the error screen (v0.213.1: an
+   * IndexedDB that would not open). Read through these instead; the error
+   * itself is shown by the `docs.error` branch below.
+   */
+  const docs = Object.assign(() => (docsRes.error ? undefined : docsRes()), {
+    get error() {
+      return docsRes.error as unknown;
+    },
+    get loading() {
+      return docsRes.loading;
+    },
+  });
   // The gallery is the one place that knows which documents still exist, so it
   // is where the tab strip gets cleaned up: a drawing deleted here (or in
   // another browser tab) must not leave a tab pointing at nothing.
@@ -78,7 +92,8 @@ const Gallery: Component = () => {
   const [newBook, setNewBook] = createSignal(false);
   /** A PSD being opened: layers done / total (a big file takes seconds). */
   const [psdProgress, setPsdProgress] = createSignal<{ done: number; total: number } | null>(null);
-  const [projects, { refetch: refetchProjects }] = createResource(listProjects);
+  const [projectsRes, { refetch: refetchProjects }] = createResource(listProjects);
+  const projects = () => (projectsRes.error ? undefined : projectsRes());
 
   /** Open a book at its first page — the page's own meta carries the book id,
    *  so the editor picks the project up from there. */

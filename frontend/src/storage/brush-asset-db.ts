@@ -15,6 +15,8 @@
  * persistence per brush (the pre-0.129.4 behavior).
  */
 
+import { openIdb } from './idb-open';
+
 const DB_NAME = 'happypaint-brushes';
 const DB_VERSION = 1;
 
@@ -31,18 +33,16 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
+  // Callers fall back to localStorage on failure, so no memory fallback.
+  dbPromise = openIdb(DB_NAME, DB_VERSION, {
+    memoryFallback: false,
+    upgrade: (db) => {
       if (!db.objectStoreNames.contains('tips')) db.createObjectStore('tips', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('grains')) db.createObjectStore('grains', { keyPath: 'id' });
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => {
-      dbPromise = null;
-      reject(req.error ?? new Error('IndexedDB open failed'));
-    };
+    },
+  }).catch((err) => {
+    dbPromise = null;
+    throw err;
   });
   return dbPromise;
 }

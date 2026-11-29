@@ -10,6 +10,8 @@
  * back to inline-base64 localStorage persistence (the pre-0.137.1 behavior).
  */
 
+import { openIdb } from './idb-open';
+
 const DB_NAME = 'happypaint-fonts';
 const DB_VERSION = 1;
 const STORE = 'fonts';
@@ -25,17 +27,15 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
+  // Callers fall back to localStorage on failure, so no memory fallback.
+  dbPromise = openIdb(DB_NAME, DB_VERSION, {
+    memoryFallback: false,
+    upgrade: (db) => {
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'family' });
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => {
-      dbPromise = null;
-      reject(req.error ?? new Error('IndexedDB open failed'));
-    };
+    },
+  }).catch((err) => {
+    dbPromise = null;
+    throw err;
   });
   return dbPromise;
 }

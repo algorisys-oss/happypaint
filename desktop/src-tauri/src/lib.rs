@@ -107,6 +107,28 @@ fn write_save_target(request: Request<'_>, targets: State<'_, SaveTargets>) -> R
         })
 }
 
+/// The AppImage keeps its webview data in its own folder.
+///
+/// Every other Linux build (`.deb`, `.rpm`, `cargo tauri dev`) runs on the
+/// system's WebKitGTK and shares `~/.local/share/com.happypaint.desktop`. The
+/// AppImage bundles the WebKitGTK of the distro it was built on (Ubuntu 22.04),
+/// which is usually older, and WebKit cannot open IndexedDB files a newer
+/// WebKit wrote ("Unable to establish IDB database file" — v0.213.1, a 2.50
+/// AppImage on a folder 2.52 had upgraded). A folder of its own means the
+/// bundled WebKit only ever sees files it wrote itself.
+///
+/// `APPIMAGE` is set by the AppImage runtime to the image's path.
+fn appimage_data_dir(app: &AppHandle) -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_none() {
+        return None;
+    }
+    use tauri::Manager;
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|d| d.join("appimage-webview"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -118,9 +140,12 @@ pub fn run() {
             let config = app.config().app.windows.first().ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "main window config missing")
             })?;
-            let window = WebviewWindowBuilder::from_config(app.handle(), config)?
-                .initialization_script(include_str!("desktop-webview-cleanup.js"))
-                .build()?;
+            let mut builder = WebviewWindowBuilder::from_config(app.handle(), config)?
+                .initialization_script(include_str!("desktop-webview-cleanup.js"));
+            if let Some(dir) = appimage_data_dir(app.handle()) {
+                builder = builder.data_directory(dir);
+            }
+            let window = builder.build()?;
             #[cfg(not(target_os = "macos"))]
             window.set_decorations(false)?;
             window.show()?;

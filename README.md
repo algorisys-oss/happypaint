@@ -13,6 +13,72 @@ good with an Apple Pencil / stylus, a finger, and a mouse alike.
 
 ---
 
+## Download
+
+Use it in the browser at **[www.happypaint.art](https://www.happypaint.art)**,
+or install the desktop app. Installers for every version are on the
+**[Releases page](https://github.com/algorisys-oss/happypaint/releases/latest)**.
+
+| System                      | File to download                       |
+| --------------------------- | -------------------------------------- |
+| Windows (64-bit)            | `HappyPaint_<version>_x64-setup.exe` (or `_x64_en-US.msi`) |
+| macOS, Apple Silicon (M1+)  | `HappyPaint_<version>_aarch64.dmg`     |
+| macOS, Intel                | `HappyPaint_<version>_x64.dmg`         |
+| Ubuntu / Debian             | `HappyPaint_<version>_amd64.deb`       |
+| Fedora / openSUSE           | `HappyPaint-<version>-1.x86_64.rpm`    |
+| Any Linux (no install)      | `HappyPaint_<version>_amd64.AppImage`  |
+
+The `.app.tar.gz` files are not installers; you can ignore them. Linux builds
+are x86_64 only.
+
+The installers are **not code-signed** yet, so the system warns the first time:
+
+- **Windows:** in the SmartScreen prompt, click **More info**, then **Run anyway**.
+- **macOS:** right-click (or Control-click) HappyPaint in Applications and
+  choose **Open**, then **Open** again. If macOS says the app is damaged, run
+  `xattr -dr com.apple.quarantine /Applications/HappyPaint.app` once.
+
+### Ubuntu / Debian (.deb)
+
+```bash
+sudo apt install ./HappyPaint_<version>_amd64.deb
+```
+
+Use `apt install ./…`, not `dpkg -i`: apt also installs the libraries the app
+needs (WebKitGTK). HappyPaint then appears in the app menu. Remove it with
+`sudo apt remove happy-paint`.
+
+### Any Linux (.AppImage)
+
+An AppImage is one file that runs without installing anything. Make it
+executable, then run it:
+
+```bash
+chmod +x HappyPaint_<version>_amd64.AppImage
+./HappyPaint_<version>_amd64.AppImage
+```
+
+In a file manager you can instead right-click the file → **Properties** →
+**Permissions** → tick **Allow executing file as program**, then double-click it.
+
+If it does not start and mentions FUSE (`dlopen(): error loading libfuse.so.2`),
+install FUSE 2:
+
+```bash
+sudo apt install libfuse2t64   # Ubuntu 24.04 and later
+sudo apt install libfuse2      # Ubuntu 22.04
+```
+
+The AppImage keeps its drawings separate from the `.deb` / `.rpm` install, in
+`~/.local/share/com.happypaint.desktop/appimage-webview/`. Use Save and Open
+to move a drawing between them.
+
+Without FUSE you can also run it as
+`./HappyPaint_<version>_amd64.AppImage --appimage-extract-and-run`.
+To remove it, delete the file.
+
+---
+
 ## Features
 
 - **Brushes that feel alive** — pressure → size/opacity/flow, tilt, smoothing,

@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.213.2',
+    date: '2026-11-29',
+    title: 'HappyPaint opens even when storage fails',
+    items: [
+      'If HappyPaint cannot open its saved drawings, it now opens anyway and tells you autosave is off for this session. You can keep drawing, and use Save or Export to keep your work. Before, the app stopped at "Something went wrong".',
+      'Linux AppImage: fixed "Unable to establish IDB database file" on computers that had run another HappyPaint desktop build. The AppImage now keeps its data in a folder of its own.',
+    ],
+  },
+  {
     version: '0.213.1',
     date: '2026-11-29',
     title: 'Desktop apps on the way',
