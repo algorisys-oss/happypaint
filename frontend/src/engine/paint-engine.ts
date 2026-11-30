@@ -4494,7 +4494,7 @@ export class PaintEngine {
       alphaLock: isGroup(n) ? false : n.alphaLock,
       metallic: isGroup(n) ? undefined : n.metallic,
       inheritAlpha: isGroup(n) ? false : n.inheritAlpha,
-      hasMask: isGroup(n) ? false : !!n.maskTexture,
+      hasMask: isGroup(n) ? false : hasMask(n),
       maskActive: isGroup(n) ? false : n.maskActive,
       maskEnabled: isGroup(n) ? true : n.maskEnabled !== false,
       holdFrames: n.holdFrames,
@@ -8469,6 +8469,20 @@ export class PaintEngine {
     return more;
   }
 
+  /**
+   * Compact layer storage on or off (Settings ▸ Documents). Off is the old
+   * behaviour: nothing packs, and every packed layer is made dense now.
+   */
+  setCompactLayers(on: boolean): void {
+    sparseLayers.enabled = on;
+    if (on || this.contextLost) return;
+    for (const layer of flattenPaintLayers(this.doc.layers)) {
+      colorSurface(layer)?.densify();
+      maskSurface(layer)?.densify();
+    }
+    this.options.onNeedsRender?.();
+  }
+
   /** Pack a layer (or its mask) into tiles. False if not found or not packable. */
   packLayer(id: string, mask = false): boolean {
     const layer = this.paintLayerById(id);
@@ -9255,6 +9269,14 @@ export class PaintEngine {
       if (layer.psd && !layer.psd.pixelSig) layer.psd.pixelSig = this.psdSig(layer);
       if (layer.psd && layer.psd.mappedSig === undefined) layer.psd.mappedSig = mappedSigOf(layer);
       if (layer.psd && hasMask(layer) && !layer.psd.maskSig) layer.psd.maskSig = this.psdSig(layer, true);
+      // Pack as it loads (4c-3): one layer is dense at a time, so opening a
+      // 50-layer drawing never holds every layer at full size. Last, after
+      // everything above that reads the dense texture. The layer painted next
+      // becomes dense again on first touch.
+      if (sparseLayers.enabled) {
+        colorSurface(layer)?.pack();
+        maskSurface(layer)?.pack();
+      }
       return layer;
     };
     const buildNode = (s: InitialNode): LayerNode => {

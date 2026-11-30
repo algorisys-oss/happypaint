@@ -25,6 +25,7 @@ import {
   setPenDipRecovery,
   setKeybinding,
   setAutosave,
+  setCompactLayers,
   setDocumentTabs,
   setSideSliders,
   setSideSlidersMode,
@@ -178,6 +179,27 @@ const SettingsDialog: Component = () => {
               >
                 <For each={AUTOSAVE_MODES}>{(m) => <option value={m.id}>{m.label}</option>}</For>
               </select>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Compact layer storage
+              <span class="settings__sublabel">
+                Layers you are not working on keep only their painted parts, so drawings
+                with many layers need far less graphics memory. The picture is exactly
+                the same. Turn off only if a drawing misbehaves; every layer then goes
+                back to full size.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.compactLayers}
+                  onChange={(e) => setCompactLayers(e.currentTarget.checked)}
+                />
+                <span>{settingsState.compactLayers ? 'On' : 'Off'}</span>
+              </label>
             </div>
           </div>
           <div class="settings__row">

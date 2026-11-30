@@ -134,6 +134,9 @@ interface SettingsState {
   sideSlidersFloat: FloatPlace;
   /** When the drawing autosaves to browser storage (see AutosaveMode). */
   autosave: AutosaveMode;
+  /** Keep layers nobody is editing as compact tiles (v0.215.6+); off returns
+   *  to one full-size texture per layer. Default on. */
+  compactLayers: boolean;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -244,6 +247,7 @@ function load(): SettingsState {
           sideSlidersOffset: Number.isFinite(parsed.sideSlidersOffset) ? parsed.sideSlidersOffset : 0,
           sideSlidersFloat: coerceFloat(parsed.sideSlidersFloat),
           autosave: coerceAutosave(parsed.autosave),
+          compactLayers: compactLayersFrom(parsed),
         };
       }
     }
@@ -271,6 +275,7 @@ function load(): SettingsState {
     sideSlidersOffset: 0,
     sideSlidersFloat: { ...DEFAULT_FLOAT },
     autosave: DEFAULT_AUTOSAVE,
+    compactLayers: true,
   };
 }
 
@@ -342,6 +347,18 @@ export function setMaxBrushSize(n: number): void {
 
 export function setAutosave(mode: AutosaveMode): void {
   setState('autosave', coerceAutosave(mode));
+  persist();
+}
+
+/** Resolve `compactLayers` from a stored blob: on unless explicitly turned
+ *  off (blobs from before v0.215.7 have no key and get the default, on). */
+export function compactLayersFrom(parsed: unknown): boolean {
+  return (parsed as { compactLayers?: unknown } | null)?.compactLayers !== false;
+}
+
+/** Compact layer storage on or off (the engine follows via paint-canvas). */
+export function setCompactLayers(on: boolean): void {
+  setState('compactLayers', on);
   persist();
 }
 

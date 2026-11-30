@@ -236,6 +236,7 @@ import {
 import { createSaveQueue } from '../../state/save-queue';
 import { isTextEntryTarget } from '../../utils/text-entry';
 import { actionForEvent, autosaveMinutes, docBrushSize, settingsState } from '../../state/settings-store';
+import { sparseLayers } from '../../engine/layer-surface';
 import { registerActionRunner } from '../../state/action-runner';
 import { type ActionId, browserZoomAction } from '../../input/keybindings';
 import {
@@ -892,6 +893,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     let restoringSavedSelections = false;
+    // Compact layer storage (Settings ▸ Documents): set before the engine is
+    // built, because it packs the layers it restores as it loads them.
+    sparseLayers.enabled = settingsState.compactLayers;
     const engine = new PaintEngine(canvas, {
       // Read ONCE, at construction — this engine belongs to this document for
       // its whole life, and every save addresses `engine.documentId`. See the
@@ -2610,6 +2614,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         armSaveTimer(minutes * 60_000);
       }
     };
+
+    createEffect(
+      on(
+        () => settingsState.compactLayers,
+        (on) => engine.setCompactLayers(on),
+        { defer: true },
+      ),
+    );
 
     // Switching the setting with unsaved work re-arms it under the new rule
     // (to Manual: drop the timer; to a shorter interval: start counting now).

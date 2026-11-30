@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { SETTINGS_VERSION, documentTabsFrom } from './settings-store';
+import { SETTINGS_VERSION, compactLayersFrom, documentTabsFrom } from './settings-store';
 
 /**
  * The one migration in the settings blob: `documentTabs` went from off to on
@@ -46,5 +46,16 @@ describe('documentTabsFrom', () => {
   test('a non-object blob does not throw', () => {
     expect(documentTabsFrom('garbage')).toBe(true);
     expect(documentTabsFrom(42)).toBe(true);
+  });
+});
+
+describe('compactLayersFrom', () => {
+  test('on for a fresh install and for blobs saved before the setting existed', () => {
+    expect(compactLayersFrom(null)).toBe(true);
+    expect(compactLayersFrom({ keybindings: {}, autosave: 'pause' })).toBe(true);
+  });
+  test('an explicit off is obeyed, an explicit on kept', () => {
+    expect(compactLayersFrom({ compactLayers: false })).toBe(false);
+    expect(compactLayersFrom({ compactLayers: true })).toBe(true);
   });
 });

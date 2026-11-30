@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.7',
+    date: '2026-11-30',
+    title: 'Large drawings open without a memory spike',
+    items: [
+      'Drawings now open with their layers already in compact form. A 50-layer 4K 16-bit drawing needs about 290 MB of graphics memory while opening instead of 3.2 GB, so it opens on laptops that could not hold it before.',
+      'New: Settings ▸ Documents ▸ Compact layer storage (on). Turn it off to put every layer back to full size.',
+    ],
+  },
+  {
     version: '0.215.6',
     date: '2026-11-30',
     title: 'Drawings with many layers use far less graphics memory',
