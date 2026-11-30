@@ -23,6 +23,32 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.3',
+    date: '2026-11-30',
+    title: 'Zoomed out, the canvas redraws at screen resolution',
+    items: [
+      'When a big drawing is zoomed out, changes are drawn at the resolution your screen can show instead of the full drawing size. On a 4K drawing at 25%, dragging a layer\'s opacity does about 13 times less graphics work. Saving, export and the eyedropper still use every pixel.',
+      'Fixed: with a text layer visible and the view zoomed in, live wet paint and onion skins could show in the wrong place.',
+    ],
+  },
+  {
+    version: '0.215.2',
+    date: '2026-11-30',
+    title: 'Smooth panning and zooming on big drawings',
+    items: [
+      'Panning and zooming no longer redraw your drawing when the part on screen is already drawn. On a 4K 16-bit drawing at 400%, panning does about 60 times less graphics work.',
+      'Changing a layer while zoomed in (opacity, visibility, undo) redraws only the part you can see.',
+    ],
+  },
+  {
+    version: '0.215.1',
+    date: '2026-11-30',
+    title: 'Smoother painting on big drawings',
+    items: [
+      'While you paint, HappyPaint now redraws only the part of the canvas your stroke touches, not the whole drawing. On a 4K 16-bit drawing that is about 45 times less graphics work per frame, so the brush keeps up with the pen.',
+    ],
+  },
+  {
     version: '0.215.0',
     date: '2026-11-29',
     title: 'Licence activation works, and desktop updates install',

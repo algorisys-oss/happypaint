@@ -33,6 +33,9 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.215.3](0.215.3.md) — Zoomed-out views redraw at screen resolution
+- [0.215.2](0.215.2.md) — Panning, zooming and layer edits redraw only what's on screen
+- [0.215.1](0.215.1.md) — Painting redraws only what the stroke touches
 - [0.215.0](0.215.0.md) — Licence activation goes live; desktop Install and restart works
 - [0.214.0](0.214.0.md) — The desktop app updates itself
 - [0.213.2](0.213.2.md) — App opens when storage fails; AppImage gets its own data folder

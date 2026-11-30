@@ -14,6 +14,8 @@ import type { GradientShape, ResolvedStop } from '../utils/gradient';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
 import { needsBackdrop, StyleRenderer } from './styles/style-renderer';
 import { aboveFlattenable, cacheSplit, rangeHolds } from './layer-cache';
+import { partialComposite, planStage, stageSize, treeIsPixelLocal, treeUsesViewRotation, type StageFrame } from './partial-composite';
+import type { Rect } from './history/history';
 import { BLEND_GLSL, BLEND_MODE_INDEX, DISSOLVE_INDEX } from './renderer/blend-glsl';
 import { hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 
@@ -491,6 +493,10 @@ const FIXED_MODES = new Set<BlendMode>(['normal', 'add', 'multiply', 'screen']);
 
 /** Unit quad → full framebuffer in document orientation (no y-flip). */
 const DOC_SPACE_MATRIX = new Float32Array([2, 0, 0, 0, 2, 0, -1, -1, 1]);
+/** Doc px added around a partial composite's damage, so a pixel at its edge
+ *  that samples a neighbour (bilinear upscale into a supersampled stage)
+ *  still reads fresh pixels. */
+const PARTIAL_PAD = 4;
 
 /**
  * The children a TRACK group draws for one sheet: the sheet itself plus the
@@ -1038,19 +1044,23 @@ export class Compositor {
      *  composited then instead of compositing every layer again. Ignored when
      *  that stage is gone (see stageReusable). */
     reuseStage = false,
+    /** What changed this frame and what is on screen (partial-composite.ts):
+     *  the stage is then composited only where it must be. Absent: all of it. */
+    frame: StageFrame | null = null,
   ): void {
     const gl = this.gl;
     const reuse = reuseStage && this.stageReusable(doc, superSample);
     this.currentSS = superSample;
+    this.docPx = { width: doc.width, height: doc.height };
+    partialComposite.factor = superSample;
     this.viewRotation = viewport.rotation;
     // Supersample: composite into a stage `ss`× the document so text layers
     // (which carry an `ss`× display texture) stay crisp when zoomed in. Paint
     // layers just upscale into it (same as before). Geometry is in doc/unit-quad
     // space, so only the stage/scratch *resolution* changes — matrices don't.
-    const renderDoc =
-      superSample > 1
-        ? { ...doc, width: doc.width * superSample, height: doc.height * superSample }
-        : doc;
+    // Below 1 the same machinery is a level of detail for a zoomed-out view
+    // (partial-composite.ts lodFactor): layers minify into a smaller stage.
+    const renderDoc = superSample !== 1 ? { ...doc, ...stageSize(doc, superSample) } : doc;
     this.ensureScratches(renderDoc);
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
@@ -1062,11 +1072,45 @@ export class Compositor {
     // drawn to screen through the viewport transform.
     if (!reuse) {
       const stageTarget = { fbo: this.stageFramebuffer, matrix: DOC_SPACE_MATRIX };
-      this.bindTarget(stageTarget, renderDoc);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      this.compositeDoc(stageTarget, renderDoc, stroke, true);
-      this.stageKey = `${renderDoc.width}x${renderDoc.height}`;
+      const plan = this.planStageFor(doc, renderDoc, stroke, frame, superSample);
+      const box = plan.kind === 'box' ? plan.box : null;
+      if (plan.kind === 'reuse') {
+        partialComposite.reused++;
+      } else {
+        if (box) {
+          // Every pass below — draws, clears, blits — stays inside the box; the
+          // stage outside it keeps the last frame's (still correct) picture.
+          gl.enable(gl.SCISSOR_TEST);
+          gl.scissor(box.x, box.y, box.width, box.height);
+          this.partialFrame = true;
+          this.partialAborted = false;
+        }
+        try {
+          this.bindTarget(stageTarget, renderDoc);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          this.compositeDoc(stageTarget, renderDoc, stroke, true);
+        } finally {
+          if (box) gl.disable(gl.SCISSOR_TEST);
+          this.partialFrame = false;
+        }
+        if (box && this.partialAborted) {
+          // A layer cache needed rebuilding: that is a whole-document job.
+          this.bindTarget(stageTarget, renderDoc);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          this.compositeDoc(stageTarget, renderDoc, stroke, true);
+        }
+        if (box && !this.partialAborted) {
+          partialComposite.partial++;
+          if (plan.kind === 'box' && plan.valid) this.stageValid = plan.valid;
+        } else {
+          partialComposite.full++;
+          this.stageValid = { x: 0, y: 0, width: doc.width, height: doc.height };
+        }
+        this.stageKey = `${renderDoc.width}x${renderDoc.height}`;
+        this.stageSig = this.stageSignature(doc, renderDoc, stroke);
+      }
     }
 
     // Draw the stage onto the screen over the stage-colour background.
@@ -1226,12 +1270,23 @@ export class Compositor {
   /** Size of the picture render() last composited into the stage; null once
    *  the stage is reallocated or borrowed as scratch. */
   private stageKey: string | null = null;
+  /** Everything but the live stroke's pixels that the stage was composited
+   *  from (stageSignature); a partial frame needs it unchanged. */
+  private stageSig: string | null = null;
+  /** Doc-space area where the stage holds the current picture: the whole
+   *  document after a full composite, the visible area after a box. */
+  private stageValid: Rect | null = null;
+  /** A partial (scissored) stage composite is running. */
+  private partialFrame = false;
+  /** ...and gave up because a layer cache needed rebuilding (compositeCached). */
+  private partialAborted = false;
 
   /** Can render() present the last stage as-is (reuseStage)? Only the
    *  on-screen render writes a key; anything else that writes the stage
    *  clears it. Whether the picture is still CURRENT is the caller's call. */
   stageReusable(doc: Size, superSample = 1): boolean {
-    return this.stageKey === `${doc.width * superSample}x${doc.height * superSample}`;
+    const r = stageSize(doc, superSample);
+    return this.stageKey === `${r.width}x${r.height}`;
   }
   /** Backdrop copy read by the blend shader for advanced modes. */
   private backdropTexture: WebGLTexture | null = null;
@@ -1345,6 +1400,14 @@ export class Compositor {
    */
   /** The supersample factor of the render in progress (1 = none / doc-res). */
   private currentSS = 1;
+  /** The document's own size while `currentSS` ≠ 1, when the `doc` passed
+   *  around the composite is the stage's render size instead. */
+  private docPx: Size = { width: 1, height: 1 };
+  /** Size to divide document-pixel positions by: the render size passed
+   *  around a composite is the stage's, not the document's, at ss ≠ 1. */
+  private docPxFor(doc: Size): Size {
+    return this.currentSS === 1 ? doc : this.docPx;
+  }
 
   /** A layer's texture to sample — the supersampled display texture only when
    *  this render is supersampled and the texture is current for that factor
@@ -1900,6 +1963,62 @@ export class Compositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  /** Would compositeCached() draw both cached ranges from their caches as
+   *  they stand, rebuilding neither? */
+  private cachesCurrent(nodes: LayerNode[], split: { start: number; end: number }, doc: Size): boolean {
+    if (split.start > 0) {
+      const c = this.belowCache;
+      if (!c || c.w !== doc.width || c.h !== doc.height) return false;
+      if (rangeHolds(nodes, 0, split.start, this.cacheDirty)) return false;
+      if (c.key !== this.rangeKey(nodes, 0, split.start, doc)) return false;
+    }
+    if (split.end < nodes.length && !this.layerCacheExact && aboveFlattenable(nodes, split.end, needsBackdrop)) {
+      const c = this.aboveCache;
+      if (!c || c.w !== doc.width || c.h !== doc.height) return false;
+      if (rangeHolds(nodes, split.end, nodes.length, this.cacheDirty)) return false;
+      if (c.key !== this.rangeKey(nodes, split.end, nodes.length, doc)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * What the stage depends on besides the live stroke's pixels: the layer
+   * tree as the caches key it, every epoch that invalidates a derived
+   * texture, the view-dependent shading inputs, and the stroke's own
+   * compositing settings. Two frames with the same signature differ only
+   * where the stroke texture changed.
+   */
+  private stageSignature(doc: PaintDocument, renderDoc: Size, stroke?: ActiveStrokeState): string {
+    const s = stroke;
+    return [
+      `${renderDoc.width}x${renderDoc.height}`, this.filterEpoch, this.cacheEpoch, this.cacheDirty.size,
+      // The zoom (`toneViewScale`) only reaches screentones, which are never
+      // pixel-local, so it would only force composites that happen anyway.
+      this.layerCacheFor ?? '-', this.layerCacheExact ? 1 : 0, this.adjustDpi,
+      treeUsesViewRotation(doc.layers) ? this.viewRotation : 0,
+      s ? [s.layerId, this.cacheId(s.texture), s.opacity, s.erase ? 1 : 0, s.blendMode, s.maskTarget ? 1 : 0, s.rect ? JSON.stringify(s.rect) : 0].join(',') : '-',
+      this.rangeKey(doc.layers, 0, doc.layers.length, doc),
+    ].join('#');
+  }
+
+  /** This frame's stage plan (partial-composite.ts `planStage`). */
+  private planStageFor(doc: PaintDocument, renderDoc: Size, stroke: ActiveStrokeState | undefined, frame: StageFrame | null, ss: number) {
+    const same =
+      !!frame?.unchanged && !this.animPreview && this.stageReusable(doc, ss) &&
+      this.stageSig === this.stageSignature(doc, renderDoc, stroke);
+    return planStage({
+      enabled: partialComposite.enabled && !!frame && !this.animPreview,
+      same,
+      valid: same ? this.stageValid : null,
+      visible: frame?.visible ?? null,
+      damage: frame?.damage ?? null,
+      local: treeIsPixelLocal(doc.layers, stroke?.layerId ?? '', !!stroke?.maskTarget),
+      doc,
+      ss,
+      pad: PARTIAL_PAD,
+    });
+  }
+
   /**
    * Composite with the layers below the painted one taken from a cached copy
    * of the stage (exact: a blit), and those above from a pre-flattened texture
@@ -1921,6 +2040,11 @@ export class Compositor {
     const split = cacheSplit(nodes, id);
     if (!split) return false;
     const gl = this.gl;
+    if (this.partialFrame && !this.cachesCurrent(nodes, split, doc)) {
+      // Rebuilding a cache under the scissor would store half a picture.
+      this.partialAborted = true;
+      return true;
+    }
     let aboveSeen = false;
     if (split.start > 0) {
       const c = this.cacheTarget('below', doc);
@@ -3181,9 +3305,10 @@ export class Compositor {
    *  fixed-blend draws — the advanced-blend shader samples the backdrop at
    *  the quad's own uv, which a sub-rect quad would misalign (the wet
    *  preview is always 'normal', so it never takes that path). */
-  private strokeMatrix(stroke: ActiveStrokeState, doc: Size, base: Float32Array): Float32Array {
+  private strokeMatrix(stroke: ActiveStrokeState, renderDoc: Size, base: Float32Array): Float32Array {
     const r = stroke.rect;
     if (!r) return base;
+    const doc = this.docPxFor(renderDoc);
     const sx = r.width / doc.width;
     const sy = r.height / doc.height;
     const tx = r.x / doc.width;
@@ -3207,8 +3332,9 @@ export class Compositor {
   private pegMatrix(
     base: Float32Array,
     peg: { dx: number; dy: number; rot: number; scale: number },
-    doc: Size,
+    renderDoc: Size,
   ): Float32Array {
+    const doc = this.docPxFor(renderDoc);
     const c = Math.cos(peg.rot) * peg.scale;
     const s = Math.sin(peg.rot) * peg.scale;
     const w = doc.width;

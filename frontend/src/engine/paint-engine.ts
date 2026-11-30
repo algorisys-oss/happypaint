@@ -122,7 +122,8 @@ import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPoly
 /** Name marking the derived border layer, so it can be found and rebuilt. */
 const PANEL_BORDER_LAYER = 'Panel borders';
 import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
-import type { Size, ViewportState } from '../utils/coords';
+import { screenToDocument, type Size, type ViewportState } from '../utils/coords';
+import { lodFactor, partialComposite, treeAllowsLod, type StageFrame } from './partial-composite';
 import { legacyStops, type GradientShape, type ResolvedStop } from '../utils/gradient';
 
 export type { DocTransform };
@@ -878,6 +879,7 @@ export class PaintEngine {
       ...options,
       onNeedsRender: () => {
         this.cacheCarry = null;
+        this.renderGen++;
         options.onNeedsRender?.();
       },
     };
@@ -1024,6 +1026,8 @@ export class PaintEngine {
       maskTarget,
       settle,
     };
+    this.damageStroke = this.activeStroke;
+    this.strokeDamage = null;
     // The tooth bites an EMPTY surface (v0.157.0): hand the stamp shader the
     // paint already on this layer so the paper backs off where it's filled. An
     // impasto brush allocates its height field NOW rather than on the first
@@ -9910,7 +9914,7 @@ export class PaintEngine {
   render(viewport: ViewportState, viewSize: Size, timeSec = 0, antsOnly = false): void {
     if (this.contextLost) return;
     this.viewScale = viewport.scale;
-    const ss = this.computeSuperSample(viewport.scale);
+    const ss = this.computeSuperSample(viewport.scale, viewSize);
     const selection = this.activeSelectionTexture();
     if (antsOnly && selection && this.compositor.stageReusable(this.doc, ss)) {
       this.compositor.render(this.doc, viewport, viewSize, undefined, { texture: selection, time: timeSec }, ss, true);
@@ -9950,11 +9954,72 @@ export class PaintEngine {
       this.strokeOverlay(),
       selTexture ? { texture: selTexture, time: timeSec } : undefined,
       ss,
+      false,
+      this.stageFrame(viewport, viewSize),
     );
   }
 
+  // ── Partial compositing during a brush stroke (partial-composite.ts) ──
+  /** Bumped by every render request other than the stroke's own dabs. */
+  private renderGen = 0;
+  /** The brush stroke whose damage is being tracked (beginStroke). The
+   *  gradient tool reuses `activeStroke` and repaints anywhere, so only this
+   *  exact object counts. */
+  private damageStroke: object | null = null;
+  /** Everything the stroke texture has held this stroke, in doc px: grows
+   *  only, so pixels a later redraw removed are still re-composited. */
+  private strokeDamage: Rect | null = null;
+  /** The state the stage was last composited in. */
+  private lastFrame: { stroke: object | null; gen: number } | null = null;
+
   /**
-   * Supersample factor for crisp text when zoomed in: ~the integer zoom, capped
+   * What the compositor needs to plan this frame's stage (partial-composite.ts):
+   * the doc-space area on screen, whether anything changed since the last
+   * composite besides a plain brush stroke's pixels, and that stroke's
+   * damage. "Unchanged" is the engine's to say: every edit to the pixels or
+   * the tree asks for a render (`renderGen`), and any other interaction —
+   * transform, liquify, smudge, adjustment preview, colour drop, gradient, wet
+   * paint settling, an impasto stroke — counts as a change every frame.
+   */
+  private stageFrame(viewport: ViewportState, viewSize: Size): StageFrame {
+    const s = this.activeStroke;
+    const tracked = s !== null && s === this.damageStroke && !s.heightSnap;
+    if (tracked) {
+      const b = this.brushEngine.strokeBounds;
+      const tail = this.tailPreviewLive ? this.tailPreviewRect : null;
+      this.strokeDamage = unionRects(unionRects(this.strokeDamage, b ? this.clampToDoc(b) : null), tail);
+    }
+    const last = this.lastFrame;
+    this.lastFrame = { stroke: s, gen: this.renderGen };
+    const quiet = (s === null ? !this.interactionActive : tracked && !this.smudgeState) && !this.wetSession;
+    const unchanged = quiet && !!last && last.stroke === s && last.gen === this.renderGen;
+    return {
+      visible: this.visibleDocRect(viewport, viewSize),
+      unchanged,
+      damage: tracked ? this.strokeDamage : null,
+    };
+  }
+
+  /** Bounding box, in doc px, of the document area the view shows (clamped
+   *  to the document; null when none of it is on screen). */
+  private visibleDocRect(viewport: ViewportState, viewSize: Size): Rect | null {
+    const doc = { width: this.doc.width, height: this.doc.height };
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [cx, cy] of [[0, 0], [viewSize.width, 0], [0, viewSize.height], [viewSize.width, viewSize.height]]) {
+      const p = screenToDocument({ x: cx, y: cy }, viewport, viewSize, doc);
+      x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
+    }
+    const x = Math.max(0, Math.floor(x0));
+    const y = Math.max(0, Math.floor(y0));
+    const w = Math.min(doc.width, Math.ceil(x1)) - x;
+    const h = Math.min(doc.height, Math.ceil(y1)) - y;
+    return w > 0 && h > 0 ? { x, y, width: w, height: h } : null;
+  }
+
+  /**
+   * The stage's render factor. Zoomed out, a level of detail below 1 (see the
+   * first branch). Zoomed in, a supersample for crisp text: ~the integer zoom, capped
    * so the compositor's (and text layers') larger buffers stay within a VRAM
    * budget — big documents fall back to 1 (no supersample) rather than risk OOM.
    * Only when a visible text layer exists: the stage is the whole document at
@@ -9962,7 +10027,16 @@ export class PaintEngine {
    * from it (artist report 2026-11-03: every brush lagged once zoomed in past
    * 125% to ink small details — GPU fill per frame tripled).
    */
-  private computeSuperSample(scale: number): number {
+  private computeSuperSample(scale: number, viewSize: Size): number {
+    if (scale < 1) {
+      // Zoomed out: a level of detail (v0.215.3, partial-composite.ts). The
+      // stage keeps at least one pixel per device pixel, so the screen shows
+      // what it showed before while every composite touches 4× or 16× fewer.
+      if (!partialComposite.lod) return 1;
+      const dpr = this.canvas.width / Math.max(1, viewSize.width);
+      const f = lodFactor(scale, dpr);
+      return f < 1 && treeAllowsLod(this.doc.layers) ? f : 1;
+    }
     if (scale <= 1.25) return 1;
     if (!flattenPaintLayers(this.doc.layers).some((l) => l.visible && isTextLayer(l))) return 1;
     const area = this.doc.width * this.doc.height;
