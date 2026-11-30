@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.4',
+    date: '2026-11-30',
+    title: 'Big drawings use about half the graphics memory',
+    items: [
+      'Working buffers that only some features need are now made when used and released when idle. A 4K 16-bit drawing with 5 layers went from about 1 GB of graphics memory to under 450 MB while idle, which helps most on laptops.',
+    ],
+  },
+  {
     version: '0.215.3',
     date: '2026-11-30',
     title: 'Zoomed out, the canvas redraws at screen resolution',

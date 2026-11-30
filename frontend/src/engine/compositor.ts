@@ -6,7 +6,8 @@ import { ENGINE_DEFAULT_DPI } from './document';
 import { isFillKind, readsBackdrop } from './adjustments/adjustment-renderer';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind } from './layer';
-import { createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
+import { colorFormatOf, createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
+import { LazyTarget } from './renderer/lazy-target';
 import { PIGMENT_GLSL } from './color/pigment';
 import { P3_GLSL, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
@@ -869,9 +870,7 @@ export class Compositor {
   private uKnockoutMatrix: WebGLUniformLocation | null = null;
   private uKnockoutHasBg: WebGLUniformLocation | null = null;
   private uKnockoutOpacity: WebGLUniformLocation | null = null;
-  /** The Background snapshot a top-level knockout reveals (doc-sized). */
-  private knockoutBgTexture: WebGLTexture | null = null;
-  private knockoutBgFramebuffer: WebGLFramebuffer | null = null;
+
   /** Per nesting depth, what a knockout layer at that depth reveals: null =
    *  transparent (the hole shows what is under the group), else a texture. */
   private knockoutStack: (WebGLTexture | null)[] = [null];
@@ -879,14 +878,39 @@ export class Compositor {
   private vectorMaskCache = new Map<string, { texture: WebGLTexture; key: string }>();
   /** A feathered copy of each mask that has a feather (PSD parity 3e). */
   private maskLookCache = new Map<string, { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number; key: string; epoch: number }>();
-  /** Doc-sized scratch for the layer-mask multiply pass + the live mask preview. */
-  private maskScratchTexture: WebGLTexture | null = null;
-  private maskScratchFramebuffer: WebGLFramebuffer | null = null;
-  private maskPreviewTexture: WebGLTexture | null = null;
-  private maskPreviewFramebuffer: WebGLFramebuffer | null = null;
+
+
+
+  /**
+   * Working targets beyond the stage, each allocated on first use and freed
+   * after a quiet period (`releaseIdle`, renderer/lazy-target.ts). A plain
+   * stack uses none of them; until v0.215.4 all six were allocated from the
+   * first frame (6 × 63 MB at 3840×2160 16-bit float).
+   *  family: clip families and groups · backdrop + content: shader blend
+   *  modes, alpha lock, styles · maskScratch: masks · knockoutBg: knockout ·
+   *  maskPreview: painting a mask.
+   */
+  private readonly scratch: Record<'family' | 'backdrop' | 'content' | 'maskScratch' | 'knockoutBg' | 'maskPreview', LazyTarget>;
+  private get familyTexture(): WebGLTexture | null { return this.scratch.family.get()?.texture ?? null; }
+  private get familyFramebuffer(): WebGLFramebuffer | null { return this.scratch.family.get()?.framebuffer ?? null; }
+  private get backdropTexture(): WebGLTexture | null { return this.scratch.backdrop.get()?.texture ?? null; }
+  private get backdropFramebuffer(): WebGLFramebuffer | null { return this.scratch.backdrop.get()?.framebuffer ?? null; }
+  private get contentTexture(): WebGLTexture | null { return this.scratch.content.get()?.texture ?? null; }
+  private get contentFramebuffer(): WebGLFramebuffer | null { return this.scratch.content.get()?.framebuffer ?? null; }
+  private get maskScratchTexture(): WebGLTexture | null { return this.scratch.maskScratch.get()?.texture ?? null; }
+  private get maskScratchFramebuffer(): WebGLFramebuffer | null { return this.scratch.maskScratch.get()?.framebuffer ?? null; }
+  private get knockoutBgTexture(): WebGLTexture | null { return this.scratch.knockoutBg.get()?.texture ?? null; }
+  private get knockoutBgFramebuffer(): WebGLFramebuffer | null { return this.scratch.knockoutBg.get()?.framebuffer ?? null; }
+  private get maskPreviewTexture(): WebGLTexture | null { return this.scratch.maskPreview.get()?.texture ?? null; }
+  private get maskPreviewFramebuffer(): WebGLFramebuffer | null { return this.scratch.maskPreview.get()?.framebuffer ?? null; }
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
+    const at = () => this.scratchSize;
+    this.scratch = {
+      family: new LazyTarget(gl, at), backdrop: new LazyTarget(gl, at), content: new LazyTarget(gl, at),
+      maskScratch: new LazyTarget(gl, at), knockoutBg: new LazyTarget(gl, at), maskPreview: new LazyTarget(gl, at),
+    };
     this.program = createProgram(gl, VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
     this.distortProgram = createProgram(gl, DISTORT_VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
     this.uDistortMatrix = gl.getUniformLocation(this.distortProgram, 'u_matrix');
@@ -1251,9 +1275,7 @@ export class Compositor {
 
   // ── Tree compositing (groups + clipping masks) ──
 
-  /** Doc-sized scratch targets for group / clip-family / blend composition. */
-  private familyTexture: WebGLTexture | null = null;
-  private familyFramebuffer: WebGLFramebuffer | null = null;
+
   /**
    * Group scratch, ONE PER NESTING DEPTH. Groups nest (v0.179.0), so
    * `buildGroup` re-enters itself: with a single shared target the inner group
@@ -1288,12 +1310,8 @@ export class Compositor {
     const r = stageSize(doc, superSample);
     return this.stageKey === `${r.width}x${r.height}`;
   }
-  /** Backdrop copy read by the blend shader for advanced modes. */
-  private backdropTexture: WebGLTexture | null = null;
-  private backdropFramebuffer: WebGLFramebuffer | null = null;
-  /** Active layer + live stroke composited together (advanced-mode path). */
-  private contentTexture: WebGLTexture | null = null;
-  private contentFramebuffer: WebGLFramebuffer | null = null;
+
+
   private scratchSize: Size | null = null;
   /** Backdrop for a shader blend whose target is NOT at the current render
    *  resolution — i.e. stroke flatten, which is always doc-res. See
@@ -1327,15 +1345,10 @@ export class Compositor {
       if (f) gl.deleteFramebuffer(f);
       if (t) gl.deleteTexture(t);
     };
-    free(this.familyTexture, this.familyFramebuffer);
+    for (const t of Object.values(this.scratch)) t.release(); // reallocated on next use, at the new size
     this.freeGroupScratch();
     free(this.stageTexture, this.stageFramebuffer);
     this.stageKey = null;
-    free(this.backdropTexture, this.backdropFramebuffer);
-    free(this.contentTexture, this.contentFramebuffer);
-    free(this.maskScratchTexture, this.maskScratchFramebuffer);
-    free(this.knockoutBgTexture, this.knockoutBgFramebuffer);
-    free(this.maskPreviewTexture, this.maskPreviewFramebuffer);
     free(this.reliefTexture, this.reliefFramebuffer);
     this.reliefTexture = null;
     this.reliefFramebuffer = null; // lazy — reallocated on first relief resolve
@@ -1343,13 +1356,7 @@ export class Compositor {
       const t = createTexture(gl, doc.width, doc.height);
       return [t, createFramebuffer(gl, t)];
     };
-    [this.familyTexture, this.familyFramebuffer] = make();
     [this.stageTexture, this.stageFramebuffer] = make();
-    [this.backdropTexture, this.backdropFramebuffer] = make();
-    [this.contentTexture, this.contentFramebuffer] = make();
-    [this.maskScratchTexture, this.maskScratchFramebuffer] = make();
-    [this.knockoutBgTexture, this.knockoutBgFramebuffer] = make();
-    [this.maskPreviewTexture, this.maskPreviewFramebuffer] = make();
     this.scratchSize = { width: doc.width, height: doc.height };
   }
 
@@ -1895,6 +1902,8 @@ export class Compositor {
   private belowCache: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number; key: string } | null = null;
   private aboveCache: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number; key: string } | null = null;
   private cacheIds = new WeakMap<object, number>();
+  /** When a layer cache was last drawn from (releaseIdle frees it after). */
+  private cacheLastUsed = 0;
   private nextCacheId = 1;
 
   /** Any committed change: the cached stage parts are stale. With `layerId`,
@@ -2040,6 +2049,7 @@ export class Compositor {
     const split = cacheSplit(nodes, id);
     if (!split) return false;
     const gl = this.gl;
+    this.cacheLastUsed = performance.now();
     if (this.partialFrame && !this.cachesCurrent(nodes, split, doc)) {
       // Rebuilding a cache under the scissor would store half a picture.
       this.partialAborted = true;
@@ -3277,13 +3287,37 @@ export class Compositor {
       if (f) gl.deleteFramebuffer(f);
       if (t) gl.deleteTexture(t);
     };
-    free(this.familyTexture, this.familyFramebuffer);
+    for (const t of Object.values(this.scratch)) t.release();
     this.freeGroupScratch();
     free(this.stageTexture, this.stageFramebuffer);
-    free(this.backdropTexture, this.backdropFramebuffer);
-    free(this.knockoutBgTexture, this.knockoutBgFramebuffer);
     free(this.flatBackdropTexture, this.flatBackdropFramebuffer);
-    free(this.contentTexture, this.contentFramebuffer);
+  }
+
+  /**
+   * Free working memory unused for `idleMs`: the optional targets and the
+   * layer caches. True while anything optional is still allocated (the
+   * engine keeps its idle timer running until then).
+   */
+  releaseIdle(now: number, idleMs: number): boolean {
+    for (const t of Object.values(this.scratch)) t.releaseIfIdle(now, idleMs);
+    if ((this.belowCache || this.aboveCache) && now - this.cacheLastUsed > idleMs) this.releaseLayerCache();
+    return Object.values(this.scratch).some((t) => t.allocated) || !!this.belowCache || !!this.aboveCache;
+  }
+
+  /** Bytes the compositor's canvas-sized textures hold right now. */
+  residentBytes(): number {
+    let bytes = Object.values(this.scratch).reduce((n, t) => n + t.bytes, 0);
+    const per = this.scratchSize ? this.scratchSize.width * this.scratchSize.height * this.bytesPerPixel() : 0;
+    if (this.stageTexture) bytes += per;
+    for (const c of [this.belowCache, this.aboveCache]) if (c) bytes += c.w * c.h * this.bytesPerPixel();
+    bytes += this.groupScratch.length * per;
+    if (this.reliefTexture) bytes += per;
+    return bytes;
+  }
+
+  private bytesPerPixel(): number {
+    const f = colorFormatOf(this.gl).internalFormat;
+    return f === this.gl.RGBA32F ? 16 : f === this.gl.RGBA16F ? 8 : 4;
   }
 
   /**

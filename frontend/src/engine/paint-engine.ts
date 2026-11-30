@@ -39,6 +39,7 @@ import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
 import { assertAllocated, canvasTextureBytes, FIXED_CANVAS_TARGETS } from './memory-budget';
+import { LazyTarget } from './renderer/lazy-target';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
 import { getGrain, grainTile, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
@@ -79,6 +80,10 @@ import type { RecCommand, Recording } from './recording/recorder';
 /** Mesh-warp control lattice size (WARP_N × WARP_N draggable points) and the
  *  fine render-grid resolution each redraw subdivides the lattice into. */
 const WARP_N = 4;
+/** Working textures unused this long are freed (scheduleIdleRelease). Long
+ *  enough that a pause between strokes keeps the layer cache, short enough
+ *  that a feature used once does not pin a document-sized texture. */
+const IDLE_RELEASE_MS = 10_000;
 const WARP_GRID = 12;
 
 /** Normalize legacy singular `text` and current `texts[]` to an array (or undefined). */
@@ -759,8 +764,20 @@ export class PaintEngine {
   private viewScale = 1;
   private strokeTexture: WebGLTexture;
   private strokeFramebuffer: WebGLFramebuffer;
-  private scratchTexture: WebGLTexture;
-  private scratchFramebuffer: WebGLFramebuffer;
+  /** Doc-sized scratch for one-shot jobs (flatten via a backdrop, eyedropper
+   *  composite, thumbnails, masked clear, liquify). Allocated on use, freed
+   *  after a quiet period (v0.215.4, renderer/lazy-target.ts). */
+  private scratchTarget!: LazyTarget;
+  private get scratchTexture(): WebGLTexture {
+    return this.scratchTarget.get()!.texture;
+  }
+  private get scratchFramebuffer(): WebGLFramebuffer {
+    return this.scratchTarget.get()!.framebuffer;
+  }
+  /** Last time the exit-taper preview was drawn (it is freed when idle). */
+  private tailPreviewUsed = 0;
+  /** Pending idle-release check (scheduleIdleRelease). */
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
   /**
    * Live exit-taper preview (round 32): a copy of the stroke texture with the
    * brush's deferred tail drawn in, tapered toward the current end, so the ink
@@ -932,8 +949,7 @@ export class PaintEngine {
     if (options.paper) this.setPaper(options.paper);
     this.strokeTexture = createTexture(gl, options.docWidth, options.docHeight);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
-    this.scratchTexture = createTexture(gl, options.docWidth, options.docHeight);
-    this.scratchFramebuffer = createFramebuffer(gl, this.scratchTexture);
+    this.scratchTarget = new LazyTarget(gl, () => ({ width: this.doc.width, height: this.doc.height }));
     this.clearStrokeBuffer();
 
     // Defensive: survive GPU context loss (tab backgrounding, driver reset).
@@ -1092,6 +1108,7 @@ export class PaintEngine {
       this.tailPreviewLive = true;
       this.tailPreviewRect = null;
     }
+    this.tailPreviewUsed = performance.now();
     const tail = this.brushEngine.liveTail();
     const body = this.brushEngine.takeBodyDirty();
     const tailRect = tail?.bounds ? this.clampToDoc(tail.bounds) : null;
@@ -7013,13 +7030,10 @@ export class PaintEngine {
     const gl = this.gl;
     gl.deleteFramebuffer(this.strokeFramebuffer);
     gl.deleteTexture(this.strokeTexture);
-    gl.deleteFramebuffer(this.scratchFramebuffer);
-    gl.deleteTexture(this.scratchTexture);
+    this.scratchTarget.release(); // the next use allocates at the new size
     this.dropTailPreview();
     this.strokeTexture = createTexture(gl, this.doc.width, this.doc.height);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
-    this.scratchTexture = createTexture(gl, this.doc.width, this.doc.height);
-    this.scratchFramebuffer = createFramebuffer(gl, this.scratchTexture);
   }
 
   /** Drop any selection (internal — not its own undo entry; folded into resize). */
@@ -8410,6 +8424,44 @@ export class PaintEngine {
     };
     walk(this.doc.layers);
     return bytes;
+  }
+
+  /**
+   * Bytes of canvas-sized textures allocated right now (diagnostics and the
+   * GPU-memory browser test): layers, masks, relief fields, the stroke and
+   * scratch textures, the taper preview and the compositor's targets. Unlike
+   * `gpuResidentBytes` (a stable estimate behind the memory warning) this
+   * moves as working targets are allocated on use and freed when idle.
+   */
+  gpuAllocatedBytes(): number {
+    const { width: w, height: h } = this.doc;
+    const color = canvasTextureBytes(w, h, this.activeColorDepth);
+    let bytes = this.gpuResidentBytes() - FIXED_CANVAS_TARGETS * color;
+    bytes += color; // stroke texture
+    bytes += this.scratchTarget.bytes;
+    if (this.tailPreview) bytes += color;
+    return bytes + this.compositor.residentBytes();
+  }
+
+  /**
+   * Free working textures nobody has used for IDLE_RELEASE_MS: the
+   * compositor's optional targets and layer caches, the engine scratch, the
+   * taper preview (v0.215.4). Armed by every render; checks every quarter of
+   * IDLE_RELEASE_MS while anything optional is still allocated, so an idle
+   * editor soon holds only the layers, the stroke texture and the stage.
+   */
+  private scheduleIdleRelease(): void {
+    if (this.idleTimer !== null || this.isDisposed) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.contextLost || this.isDisposed) return;
+      const now = performance.now();
+      let pending = this.compositor.releaseIdle(now, IDLE_RELEASE_MS);
+      this.scratchTarget.releaseIfIdle(now, IDLE_RELEASE_MS);
+      if (this.tailPreview && !this.activeStroke && now - this.tailPreviewUsed > IDLE_RELEASE_MS) this.dropTailPreview();
+      pending = pending || this.scratchTarget.allocated || this.tailPreview !== null;
+      if (pending) this.scheduleIdleRelease();
+    }, IDLE_RELEASE_MS / 4); // a target goes within 1.25 × IDLE_RELEASE_MS of its last use
   }
 
   /** How this engine's float layers are stored: f16 for RGBA16F, f32 for
@@ -9957,6 +10009,7 @@ export class PaintEngine {
       false,
       this.stageFrame(viewport, viewSize),
     );
+    this.scheduleIdleRelease();
   }
 
   // ── Partial compositing during a brush stroke (partial-composite.ts) ──
@@ -10121,8 +10174,9 @@ export class PaintEngine {
       this.panelRenderer.dispose();
       this.gl.deleteFramebuffer(this.strokeFramebuffer);
       this.gl.deleteTexture(this.strokeTexture);
-      this.gl.deleteFramebuffer(this.scratchFramebuffer);
-      this.gl.deleteTexture(this.scratchTexture);
+      this.scratchTarget.release();
+      if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+      this.idleTimer = null;
       this.dropTailPreview();
       if (this.selectionTexture) this.gl.deleteTexture(this.selectionTexture);
     }
@@ -10358,9 +10412,8 @@ export class PaintEngine {
     this.doc = createDocument(gl, width, height, this.backgroundFill());
     this.strokeTexture = createTexture(gl, width, height);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
-    this.scratchTexture = createTexture(gl, width, height);
-    this.scratchFramebuffer = createFramebuffer(gl, this.scratchTexture);
-    // The lost context took the old preview with it: forget it, don't delete.
+    // The lost context took the old scratch and preview: forget them, don't delete.
+    this.scratchTarget = new LazyTarget(gl, () => ({ width: this.doc.width, height: this.doc.height }));
     this.tailPreview = null;
     this.tailPreviewLive = false;
     this.tailPreviewRect = null;
