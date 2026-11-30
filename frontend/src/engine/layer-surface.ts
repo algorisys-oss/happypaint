@@ -1,0 +1,273 @@
+/**
+ * layer-surface — a layer's pixels, dense or tiled (round 42 step 4c).
+ *
+ * Dense is today's canvas-sized texture + framebuffer. Tiled keeps only the
+ * 256² tiles that differ from the surface's default (transparent for colour,
+ * opaque white for masks) in the shared TileAtlas, and frees the dense texture.
+ *
+ * Correct by construction: a layer's `texture` / `framebuffer` (and the mask
+ * pair) are accessors over a surface (`attachSurfaces`), and reading one from
+ * a tiled surface first makes it dense again, exactly. So every one of the
+ * ~110 places that use a layer's texture keeps working unchanged; the worst a
+ * forgotten one can do is spend memory, never alter pixels. The read primitive
+ * (`readRegion`) reads tiles directly and never densifies.
+ *
+ * Every copy is a NEAREST `blitFramebuffer` between textures of the same
+ * format (bit-exact). GL state is saved and restored around densify/pack,
+ * scissor included: a getter can fire inside a scissored partial composite.
+ */
+import { packTile, TILE_SIZE } from './history/tile-grid';
+import type { Rect } from './history/history';
+import { createFramebuffer, createTexture, isFloatColor, textureSize } from './renderer/gl-utils';
+import { restoreGl, saveGl, TileAtlas, type Slot } from './tile-atlas';
+
+export type Rgba4 = readonly [number, number, number, number];
+export const TRANSPARENT: Rgba4 = [0, 0, 0, 0];
+export const WHITE: Rgba4 = [1, 1, 1, 1];
+
+const atlases = new WeakMap<WebGL2RenderingContext, TileAtlas>();
+/** The context's shared tile atlas. */
+export function atlasFor(gl: WebGL2RenderingContext): TileAtlas {
+  let a = atlases.get(gl);
+  if (!a) {
+    a = new TileAtlas(gl);
+    atlases.set(gl, a);
+  }
+  return a;
+}
+/** After a lost context: start a fresh atlas (the old objects are gone). */
+export function resetAtlas(gl: WebGL2RenderingContext): void {
+  atlases.get(gl)?.forget();
+  atlases.delete(gl);
+}
+
+interface Tiled {
+  width: number;
+  height: number;
+  slots: Map<number, Slot>;
+}
+
+export class LayerSurface {
+  private tex: WebGLTexture | undefined;
+  private fbo: WebGLFramebuffer | undefined;
+  private tiled: Tiled | null = null;
+
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    readonly fill: Rgba4,
+    texture?: WebGLTexture,
+    framebuffer?: WebGLFramebuffer,
+  ) {
+    this.tex = texture;
+    this.fbo = framebuffer;
+  }
+
+  get isTiled(): boolean {
+    return this.tiled !== null;
+  }
+
+  /** Tiles held while tiled (0 when dense). */
+  get tileCount(): number {
+    return this.tiled?.slots.size ?? 0;
+  }
+
+  /** Whether the surface holds pixels at all (a layer without a mask: no). */
+  get present(): boolean {
+    return this.tiled !== null || this.tex !== undefined;
+  }
+
+  get texture(): WebGLTexture | undefined {
+    if (this.tiled) this.densify();
+    return this.tex;
+  }
+
+  get framebuffer(): WebGLFramebuffer | undefined {
+    if (this.tiled) this.densify();
+    return this.fbo;
+  }
+
+  /** Assigning a texture or framebuffer makes the surface dense with it (the
+   *  callers that swap a layer's texture manage the old one themselves). */
+  set texture(t: WebGLTexture | undefined) {
+    this.dropTiles();
+    this.tex = t;
+  }
+
+  set framebuffer(f: WebGLFramebuffer | undefined) {
+    this.dropTiles();
+    this.fbo = f;
+  }
+
+  /**
+   * Make a dense surface tiled: keep only the tiles that differ from `fill`.
+   * False (and nothing changes) when it is already tiled, has no pixels, or
+   * its texture size is unknown.
+   */
+  pack(): boolean {
+    if (this.tiled || !this.tex || !this.fbo) return false;
+    const size = textureSize(this.tex);
+    if (!size) return false;
+    const gl = this.gl;
+    const atlas = atlasFor(gl);
+    const tiles = atlas.occupied(this.tex, size.width, size.height, this.fill);
+    const saved = saveGl(gl);
+    gl.disable(gl.SCISSOR_TEST);
+    const slots = new Map<number, Slot>();
+    try {
+      for (const [tx, ty] of tiles) {
+        const slot = atlas.alloc();
+        slots.set(packTile(tx, ty), slot);
+        const o = atlas.origin(slot);
+        const x = tx * TILE_SIZE, y = ty * TILE_SIZE;
+        const w = Math.min(TILE_SIZE, size.width - x), h = Math.min(TILE_SIZE, size.height - y);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.fbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, atlas.framebufferOf(slot));
+        gl.blitFramebuffer(x, y, x + w, y + h, o.x, o.y, o.x + w, o.y + h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      }
+    } catch (err) {
+      for (const s of slots.values()) atlas.free(s);
+      restoreGl(gl, saved);
+      throw err;
+    }
+    restoreGl(gl, saved);
+    gl.deleteFramebuffer(this.fbo);
+    gl.deleteTexture(this.tex);
+    this.tex = undefined;
+    this.fbo = undefined;
+    this.tiled = { width: size.width, height: size.height, slots };
+    return true;
+  }
+
+  /** Make a tiled surface dense again, exactly as it was packed. */
+  densify(): void {
+    const t = this.tiled;
+    if (!t) return;
+    const gl = this.gl;
+    const atlas = atlasFor(gl);
+    const saved = saveGl(gl);
+    const tex0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+    const texture = createTexture(gl, t.width, t.height);
+    const framebuffer = createFramebuffer(gl, texture);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.clearColor(this.fill[0], this.fill[1], this.fill[2], this.fill[3]);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    for (const [key, slot] of t.slots) {
+      const x = (key >>> 16) * TILE_SIZE, y = (key & 0xffff) * TILE_SIZE;
+      const w = Math.min(TILE_SIZE, t.width - x), h = Math.min(TILE_SIZE, t.height - y);
+      const o = atlas.origin(slot);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, atlas.framebufferOf(slot));
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
+      gl.blitFramebuffer(o.x, o.y, o.x + w, o.y + h, x, y, x + w, y + h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tex0);
+    restoreGl(gl, saved);
+    this.dropTiles();
+    this.tex = texture;
+    this.fbo = framebuffer;
+  }
+
+  /**
+   * Read `rect` straight from the tiles (no densify). Float32 (0–1) on float
+   * colour, else bytes, as `readPixels` from a dense surface would return.
+   */
+  readRegion(rect: Rect): Uint8Array | Float32Array {
+    const t = this.tiled;
+    if (!t) throw new Error('layer-surface: readRegion is for tiled surfaces');
+    const gl = this.gl;
+    const float = isFloatColor(gl);
+    const n = rect.width * rect.height * 4;
+    const out = float ? new Float32Array(n) : new Uint8Array(n);
+    const scale = float ? 1 : 255;
+    const fill = this.fill.map((v) => v * scale);
+    if (fill.some((v) => v !== 0)) {
+      for (let i = 0; i < n; i += 4) { out[i] = fill[0]; out[i + 1] = fill[1]; out[i + 2] = fill[2]; out[i + 3] = fill[3]; }
+    }
+    const atlas = atlasFor(gl);
+    const saved = saveGl(gl);
+    const tx0 = Math.floor(rect.x / TILE_SIZE), ty0 = Math.floor(rect.y / TILE_SIZE);
+    const tx1 = Math.floor((rect.x + rect.width - 1) / TILE_SIZE), ty1 = Math.floor((rect.y + rect.height - 1) / TILE_SIZE);
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const slot = t.slots.get(packTile(tx, ty));
+        if (!slot) continue;
+        // The part of this tile inside rect, in doc px.
+        const x0 = Math.max(rect.x, tx * TILE_SIZE), y0 = Math.max(rect.y, ty * TILE_SIZE);
+        const x1 = Math.min(rect.x + rect.width, tx * TILE_SIZE + TILE_SIZE, t.width);
+        const y1 = Math.min(rect.y + rect.height, ty * TILE_SIZE + TILE_SIZE, t.height);
+        if (x1 <= x0 || y1 <= y0) continue;
+        const w = x1 - x0, h = y1 - y0;
+        const o = atlas.origin(slot);
+        const part = float ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, atlas.framebufferOf(slot));
+        gl.readPixels(o.x + (x0 - tx * TILE_SIZE), o.y + (y0 - ty * TILE_SIZE), w, h, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, part);
+        for (let row = 0; row < h; row++) {
+          const dst = ((y0 - rect.y + row) * rect.width + (x0 - rect.x)) * 4;
+          out.set(part.subarray(row * w * 4, (row + 1) * w * 4), dst);
+        }
+      }
+    }
+    restoreGl(gl, saved);
+    return out;
+  }
+
+  /** Free whatever it holds. */
+  destroy(): void {
+    this.dropTiles();
+    if (this.fbo) this.gl.deleteFramebuffer(this.fbo);
+    if (this.tex) this.gl.deleteTexture(this.tex);
+    this.tex = undefined;
+    this.fbo = undefined;
+  }
+
+  private dropTiles(): void {
+    if (!this.tiled) return;
+    const atlas = atlasFor(this.gl);
+    for (const s of this.tiled.slots.values()) atlas.free(s);
+    this.tiled = null;
+  }
+}
+
+/** The surfaces behind a layer's `texture`/`framebuffer` and mask pair. */
+interface Surfaces {
+  color: LayerSurface;
+  mask: LayerSurface;
+}
+const surfaces = new WeakMap<object, Surfaces>();
+
+export function colorSurface(layer: object): LayerSurface | null {
+  return surfaces.get(layer)?.color ?? null;
+}
+export function maskSurface(layer: object): LayerSurface | null {
+  return surfaces.get(layer)?.mask ?? null;
+}
+
+/**
+ * Put `texture`, `framebuffer`, `maskTexture` and `maskFramebuffer` on a new
+ * layer object as accessors over its two surfaces. Not enumerable, so spreading
+ * or serializing a layer never densifies it.
+ */
+export function attachSurfaces(
+  gl: WebGL2RenderingContext,
+  layer: object,
+  texture: WebGLTexture,
+  framebuffer: WebGLFramebuffer,
+): void {
+  const s: Surfaces = {
+    color: new LayerSurface(gl, TRANSPARENT, texture, framebuffer),
+    mask: new LayerSurface(gl, WHITE),
+  };
+  surfaces.set(layer, s);
+  const accessor = (surface: LayerSurface, part: 'texture' | 'framebuffer'): PropertyDescriptor => ({
+    get: () => surface[part],
+    set: (v) => { surface[part] = v; },
+    enumerable: false,
+    configurable: false,
+  });
+  Object.defineProperties(layer, {
+    texture: accessor(s.color, 'texture'),
+    framebuffer: accessor(s.color, 'framebuffer'),
+    maskTexture: accessor(s.mask, 'texture'),
+    maskFramebuffer: accessor(s.mask, 'framebuffer'),
+  });
+}

@@ -1,3 +1,4 @@
+import { attachSurfaces, colorSurface, maskSurface } from './layer-surface';
 import type { VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
@@ -317,7 +318,7 @@ export function createLayer(
   gl.clear(gl.COLOR_BUFFER_BIT);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-  return {
+  const layer = {
     kind: 'layer',
     // `id` is injectable so recording replay can reuse the recorded id.
     id: id ?? crypto.randomUUID(),
@@ -329,16 +330,26 @@ export function createLayer(
     locked: false,
     alphaLock: false,
     inheritAlpha: false,
-    texture,
-    framebuffer,
     maskActive: false,
-  };
+  } as Omit<Layer, 'texture' | 'framebuffer'> as Layer;
+  // `texture`/`framebuffer` and the mask pair are accessors over the layer's
+  // surfaces, which may hold the pixels as tiles (layer-surface.ts).
+  attachSurfaces(gl, layer, texture, framebuffer);
+  return layer;
 }
 
 export function destroyLayer(gl: WebGL2RenderingContext, layer: Layer): void {
+  if (layer.displayTexture) gl.deleteTexture(layer.displayTexture);
+  const color = colorSurface(layer);
+  const mask = maskSurface(layer);
+  if (color && mask) {
+    // Frees tiles too, without making a tiled layer dense just to delete it.
+    color.destroy();
+    mask.destroy();
+    return;
+  }
   gl.deleteFramebuffer(layer.framebuffer);
   gl.deleteTexture(layer.texture);
-  if (layer.displayTexture) gl.deleteTexture(layer.displayTexture);
   if (layer.maskFramebuffer) gl.deleteFramebuffer(layer.maskFramebuffer);
   if (layer.maskTexture) gl.deleteTexture(layer.maskTexture);
 }

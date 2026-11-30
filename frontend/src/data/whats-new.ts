@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.5',
+    date: '2026-11-30',
+    title: 'Groundwork for drawings with many layers',
+    items: [
+      'Nothing changes on screen yet: this release adds the ability to keep layers as compact tiles, the first step towards drawings with 50 or more layers using far less graphics memory.',
+    ],
+  },
+  {
     version: '0.215.4',
     date: '2026-11-30',
     title: 'Big drawings use about half the graphics memory',

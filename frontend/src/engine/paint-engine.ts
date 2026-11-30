@@ -40,6 +40,8 @@ import { createLayerRegionEntry, createTileSnapshotEntry, History } from './hist
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
 import { assertAllocated, canvasTextureBytes, FIXED_CANVAS_TARGETS } from './memory-budget';
 import { LazyTarget } from './renderer/lazy-target';
+import { atlasFor, colorSurface, maskSurface, resetAtlas } from './layer-surface';
+import { debugHooks } from './debug-hooks';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
 import { getGrain, grainTile, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
@@ -901,6 +903,7 @@ export class PaintEngine {
       },
     };
     this.documentId = options.documentId ?? '';
+    debugHooks.liveEngine = this;
     this.docDpi = options.dpi ?? ENGINE_DEFAULT_DPI;
 
     const gl = canvas.getContext('webgl2', {
@@ -4105,7 +4108,7 @@ export class PaintEngine {
       const rect = this.clampToDoc(s.touched);
       wetRect = rect;
       if (rect && this.wetBefore) {
-        const before = this.readLayerRegion({ ...layer, framebuffer: this.wetBefore.framebuffer }, rect);
+        const before = this.readFramebufferRegion(this.wetBefore.framebuffer, rect);
         const after = this.readLayerRegion(layer, rect);
         const entry = this.buildRegionEntry(layer, rect, before, after);
         this.history.push(laid ? this.withHeightRegionHistory(entry, layer.id, laid.rect, laid.before) : entry);
@@ -8426,6 +8429,39 @@ export class PaintEngine {
     return bytes;
   }
 
+  // ── Sparse layer storage (round 42 step 4c; layer-surface.ts) ──
+  // 4c-1: the machinery and these hooks only. Nothing packs a layer on its own
+  // yet, so the app behaves exactly as before.
+
+  /** Pack a layer (or its mask) into tiles. False if not found or not packable. */
+  packLayer(id: string, mask = false): boolean {
+    const layer = this.paintLayerById(id);
+    if (!layer || this.contextLost) return false;
+    const surface = mask ? maskSurface(layer) : colorSurface(layer);
+    return surface?.pack() ?? false;
+  }
+
+  /** How a layer's pixels are held right now. */
+  layerStorage(id: string): { tiled: boolean; tiles: number; maskTiled: boolean; maskTiles: number } | null {
+    const layer = this.paintLayerById(id);
+    if (!layer) return null;
+    const c = colorSurface(layer), m = maskSurface(layer);
+    return { tiled: !!c?.isTiled, tiles: c?.tileCount ?? 0, maskTiled: !!m?.isTiled, maskTiles: m?.tileCount ?? 0 };
+  }
+
+  /** Read a layer region (tests compare it across pack/densify). */
+  debugReadLayer(id: string, rect: Rect, mask = false): Uint8Array | Float32Array | null {
+    const layer = this.paintLayerById(id);
+    return layer ? this.readLayerRegion(layer, rect, mask) : null;
+  }
+
+  /** Make a tiled layer dense again (what any texture access does). */
+  densifyLayer(id: string, mask = false): void {
+    const layer = this.paintLayerById(id);
+    if (!layer) return;
+    (mask ? maskSurface(layer) : colorSurface(layer))?.densify();
+  }
+
   /**
    * Bytes of canvas-sized textures allocated right now (diagnostics and the
    * GPU-memory browser test): layers, masks, relief fields, the stroke and
@@ -10140,6 +10176,7 @@ export class PaintEngine {
   dispose(): void {
     if (this.isDisposed) return; // idempotent: a double-dispose would double-delete
     this.isDisposed = true;
+    if (debugHooks.liveEngine === this) debugHooks.liveEngine = null;
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     if (!this.contextLost) {
@@ -10159,6 +10196,9 @@ export class PaintEngine {
         this.liquifyState = null;
       }
       destroyDocument(this.gl, this.doc);
+      // Layers freed their tiles above; drop the (now empty) pages and program.
+      atlasFor(this.gl).dispose();
+      resetAtlas(this.gl);
       this.compositor.dispose();
       this.adjustRenderer.dispose();
       this.liquifyRenderer.dispose();
@@ -10276,7 +10316,7 @@ export class PaintEngine {
         ? this.compositor.bakeStylesInto(layer, this.doc, fbo)
         : this.compositor.bakeFilteredInto(layer, this.doc, fbo);
       if (!ok) return null;
-      return this.readLayerRegion({ ...layer, framebuffer: fbo }, this.fullRect());
+      return this.readFramebufferRegion(fbo, this.fullRect());
     } finally {
       gl.deleteFramebuffer(fbo);
       gl.deleteTexture(tex);
@@ -10342,9 +10382,18 @@ export class PaintEngine {
   }
 
   private readLayerRegion(layer: Layer, rect: Rect, mask = false): Uint8Array | Float32Array {
+    // A tiled layer is read from its tiles: saves, undo and CPU tools never
+    // make it dense (layer-surface.ts).
+    const surface = mask ? maskSurface(layer) : colorSurface(layer);
+    if (surface?.isTiled) return surface.readRegion(rect);
+    return this.readFramebufferRegion(mask ? layer.maskFramebuffer! : layer.framebuffer, rect);
+  }
+
+  /** readPixels of `rect` from any framebuffer, in the colour format's type. */
+  private readFramebufferRegion(framebuffer: WebGLFramebuffer, rect: Rect): Uint8Array | Float32Array {
     const gl = this.gl;
     const n = rect.width * rect.height * 4;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, mask ? layer.maskFramebuffer! : layer.framebuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     let pixels: Uint8Array | Float32Array;
     if (isFloatColor(gl)) {
       pixels = new Float32Array(n);
@@ -10409,6 +10458,7 @@ export class PaintEngine {
     // image scale since opening changed it, and `options.docWidth/Height` never
     // follow (a resized drawing came back at its opening size).
     const { width, height } = this.doc;
+    resetAtlas(gl); // the lost context took the tile pages with it
     this.doc = createDocument(gl, width, height, this.backgroundFill());
     this.strokeTexture = createTexture(gl, width, height);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);

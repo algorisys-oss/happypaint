@@ -200,6 +200,13 @@ export function createTexture(
   return texture;
 }
 
+/** Size of a texture made by `createTexture` (null for any other texture). */
+export function textureSize(texture: WebGLTexture): { width: number; height: number } | null {
+  const key = textureKeys.get(texture);
+  const m = key ? /:(\d+)x(\d+)$/.exec(key) : null;
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : null;
+}
+
 /** Create a framebuffer that renders into the given texture. */
 export function createFramebuffer(
   gl: WebGL2RenderingContext,
