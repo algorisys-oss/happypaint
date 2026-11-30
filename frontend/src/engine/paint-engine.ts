@@ -40,7 +40,7 @@ import { createLayerRegionEntry, createTileSnapshotEntry, History } from './hist
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
 import { assertAllocated, canvasTextureBytes, FIXED_CANVAS_TARGETS } from './memory-budget';
 import { LazyTarget } from './renderer/lazy-target';
-import { atlasFor, colorSurface, maskSurface, resetAtlas } from './layer-surface';
+import { atlasFor, colorSurface, hasMask, maskSurface, resetAtlas, sparseLayers } from './layer-surface';
 import { debugHooks } from './debug-hooks';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
 import { getGrain, grainTile, paperLook } from './brush/brush-grain';
@@ -86,6 +86,8 @@ const WARP_N = 4;
  *  enough that a pause between strokes keeps the layer cache, short enough
  *  that a feature used once does not pin a document-sized texture. */
 const IDLE_RELEASE_MS = 10_000;
+/** Layer surfaces packed into tiles per idle check (packIdleLayers). */
+const PACKS_PER_TICK = 4;
 const WARP_GRID = 12;
 
 /** Normalize legacy singular `text` and current `texts[]` to an array (or undefined). */
@@ -1003,13 +1005,13 @@ export class PaintEngine {
     if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer)) return;
     // Adjustment layers hold no pixels, but their MASK is paintable — block a
     // stroke unless the mask is the active target.
-    if (isAdjustmentLayer(layer) && !(layer.maskActive && layer.maskTexture)) return;
+    if (isAdjustmentLayer(layer) && !(layer.maskActive && hasMask(layer))) return;
     this.clearStrokeBuffer();
     this.airbrushLast = null;
     this.airbrushAccum = 0;
     // Mask edit: the stroke goes into the layer's mask as grayscale (black hides,
     // white reveals); the eraser reveals (paints white). Never an alpha-erase.
-    const maskTarget = !!layer.maskActive && !!layer.maskTexture;
+    const maskTarget = !!layer.maskActive && hasMask(layer);
     const lum = 0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2];
     const effColor: Rgb = maskTarget ? (erase ? [1, 1, 1] : [lum, lum, lum]) : color;
     const effErase = maskTarget ? false : erase;
@@ -1534,7 +1536,7 @@ export class PaintEngine {
     this.record('maskFromSelection', { id });
     // Snapshot prior state so the op is undoable: whether a mask already existed,
     // its pixels (to restore an overwrite), and the active/enabled flags.
-    const hadMask = !!node.maskTexture;
+    const hadMask = hasMask(node);
     const before = hadMask ? this.readLayerRegion(node, this.fullRect(), true) : null;
     const prevActive = node.maskActive;
     const prevEnabled = node.maskEnabled;
@@ -1595,7 +1597,7 @@ export class PaintEngine {
   selectFromMask(id: string, mode: SelMode = 'replace'): boolean {
     if (this.contextLost) return false;
     const node = this.findNode(id)?.node;
-    if (!node || isGroup(node) || !node.maskTexture) return false;
+    if (!node || isGroup(node) || !hasMask(node)) return false;
     const { width: w, height: h } = this.doc;
     const px = this.readLayerRegion(node, this.fullRect(), true); // read the mask fb
     const cov = coverageFromChannel(px, 0, w * h);
@@ -3615,7 +3617,7 @@ export class PaintEngine {
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked || layer.alphaLock) return;
     if (isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
-    if (layer.maskActive && layer.maskTexture) return; // wet paint can't edit masks
+    if (layer.maskActive && hasMask(layer)) return; // wet paint can't edit masks
 
     // Blow carries no water/pigment — it only pushes paint that's ALREADY wet.
     // Without a live session on this layer there's nothing to blow: bail before
@@ -3744,7 +3746,7 @@ export class PaintEngine {
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked || layer.alphaLock) return false;
     if (isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return false;
-    if (layer.maskActive && layer.maskTexture) return false;
+    if (layer.maskActive && hasMask(layer)) return false;
     const { width: w, height: h } = this.doc;
     const sx = Math.floor(point.x);
     const sy = Math.floor(point.y);
@@ -4830,7 +4832,7 @@ export class PaintEngine {
    *  pixel-identical. */
   private materializeMask(node: Layer, pixels: Uint8Array | Float32Array | null): void {
     const gl = this.gl;
-    if (!node.maskTexture) {
+    if (!hasMask(node)) {
       const tex = createTexture(gl, this.doc.width, this.doc.height);
       const fbo = createFramebuffer(gl, tex);
       try {
@@ -4844,7 +4846,7 @@ export class PaintEngine {
       node.maskFramebuffer = fbo;
     }
     if (pixels) {
-      gl.bindTexture(gl.TEXTURE_2D, node.maskTexture);
+      gl.bindTexture(gl.TEXTURE_2D, node.maskTexture!);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.doc.width, this.doc.height, gl.RGBA, pixels instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
@@ -4871,7 +4873,7 @@ export class PaintEngine {
   addMask(id: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
-    if (!loc || isGroup(loc.node) || loc.node.maskTexture) return;
+    if (!loc || isGroup(loc.node) || hasMask(loc.node)) return;
     this.record('addMask', { id });
     const node = loc.node;
     const prevActive = node.maskActive;
@@ -4903,7 +4905,7 @@ export class PaintEngine {
   deleteMask(id: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
-    if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
+    if (!loc || isGroup(loc.node) || !hasMask(loc.node)) return;
     this.record('deleteMask', { id });
     const node = loc.node;
     const before = this.readLayerRegion(node, this.fullRect(), true);
@@ -4936,7 +4938,7 @@ export class PaintEngine {
    *  intentionally not undoable. */
   toggleMaskActive(id: string): void {
     const loc = this.findNode(id);
-    if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
+    if (!loc || isGroup(loc.node) || !hasMask(loc.node)) return;
     this.record('toggleMaskActive', { id });
     loc.node.maskActive = !loc.node.maskActive;
     this.layersChanged();
@@ -4946,7 +4948,7 @@ export class PaintEngine {
    *  mask"). Affects the composited output, so it's undoable. */
   toggleMaskEnabled(id: string): void {
     const loc = this.findNode(id);
-    if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
+    if (!loc || isGroup(loc.node) || !hasMask(loc.node)) return;
     this.record('toggleMaskEnabled', { id });
     const node = loc.node;
     const before = node.maskEnabled;
@@ -4965,7 +4967,7 @@ export class PaintEngine {
   invertMask(id: string): void {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
-    if (!loc || isGroup(loc.node) || !loc.node.maskTexture) return;
+    if (!loc || isGroup(loc.node) || !hasMask(loc.node)) return;
     const layer = loc.node;
     this.record('invertMask', { id });
     const rect = this.fullRect();
@@ -6552,7 +6554,7 @@ export class PaintEngine {
     const snaps = layers.map((layer) => ({
       layer,
       color: this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }),
-      mask: layer.maskTexture
+      mask: hasMask(layer)
         ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
         : null,
       specs: cloneObjectSpecs(layer),
@@ -6770,7 +6772,7 @@ export class PaintEngine {
     const snaps = layers.map((layer) => ({
       layer,
       color: this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }),
-      mask: layer.maskTexture
+      mask: hasMask(layer)
         ? this.readLayerRegion(layer, { x: 0, y: 0, width: ow, height: oh }, true)
         : null,
       specs: cloneObjectSpecs(layer),
@@ -8189,15 +8191,18 @@ export class PaintEngine {
     const node = this.findNode(id)?.node;
     if (!node || isGroup(node)) return null;
     const layer = node;
-    if (mask && !layer.maskTexture) return null;
+    if (mask && !maskSurface(layer)?.present) return null;
     const gl = this.gl;
     const target = this.thumbTarget(width, height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    const src = mask ? layer.maskTexture! : layer.texture;
-    this.compositor.drawTextureOnto(target.framebuffer, src, { width, height }, 1, 'normal');
+    // Through the compositor's layer source: a tiled layer is drawn from its
+    // tiles, so refreshing the layers panel never makes every layer dense.
+    this.compositor.withLayerSources(() =>
+      this.compositor.drawTextureOnto(target.framebuffer, this.compositor.layerSource(layer, mask), { width, height }, 1, 'normal'),
+    );
     return target.framebuffer;
   }
 
@@ -8415,23 +8420,54 @@ export class PaintEngine {
     const color = canvasTextureBytes(w, h, this.activeColorDepth);
     const relief = canvasTextureBytes(w, h, '16-bit-float'); // RGBA16F fields
     let bytes = FIXED_CANVAS_TARGETS * color;
+    // A tiled layer (4c) costs its share of the atlas, counted once below.
     const walk = (nodes: LayerNode[]) => {
       for (const n of nodes) {
         if (isGroup(n)) walk(n.children);
         else {
-          bytes += color;
-          if (n.maskTexture) bytes += color;
+          const c = colorSurface(n), m = maskSurface(n);
+          if (!c?.isTiled) bytes += color;
+          if (m ? m.present && !m.isTiled : n.maskTexture) bytes += color;
           if (this.heightRenderer.get(n.id)) bytes += relief;
         }
       }
     };
     walk(this.doc.layers);
-    return bytes;
+    return bytes + atlasFor(this.gl).bytes(color / Math.max(1, w * h));
   }
 
   // ── Sparse layer storage (round 42 step 4c; layer-surface.ts) ──
   // 4c-1: the machinery and these hooks only. Nothing packs a layer on its own
   // yet, so the app behaves exactly as before.
+
+  /** When each layer's pixels last changed (contentChanged with a layer). */
+  private layerTouched = new Map<string, number>();
+  /** When a change of unknown extent last touched every layer. */
+  private allTouched = 0;
+
+  /**
+   * Pack layers nobody is editing into tiles (4c-2): not the active layer, no
+   * interaction running, unchanged for IDLE_RELEASE_MS. A few per tick, so a
+   * 50-layer drawing settles over a few seconds instead of in one hitch.
+   * True while more layers remain to pack (the idle check keeps running).
+   */
+  private packIdleLayers(now: number): boolean {
+    if (!sparseLayers.enabled || this.interactionActive || this.wetSession || this.contextLost) return false;
+    if (now - this.allTouched < IDLE_RELEASE_MS) return true;
+    let budget = PACKS_PER_TICK;
+    let more = false;
+    for (const layer of flattenPaintLayers(this.doc.layers)) {
+      if (layer.id === this.activeLayerId) continue;
+      if (now - (this.layerTouched.get(layer.id) ?? 0) < IDLE_RELEASE_MS) { more = true; continue; }
+      for (const surface of [colorSurface(layer), maskSurface(layer)]) {
+        if (!surface || surface.isTiled || !surface.present) continue;
+        if (budget === 0) return true;
+        surface.pack();
+        budget--;
+      }
+    }
+    return more;
+  }
 
   /** Pack a layer (or its mask) into tiles. False if not found or not packable. */
   packLayer(id: string, mask = false): boolean {
@@ -8492,7 +8528,8 @@ export class PaintEngine {
       this.idleTimer = null;
       if (this.contextLost || this.isDisposed) return;
       const now = performance.now();
-      let pending = this.compositor.releaseIdle(now, IDLE_RELEASE_MS);
+      const packing = this.packIdleLayers(now);
+      let pending = this.compositor.releaseIdle(now, IDLE_RELEASE_MS) || packing;
       this.scratchTarget.releaseIfIdle(now, IDLE_RELEASE_MS);
       if (this.tailPreview && !this.activeStroke && now - this.tailPreviewUsed > IDLE_RELEASE_MS) this.dropTailPreview();
       pending = pending || this.scratchTarget.allocated || this.tailPreview !== null;
@@ -8722,7 +8759,7 @@ export class PaintEngine {
       // filters of ours change what it shows, so they count as an edit.)
       if (node.psd) {
         base.psdPixelsUnchanged = !node.filters?.length && this.psdSigMatches(node, node.psd.pixelSig);
-        base.psdMaskUnchanged = node.maskTexture ? this.psdSigMatches(node, node.psd.maskSig, true) : !node.psd.maskSig;
+        base.psdMaskUnchanged = hasMask(node) ? this.psdSigMatches(node, node.psd.maskSig, true) : !node.psd.maskSig;
       }
       // A fill layer exported for another app (PSD) goes out as its pixels:
       // nothing else can rebuild our gradient, and as a bare recipe it would
@@ -8762,7 +8799,7 @@ export class PaintEngine {
   private async serializeLayer(layer: Layer, region: Rect | 'all' | null = 'all'): Promise<SerializedNode> {
     if (region === null) this.lastTileSaveStats.skipped++;
     const tiles = layer.adjustmentKind ? undefined : await this.layerTiles(layer, false, region);
-    const maskTiles = layer.maskTexture ? await this.layerTiles(layer, true, region) : undefined;
+    const maskTiles = hasMask(layer) ? await this.layerTiles(layer, true, region) : undefined;
     const heightTiles = layer.adjustmentKind ? undefined : await this.layerHeightTiles(layer);
     return {
       id: layer.id,
@@ -8835,7 +8872,7 @@ export class PaintEngine {
           ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), ...psdMetaOf(node), styles: node.styles, children,
         };
       }
-      const maskTiles = node.maskTexture ? await this.layerTiles(node, true) : undefined;
+      const maskTiles = hasMask(node) ? await this.layerTiles(node, true) : undefined;
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
@@ -8861,7 +8898,7 @@ export class PaintEngine {
 
   /** Full-canvas PNG of a layer's mask (grayscale coverage), or undefined. */
   private async maskToBlob(layer: Layer): Promise<Blob | undefined> {
-    if (!layer.maskTexture) return undefined;
+    if (!hasMask(layer)) return undefined;
     const pixels = this.readLayerRegion(layer, this.fullRect(), true);
     return canvasToBlob(pixelsToCanvas(pixels, this.doc.width, this.doc.height, true), 'image/png');
   }
@@ -9217,7 +9254,7 @@ export class PaintEngine {
       // untouched layer (written back as it came) from an edited one.
       if (layer.psd && !layer.psd.pixelSig) layer.psd.pixelSig = this.psdSig(layer);
       if (layer.psd && layer.psd.mappedSig === undefined) layer.psd.mappedSig = mappedSigOf(layer);
-      if (layer.psd && layer.maskTexture && !layer.psd.maskSig) layer.psd.maskSig = this.psdSig(layer, true);
+      if (layer.psd && hasMask(layer) && !layer.psd.maskSig) layer.psd.maskSig = this.psdSig(layer, true);
       return layer;
     };
     const buildNode = (s: InitialNode): LayerNode => {
@@ -9365,7 +9402,7 @@ export class PaintEngine {
    *  mask — the companion snapshot to `reviveLayer`'s third argument. (Distinct
    *  from `snapshotMask`, which snapshots the *selection* mask.) */
   private snapshotLayerMask(layer: Layer): Uint8Array | Float32Array | null {
-    return layer.maskTexture ? this.readLayerRegion(layer, this.fullRect(), true) : null;
+    return hasMask(layer) ? this.readLayerRegion(layer, this.fullRect(), true) : null;
   }
 
   /** Shallow snapshot of the tree shape (node refs, not pixels). Walks the
@@ -9427,6 +9464,9 @@ export class PaintEngine {
    * Both feed the autosave (`noteSaveDirty`) as well as the composite cache.
    */
   private contentChanged(onlyLayer?: string, rect?: Rect | null): void {
+    const now = performance.now();
+    if (onlyLayer) this.layerTouched.set(onlyLayer, now);
+    else this.allTouched = now;
     this.noteSaveDirty(onlyLayer, rect);
     // Any pixel may have changed — smart-filter results are recomputed lazily
     // on the next composite (see Compositor.filteredTex).

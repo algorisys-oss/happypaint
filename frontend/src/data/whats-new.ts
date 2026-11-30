@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.6',
+    date: '2026-11-30',
+    title: 'Drawings with many layers use far less graphics memory',
+    items: [
+      'Layers you are not working on are now kept as compact tiles holding only their painted parts. A 50-layer 4K 16-bit drawing went from about 3 GB of graphics memory to about 320 MB, with the picture pixel-for-pixel the same.',
+      'Painting on such a layer turns it back into a full layer while you work on it. Saved files are unchanged.',
+    ],
+  },
+  {
     version: '0.215.5',
     date: '2026-11-30',
     title: 'Groundwork for drawings with many layers',

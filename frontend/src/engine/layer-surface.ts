@@ -47,7 +47,19 @@ interface Tiled {
   slots: Map<number, Slot>;
 }
 
+/** Counters for tests and diagnostics: a densify of a layer nobody is editing
+ *  is a memory spike, so tests assert where they happen. */
+export const surfaceStats = { packs: 0, densifies: 0, lastDensify: '' };
+
+/** Off switch for packing idle layers (tests, diagnostics). Turning it off
+ *  stops new packs; tiled layers stay tiled until something densifies them. */
+export const sparseLayers = { enabled: true };
+
 export class LayerSurface {
+  /** Bumped whenever a new texture is assigned (resize, scale, revive), so
+   *  cache keys built from the surface notice the swap without reading the
+   *  texture (which would densify a tiled surface). */
+  generation = 0;
   private tex: WebGLTexture | undefined;
   private fbo: WebGLFramebuffer | undefined;
   private tiled: Tiled | null = null;
@@ -91,6 +103,7 @@ export class LayerSurface {
   set texture(t: WebGLTexture | undefined) {
     this.dropTiles();
     this.tex = t;
+    this.generation++;
   }
 
   set framebuffer(f: WebGLFramebuffer | undefined) {
@@ -135,13 +148,22 @@ export class LayerSurface {
     this.tex = undefined;
     this.fbo = undefined;
     this.tiled = { width: size.width, height: size.height, slots };
+    surfaceStats.packs++;
     return true;
+  }
+
+  /** Size and tiles of a tiled surface (null when dense), for drawing it
+   *  without densifying (compositor's tile materializer). */
+  tiles(): { width: number; height: number; slots: ReadonlyMap<number, Slot> } | null {
+    return this.tiled;
   }
 
   /** Make a tiled surface dense again, exactly as it was packed. */
   densify(): void {
     const t = this.tiled;
     if (!t) return;
+    surfaceStats.densifies++;
+    surfaceStats.lastDensify = new Error().stack?.split('\n').slice(2, 6).join(' < ') ?? '';
     const gl = this.gl;
     const atlas = atlasFor(gl);
     const saved = saveGl(gl);
@@ -234,6 +256,13 @@ interface Surfaces {
   mask: LayerSurface;
 }
 const surfaces = new WeakMap<object, Surfaces>();
+
+/** Does the layer have a mask? Never reads the mask texture (which would
+ *  make a packed mask dense): use this, not `layer.maskTexture` truthiness. */
+export function hasMask(layer: object & { maskTexture?: WebGLTexture }): boolean {
+  const s = surfaces.get(layer)?.mask;
+  return s ? s.present : !!layer.maskTexture;
+}
 
 export function colorSurface(layer: object): LayerSurface | null {
   return surfaces.get(layer)?.color ?? null;

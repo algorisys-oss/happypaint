@@ -8,6 +8,8 @@ import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind } from './layer';
 import { colorFormatOf, createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { LazyTarget } from './renderer/lazy-target';
+import { TileMaterializer } from './tile-materializer';
+import { colorSurface, maskSurface } from './layer-surface';
 import { PIGMENT_GLSL } from './color/pigment';
 import { P3_GLSL, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
@@ -891,6 +893,8 @@ export class Compositor {
    *  maskPreview: painting a mask.
    */
   private readonly scratch: Record<'family' | 'backdrop' | 'content' | 'maskScratch' | 'knockoutBg' | 'maskPreview', LazyTarget>;
+  /** Draws tiled layers (layer-surface.ts) without making them dense. */
+  private readonly tiles: TileMaterializer;
   private get familyTexture(): WebGLTexture | null { return this.scratch.family.get()?.texture ?? null; }
   private get familyFramebuffer(): WebGLFramebuffer | null { return this.scratch.family.get()?.framebuffer ?? null; }
   private get backdropTexture(): WebGLTexture | null { return this.scratch.backdrop.get()?.texture ?? null; }
@@ -911,6 +915,7 @@ export class Compositor {
       family: new LazyTarget(gl, at), backdrop: new LazyTarget(gl, at), content: new LazyTarget(gl, at),
       maskScratch: new LazyTarget(gl, at), knockoutBg: new LazyTarget(gl, at), maskPreview: new LazyTarget(gl, at),
     };
+    this.tiles = new TileMaterializer(gl, () => this.docPx);
     this.program = createProgram(gl, VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
     this.distortProgram = createProgram(gl, DISTORT_VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
     this.uDistortMatrix = gl.getUniformLocation(this.distortProgram, 'u_matrix');
@@ -1076,6 +1081,7 @@ export class Compositor {
     const reuse = reuseStage && this.stageReusable(doc, superSample);
     this.currentSS = superSample;
     this.docPx = { width: doc.width, height: doc.height };
+    this.tiles.releaseAll();
     partialComposite.factor = superSample;
     this.viewRotation = viewport.rotation;
     // Supersample: composite into a stage `ss`× the document so text layers
@@ -1232,6 +1238,8 @@ export class Compositor {
   compositeDocument(doc: PaintDocument, framebuffer: WebGLFramebuffer, surface = false): void {
     const gl = this.gl;
     this.currentSS = 1; // doc-res: never use supersampled display textures here
+    this.docPx = { width: doc.width, height: doc.height };
+    this.tiles.releaseAll();
     const heights = this.heights;
     if (!surface) this.heights = null;
     this.ensureScratches(doc);
@@ -1571,7 +1579,7 @@ export class Compositor {
   bakeStylesInto(layer: Layer, doc: Size, fbo: WebGLFramebuffer): boolean {
     if (!hasActiveStyles(layer.styles) || !this.styler.available) return false;
     const gl = this.gl;
-    const src = activeFilters(layer).length ? this.filteredTex(layer, doc) : layer.texture;
+    const src = activeFilters(layer).length ? this.filteredTex(layer, doc) : this.layerSource(layer);
     this.styler.updateField(layer.id, layer.styles!, src, doc.width, doc.height, true);
     const out = this.styler.render(layer.id, layer.styles!, src, doc.width, doc.height);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.styler.outFramebuffer()!);
@@ -1631,7 +1639,7 @@ export class Compositor {
     const scratch = this.filterScratch!;
     // Ping-pong so the LAST filter always writes into the cache: count back
     // from the end, alternating cache / scratch.
-    let src: WebGLTexture = layer.texture;
+    let src: WebGLTexture = this.layerSource(layer);
     filters.forEach((f, i) => {
       const toCache = (filters.length - 1 - i) % 2 === 0;
       this.adjust!.apply(
@@ -1652,7 +1660,45 @@ export class Compositor {
   private layerTex(layer: Layer): WebGLTexture {
     return this.currentSS > 1 && layer.displayTexture && layer.displayScale === this.currentSS
       ? layer.displayTexture
-      : layer.texture;
+      : this.layerSource(layer);
+  }
+
+  /**
+   * A layer's colour (or mask) pixels as a texture, without making a tiled
+   * layer dense: tiled surfaces are materialized (tile-materializer.ts). The
+   * compositor reads layer pixels only through this.
+   */
+  layerSource(layer: Layer, mask = false): WebGLTexture {
+    const s = mask ? maskSurface(layer) : colorSurface(layer);
+    if (s?.isTiled) {
+      const t = this.tiles.textureFor(s);
+      if (t) return t;
+    }
+    return mask ? layer.maskTexture! : layer.texture;
+  }
+
+  /** Does the layer have a mask? (Never reads the mask texture.) */
+  private hasMaskPixels(layer: Layer): boolean {
+    const s = maskSurface(layer);
+    return s ? s.present : !!layer.maskTexture;
+  }
+
+  /** Cache-key identity of a layer's colour or mask pixels (no texture read). */
+  private surfaceId(layer: Layer, mask: boolean): string | number {
+    const s = mask ? maskSurface(layer) : colorSurface(layer);
+    if (!s) return this.cacheId(mask ? layer.maskTexture : layer.texture);
+    return s.present ? `${this.cacheId(s)}.${s.generation}` : 0;
+  }
+
+  /** A materializer scope around work outside compositeNodes (thumbnails):
+   *  buffers taken inside are recycled at the end. */
+  withLayerSources<T>(fn: () => T): T {
+    this.tiles.begin();
+    try {
+      return fn();
+    } finally {
+      this.tiles.end();
+    }
   }
 
   /**
@@ -1703,7 +1749,7 @@ export class Compositor {
    * active — callers re-bind their target before drawing (as they already do).
    */
   private applyMask(tex: WebGLTexture, layer: Layer, doc: Size): WebGLTexture {
-    const mask = layer.maskTexture && layer.maskEnabled !== false ? this.lookMask(layer, doc) : null;
+    const mask = this.hasMaskPixels(layer) && layer.maskEnabled !== false ? this.lookMask(layer, doc) : null;
     const vmask = this.vectorMaskTex(layer, doc);
     if (!mask && !vmask) return tex;
     return this.applyMaskTex(tex, mask, doc, layer.maskDensity ?? 1, vmask);
@@ -1711,7 +1757,7 @@ export class Compositor {
 
   /** True when either mask hides something on this layer. */
   private hasAnyMask(layer: Layer): boolean {
-    return (!!layer.maskTexture && layer.maskEnabled !== false) || vectorMaskActive(layer.vectorMask);
+    return (this.hasMaskPixels(layer) && layer.maskEnabled !== false) || vectorMaskActive(layer.vectorMask);
   }
 
   /**
@@ -1760,7 +1806,7 @@ export class Compositor {
    */
   private lookMask(layer: Layer, doc: Size): WebGLTexture {
     const feather = layer.maskFeather ?? 0;
-    if (feather <= 0 || !this.adjust) return layer.maskTexture!;
+    if (feather <= 0 || !this.adjust) return this.layerSource(layer, true);
     const gl = this.gl;
     // `doc` is the render size — the document × the display's supersample —
     // and the blur runs at that resolution, so its radius scales with it.
@@ -1777,7 +1823,7 @@ export class Compositor {
       c = { texture, framebuffer: createFramebuffer(gl, texture), width: doc.width, height: doc.height, key: '', epoch: -1 };
       this.maskLookCache.set(layer.id, c);
     }
-    this.adjust.apply('gaussian-blur', { radius }, layer.maskTexture!, c.framebuffer, doc, null);
+    this.adjust.apply('gaussian-blur', { radius }, this.layerSource(layer, true), c.framebuffer, doc, null);
     gl.bindVertexArray(this.vao);
     gl.useProgram(this.program);
     gl.enable(gl.BLEND);
@@ -1825,7 +1871,7 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(layer.maskTexture!, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(this.layerSource(layer, true), DOC_SPACE_MATRIX, 1);
     this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
     return this.maskPreviewTexture!;
   }
@@ -1942,7 +1988,7 @@ export class Compositor {
       const n = nodes[i];
       parts.push(this.cacheId(n), n.visible ? 1 : 0, n.opacity, n.blendMode);
       if (!isGroup(n)) {
-        parts.push(this.cacheId(n.texture), this.cacheId(n.maskTexture), n.maskEnabled === false ? 0 : 1, n.clipped ? 1 : 0);
+        parts.push(this.surfaceId(n, false), this.surfaceId(n, true), n.maskEnabled === false ? 0 : 1, n.clipped ? 1 : 0);
         parts.push(n.maskDensity ?? 1, n.maskFeather ?? 0, n.blendIf ? JSON.stringify(n.blendIf) : 0);
         parts.push(n.vectorMask ? JSON.stringify(n.vectorMask) : 0, n.knockout ?? 0);
       }
@@ -2128,7 +2174,11 @@ export class Compositor {
         : null;
     if (topLevel && from === 0) this.knockoutStack = [null];
     let i = from;
+    // Tiled layers materialized for a unit are recycled once it is drawn.
+    this.tiles.begin();
     while (i < to) {
+      this.tiles.end();
+      this.tiles.begin();
       const node = nodes[i];
       if (bgLayer && i === 1) this.snapshotKnockoutBg(target, doc);
       // Animation Assist: each pass draws only its own top-level nodes.
@@ -2169,8 +2219,8 @@ export class Compositor {
           // Simple unmasked layer: present its texture directly (no shared
           // family scratch — see the ghost-scratch note below).
           tex =
-            clippedVis.length === 0 && !(node.maskTexture && node.maskEnabled !== false)
-              ? node.texture
+            clippedVis.length === 0 && !(this.hasMaskPixels(node) && node.maskEnabled !== false)
+              ? this.layerSource(node)
               : this.buildFamily(node, clippedVis, doc);
         }
         const gl = this.gl;
@@ -2275,6 +2325,7 @@ export class Compositor {
         }
       }
     }
+    this.tiles.end();
   }
 
   /** Copy the target (the Background, just drawn) for top-level knockouts. */
@@ -2382,7 +2433,7 @@ export class Compositor {
       this.ensureStyleField(layer, doc);
       const live = activeAny && !stroke!.maskTarget;
       let content: WebGLTexture;
-      if (activeAny && stroke!.maskTarget && layer.maskTexture && layer.maskEnabled !== false) {
+      if (activeAny && stroke!.maskTarget && this.hasMaskPixels(layer) && layer.maskEnabled !== false) {
         const pmask = this.previewMask(layer, stroke!, doc);
         content = this.applyMaskTex(this.shadedLayerTex(layer, doc), pmask, doc, layer.maskDensity ?? 1, this.vectorMaskTex(layer, doc));
       } else if (live && layer.alphaLock) {
@@ -2407,7 +2458,7 @@ export class Compositor {
     if (
       activeAny &&
       stroke!.maskTarget &&
-      layer.maskTexture &&
+      this.hasMaskPixels(layer) &&
       layer.maskEnabled !== false &&
       !layer.inheritAlpha
     ) {
@@ -2831,7 +2882,7 @@ export class Compositor {
             { dpi: this.adjustDpi, viewScale: this.toneViewScale },
           );
           gl.bindVertexArray(this.vao);
-          const mask = layer.maskTexture && layer.maskEnabled !== false ? this.lookMask(layer, doc) : null;
+          const mask = this.hasMaskPixels(layer) && layer.maskEnabled !== false ? this.lookMask(layer, doc) : null;
           const vmask = this.vectorMaskTex(layer, doc);
           gl.useProgram(this.clipAdjustProgram);
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_hasVmask'), vmask ? 1 : 0);
@@ -3291,6 +3342,7 @@ export class Compositor {
     this.freeGroupScratch();
     free(this.stageTexture, this.stageFramebuffer);
     free(this.flatBackdropTexture, this.flatBackdropFramebuffer);
+    this.tiles.dispose();
   }
 
   /**
@@ -3301,12 +3353,13 @@ export class Compositor {
   releaseIdle(now: number, idleMs: number): boolean {
     for (const t of Object.values(this.scratch)) t.releaseIfIdle(now, idleMs);
     if ((this.belowCache || this.aboveCache) && now - this.cacheLastUsed > idleMs) this.releaseLayerCache();
-    return Object.values(this.scratch).some((t) => t.allocated) || !!this.belowCache || !!this.aboveCache;
+    const tiles = this.tiles.releaseIdle(now, idleMs);
+    return tiles || Object.values(this.scratch).some((t) => t.allocated) || !!this.belowCache || !!this.aboveCache;
   }
 
   /** Bytes the compositor's canvas-sized textures hold right now. */
   residentBytes(): number {
-    let bytes = Object.values(this.scratch).reduce((n, t) => n + t.bytes, 0);
+    let bytes = Object.values(this.scratch).reduce((n, t) => n + t.bytes, 0) + this.tiles.bytes;
     const per = this.scratchSize ? this.scratchSize.width * this.scratchSize.height * this.bytesPerPixel() : 0;
     if (this.stageTexture) bytes += per;
     for (const c of [this.belowCache, this.aboveCache]) if (c) bytes += c.w * c.h * this.bytesPerPixel();
