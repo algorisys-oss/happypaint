@@ -513,6 +513,33 @@ body {
   text-align: left;
 }
 
+/* A dialog with two columns of fields (New drawing): wide enough for both on
+   a laptop, one column below 760px. Each column keeps the dialog's own gap. */
+.dialog--wide {
+  width: min(860px, 94vw);
+  padding-block: 0.95rem; /* fits a 1280×720 laptop screen without scrolling */
+}
+.dialog__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.9rem 1.6rem;
+  align-items: start;
+}
+.dialog__col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .dialog--wide {
+    width: min(420px, 92vw);
+  }
+  .dialog__columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .dialog__title {
   margin: 0;
   font-size: 1.15rem;

@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.14',
+    date: '2026-12-01',
+    title: 'New drawing fits on one screen',
+    items: [
+      'The New drawing window uses two columns on a wide screen — size and colour depth on the left, paper and background on the right — so everything shows without scrolling, even on a 1280 × 720 laptop. On a narrow screen it stays one column.',
+    ],
+  },
+  {
     version: '0.215.13',
     date: '2026-12-01',
     title: 'Faster painting over idle layers',

@@ -339,296 +339,302 @@ const NewDocumentDialog: Component<{
 
   return (
     <div class="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && props.onClose()}>
-      <div class="dialog" role="dialog" aria-label="New drawing" tabIndex={-1} onKeyDown={onKeyDown}>
+      <div class="dialog dialog--wide" role="dialog" aria-label="New drawing" tabIndex={-1} onKeyDown={onKeyDown}>
         <h2 class="dialog__title">New drawing</h2>
+        {/* Two columns on a wide screen (size & depth | colour & paper), one when
+            narrow: the single column needed a long scroll on a laptop. */}
+        <div class="dialog__columns">
+          <div class="dialog__col">
+            <label class="dialog__field">
+              Name
+              <input ref={nameInput} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+            </label>
 
-        <label class="dialog__field">
-          Name
-          <input ref={nameInput} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
-        </label>
-
-        <div class="dialog__field">
-          Size
-          <div class="preset-tabs" role="tablist" aria-label="Preset group">
-            <For each={[['print', 'Print'], ['screen', 'Screen'], ['saved', 'Saved']] as const}>
-              {([id, label]) => (
+            <div class="dialog__field">
+              Size
+              <div class="preset-tabs" role="tablist" aria-label="Preset group">
+                <For each={[['print', 'Print'], ['screen', 'Screen'], ['saved', 'Saved']] as const}>
+                  {([id, label]) => (
+                    <button
+                      class="preset-tabs__tab"
+                      classList={{ 'is-active': tab() === id }}
+                      role="tab"
+                      aria-selected={tab() === id}
+                      onClick={() => setTab(id)}
+                    >
+                      {label}
+                      <Show when={id === 'saved' && saved().length > 0}>
+                        <span class="preset-tabs__count">{saved().length}</span>
+                      </Show>
+                    </button>
+                  )}
+                </For>
                 <button
-                  class="preset-tabs__tab"
-                  classList={{ 'is-active': tab() === id }}
-                  role="tab"
-                  aria-selected={tab() === id}
-                  onClick={() => setTab(id)}
+                  class="preset-tabs__save"
+                  data-tip="Save the current size + DPI as a preset"
+                  aria-label="Save current size as a preset"
+                  onClick={() => saveCurrent()}
                 >
-                  {label}
-                  <Show when={id === 'saved' && saved().length > 0}>
-                    <span class="preset-tabs__count">{saved().length}</span>
-                  </Show>
+                  + Save
                 </button>
-              )}
-            </For>
-            <button
-              class="preset-tabs__save"
-              data-tip="Save the current size + DPI as a preset"
-              aria-label="Save current size as a preset"
-              onClick={() => saveCurrent()}
-            >
-              + Save
-            </button>
-          </div>
-          <div class="dialog__presets">
-            <For each={presets()}>
-              {(p) => (
-                <Show
-                  when={editingId() !== p.id}
-                  fallback={
-                    <input
-                      class="preset-card preset-card__rename"
-                      value={p.name}
-                      placeholder={`${p.width} × ${p.height}`}
-                      aria-label="Preset name"
-                      maxLength={40}
-                      ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
-                      onKeyDown={(e) => {
-                        // Enter here names the preset; it must not also Create.
-                        e.stopPropagation();
-                        if (e.key === 'Enter') renameSaved(p.id, e.currentTarget.value);
-                        else if (e.key === 'Escape') setEditingId(null);
-                      }}
-                      onBlur={(e) => editingId() === p.id && renameSaved(p.id, e.currentTarget.value)}
-                    />
-                  }
-                >
-                <button
-                  class="preset-card"
-                  classList={{ 'is-active': isActive(p) }}
-                  onClick={() => usePreset(p)}
-                >
-                  <Show when={p.name}>
-                    <span class="preset-card__name">{p.name}</span>
-                  </Show>
-                  {/* Dimensions and DPI are what you actually choose on, so they
-                      are on the card rather than hidden behind a tooltip. */}
-                  <span class="preset-card__meta">
-                    {p.width} × {p.height} · {p.dpi} DPI
-                  </span>
-                  <Show when={tab() === 'saved'}>
-                    <span class="preset-card__actions">
-                      <span
-                        class="preset-card__action"
-                        role="button"
-                        aria-label={`Rename preset ${p.name || `${p.width} × ${p.height}`}`}
-                        data-tip="Rename"
-                        onClick={(e) => {
-                          e.stopPropagation(); // don't also apply the preset
-                          setEditingId(p.id);
-                        }}
-                      >
-                        ✎
+              </div>
+              <div class="dialog__presets">
+                <For each={presets()}>
+                  {(p) => (
+                    <Show
+                      when={editingId() !== p.id}
+                      fallback={
+                        <input
+                          class="preset-card preset-card__rename"
+                          value={p.name}
+                          placeholder={`${p.width} × ${p.height}`}
+                          aria-label="Preset name"
+                          maxLength={40}
+                          ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
+                          onKeyDown={(e) => {
+                            // Enter here names the preset; it must not also Create.
+                            e.stopPropagation();
+                            if (e.key === 'Enter') renameSaved(p.id, e.currentTarget.value);
+                            else if (e.key === 'Escape') setEditingId(null);
+                          }}
+                          onBlur={(e) => editingId() === p.id && renameSaved(p.id, e.currentTarget.value)}
+                        />
+                      }
+                    >
+                    <button
+                      class="preset-card"
+                      classList={{ 'is-active': isActive(p) }}
+                      onClick={() => usePreset(p)}
+                    >
+                      <Show when={p.name}>
+                        <span class="preset-card__name">{p.name}</span>
+                      </Show>
+                      {/* Dimensions and DPI are what you actually choose on, so they
+                          are on the card rather than hidden behind a tooltip. */}
+                      <span class="preset-card__meta">
+                        {p.width} × {p.height} · {p.dpi} DPI
                       </span>
-                      <span
-                        class="preset-card__action"
-                        role="button"
-                        aria-label={`Remove preset ${p.name || `${p.width} × ${p.height}`}`}
-                        data-tip="Remove"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeSaved(p.id);
-                        }}
-                      >
-                        ✕
-                      </span>
-                    </span>
-                  </Show>
-                </button>
+                      <Show when={tab() === 'saved'}>
+                        <span class="preset-card__actions">
+                          <span
+                            class="preset-card__action"
+                            role="button"
+                            aria-label={`Rename preset ${p.name || `${p.width} × ${p.height}`}`}
+                            data-tip="Rename"
+                            onClick={(e) => {
+                              e.stopPropagation(); // don't also apply the preset
+                              setEditingId(p.id);
+                            }}
+                          >
+                            ✎
+                          </span>
+                          <span
+                            class="preset-card__action"
+                            role="button"
+                            aria-label={`Remove preset ${p.name || `${p.width} × ${p.height}`}`}
+                            data-tip="Remove"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeSaved(p.id);
+                            }}
+                          >
+                            ✕
+                          </span>
+                        </span>
+                      </Show>
+                    </button>
+                    </Show>
+                  )}
+                </For>
+                <Show when={tab() === 'saved' && saved().length === 0}>
+                  <p class="dialog__hint">
+                    No saved sizes yet — set a width, height and DPI, then press
+                    “+ Save”.
+                  </p>
                 </Show>
-              )}
-            </For>
-            <Show when={tab() === 'saved' && saved().length === 0}>
+              </div>
+            </div>
+
+            <div class="dialog__row">
+              <label class="dialog__field">
+                Width
+                <input
+                  type="number"
+                  min={0}
+                  step={unit() === 'px' ? 1 : 0.01}
+                  value={width()}
+                  onInput={(e) => setWidth(Number(e.currentTarget.value))}
+                />
+              </label>
+              <label class="dialog__field">
+                Height
+                <input
+                  type="number"
+                  min={0}
+                  step={unit() === 'px' ? 1 : 0.01}
+                  value={height()}
+                  onInput={(e) => setHeight(Number(e.currentTarget.value))}
+                />
+              </label>
+              <label class="dialog__field">
+                Unit
+                <select value={unit()} onChange={(e) => changeUnit(e.currentTarget.value as Unit)}>
+                  <For each={UNITS}>{(u) => <option value={u.value}>{u.label}</option>}</For>
+                </select>
+              </label>
+              <label class="dialog__field">
+                DPI
+                <input
+                  type="number"
+                  min={MIN_DPI}
+                  max={MAX_DPI}
+                  value={dpi()}
+                  onInput={(e) => setDpi(Number(e.currentTarget.value))}
+                />
+              </label>
+            </div>
+
+            {/* Its own row (round 20): beside Width/Height it squeezed the
+                size fields until the numbers were cut off. */}
+            <div class="dialog__row dialog__orientation">
+              <span id="newdoc-orientation">Orientation</span>
+              <div class="toolbar__seg" role="group" aria-labelledby="newdoc-orientation">
+                <button
+                  class="button button--icon"
+                  classList={{ 'is-active': orientation() === 'portrait' }}
+                  data-tip="Portrait (taller than wide)"
+                  aria-label="Portrait"
+                  aria-pressed={orientation() === 'portrait'}
+                  onClick={() => setOrientation('portrait')}
+                >
+                  <RectangleVertical size={18} />
+                </button>
+                <button
+                  class="button button--icon"
+                  classList={{ 'is-active': orientation() === 'landscape' }}
+                  data-tip="Landscape (wider than tall)"
+                  aria-label="Landscape"
+                  aria-pressed={orientation() === 'landscape'}
+                  onClick={() => setOrientation('landscape')}
+                >
+                  <RectangleHorizontal size={18} />
+                </button>
+              </div>
+            </div>
+
+            {/* All three units at once (v0.154.0). A print user thinks in cm or
+                inches, a screen user in px, and everyone eventually needs the other
+                — showing one and making you switch the Unit control to see the rest
+                was busywork. */}
+            <dl class="size-info">
+              <div class="size-info__row">
+                <dt>Pixels</dt>
+                <dd>{widthPx()} × {heightPx()}</dd>
+              </div>
+              <div class="size-info__row">
+                <dt>cm</dt>
+                <dd>
+                  {physical(widthPx(), clampDpi(dpi()), 'cm')} ×{' '}
+                  {physical(heightPx(), clampDpi(dpi()), 'cm')}
+                </dd>
+              </div>
+              <div class="size-info__row">
+                <dt>Inches</dt>
+                <dd>
+                  {physical(widthPx(), clampDpi(dpi()), 'in')} ×{' '}
+                  {physical(heightPx(), clampDpi(dpi()), 'in')}
+                </dd>
+              </div>
+            </dl>
+
+            <Show when={overMax()}>
+              <p class="dialog__hint dialog__hint--warn" role="status">
+                Capped at {MAX_SIZE} px per side, the largest canvas this device's graphics card
+                supports. Lower the DPI to keep the physical size.
+              </p>
+            </Show>
+            <label class="dialog__field">
+              Color depth
+              <select value={depth()} onChange={(e) => setDepth(e.currentTarget.value as ColorDepth)}>
+                <For each={DEPTHS}>
+                  {(d) => <option value={d.value}>{d.label}</option>}
+                </For>
+              </select>
+            </label>
+            <p class="dialog__hint">{depthHint()}</p>
+            {/* Graphics memory this size and depth need (review F15). A warning,
+                never a refusal: browsers don't report GPU memory, so the budget is
+                a guess. */}
+            <p
+              class="dialog__hint"
+              classList={{ 'dialog__hint--warn': memoryAdvice().level !== 'ok' }}
+              role={memoryAdvice().level === 'ok' ? undefined : 'status'}
+            >
+              {memoryAdvice().text}
+            </p>
+
+          </div>
+          <div class="dialog__col">
+            <div class="dialog__field">
+              Color mode
+              <span class="dialog__static">RGB · sRGB</span>
+            </div>
+            <p class="dialog__hint">
+              Painting is always RGB. For print, use View → Print preview (CMYK
+              proof) and Export → TIFF (CMYK), which accepts your press's .icc
+              profile.
+            </p>
+
+            <div class="dialog__field">
+              Paper
+              <PaperPicker value={paper()} onPick={pickPaper} />
+            </div>
+            <p class="dialog__hint">
+              {PAPER_PRESETS.find((x) => x.id === paper())?.hint ?? ''} · You'll see
+              the surface on the canvas, and wet media spreads and granulates into
+              its tooth. Picking a paper also sets the Background to its colour.
+            </p>
+
+            <label class="dialog__field">
+              Background
+              <span class="dialog__bg-row">
+                <input
+                  type="color"
+                  value={bgColor()}
+                  disabled={bgTransparent()}
+                  aria-label="Background colour"
+                  onInput={(e) => {
+                    setBgColor(e.currentTarget.value);
+                    setBgFromPaper(false);
+                  }}
+                />
+                <label class="dialog__bg-check">
+                  <input
+                    type="checkbox"
+                    checked={bgTransparent()}
+                    onChange={(e) => setBgTransparent(e.currentTarget.checked)}
+                  />
+                  Transparent
+                </label>
+              </span>
+            </label>
+
+            <Show when={COLOR_SPACE_UI && p3Supported}>
+              <label class="dialog__field">
+                Color space
+                <select
+                  value={colorSpace()}
+                  onChange={(e) => setColorSpace(e.currentTarget.value as ColorSpace)}
+                >
+                  <For each={COLOR_SPACES}>{(s) => <option value={s.value}>{s.label}</option>}</For>
+                </select>
+              </label>
               <p class="dialog__hint">
-                No saved sizes yet — set a width, height and DPI, then press
-                “+ Save”.
+                {COLOR_SPACES.find((s) => s.value === colorSpace())?.hint ?? ''}
               </p>
             </Show>
           </div>
         </div>
-
-        <div class="dialog__row">
-          <label class="dialog__field">
-            Width
-            <input
-              type="number"
-              min={0}
-              step={unit() === 'px' ? 1 : 0.01}
-              value={width()}
-              onInput={(e) => setWidth(Number(e.currentTarget.value))}
-            />
-          </label>
-          <label class="dialog__field">
-            Height
-            <input
-              type="number"
-              min={0}
-              step={unit() === 'px' ? 1 : 0.01}
-              value={height()}
-              onInput={(e) => setHeight(Number(e.currentTarget.value))}
-            />
-          </label>
-          <label class="dialog__field">
-            Unit
-            <select value={unit()} onChange={(e) => changeUnit(e.currentTarget.value as Unit)}>
-              <For each={UNITS}>{(u) => <option value={u.value}>{u.label}</option>}</For>
-            </select>
-          </label>
-          <label class="dialog__field">
-            DPI
-            <input
-              type="number"
-              min={MIN_DPI}
-              max={MAX_DPI}
-              value={dpi()}
-              onInput={(e) => setDpi(Number(e.currentTarget.value))}
-            />
-          </label>
-        </div>
-
-        {/* Its own row (round 20): beside Width/Height it squeezed the
-            size fields until the numbers were cut off. */}
-        <div class="dialog__row dialog__orientation">
-          <span id="newdoc-orientation">Orientation</span>
-          <div class="toolbar__seg" role="group" aria-labelledby="newdoc-orientation">
-            <button
-              class="button button--icon"
-              classList={{ 'is-active': orientation() === 'portrait' }}
-              data-tip="Portrait (taller than wide)"
-              aria-label="Portrait"
-              aria-pressed={orientation() === 'portrait'}
-              onClick={() => setOrientation('portrait')}
-            >
-              <RectangleVertical size={18} />
-            </button>
-            <button
-              class="button button--icon"
-              classList={{ 'is-active': orientation() === 'landscape' }}
-              data-tip="Landscape (wider than tall)"
-              aria-label="Landscape"
-              aria-pressed={orientation() === 'landscape'}
-              onClick={() => setOrientation('landscape')}
-            >
-              <RectangleHorizontal size={18} />
-            </button>
-          </div>
-        </div>
-
-        {/* All three units at once (v0.154.0). A print user thinks in cm or
-            inches, a screen user in px, and everyone eventually needs the other
-            — showing one and making you switch the Unit control to see the rest
-            was busywork. */}
-        <dl class="size-info">
-          <div class="size-info__row">
-            <dt>Pixels</dt>
-            <dd>{widthPx()} × {heightPx()}</dd>
-          </div>
-          <div class="size-info__row">
-            <dt>cm</dt>
-            <dd>
-              {physical(widthPx(), clampDpi(dpi()), 'cm')} ×{' '}
-              {physical(heightPx(), clampDpi(dpi()), 'cm')}
-            </dd>
-          </div>
-          <div class="size-info__row">
-            <dt>Inches</dt>
-            <dd>
-              {physical(widthPx(), clampDpi(dpi()), 'in')} ×{' '}
-              {physical(heightPx(), clampDpi(dpi()), 'in')}
-            </dd>
-          </div>
-        </dl>
-
-        <Show when={overMax()}>
-          <p class="dialog__hint dialog__hint--warn" role="status">
-            Capped at {MAX_SIZE} px per side, the largest canvas this device's graphics card
-            supports. Lower the DPI to keep the physical size.
-          </p>
-        </Show>
-
-        <label class="dialog__field">
-          Color depth
-          <select value={depth()} onChange={(e) => setDepth(e.currentTarget.value as ColorDepth)}>
-            <For each={DEPTHS}>
-              {(d) => <option value={d.value}>{d.label}</option>}
-            </For>
-          </select>
-        </label>
-        <p class="dialog__hint">{depthHint()}</p>
-        {/* Graphics memory this size and depth need (review F15). A warning,
-            never a refusal: browsers don't report GPU memory, so the budget is
-            a guess. */}
-        <p
-          class="dialog__hint"
-          classList={{ 'dialog__hint--warn': memoryAdvice().level !== 'ok' }}
-          role={memoryAdvice().level === 'ok' ? undefined : 'status'}
-        >
-          {memoryAdvice().text}
-        </p>
-
-        <div class="dialog__field">
-          Color mode
-          <span class="dialog__static">RGB · sRGB</span>
-        </div>
-        <p class="dialog__hint">
-          Painting is always RGB. For print, use View → Print preview (CMYK
-          proof) and Export → TIFF (CMYK), which accepts your press's .icc
-          profile.
-        </p>
-
-        <div class="dialog__field">
-          Paper
-          <PaperPicker value={paper()} onPick={pickPaper} />
-        </div>
-        <p class="dialog__hint">
-          {PAPER_PRESETS.find((x) => x.id === paper())?.hint ?? ''} · You'll see
-          the surface on the canvas, and wet media spreads and granulates into
-          its tooth. Picking a paper also sets the Background to its colour.
-        </p>
-
-        <label class="dialog__field">
-          Background
-          <span class="dialog__bg-row">
-            <input
-              type="color"
-              value={bgColor()}
-              disabled={bgTransparent()}
-              aria-label="Background colour"
-              onInput={(e) => {
-                setBgColor(e.currentTarget.value);
-                setBgFromPaper(false);
-              }}
-            />
-            <label class="dialog__bg-check">
-              <input
-                type="checkbox"
-                checked={bgTransparent()}
-                onChange={(e) => setBgTransparent(e.currentTarget.checked)}
-              />
-              Transparent
-            </label>
-          </span>
-        </label>
-
-        <Show when={COLOR_SPACE_UI && p3Supported}>
-          <label class="dialog__field">
-            Color space
-            <select
-              value={colorSpace()}
-              onChange={(e) => setColorSpace(e.currentTarget.value as ColorSpace)}
-            >
-              <For each={COLOR_SPACES}>{(s) => <option value={s.value}>{s.label}</option>}</For>
-            </select>
-          </label>
-          <p class="dialog__hint">
-            {COLOR_SPACES.find((s) => s.value === colorSpace())?.hint ?? ''}
-          </p>
-        </Show>
 
         <div class="dialog__actions">
           <button class="button" onClick={() => props.onClose()}>
