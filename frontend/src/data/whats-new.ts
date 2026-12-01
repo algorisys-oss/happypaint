@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.12',
+    date: '2026-12-01',
+    title: 'Bloom glows, and undo works in adjustments',
+    items: [
+      'Bloom now glows on a layer of highlights over transparency. Before, it only changed layers painted edge to edge, so on a highlights layer it seemed to do nothing.',
+      'Ctrl/⌘+Z and the Undo button work while an adjustment is open: undo steps back your last change to the settings, and with none left it closes the panel and undoes as usual.',
+      'Selecting another layer while an adjustment is open moves the preview to that layer, with the same settings. The first layer goes back exactly as it was.',
+    ],
+  },
+  {
     version: '0.215.11',
     date: '2026-12-01',
     title: 'Big drawings open with far less memory',

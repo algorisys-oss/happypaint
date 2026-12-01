@@ -4493,7 +4493,9 @@ export class PaintEngine {
   // ── History ──
 
   undo(): void {
-    if (this.contextLost || this.activeStroke) return;
+    // Never under a live adjustment preview: the layer holds preview pixels
+    // and the session's 'before' would go stale (the store closes it first).
+    if (this.contextLost || this.activeStroke || this.adjustState) return;
     this.dryWet(); // wet paint settles first, so undo targets whole entries
     this.record('undo', {});
     this.history.undo();
@@ -4501,7 +4503,9 @@ export class PaintEngine {
   }
 
   redo(): void {
-    if (this.contextLost || this.activeStroke) return;
+    // Never under a live adjustment preview: the layer holds preview pixels
+    // and the session's 'before' would go stale (the store closes it first).
+    if (this.contextLost || this.activeStroke || this.adjustState) return;
     this.dryWet();
     this.record('redo', {});
     this.history.redo();

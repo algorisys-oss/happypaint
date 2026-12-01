@@ -15,7 +15,7 @@ import { customBrushes } from '../../state/custom-brushes';
 import { currentHex } from '../../state/color-store';
 import { documentState } from '../../state/document-store';
 import type { LayerMeta } from '../../state/document-store';
-import { historyState, redo, undo } from '../../state/history-store';
+import { canRedo, canUndo, redo, undo } from '../../state/history-store';
 import { pointerReadout } from '../../state/pointer-readout';
 import { setFillGrow, setFillTolerance, toggleFillShapeMode, toolState } from '../../state/tool-store';
 import { beginColorDropDrag } from '../../state/color-drop';
@@ -378,7 +378,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         <button
           class="statusbar__btn"
           onClick={() => undo()}
-          disabled={!historyState.canUndo}
+          disabled={!canUndo()}
           data-tip="Undo (Ctrl+Z · two-finger tap)"
           aria-label="Undo"
         >
@@ -387,7 +387,7 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
         <button
           class="statusbar__btn"
           onClick={() => redo()}
-          disabled={!historyState.canRedo}
+          disabled={!canRedo()}
           data-tip="Redo (Ctrl+Shift+Z · three-finger tap)"
           aria-label="Redo"
         >

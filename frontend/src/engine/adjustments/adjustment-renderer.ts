@@ -1983,8 +1983,14 @@ void main() {
   outColor = vec4(clamp(rgb, 0.0, 1.0) * k, 1.0);
 }`;
 
-// Bloom combine — screen the blurred light map over the source (only where the
-// layer is opaque, so the glow doesn't bleed into empty canvas).
+// Bloom combine — screen the blurred light map over the painted pixels, and
+// let it spill into the layer's transparent pixels as glow (round 43). Before,
+// the glow was kept only where the layer was opaque, so Bloom on a layer of
+// highlights over transparency — how artists usually paint light — changed
+// nothing: screening white over white is white, and the halo was discarded.
+// Where the layer is transparent the glow becomes a premultiplied light pixel
+// (alpha = its brightest channel); at full opacity the result is the screen
+// exactly as before.
 const BLOOM_COMBINE_SRC = `${HEAD}
 uniform sampler2D u_bloom;
 uniform float u_intensity;
@@ -1994,7 +2000,9 @@ void main() {
   vec3 base = toWork(a > 0.0 ? s.rgb / a : s.rgb);
   vec3 glow = toWork(clamp(texture(u_bloom, v_uv).rgb, 0.0, 1.0)) * u_intensity;
   vec3 o = 1.0 - (1.0 - base) * (1.0 - glow); // screen
-  outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
+  vec3 g = clamp(fromWork(clamp(glow, 0.0, 1.0)), 0.0, 1.0);
+  vec4 spill = vec4(g, max(g.r, max(g.g, g.b))) * (1.0 - a);
+  outColor = mix(s, vec4(fromWork(o) * a, a) + spill, keepAt());
 }`;
 
 // One-click photo → line art: a Sobel edge detector on luminance. Outputs

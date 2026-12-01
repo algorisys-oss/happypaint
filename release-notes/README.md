@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.215.12](0.215.12.md) — Bloom glows, and undo works in adjustments
 - [0.215.11](0.215.11.md) — Big drawings open with far less memory
 - [0.215.10](0.215.10.md) — No pause at the end of a stroke
 - [0.215.9](0.215.9.md) — Smooth painting with blur, sharpen and layer styles visible

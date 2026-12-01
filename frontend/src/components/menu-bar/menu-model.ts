@@ -35,7 +35,7 @@ import {
   toggleSymmetryAxis,
   toggleSymmetryEditing,
 } from '../../state/guides-store';
-import { redo, undo, historyState } from '../../state/history-store';
+import { canRedo, canUndo, redo, undo } from '../../state/history-store';
 import {
   clearSelection,
   contractSelection,
@@ -231,8 +231,8 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
     id: 'edit',
     label: 'Edit',
     items: () => [
-      item('Undo', () => undo(), { shortcut: key('ctrl+z'), disabled: !historyState.canUndo }),
-      item('Redo', () => redo(), { shortcut: key('ctrl+shift+z'), disabled: !historyState.canRedo }),
+      item('Undo', () => undo(), { shortcut: key('ctrl+z'), disabled: !canUndo() }),
+      item('Redo', () => redo(), { shortcut: key('ctrl+shift+z'), disabled: !canRedo() }),
       SEP,
       item('Cut', () => cutSelection(), { shortcut: key('ctrl+x') }),
       item('Copy', () => copySelection(), { shortcut: key('ctrl+c') }),

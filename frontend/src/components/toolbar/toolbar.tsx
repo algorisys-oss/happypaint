@@ -185,7 +185,7 @@ import {
   transformRotate,
   transformScale,
 } from '../../state/document-store';
-import { historyState, redo, undo } from '../../state/history-store';
+import { canRedo, canUndo, redo, undo } from '../../state/history-store';
 import {
   clearSelection,
   deleteSavedSelection,
@@ -2114,7 +2114,7 @@ const Toolbar: Component<{
             class="button button--icon"
             data-tip="Undo (Ctrl+Z · two-finger tap)"
             aria-label="Undo"
-            disabled={!historyState.canUndo}
+            disabled={!canUndo()}
             onClick={() => undo()}
           >
             <Undo2 size={ICON_SIZE} />
@@ -2123,7 +2123,7 @@ const Toolbar: Component<{
             class="button button--icon"
             data-tip="Redo (Ctrl+Shift+Z · three-finger tap)"
             aria-label="Redo"
-            disabled={!historyState.canRedo}
+            disabled={!canRedo()}
             onClick={() => redo()}
           >
             <Redo2 size={ICON_SIZE} />

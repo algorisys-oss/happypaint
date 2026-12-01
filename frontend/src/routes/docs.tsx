@@ -1391,7 +1391,13 @@ const Docs: Component = () => {
             Adjustments re-process the active layer’s existing pixels (they don’t
             paint new color). Each opens a live preview — drag sliders, then{' '}
             <strong>Apply</strong> or <strong>Cancel</strong>. With a selection,
-            only those pixels change. Want it non-destructive and re-editable
+            only those pixels change. While the panel is open,{' '}
+            <strong>Ctrl/⌘+Z</strong> steps back your last change to its
+            settings (one slider drag is one step) and Ctrl/⌘+Shift+Z puts it
+            back; with nothing left to step back, Ctrl/⌘+Z closes the panel
+            and undoes as usual. Selecting another layer moves the preview to
+            that layer with the same settings, and the first layer goes back as
+            it was. Want it non-destructive and re-editable
             forever? Use an <a href="#adjustment-layers">adjustment layer</a> instead, or press
             Smart Filter to keep it live on the layer (<a href="#smart-filters">smart filters</a>).
           </p>
@@ -1442,7 +1448,7 @@ const Docs: Component = () => {
               { k: 'On-canvas handles', v: 'Filters with a place on the picture (Radial Blur, Twirl, Pinch / Bulge, Polar Coordinates, the Blur Gallery, Light Rays, Lens Flare) draw handles over the canvas while their panel is open. A click away from the handles moves the centre there (Field Blur: adds a pin). The same handles appear when you select an adjustment layer of these kinds, and each drag is one undo step.' },
               { k: 'Distort', v: 'Twirl (swirl around a centre, strongest in the middle, fading to nothing at the Radius), Pinch / Bulge (positive pulls the image in toward the centre, negative swells it out like Spherize), Ripple (water-like waves: Height, Wavelength and the Angle they travel), Polar Coordinates (rectangular to polar wraps the picture into a disc, with its top edge at the centre; polar to rectangular unwraps it). Liquify sits here too: it is a brush, so picking it switches to the Liquify tool.' },
               { k: 'Pixelate', v: 'Mosaic (square tiles, each the average of its area), Crystallize (irregular facets, each one colour), Halftone (dot screen).' },
-              { k: 'Stylize', v: 'Emboss (lights the picture as if it were carved: Light angle, Height, Amount; grey relief by default, or tick Keep colour to add the relief to your colours for a texture pass), Oil Paint (smooths flat areas into strokes while keeping edges; Brush size and Sharpness), Wind (bright edges blow into streaks: Direction, Length, Amount), Bloom (glow bright areas), Chromatic Aberration, Glitch (RGB split / row-tear), and Line Art (edges onto a new layer).' },
+              { k: 'Stylize', v: 'Emboss (lights the picture as if it were carved: Light angle, Height, Amount; grey relief by default, or tick Keep colour to add the relief to your colours for a texture pass), Oil Paint (smooths flat areas into strokes while keeping edges; Brush size and Sharpness), Wind (bright edges blow into streaks: Direction, Length, Amount), Bloom (bright areas glow: Threshold sets how bright a pixel must be to glow, Intensity how strong, Radius how far; on a layer of highlights over transparency the glow spreads into the empty pixels around them), Chromatic Aberration, Glitch (RGB split / row-tear), and Line Art (edges onto a new layer).' },
               { k: 'Line Art', v: 'One-click photo → line art (Sobel edges or inky XDoG) onto a new layer above the source — a base to ink over.' },
             ]}
           />

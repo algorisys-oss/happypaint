@@ -1,5 +1,6 @@
 import { createStore } from 'solid-js/store';
 import type { HistoryStats } from '../engine/paint-engine';
+import { adjustmentsState, redoAdjustmentEdit, undoAdjustmentEdit } from './adjustments-store';
 
 /**
  * History store — undo/redo availability for the UI, plus dispatch to the
@@ -34,10 +35,28 @@ export function setHistoryAvailability(
   setState({ canUndo, canRedo, stats });
 }
 
+/**
+ * Whether Undo / Redo do anything right now — what the buttons and menu items
+ * show (round 43). An open adjustment panel takes undo first: it always does
+ * something there (steps back an edit, or closes the panel), and redo only
+ * re-applies a stepped-back edit. Reactive: read inside JSX or an effect.
+ */
+export function canUndo(): boolean {
+  return historyState.canUndo || adjustmentsState.activeKind !== null;
+}
+
+export function canRedo(): boolean {
+  return adjustmentsState.activeKind !== null ? adjustmentsState.editForward > 0 : historyState.canRedo;
+}
+
 export function undo(): void {
+  // An open adjustment panel takes the undo first: it steps back its own
+  // edits, or closes (restoring the layer) before the document undo runs.
+  if (undoAdjustmentEdit()) return;
   handler?.undo();
 }
 
 export function redo(): void {
+  if (redoAdjustmentEdit()) return;
   handler?.redo();
 }

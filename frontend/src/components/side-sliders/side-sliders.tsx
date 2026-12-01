@@ -8,7 +8,7 @@ import GripVertical from 'lucide-solid/icons/grip-vertical';
 import Blend from 'lucide-solid/icons/blend';
 import { brushState, setOpacity, setSize } from '../../state/brush-store';
 import { floatSideSliders, setSideSlidersFloat, setSideSlidersOffset, settingsState } from '../../state/settings-store';
-import { historyState, redo, undo } from '../../state/history-store';
+import { canRedo, canUndo, redo, undo } from '../../state/history-store';
 import { oneShotEyedropperPending, startOneShotEyedropper, toolState } from '../../state/tool-store';
 import { guidesState } from '../../state/guides-store';
 import { sizeFromSlider, sliderFromSize } from '../../utils/size-curve';
@@ -404,7 +404,7 @@ const SideSliders: Component<{
         class="side-sliders__btn side-sliders__btn--undo"
         data-tip="Undo (Ctrl+Z · two-finger tap)"
         aria-label="Undo"
-        disabled={!historyState.canUndo}
+        disabled={!canUndo()}
         onClick={() => undo()}
       >
         <Undo2 size={16} />
@@ -413,7 +413,7 @@ const SideSliders: Component<{
         class="side-sliders__btn side-sliders__btn--redo"
         data-tip="Redo (Ctrl+Shift+Z · three-finger tap)"
         aria-label="Redo"
-        disabled={!historyState.canRedo}
+        disabled={!canRedo()}
         onClick={() => redo()}
       >
         <Redo2 size={16} />

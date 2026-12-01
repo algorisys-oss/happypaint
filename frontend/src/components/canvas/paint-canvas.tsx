@@ -7455,6 +7455,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (uiState.settingsOpen) return;
       // Command palette owns the keyboard while open.
       if (uiState.commandPaletteOpen) return;
+      // Undo/redo reach an open adjustment too: the history store routes them
+      // to the panel's own edits first (round 43 — it used to be swallowed).
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+        if (e.shiftKey) redo();
+        else undo();
+        e.preventDefault();
+        return;
+      }
       // An open adjustment session owns Enter/Esc (Apply/Cancel) and shouldn't
       // let tool/nav shortcuts fire underneath its panel.
       if (adjustmentsState.activeKind) return;
@@ -7475,12 +7483,6 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // re-fires keydown, so only the first one matters.
       if (e.code === 'Space' || e.key === ' ') {
         if (!e.repeat) setSpacePan(true);
-        e.preventDefault();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
-        if (e.shiftKey) redo();
-        else undo();
         e.preventDefault();
         return;
       }

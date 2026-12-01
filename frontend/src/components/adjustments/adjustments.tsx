@@ -1,4 +1,4 @@
-import { type Component, For, Match, Show, Switch, createSignal, onCleanup, onMount } from 'solid-js';
+import { type Component, For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
 import GripHorizontal from 'lucide-solid/icons/grip-horizontal';
 import Pipette from 'lucide-solid/icons/pipette';
 import type { AdjustmentKind } from '../../engine/adjustments/adjustment-renderer';
@@ -21,6 +21,7 @@ import {
   setAdjustmentSampling,
   startAdjustment,
   applyAsSmartFilter,
+  retargetAdjustment,
 } from '../../state/adjustments-store';
 import { isSmartFilterKind } from '../../engine/layer';
 import { compositeToCanvas, createPathLayer, documentState } from '../../state/document-store';
@@ -1170,6 +1171,17 @@ const Adjustments: Component = () => {
   };
   onMount(() => window.addEventListener('keydown', onKey, true));
   onCleanup(() => window.removeEventListener('keydown', onKey, true));
+
+  // Selecting another layer moves an open adjustment to it (round 43).
+  createEffect(
+    on(
+      () => documentState.activeLayerId,
+      (id, prev) => {
+        if (prev !== undefined && id !== prev) retargetAdjustment();
+      },
+      { defer: true },
+    ),
+  );
 
   return (
     <>

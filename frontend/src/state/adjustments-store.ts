@@ -1,4 +1,4 @@
-import { createStore } from 'solid-js/store';
+import { createStore, reconcile } from 'solid-js/store';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
 
 /**
@@ -147,6 +147,10 @@ const [state, setState] = createStore<{
   /** Set while the panel edits an existing smart filter instead of running a
    *  destructive adjustment (round 21). */
   smart: { layerId: string; filterId: string } | null;
+  /** How many panel edits Ctrl+Z / Ctrl+Shift+Z can step through (round 43),
+   *  mirrored here so undo/redo buttons can react to them. */
+  editBack: number;
+  editForward: number;
 }>({
   menuOpen: false,
   activeKind: null,
@@ -154,6 +158,8 @@ const [state, setState] = createStore<{
   sampling: false,
   samplingSlot: null,
   smart: null,
+  editBack: 0,
+  editForward: 0,
 });
 
 export const adjustmentsState = state;
@@ -188,20 +194,130 @@ export function toggleAdjustmentsMenu(open?: boolean): void {
   setState('menuOpen', (cur) => open ?? !cur);
 }
 
+/**
+ * The open panel's own edit history (round 43): Ctrl+Z inside an adjustment
+ * steps back its settings, like Photoshop's dialogs, instead of being
+ * swallowed. One slider drag is one step — edits closer together than
+ * EDIT_GAP_MS join the step before. Plain module state: nothing renders it.
+ */
+const EDIT_GAP_MS = 500;
+let editPast: AdjustmentParams[] = [];
+let editFuture: AdjustmentParams[] = [];
+let lastEditAt = -Infinity;
+
+function resetEdits(): void {
+  editPast = [];
+  editFuture = [];
+  lastEditAt = -Infinity;
+  syncEdits();
+}
+
+function syncEdits(): void {
+  setState({ editBack: editPast.length, editForward: editFuture.length });
+}
+
+/** A plain deep copy of the panel's settings. `state.params` is a store
+ *  proxy that later edits merge into, so a step must not keep the proxy. */
+function snapshotParams(): AdjustmentParams {
+  return JSON.parse(JSON.stringify(state.params)) as AdjustmentParams;
+}
+
+/** Show `params` in the open panel and its preview, without recording them.
+ *  `reconcile` replaces the settings outright — a plain set merges, which
+ *  would keep keys a later edit added. */
+function showParams(params: AdjustmentParams): void {
+  setState('params', reconcile(params));
+  if (state.smart) handler?.smartPreview(state.smart.layerId, state.smart.filterId, params);
+  else handler?.update(params);
+}
+
+/**
+ * Undo while a panel is open. Steps back the panel's last edit and returns
+ * true. With no edit left it cancels the panel — the layer goes back exactly
+ * as it was — and returns false, so the caller's undo then runs on the
+ * document as usual. Never lets a document undo run under a live preview.
+ */
+export function undoAdjustmentEdit(): boolean {
+  if (!state.activeKind) return false;
+  const prev = editPast.pop();
+  if (!prev) {
+    cancelAdjustment();
+    return false;
+  }
+  editFuture.push(snapshotParams());
+  lastEditAt = -Infinity;
+  showParams(prev);
+  syncEdits();
+  return true;
+}
+
+/** Redo while a panel is open: re-applies a stepped-back edit. Always
+ *  consumes the redo while a panel is open (true), so a document redo can
+ *  never land under the preview. False when no panel is open. */
+export function redoAdjustmentEdit(): boolean {
+  if (!state.activeKind) return false;
+  const next = editFuture.pop();
+  if (next) {
+    editPast.push(snapshotParams());
+    lastEditAt = -Infinity;
+    showParams(next);
+    syncEdits();
+  }
+  return true;
+}
+
 /** Begin an adjustment session (no-op if the layer can't be adjusted). */
 export function startAdjustment(kind: AdjustmentKind): void {
   const params = handler?.begin(kind) ?? null;
   setState('menuOpen', false);
   if (!params) return;
+  resetEdits();
   setState({ activeKind: kind, params, sampling: false, samplingSlot: null });
   // Render the initial preview (a no-op for identity-default adjustments, but
   // shows the effect immediately for ones like Gradient Map).
   handler?.update(params);
 }
 
+/** Kinds that preview onto a fresh layer of their own (the engine selects it),
+ *  so a layer change must not move them. Mirrors the engine's list. */
+const NEW_LAYER_KINDS: ReadonlySet<AdjustmentKind> = new Set<AdjustmentKind>([
+  'line-art', 'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lightning', 'lens-flare',
+]);
+
+/**
+ * The active layer changed while a panel is open (round 43): move the preview
+ * to the newly selected layer with the same settings. The old layer goes back
+ * exactly as it was — nothing is baked without Apply — and Cancel still
+ * reverts everything. Before, the session stayed bound to the layer it began
+ * on, so the sliders kept editing a layer that was no longer selected. Closes
+ * the panel when the new layer can't take an adjustment (hidden, locked, a
+ * group). A smart-filter edit belongs to its own layer and stays put.
+ */
+export function retargetAdjustment(): void {
+  const kind = state.activeKind;
+  if (!kind || state.smart || NEW_LAYER_KINDS.has(kind)) return;
+  const params = snapshotParams();
+  handler?.cancel();
+  if (!handler?.begin(kind)) {
+    resetEdits();
+    setState({ ...CLOSED, params: {} });
+    return;
+  }
+  showParams(params);
+}
+
 /** Patch params and re-render the preview. */
 export function setAdjustmentParam(patch: AdjustmentParams): void {
   if (!state.activeKind) return;
+  const now = performance.now();
+  if (now - lastEditAt > EDIT_GAP_MS) {
+    editPast.push(snapshotParams());
+    editFuture = [];
+    syncEdits();
+  }
+  lastEditAt = now;
+  // Per event, the cheap path as before: a deep copy happens once per step
+  // (above), not per slider move — a loaded LUT is megabytes of text.
   const next = { ...state.params, ...patch };
   setState('params', next);
   if (state.smart) handler?.smartPreview(state.smart.layerId, state.smart.filterId, next);
@@ -214,6 +330,7 @@ export function applyAdjustment(): void {
   if (!state.activeKind) return;
   if (state.smart) handler?.smartCommit(state.smart.layerId, state.smart.filterId, state.params);
   else handler?.commit();
+  resetEdits();
   setState({ ...CLOSED, params: {} });
 }
 
@@ -221,6 +338,7 @@ export function cancelAdjustment(): void {
   if (!state.activeKind) return;
   if (state.smart) handler?.smartCancel(state.smart.layerId);
   else handler?.cancel();
+  resetEdits();
   setState({ ...CLOSED, params: {} });
 }
 
@@ -235,6 +353,7 @@ export function applyAsSmartFilter(): void {
   if (!kind || state.smart) return;
   const params = JSON.parse(JSON.stringify(state.params)) as AdjustmentParams;
   handler?.cancel();
+  resetEdits();
   setState({ ...CLOSED, params: {} });
   handler?.addSmartFilter(kind, params);
 }
@@ -243,5 +362,6 @@ export function applyAsSmartFilter(): void {
 export function editSmartFilter(layerId: string, filter: { id: string; kind: AdjustmentKind; params: AdjustmentParams }): void {
   if (state.activeKind) cancelAdjustment();
   const params = JSON.parse(JSON.stringify(filter.params)) as AdjustmentParams;
+  resetEdits();
   setState({ menuOpen: false, activeKind: filter.kind, params, sampling: false, samplingSlot: null, smart: { layerId, filterId: filter.id } });
 }
