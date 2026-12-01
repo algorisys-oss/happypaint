@@ -9,9 +9,15 @@
  * the passes sample that: identical texels, so identical output at any scale.
  *
  * What keeps it cheap:
+ *  - only the tiles a pass will read are made correct: a partial frame passes
+ *    the region it draws (Compositor.render), everything else the whole layer.
+ *    A buffer remembers which tiles are already correct for the surface it
+ *    shows, so a tile is copied at most once per switch (work ∝ tiles in the
+ *    region, never ∝ canvas). Before (v0.215.6–v0.215.12) every switch copied
+ *    the whole layer; with more tiled layers than buffers, a box composite
+ *    re-copied every tiled layer in full, every frame;
  *  - a pooled buffer remembers which tiles hold non-default pixels, so
- *    switching it to another surface clears only those and blits only the new
- *    surface's tiles (work ∝ tiles, never ∝ canvas);
+ *    switching it to another surface clears only those;
  *  - a buffer already holding a surface's current tiles is reused as is (a
  *    tiled surface's pixels cannot change while tiled: any write densifies);
  *  - buffers are held per drawn unit (`begin`/`end` around each unit, nested
@@ -21,10 +27,34 @@
  * Scissor is off while materializing (the bookkeeping needs whole tiles); GL
  * state is saved and restored.
  */
-import { TILE_SIZE } from './history/tile-grid';
+import { TILE_SIZE, packTile } from './history/tile-grid';
 import { LazyTarget, type TargetPair } from './renderer/lazy-target';
 import { restoreGl, saveGl } from './tile-atlas';
 import { atlasFor, type LayerSurface, type Rgba4 } from './layer-surface';
+
+/** A rectangle in document pixels (GL framebuffer orientation, like tiles). */
+export interface TileRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Keys of the tiles of a w×h layer touching `region` (null: every tile). */
+export function tileKeysIn(region: TileRegion | null, w: number, h: number): number[] {
+  const cols = Math.ceil(w / TILE_SIZE), rows = Math.ceil(h / TILE_SIZE);
+  let c0 = 0, r0 = 0, c1 = cols - 1, r1 = rows - 1;
+  if (region) {
+    if (region.width <= 0 || region.height <= 0) return [];
+    c0 = Math.max(0, Math.floor(region.x / TILE_SIZE));
+    r0 = Math.max(0, Math.floor(region.y / TILE_SIZE));
+    c1 = Math.min(cols - 1, Math.floor((region.x + region.width - 1) / TILE_SIZE));
+    r1 = Math.min(rows - 1, Math.floor((region.y + region.height - 1) / TILE_SIZE));
+  }
+  const keys: number[] = [];
+  for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) keys.push(packTile(c, r));
+  return keys;
+}
 
 interface Entry {
   target: LazyTarget;
@@ -33,6 +63,8 @@ interface Entry {
   pair: TargetPair | null;
   /** Tile keys currently holding non-default pixels. */
   dirty: Set<number>;
+  /** Tile keys already correct for `shows` (copied, cleared, or default). */
+  valid: Set<number>;
   /** The tiles map this buffer currently shows (identity). */
   shows: ReadonlyMap<number, unknown> | null;
   held: boolean;
@@ -66,8 +98,13 @@ export class TileMaterializer {
     for (const e of this.entries) e.held = false;
   }
 
-  /** The surface's pixels as a document-sized texture. */
-  textureFor(surface: LayerSurface): WebGLTexture | null {
+  /**
+   * The surface's pixels as a document-sized texture, correct at least inside
+   * `region` (document pixels; null = the whole layer). Outside it the texture
+   * may hold another layer's tiles: pass a region only when nothing will be
+   * read outside it.
+   */
+  textureFor(surface: LayerSurface, region: TileRegion | null = null): WebGLTexture | null {
     const t = surface.tiles();
     if (!t) return null;
     const fill = surface.fill;
@@ -75,49 +112,65 @@ export class TileMaterializer {
     let e = this.entries.find((x) => x.shows === t.slots && same(x));
     if (!e || (e.held && e.shows !== t.slots)) e = this.entries.find((x) => !x.held && same(x));
     if (!e) {
-      e = { target: new LazyTarget(this.gl, this.size), fill, pair: null, dirty: new Set(), shows: null, held: false };
+      e = { target: new LazyTarget(this.gl, this.size), fill, pair: null, dirty: new Set(), valid: new Set(), shows: null, held: false };
       this.entries.push(e);
     }
     e.held = true;
     this.scopes[this.scopes.length - 1]?.push(e);
     const pair = e.target.get();
     if (!pair) return null;
-    if (pair === e.pair && e.shows === t.slots) return pair.texture;
-    this.draw(e, pair, t.slots, t.width, t.height);
+    const fresh = pair !== e.pair;
+    if (fresh || e.shows !== t.slots) e.valid = new Set();
+    const missing = tileKeysIn(region, t.width, t.height).filter((k) => !e!.valid.has(k));
+    if (fresh || missing.length > 0) this.draw(e, pair, t.slots, t.width, t.height, missing, fresh);
     return pair.texture;
   }
 
-  private draw(e: Entry, pair: TargetPair, slots: ReadonlyMap<number, import('./tile-atlas').Slot>, w: number, h: number): void {
+  /** Make `keys` correct for `slots` in this buffer: copy the surface's
+   *  tiles, clear tiles another surface left behind, leave default ones. */
+  private draw(
+    e: Entry,
+    pair: TargetPair,
+    slots: ReadonlyMap<number, import('./tile-atlas').Slot>,
+    w: number,
+    h: number,
+    keys: number[],
+    fresh: boolean,
+  ): void {
     const gl = this.gl;
     const atlas = atlasFor(gl);
     const saved = saveGl(gl);
     this.count++;
     gl.bindFramebuffer(gl.FRAMEBUFFER, pair.framebuffer);
     gl.clearColor(e.fill[0], e.fill[1], e.fill[2], e.fill[3]);
-    if (pair !== e.pair) {
+    if (fresh) {
       // Fresh (or reallocated) buffer: one full clear, then only tiles.
       gl.disable(gl.SCISSOR_TEST);
       gl.clear(gl.COLOR_BUFFER_BIT);
       e.dirty.clear();
       e.pair = pair;
-    } else {
-      gl.enable(gl.SCISSOR_TEST);
-      for (const key of e.dirty) {
-        if (slots.has(key)) continue; // overwritten by a blit below
-        gl.scissor((key >>> 16) * TILE_SIZE, (key & 0xffff) * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    gl.enable(gl.SCISSOR_TEST);
+    for (const key of keys) {
+      if (slots.has(key) || !e.dirty.has(key)) continue; // copied below, or already default
+      gl.scissor((key >>> 16) * TILE_SIZE, (key & 0xffff) * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      e.dirty.delete(key);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    for (const key of keys) {
+      const slot = slots.get(key);
+      if (slot) {
+        const x = (key >>> 16) * TILE_SIZE, y = (key & 0xffff) * TILE_SIZE;
+        const tw = Math.min(TILE_SIZE, w - x), th = Math.min(TILE_SIZE, h - y);
+        const o = atlas.origin(slot);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, atlas.framebufferOf(slot));
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, pair.framebuffer);
+        gl.blitFramebuffer(o.x, o.y, o.x + tw, o.y + th, x, y, x + tw, y + th, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        e.dirty.add(key);
       }
-      gl.disable(gl.SCISSOR_TEST);
+      e.valid.add(key);
     }
-    for (const [key, slot] of slots) {
-      const x = (key >>> 16) * TILE_SIZE, y = (key & 0xffff) * TILE_SIZE;
-      const tw = Math.min(TILE_SIZE, w - x), th = Math.min(TILE_SIZE, h - y);
-      const o = atlas.origin(slot);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, atlas.framebufferOf(slot));
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, pair.framebuffer);
-      gl.blitFramebuffer(o.x, o.y, o.x + tw, o.y + th, x, y, x + tw, y + th, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    }
-    e.dirty = new Set(slots.keys());
     e.shows = slots;
     restoreGl(gl, saved);
   }
@@ -129,6 +182,7 @@ export class TileMaterializer {
         e.pair = null;
         e.shows = null;
         e.dirty.clear();
+        e.valid.clear();
       }
     }
     return this.entries.some((e) => e.target.allocated);

@@ -8,7 +8,7 @@ import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind } from './layer';
 import { colorFormatOf, createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
 import { LazyTarget } from './renderer/lazy-target';
-import { TileMaterializer } from './tile-materializer';
+import { TileMaterializer, type TileRegion } from './tile-materializer';
 import { colorSurface, maskSurface } from './layer-surface';
 import { PIGMENT_GLSL } from './color/pigment';
 import { P3_GLSL, SRGB_GLSL } from './color/color';
@@ -1124,6 +1124,8 @@ export class Compositor {
           gl.scissor(scissorBox.x, scissorBox.y, scissorBox.width, scissorBox.height);
           this.partialFrame = true;
           this.partialAborted = false;
+          // Tiled layers then need only the tiles under the box.
+          this.tileRegion = docRegionOf(scissorBox, superSample, doc);
         }
         try {
           this.bindTarget(drawTarget, renderDoc);
@@ -1133,6 +1135,7 @@ export class Compositor {
         } finally {
           if (box) gl.disable(gl.SCISSOR_TEST);
           this.partialFrame = false;
+          this.tileRegion = null;
         }
         if (box && work && !this.partialAborted) {
           gl.bindFramebuffer(gl.READ_FRAMEBUFFER, work.framebuffer);
@@ -1326,6 +1329,10 @@ export class Compositor {
   private partialFrame = false;
   /** ...and gave up because a layer cache needed rebuilding (compositeCached). */
   private partialAborted = false;
+  /** While a partial frame draws: the document pixels its passes read
+   *  (the scissor box, in document pixels, plus a sampling margin). Tiled
+   *  layers are materialized only there. Null: whole layers. */
+  private tileRegion: TileRegion | null = null;
 
   /** Can render() present the last stage as-is (reuseStage)? Only the
    *  on-screen render writes a key; anything else that writes the stage
@@ -1543,10 +1550,13 @@ export class Compositor {
     const gl = this.gl;
     if (!gl.isEnabled(gl.SCISSOR_TEST)) return fn();
     const box = gl.getParameter(gl.SCISSOR_BOX) as Int32Array;
+    const region = this.tileRegion;
     gl.disable(gl.SCISSOR_TEST);
+    this.tileRegion = null; // a whole-layer cache needs whole layers
     try {
       return fn();
     } finally {
+      this.tileRegion = region;
       gl.scissor(box[0], box[1], box[2], box[3]);
       gl.enable(gl.SCISSOR_TEST);
     }
@@ -1711,7 +1721,7 @@ export class Compositor {
   layerSource(layer: Layer, mask = false): WebGLTexture {
     const s = mask ? maskSurface(layer) : colorSurface(layer);
     if (s?.isTiled) {
-      const t = this.tiles.textureFor(s);
+      const t = this.tiles.textureFor(s, this.tileRegion);
       if (t) return t;
     }
     return mask ? layer.maskTexture! : layer.texture;
@@ -3635,4 +3645,21 @@ function makeCanvas2d(w: number, h: number): { getContext(type: '2d'): unknown }
   c.width = w;
   c.height = h;
   return c;
+}
+
+/**
+ * The document pixels a partial frame's passes read: its scissor box (stage
+ * pixels) mapped to document pixels, grown by a sampling margin. At a stage
+ * scale other than 1 (level of detail, supersampled text) a stage pixel's
+ * LINEAR sample reaches up to one document pixel past its footprint; the
+ * margin covers that with room to spare. Passes that read further (blur
+ * layers, styles) are inside the box already: it is the reach-grown work box.
+ */
+export function docRegionOf(box: Rect, ss: number, doc: Size): TileRegion {
+  const m = 2 + Math.ceil(1 / ss);
+  const x0 = Math.max(0, Math.floor(box.x / ss) - m);
+  const y0 = Math.max(0, Math.floor(box.y / ss) - m);
+  const x1 = Math.min(doc.width, Math.ceil((box.x + box.width) / ss) + m);
+  const y1 = Math.min(doc.height, Math.ceil((box.y + box.height) / ss) + m);
+  return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
 }

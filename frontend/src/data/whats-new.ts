@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.13',
+    date: '2026-12-01',
+    title: 'Faster painting over idle layers',
+    items: [
+      'Layers you have not touched for a while are stored compactly, and drawing them over a small area of the canvas copied each of them whole, every frame. Now only the part being redrawn is copied: on a test drawing a stroke frame costs about a third of what it did, and dragging a layer’s opacity while zoomed in about a sixth. Drawings with many layers gain the most.',
+    ],
+  },
+  {
     version: '0.215.12',
     date: '2026-12-01',
     title: 'Bloom glows, and undo works in adjustments',

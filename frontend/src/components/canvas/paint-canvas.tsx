@@ -109,6 +109,7 @@ import { createPointerRouter } from '../../input/pointer-router';
 import type { PressureProvider } from '../../input/pressure';
 import { createPressureProvider } from '../../input/pressure';
 import { createIdleHold } from '../../input/idle-hold';
+import { debugHooks } from '../../engine/debug-hooks';
 import {
   brushState,
   effectiveBrush,
@@ -3927,7 +3928,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const shapeStrokeActive = () => engine.strokeActive || engine.smudgeActive;
     function fireQuickShape(): void {
-      if (!shapeCtx || shapeEdit || !shapeStrokeActive()) return;
+      if (!shapeCtx || shapeEdit || !shapeStrokeActive() || !debugHooks.quickShapeHold) return;
       const shape = recognizeShape(shapePts, lastShift);
       if (!shape) return;
       restrokeShape(shape, shapeCtx);
