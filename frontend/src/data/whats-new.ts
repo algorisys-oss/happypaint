@@ -23,6 +23,20 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.15',
+    date: '2026-12-01',
+    title: 'Smoother text, and undo that sticks',
+    items: [
+      'Changing a text’s size, font or style is instant. Each change used to stall for up to a second on a large drawing; moving text no longer pauses when you let go either.',
+      'Undoing a text change now really undoes it. Before, the old look came back on screen but the change was still stored, so it reappeared on the next edit or after saving and reopening.',
+      'Tapping existing text puts the caret where you tapped, instead of selecting all of it (where the first key typed replaced the whole text).',
+      'The text editor’s ✓ Done button can no longer end up under the Text options panel.',
+      'Convert to paint layer can be undone, for text and vector paths.',
+      'Editing vector paths is faster, and undoing a path edit sticks too.',
+      'The text box stands a little off the letters, so its handles no longer cover them.',
+    ],
+  },
+  {
     version: '0.215.14',
     date: '2026-12-01',
     title: 'New drawing fits on one screen',

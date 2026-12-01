@@ -212,7 +212,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     title: 'Text (T)',
     rows: [
       ['Click empty canvas', 'Add text (adds to the active text layer, else a new one)'],
-      ['Tap existing text', 'Edit it'],
+      ['Tap existing text', 'Edit it (caret where you tap)'],
       ['Drag text', 'Move that text object'],
       ['Clear the text', 'Deletes that object'],
       ['⌘/Ctrl + Enter', 'Commit · Esc cancels'],

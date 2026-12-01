@@ -747,6 +747,22 @@ function plainParams(p: AdjustmentParams): AdjustmentParams {
   return JSON.parse(JSON.stringify(p ?? {})) as AdjustmentParams;
 }
 
+/**
+ * A deep copy of text specs for an undo entry. JSON, not `structuredClone`: a
+ * spec built from the Text panel's store carries Solid proxies (its balloon,
+ * runs), which `structuredClone` refuses — the live-apply of a balloon threw
+ * and was never recorded. A TextSpec is plain JSON (it is stored as such).
+ */
+function cloneTexts(texts: TextSpec[]): TextSpec[] {
+  return JSON.parse(JSON.stringify(texts)) as TextSpec[];
+}
+
+/** A text layer's editable state: what its pixels are drawn from. */
+interface TextLayerState {
+  texts: TextSpec[] | undefined;
+  name: string;
+}
+
 export class PaintEngine {
   readonly canvas: HTMLCanvasElement;
   doc: PaintDocument;
@@ -843,8 +859,8 @@ export class PaintEngine {
     id: string;
     /** Which text object on the layer is being edited (move/scale/rotate). */
     index: number;
-    rect: { x: number; y: number; width: number; height: number };
-    before: Uint8Array | Float32Array;
+    /** The layer's specs and name at the start, for the one undo entry. */
+    before: TextLayerState;
     /** The object's spec at the start of the drag (restored on cancel). */
     baseSpec: TextSpec;
   } | null = null;
@@ -5412,17 +5428,41 @@ export class PaintEngine {
     if (affected.size) this.contentChanged();
   }
 
+  /** A text layer's specs and name, deep-copied (an undo entry's state). */
+  private textLayerState(layer: Layer): TextLayerState {
+    return { texts: layer.texts ? cloneTexts(layer.texts) : undefined, name: layer.name };
+  }
+
+  /**
+   * One undo entry for a text-layer change: the layer's text SPECS (and name)
+   * before and after, re-rendered on undo/redo. A text layer's pixels are
+   * exactly what its specs draw (painting is disabled on it; anything that
+   * rasterizes it drops the specs in its own entry). Until v0.215.15 text
+   * edits, moves and transforms pushed full-layer pixel snapshots: two
+   * whole-layer GPU readbacks plus a tile diff per edit (~0.5 s per font-size
+   * step on a 3000 × 2000 16-bit drawing, against 11 ms to draw the text), and
+   * undo restored the pixels but left the NEW specs on the layer, so the next
+   * re-render — or a save and reopen — brought the undone change back.
+   */
+  private pushTextLayerEntry(layer: Layer, before: TextLayerState, after: TextLayerState): void {
+    const restore = (st: TextLayerState) => {
+      layer.texts = st.texts ? cloneTexts(st.texts) : undefined;
+      layer.name = st.name;
+      this.renderTextLayer(layer);
+      this.layersChanged(); // name, and text-or-paint kind, may have changed
+      this.contentChanged();
+    };
+    const bytes = 256 + JSON.stringify(before.texts ?? []).length + JSON.stringify(after.texts ?? []).length;
+    this.history.push({ bytes, undo: () => restore(before), redo: () => restore(after) });
+  }
+
   /** Mutate a text layer's objects, re-render, and push one undo entry. */
   private mutateTextLayer(layer: Layer, mutate: () => void): void {
-    const rect = this.fullRect();
-    const before = this.readLayerRegion(layer, rect);
+    const before = this.textLayerState(layer);
     mutate();
     this.renderTextLayer(layer);
     layer.name = this.textLayerName(layer.texts ?? []);
-    const after = this.readLayerRegion(layer, rect);
-    this.history.push(
-      this.buildRegionEntry(layer, rect, before, after),
-    );
+    this.pushTextLayerEntry(layer, before, this.textLayerState(layer));
     this.layersChanged(); // name may have changed
     this.contentChanged();
   }
@@ -5575,7 +5615,22 @@ export class PaintEngine {
     const layer = this.paintLayerById(id);
     if (!layer || !isTextLayer(layer)) return;
     this.record('rasterizeTextLayer', { id });
+    // Undoable (v0.215.15): text undo now restores specs, so a conversion with
+    // no entry of its own would be silently reverted by undoing an earlier
+    // text edit. The pixels are the same before and after.
+    const before = this.textLayerState(layer);
     layer.texts = undefined;
+    this.history.push({
+      bytes: 256 + JSON.stringify(before.texts ?? []).length,
+      undo: () => {
+        layer.texts = before.texts ? cloneTexts(before.texts) : undefined;
+        this.layersChanged();
+      },
+      redo: () => {
+        layer.texts = undefined;
+        this.layersChanged();
+      },
+    });
     this.layersChanged();
   }
 
@@ -5728,16 +5783,32 @@ export class PaintEngine {
 
   /** Snapshot → mutate the paths → re-rasterize → push one undo entry. */
   private mutatePathLayer(layer: Layer, mutate: () => void): void {
-    const rect = this.fullRect();
-    const before = this.readLayerRegion(layer, rect);
+    const before = layer.paths ? clonePaths(layer.paths) : undefined;
     mutate();
     this.renderPathLayer(layer);
-    const after = this.readLayerRegion(layer, rect);
-    this.history.push(
-      this.buildRegionEntry(layer, rect, before, after),
-    );
+    this.pushPathLayerEntry(layer, before, layer.paths ? clonePaths(layer.paths) : undefined);
     this.layersChanged();
     this.contentChanged();
+  }
+
+  /**
+   * One undo entry for a path-layer change: the paths before and after,
+   * re-stroked on undo/redo. A path layer's pixels are exactly what its paths
+   * draw (painting is disabled on it; each path re-strokes with its stored
+   * brush, size and fixed jitter seed). Until v0.215.15 path edits pushed
+   * full-layer pixel snapshots (two whole-layer readbacks per edit), and the
+   * `mutatePathLayer` ones never restored `layer.paths`, so the undone change
+   * came back on the next re-render or after a save and reopen.
+   */
+  private pushPathLayerEntry(layer: Layer, before: PathSpec[] | undefined, after: PathSpec[] | undefined): void {
+    const restore = (p: PathSpec[] | undefined) => {
+      layer.paths = p ? clonePaths(p) : undefined;
+      this.renderPathLayer(layer);
+      this.layersChanged(); // path-or-paint kind may have changed
+      this.contentChanged();
+    };
+    const bytes = 256 + JSON.stringify(before ?? []).length + JSON.stringify(after ?? []).length;
+    this.history.push({ bytes, undo: () => restore(before), redo: () => restore(after) });
   }
 
   /** New vector-path layer holding one path object; returns its id. */
@@ -5802,7 +5873,22 @@ export class PaintEngine {
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer)) return;
     this.record('rasterizePathLayer', { id });
+    // Undoable (v0.215.15), like Convert text to paint: path undo restores
+    // specs, so a conversion without an entry would be reverted by undoing an
+    // earlier path edit. The pixels are the same before and after.
+    const before = clonePaths(layer.paths!);
     layer.paths = undefined;
+    this.history.push({
+      bytes: 256 + JSON.stringify(before).length,
+      undo: () => {
+        layer.paths = clonePaths(before);
+        this.layersChanged();
+      },
+      redo: () => {
+        layer.paths = undefined;
+        this.layersChanged();
+      },
+    });
     this.layersChanged();
   }
 
@@ -6205,7 +6291,6 @@ export class PaintEngine {
   //    commit one undo entry. Mirrors the adjustment preview/commit pattern. ──
   private pathEditState: {
     layerId: string;
-    before: Uint8Array | Float32Array;
     beforePaths: PathSpec[];
   } | null = null;
 
@@ -6217,7 +6302,6 @@ export class PaintEngine {
     if (!layer || !isPathLayer(layer)) return;
     this.pathEditState = {
       layerId: id,
-      before: this.readLayerRegion(layer, this.fullRect()),
       beforePaths: clonePaths(layer.paths!),
     };
   }
@@ -6244,27 +6328,11 @@ export class PaintEngine {
     if (!s || s.layerId !== id || this.contextLost) return;
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer)) return;
-    const rect = this.fullRect();
-    const after = this.readLayerRegion(layer, rect);
     const afterPaths = clonePaths(layer.paths!);
-    const beforePaths = s.beforePaths;
     if (index >= 0 && index < afterPaths.length) {
       this.record('updatePathObject', { id, index, spec: afterPaths[index] });
     }
-    const region = this.buildRegionEntry(layer, rect, s.before, after);
-    this.history.push({
-      bytes: region.bytes,
-      undo: () => {
-        region.undo();
-        layer.paths = beforePaths;
-        this.layersChanged();
-      },
-      redo: () => {
-        region.redo();
-        layer.paths = afterPaths;
-        this.layersChanged();
-      },
-    });
+    this.pushPathLayerEntry(layer, s.beforePaths, afterPaths);
     this.layersChanged();
     this.contentChanged();
   }
@@ -6306,12 +6374,10 @@ export class PaintEngine {
     if (!layer || !isTextLayer(layer) || layer.locked) return false;
     const spec = layer.texts![index];
     if (!spec) return false;
-    const rect = this.fullRect();
     this.textDrag = {
       id,
       index,
-      rect,
-      before: this.readLayerRegion(layer, rect),
+      before: this.textLayerState(layer),
       baseSpec: { ...spec },
     };
     return true;
@@ -6369,10 +6435,7 @@ export class PaintEngine {
       this.record('updateTextObject', { id: drag.id, index: drag.index, spec: { ...spec } });
       layer.name = this.textLayerName(layer.texts!);
     }
-    const after = this.readLayerRegion(layer, drag.rect);
-    this.history.push(
-      this.buildRegionEntry(layer, drag.rect, drag.before, after),
-    );
+    this.pushTextLayerEntry(layer, drag.before, this.textLayerState(layer));
     this.layersChanged();
     this.contentChanged();
   }
@@ -8402,6 +8465,7 @@ export class PaintEngine {
         width: readW,
         height: Math.min(TILE_SIZE, h - ty * TILE_SIZE),
       };
+      this.assertStillInDocument(layer);
       const pixels = this.readLayerRegion(layer, strip, mask);
       for (let tx = tx0; tx < tx1; tx++) {
         const key = packTile(tx, ty);
@@ -8885,7 +8949,19 @@ export class PaintEngine {
     return out;
   }
 
+  /**
+   * A save yields between strips, and a layer deleted, merged or reloaded in
+   * one of those gaps has had its textures freed. Reading it then raised GL
+   * errors ("glReadPixels: Invalid format and type combination") before the
+   * end-of-save tree check discarded the snapshot anyway. Stop at the first
+   * sign instead: the save is stale, and the caller saves again.
+   */
+  private assertStillInDocument(layer: Layer): void {
+    if (this.findNode(layer.id)?.node !== layer) throw new EngineSaveStaleError();
+  }
+
   private async serializeLayer(layer: Layer, region: Rect | 'all' | null = 'all'): Promise<SerializedNode> {
+    this.assertStillInDocument(layer);
     if (region === null) this.lastTileSaveStats.skipped++;
     const tiles = layer.adjustmentKind ? undefined : await this.layerTiles(layer, false, region);
     const maskTiles = hasMask(layer) ? await this.layerTiles(layer, true, region) : undefined;

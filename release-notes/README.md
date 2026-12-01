@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.215.15](0.215.15.md) — Smoother text, and undo that sticks
 - [0.215.14](0.215.14.md) — New drawing fits on one screen
 - [0.215.13](0.215.13.md) — Faster painting over idle layers
 - [0.215.12](0.215.12.md) — Bloom glows, and undo works in adjustments

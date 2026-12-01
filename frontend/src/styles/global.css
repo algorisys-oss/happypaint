@@ -5667,7 +5667,10 @@ select.toolbar__fill-select {
    there's no Cmd+Enter and tapping away (with the soft keyboard up) is fiddly. */
 .text-editor-actions {
   position: absolute;
-  z-index: 41;
+  /* Above the floating Text options panel (60): the bar sits just over the
+     text being edited and the panel could cover its ✓ Done button, which is
+     the only reliable way to commit on touch. */
+  z-index: 61;
   display: flex;
   gap: 0.4rem;
   padding: 0.25rem;

@@ -511,12 +511,46 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const el = textEditEl;
       if (!el) return;
       el.focus();
-      const range = document.createRange();
-      range.selectNodeContents(el);
       const sel = window.getSelection();
+      // Editing existing text: the caret goes where you clicked, like any text
+      // editor (round-43 follow-up). It used to select ALL the text, so the
+      // first key typed to fix a typo replaced the whole object. A new, empty
+      // object has nothing to place it in.
+      const caret = hit ? caretRangeAt(el, at) : null;
+      const range = caret ?? document.createRange();
+      if (!caret) {
+        range.selectNodeContents(el);
+        if (hit) range.collapse(false); // no hit point found: caret at the end
+      }
       sel?.removeAllRanges();
       sel?.addRange(range);
     });
+  };
+
+  /** A collapsed range at document point `at` inside the editor, or null. */
+  const caretRangeAt = (el: HTMLElement, at: { x: number; y: number }): Range | null => {
+    const host = el.offsetParent?.getBoundingClientRect();
+    if (!host) return null;
+    const p = documentToScreen(at, viewportState, viewSz(), docSize());
+    const cx = host.left + p.x;
+    const cy = host.top + p.y;
+    let range: Range | null = null;
+    const doc = document as Document & {
+      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+    };
+    if (doc.caretPositionFromPoint) {
+      const pos = doc.caretPositionFromPoint(cx, cy);
+      if (pos) {
+        range = document.createRange();
+        range.setStart(pos.offsetNode, pos.offset);
+      }
+    } else if (doc.caretRangeFromPoint) {
+      range = doc.caretRangeFromPoint(cx, cy);
+    }
+    if (!range || !el.contains(range.startContainer)) return null;
+    range.collapse(true);
+    return range;
   };
 
   /**
@@ -3658,9 +3692,33 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let textHandleDrag:
       | { kind: 'corner'; opp: Pt2; corner0: Pt2; base: TextSpec }
       | { kind: 'rotate'; center: Pt2; a0: number; base: TextSpec }
-      | { kind: 'width'; origin: Pt2; ux: number; uy: number; base: TextSpec }
+      | { kind: 'width'; origin: Pt2; ux: number; uy: number; pad: number; base: TextSpec }
       | null = null;
     const MIN_BOX_WIDTH = 8; // doc px — keep the wrap column from collapsing to 0
+    /** Screen px the text box stands off the glyphs, so its handles don't sit
+     *  on the letters (it hugged them: the right handle covered the last one). */
+    const TEXT_BOX_PAD_PX = 6;
+    /**
+     * The quad grown by `TEXT_BOX_PAD_PX` along the text's own axes (so it
+     * stays right when rotated). What the box draws and what its handles are
+     * grabbed on; the text's geometry itself is untouched.
+     */
+    const paddedTextQuad = (quad: { corners: Pt2[]; center: Pt2 }): { corners: Pt2[]; center: Pt2 } => {
+      const pad = TEXT_BOX_PAD_PX / viewportState.scale;
+      const [c0, c1, , c3] = quad.corners;
+      const ul = Math.hypot(c1.x - c0.x, c1.y - c0.y) || 1;
+      const vl = Math.hypot(c3.x - c0.x, c3.y - c0.y) || 1;
+      const u = { x: (c1.x - c0.x) / ul, y: (c1.y - c0.y) / ul };
+      const v = { x: (c3.x - c0.x) / vl, y: (c3.y - c0.y) / vl };
+      const sign = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+      return {
+        corners: quad.corners.map((c, i) => ({
+          x: c.x + (sign[i][0] * u.x + sign[i][1] * v.x) * pad,
+          y: c.y + (sign[i][0] * u.y + sign[i][1] * v.y) * pad,
+        })),
+        center: quad.center,
+      };
+    };
     /** Right-edge midpoint of a text quad — the box-width (wrap) handle. */
     const textWidthPoint = (quad: { corners: Pt2[] }): Pt2 => ({
       x: (quad.corners[1].x + quad.corners[2].x) / 2,
@@ -3688,8 +3746,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!sel) return false;
       const base = engine.textObjectSpec(sel.layerId, sel.objIndex);
       if (!base) return false;
-      const quad = textObjectQuad(base);
-      if (!quad) return false;
+      const raw = textObjectQuad(base);
+      if (!raw) return false;
+      // Handles are drawn (and grabbed) on the padded box. A corner scales
+      // about the padded opposite corner, so a drag starts at exactly 1×.
+      const quad = paddedTextQuad(raw);
       const hitR = HANDLE_HIT_PX / viewportState.scale;
       const near = (q: Pt2) => Math.hypot(p.x - q.x, p.y - q.y) <= hitR;
       if (near(textRotatePoint(quad))) {
@@ -3716,6 +3777,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         textHandleDrag = {
           kind: 'width',
           origin: { x: base.x, y: base.y },
+          pad: TEXT_BOX_PAD_PX / viewportState.scale, // grabbed that far right of the text
           ux: Math.cos(base.rotation),
           uy: Math.sin(base.rotation),
           base,
@@ -3744,7 +3806,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         });
       } else if (d.kind === 'width') {
         // Project the pointer onto the local x-axis from the block origin → column width.
-        const w = (p.x - d.origin.x) * d.ux + (p.y - d.origin.y) * d.uy;
+        const w = (p.x - d.origin.x) * d.ux + (p.y - d.origin.y) * d.uy - d.pad;
         engine.previewTextObjectSpec({ ...base, boxWidth: Math.max(MIN_BOX_WIDTH, w) });
       } else {
         const l0 = Math.hypot(d.corner0.x - d.opp.x, d.corner0.y - d.opp.y) || 1;
@@ -5037,8 +5099,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!sel) return;
       const spec = engine.textObjectSpec(sel.layerId, sel.objIndex);
       if (!spec) return;
-      const quad = textObjectQuad(spec);
-      if (!quad) return;
+      const raw = textObjectQuad(spec);
+      if (!raw) return;
+      const quad = paddedTextQuad(raw);
       const topMid = {
         x: (quad.corners[0].x + quad.corners[1].x) / 2,
         y: (quad.corners[0].y + quad.corners[1].y) / 2,
