@@ -7,7 +7,7 @@ import { psdMetaOf } from '../engine/psd-meta';
 import { decodeHeightField } from '../engine/wet/height-codec';
 import { blobToBitmap } from './decode-image';
 import type { StoredNode } from './document-db';
-import { tilesToBitmap } from './tile-pixels';
+import { tilesToBitmap, tilesToTileBitmaps, tileUpload } from './tile-pixels';
 import { decodeFloatTile } from './tile-float';
 import { forEachPooled } from './tile-decode';
 import { composeHeightTiles } from './height-tiles';
@@ -22,12 +22,15 @@ import { composeHeightTiles } from './height-tiles';
 /** The image decoders, injectable so tests can run without a DOM. */
 export interface NodeDecoders {
   tilesToBitmap: typeof tilesToBitmap;
+  /** Per-tile bitmaps instead of one full-canvas bitmap (v0.215.11). When
+   *  absent (or switched off) the composed path is used. */
+  tilesToTileBitmaps?: typeof tilesToTileBitmaps;
   blobToBitmap: typeof blobToBitmap;
   decodeHeightField: typeof decodeHeightField;
   decodeFloatTile: typeof decodeFloatTile;
 }
 
-const browserDecoders: NodeDecoders = { tilesToBitmap, blobToBitmap, decodeHeightField, decodeFloatTile };
+const browserDecoders: NodeDecoders = { tilesToBitmap, tilesToTileBitmaps, blobToBitmap, decodeHeightField, decodeFloatTile };
 
 /** Which part of a layer could not be decoded. */
 export type DamagedPart = 'pixels' | 'mask' | 'relief' | 'off-canvas';
@@ -103,11 +106,23 @@ async function decodeLeaf(
     reported.add(part);
     onDamage?.({ id: n.id, name: n.name, part });
   };
+  // Per tile when the decoder offers it: memory follows painted area, not
+  // canvas size (v0.215.11). Pixels are identical to the composed path.
+  const perTile = tileUpload.enabled ? decoders.tilesToTileBitmaps : undefined;
+  const maskBitmapTiles =
+    n.maskTiles && perTile
+      ? await perTile(n.maskTiles, width, height, () => damaged('mask')).catch(() => {
+          damaged('mask');
+          return undefined;
+        })
+      : undefined;
   const maskBitmap = n.maskTiles
-    ? ((await decoders.tilesToBitmap(n.maskTiles, width, height, () => damaged('mask')).catch(() => {
-        damaged('mask');
-        return null;
-      })) ?? undefined)
+    ? perTile
+      ? undefined
+      : ((await decoders.tilesToBitmap(n.maskTiles, width, height, () => damaged('mask')).catch(() => {
+          damaged('mask');
+          return null;
+        })) ?? undefined)
     : n.maskPng
       ? await decoders.blobToBitmap(n.maskPng).catch(() => {
           damaged('mask');
@@ -119,7 +134,7 @@ async function decodeLeaf(
   );
   // Adjustment and fill layers carry no pixels — rebuild from the recipe,
   // but keep their mask: the serializer writes it like any layer's.
-  if (n.adjustmentKind) return { ...common, maskBitmap, maskTilePrime };
+  if (n.adjustmentKind) return { ...common, maskBitmap, maskBitmapTiles, maskTilePrime };
   // Impasto relief (v0.143.0+): decode the packed height PNG so thick-paint
   // lighting is rebuilt into the HeightRenderer on load.
   let heightField: Float32Array | undefined;
@@ -160,8 +175,15 @@ async function decodeLeaf(
     // decoded to their exact samples and uploaded over it. A layer may hold
     // both: an unchanged tile keeps the encoding it was saved in.
     const pngTiles = n.tiles.filter((t) => !t.fmt);
+    const bitmapTiles =
+      pngTiles.length > 0 && perTile
+        ? await perTile(pngTiles, width, height, () => damaged('pixels')).catch(() => {
+            damaged('pixels');
+            return undefined;
+          })
+        : undefined;
     const bitmap =
-      pngTiles.length === 0
+      pngTiles.length === 0 || perTile
         ? undefined
         : ((await decoders.tilesToBitmap(pngTiles, width, height, () => damaged('pixels')).catch(() => {
             damaged('pixels');
@@ -169,7 +191,7 @@ async function decodeLeaf(
           })) ?? undefined);
     const floatTiles = await decodeFloatTiles(n.tiles.filter((t) => t.fmt), decoders, () => damaged('pixels'));
     const tilePrime = n.tiles.filter((t): t is { key: number; hash: string; png: Blob; fmt?: 'f16' | 'f32' } => !!t.hash);
-    return { ...common, bitmap, floatTiles, maskBitmap, tilePrime, maskTilePrime, heightField, overflow };
+    return { ...common, bitmap, bitmapTiles, floatTiles, maskBitmap, maskBitmapTiles, tilePrime, maskTilePrime, heightField, overflow };
   }
   if (!n.png) return null;
   // A whole-layer PNG (older storage) that won't decode: keep the layer, empty,

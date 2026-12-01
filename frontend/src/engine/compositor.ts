@@ -17,7 +17,7 @@ import type { GradientShape, ResolvedStop } from '../utils/gradient';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
 import { needsBackdrop, StyleRenderer } from './styles/style-renderer';
 import { aboveFlattenable, cacheSplit, rangeHolds } from './layer-cache';
-import { partialComposite, planStage, stageSize, treeIsPixelLocal, treeUsesViewRotation, type StageFrame } from './partial-composite';
+import { partialComposite, planStage, stageSize, treeReach, treeUsesViewRotation, type StageFrame } from './partial-composite';
 import type { Rect } from './history/history';
 import { BLEND_GLSL, BLEND_MODE_INDEX, DISSOLVE_INDEX } from './renderer/blend-glsl';
 import { hasActiveStyles, type LayerStyles } from './styles/layer-styles';
@@ -892,7 +892,7 @@ export class Compositor {
    *  modes, alpha lock, styles · maskScratch: masks · knockoutBg: knockout ·
    *  maskPreview: painting a mask.
    */
-  private readonly scratch: Record<'family' | 'backdrop' | 'content' | 'maskScratch' | 'knockoutBg' | 'maskPreview', LazyTarget>;
+  private readonly scratch: Record<'family' | 'backdrop' | 'content' | 'maskScratch' | 'knockoutBg' | 'maskPreview' | 'work', LazyTarget>;
   /** Draws tiled layers (layer-surface.ts) without making them dense. */
   private readonly tiles: TileMaterializer;
   private get familyTexture(): WebGLTexture | null { return this.scratch.family.get()?.texture ?? null; }
@@ -914,6 +914,9 @@ export class Compositor {
     this.scratch = {
       family: new LazyTarget(gl, at), backdrop: new LazyTarget(gl, at), content: new LazyTarget(gl, at),
       maskScratch: new LazyTarget(gl, at), knockoutBg: new LazyTarget(gl, at), maskPreview: new LazyTarget(gl, at),
+      // A partial frame over neighbour-reading passes composites a grown box
+      // here, then copies only the exact inner box to the stage (v0.215.9).
+      work: new LazyTarget(gl, at),
     };
     this.tiles = new TileMaterializer(gl, () => this.docPx);
     this.program = createProgram(gl, VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
@@ -1104,25 +1107,38 @@ export class Compositor {
       const stageTarget = { fbo: this.stageFramebuffer, matrix: DOC_SPACE_MATRIX };
       const plan = this.planStageFor(doc, renderDoc, stroke, frame, superSample);
       const box = plan.kind === 'box' ? plan.box : null;
+      // Neighbour-reading passes (a blur layer, styles): composite the box
+      // grown by their reach into the work target; only the inner box, whose
+      // every input was inside the grown one, is exact and reaches the stage.
+      const work = plan.kind === 'box' && plan.work ? this.scratch.work.get() : null;
+      const workBox = plan.kind === 'box' ? plan.work : undefined;
+      const drawTarget = work && workBox ? { fbo: work.framebuffer, matrix: DOC_SPACE_MATRIX } : stageTarget;
+      const scissorBox = work && workBox ? workBox : box;
       if (plan.kind === 'reuse') {
         partialComposite.reused++;
       } else {
-        if (box) {
+        if (box && scissorBox) {
           // Every pass below — draws, clears, blits — stays inside the box; the
           // stage outside it keeps the last frame's (still correct) picture.
           gl.enable(gl.SCISSOR_TEST);
-          gl.scissor(box.x, box.y, box.width, box.height);
+          gl.scissor(scissorBox.x, scissorBox.y, scissorBox.width, scissorBox.height);
           this.partialFrame = true;
           this.partialAborted = false;
         }
         try {
-          this.bindTarget(stageTarget, renderDoc);
+          this.bindTarget(drawTarget, renderDoc);
           gl.clearColor(0, 0, 0, 0);
           gl.clear(gl.COLOR_BUFFER_BIT);
-          this.compositeDoc(stageTarget, renderDoc, stroke, true);
+          this.compositeDoc(drawTarget, renderDoc, stroke, true);
         } finally {
           if (box) gl.disable(gl.SCISSOR_TEST);
           this.partialFrame = false;
+        }
+        if (box && work && !this.partialAborted) {
+          gl.bindFramebuffer(gl.READ_FRAMEBUFFER, work.framebuffer);
+          gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.stageFramebuffer);
+          gl.blitFramebuffer(box.x, box.y, box.x + box.width, box.y + box.height, box.x, box.y, box.x + box.width, box.y + box.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         }
         if (box && this.partialAborted) {
           // A layer cache needed rebuilding: that is a whole-document job.
@@ -2043,6 +2059,20 @@ export class Compositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  /** Which cache cachesCurrent() found stale (diagnostics). */
+  private cacheMissWhy(nodes: LayerNode[], split: { start: number; end: number }, doc: Size): string {
+    const c = this.belowCache;
+    if (split.start > 0) {
+      if (!c || c.w !== doc.width || c.h !== doc.height) return 'below cache missing';
+      if (rangeHolds(nodes, 0, split.start, this.cacheDirty)) return 'below cache dirty';
+      if (c.key !== this.rangeKey(nodes, 0, split.start, doc)) return 'below cache key';
+    }
+    const a = this.aboveCache;
+    if (!a || a.w !== doc.width || a.h !== doc.height) return 'above cache missing';
+    if (rangeHolds(nodes, split.end, nodes.length, this.cacheDirty)) return 'above cache dirty';
+    return 'above cache key';
+  }
+
   /** Would compositeCached() draw both cached ranges from their caches as
    *  they stand, rebuilding neither? */
   private cachesCurrent(nodes: LayerNode[], split: { start: number; end: number }, doc: Size): boolean {
@@ -2083,16 +2113,23 @@ export class Compositor {
 
   /** This frame's stage plan (partial-composite.ts `planStage`). */
   private planStageFor(doc: PaintDocument, renderDoc: Size, stroke: ActiveStrokeState | undefined, frame: StageFrame | null, ss: number) {
+    const sigNow = this.stageSignature(doc, renderDoc, stroke);
     const same =
       !!frame?.unchanged && !this.animPreview && this.stageReusable(doc, ss) &&
-      this.stageSig === this.stageSignature(doc, renderDoc, stroke);
+      this.stageSig === sigNow;
+    if (!same) {
+      const a = this.stageSig ?? '', b = sigNow;
+      let i = 0;
+      while (i < a.length && a[i] === b[i]) i++;
+      partialComposite.lastSame = !frame?.unchanged ? 'engine: changed' : !this.stageReusable(doc, ss) ? 'stage not reusable' : `sig differs at ${i}: ${a.slice(Math.max(0, i - 20), i + 40)} → ${b.slice(Math.max(0, i - 20), i + 40)}`;
+    }
     return planStage({
       enabled: partialComposite.enabled && !!frame && !this.animPreview,
       same,
       valid: same ? this.stageValid : null,
       visible: frame?.visible ?? null,
       damage: frame?.damage ?? null,
-      local: treeIsPixelLocal(doc.layers, stroke?.layerId ?? '', !!stroke?.maskTarget),
+      reach: treeReach(doc.layers, stroke?.layerId ?? '', !!stroke?.maskTarget),
       doc,
       ss,
       pad: PARTIAL_PAD,
@@ -2124,6 +2161,7 @@ export class Compositor {
     if (this.partialFrame && !this.cachesCurrent(nodes, split, doc)) {
       // Rebuilding a cache under the scissor would store half a picture.
       this.partialAborted = true;
+      partialComposite.lastPlan = `aborted: ${this.cacheMissWhy(nodes, split, doc)}`;
       return true;
     }
     let aboveSeen = false;

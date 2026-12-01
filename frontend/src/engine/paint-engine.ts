@@ -40,6 +40,8 @@ import { createLayerRegionEntry, createTileSnapshotEntry, History } from './hist
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
 import { assertAllocated, canvasTextureBytes, FIXED_CANVAS_TARGETS } from './memory-budget';
 import { LazyTarget } from './renderer/lazy-target';
+import { copyBytes, copyRegion, fenceDone, freeCopy, takeCopy } from './history/async-readback';
+import { createDeferredSnapshot, type DeferredSnapshot } from './history/deferred-snapshot';
 import { atlasFor, colorSurface, hasMask, maskSurface, resetAtlas, sparseLayers } from './layer-surface';
 import { debugHooks } from './debug-hooks';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
@@ -88,6 +90,10 @@ const WARP_N = 4;
 const IDLE_RELEASE_MS = 10_000;
 /** Layer surfaces packed into tiles per idle check (packIdleLayers). */
 const PACKS_PER_TICK = 4;
+/** Stroke snapshots allowed to wait for idle before the oldest settle at once. */
+const MAX_PENDING_SNAPSHOTS = 6;
+/** ...or once their GPU copies hold more than this. */
+const MAX_PENDING_SNAPSHOT_BYTES = 256 * 1024 * 1024;
 const WARP_GRID = 12;
 
 /** Normalize legacy singular `text` and current `texts[]` to an array (or undefined). */
@@ -205,6 +211,11 @@ export interface InitialNode {
   floatTiles?: Array<{ key: number; pixels: Float32Array | Uint16Array }>;
   /** Non-destructive mask bitmap (grayscale coverage); rebuilt into the mask FBO. */
   maskBitmap?: ImageBitmap;
+  /** The colour as per-tile bitmaps (256² tile keys) instead of `bitmap`:
+   *  opening holds only painted tiles, never a full-canvas image (v0.215.11). */
+  bitmapTiles?: Array<{ key: number; bitmap: ImageBitmap }>;
+  /** The mask as per-tile bitmaps instead of `maskBitmap`. */
+  maskBitmapTiles?: Array<{ key: number; bitmap: ImageBitmap }>;
   /** Mask effect on/off without deleting it. Absent/true = enabled, matching the
    *  compositor's `maskEnabled !== false`, so only a deliberately disabled mask
    *  needs storing. Additive — an older reader ignores the key. */
@@ -1285,27 +1296,35 @@ export class PaintEngine {
       if (carveId) this.heightRenderer.eraseCoverage(carveId, flattenSource, opacity, rect);
     };
 
-    let entry: HistoryEntry;
-    if (tileRects.length > 0 && tileArea < rect.width * rect.height * 0.75) {
-      const befores = tileRects.map((r) => this.readLayerRegion(layer, r, maskTarget));
-      flatten();
-      const tiles: TileSnapshot[] = tileRects.map((r, i) => ({
-        rect: r,
-        before: befores[i],
-        after: this.readLayerRegion(layer, r, maskTarget),
-      }));
-      entry = createTileSnapshotEntry(
-        this.gl, layer, tiles, this.historyReader(layer, maskTarget), () => this.contentChanged(), maskTarget,
-      );
-    } else {
-      const before = this.readLayerRegion(layer, rect, maskTarget);
-      flatten();
-      const after = this.readLayerRegion(layer, rect, maskTarget);
-      entry = createLayerRegionEntry(
-        this.gl, layer, rect, before, after, this.historyReader(layer, maskTarget),
-        () => this.contentChanged(), maskTarget,
-      );
-    }
+    // Undo snapshot: the touched tiles (or the whole rect when tiles cover
+    // most of it), before and after the flatten, copied GPU to GPU (round 42
+    // #2): reading them back here blocked the stroke's last frame for
+    // 15–115 ms on a 4K 16-bit drawing. The readback happens when the editor
+    // is idle (settleSnapshots), or at once on undo/redo.
+    const rects = tileRects.length > 0 && tileArea < rect.width * rect.height * 0.75 ? tileRects : [rect];
+    const gl = this.gl;
+    const fbo = maskTarget ? layer.maskFramebuffer! : layer.framebuffer;
+    const befores = rects.map((r) => copyRegion(gl, fbo, r));
+    flatten();
+    const afters = rects.map((r) => copyRegion(gl, fbo, r));
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const reader = this.historyReader(layer, maskTarget);
+    const snapshot = createDeferredSnapshot({
+      ready: () => !fence || fenceDone(gl, fence),
+      take: (): TileSnapshot[] => rects.map((r, i) => ({ rect: r, before: takeCopy(gl, befores[i]), after: takeCopy(gl, afters[i]) })),
+      build: (tiles) => createTileSnapshotEntry(gl, layer, tiles, reader, () => this.contentChanged(), maskTarget),
+      release: () => {
+        if (this.contextLost) return; // the lost context took them
+        for (const c of befores) freeCopy(gl, c);
+        for (const c of afters) freeCopy(gl, c);
+        if (fence) gl.deleteSync(fence);
+      },
+    });
+    this.pendingSnapshots.push(snapshot);
+    this.pendingSnapshotBytes.set(snapshot, [...befores, ...afters].reduce((n, c) => n + copyBytes(gl, c), 0));
+    this.settleSnapshots(false);
+    let entry: HistoryEntry = snapshot;
     if (carveId) entry = this.withHeightRegionHistory(entry, carveId, rect, heightBefore);
     else if (laid) entry = this.withHeightRegionHistory(entry, layerId, laid.rect, laid.before);
     this.history.push(entry);
@@ -2568,7 +2587,9 @@ export class PaintEngine {
       else this.heightRenderer.release(layerId);
     };
     return {
-      bytes: base.bytes + ((heightBefore?.length ?? 0) + (heightAfter?.length ?? 0)) * 4,
+      get bytes() {
+        return base.bytes + ((heightBefore?.length ?? 0) + (heightAfter?.length ?? 0)) * 4;
+      },
       undo: () => {
         base.undo();
         restore(heightBefore);
@@ -2608,7 +2629,9 @@ export class PaintEngine {
       this.heightRenderer.uploadFieldRegion(layerId, rect, r);
     };
     return {
-      bytes: base.bytes + (heightBefore.length + heightAfter.length) * 4,
+      get bytes() {
+        return base.bytes + (heightBefore.length + heightAfter.length) * 4;
+      },
       undo: () => {
         base.undo();
         restore(heightBefore);
@@ -2735,7 +2758,9 @@ export class PaintEngine {
     const after = this.readLayerRegion(layer, this.fullRect());
     const entry = this.buildRegionEntry(layer, this.fullRect(), target.before, after);
     this.history.push({
-      bytes: entry.bytes,
+      get bytes() {
+        return entry.bytes;
+      },
       undo: () => {
         entry.undo();
         layer.texts = prevTexts;
@@ -2765,7 +2790,9 @@ export class PaintEngine {
     const after = this.readLayerRegion(layer, this.fullRect());
     const entry = this.buildRegionEntry(layer, this.fullRect(), target.before, after);
     this.history.push({
-      bytes: entry.bytes,
+      get bytes() {
+        return entry.bytes;
+      },
       undo: () => {
         entry.undo();
         layer.paths = prevPaths;
@@ -3015,7 +3042,9 @@ export class PaintEngine {
     layer.overflow = after;
     if (before === after) return base;
     return {
-      bytes: base.bytes + overflowBytes(before) + overflowBytes(after),
+      get bytes() {
+        return base.bytes + overflowBytes(before) + overflowBytes(after);
+      },
       undo: () => {
         base.undo();
         layer.overflow = before;
@@ -5416,7 +5445,9 @@ export class PaintEngine {
       this.layersChanged();
     }
     this.history.push({
-      bytes: entry.bytes,
+      get bytes() {
+        return entry.bytes;
+      },
       undo: () => {
         entry.undo();
         if (prevTexts || prevPaths) {
@@ -8440,6 +8471,45 @@ export class PaintEngine {
   // 4c-1: the machinery and these hooks only. Nothing packs a layer on its own
   // yet, so the app behaves exactly as before.
 
+  /** Stroke undo snapshots whose pixels are still on their way (round 42 #2). */
+  private pendingSnapshots: DeferredSnapshot[] = [];
+  /** GPU bytes each pending snapshot's copies hold. */
+  private pendingSnapshotBytes = new WeakMap<DeferredSnapshot, number>();
+
+  /**
+   * Settle pending stroke snapshots whose copies the GPU has finished: read
+   * them back and build their undo data (CPU work: pixel deltas), one per idle
+   * tick and never mid-interaction, so a stroke in progress never pays for the
+   * previous one, unless more than
+   * MAX_PENDING_SNAPSHOTS are waiting: then the oldest settle at once, so GPU
+   * buffers cannot pile up. True while any remain.
+   */
+  private settleSnapshots(idle: boolean): boolean {
+    if (this.contextLost) {
+      this.pendingSnapshots = [];
+      return false;
+    }
+    let settled = false;
+    const gpu = () => this.pendingSnapshots.reduce((n, s) => n + (this.pendingSnapshotBytes.get(s) ?? 0), 0);
+    while (this.pendingSnapshots.length > 1 && (this.pendingSnapshots.length > MAX_PENDING_SNAPSHOTS || gpu() > MAX_PENDING_SNAPSHOT_BYTES)) {
+      this.pendingSnapshots.shift()!.settle(true);
+      settled = true;
+    }
+    if (idle && !this.interactionActive) {
+      // One per idle tick: settling a big stroke (read back two large regions,
+      // compute deltas) can take tens of ms, and the pen may come down any time.
+      this.pendingSnapshots = this.pendingSnapshots.filter((s) => !s.settled);
+      const next = this.pendingSnapshots[0];
+      if (next && next.settle(false)) {
+        this.pendingSnapshots.shift();
+        settled = true;
+      }
+    }
+    if (settled) this.history.rebalance();
+    if (this.pendingSnapshots.length) this.scheduleIdleRelease();
+    return this.pendingSnapshots.length > 0;
+  }
+
   /** When each layer's pixels last changed (contentChanged with a layer). */
   private layerTouched = new Map<string, number>();
   /** When a change of unknown extent last touched every layer. */
@@ -8543,7 +8613,8 @@ export class PaintEngine {
       if (this.contextLost || this.isDisposed) return;
       const now = performance.now();
       const packing = this.packIdleLayers(now);
-      let pending = this.compositor.releaseIdle(now, IDLE_RELEASE_MS) || packing;
+      const snapshots = this.settleSnapshots(true);
+      let pending = this.compositor.releaseIdle(now, IDLE_RELEASE_MS) || packing || snapshots;
       this.scratchTarget.releaseIfIdle(now, IDLE_RELEASE_MS);
       if (this.tailPreview && !this.activeStroke && now - this.tailPreviewUsed > IDLE_RELEASE_MS) this.dropTailPreview();
       pending = pending || this.scratchTarget.allocated || this.tailPreview !== null;
@@ -9240,6 +9311,19 @@ export class PaintEngine {
         // Saved pixels are 8-bit sRGB PNG; scene-linear docs decode to linear.
         this.compositor.linearizeUpload(layer.framebuffer, this.doc.width, this.doc.height);
       }
+      if (s.bitmapTiles && s.bitmapTiles.length > 0) {
+        // The same upload, tile by tile (v0.215.11): identical pixels, no
+        // full-canvas image. Untouched areas stay the new layer's transparent.
+        gl.bindTexture(gl.TEXTURE_2D, layer.texture);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        for (const t of s.bitmapTiles) {
+          const r = tileKeyToRect(t.key, this.doc.width, this.doc.height);
+          if (r) gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, gl.RGBA, colorFormatOf(gl).type, t.bitmap);
+        }
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        this.compositor.linearizeUpload(layer.framebuffer, this.doc.width, this.doc.height);
+      }
       // After the linearize, which must not touch them: these are already
       // exactly what the texture holds.
       if (s.floatTiles && s.floatTiles.length > 0) this.uploadFloatTiles(layer, s.floatTiles);
@@ -9254,6 +9338,19 @@ export class PaintEngine {
         layer.maskTexture = tex;
         layer.maskFramebuffer = fbo;
         // A mask the artist switched OFF must come back off; absent = on.
+        layer.maskEnabled = s.maskEnabled;
+      } else if (s.maskBitmapTiles && s.maskBitmapTiles.length > 0) {
+        // Per tile (v0.215.11); a stored mask keeps every tile, so this covers it.
+        const tex = createTexture(gl, this.doc.width, this.doc.height);
+        const fbo = createFramebuffer(gl, tex);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        for (const t of s.maskBitmapTiles) {
+          const r = tileKeyToRect(t.key, this.doc.width, this.doc.height);
+          if (r) gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, r.y, gl.RGBA, colorFormatOf(gl).type, t.bitmap);
+        }
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        layer.maskTexture = tex;
+        layer.maskFramebuffer = fbo;
         layer.maskEnabled = s.maskEnabled;
       }
       if (s.overflow && !layer.adjustmentKind && !isTextLayer(layer) && !isPathLayer(layer)) {

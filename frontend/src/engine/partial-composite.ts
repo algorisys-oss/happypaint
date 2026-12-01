@@ -20,9 +20,9 @@
  * textures that would hold stale pixels outside the scissor), so a document
  * with any of them visible keeps the full composite.
  */
-import { hasActiveStyles } from './styles/layer-styles';
+import { activeEffects, hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 import { activeFilters, isGroup, type LayerNode } from './layer';
-import type { AdjustmentKind } from './adjustments/adjustment-renderer';
+import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
 import type { Rect } from './history/history';
 
 /** Adjustment kinds whose output at a pixel depends only on the input there. */
@@ -52,6 +52,57 @@ export function treeIsPixelLocal(nodes: LayerNode[], strokeLayerId: string, mask
     if (maskTarget && n.id === strokeLayerId && (n.maskFeather ?? 0) > 0) return false;
   }
   return true;
+}
+
+/**
+ * How far (doc px) the pixels a frame recomputes can read from (v0.215.9):
+ * 0 for a pixel-local stack, Infinity when unbounded. Summed down the stack,
+ * since a blur over a blur reads the first one's output. Only per-frame work
+ * counts: smart filters and feathered masks are cached whole (built with the
+ * scissor off) and then sampled pixel for pixel, so they add nothing. A
+ * partial frame composites a box grown by this much into a work target and
+ * keeps only the inner box (Compositor.render).
+ */
+export function treeReach(nodes: LayerNode[], strokeLayerId: string, maskTarget: boolean): number {
+  let reach = 0;
+  for (const n of nodes) {
+    if (!n.visible) continue;
+    if (isGroup(n)) {
+      if (hasActiveStyles(n.styles)) return Infinity; // built from the group's own per-frame composite
+      reach += treeReach(n.children, strokeLayerId, maskTarget);
+      continue;
+    }
+    if (hasActiveStyles(n.styles)) reach += stylesReach(n.styles);
+    if (n.adjustmentKind && !LOCAL_ADJUSTMENTS.has(n.adjustmentKind)) reach += adjustmentReach(n.adjustmentKind, n.adjustmentParams);
+    if (maskTarget && n.id === strokeLayerId && (n.maskFeather ?? 0) > 0) return Infinity;
+    if (reach === Infinity) return Infinity;
+  }
+  return reach;
+}
+
+/** Reach of a spatial adjustment kind (its shader footprint, both passes). */
+function adjustmentReach(kind: AdjustmentKind, params: AdjustmentParams | undefined): number {
+  const p = params ?? {};
+  switch (kind) {
+    case 'gaussian-blur':
+      return 2 * Math.max(1, p.radius ?? 0) + 4; // horizontal then vertical, ±radius each
+    case 'motion-blur':
+      return Math.max(1, p.distance ?? 0) + 4;
+    case 'sharpen':
+      return 10; // a fixed radius-2 blur, two passes
+    default:
+      return Infinity;
+  }
+}
+
+/** Reach of a paint layer's styles: its largest effect's extent. */
+function stylesReach(styles: LayerStyles | undefined): number {
+  let r = 0;
+  for (const e of activeEffects(styles)) {
+    const x = e as { distance?: number; size?: number };
+    r = Math.max(r, (x.distance ?? 0) + (x.size ?? 0));
+  }
+  return r + 4;
 }
 
 /**
@@ -130,7 +181,7 @@ export type StagePlan =
   | { kind: 'full' }
   /** Composite inside `box` (render px). `valid` (doc px) is where the stage
    *  is current afterwards; null keeps the area it already had. */
-  | { kind: 'box'; box: Rect; valid: Rect | null };
+  | { kind: 'box'; box: Rect; valid: Rect | null; work?: Rect };
 
 /**
  * Plan a frame's stage composite (v0.215.2). The stage only has to be current
@@ -147,24 +198,44 @@ export function planStage(p: {
   valid: Rect | null;
   visible: Rect | null;
   damage: Rect | null;
-  local: boolean;
+  /** treeReach: 0 = pixel-local, Infinity = unbounded. */
+  reach: number;
   doc: { width: number; height: number };
   ss: number;
   pad: number;
 }): StagePlan {
-  if (!p.enabled) return { kind: 'full' };
+  const why = (w: string) => { partialComposite.lastPlan = w; };
+  if (!p.enabled) { why('full: off'); return { kind: 'full' }; }
   const render = { width: p.doc.width * p.ss, height: p.doc.height * p.ss };
   const need = p.visible ? scissorRect(p.visible, 1, p.doc, p.pad) : { x: 0, y: 0, ...p.doc };
-  if (!need) return { kind: p.same ? 'reuse' : 'full' }; // nothing of the document on screen
-  if (p.same && p.valid && contains(p.valid, need)) {
-    if (!p.damage) return { kind: 'reuse' };
-    if (!p.local) return { kind: 'full' };
-    const box = scissorRect(p.damage, p.ss, render, p.pad);
-    return box ? { kind: 'box', box, valid: null } : { kind: 'reuse' };
+  if (!need) { why('nothing on screen'); return { kind: p.same ? 'reuse' : 'full' }; }
+  const covered = p.same && p.valid && contains(p.valid, need);
+  if (covered && !p.damage) { why('reuse'); return { kind: 'reuse' }; }
+  // Neighbour-reading passes: bounded only at the document's own resolution.
+  if (p.reach === Infinity || (p.reach > 0 && p.ss !== 1)) {
+    partialComposite.lastPlan = p.reach === Infinity ? 'full: unbounded reach' : 'full: reach at ss≠1';
+    return { kind: 'full' };
   }
-  if (!p.local) return { kind: 'full' };
-  if (need.width >= p.doc.width && need.height >= p.doc.height) return { kind: 'full' };
-  return { kind: 'box', box: scissorRect(need, p.ss, render, 0)!, valid: need };
+  const grow = (box: Rect): Rect | undefined => (p.reach > 0 ? scissorRect(box, 1, render, p.reach) ?? undefined : undefined);
+  const plan = (box: Rect, valid: Rect | null): StagePlan => {
+    const work = grow(box);
+    // A work box over most of the canvas saves little: composite it all.
+    if (work && work.width * work.height > 0.6 * render.width * render.height) {
+      partialComposite.lastPlan = 'full: work box too large';
+      return { kind: 'full' };
+    }
+    partialComposite.lastPlan = work ? 'box+work' : 'box';
+    return work ? { kind: 'box', box, valid, work } : { kind: 'box', box, valid };
+  };
+  if (covered) {
+    // A neighbour-reading pass spreads the stroke's change outward by its
+    // reach: the stage changes over the damage grown by it (and computing that
+    // needs inputs grown by it again: the work box).
+    const box = scissorRect(p.damage!, p.ss, render, p.pad + p.reach);
+    return box ? plan(box, null) : { kind: 'reuse' };
+  }
+  if (need.width >= p.doc.width && need.height >= p.doc.height) { why(`full: whole document visible (same=${p.same})`); return { kind: 'full' }; }
+  return plan(scissorRect(need, p.ss, render, 0)!, need);
 }
 
 function contains(outer: Rect, inner: Rect): boolean {
@@ -192,4 +263,8 @@ export const partialComposite = {
   reused: 0,
   /** Stage composites of the whole document. */
   full: 0,
+  /** Why the last planned frame was what it was (diagnostics). */
+  lastPlan: '',
+  /** Why the last frame did not count as unchanged (diagnostics). */
+  lastSame: '',
 };

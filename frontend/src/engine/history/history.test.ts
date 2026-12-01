@@ -223,3 +223,44 @@ describe('History.transact', () => {
     expect(h.bytes).toBe(2);
   });
 });
+
+describe('History with entries whose size is known later (deferred snapshots)', () => {
+  /** An entry whose `bytes` is 0 until it "settles". */
+  function lateEntry(final: number) {
+    let settled = false;
+    return { e: { get bytes() { return settled ? final : 0; }, undo() {}, redo() {} } as HistoryEntry, settle: () => { settled = true; } };
+  }
+
+  test('the byte total follows an entry that settles after it was pushed', () => {
+    const h = new History(undefined, 100);
+    const a = lateEntry(40);
+    h.push(a.e);
+    expect(h.bytes).toBe(0);
+    a.settle();
+    expect(h.bytes).toBe(40);
+  });
+
+  test('rebalance() applies the budget once sizes are known, never dropping the latest', () => {
+    const h = new History(undefined, 100);
+    const old = lateEntry(60);
+    const mid = lateEntry(30);
+    const late = lateEntry(50);
+    h.push(old.e); h.push(mid.e); h.push(late.e);
+    old.settle(); mid.settle(); late.settle(); // 140 > 100
+    h.rebalance();
+    expect(h.bytes).toBe(80); // the oldest went
+    const big = lateEntry(500);
+    h.push(big.e);
+    big.settle();
+    h.rebalance();
+    expect(h.bytes).toBe(500); // only the latest is left, even over budget
+  });
+
+  test('a pending (0-byte) entry does not push older steps out early', () => {
+    const h = new History(undefined, 100);
+    const a = lateEntry(90);
+    h.push(a.e); a.settle();
+    h.push(lateEntry(90).e); // still pending: 0 bytes
+    expect(h.bytes).toBe(90);
+  });
+});

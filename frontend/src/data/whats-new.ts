@@ -23,6 +23,30 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.11',
+    date: '2026-12-01',
+    title: 'Big drawings open with far less memory',
+    items: [
+      'Opening a drawing no longer builds a full-size picture of every layer first. A 50-layer 4K drawing needed about 2.9 GB for that; now about 220 MB, with exactly the same pixels.',
+    ],
+  },
+  {
+    version: '0.215.10',
+    date: '2026-12-01',
+    title: 'No pause at the end of a stroke',
+    items: [
+      'Lifting the pen no longer freezes the canvas for a moment on big drawings. On a 4K 16-bit drawing a large stroke used to stall about 100 ms as it ended; now about 2 ms. Undo works exactly as before.',
+    ],
+  },
+  {
+    version: '0.215.9',
+    date: '2026-12-01',
+    title: 'Smooth painting with blur, sharpen and styled layers',
+    items: [
+      'Painting stays fast when a blur or sharpen adjustment layer, a layer style, a smart filter or a feathered mask is visible. Before, such a layer made the whole drawing redraw on every frame; now only the area your stroke can affect is redrawn, with the same picture.',
+    ],
+  },
+  {
     version: '0.215.8',
     date: '2026-12-01',
     title: 'Feathered masks stay right after zooming in',

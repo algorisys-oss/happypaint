@@ -14,8 +14,10 @@ import { applyDelta, coversAll, encodeDelta, wholeDelta } from './pixel-delta';
  */
 
 export interface HistoryEntry {
-  /** Approximate retained bytes, for budget eviction. */
-  bytes: number;
+  /** Approximate retained bytes, for budget eviction. May grow after the
+   *  entry is pushed (a deferred stroke snapshot is 0 until its pixels arrive);
+   *  the stack reads it live and `rebalance()` re-applies the budget. */
+  readonly bytes: number;
   undo(): void;
   redo(): void;
 }
@@ -37,7 +39,6 @@ function clampEntries(n: number): number {
 export class History {
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
-  private totalBytes = 0;
   private maxEntries: number;
   /** Depth of nested `transact` calls; entries collect in `pending` above 0. */
   private txDepth = 0;
@@ -85,7 +86,18 @@ export class History {
 
   /** Approximate bytes retained by both stacks (diagnostics / tests). */
   get bytes(): number {
-    return this.totalBytes;
+    let n = 0;
+    for (const e of this.undoStack) n += e.bytes;
+    for (const e of this.redoStack) n += e.bytes;
+    return n;
+  }
+
+  /** Re-apply the budget after an entry's size became known (a deferred
+   *  snapshot settled). */
+  rebalance(): void {
+    const before = this.undoStack.length;
+    this.evict();
+    if (this.undoStack.length !== before) this.onChange?.();
   }
 
   push(entry: HistoryEntry): void {
@@ -94,9 +106,7 @@ export class History {
       return;
     }
     this.undoStack.push(entry);
-    this.totalBytes += entry.bytes;
     // A new edit invalidates the redo branch.
-    for (const e of this.redoStack) this.totalBytes -= e.bytes;
     this.redoStack = [];
     this.evict();
     this.onChange?.();
@@ -132,11 +142,10 @@ export class History {
   private evict(): void {
     while (
       this.undoStack.length > 1 &&
-      (this.totalBytes > this.maxBytes || this.undoStack.length > this.maxEntries)
+      (this.bytes > this.maxBytes || this.undoStack.length > this.maxEntries)
     ) {
       if (this.undoStack.length <= this.maxEntries) this.evictedForMemory = true;
-      const evicted = this.undoStack.shift()!;
-      this.totalBytes -= evicted.bytes;
+      this.undoStack.shift();
     }
   }
 
@@ -161,7 +170,6 @@ export class History {
     this.redoStack = [];
     this.pending = [];
     this.txDepth = 0;
-    this.totalBytes = 0;
     this.evictedForMemory = false;
     this.onChange?.();
   }
@@ -170,7 +178,9 @@ export class History {
 /** Several entries as one step: undo newest-first, redo in push order. */
 function compoundEntry(children: HistoryEntry[]): HistoryEntry {
   return {
-    bytes: children.reduce((n, e) => n + e.bytes, 0),
+    get bytes() {
+      return children.reduce((n, e) => n + e.bytes, 0);
+    },
     undo: () => {
       for (let i = children.length - 1; i >= 0; i -= 1) children[i].undo();
     },

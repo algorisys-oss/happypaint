@@ -209,3 +209,48 @@ describe('decodeStoredNode: float tiles (review F07)', () => {
     expect(damage).toEqual(['off-canvas']);
   });
 });
+
+describe('decodeStoredNode: per-tile opening (v0.215.11)', () => {
+  const tiled = () => {
+    const d = fakeDecoders();
+    d.tilesToTileBitmaps = async (tiles, _w, _h, onTileFailed) => {
+      d.calls.push(`pertile:${tiles.length}`);
+      return tiles.filter((t) => {
+        if (String(t.key) === '1') { onTileFailed?.(t.key); return false; }
+        return true;
+      }).map((t) => ({ key: t.key, bitmap: bitmapOf(`tile:${t.key}`) }));
+    };
+    return d;
+  };
+
+  test('colour and mask arrive as per-tile bitmaps, never a full-canvas one', async () => {
+    const d = tiled();
+    const out = await decodeStoredNode(base({ tiles: [tile(0), tile(2)], maskTiles: [tile(0), tile(2)] }), 512, 512, d);
+    expect(out?.bitmap).toBeUndefined();
+    expect(out?.maskBitmap).toBeUndefined();
+    expect(out?.bitmapTiles?.map((t) => t.key)).toEqual([0, 2]);
+    expect(out?.maskBitmapTiles?.map((t) => t.key)).toEqual([0, 2]);
+    expect(d.calls.some((c) => c.startsWith('tiles:'))).toBe(false);
+  });
+
+  test('a tile that fails is reported once and the layer keeps the rest', async () => {
+    const d = tiled();
+    const log: string[] = [];
+    const out = await decodeStoredNode(base({ tiles: [tile(0), tile(1), tile(2)] }), 1024, 512, d, (x) => log.push(`${x.id}:${x.part}`));
+    expect(out?.bitmapTiles?.map((t) => t.key)).toEqual([0, 2]);
+    expect(log).toEqual(['L1:pixels']);
+  });
+
+  test('switched off, the composed path is used', async () => {
+    const { tileUpload } = await import('./tile-pixels');
+    const d = tiled();
+    tileUpload.enabled = false;
+    try {
+      const out = await decodeStoredNode(base({ tiles: [tile(0)] }), 64, 64, d);
+      expect(out?.bitmap).toBeDefined();
+      expect(out?.bitmapTiles).toBeUndefined();
+    } finally {
+      tileUpload.enabled = true;
+    }
+  });
+});
