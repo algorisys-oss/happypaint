@@ -310,6 +310,12 @@ Notes:
   (`publish-oss.sh` patches the scripts block); `beforeBuildCommand` needs it.
 - Dependencies install with `npm install` (no `bun.lock` in the mirror), the
   same as the web host.
+- A macOS job that ends **cancelled** after ~15 minutes with no steps, and the
+  annotation "The job was not acquired by Runner of type hosted even after
+  multiple attempts", never started: GitHub had no free macOS runner (seen on
+  v0.215.6 and v0.215.7). The other jobs are fine; `gh run rerun <id> -R
+  algorisys-oss/happypaint --failed` builds the missing one and then the
+  update manifest. Publish only once every job and the manifest succeeded.
 
 ## Icons
 

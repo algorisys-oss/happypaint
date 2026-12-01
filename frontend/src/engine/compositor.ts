@@ -1508,9 +1508,32 @@ export class Compositor {
   private ensureStyleField(layer: Layer, doc: Size): void {
     const s = layer.styles!;
     if (this.styler.fieldFresh(layer.id, s, doc.width, doc.height)) return;
-    const src = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
-    this.styler.updateField(layer.id, s, src, doc.width, doc.height);
+    this.unscissored(() => {
+      const src = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
+      this.styler.updateField(layer.id, s, src, doc.width, doc.height);
+    });
     this.restoreQuadState();
+  }
+
+  /**
+   * Run a cache build with the scissor test off. A partial composite
+   * (partial-composite.ts) runs under a scissor box, and a cache built inside
+   * one (a feathered mask's blur, smart-filter results, a style's field) would
+   * be stored drawn only inside the box, then reused everywhere: panning onto
+   * new ground showed a mask feathered only where the screen had been, and an
+   * export could carry it (fixed v0.215.8). The box is restored exactly.
+   */
+  private unscissored<T>(fn: () => T): T {
+    const gl = this.gl;
+    if (!gl.isEnabled(gl.SCISSOR_TEST)) return fn();
+    const box = gl.getParameter(gl.SCISSOR_BOX) as Int32Array;
+    gl.disable(gl.SCISSOR_TEST);
+    try {
+      return fn();
+    } finally {
+      gl.scissor(box[0], box[1], box[2], box[3]);
+      gl.enable(gl.SCISSOR_TEST);
+    }
   }
 
   /** `content` (masked) with the layer's styles drawn in, or `content` itself
@@ -1640,15 +1663,16 @@ export class Compositor {
     // Ping-pong so the LAST filter always writes into the cache: count back
     // from the end, alternating cache / scratch.
     let src: WebGLTexture = this.layerSource(layer);
-    filters.forEach((f, i) => {
+    const cache = c;
+    this.unscissored(() => filters.forEach((f, i) => {
       const toCache = (filters.length - 1 - i) % 2 === 0;
       this.adjust!.apply(
         f.kind, f.params,
-        src, toCache ? c!.framebuffer : scratch.framebuffer, doc, null,
+        src, toCache ? cache.framebuffer : scratch.framebuffer, doc, null,
         { dpi: this.adjustDpi, viewScale: this.toneViewScale },
       );
-      src = toCache ? c!.texture : scratch.texture;
-    });
+      src = toCache ? cache.texture : scratch.texture;
+    }));
     gl.bindVertexArray(this.vao);
     gl.useProgram(this.program);
     gl.enable(gl.BLEND);
@@ -1823,7 +1847,8 @@ export class Compositor {
       c = { texture, framebuffer: createFramebuffer(gl, texture), width: doc.width, height: doc.height, key: '', epoch: -1 };
       this.maskLookCache.set(layer.id, c);
     }
-    this.adjust.apply('gaussian-blur', { radius }, this.layerSource(layer, true), c.framebuffer, doc, null);
+    const cache = c;
+    this.unscissored(() => this.adjust!.apply('gaussian-blur', { radius }, this.layerSource(layer, true), cache.framebuffer, doc, null));
     gl.bindVertexArray(this.vao);
     gl.useProgram(this.program);
     gl.enable(gl.BLEND);

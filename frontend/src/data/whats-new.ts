@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.215.8',
+    date: '2026-12-01',
+    title: 'Feathered masks stay right after zooming in',
+    items: [
+      'Fixed: after an edit while zoomed in, a feathered layer mask could show a wrong soft edge on parts of the drawing panned into view, and an export made then could carry it. Your saved layers and masks were never changed.',
+    ],
+  },
+  {
     version: '0.215.7',
     date: '2026-11-30',
     title: 'Large drawings open without a memory spike',
