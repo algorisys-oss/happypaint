@@ -1,0 +1,128 @@
+import { describe, expect, test } from 'bun:test';
+import type { PathSpec } from '../engine/stroke/bezier-path';
+import { buildSvg, escapeXml, exportsAsPaths, gradientElement, hexColor, pathElement } from './svg-export';
+
+/**
+ * SVG export (docs/pro-vector-roadmap.md, I/O). What these pin: a plain
+ * vector shape is a real <path> with every stroke attribute; a brush stroke is
+ * not (its layer goes as pixels); layers keep their names, order, opacity,
+ * blend mode, visibility and mask; names are escaped; the file parses as XML.
+ */
+
+const square = { closed: true, anchors: [{ x: 0, y: 0, kind: 'corner' as const }, { x: 10, y: 0, kind: 'corner' as const }, { x: 10, y: 10, kind: 'corner' as const }] };
+const plain: PathSpec = {
+  subpaths: [square],
+  fill: { color: [1, 0, 0], opacity: 0.5 },
+  stroke: { kind: 'plain', brushId: 'b', size: 4, color: [0, 0, 0], opacity: 1, cap: 'butt', join: 'miter', miterLimit: 6, dash: [12, 8] },
+};
+
+describe('pathElement', () => {
+  test('a plain shape: d, fill, even-odd, every stroke attribute', () => {
+    expect(pathElement(plain)).toBe(
+      '<path d="M0 0 L10 0 L10 10 L0 0 Z" fill="#ff0000" fill-rule="evenodd" fill-opacity="0.5" stroke="#000000" stroke-width="4" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="6" stroke-dasharray="12 8"/>',
+    );
+  });
+
+  test('no fill is fill="none"; defaults are written, SVG defaults left out', () => {
+    const p = pathElement({ subpaths: [square], stroke: { kind: 'plain', brushId: 'b', size: 2, color: [0, 0, 1], opacity: 1 } });
+    expect(p).toContain('fill="none"');
+    expect(p).toContain('stroke-linecap="round" stroke-linejoin="round"');
+    expect(p).not.toContain('miterlimit');
+    expect(p).not.toContain('dasharray');
+  });
+
+  test('a brush stroke is not a path stroke; such a layer exports as pixels', () => {
+    const brush: PathSpec = { subpaths: [square], stroke: { brushId: 'b', size: 4, color: [0, 0, 0], opacity: 1 } };
+    expect(pathElement(brush)).not.toContain('stroke=');
+    expect(exportsAsPaths([plain])).toBe(true);
+    expect(exportsAsPaths([plain, brush])).toBe(false);
+    expect(exportsAsPaths([{ subpaths: [square], fill: { color: [0, 0, 0], opacity: 1 } }])).toBe(true);
+  });
+});
+
+describe('buildSvg', () => {
+  const svg = buildSvg({
+    width: 100,
+    height: 80,
+    nodes: [
+      { kind: 'image', name: 'Background', visible: true, opacity: 1, x: 0, y: 0, width: 100, height: 80, href: 'data:image/png;base64,AAA' },
+      {
+        kind: 'group',
+        name: 'Ink & "colour" <1>',
+        visible: true,
+        opacity: 0.8,
+        blendMode: 'multiply',
+        children: [{ kind: 'vector', name: 'Shapes', visible: false, opacity: 1, specs: [plain], maskHref: 'data:image/png;base64,MMM' }],
+      },
+      { kind: 'empty', name: 'Curves', visible: true, opacity: 1, blendMode: 'normal' },
+    ],
+  });
+
+  test('a document of the drawing’s size, layers in paint order', () => {
+    expect(svg).toContain('width="100" height="80" viewBox="0 0 100 80"');
+    expect(svg.indexOf('Background')).toBeLessThan(svg.indexOf('Shapes'));
+    expect(svg).toContain('<image x="0" y="0" width="100" height="80" href="data:image/png;base64,AAA"/>');
+  });
+
+  test('names escaped; opacity, blend, hidden and mask carried', () => {
+    expect(svg).toContain('inkscape:label="Ink &amp; &quot;colour&quot; &lt;1&gt;"');
+    expect(svg).toContain('opacity="0.8" style="mix-blend-mode:multiply"');
+    expect(svg).toContain('style="display:none" mask="url(#mask1)"');
+    expect(svg).toContain('<mask id="mask1" maskUnits="userSpaceOnUse"');
+    expect(svg).not.toContain('mix-blend-mode:normal');
+  });
+
+  test('every layer is an Inkscape layer with a unique id', () => {
+    const ids = [...svg.matchAll(/id="(layer\d+)"/g)].map((m) => m[1]);
+    expect(ids).toEqual(['layer1', 'layer2', 'layer3', 'layer4']);
+    expect((svg.match(/inkscape:groupmode="layer"/g) ?? []).length).toBe(4);
+  });
+
+  test('helpers', () => {
+    expect(hexColor([1, 0.5, 0])).toBe('#ff8000');
+    expect(escapeXml(`a<b>&"'`)).toBe('a&lt;b&gt;&amp;&quot;&apos;');
+  });
+});
+
+describe('gradient fills', () => {
+  const spec: PathSpec = {
+    subpaths: [{ closed: true, anchors: [{ x: 0, y: 0, kind: 'corner' }, { x: 10, y: 0, kind: 'corner' }, { x: 10, y: 10, kind: 'corner' }] }],
+    fill: {
+      color: [1, 0, 0],
+      opacity: 1,
+      gradient: {
+        kind: 'radial',
+        transform: { a: 5, b: 0, c: 0, d: 5, e: 5, f: 5 },
+        stops: [
+          { offset: 0, color: [1, 0, 0], opacity: 1 },
+          { offset: 1, color: [0, 0, 1], opacity: 0.5 },
+        ],
+      },
+    },
+  };
+
+  test('a gradient goes into <defs> and the path points at it', () => {
+    const svg = buildSvg({ width: 10, height: 10, nodes: [{ kind: 'vector', name: 'v', visible: true, opacity: 1, specs: [spec] }] });
+    expect(svg).toContain('<radialGradient id="gradient1" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="matrix(5 0 0 5 5 5)">');
+    expect(svg).toContain('<stop offset="1" stop-color="#0000ff" stop-opacity="0.5"/>');
+    expect(svg).toContain('fill="url(#gradient1)"');
+  });
+
+  test('without a defs sink, the first colour', () => {
+    expect(pathElement(spec)).toContain('fill="#ff0000"');
+  });
+});
+
+describe('gradient focal point and spread out', () => {
+  test('fx / fy and spreadMethod are written', () => {
+    const xml = gradientElement('g1', {
+      kind: 'radial',
+      transform: { a: 10, b: 0, c: 0, d: 10, e: 5, f: 5 },
+      stops: [{ offset: 0, color: [0, 0, 0], opacity: 1 }],
+      focal: { x: 0.25, y: -0.5 },
+      spread: 'repeat',
+    });
+    expect(xml).toContain('fx="0.25" fy="-0.5"');
+    expect(xml).toContain('spreadMethod="repeat"');
+  });
+});

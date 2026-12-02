@@ -1,3 +1,4 @@
+import type { SymbolLink } from '../vector/symbols';
 /**
  * bezier-path — pure cubic-bezier path geometry for the Pen / Path tool
  * (vector "object" layer kind #2, after Text). Phase 1: framework-agnostic
@@ -37,12 +38,36 @@ export interface Subpath {
   closed: boolean;
 }
 
-/** How a path's outline is stroked: a snapshot of the brush at commit time. */
+/** Line ends of a plain stroke (SVG `stroke-linecap`). */
+export type StrokeCap = 'butt' | 'round' | 'square';
+/** Corners of a plain stroke (SVG `stroke-linejoin`). */
+export type StrokeJoin = 'miter' | 'round' | 'bevel';
+
+/**
+ * How a path's outline is stroked. Two kinds (docs/pro-vector-roadmap.md):
+ * - `brush` (the default, and every path made before v0.218.0): a snapshot of
+ *   the brush at commit time, drawn through the brush engine — the textured
+ *   nib, the painterly look.
+ * - `plain`: an exact vector stroke — width, caps, joins, dashes — drawn by
+ *   `engine/vector/vector-paths.ts`, crisp at any zoom, as SVG and Illustrator
+ *   draw it. `brushId` is kept but unused.
+ */
 export interface PathStrokeStyle {
+  /** Absent ⇒ 'brush' (older paths). */
+  kind?: 'brush' | 'plain';
   /** Brush preset id (the textured nib/grain comes from the preset). */
   brushId: string;
-  /** Stroke size in document px. */
+  /** Stroke size in document px (a plain stroke's width). */
   size: number;
+  /** Plain only. Absent ⇒ 'round' (what a round brush nib looks like). */
+  cap?: StrokeCap;
+  /** Plain only. Absent ⇒ 'round'. */
+  join?: StrokeJoin;
+  /** Plain only: SVG `stroke-miterlimit`. Absent ⇒ 4 (SVG's default). */
+  miterLimit?: number;
+  /** Plain only: dash and gap lengths in document px (SVG
+   *  `stroke-dasharray`). Absent or empty ⇒ solid. */
+  dash?: number[];
   /** Straight RGB 0..1. */
   color: [number, number, number];
   /** Stroke opacity 0..1. */
@@ -56,11 +81,45 @@ export interface PathStrokeStyle {
   seed?: number;
 }
 
-/** How a closed path is filled (a solid colour). Absent ⇒ no fill. */
+/** How a closed path is filled: a solid colour, or a gradient. Absent ⇒ no fill. */
 export interface PathFillStyle {
+  /** Straight RGB 0..1. With a gradient, its first stop (what an app that
+   *  does not read gradients shows, and what Solid goes back to). */
+  color: [number, number, number];
+  /** The whole fill's opacity (a gradient's stops carry their own too). */
+  opacity: number;
+  gradient?: PathGradient;
+}
+
+/** One colour of a gradient, at `offset` 0..1 along it. */
+export interface GradientStop {
+  offset: number;
   /** Straight RGB 0..1. */
   color: [number, number, number];
   opacity: number;
+  /** Where the colour is halfway to the next stop, as a fraction of the
+   *  segment (the Gradient tool's midpoint diamond). Absent = 0.5. */
+  mid?: number;
+}
+
+/**
+ * A gradient fill (`engine/vector/gradient.ts`). It is defined in its own
+ * space and placed by `transform` (gradient space → document), the way SVG's
+ * gradientTransform works, so any affine map of the shape maps it exactly:
+ * linear runs from (0,0) to (1,0) (constant along y); radial is the unit
+ * circle about (0,0). Outside 0..1 the end colours continue (SVG "pad").
+ */
+export interface PathGradient {
+  kind: 'linear' | 'radial';
+  transform: Affine;
+  /** Ascending offsets; at least one. */
+  stops: GradientStop[];
+  /** Radial only: where t = 0 sits, in gradient space (inside the unit
+   *  circle; SVG's fx / fy). Absent = the centre. */
+  focal?: Pt;
+  /** Beyond 0..1: continue the end colours (pad, the default), mirror
+   *  (reflect) or start again (repeat) — SVG's spreadMethod. */
+  spread?: 'pad' | 'reflect' | 'repeat';
 }
 
 /**
@@ -72,6 +131,8 @@ export interface PathSpec {
   subpaths: Subpath[];
   stroke?: PathStrokeStyle;
   fill?: PathFillStyle;
+  /** A part of a symbol instance (`engine/vector/symbols.ts`). */
+  symbol?: SymbolLink;
 }
 
 // ── Cubic segment helpers ──
@@ -428,8 +489,44 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
   const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
   return {
     subpaths,
-    ...(spec.stroke ? { stroke: { ...spec.stroke, color: [...spec.stroke.color] as [number, number, number], size: spec.stroke.size * k } } : {}),
-    ...(spec.fill ? { fill: { ...spec.fill, color: [...spec.fill.color] as [number, number, number] } } : {}),
+    ...(spec.stroke
+      ? {
+          stroke: {
+            ...spec.stroke,
+            color: [...spec.stroke.color] as [number, number, number],
+            size: spec.stroke.size * k,
+            // Dashes are lengths along the line: they scale with it.
+            ...(spec.stroke.dash ? { dash: spec.stroke.dash.map((d) => d * k) } : {}),
+          },
+        }
+      : {}),
+    ...(spec.fill
+      ? {
+          fill: {
+            ...spec.fill,
+            color: [...spec.fill.color] as [number, number, number],
+            // The gradient rides along: shape space and gradient space take
+            // the same map.
+            ...(spec.fill.gradient
+              ? { gradient: { ...spec.fill.gradient, transform: composeAffine(m, spec.fill.gradient.transform), stops: spec.fill.gradient.stops.map((s) => ({ ...s, color: [...s.color] as [number, number, number] })) } }
+              : {}),
+          },
+        }
+      : {}),
+    // A symbol instance's placement takes the same map, so the link stays right.
+    ...(spec.symbol ? { symbol: { ...spec.symbol, transform: composeAffine(m, spec.symbol.transform) } } : {}),
+  };
+}
+
+/** `m` after `t`: the map that applies `t`, then `m`. */
+export function composeAffine(m: Affine, t: Affine): Affine {
+  return {
+    a: m.a * t.a + m.c * t.b,
+    b: m.b * t.a + m.d * t.b,
+    c: m.a * t.c + m.c * t.d,
+    d: m.b * t.c + m.d * t.d,
+    e: m.a * t.e + m.c * t.f + m.e,
+    f: m.b * t.e + m.d * t.f + m.f,
   };
 }
 

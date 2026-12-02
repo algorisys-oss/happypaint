@@ -30,9 +30,12 @@ const PropTable: Component<{ rows: Row[] }> = (props) => (
   </table>
 );
 
+/** A manual screenshot. The images live at the site root's `/docs/`; this
+ *  route runs at `/app/`, so the path climbs one level (`./docs/` resolved to
+ *  `/app/docs/`, a 404: every in-app screenshot was broken until v0.224.3). */
 const Shot: Component<{ src: string; alt: string; caption?: string }> = (props) => (
   <figure class="docs__figure">
-    <img class="docs__img" src={`./docs/${props.src}`} alt={props.alt} loading="lazy" />
+    <img class="docs__img" src={`../docs/${props.src}`} alt={props.alt} loading="lazy" />
     {props.caption && <figcaption>{props.caption}</figcaption>}
   </figure>
 );
@@ -44,7 +47,7 @@ const TOC = [
   ['tools', 'Tools'],
   ['brushes', 'Brush engine'],
   ['color', 'Color'],
-  ['documents', 'Several drawings at once'],
+  ['multi-docs', 'Several drawings at once'],
   ['layers', 'Layers'],
   ['align', 'Transform & align'],
   ['masks', 'Masks & clipping'],
@@ -58,6 +61,7 @@ const TOC = [
   ['generate', 'Procedural FX (Render)'],
   ['text', 'Text'],
   ['shapes', 'Shapes: the Shape tool & QuickShape'],
+  ['vector', 'Vector shapes'],
   ['guides', 'Rulers, guides & symmetry'],
   ['images', 'Images, camera & reference'],
   ['recording', 'Recording & time-lapse'],
@@ -345,8 +349,51 @@ const Docs: Component = () => {
               stays open
               while you paint — pick brushes without reopening it. Layout
               persists across sessions;{' '}
-              <em>More → Reset panel layout</em> restores the defaults.
+              <em>View → Reset panel layout</em> restores the current
+              workspace's defaults.
               (Compact/phone layouts keep their slide-in drawers instead.)
+            </li>
+            <li>
+              <strong>Workspaces: Paint and Pro</strong> — switch with the{' '}
+              <em>Paint / Pro</em> picker at the right of the status bar, or{' '}
+              <em>View → Workspace</em>, or the command palette.{' '}
+              <em>Paint</em> is the everyday, Procreate-style layout described
+              above. <em>Pro</em> is laid out like Krita: the tools are docked on
+              the left; Colour, Brushes and Layers are stacked in a right dock
+              that stays open; and brush <em>Size</em> and <em>Opacity</em> move
+              from the side sliders into the options bar as slider-boxes. Drag
+              across one to set the value, or click it to type an exact number.
+              The panels and title bars are a little more compact. Each
+              workspace remembers its own arrangement: rearrange Pro, switch to
+              Paint and back, and your Pro layout is still there.{' '}
+              <em>Reset panel layout</em> resets only the workspace you are in.
+              Pro needs a window at least 1024px wide; in a narrower window it is
+              greyed out, and if the window shrinks while you are in Pro the app
+              switches to Paint, then back to Pro when there is room again.
+              Pro also docks two Krita panels, folded to their titles until you
+              open them: <em>Navigator</em> above Colour and{' '}
+              <em>Undo History</em> under Layers. Docked, the Brushes panel
+              folds its Save / Export / Capture / Import row behind the{' '}
+              <em>⋯</em> button beside its search, so the brushes come first.
+            </li>
+            <li>
+              <strong>Navigator</strong> (<em>View → Panels → Navigator</em>, in
+              any workspace) — the whole drawing small, with the part on screen
+              outlined (a rotated view shows as a rotated outline). Press or
+              drag on it to move the view there. The row below zooms out, shows
+              the zoom (click it for 100%), zooms in, and fits the drawing to
+              the screen.
+            </li>
+            <li>
+              <strong>Undo History</strong> (<em>View → Panels → Undo
+              history</em>) — every undo step the app still keeps, by name
+              (Brush stroke, Fill, New layer, Transform…), oldest at the top.
+              Click a step to go back to just after it; the steps after it dim,
+              and clicking a dimmed step goes forward again. <em>Start</em> is
+              the state before every kept step. Each step passed is one ordinary
+              undo, so Ctrl+Z and Ctrl+Y walk the same list. Drawing anything
+              after going back drops the dimmed steps, as redo always did. The
+              list is off while an adjustment is open: close it first.
             </li>
             <li>
               <strong>Tabbed panels</strong> — drag a panel and drop it{' '}
@@ -481,8 +528,12 @@ const Docs: Component = () => {
               { k: 'Text (T)', v: 'Editable, resolution-independent text layers (see the Text section).' },
               { k: 'Pen (P)', v: 'Draws editable vector paths (a path layer, re-strokeable with any brush). Two modes (the Anchor | Curve pill in the options row): Anchor — click to drop corner points, click-drag for smooth Bézier curves (if a curve is heading the wrong way, click — or Alt+click, as in Photoshop — the point you just placed to cut its outgoing handle, so the next segment starts fresh; drag from that point to aim a new handle on its own, and hold Alt mid-drag to move only the outgoing handle); Curvature — just tap a series of points and a smooth curve is fitted through them. Finish the path the same way in both modes: click back on the first point to close it, double-tap (or press Enter) to finish it open, Backspace removes the last point, Esc cancels. Options: Fill the closed path, Snap anchors to the grid/guides, Constrain handles to 45° (the keyboard-free stand-in for Shift), and a tablet edit mode (move / add / delete / corner⇄smooth points). Convert to paint layer to bake it to pixels.' },
               { k: 'Shape, Path or Pixels', v: 'The dropdown at the start of the Pen options, as in Photoshop. Shape (the default) makes a path layer drawn with the current brush, plus Fill if it is on. Path makes a bare “Work path”: an editable outline with no stroke and no fill, shown as a thin blue line while its layer is active, and there to be used by the path operations below. Pixels paints the finished path straight onto the active paint layer, like a perfectly steady hand-drawn stroke (and fills it, with Fill on) — no path is kept.' },
+              { k: 'Stroke: Brush or Plain', v: 'For Shape output, the next dropdown picks how the outline is drawn. Brush (the default) draws it with the current brush, so it has that brush’s texture and grain. Plain draws an exact vector line, the way Illustrator and Inkscape do: W sets the width in pixels (type a sum like *2 if you like), Ends sets butt, round or square line ends, Corners sets miter (sharp), round or bevel corners, and Solid / Dashed / Dotted sets dashes, which keep in proportion to the width. A plain line stays sharp however far you zoom in, and a path layer drawn only with plain lines and fills is redrawn crisp at every zoom. Moving or scaling the path scales the width and the dashes with it.' },
+              { k: 'Fill colour', v: 'With Fill on, Fill: FG / BG picks the fill colour: the foreground (the same colour as the stroke, as before) or the background swatch, so a shape can have a black outline and a coloured fill. X swaps the two swatches. The choice and the Plain stroke settings are remembered.' },
               { k: 'Path operations', v: 'Right-click the canvas with the Pen (or the Path ▾ button in its options, or a path layer’s ⋯ ▸ Path operations…): Make Selection turns the path’s area into the selection. Fill Path fills that area with the current colour. Stroke Path… traces the path with the Brush, Eraser, Smudge or Mixer Brush, using the current brush with no smoothing; wet and live brushes paint wet, as they do by hand — tick Simulate Pressure to taper both ends like a pen stroke (the brush’s own pressure settings decide whether that thins it, fades it or both). Create Vector Mask masks the layer with the path’s shape as a vector mask — kept as paths, so it stays crisp at any zoom and follows the layer’s transforms; it replaces a vector mask the layer already has, and a pixel mask stays alongside (see Layers ▸ Masks). The path itself stays, so you can adjust it and make the mask again. Free Transform Path switches to the Move tool, which moves, scales, rotates and flips the path itself — it stays an editable path. Delete Path removes it. An open path is closed with a straight line for the area operations, as in Photoshop.' },
               { k: 'Which layer gets the pixels', v: 'Fill, Stroke and Vector Mask act on the paint layer directly below the path layer — the menu says which one. With no paint layer there, Fill and Stroke (Brush) make a new layer; the Eraser, Smudge, Mixer and the mask need one to act on. The path stays active afterwards, so you can fill and then stroke in a row.' },
+              { k: 'Artboard (Shift+C)', v: 'Draw named rectangles inside one drawing — a set of social posts, screen sizes or icons side by side — and export each as its own file. See Artboards under Vector shapes.' },
+              { k: 'Select Shape (A)', v: 'The arrow in the tool strip, for vector layers: pick, move, scale, rotate, restyle and delete shapes; edit their points; combine them with Pathfinder; offset, outline, align, copy and paste them. See Vector shapes below for all of it.' },
               { k: 'Shape (U)', v: 'Drags out a clean line, ellipse, rectangle or regular polygon (3–12 sides), stroked with your current brush — so the shape keeps the nib’s texture. Shift constrains (45° line, circle, square, 15° polygon steps), Alt draws from the centre, and the bucket toggle fills the shape underneath the outline. The shape stays editable after you lift — resize, rotate or drag a vertex — until Enter or a tap off it commits. See Shapes for the full rundown, and for QuickShape, the freehand gesture that does the same job.' },
               { k: 'Selections', v: 'Rectangle (M), ellipse, lasso (L), polygon, and magic wand (W). Everything outside the selection is protected.' },
               { k: 'Eyedropper (I)', v: 'Samples the colour under the cursor exactly as you see it \u2014 impasto relief and paper tooth included \u2014 with a Procreate-style loupe showing old/new. Three ways in: the toolbar pipette (or I) latches it as a tool, so a press-and-drag on the canvas samples with no modifier at all (the tablet-friendly route); Alt+drag (mouse/pen) or touch-and-hold (finger) samples without leaving the tool you\u2019re painting with. Drag to hunt for the exact pixel \u2014 the colour updates live and lands in Recents when you lift.' },
@@ -1034,7 +1085,7 @@ const Docs: Component = () => {
           />
         </section>
 
-        <section id="documents">
+        <section id="multi-docs">
           <h2>Working on several drawings</h2>
           <p>
             The strip above the canvas lists everything you have open. Click a
@@ -1069,6 +1120,7 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
+              { k: 'Vector layers', v: 'The curve button beside + in the Layers panel (or Layer ▸ New vector layer, or the command palette) adds an empty vector layer: a layer of editable shapes rather than pixels, as a text layer is a layer of editable text. The Pen and the Shape tool draw on it; brushes, the eraser and fills do not. A shape on it keeps its anchors, stroke and fill, so it can be reshaped and stays sharp. Deleting its last shape leaves it an empty vector layer, ready for more; ⋯ ▸ Convert to paint layer turns it into ordinary pixels. There is no separate vector mode: the tools work this way whenever a vector layer is selected, in either workspace.' },
               { k: 'Opacity', v: 'How strongly the whole layer shows over those below (0–100%) — fade a layer back without altering its pixels.' },
               { k: 'Visibility / Lock', v: 'The eye hides a layer from the composite (and export); the lock blocks any pixel edits.' },
               { k: 'Alpha lock', v: 'Paint only recolours the layer’s existing pixels — its silhouette/transparency never changes (great for shading inside a shape). The brush’s blend mode still applies, so you can glaze with Multiply or Color Dodge strictly inside the silhouette; smudge and blender brushes stay inside it too.' },
@@ -1129,14 +1181,21 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'X · Y', v: 'Where the box sits, in pixels: its top-left corner on the canvas. On a rotated box it is the top-left of the area the box covers.' },
-              { k: 'W · H', v: 'Its size in pixels — the layer’s own width and height, before rotation. Changing either keeps X and Y where they are.' },
+              { k: 'X · Y', v: 'Where the box sits, in pixels: by default its top-left corner on the canvas. On a rotated box it is the top-left of the area the box covers.' },
+              { k: 'Reference point (3×3 grid)', v: 'Which point X and Y measure: a corner, the middle of an edge, or the centre. Changing W or H keeps that point where it is, so the centre grows the box evenly on every side and the bottom-right grows it up and to the left. One choice, shared with the Pro workspace’s options bar, and remembered.' },
+              { k: 'W · H', v: 'Its size in pixels — the layer’s own width and height, before rotation. Changing either keeps the reference point where it is.' },
+              { k: 'Arithmetic', v: 'Every field takes a sum: type *2 to double, /3 for a third, 50% for half, 120+16 or (4+1)*8, then Enter. % and a leading * or / work on the current value.' },
               { k: 'Link', v: 'The chain button between them keeps the aspect ratio: change W and H follows, and the other way round. It is the same switch as the Move tool’s Uniform button, so the side handles honour it too.' },
               { k: 'Angle (∠)', v: 'Rotation in degrees, about the box centre — the same turn as the rotate handle.' },
               { k: 'Text and paths', v: 'Stay editable through a uniform resize or a turn, like a drag. A stretch (W and H changed separately) bakes text to pixels.' },
               { k: 'Distort / Warp', v: 'Have no such numbers; the fields grey out until you apply them.' },
             ]}
           />
+          <p>
+            In the <strong>Pro workspace</strong> the same reference grid and X ·
+            Y · W · H · ∠ fields also sit in the options bar whenever the Move
+            tool is active, so the panel does not need to be open.
+          </p>
           <h3>Align &amp; distribute</h3>
           <p>
             It acts on the layers you have <strong>multi-selected</strong> in the
@@ -1477,6 +1536,7 @@ const Docs: Component = () => {
               { k: 'Style characters', v: 'Select any characters while editing and use the bar above the text: bold, italic, underline, strikethrough, smaller/larger, apply the current colour, or a different font — per selection, like Photoshop (Procreate can only style whole objects). Styling stays editable and survives save/reload.' },
               { k: 'Move / box', v: 'Drag a text object with the Text tool; a per-object box gives corner-scale (font size), a rotate knob, and move — all staying editable vector.' },
               { k: 'Wrap width', v: 'Drag the box’s right-edge handle to set a wrap column — words reflow to that width. Drag it wide to fit the text again. Stays editable vector.' },
+              { k: 'Type on a path', v: 'Select a shape on a vector layer with Select Shape (A), then Path ▾ ▸ Type on Path. The letters sit on the shape’s outline, turned to follow it, and the text stays editable. The shape stays where it was (delete it, or keep it as a visible line). Drag the round marker on the path to slide the text along it, or use the Text panel’s Path row: the start slider, Flip (the other way round, on the other side of the path) and Release (back to a plain line of text). Alignment places it along the path; text past the end of an open path is hidden. While you edit the words they show in a straight line, then go back on the path. Moving, rotating and corner-scaling work as for any text. Line breaks become spaces; the background block, balloon and underline do not apply on a path.' },
               { k: 'Scale / rotate', v: 'The Move tool (V) also scales/rotates a text layer crisply (it re-renders at the new size).' },
               { k: 'Convert to paint layer', v: 'Layer menu → bakes the text to pixels so you can paint on it. Painting is otherwise disabled on a text layer.' },
               { k: 'Auto-rasterize', v: 'Liquify/Warp, an adjustment, a non-uniform stretch, or merging a text layer down rasterizes it automatically, then proceeds.' },
@@ -1540,6 +1600,7 @@ const Docs: Component = () => {
               { k: 'Fill', v: 'The bucket toggle fills the shape with the current colour, at the brush’s opacity, underneath the outline. A line encloses nothing, so it ignores the setting. Fill and outline undo together, in one step.' },
               { k: 'Rotating', v: 'Rectangles drag out square-on: turn one with the rotate knob before you commit. Polygons can be spun by the drag angle as you draw and re-angled from the knob afterwards.' },
               { k: 'On a tablet', v: 'Hold a second finger down while dragging instead of Shift — same constrain, no keyboard.' },
+              { k: 'On a vector layer', v: 'With a vector layer selected (Layers ▸ the curve button beside +, or Layer ▸ New vector layer), the Shape tool makes an editable vector shape instead of painting. The options bar says Vector layer rather than Paint layer, and adds the stroke and fill controls: Stroke Brush (your brush’s textured line) or Plain (an exact line with a set width, line ends, corners and dashes, sharp at any zoom), and Fill FG / BG. The ellipse is four smooth curves and the rectangle and polygon are corner points, so any of them can be reshaped later (Select Shape’s point editing, or the Pen). Each shape is its own undo step. See Vector shapes.' },
             ]}
           />
 
@@ -1585,6 +1646,145 @@ const Docs: Component = () => {
               { k: 'With guides', v: 'Combine with Perspective/Symmetry for on-grid straight edges and mirrored shapes; grid snapping pulls the drag to grid nodes.' },
             ]}
           />
+        </section>
+
+        <section id="vector">
+          <h2>Vector shapes</h2>
+          <p>
+            HappyPaint paints, and it also draws clean vector artwork in the same
+            file. Vector shapes live on a <strong>vector layer</strong> — a layer
+            of editable shapes, the way a text layer holds editable text. Each
+            shape keeps its points, stroke and fill, stays sharp at any zoom, and
+            can be reshaped, restyled, combined and exported as real SVG paths.
+            There is no separate vector mode: the tools follow the layer.
+          </p>
+
+          <h3>Getting started</h3>
+          <PropTable
+            rows={[
+              { k: 'Make a vector layer', v: 'The curve button beside + in the Layers panel, Layer ▸ New vector layer, or the command palette. Pasting shapes or importing an SVG makes one too.' },
+              { k: 'Draw', v: 'The Shape tool (U) on a vector layer makes a line, ellipse, rectangle or polygon shape; the Pen (P) draws any path from anchors and curves. The options bar says Vector layer when the tool is making shapes.' },
+              { k: 'Select', v: 'Select Shape (A, the arrow in the tool strip). Click a shape: a filled one anywhere inside, an unfilled one on its line (a few pixels either side count). Shift-click adds or removes shapes. Drag on empty canvas for a marquee that selects every shape it touches. Esc, or a click on empty canvas, clears the selection.' },
+              { k: 'Turn it into pixels', v: 'Layer ⋯ ▸ Convert to paint layer. Brushes, the eraser and fills do not paint on a vector layer; pixel-only operations (filters, Liquify, merging with a paint layer) convert it first.' },
+            ]}
+          />
+
+          <h3>Stroke and fill</h3>
+          <PropTable
+            rows={[
+              { k: 'Stroke', v: 'Brush draws the line with your current brush, so it keeps the nib’s texture. Plain is an exact line: width, line ends (round, butt, square), corners (round, miter, bevel) and dashes, sharp at any zoom. With shapes selected, changing the stroke settings restyles all of them; the bar shows the stroke of the shape you picked.' },
+              { k: 'Fill', v: 'The Fill picker sets None, Solid, Linear or Radial. Fill FG / BG chooses whether a new solid fill takes the foreground or the background colour, so an outline and its fill can differ. Recolour paints the strokes in the foreground colour and fills in the Fill FG / BG swatch.' },
+              { k: 'Gradients', v: 'Linear or Radial runs from the foreground to the background colour across the shape. Aim gradient (beside the picker) shows the start (a circle) and end (a square): drag on the canvas from where it should start to where it should end, or drag either end; Shift snaps to 45°; Esc or a click finishes. Colours… opens the Colour panel’s Gradient section on the shape: click the bar to add a stop, drag stops and midpoints, set each stop’s colour and opacity, use presets, Reverse. A gradient moves, scales and rotates with its shape.' },
+            ]}
+          />
+
+          <h3>Move, scale, rotate, arrange</h3>
+          <PropTable
+            rows={[
+              { k: 'Move', v: 'Drag a selected shape; all the selected shapes move together. Alt+drag drags off a copy and leaves the original.' },
+              { k: 'Scale', v: 'Drag a corner handle to scale from the opposite corner, an edge handle to scale one way. Shift keeps the proportions; Alt scales from the centre; dragging past the other side mirrors. Plain line widths and dashes scale with the shape.' },
+              { k: 'Rotate', v: 'Drag the round knob above the box; Shift snaps to 15°.' },
+              { k: 'Arrange', v: 'Bring to front, forward one step, backward one step, send to back — within the layer.' },
+              { k: 'Align and distribute', v: 'With shapes selected, the Transform & Align panel aligns and distributes the shapes themselves, by their outlines, to the canvas or to each other.' },
+            ]}
+          />
+
+          <h3>Editing points</h3>
+          <p>
+            Double-click a shape (or select it and press <kbd>Enter</kbd>, or the
+            Edit points button) to show its points: white squares for corners,
+            blue for smooth points, with their curve handles.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Drag a point or handle', v: 'Reshapes the curve. A smooth point’s handles stay in line; Alt+drag a handle breaks them apart. Shift snaps a handle to 45°.' },
+              { k: 'Alt+click', v: 'On a point: switch it between corner and smooth. On the outline: add a point there, without changing the curve.' },
+              { k: 'Ctrl/⌘+click a point', v: 'Delete it (a path keeps at least two points).' },
+              { k: 'On a tablet', v: 'The Edit picker beside the button (Move, Add pt, Delete pt, Corner⇄Smooth) does the same with a plain tap.' },
+              { k: 'Finish', v: 'Esc, or a click away from the shape. Dragging the outline away from the points still moves the shape. Each change is one undo step.' },
+            ]}
+          />
+
+          <h3>Combine: Pathfinder</h3>
+          <p>With two or more shapes selected, the Pathfinder buttons combine them, as in Illustrator.</p>
+          <PropTable
+            rows={[
+              { k: 'Unite', v: 'Merge them into one shape.' },
+              { k: 'Minus Front', v: 'Cut the shapes in front out of the backmost one.' },
+              { k: 'Intersect', v: 'Keep only where they all overlap.' },
+              { k: 'Exclude', v: 'Keep where an odd number overlap, so the overlaps become holes.' },
+              { k: 'Divide', v: 'Split them into every piece their outlines make (up to 8 shapes at a time); each piece takes the colour of the shape on top of it.' },
+              { k: 'The result', v: 'Takes the front shape’s style (Minus Front keeps the back one’s), sits where the selection was in the stack, and is selected. Curves stay curves: a circle with a bite out of it is a few smooth points with sharp corners at the cut. One undo step.' },
+            ]}
+          />
+
+          <h3>Shape Builder</h3>
+          <p>
+            Pathfinder works on whole shapes; Shape Builder works on the pieces
+            their outlines make. Select two or more shapes and press{' '}
+            <kbd>Shift</kbd>+<kbd>M</kbd> (or the Shape Builder button beside
+            Pathfinder). The pieces show as dashed outlines, and the one under
+            the pointer lights up.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Merge', v: 'Drag across pieces: every piece you cross becomes one shape, in the colour of the piece you started on. The shapes it took from keep the rest, in their own style.' },
+              { k: 'Separate', v: 'Click one piece (no drag) to make it its own shape.' },
+              { k: 'Delete', v: 'Alt+drag across pieces, or Alt+click one, to remove them.' },
+              { k: 'Keep going', v: 'It stays on, working on the result, until Esc, the button again, or fewer than two shapes are left. Each drag is one undo step. Up to 8 shapes at a time.' },
+            ]}
+          />
+
+          <h3>Offset and outline</h3>
+          <PropTable
+            rows={[
+              { k: 'Offset Path…', v: 'Path ▾ ▸ Offset Path… asks for a distance and adds a new shape that far outside each selected shape (a negative distance goes inside), with round corners — behind the original for an outward offset, in front for an inward one. The originals stay; the distance is remembered.' },
+              { k: 'Type on Path', v: 'Path ▾ ▸ Type on Path puts text along the selected shape’s outline: a new text layer above, with the editor open on a placeholder — type to replace it. See Type on a path under the Text tool.' },
+              { k: 'Outline Stroke', v: 'Path ▾ ▸ Outline Stroke turns each selected shape’s stroke into a filled shape in the stroke’s colour. A filled shape keeps its fill as its own shape underneath. Line ends, corners (round, miter — with its limit — or bevel) and dashes follow the stroke: a dashed line becomes one filled piece per dash.' },
+            ]}
+          />
+
+          <h3>Artboards</h3>
+          <PropTable
+            rows={[
+              { k: 'Draw', v: 'The Artboard tool (Shift+C, the row of boards in the tool strip): drag on the canvas to draw an artboard. Or pick a size from the options bar’s New… menu (square, portrait and story posts, phone, tablet, desktop, HD, A4, icon) or the + button, and it is placed beside the others. The canvas grows when a board would stick out; the canvas around the boards is the pasteboard, shown dimmed.' },
+              { k: 'Move and resize', v: 'Drag a board to move it: with Move artwork on (the default) the vector shapes and text whose middle is on it move too, in the same undo step. Paint stays where it is. Drag a handle of the selected board to resize it, or type its W and H.' },
+              { k: 'Name and delete', v: 'Rename a board in the options bar. Delete (or the bin) removes the board; its artwork stays. Esc deselects.' },
+              { k: 'Fit canvas', v: 'The fit button makes the canvas the boards plus a 40 px margin, cropping paint outside that (undo puts it back).' },
+              { k: 'Export', v: 'Pick PNG, JPEG or SVG and press Export (or File ▸ Export artboards as …). Each board becomes its own file named after it, cut from the whole picture; several boards download as one .zip. PNG and JPEG carry the drawing’s DPI and colour profile; an SVG is the full SVG export with its view set to the board.' },
+              { k: 'Saved', v: 'Artboards are saved with the drawing and in .happypaint files, and canvas size and image size changes move and scale them with everything else.' },
+            ]}
+          />
+
+          <h3>Symbols</h3>
+          <PropTable
+            rows={[
+              { k: 'New Symbol', v: 'Select shapes, then Path ▾ ▸ New Symbol. They become one copy (an instance) of “Symbol 1”, which selects and moves as one piece.' },
+              { k: 'More copies', v: 'Copy and paste, Ctrl/⌘+J, Alt+drag, or Path ▾ ▸ Place Symbol 1 (placed in the middle of the view; the menu shows how many copies there are). Each copy can be moved, scaled, rotated or mirrored on its own, on any vector layer.' },
+              { k: 'Edit every copy', v: 'Change one copy — recolour it, edit its points (double-click a part), add or remove shapes — then select the whole copy and choose Path ▾ ▸ Redefine Symbol. Every other copy is rebuilt from it, keeping its own position, size and angle. One undo puts them all back.' },
+              { k: 'Break Link', v: 'Path ▾ ▸ Break Link to Symbol turns the selected copy into plain shapes that select one by one. Pathfinder, Shape Builder, Offset Path and Outline Stroke also give plain shapes.' },
+              { k: 'Where they live', v: 'A symbol is kept by its copies: delete the last one and the symbol is gone. SVG export writes the copies as ordinary paths.' },
+            ]}
+          />
+
+          <h3>Copy, paste, delete</h3>
+          <PropTable
+            rows={[
+              { k: 'Delete', v: 'Delete or Backspace, the bin button, or Edit ▸ Clear removes the selected shapes. The empty vector layer stays, ready for more.' },
+              { k: 'Copy / Cut / Paste', v: 'Ctrl/⌘+C, X and V (or the Edit menu). A copy pastes 10 px along, and each further paste another 10; a cut pastes back where it was. With a paint layer active, the shapes go onto a new vector layer. Copied shapes can be pasted into another open drawing.' },
+              { k: 'Duplicate', v: 'Ctrl/⌘+J duplicates the selected shapes 10 px along.' },
+            ]}
+          />
+
+          <h3>SVG in and out</h3>
+          <p>
+            File ▸ Import SVG as vector layer… brings shapes in from Illustrator,
+            Inkscape or Figma as editable shapes, gradients included. Export →
+            SVG writes vector layers drawn with plain strokes as real SVG paths
+            (and everything else as pictures), keeping layers, groups, opacity,
+            blend modes and masks. See{' '}
+            <a href="#documents">Documents, save &amp; export</a> for the details.
+          </p>
         </section>
 
         <section id="guides">
@@ -1761,6 +1961,8 @@ const Docs: Component = () => {
               { k: 'PSD / PSB', v: 'Open any Photoshop .psd or .psb from the gallery (Open file) — RGB, CMYK, Lab, Grayscale, Indexed and Duotone, at 8, 16 or 32 bits — and export back to .psd from the Export dialog. Layers, groups (including Pass Through), every blend mode, opacity, clipping, masks, locks, colour labels, resolution and guides come in and go out. Nothing in the file is lost: each layer keeps its original Photoshop data, so a layer you have not painted on goes back exactly as it came — its 16-bit or CMYK values, and text, smart objects and shapes included — and a file you open and export without changing anything comes back identical, byte for byte. A CMYK, Lab or 16-bit file is shown and painted in RGB; a layer you paint on is converted back to the file’s own mode and depth (CMYK through the file’s colour profile). Text, smart objects and shapes show as Photoshop rendered them and can’t be edited here yet — painting on one turns that layer into pixels. Adjustment layers stay live for Invert, Posterize, Threshold, Brightness/Contrast, Levels, Curves, Hue/Saturation and Gradient Map, as do Solid Color and Gradient fill layers; layer styles go both ways as live layer effects (see Layer styles). A document that never was a PSD exports as 8-bit RGB.' },
               { k: 'Netpbm (.ppm)', v: 'Open .ppm / .pgm / .pbm / .pnm images from the gallery (ASCII P1–P3 and binary P4–P6, 8- or 16-bit) — the image lands on its own layer above a white Background. You can also drop one on the canvas or use Insert image to add it as a layer in the current drawing, and Export → PPM writes an uncompressed portable pixmap (binary P6 or plain-text P3, flattened onto white — no transparency). Handy for graphics/CV tooling browsers can’t display natively.' },
               { k: 'Export image', v: 'A preview at the top of the dialog shows the image as the chosen format will hold it: PNG and PSD keep transparency (shown on a checkerboard), JPEG and PPM are flattened onto white, and TIFF shows the press colours, as in Print preview. Flatten to PNG (keeps transparency) or JPEG (smaller), at 25–200% scale, with the document DPI and an ICC colour profile embedded — other apps and print drivers know the exact size and colour space instead of assuming. Exports carry the surface you painted on: the paper’s tooth and any impasto relief are baked into the file, so a Rough or Linen drawing looks in the export the way it looks on canvas.' },
+              { k: 'SVG import', v: 'File ▸ Import SVG as vector layer… (or the command palette) reads an SVG from Illustrator, Inkscape, Figma or anywhere else onto a new vector layer named after the file, as editable shapes: paths (every curve and arc command), rectangles (rounded corners too), circles, ellipses, lines, polylines and polygons, through nested groups and their transforms, with fill and stroke colour, linear and radial gradient fills (stops, units, transforms, a radial’s focal point, and pad / reflect / repeat), width, opacity, line ends, corners and dashes. Select Shape and the Pen edit them like shapes drawn here, and the whole import is one undo step. Not read: text, embedded images and patterns (a pattern fill arrives as black), clipping paths, masks, filters and CSS style sheets; hidden shapes stay out. A drawing bigger than your canvas is scaled down to fit. In a 16- or 32-bit drawing, half-transparent shapes blend in linear light, so they look a little lighter than in a browser.' },
+              { k: 'SVG (vector)', v: 'Export → SVG writes the drawing at full size as an SVG file, the format Illustrator, Inkscape, Figma and browsers share. Vector layers drawn only with Plain strokes and fills become real, editable shapes — their fill, stroke width, line ends, corners and dashes intact. Every other layer goes in as its pixels: paint and text layers, and a vector layer with Brush strokes (a textured line has no SVG equivalent). Layers keep their names (they open as layers in Inkscape), order, groups, opacity, blend modes and masks, and hidden layers come along hidden. Clipping masks and adjustment layers are not kept; smart filters and layer styles are baked into the layer’s pixels.' },
               { k: 'Print (CMYK TIFF)', v: 'Export → TIFF (CMYK) writes the file print shops ask for: flattened onto white and separated into C/M/Y/K inks at the document DPI, within a 300% total ink limit and with black kept out of the light tones. It separates through the same press as Print preview, so what you proofed is what you hand over.' },
               { k: 'Press profiles (.icc)', v: 'Load your printer\u2019s CMYK profile (FOGRA, SWOP, GRACoL…) from either View → Print preview → Press, or the TIFF export dialog — it is the same app-wide press either way, and it is remembered between sessions. Print preview and the gamut warning then show exactly that press\u2019s colours, the TIFF separates through the profile, and the profile itself is embedded so prepress reads the intent. Without one, the built-in generic coated press applies.' },
               { k: 'Google Drive', v: 'Optionally connect Google Drive to save/open .happypaint files in the cloud (client-side, drive.file scope — only files you create).' },
@@ -1797,6 +1999,8 @@ const Docs: Component = () => {
             rows={[
               { k: 'Activate', v: 'Enter the email address you bought HappyPaint with and the licence key from your receipt (HP-XXXX-XXXX-XXXX-XXXX). Paste the key any way you like: spaces, dashes and lower case are tidied up for you. Activation needs the internet.' },
               { k: 'Working offline', v: 'Once activated, the licence keeps working without the internet. Whenever the device is online, HappyPaint confirms the licence in the background, about once a day. If it cannot reach the licence server for 30 days in a row, premium features pause until it can; your drawings are never affected.' },
+              { k: 'What needs a licence', v: 'The vector tools: new vector layers, Select Shape (and with it point editing, shape gradients, Pathfinder and Shape Builder, Offset Path and Outline Stroke, symbols, type on a path), vector shapes from the Shape tool, the Artboard tool and SVG import as vector shapes. A locked control shows a small lock; using it says what it needs, with a button to enter a licence.' },
+              { k: 'Free for everyone', v: 'Everything else: painting, every brush, layers (up to 5 in a drawing), text, the Pen tool, the Shape tool on paint layers, adjustments, and opening, saving and exporting — PNG, JPEG, TIFF, PSD, SVG and artboards. A drawing made with a licence opens, saves and exports without one, vector layers, artboards and all, and a drawing with more than 5 layers opens and saves as it is; only adding more layers is held back.' },
               { k: 'Check now', v: 'Confirms the licence with the server straight away, for example after a long time offline.' },
               { k: 'Remove from this device', v: 'Forgets the licence on this device (asks first) and frees its seat on the licence server, so you can activate the same key on another device. Each key has a set number of devices (seats); activating again on a device that already has the key does not use another. If the server cannot be reached when you remove it, the seat stays in use: write to support@algorisys.com to free it.' },
               { k: 'Devices', v: 'Each browser and each desktop app counts as its own device. The Linux AppImage and the .deb or .rpm install are separate devices too, because they keep separate data.' },
@@ -1862,7 +2066,7 @@ for (let i = 0; i < 5; i++) {
                   { k: 'T', v: 'Text.' },
                   { k: 'I · Alt+drag', v: 'Eyedropper tool (latched) \u00b7 transient eyedropper from any tool.' },
                   { k: 'M / L / W', v: 'Rect select / Lasso / Magic wand.' },
-                  { k: 'P / U', v: 'Pen (vector path) / Shape (line, ellipse, rectangle, polygon).' },
+                  { k: 'P / U / A', v: 'Pen (vector path) / Shape (line, ellipse, rectangle, polygon) / Select Shape (vector shapes).' },
                   { k: '[ / ]', v: 'Brush size down / up. Brush, eraser and smudge each keep their own brush, size and opacity.' },
                   { k: 'Shift+[ / Shift+]', v: 'Brush angle −15° / +15°: turns the tip, shown on the canvas while it changes. No effect on a round tip unless it has Roundness below 100% or an image tip.' },
                   { k: 'F', v: 'Fill mode (silhouette) on/off.' },

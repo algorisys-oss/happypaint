@@ -1,4 +1,5 @@
 import type { Rect } from '../history/history';
+import { pathPolyline, placeGlyphs, placedBounds, type LocalBox, type PlacedGlyph, type TextPath } from './text-on-path';
 
 /**
  * text-renderer — rasterizes an editable TextSpec onto a 2D canvas so it can be
@@ -115,6 +116,12 @@ export interface TextSpec {
   boxWidth?: number;
   /** Rotation in radians, about the anchor (x, y). */
   rotation: number;
+  /**
+   * Type on a path: the characters follow this path instead of running in
+   * lines (`text-on-path.ts`). Line breaks, wrapping, the background block,
+   * balloon and underline do not apply on a path.
+   */
+  onPath?: TextPath;
 }
 
 export const DEFAULT_TEXT: Omit<TextSpec, 'x' | 'y' | 'text' | 'color'> = {
@@ -599,6 +606,7 @@ function drawBalloon(
 /** Draw one spec onto an existing ctx; returns its float AABB, or null if empty. */
 function drawSpec(ctx: CanvasRenderingContext2D, spec: TextSpec): Aabb | null {
   if (spec.text.length === 0) return null;
+  if (spec.onPath) return drawPathText(ctx, spec);
   if (spec.runs && spec.runs.length > 0) return drawSpecRuns(ctx, spec);
   const L = layoutSpec(ctx, spec);
   ctx.save();
@@ -665,6 +673,19 @@ export function textSpecBounds(spec: TextSpec): Rect | null {
   if (spec.text.length === 0) return null;
   const ctx = measuringCtx();
   if (!ctx) return null;
+  if (spec.onPath) {
+    const box = pathTextLayout(ctx, spec).box;
+    if (!box) return null;
+    const q = localBoxQuad(spec, box).corners;
+    const minX = Math.min(...q.map((p) => p.x));
+    const minY = Math.min(...q.map((p) => p.y));
+    return {
+      x: Math.floor(minX),
+      y: Math.floor(minY),
+      width: Math.ceil(Math.max(...q.map((p) => p.x))) - Math.floor(minX),
+      height: Math.ceil(Math.max(...q.map((p) => p.y))) - Math.floor(minY),
+    };
+  }
   const L = blockMetrics(ctx, spec);
   const a = specAabb(spec, L.blockW, L.blockH, specPad(spec), balloonExtraLocalPoints(spec));
   return {
@@ -694,6 +715,10 @@ export function textObjectQuad(
   if (spec.text.length === 0) return null;
   const ctx = measuringCtx();
   if (!ctx) return null;
+  if (spec.onPath) {
+    const box = pathTextLayout(ctx, spec).box;
+    return box ? localBoxQuad(spec, box) : null;
+  }
   const L = blockMetrics(ctx, spec);
   const cos = Math.cos(spec.rotation);
   const sin = Math.sin(spec.rotation);
@@ -766,4 +791,147 @@ export function rasterizeTexts(
       : a;
   }
   return { canvas, bbox: (union && bboxOf(union, docWidth, docHeight)) ?? empty };
+}
+
+// ── Type on a path ──────────────────────────────────────────────────────────
+
+interface PathGlyph {
+  ch: string;
+  run: TextStyleRun;
+  width: number;
+  size: number;
+}
+
+interface PathTextLayout {
+  glyphs: PathGlyph[];
+  placed: PlacedGlyph[];
+  /** Local-frame bounds of what is drawn (outline included); null if nothing. */
+  box: LocalBox | null;
+}
+
+/**
+ * Split a spec into glyphs with their advances. Advances come from measuring
+ * growing prefixes of each run, so kerning between letters is kept; line
+ * breaks become spaces, since a path has one line.
+ */
+function pathGlyphs(ctx: CanvasRenderingContext2D, spec: TextSpec): PathGlyph[] {
+  const runs: TextStyleRun[] = spec.runs?.length ? spec.runs : [{ text: spec.text }];
+  const out: PathGlyph[] = [];
+  for (const run of runs) {
+    const chars = Array.from(run.text.replace(/\n/g, ' '));
+    if (!chars.length) continue;
+    applyRunFont(ctx, spec, run);
+    let prev = 0;
+    let prefix = '';
+    for (const ch of chars) {
+      prefix += ch;
+      const w = ctx.measureText(prefix).width;
+      out.push({ ch, run, width: Math.max(0, w - prev), size: runSize(spec, run) });
+      prev = w;
+    }
+  }
+  return out;
+}
+
+/** Glyphs, their places on the path, and the drawn bounds (local frame). */
+function pathTextLayout(ctx: CanvasRenderingContext2D, spec: TextSpec): PathTextLayout {
+  const tp = spec.onPath!;
+  const glyphs = pathGlyphs(ctx, spec);
+  const poly = pathPolyline(tp.path, spec.fontSizePx, tp.flip);
+  const widths = glyphs.map((g) => g.width);
+  const placed = placeGlyphs(widths, poly, tp.start ?? 0, spec.align);
+  const box = placedBounds(placed, widths, glyphs.map((g) => g.size), poly, spec.outlineWidth ?? 0);
+  return { glyphs, placed, box };
+}
+
+/** A local-frame box as a rotated document-space quad (TL, TR, BR, BL). */
+function localBoxQuad(spec: TextSpec, box: LocalBox): { corners: QuadPoint[]; center: QuadPoint } {
+  const cos = Math.cos(spec.rotation);
+  const sin = Math.sin(spec.rotation);
+  const at = (lx: number, ly: number): QuadPoint => ({
+    x: spec.x + lx * cos - ly * sin,
+    y: spec.y + lx * sin + ly * cos,
+  });
+  const { lo, hi } = box;
+  return {
+    corners: [at(lo.x, lo.y), at(hi.x, lo.y), at(hi.x, hi.y), at(lo.x, hi.y)],
+    center: at((lo.x + hi.x) / 2, (lo.y + hi.y) / 2),
+  };
+}
+
+/** Draw a spec's characters along its path; returns its document AABB. */
+function drawPathText(ctx: CanvasRenderingContext2D, spec: TextSpec): Aabb | null {
+  const L = pathTextLayout(ctx, spec);
+  if (!L.placed.length || !L.box) return null;
+  const ow = spec.outlineWidth ?? 0;
+  ctx.save();
+  ctx.translate(spec.x, spec.y);
+  if (spec.rotation) ctx.rotate(spec.rotation);
+  // Two passes, outline first, so no glyph's outline covers its neighbour's fill.
+  for (const pass of ow > 0 ? ['outline', 'fill'] : ['fill']) {
+    for (const p of L.placed) {
+      const g = L.glyphs[p.index];
+      if (!g.ch.trim()) continue;
+      applyRunFont(ctx, spec, g.run);
+      try {
+        // Tracking is already in the advance; a glyph drawn alone needs none.
+        (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px';
+      } catch {
+        /* not supported */
+      }
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      const x = -(g.width - spec.letterSpacing) / 2;
+      if (pass === 'outline') {
+        ctx.strokeStyle = spec.outlineColor ?? '#000000';
+        ctx.lineWidth = ow * 2;
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
+        ctx.strokeText(g.ch, x, 0);
+      } else {
+        ctx.fillStyle = g.run.color ?? spec.color;
+        ctx.fillText(g.ch, x, 0);
+      }
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+  const q = localBoxQuad(spec, L.box).corners;
+  return {
+    minX: Math.min(...q.map((p) => p.x)),
+    minY: Math.min(...q.map((p) => p.y)),
+    maxX: Math.max(...q.map((p) => p.x)),
+    maxY: Math.max(...q.map((p) => p.y)),
+  };
+}
+
+/**
+ * True when doc point `p` is on a text object — within `pad` of a glyph for
+ * type on a path (its bounding box would cover the whole inside of a circle),
+ * else within its bounds.
+ */
+export function textSpecContains(spec: TextSpec, p: { x: number; y: number }, pad: number): boolean {
+  if (!spec.onPath) {
+    const bb = textSpecBounds(spec);
+    return !!bb && p.x >= bb.x - pad && p.x < bb.x + bb.width + pad && p.y >= bb.y - pad && p.y < bb.y + bb.height + pad;
+  }
+  const ctx = measuringCtx();
+  if (!ctx || spec.text.length === 0) return false;
+  const L = pathTextLayout(ctx, spec);
+  // Into the local frame.
+  const dx = p.x - spec.x;
+  const dy = p.y - spec.y;
+  const cos = Math.cos(-spec.rotation);
+  const sin = Math.sin(-spec.rotation);
+  const lx = dx * cos - dy * sin;
+  const ly = dx * sin + dy * cos;
+  return L.placed.some((g) => {
+    const gl = L.glyphs[g.index];
+    const c = Math.cos(-g.angle);
+    const s = Math.sin(-g.angle);
+    const gx = (lx - g.x) * c - (ly - g.y) * s;
+    const gy = (lx - g.x) * s + (ly - g.y) * c;
+    return Math.abs(gx) <= gl.width / 2 + pad && gy >= -gl.size * 0.95 - pad && gy <= gl.size * 0.3 + pad;
+  });
 }

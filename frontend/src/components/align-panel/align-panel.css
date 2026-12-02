@@ -146,3 +146,13 @@
 .align-panel--docked .align-panel__body {
   flex: 1;
 }
+/* Transform's title with the reference-point grid at its end. */
+.align-panel__label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+/* The shared field input (transform-fields/) in this panel's grid. */
+.align-panel__field input {
+  height: 24px;
+}

@@ -8,6 +8,8 @@ import { palDrag, PalettePanelBody, setPalettePanelEl } from '../palette-panel/p
 import { alignDrag, AlignPanelBody, setAlignPanelEl } from '../align-panel/align-panel';
 import { propertiesDrag, PropertiesPanelBody, setPropertiesPanelEl } from '../properties-panel/properties-panel';
 import { setTextPanelEl, textDrag, TextPanelBody } from '../text-panel/text-panel';
+import { navigatorDrag, NavigatorPanelBody, setNavigatorPanelEl } from '../navigator-panel/navigator-panel';
+import { historyDrag, HistoryPanelBody, setHistoryPanelEl } from '../history-panel/history-panel';
 import type { DockPanelId } from '../../state/dock-store';
 import { setTextPanelOpen, toolState } from '../../state/tool-store';
 import {
@@ -15,6 +17,8 @@ import {
   setLayersPanelOpen,
   toggleAlignPanel,
   togglePalettes,
+  toggleHistoryPanel,
+  toggleNavigatorPanel,
   togglePropertiesPanel,
   toggleReference,
   uiState,
@@ -40,6 +44,8 @@ export const PANEL_LABEL: Record<DockPanelId, string> = {
   align: 'Transform & Align',
   properties: 'Properties',
   text: 'Text',
+  navigator: 'Navigator',
+  history: 'Undo History',
 };
 
 /** Each panel's own tear-off drag, so a tab drags exactly like its title bar. */
@@ -53,6 +59,8 @@ export const PANEL_DRAG: Record<DockPanelId, { begin: (e: PointerEvent) => void 
   align: alignDrag,
   properties: propertiesDrag,
   text: textDrag,
+  navigator: navigatorDrag,
+  history: historyDrag,
 };
 
 /** Closing a panel from its tab — the counterpart of `isOpen` below. */
@@ -66,6 +74,8 @@ export const CLOSE_PANEL: Record<DockPanelId, () => void> = {
   align: () => toggleAlignPanel(false),
   properties: () => togglePropertiesPanel(false),
   text: () => setTextPanelOpen(false),
+  navigator: () => toggleNavigatorPanel(false),
+  history: () => toggleHistoryPanel(false),
 };
 
 // A Record, not a ternary chain: the chain's last branch was a fallback, so a
@@ -81,6 +91,8 @@ export const PANEL_OPEN: Record<DockPanelId, () => boolean> = {
   properties: () => uiState.propertiesOpen,
   // Under any tool once docked: setTool leaves a docked panel's flag alone.
   text: () => toolState.textPanelOpen,
+  navigator: () => uiState.navigatorOpen,
+  history: () => uiState.historyOpen,
 };
 export const isPanelOpen = (id: DockPanelId): boolean => PANEL_OPEN[id]();
 
@@ -128,6 +140,16 @@ export const DockedPanelBody: Component<{ id: DockPanelId }> = (props) => (
     <Show when={props.id === 'text'}>
       <div ref={setTextPanelEl} class="text-panel--docked">
         <TextPanelBody docked />
+      </div>
+    </Show>
+    <Show when={props.id === 'navigator'}>
+      <div ref={setNavigatorPanelEl} class="dock-window--docked">
+        <NavigatorPanelBody docked />
+      </div>
+    </Show>
+    <Show when={props.id === 'history'}>
+      <div ref={setHistoryPanelEl} class="dock-window--docked">
+        <HistoryPanelBody docked />
       </div>
     </Show>
   </>

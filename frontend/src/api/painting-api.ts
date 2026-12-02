@@ -181,9 +181,10 @@ export function normalizePoints(points: ApiPoint[]): StampPoint[] {
 
 function kindOf(m: LayerMeta): ApiLayerKind {
   if (m.kind === 'group') return 'group';
-  // Same test as the engine's isTextLayer / isPathLayer: an empty list is paint.
+  // Same test as the engine's isTextLayer / isPathLayer: an empty text list is
+  // paint, but any paths list (even empty) is a vector layer.
   if (m.texts?.length) return 'text';
-  if (m.paths?.length) return 'path';
+  if (m.paths) return 'path';
   if (m.adjustmentKind) return 'adjustment';
   return 'layer';
 }

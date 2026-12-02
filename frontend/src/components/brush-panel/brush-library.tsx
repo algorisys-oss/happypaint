@@ -6,6 +6,7 @@ import Download from 'lucide-solid/icons/download';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Stamp from 'lucide-solid/icons/stamp';
 import Upload from 'lucide-solid/icons/upload';
+import Ellipsis from 'lucide-solid/icons/ellipsis';
 import { BRUSH_CATEGORIES, BRUSH_PRESETS } from '../../engine/brush/brush-presets';
 import { tipMaskToBase64 } from '../../engine/brush/brush-tips';
 import { imageToTipMask, TIP_SIZE } from '../../engine/brush/tip-mask';
@@ -146,6 +147,11 @@ const closeAfterPick = (): void => {
 export const BrushLibraryBody: Component = () => {
   const [name, setName] = createSignal('');
   const [query, setQuery] = createSignal('');
+  // Docked (Pro's right dock, or anyone's), the management row folds behind a
+  // ⋯ button: it took ~200px before the first brush (pro-workspace spec,
+  // phase 3). The modal and the floating window keep it open, as before.
+  const docked = () => placement('library').kind === 'dock' && !isCompact();
+  const [manageOpen, setManageOpen] = createSignal(false);
 
   // Land on the search box when the library opens so you can just start typing
   // to filter. Skip on compact/tablet so we don't pop the on-screen keyboard.
@@ -339,6 +345,19 @@ export const BrushLibraryBody: Component = () => {
                   else closeBrushLibrary();
                 }}
               />
+              <Show when={docked()}>
+                <button
+                  class="button button--icon brush-lib__manage"
+                  classList={{ 'is-active': manageOpen() }}
+                  aria-pressed={manageOpen()}
+                  aria-label="Save, export, capture or import brushes"
+                  data-tip="Save · Export · Capture · Import"
+                  data-testid="brush-lib-manage"
+                  onClick={() => setManageOpen((v) => !v)}
+                >
+                  <Ellipsis size={15} />
+                </button>
+              </Show>
             </div>
             </div>
 
@@ -374,7 +393,8 @@ export const BrushLibraryBody: Component = () => {
             <Show
               when={captured()}
               fallback={
-                <div class="brush-lib__save">
+                <Show when={!docked() || manageOpen()}>
+                <div class="brush-lib__save" data-testid="brush-lib-save">
                   <input
                     class="brush-lib__name"
                     placeholder="New brush name…"
@@ -416,6 +436,7 @@ export const BrushLibraryBody: Component = () => {
                     onChange={(e) => void onPickFile(e)}
                   />
                 </div>
+                </Show>
               }
             >
               {(cap) => (

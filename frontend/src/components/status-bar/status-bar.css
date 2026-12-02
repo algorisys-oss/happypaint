@@ -363,3 +363,18 @@
     padding: 0 10px;
   }
 }
+
+/* Workspace switcher: a bare select that reads as status text. */
+.statusbar__workspace select {
+  min-width: 0;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.statusbar__workspace select:hover,
+.statusbar__workspace select:focus-visible {
+  color: var(--fg);
+}

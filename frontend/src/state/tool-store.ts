@@ -1,3 +1,4 @@
+import { featureEnabled, requireFeature, type FeatureId } from './features';
 import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
 import { clampSides } from '../engine/stroke/shape-tool';
@@ -34,6 +35,10 @@ export type Tool =
   | 'text'
   | 'pen'
   | 'shape'
+  /** Select Shape: pick, move, delete and restyle objects on a vector layer. */
+  | 'vselect'
+  /** Artboard: draw, move and resize artboards (engine/artboards.ts). */
+  | 'artboard'
   | 'panel'
   | 'select-rect'
   | 'select-ellipse'
@@ -216,7 +221,22 @@ export const toolState = state;
 /** The tool a one-shot eyedropper returns to (null = no one-shot pending). */
 let eyedropReturn: Tool | null = null;
 
+/** Tools that need a licensed feature (state/features.ts). */
+const TOOL_FEATURE: Partial<Record<Tool, FeatureId>> = {
+  vselect: 'vector-select',
+  artboard: 'artboards',
+};
+
+/** Can `tool` be chosen now? For restoring a saved tool quietly. */
+export function toolAvailable(tool: Tool): boolean {
+  const feature = TOOL_FEATURE[tool];
+  return !feature || featureEnabled(feature);
+}
+
 export function setTool(tool: Tool): void {
+  const feature = TOOL_FEATURE[tool];
+  // A locked tool says why and leaves the current tool on.
+  if (feature && !requireFeature(feature)) return;
   // Choosing any other tool abandons a pending one-shot pick.
   if (tool !== 'eyedropper') eyedropReturn = null;
   // Brush / eraser / smudge each keep their own size + opacity — park the

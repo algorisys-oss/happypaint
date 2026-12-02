@@ -1,7 +1,8 @@
+import { importSvgFile } from '../../state/svg-import-action';
 import { type ActionId, formatCombo } from '../../input/keybindings';
 import { combosFor } from '../../state/settings-store';
 import { runAction } from '../../state/action-runner';
-import { resetPanelLayout } from '../../state/dock-store';
+import { chooseWorkspace, listWorkspaceDefs, resetWorkspaceLayout, workspace, workspaceBlockedReason } from '../../state/workspace-store';
 import {
   cycleProofGamutWarn,
   flashNotice,
@@ -16,6 +17,8 @@ import {
   toggleProofBlackInk,
   toggleProofPaperWhite,
   togglePropertiesPanel,
+  toggleNavigatorPanel,
+  toggleHistoryPanel,
   toggleReference,
   toggleScrollbars,
   toggleSettings,
@@ -51,6 +54,7 @@ import {
 import {
   activeLayerClearBlock,
   addLayer,
+  createVectorLayer,
   addMask,
   clearLayer,
   deleteLayer,
@@ -205,6 +209,14 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     shortcut: keyFor('tool-shape'),
     keywords: ['line', 'rectangle', 'circle', 'ellipse', 'polygon', 'square'],
   });
+  add('tool:vselect', 'Select Shape Tool', 'TOOLS', () => setTool('vselect'), {
+    shortcut: keyFor('tool-vselect'),
+    keywords: ['vector', 'select object', 'direct selection', 'move shape', 'illustrator', 'inkscape'],
+  });
+  add('tool:artboard', 'Artboard Tool', 'TOOLS', () => setTool('artboard'), {
+    shortcut: keyFor('tool-artboard'),
+    keywords: ['artboard', 'page', 'frame', 'board', 'canvas', 'illustrator', 'figma', 'export'],
+  });
   add('tool:panel', 'Manga Panel Tool', 'TOOLS', () => setTool('panel'), {
     keywords: ['comic', 'frame', 'split', 'border', 'gutter'],
   });
@@ -332,6 +344,12 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   // ─── 4. LAYERS ───
   add('layer:new', 'New layer', 'LAYERS', () => addLayer(), {
     keywords: ['add layer', 'create layer'],
+  });
+  add('file:import-svg', 'Import SVG as vector layer…', 'LAYERS', () => importSvgFile(), {
+    keywords: ['svg', 'import vector', 'illustrator', 'inkscape', 'figma', 'open svg'],
+  });
+  add('layer:new-vector', 'New vector layer', 'LAYERS', () => createVectorLayer(), {
+    keywords: ['vector', 'shape layer', 'path layer', 'illustrator', 'inkscape'],
   });
   add('layer:duplicate', 'Duplicate layer', 'LAYERS', onActive(duplicateLayer), {
     keywords: ['clone layer', 'copy layer'],
@@ -496,8 +514,14 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('view:toolbar-orientation', 'Toggle horizontal / vertical toolbar', 'VIEW', () => toggleToolbarOrientation(), {
     keywords: ['dock strip top', 'horizontal toolbar'],
   });
+  for (const w of listWorkspaceDefs()) {
+    add(`view:workspace-${w.id}`, `Workspace: ${w.label}`, 'VIEW', () => chooseWorkspace(w.id), {
+      keywords: ['workspace', 'layout', w.label.toLowerCase(), ...(w.id === 'pro' ? ['krita', 'photoshop', 'docked', 'professional'] : ['procreate'])],
+      disabled: w.id !== workspace() && !!workspaceBlockedReason(w.id),
+    });
+  }
   add('view:reset-layout', 'Reset panel layout', 'VIEW', () => {
-    resetPanelLayout();
+    resetWorkspaceLayout();
     flashNotice('Panel layout reset');
   }, {
     keywords: ['default panels', 'restore workspace'],
@@ -561,6 +585,12 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   });
   add('panel:properties', 'Properties panel', 'PANELS', () => togglePropertiesPanel(), {
     keywords: ['adjustment layer properties', 'inspector'],
+  });
+  add('panel:navigator', 'Navigator panel', 'PANELS', () => toggleNavigatorPanel(), {
+    keywords: ['overview', 'minimap', 'mini map', 'thumbnail', 'pan view', 'krita'],
+  });
+  add('panel:history', 'Undo history panel', 'PANELS', () => toggleHistoryPanel(), {
+    keywords: ['history', 'undo list', 'steps', 'go back', 'krita', 'photoshop'],
   });
   add('panel:reference', 'Reference image window', 'PANELS', () => toggleReference(), {
     shortcut: keyFor('toggle-reference'),

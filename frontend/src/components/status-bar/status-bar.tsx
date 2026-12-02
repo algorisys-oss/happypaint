@@ -1,4 +1,4 @@
-import { type Component, createSignal, Show } from 'solid-js';
+import { type Component, createSignal, For, Show } from 'solid-js';
 import Minus from 'lucide-solid/icons/minus';
 import Plus from 'lucide-solid/icons/plus';
 import Undo2 from 'lucide-solid/icons/undo-2';
@@ -17,7 +17,7 @@ import { documentState } from '../../state/document-store';
 import type { LayerMeta } from '../../state/document-store';
 import { canRedo, canUndo, redo, undo } from '../../state/history-store';
 import { pointerReadout } from '../../state/pointer-readout';
-import { setFillGrow, setFillTolerance, toggleFillShapeMode, toolState } from '../../state/tool-store';
+import { setFillGrow, setFillTolerance, toggleFillShapeMode, toolState, type Tool } from '../../state/tool-store';
 import { beginColorDropDrag } from '../../state/color-drop';
 import { guidesState, setPerspectiveEditing, toggleSymmetryAxis, toggleSymmetryEditing } from '../../state/guides-store';
 import { toggleDocProps, toggleGrayscale, uiState } from '../../state/ui-store';
@@ -33,6 +33,7 @@ import {
 import { getPreset } from '../../engine/brush/brush-presets';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import DocumentProperties from '../document-properties/document-properties';
+import { chooseWorkspace, listWorkspaceDefs, workspace, workspaceBlockedReason } from '../../state/workspace-store';
 import './status-bar.css';
 
 /** Compact depth badge for the status bar. */
@@ -43,19 +44,30 @@ const DEPTH_BADGE: Record<ColorDepth, string> = {
 };
 
 /** Friendly labels for tools (the store ids are terse). */
-const TOOL_LABELS: Record<string, string> = {
+// Every tool, so a new one is a compile error here until it has a name (the
+// status bar showed raw ids such as "vselect" and "select-wand" before).
+const TOOL_LABELS: Record<Tool, string> = {
   brush: 'Brush',
   eraser: 'Eraser',
   fill: 'Fill',
   eyedropper: 'Eyedropper',
   move: 'Move',
+  pan: 'Pan',
   smudge: 'Smudge',
   mixer: 'Mixer',
   gradient: 'Gradient',
+  liquify: 'Liquify',
+  text: 'Text',
+  pen: 'Pen',
+  shape: 'Shape',
+  vselect: 'Select Shape',
+  artboard: 'Artboard',
+  panel: 'Panel',
   'select-rect': 'Rect Select',
   'select-ellipse': 'Ellipse Select',
   'select-lasso': 'Lasso Select',
   'select-poly': 'Poly Select',
+  'select-wand': 'Magic Wand',
 };
 
 const SAVE_LABEL: Record<string, string> = {
@@ -540,6 +552,29 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
           </div>
         </Show>
       </div>
+
+      {/* Workspace switcher (pro-workspace-spec): Paint (Procreate-style) or
+          Pro (Krita-style). Desktop widths only; also in View ▸ Workspace. */}
+      <label class="statusbar__section statusbar__workspace statusbar__hide-sm" data-tip="Workspace — how the panels are arranged">
+        <select
+          aria-label="Workspace"
+          data-testid="workspace-select"
+          value={workspace()}
+          onChange={(e) => {
+            const id = e.currentTarget.value;
+            chooseWorkspace(id);
+            e.currentTarget.value = workspace(); // a refused switch snaps back
+          }}
+        >
+          <For each={listWorkspaceDefs()}>
+            {(w) => (
+              <option value={w.id} disabled={w.id !== workspace() && !!workspaceBlockedReason(w.id)}>
+                {w.label}
+              </option>
+            )}
+          </For>
+        </select>
+      </label>
 
       {/* App version — tap to open "What's new" (recent releases + a
           "Check for updates" button inside). A dot appears when the running

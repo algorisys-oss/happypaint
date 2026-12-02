@@ -1,0 +1,183 @@
+import { requireFeature, type FeatureId } from './features';
+import { createSignal } from 'solid-js';
+
+/**
+ * vector-selection-store — which objects of a vector layer the Select Shape
+ * tool has picked (docs/pro-vector-roadmap.md). Indexes into that layer's
+ * `paths`; UI state only, never saved. The canvas owns the gestures; the
+ * options bar reads this to show the selection's controls.
+ */
+
+export interface VectorSelection {
+  layerId: string;
+  /** Ascending indexes into the layer's paths. */
+  indices: number[];
+}
+
+const [selection, setSelection] = createSignal<VectorSelection | null>(null);
+
+export const vectorSelection = selection;
+
+export function setVectorSelection(layerId: string, indices: readonly number[]): void {
+  const sorted = [...new Set(indices)].sort((a, b) => a - b);
+  setSelection(sorted.length ? { layerId, indices: sorted } : null);
+  // Point editing is for one object: any other selection ends it.
+  const n = nodes();
+  if (n && (n.layerId !== layerId || sorted.length !== 1 || sorted[0] !== n.index)) setNodes(null);
+  const g = grad();
+  if (g && (g.layerId !== layerId || sorted.length !== 1 || sorted[0] !== g.index)) setGrad(null);
+  const b = builder();
+  if (b && (b !== layerId || sorted.length < 2)) setBuilder(null);
+}
+
+export function clearVectorSelection(): void {
+  if (selection()) setSelection(null);
+  if (nodes()) setNodes(null);
+  if (grad()) setGrad(null);
+  if (builder()) setBuilder(null);
+}
+
+/**
+ * Point editing (double-click a shape, or Enter): the one object whose anchors
+ * and handles are showing, or null. It is always the whole selection.
+ */
+export interface NodeEditTarget {
+  layerId: string;
+  index: number;
+}
+const [nodes, setNodes] = createSignal<NodeEditTarget | null>(null);
+export const nodeEditTarget = nodes;
+
+/** Start point editing on one object (it becomes the selection). */
+export function startNodeEdit(layerId: string, index: number): void {
+  setSelection({ layerId, indices: [index] });
+  setGrad(null);
+  setBuilder(null);
+  setNodes({ layerId, index });
+}
+
+/** Back to whole-object selection; the object stays selected. */
+export function endNodeEdit(): void {
+  if (nodes()) setNodes(null);
+}
+
+/**
+ * Gradient aiming (the Edit gradient button): the one object whose gradient
+ * fill shows its start and end handles. Like point editing, it is always the
+ * whole selection, and the two never run at once.
+ */
+const [grad, setGrad] = createSignal<NodeEditTarget | null>(null);
+export const gradientEditTarget = grad;
+
+export function startGradientEdit(layerId: string, index: number): void {
+  setSelection({ layerId, indices: [index] });
+  setNodes(null);
+  setBuilder(null);
+  setGrad({ layerId, index });
+}
+
+export function endGradientEdit(): void {
+  if (grad()) setGrad(null);
+}
+
+/**
+ * Shape Builder (Illustrator's Shift+M): on for the layer whose two or more
+ * selected shapes are being built from; the selection is what it works on.
+ * Point editing and gradient aiming end when it starts.
+ */
+const [builder, setBuilder] = createSignal<string | null>(null);
+export const shapeBuilderLayer = builder;
+
+export function startShapeBuilder(layerId: string): void {
+  setNodes(null);
+  setGrad(null);
+  setBuilder(layerId);
+}
+
+export function endShapeBuilder(): void {
+  if (builder()) setBuilder(null);
+}
+
+/**
+ * The selection, checked against the layer as it is now: indexes past the end
+ * (an undo removed objects) are dropped, and another active layer means none.
+ */
+export function liveVectorSelection(activeLayerId: string | null, pathCount: number): number[] {
+  const s = selection();
+  if (!s || s.layerId !== activeLayerId) return [];
+  return s.indices.filter((i) => i >= 0 && i < pathCount);
+}
+
+/** What the options bar can do to the selection; the canvas registers it. */
+export interface VectorSelectionActions {
+  /** Stroke in the foreground colour; a filled shape's fill in the fill swatch. */
+  recolor(): void;
+  /** Add a fill (in the fill swatch) to the selection, or remove it. */
+  toggleFill(): void;
+  remove(): void;
+  /** Point editing on or off for a single selected object. */
+  toggleNodes(): void;
+  /** The selection's fill: none, solid, or a linear / radial gradient. */
+  setFillKind(kind: 'none' | 'solid' | 'linear' | 'radial'): void;
+  /** Gradient aiming on or off for a single selected object. */
+  toggleGradient(): void;
+  /** Offset Path: a new shape `d` px outside (or inside, d < 0) each selected one. */
+  offsetPath(d: number): void;
+  /** Outline Stroke: each selected shape's stroke becomes a filled shape. */
+  outlineStroke(): void;
+  /** Make the selection one instance of a new symbol. */
+  newSymbol(): void;
+  /** Rebuild every other instance of the selected instance's symbol from it. */
+  redefineSymbol(): void;
+  /** The selected instances become plain shapes. */
+  breakSymbolLink(): void;
+  /** A new instance of symbol `id`, centred in the view. */
+  placeSymbol(id: string): void;
+  /** Type on a path: a new text object that follows the selected shape's outline. */
+  typeOnPath(): void;
+  /** Move shapes by index (the Align panel), one undo step; false if none moved. */
+  moveShapes(offsets: Map<number, { dx: number; dy: number }>): boolean;
+  /** Shape Builder on or off for the selection (two or more shapes). */
+  toggleShapeBuilder(): void;
+  /** Combine the selection (Unite, Minus Front, Intersect, Exclude, Divide). */
+  pathfinder(op: 'union' | 'subtract' | 'intersect' | 'exclude' | 'divide'): void;
+  /** Restack the selection within its layer (Illustrator's Arrange). */
+  arrange(dir: 'front' | 'forward' | 'backward' | 'back'): void;
+}
+let actions: VectorSelectionActions | null = null;
+/**
+ * Which licensed feature each action needs (state/features.ts). The rest of
+ * Select Shape is gated as a whole by the tool itself.
+ */
+const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> = {
+  pathfinder: 'vector-pathfinder',
+  toggleShapeBuilder: 'vector-pathfinder',
+  offsetPath: 'vector-path-ops',
+  outlineStroke: 'vector-path-ops',
+  newSymbol: 'vector-symbols',
+  redefineSymbol: 'vector-symbols',
+  breakSymbolLink: 'vector-symbols',
+  placeSymbol: 'vector-symbols',
+  typeOnPath: 'type-on-path',
+  toggleGradient: 'vector-gradients',
+};
+
+/** The actions behind their feature gates: a locked one says why and does nothing. */
+function gated(a: VectorSelectionActions): VectorSelectionActions {
+  const out = { ...a };
+  for (const [name, feature] of Object.entries(ACTION_FEATURE) as [keyof VectorSelectionActions, FeatureId][]) {
+    const fn = a[name] as (...args: unknown[]) => unknown;
+    (out as Record<string, unknown>)[name] = (...args: unknown[]) => (requireFeature(feature) ? fn(...args) : undefined);
+  }
+  // Gradient fill kinds only; none and solid stay plain colour.
+  out.setFillKind = (kind) => {
+    if ((kind === 'linear' || kind === 'radial') && !requireFeature('vector-gradients')) return;
+    a.setFillKind(kind);
+  };
+  return out;
+}
+
+export function registerVectorSelectionActions(a: VectorSelectionActions | null): void {
+  actions = a ? gated(a) : null;
+}
+export const vectorSelectionActions = (): VectorSelectionActions | null => actions;

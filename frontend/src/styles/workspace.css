@@ -1,0 +1,28 @@
+/*
+ * Workspace-scoped chrome (docs/pro-workspace-spec.md). `workspace-store`
+ * sets <html data-workspace="…" data-density="…">. Every rule here is behind
+ * one of those attributes, so the Paint workspace's CSS is untouched.
+ *
+ * Dense (Pro): Krita's tighter chrome — shorter header rows and panel title
+ * strips, so the docks show more content. Only for a fine pointer: these
+ * selectors outrank global.css's `(pointer: coarse)` sizes, and a pen or
+ * finger on a touch laptop keeps those.
+ */
+@media (pointer: fine) {
+  :root[data-density='dense'] .editor__menurow {
+    min-height: 30px;
+  }
+  :root[data-density='dense'] .editor__optionsrow {
+    min-height: 32px;
+    gap: 0.45rem;
+  }
+  :root[data-density='dense'] .dock__section-strip,
+  :root[data-density='dense'] .layer-panel__header {
+    padding-top: 0.25rem;
+    padding-bottom: 0.25rem;
+  }
+  :root[data-density='dense'] .dock__tab {
+    padding-top: 0.2rem;
+    padding-bottom: 0.2rem;
+  }
+}

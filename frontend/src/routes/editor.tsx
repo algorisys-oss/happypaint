@@ -1,3 +1,7 @@
+import { artboardList, registerArtboardExport } from '../state/artboard-store';
+import { artboardFileName, cropSvgToArtboard } from '../engine/artboards';
+import { zipStore } from '../storage/happypaint-book';
+import { vectorStyle } from '../state/vector-style-store';
 import { A, Navigate, useBeforeLeave, useNavigate, useParams } from '@solidjs/router';
 import type { Component } from 'solid-js';
 import { createEffect, createResource, createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js';
@@ -8,6 +12,8 @@ import Adjustments from '../components/adjustments/adjustments';
 import MenuBar from '../components/menu-bar/menu-bar';
 import { dragRegion, WindowControls } from '../components/window-controls/window-controls';
 import type { EditorMenuContext } from '../components/menu-bar/menu-model';
+import NavigatorPanel from '../components/navigator-panel/navigator-panel';
+import HistoryPanel from '../components/history-panel/history-panel';
 import AlignPanel from '../components/align-panel/align-panel';
 import PropertiesPanel from '../components/properties-panel/properties-panel';
 import FloatGroupWindow from '../components/dock/float-group-window';
@@ -20,6 +26,7 @@ import ReferenceWindow from '../components/reference-window/reference-window';
 import PalettePanel from '../components/palette-panel/palette-panel';
 import CopyPasteMenu from '../components/copy-paste-menu/copy-paste-menu';
 import { PathMenu, StrokePathDialog } from '../components/path-ops/path-ops';
+import { OffsetPathDialog, ShapeOpsMenu } from '../components/vector-style/shape-ops';
 import AnimationBar from '../components/animation-bar/animation-bar';
 import { animationState, seedAnimation } from '../state/animation-store';
 import { loadReference } from '../state/reference-store';
@@ -41,7 +48,7 @@ import StatusBar from '../components/status-bar/status-bar';
 import SideSliders from '../components/side-sliders/side-sliders';
 import Toolbar from '../components/toolbar/toolbar';
 import { EnginePixelsUnavailableError, type InitialNode } from '../engine/paint-engine';
-import { compositeToCanvas, documentState, exportHappyPaint, exportPsd, fillsReady, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
+import { compositeToCanvas, documentState, findLayerMeta, exportHappyPaint, exportPsd, exportSvg, fillsReady, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
@@ -59,9 +66,12 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
-import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleChrome, toggleCommandPalette, toggleLayersPanel, togglePalettes, toggleReference, uiState } from '../state/ui-store';
+import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleNavigatorPanel, toggleHistoryPanel, toggleChrome, toggleCommandPalette, toggleLayersPanel, togglePalettes, toggleReference, uiState } from '../state/ui-store';
 import { dockPreview, dockWidth, floatGroups, panelOpenSaved, panelsDockedTo, placement, savePanelOpen, toolsDockSide } from '../state/dock-store';
-import { brushLibraryOpen } from '../components/brush-panel/brush-library';
+import { brushLibraryOpen, closeBrushLibrary } from '../components/brush-panel/brush-library';
+import '../styles/workspace.css';
+import OptionsSizeOpacity from '../components/options-sliders/options-sliders';
+import { initWorkspace, registerPanelOpenApplier, sideSlidersShown, workspaceAdds } from '../state/workspace-store';
 import DockZone from '../components/dock/dock-zone';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
@@ -69,7 +79,7 @@ import RecordingsDialog from '../components/recordings/recordings-dialog';
 import ReplayBar from '../components/recordings/replay-bar';
 import { viewportState } from '../state/viewport-store';
 import { applyStoredGuides } from '../state/guides-store';
-import { setTextPanelOpen, setTool, textPanelPinned, toolState } from '../state/tool-store';
+import { setTextPanelOpen, setTool, toolAvailable, textPanelPinned, toolState } from '../state/tool-store';
 import type { Tool } from '../state/tool-store';
 import {
   applyBrush,
@@ -155,6 +165,8 @@ interface LoadedDoc {
   guides?: import('../storage/document-db').StoredGuides;
   /** Saved selections (v0.194.0). */
   savedSelections?: import('../engine/selection/saved-selection').StoredSavedSelection[];
+  /** Artboards (v0.228.0). */
+  artboards?: import('../engine/artboards').Artboard[];
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -319,7 +331,8 @@ async function applyLoadedDoc(
   // last-used tool/brush/colour instead of hardcoded defaults — "new canvas,
   // same brush in hand" across reloads.
   const ws = stored.meta.workspace ?? loadLastUsed() ?? undefined;
-  if (ws?.tool) setTool(ws.tool as Tool);
+  // A saved tool that is locked now (no licence) is skipped, not prompted.
+  if (ws?.tool && toolAvailable(ws.tool as Tool)) setTool(ws.tool as Tool);
   if (ws?.brush?.settings) {
     applyBrush({
       ...(ws.brush.settings as unknown as BrushSettings),
@@ -348,6 +361,7 @@ async function applyLoadedDoc(
     animation: stored.meta.animation,
     guides: stored.meta.guides,
     savedSelections: stored.meta.savedSelections,
+    artboards: stored.meta.artboards,
     layers,
     workspace: stored.meta.workspace,
     projectId: stored.meta.projectId ?? undefined,
@@ -488,19 +502,40 @@ const Editor: Component = () => {
   // Panel open-state restore (docked/floating panels are workspace furniture
   // and must survive a reload; the anchored popover and the centred modal
   // stay transient). Persist changes back so the next launch matches.
-  onMount(() => {
+  // A workspace switch (state/workspace-store.ts) replaces the whole layout,
+  // so the same pass runs again then — and must CLOSE what the new layout has
+  // closed, not only open what it has open.
+  /** The Shape tool's target is a vector layer (it makes vector shapes there). */
+  const shapeOnVectorLayer = () => {
+    const id = documentState.activeLayerId;
+    return !!id && !!findLayerMeta(id)?.paths;
+  };
+  const applyPanelOpenState = () => {
     if (isCompact()) return; // compact keeps its drawer defaults
     setLayersPanelOpen(panelOpenSaved('layers'));
-    if (placement('brush').kind !== 'home' && panelOpenSaved('brush')) setBrushPanelOpen(true);
+    setBrushPanelOpen(placement('brush').kind !== 'home' && panelOpenSaved('brush'));
     if (placement('library').kind !== 'home' && panelOpenSaved('library')) openBrushLibrary();
-    if (placement('reference').kind !== 'home' && panelOpenSaved('reference')) toggleReference(true);
-    if ((placement('color').kind === 'dock' || placement('color').kind === 'group') && panelOpenSaved('color')) togglePicker(true);
-    if (placement('palettes').kind !== 'home' && panelOpenSaved('palettes')) togglePalettes(true);
-    if (placement('align').kind !== 'home' && panelOpenSaved('align')) toggleAlignPanel(true);
-    if (placement('properties').kind !== 'home' && panelOpenSaved('properties')) togglePropertiesPanel(true);
+    else closeBrushLibrary();
+    toggleReference(placement('reference').kind !== 'home' && panelOpenSaved('reference'));
+    togglePicker((placement('color').kind === 'dock' || placement('color').kind === 'group') && panelOpenSaved('color'));
+    togglePalettes(placement('palettes').kind !== 'home' && panelOpenSaved('palettes'));
+    toggleAlignPanel(placement('align').kind !== 'home' && panelOpenSaved('align'));
+    togglePropertiesPanel(placement('properties').kind !== 'home' && panelOpenSaved('properties'));
+    // The Krita dockers are furniture wherever they sit: floating ones reopen too.
+    toggleNavigatorPanel(panelOpenSaved('navigator'));
+    toggleHistoryPanel(panelOpenSaved('history'));
     // Only a docked/grouped Text panel is furniture; a floating one belongs to
     // the Text tool and opens on an explicit Text gesture (test-text-panel-restore).
-    if (textPanelPinned() && panelOpenSaved('text')) setTextPanelOpen(true);
+    if (textPanelPinned()) setTextPanelOpen(panelOpenSaved('text'));
+  };
+  onMount(() => {
+    applyPanelOpenState();
+    registerPanelOpenApplier(applyPanelOpenState);
+    const stopWorkspace = initWorkspace();
+    onCleanup(() => {
+      stopWorkspace();
+      registerPanelOpenApplier(null);
+    });
   });
   createEffect(() => savePanelOpen('layers', uiState.layersPanelOpen));
   createEffect(() => savePanelOpen('brush', uiState.brushPanelOpen));
@@ -511,6 +546,8 @@ const Editor: Component = () => {
   createEffect(() => savePanelOpen('align', uiState.alignOpen));
   createEffect(() => savePanelOpen('properties', uiState.propertiesOpen));
   createEffect(() => savePanelOpen('text', toolState.textPanelOpen));
+  createEffect(() => savePanelOpen('navigator', uiState.navigatorOpen));
+  createEffect(() => savePanelOpen('history', uiState.historyOpen));
   // The guided tour is opt-in only (v0.176.5). It used to auto-start on the
   // first editor visit, which meant every new canvas opened behind a dimmed
   // overlay the artist had to dismiss before drawing — the one thing they came
@@ -559,7 +596,7 @@ const Editor: Component = () => {
 
   // Export dialog (PNG/JPEG + scale + quality).
   const [exportOpen, setExportOpen] = createSignal(false);
-  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'tiff' | 'psd' | 'ppm'>('png');
+  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'tiff' | 'psd' | 'ppm' | 'svg'>('png');
   const [ppmAscii, setPpmAscii] = createSignal(false);
   const [exportScale, setExportScale] = createSignal(100);
   const [exportQuality, setExportQuality] = createSignal(92);
@@ -859,6 +896,75 @@ const Editor: Component = () => {
     onCleanup(() => window.removeEventListener('keydown', onKeyDown, true));
   });
 
+  /**
+   * Export the artboards (all, or only `id`) as files, each cut from the
+   * whole picture: PNG / JPEG from the composite (with DPI and colour
+   * profile, as Export does), SVG from the document SVG with its viewBox set
+   * to the board. One board saves as one file; several as one .zip.
+   */
+  const exportBoards = async (format: 'png' | 'jpeg' | 'svg', id?: string) => {
+    try {
+      const boards = artboardList().filter((b) => !id || b.id === id);
+      if (!boards.length) return flashNotice('No artboards to export');
+      const ext = format === 'jpeg' ? '.jpg' : `.${format}`;
+      const names = new Set<string>();
+      const fileName = (name: string, i: number) => {
+        const base = artboardFileName(name, `artboard-${i + 1}`);
+        let n = base;
+        for (let k = 2; names.has(n); k++) n = `${base}-${k}`;
+        names.add(n);
+        return `${n}${ext}`;
+      };
+      const files: { name: string; data: Uint8Array }[] = [];
+      if (format === 'svg') {
+        const blob = await exportSvg();
+        if (!blob) return;
+        const text = await blob.text();
+        const enc = new TextEncoder();
+        boards.forEach((b, i) => files.push({ name: fileName(b.name, i), data: enc.encode(cropSvgToArtboard(text, b)) }));
+      } else {
+        if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
+        const composite = compositeToCanvas({ surface: true });
+        if (!composite) return;
+        for (const [i, b] of boards.entries()) {
+          const out = document.createElement('canvas');
+          out.width = b.width;
+          out.height = b.height;
+          const ctx = out.getContext('2d')!;
+          if (format === 'jpeg') {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, b.width, b.height);
+          }
+          ctx.drawImage(composite, -b.x, -b.y);
+          const raw = await new Promise<Blob | null>((r) => out.toBlob(r, format === 'png' ? 'image/png' : 'image/jpeg', 0.92));
+          if (!raw) continue;
+          const blob = await embedIcc(await embedDpi(raw, effectiveDpi()), loaded()?.colorSpace ?? 'srgb');
+          files.push({ name: fileName(b.name, i), data: new Uint8Array(await blob.arrayBuffer()) });
+        }
+      }
+      if (!files.length) return;
+      const mime = format === 'svg' ? 'image/svg+xml' : format === 'png' ? 'image/png' : 'image/jpeg';
+      if (files.length === 1) {
+        await saveBlobNamed(new Blob([files[0].data as BlobPart], { type: mime }), files[0].name, `${format.toUpperCase()} image`, mime);
+      } else {
+        const zip = zipStore(files);
+        await saveBlobNamed(zip, docFileName('-artboards.zip'), 'ZIP archive', 'application/zip', '.zip');
+      }
+    } catch (err) {
+      exportFailed(err);
+    }
+  };
+  registerArtboardExport(exportBoards);
+  onCleanup(() => registerArtboardExport(null));
+
+  const saveSvg = async () => {
+    try {
+      const blob = await exportSvg();
+      if (blob) await saveBlob(blob, '.svg', 'SVG image', 'image/svg+xml');
+    } catch (err) {
+      exportFailed(err);
+    }
+  };
   const savePsd = async () => {
     try {
       const blob = await exportPsd();
@@ -921,7 +1027,7 @@ const Editor: Component = () => {
               // The side sliders sit at the stage's left edge; the floating
               // tool dock's default spot steps right of them.
               '--side-sliders-w': `${
-                settingsState.sideSliders && settingsState.sideSlidersMode === 'left' && !uiState.chromeHidden
+                sideSlidersShown() && settingsState.sideSlidersMode === 'left' && !uiState.chromeHidden
                   ? 44
                   : 0
               }px`,
@@ -929,7 +1035,7 @@ const Editor: Component = () => {
               // wet-paint controls, the animation bar and the text panel sit:
               // they lift by this much (round 27).
               '--side-sliders-bottom': `${
-                settingsState.sideSliders && settingsState.sideSlidersMode === 'bottom' && !uiState.chromeHidden
+                sideSlidersShown() && settingsState.sideSlidersMode === 'bottom' && !uiState.chromeHidden
                   ? 48
                   : 0
               }px`,
@@ -1003,17 +1109,27 @@ const Editor: Component = () => {
                 >
                   {/* Colour first (portalled from the Toolbar); brush settings / guides at the end. */}
                   <div class="editor__tools" ref={setHeaderToolsEl} />
+                  {/* Pro workspace: Krita's Size / Opacity slider-spinboxes, in
+                      place of the side sliders (pro-workspace-spec). Ahead of
+                      the brush strip, so they don't sit beside its "Pressure:
+                      Size / Opacity" toggles and read as the same pair. */}
+                  <Show when={workspaceAdds('optionsSizeOpacity')}>
+                    <OptionsSizeOpacity />
+                  </Show>
                   {/* The Shape tool belongs here too: a shape is stroked through the
                       brush engine at exactly this size and opacity, so hiding the
                       strip left no way to set a shape's line weight without
                       switching back to the Brush first. */}
+                  {/* …except a Plain-stroked shape on a vector layer: that line
+                      is drawn by the vector style bar, and the brush controls
+                      only crowded it off the row. */}
                   <Show
                     when={
                       toolState.tool === 'brush' ||
                       toolState.tool === 'eraser' ||
                       toolState.tool === 'smudge' ||
                       toolState.tool === 'mixer' ||
-                      toolState.tool === 'shape'
+                      (toolState.tool === 'shape' && !(shapeOnVectorLayer() && vectorStyle.stroke === 'plain'))
                     }
                   >
                     <div class="editor__brushstrip">
@@ -1178,7 +1294,7 @@ const Editor: Component = () => {
                 <DockZone side="left" />
               </Show>
               <div class="editor__stage">
-                <Show when={settingsState.sideSliders && settingsState.sideSlidersMode !== 'tools' && !uiState.chromeHidden}>
+                <Show when={sideSlidersShown() && settingsState.sideSlidersMode !== 'tools' && !uiState.chromeHidden}>
                   <SideSliders />
                 </Show>
                 {/* Keyed on the document id: the canvas owns a PaintEngine built
@@ -1202,6 +1318,7 @@ const Editor: Component = () => {
                   documentId={doc().id}
                   initialLayers={doc().layers}
                   savedSelections={doc().savedSelections}
+                  artboards={doc().artboards}
                   workspace={doc().workspace}
                   onDocResized={(w, h) => {
                     const id = loaded()?.id;
@@ -1251,6 +1368,13 @@ const Editor: Component = () => {
                 <Show when={uiState.alignOpen && rendersOwnWindow('align')}>
                   <AlignPanel />
                 </Show>
+                {/* Krita dockers (Pro, phase 3): floating unless docked. */}
+                <Show when={uiState.navigatorOpen && (rendersOwnWindow('navigator') || isCompact())}>
+                  <NavigatorPanel />
+                </Show>
+                <Show when={uiState.historyOpen && (rendersOwnWindow('history') || isCompact())}>
+                  <HistoryPanel />
+                </Show>
                 {/* Procreate-style copy/cut/paste pill (three-finger swipe ↓). */}
                 <Show when={uiState.copyPasteOpen}>
                   <CopyPasteMenu />
@@ -1258,6 +1382,8 @@ const Editor: Component = () => {
                 {/* Pen tool path operations (round 21). */}
                 <PathMenu />
                 <StrokePathDialog />
+                <ShapeOpsMenu />
+                <OffsetPathDialog />
                 {/* Animation Assist transport (P1; the P2 timeline grows here). */}
                 <Show when={animationState.enabled}>
                   <AnimationBar docWidth={docW()} docHeight={docH()} />
@@ -1338,7 +1464,8 @@ const Editor: Component = () => {
               >
                 <div class="dialog dialog--export" role="dialog" aria-label="Export image">
                   <h2 class="dialog__title">Export image</h2>
-                  <ExportPreview format={exportFormat()} />
+                  {/* An SVG keeps transparency, as a PNG does: preview it that way. */}
+                  <ExportPreview format={exportFormat() === 'svg' ? 'png' : (exportFormat() as Exclude<ReturnType<typeof exportFormat>, 'svg'>)} />
                   <div class="export__row">
                     <span class="export__label">Format</span>
                     <div class="export__seg">
@@ -1367,6 +1494,13 @@ const Editor: Component = () => {
                         PSD
                       </button>
                       <button
+                        classList={{ 'is-active': exportFormat() === 'svg' }}
+                        data-testid="export-svg"
+                        onClick={() => setExportFormat('svg')}
+                      >
+                        SVG
+                      </button>
+                      <button
                         classList={{ 'is-active': exportFormat() === 'ppm' }}
                         onClick={() => setExportFormat('ppm')}
                       >
@@ -1375,12 +1509,25 @@ const Editor: Component = () => {
                     </div>
                   </div>
                   <Show
-                    when={exportFormat() !== 'psd'}
+                    when={exportFormat() !== 'psd' && exportFormat() !== 'svg'}
                     fallback={
-                      <p class="export__note">
-                        Photoshop document — keeps layers, groups, opacity, blend modes and masks
-                        (full size). Opens in Photoshop, Krita, Photopea, …
-                      </p>
+                      <Show
+                        when={exportFormat() === 'svg'}
+                        fallback={
+                          <p class="export__note">
+                            Photoshop document — keeps layers, groups, opacity, blend modes and masks
+                            (full size). Opens in Photoshop, Krita, Photopea, …
+                          </p>
+                        }
+                      >
+                        <p class="export__note">
+                          SVG (full size) — vector layers drawn with Plain strokes and fills become
+                          editable shapes; every other layer, and a vector layer with Brush strokes,
+                          goes in as its pixels. Keeps layers, groups, opacity, blend modes, hidden
+                          layers and masks; clipping masks are not kept. Opens in Illustrator,
+                          Inkscape, Figma and browsers.
+                        </p>
+                      </Show>
                     }
                   >
                     <label class="export__row">
@@ -1483,6 +1630,7 @@ const Editor: Component = () => {
                       onClick={() => {
                         const fmt = exportFormat();
                         if (fmt === 'psd') void savePsd();
+                        else if (fmt === 'svg') void saveSvg();
                         else if (fmt === 'tiff') exportCmykTiff(exportScale());
                         else if (fmt === 'ppm') exportPpm(exportScale(), ppmAscii());
                         else void exportImage(fmt, exportScale(), exportQuality());

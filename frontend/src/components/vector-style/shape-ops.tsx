@@ -1,0 +1,157 @@
+import { LockBadge } from '../licence-dialog/lock-badge';
+import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import SquareDashed from 'lucide-solid/icons/square-dashed';
+import PenLine from 'lucide-solid/icons/pen-line';
+import TypeIcon from 'lucide-solid/icons/type';
+import Shapes from 'lucide-solid/icons/shapes';
+import RefreshCw from 'lucide-solid/icons/refresh-cw';
+import Unlink from 'lucide-solid/icons/unlink';
+import Stamp from 'lucide-solid/icons/stamp';
+import { documentState } from '../../state/document-store';
+import type { LayerMeta } from '../../engine/paint-engine';
+import { symbolsIn } from '../../engine/vector/symbols';
+import {
+  offsetDialogOpen,
+  offsetDistance,
+  setOffsetDialogOpen,
+  setOffsetDistance,
+  setShapeMenuAt,
+  shapeMenuAt,
+} from '../../state/shape-ops-store';
+import { vectorSelectionActions } from '../../state/vector-selection-store';
+import { pushEscape } from '../../utils/escape-stack';
+
+const ICON = 15;
+
+/** Symbols used anywhere in the document (nested layers too). */
+const docSymbols = () => {
+  const out: LayerMeta[] = [];
+  const walk = (ls: readonly LayerMeta[]) => {
+    for (const l of ls) {
+      out.push(l);
+      if (l.children) walk(l.children);
+    }
+  };
+  walk(documentState.layers);
+  return symbolsIn(out);
+};
+const MENU_W = 210;
+
+/**
+ * Select Shape's Path ▾ menu: Offset Path…, Outline Stroke, Type on Path and
+ * symbols (new, redefine, break link, place), acting on the
+ * selected shapes (docs/pro-vector-roadmap.md; geometry in
+ * `engine/vector/offset.ts`). Same look as the Pen's path menu.
+ */
+export const ShapeOpsMenu: Component = () => {
+  let el: HTMLDivElement | undefined;
+  createEffect(() => {
+    const at = shapeMenuAt();
+    if (!at || !el) return;
+    const w = el.offsetWidth || MENU_W;
+    const h = el.offsetHeight;
+    el.style.left = `${Math.max(8, Math.min(at.x, window.innerWidth - w - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(at.y, window.innerHeight - h - 8))}px`;
+  });
+  createEffect(() => {
+    if (shapeMenuAt()) onCleanup(pushEscape(() => setShapeMenuAt(null)));
+  });
+  const run = (fn: () => void) => () => {
+    setShapeMenuAt(null);
+    fn();
+  };
+  return (
+    <Portal>
+      <Show when={shapeMenuAt()}>
+        <div class="layer-menu__backdrop" onClick={() => setShapeMenuAt(null)} onContextMenu={(e) => (e.preventDefault(), setShapeMenuAt(null))}>
+          <div ref={el} class="layer-menu path-menu" role="menu" aria-label="Shape path" style={{ width: `${MENU_W}px` }} onClick={(e) => e.stopPropagation()}>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-offset" onClick={run(() => setOffsetDialogOpen(true))}>
+              <SquareDashed size={ICON} /> Offset Path… <LockBadge feature="vector-path-ops" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-outline" onClick={run(() => vectorSelectionActions()?.outlineStroke())}>
+              <PenLine size={ICON} /> Outline Stroke <LockBadge feature="vector-path-ops" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-type-on-path" onClick={run(() => vectorSelectionActions()?.typeOnPath())}>
+              <TypeIcon size={ICON} /> Type on Path <LockBadge feature="type-on-path" inline />
+            </button>
+            <div class="layer-menu__sep" role="separator" />
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-new-symbol" onClick={run(() => vectorSelectionActions()?.newSymbol())}>
+              <Shapes size={ICON} /> New Symbol <LockBadge feature="vector-symbols" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-redefine-symbol" onClick={run(() => vectorSelectionActions()?.redefineSymbol())}>
+              <RefreshCw size={ICON} /> Redefine Symbol <LockBadge feature="vector-symbols" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-break-symbol" onClick={run(() => vectorSelectionActions()?.breakSymbolLink())}>
+              <Unlink size={ICON} /> Break Link to Symbol <LockBadge feature="vector-symbols" inline />
+            </button>
+            <For each={docSymbols()}>
+              {(sym) => (
+                <button class="layer-menu__item" role="menuitem" data-testid={`shape-op-place-${sym.name.replace(/\s+/g, '-').toLowerCase()}`} onClick={run(() => vectorSelectionActions()?.placeSymbol(sym.id))}>
+                  <Stamp size={ICON} /> Place {sym.name} <span class="layer-menu__hint">×{sym.instances}</span> <LockBadge feature="vector-symbols" inline />
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+    </Portal>
+  );
+};
+
+/** Illustrator's Offset Path dialog: a distance (negative goes inward). */
+export const OffsetPathDialog: Component = () => {
+  const [text, setText] = createSignal('');
+  createEffect(() => {
+    if (!offsetDialogOpen()) return;
+    setText(String(offsetDistance()));
+    onCleanup(pushEscape(() => setOffsetDialogOpen(false)));
+  });
+  const value = () => Number(text());
+  const valid = () => text().trim() !== '' && Number.isFinite(value()) && value() !== 0 && Math.abs(value()) <= 1000;
+  const ok = () => {
+    if (!valid()) return;
+    setOffsetDistance(value());
+    setOffsetDialogOpen(false);
+    vectorSelectionActions()?.offsetPath(value());
+  };
+  return (
+    <Show when={offsetDialogOpen()}>
+      <div class="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setOffsetDialogOpen(false)}>
+        <div
+          class="dialog dialog--compact"
+          role="dialog"
+          aria-label="Offset Path"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'BUTTON') {
+              e.preventDefault();
+              ok();
+            }
+          }}
+        >
+          <h2 class="dialog__title">Offset Path</h2>
+          <label class="dialog__field">
+            Offset (px) — negative goes inside
+            <input
+              type="number"
+              step="1"
+              data-testid="offset-distance"
+              value={text()}
+              ref={(i) => queueMicrotask(() => i.select())}
+              onInput={(e) => setText(e.currentTarget.value)}
+            />
+          </label>
+          <p class="dialog__hint">A new shape, this far outside each selected shape (inside, if negative), with round corners. The originals stay.</p>
+          <div class="dialog__actions">
+            <button class="button" onClick={() => setOffsetDialogOpen(false)}>
+              Cancel
+            </button>
+            <button class="button button--primary" data-testid="offset-ok" disabled={!valid()} onClick={ok}>
+              OK
+            </button>
+          </div>
+        </div>
+      </div>
+    </Show>
+  );
+};

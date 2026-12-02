@@ -22,11 +22,11 @@ import {
   selectionBounds,
   transformApply,
   transformCancel,
-  transformFields,
-  transformSetFields,
 } from '../../state/document-store';
 import { toggleTransformUniform, toolState } from '../../state/tool-store';
-import type { TransformFields } from '../canvas/transform-numeric';
+import { liveVectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
+import { geometryBox } from '../../engine/vector/selection-transform';
+import { findLayerMeta } from '../../state/document-store';
 import { selectedLayerIds, subjectIds } from '../../state/layer-selection';
 import {
   applyPanelDrop,
@@ -50,6 +50,7 @@ import {
   type AlignMode,
 } from '../../utils/layer-align';
 import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { RefPointPicker, TRANSFORM_FIELDS, TransformFieldInput, transformFieldsBusy } from '../transform-fields/transform-fields';
 import './align-panel.css';
 
 /**
@@ -134,58 +135,22 @@ export const alignDrag = createFloatDrag(
   },
 );
 
-/** Up to two decimals, no trailing zeros; blank when there is no box. */
-const fmt = (v: number | undefined): string => (v === undefined ? '' : String(Number(v.toFixed(2))));
-
-const FIELDS: { key: keyof TransformFields; label: string; tip: string; unit: string }[] = [
-  { key: 'x', label: 'X', tip: 'Left edge of the box on the canvas, in pixels', unit: 'px' },
-  { key: 'y', label: 'Y', tip: 'Top edge of the box on the canvas, in pixels', unit: 'px' },
-  { key: 'w', label: 'W', tip: 'Width in pixels', unit: 'px' },
-  { key: 'h', label: 'H', tip: 'Height in pixels', unit: 'px' },
-  { key: 'angle', label: '∠', tip: 'Rotation in degrees, about the box centre', unit: '°' },
-];
-
-/** The Transform section: typed position, size and angle for the live box. */
+/** The Transform section: typed position, size and angle for the live box.
+ *  Fields, arithmetic and the reference point: `transform-fields/`. */
 const TransformFieldsSection: Component = () => {
-  const busy = () => documentState.distortMode || documentState.warpMode;
-  /** Focusing a field opens the box, so it shows the numbers being edited. */
-  const open = (): void => {
-    if (transformFields() || busy()) return;
-    if (!transformSetFields({}, toolState.transformUniform)) {
-      flashNotice('Choose a visible, unlocked layer to transform');
-    }
-  };
-  const commit = (key: keyof TransformFields, input: HTMLInputElement): void => {
-    const raw = input.value.trim();
-    const v = Number(raw);
-    if (raw !== '' && Number.isFinite(v)) transformSetFields({ [key]: v }, toolState.transformUniform);
-    input.value = fmt(transformFields()?.[key]); // show what took (clamped / rejected)
-  };
-  const field = (f: (typeof FIELDS)[number]) => (
-    <label class="align-panel__field" data-tip={f.tip}>
-      <span class="align-panel__field-name">{f.label}</span>
-      <input
-        type="number"
-        step={f.key === 'angle' ? '0.1' : '1'}
-        inputmode="decimal"
-        value={fmt(transformFields()?.[f.key])}
-        placeholder="—"
-        disabled={busy()}
-        aria-label={f.key === 'angle' ? 'Rotation angle, in degrees' : `${f.label}, in pixels`}
-        onFocus={open}
-        onChange={(e) => commit(f.key, e.currentTarget)}
-      />
-      <span class="align-panel__field-unit">{f.unit}</span>
-    </label>
-  );
+  const busy = transformFieldsBusy;
+  const field = (f: (typeof TRANSFORM_FIELDS)[number]) => <TransformFieldInput field={f} class="align-panel__field" />;
   return (
     <div class="align-panel__group" role="group" aria-label="Transform">
-      <span class="align-panel__label">Transform</span>
+      <div class="align-panel__label-row">
+        <span class="align-panel__label">Transform</span>
+        <RefPointPicker testId="ref-point-panel" />
+      </div>
       <div class="align-panel__fields">
-        {field(FIELDS[0])}
-        {field(FIELDS[1])}
-        {field(FIELDS[2])}
-        {field(FIELDS[3])}
+        {field(TRANSFORM_FIELDS[0])}
+        {field(TRANSFORM_FIELDS[1])}
+        {field(TRANSFORM_FIELDS[2])}
+        {field(TRANSFORM_FIELDS[3])}
         <button
           class="button button--icon align-panel__link"
           classList={{ 'is-active': toolState.transformUniform }}
@@ -200,7 +165,7 @@ const TransformFieldsSection: Component = () => {
         >
           {toolState.transformUniform ? <Link2 size={ICON} /> : <Link2Off size={ICON} />}
         </button>
-        {field(FIELDS[4])}
+        {field(TRANSFORM_FIELDS[4])}
       </div>
       <Show when={documentState.transformPending}>
         <div class="align-panel__row">
@@ -246,12 +211,35 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
   /** True when the subjects are just the active layer, not a multi-selection. */
   const usingActive = () => selectedLayerIds().size === 0;
 
+  /**
+   * Shapes picked with Select Shape (v0.224.2): then THEY are the subjects,
+   * measured by their geometry (as Illustrator aligns objects), and moved
+   * inside their vector layer in one undo step. Ids are their indexes.
+   */
+  const shapeSubjects = createMemo((): AlignItem[] | null => {
+    if (toolState.tool !== 'vselect') return null;
+    const id = documentState.activeLayerId;
+    const paths = id ? findLayerMeta(id)?.paths : undefined;
+    if (!id || !paths) return null;
+    const sel = liveVectorSelection(id, paths.length);
+    if (!sel.length) return null;
+    return sel.flatMap((i) => {
+      const b = geometryBox([paths[i]]);
+      return b ? [{ id: String(i), bounds: b }] : [];
+    });
+  });
+
   const measure = (): AlignItem[] =>
-    layerContentBounds(subjects()).map(({ id, bounds }) => ({ id, bounds }));
+    shapeSubjects() ?? layerContentBounds(subjects()).map(({ id, bounds }) => ({ id, bounds }));
 
   const apply = (offsets: Map<string, { dx: number; dy: number }>, what: string): void => {
     if (!offsets.size) {
       flashNotice('Nothing to move');
+      return;
+    }
+    if (shapeSubjects()) {
+      const moved = vectorSelectionActions()?.moveShapes(new Map([...offsets].map(([k, d]) => [Number(k), d]))) ?? false;
+      flashNotice(moved ? what : 'Already aligned');
       return;
     }
     // The engine refuses to align during a live transform (it would nest two
@@ -268,7 +256,7 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
   const doAlign = (mode: AlignMode): void => {
     const items = measure();
     if (!items.length) {
-      flashNotice('Select layers with artwork on them');
+      flashNotice(shapeSubjects() ? 'Select shapes to align' : 'Select layers with artwork on them');
       return;
     }
     // "Selection" with no marquee means the layers themselves — aligning every
@@ -289,7 +277,7 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
   const doDistribute = (axis: AlignAxis): void => {
     const items = measure();
     if (items.length < 3) {
-      flashNotice('Distributing needs three layers or more');
+      flashNotice(shapeSubjects() ? 'Distributing needs three shapes or more' : 'Distributing needs three layers or more');
       return;
     }
     apply(distributeOffsets(items, axis), 'Distributed');
@@ -298,13 +286,13 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
   const doSpacing = (axis: AlignAxis): void => {
     const items = measure();
     if (items.length < 3) {
-      flashNotice('Even spacing needs three layers or more');
+      flashNotice(shapeSubjects() ? 'Even spacing needs three shapes or more' : 'Even spacing needs three layers or more');
       return;
     }
     apply(spacingOffsets(items, axis), 'Spacing evened');
   };
 
-  const count = () => subjects().length;
+  const count = () => shapeSubjects()?.length ?? subjects().length;
 
   return (
     <>
@@ -413,9 +401,12 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
         </label>
 
         <p class="align-panel__hint">
+          <Show when={shapeSubjects()}>
+            {(s) => <>{`${s().length} shape${s().length === 1 ? '' : 's'} selected (Select Shape) · aligned by their outlines`}</>}
+          </Show>
           <Show
-            when={count() > 0}
-            fallback="Choose a visible, unlocked layer in the Layers panel to align it."
+            when={!shapeSubjects() && count() > 0}
+            fallback={shapeSubjects() ? '' : 'Choose a visible, unlocked layer in the Layers panel to align it.'}
           >
             <Show
               when={usingActive()}

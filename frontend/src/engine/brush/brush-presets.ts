@@ -2432,3 +2432,12 @@ BRUSH_PRESETS.push(...PROCREATE_PRESETS);
 export function getPreset(id: string): BrushPreset {
   return BRUSH_PRESETS.find((p) => p.id === id) ?? BRUSH_PRESETS[0];
 }
+
+/**
+ * The brush with its stroke-end taper off. A closed outline — a Shape-tool
+ * circle or rectangle, a closed Pen path — starts and ends at one point, so a
+ * tapering brush (G-pen) thinned it to a notch there. A loop has no ends.
+ */
+export function withoutTaper<T extends BrushSettings>(brush: T): T {
+  return brush.taper && (brush.taper.entry > 0 || brush.taper.exit > 0) ? { ...brush, taper: { entry: 0, exit: 0 } } : brush;
+}

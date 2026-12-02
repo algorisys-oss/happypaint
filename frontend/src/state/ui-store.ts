@@ -151,6 +151,10 @@ interface UiState {
   alignOpen: boolean;
   /** The Properties panel: the selected adjustment layer's settings (v0.189.0). */
   propertiesOpen: boolean;
+  /** Navigator: the whole document small, with the view outlined (Pro, phase 3). */
+  navigatorOpen: boolean;
+  /** Undo History: the named undo steps; click one to go back to it. */
+  historyOpen: boolean;
   /** Canvas scrollbars (round 23, v0.192.0). Desktop only; remembered. */
   scrollbars: boolean;
   /** Procreate-style copy/cut/paste pill menu (three-finger swipe down). */
@@ -184,6 +188,8 @@ const [state, setState] = createStore<UiState>({
   palettesOpen: false,
   alignOpen: false,
   propertiesOpen: false,
+  navigatorOpen: false,
+  historyOpen: false,
   scrollbars: loadScrollbars(),
   copyPasteOpen: false,
   toolbar: loadToolbar(),
@@ -315,6 +321,14 @@ export function toggleScrollbars(on?: boolean): void {
 
 export function togglePropertiesPanel(open?: boolean): void {
   setState('propertiesOpen', (current) => open ?? !current);
+}
+
+export function toggleNavigatorPanel(open?: boolean): void {
+  setState('navigatorOpen', (current) => open ?? !current);
+}
+
+export function toggleHistoryPanel(open?: boolean): void {
+  setState('historyOpen', (current) => open ?? !current);
 }
 
 export function toggleCopyPaste(open?: boolean): void {

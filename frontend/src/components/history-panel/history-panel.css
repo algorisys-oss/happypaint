@@ -1,0 +1,70 @@
+/* Undo History (Pro workspace, phase 3): the named undo steps. */
+
+.history__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.history__list {
+  list-style: none;
+  margin: 0;
+  padding: 0.25rem;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 80px;
+  max-height: 360px;
+}
+.dock-window--docked .history__list {
+  max-height: none;
+}
+
+.history__row {
+  display: block;
+  width: 100%;
+  padding: 0.22rem 0.5rem;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history__row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.history__row:disabled {
+  cursor: default;
+}
+.history__row--start {
+  font-style: italic;
+  color: var(--fg-muted);
+}
+.history__row.is-current {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--fg);
+  font-weight: 600;
+}
+/* The redo branch: still reachable, but not what the canvas shows. */
+.history__row.is-undone {
+  color: var(--fg-muted);
+  opacity: 0.6;
+}
+
+.history__note,
+.history__foot {
+  margin: 0;
+  padding: 0.3rem 0.6rem;
+  color: var(--fg-muted);
+  font-size: 0.74rem;
+}
+.history__foot {
+  border-top: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}

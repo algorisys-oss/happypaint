@@ -30,7 +30,9 @@ import {
   setUnderline,
   textState,
 } from '../../state/text-store';
-import { setTextPanelOpen } from '../../state/tool-store';
+import { setTextPanelOpen, toolState } from '../../state/tool-store';
+import { findLayerMeta, updateTextObject } from '../../state/document-store';
+import type { TextSpec } from '../../engine/text/text-renderer';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   applyPanelDrop,
@@ -109,6 +111,19 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
   const [url, setUrl] = createSignal('');
 
   const s = () => textState.style;
+  /** The selected text object when it is type on a path (its path controls show). */
+  const pathText = (): { layerId: string; index: number; spec: TextSpec } | null => {
+    const sel = toolState.activeText;
+    if (!sel) return null;
+    const spec = findLayerMeta(sel.layerId)?.texts?.[sel.objIndex];
+    return spec?.onPath ? { layerId: sel.layerId, index: sel.objIndex, spec } : null;
+  };
+  const patchPath = (patch: Partial<NonNullable<TextSpec['onPath']>> | null) => {
+    const t = pathText();
+    if (!t) return;
+    const { onPath, ...rest } = t.spec;
+    updateTextObject(t.layerId, t.index, patch ? { ...rest, onPath: { ...onPath!, ...patch } } : rest);
+  };
   /**
    * The tail is stored as a point in the object's local space, but "which way
    * does it point" is the only thing an artist wants to set — so the control is
@@ -421,6 +436,42 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
               None
             </button>
           </label>
+        </Show>
+
+        <Show when={pathText()}>
+          {(t) => (
+            <div class="text-panel__row" data-testid="text-path-row" data-tip="Type on a path: where the text starts along the path (or drag the round marker on the canvas)">
+              <span class="text-panel__label">Path</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                aria-label="Start along path"
+                data-testid="text-path-start"
+                value={Math.round((t().spec.onPath!.start ?? 0) * 100)}
+                onChange={(e) => patchPath({ start: Number(e.currentTarget.value) / 100 })}
+              />
+              <button
+                type="button"
+                class="button button--ghost"
+                data-testid="text-path-flip"
+                aria-pressed={!!t().spec.onPath!.flip}
+                title="Run the text the other way, on the other side of the path"
+                onClick={() => patchPath({ flip: !t().spec.onPath!.flip })}
+              >
+                Flip
+              </button>
+              <button
+                type="button"
+                class="button button--ghost"
+                data-testid="text-path-release"
+                title="Take the text off its path, back to plain text"
+                onClick={() => patchPath(null)}
+              >
+                Release
+              </button>
+            </div>
+          )}
         </Show>
 
         <label class="text-panel__row" data-tip="Outline (stroke) around the glyphs — width in px; 0 = none">

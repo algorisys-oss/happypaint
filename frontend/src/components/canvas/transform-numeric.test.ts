@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { applyTransformFields, readTransformFields } from './transform-numeric';
+import { applyTransformFields, readTransformFields, type RefPoint } from './transform-numeric';
 import { applyDocTransform, boundsCorners } from './transform-overlay';
 import type { DocTransform } from '../../engine/paint-engine';
 
@@ -109,5 +109,56 @@ describe('applyTransformFields', () => {
   test('an empty box is left alone', () => {
     const z = { x: 5, y: 5, width: 0, height: 10 };
     expect(applyTransformFields(z, I, doc, { w: 50 }, false)).toEqual({ ...I, scaleY: 1 });
+  });
+});
+
+describe('reference point (Pro workspace phase 2)', () => {
+  const CENTRE: RefPoint = { fx: 0.5, fy: 0.5 };
+  const BOTTOM_RIGHT: RefPoint = { fx: 1, fy: 1 };
+
+  test('X/Y read the chosen point of the bounds', () => {
+    const c = readTransformFields(b, I, doc, CENTRE);
+    expect([c.x, c.y]).toEqual([250, 275]);
+    const br = readTransformFields(b, I, doc, BOTTOM_RIGHT);
+    expect([br.x, br.y]).toEqual([400, 350]);
+  });
+
+  test('typed X/Y put the chosen point there', () => {
+    const t = applyTransformFields(b, I, doc, { x: 500, y: 400 }, false, CENTRE);
+    const f = readTransformFields(b, t, doc, CENTRE);
+    close(f.x, 500);
+    close(f.y, 400);
+    close(f.w, 300);
+  });
+
+  test('resizing about the centre grows the box evenly on every side', () => {
+    const t = applyTransformFields(b, I, doc, { w: 600 }, true, CENTRE);
+    const f = readTransformFields(b, t, doc, CENTRE);
+    close(f.x, 250);
+    close(f.y, 275);
+    close(f.w, 600);
+    close(f.h, 300);
+    const tl = readTransformFields(b, t, doc);
+    close(tl.x, 100 - 150);
+    close(tl.y, 200 - 75);
+  });
+
+  test('resizing about the bottom-right keeps that corner and grows up and left', () => {
+    const t = applyTransformFields(b, I, doc, { h: 300 }, false, BOTTOM_RIGHT);
+    const f = readTransformFields(b, t, doc, BOTTOM_RIGHT);
+    close(f.x, 400);
+    close(f.y, 350);
+    close(f.h, 300);
+    close(readTransformFields(b, t, doc).y, 50);
+  });
+
+  test('a rotated box keeps its reference point through a resize', () => {
+    const r: DocTransform = { ...I, rotation: Math.PI / 6 };
+    const before = readTransformFields(b, r, doc, BOTTOM_RIGHT);
+    const t = applyTransformFields(b, r, doc, { w: 450 }, true, BOTTOM_RIGHT);
+    const after = readTransformFields(b, t, doc, BOTTOM_RIGHT);
+    close(after.x, before.x, 1e-6);
+    close(after.y, before.y, 1e-6);
+    close(after.w, 450);
   });
 });

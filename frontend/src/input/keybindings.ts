@@ -29,6 +29,8 @@ export type ActionId =
   | 'tool-text'
   | 'tool-pen'
   | 'tool-shape'
+  | 'tool-vselect'
+  | 'tool-artboard'
   | 'tool-select-rect'
   | 'tool-select-lasso'
   | 'tool-select-wand'
@@ -102,6 +104,10 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-pen', label: 'Pen (vector path)', category: 'Tools', defaults: ['p'] },
   // 'u' is Photoshop's shape-tool key, and it was free.
   { id: 'tool-shape', label: 'Shape (line / ellipse / rect / polygon)', category: 'Tools', defaults: ['u'] },
+  // 'a' is Illustrator's Direct Selection key, and it was free.
+  { id: 'tool-vselect', label: 'Select shape (vector layers)', category: 'Tools', defaults: ['a'] },
+  // Illustrator's Shift+O is Animation's mark-out here; Shift+C sits by Photoshop's crop key.
+  { id: 'tool-artboard', label: 'Artboard', category: 'Tools', defaults: ['shift+c'] },
   { id: 'tool-select-rect', label: 'Rectangle select', category: 'Tools', defaults: ['m'] },
   { id: 'tool-select-lasso', label: 'Lasso select', category: 'Tools', defaults: ['l'] },
   { id: 'tool-select-wand', label: 'Magic wand select', category: 'Tools', defaults: ['w'] },

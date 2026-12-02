@@ -1,4 +1,5 @@
 import type { NodeClip } from '../engine/node-clip';
+import type { PathSpec } from '../engine/stroke/bezier-path';
 
 /**
  * Clipboard store — dispatches image-insert and copy/cut/paste to the active
@@ -66,7 +67,7 @@ export function clipboardRegion(): ClipboardRegion | null {
  * single clipboard would do, without one copy throwing the other away.
  */
 let node: NodeClip | null = null;
-let last: 'region' | 'node' | null = null;
+let last: 'region' | 'node' | 'shapes' | null = null;
 
 export function setClipboardNode(n: NodeClip | null): void {
   node = n;
@@ -77,11 +78,33 @@ export function clipboardNode(): NodeClip | null {
   return node;
 }
 
+/**
+ * Copied vector shapes (Select Shape's Copy / Cut), beside the pixel and
+ * layer clipboards. `pastes` counts pastes since the copy, so each one can
+ * land a step further along instead of exactly on top of the last.
+ */
+let shapes: { specs: PathSpec[]; pastes: number } | null = null;
+
+/** `cut`: the first paste goes back in place; a copy's first steps along. */
+export function setClipboardShapes(specs: PathSpec[] | null, cut = false): void {
+  shapes = specs && specs.length ? { specs, pastes: cut ? 0 : 1 } : null;
+  if (shapes) last = 'shapes';
+}
+
+/** The copied shapes and how many times they have been pasted (then counts this paste). */
+export function takeClipboardShapes(): { specs: PathSpec[]; pastes: number } | null {
+  if (!shapes) return null;
+  const out = { specs: shapes.specs, pastes: shapes.pastes };
+  shapes.pastes++;
+  return out;
+}
+
 /** Which clipboard Paste should use: the most recent copy that still exists. */
-export function pasteSource(): 'region' | 'node' | null {
+export function pasteSource(): 'region' | 'node' | 'shapes' | null {
+  if (last === 'shapes' && shapes) return 'shapes';
   if (last === 'node' && node) return 'node';
   if (region) return 'region';
-  return node ? 'node' : null;
+  return node ? 'node' : shapes ? 'shapes' : null;
 }
 
 let handler: ClipboardHandler | null = null;

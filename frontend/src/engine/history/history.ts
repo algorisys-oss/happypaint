@@ -36,13 +36,25 @@ function clampEntries(n: number): number {
   return Math.max(1, v);
 }
 
+/** What an undo step is called in the Undo History panel when its caller
+ *  gave no name. */
+export const DEFAULT_STEP_LABEL = 'Edit';
+
+/** A stacked entry and its name. */
+interface Step {
+  entry: HistoryEntry;
+  label: string;
+}
+
 export class History {
-  private undoStack: HistoryEntry[] = [];
-  private redoStack: HistoryEntry[] = [];
+  private undoStack: Step[] = [];
+  private redoStack: Step[] = [];
   private maxEntries: number;
   /** Depth of nested `transact` calls; entries collect in `pending` above 0. */
   private txDepth = 0;
-  private pending: HistoryEntry[] = [];
+  private pending: Step[] = [];
+  /** The name an open transaction gives its compound step (outermost wins). */
+  private txLabel: string | null = null;
   /** Steps have been dropped for memory, not for the step cap, since the
    *  last clear — surfaced in Settings → History. */
   private evictedForMemory = false;
@@ -87,8 +99,8 @@ export class History {
   /** Approximate bytes retained by both stacks (diagnostics / tests). */
   get bytes(): number {
     let n = 0;
-    for (const e of this.undoStack) n += e.bytes;
-    for (const e of this.redoStack) n += e.bytes;
+    for (const s of this.undoStack) n += s.entry.bytes;
+    for (const s of this.redoStack) n += s.entry.bytes;
     return n;
   }
 
@@ -100,12 +112,24 @@ export class History {
     if (this.undoStack.length !== before) this.onChange?.();
   }
 
-  push(entry: HistoryEntry): void {
+  /**
+   * Names of the steps, oldest first: `undo` ends with the step Undo would
+   * take back; `redo` starts with the step Redo would bring back. The Undo
+   * History panel lists them (docs/pro-workspace-spec.md, phase 3).
+   */
+  labels(): { undo: string[]; redo: string[] } {
+    return {
+      undo: this.undoStack.map((s) => s.label),
+      redo: this.redoStack.map((s) => s.label).reverse(),
+    };
+  }
+
+  push(entry: HistoryEntry, label: string = DEFAULT_STEP_LABEL): void {
     if (this.txDepth > 0) {
-      this.pending.push(entry);
+      this.pending.push({ entry, label });
       return;
     }
-    this.undoStack.push(entry);
+    this.undoStack.push({ entry, label });
     // A new edit invalidates the redo branch.
     this.redoStack = [];
     this.evict();
@@ -123,7 +147,8 @@ export class History {
    * throws, whatever it already pushed is still committed — the document has
    * changed either way, and unreachable changes are worse than a partial step.
    */
-  transact(fn: () => void): void {
+  transact(fn: () => void, label?: string): void {
+    if (this.txDepth === 0) this.txLabel = label ?? null;
     this.txDepth += 1;
     try {
       fn();
@@ -131,9 +156,13 @@ export class History {
       this.txDepth -= 1;
       if (this.txDepth === 0) {
         const children = this.pending;
+        const name = this.txLabel;
         this.pending = [];
-        if (children.length === 1) this.push(children[0]);
-        else if (children.length > 1) this.push(compoundEntry(children));
+        this.txLabel = null;
+        if (children.length === 1) this.push(children[0].entry, name ?? children[0].label);
+        else if (children.length > 1) {
+          this.push(compoundEntry(children.map((c) => c.entry)), name ?? children[0].label);
+        }
       }
     }
   }
@@ -150,18 +179,18 @@ export class History {
   }
 
   undo(): void {
-    const entry = this.undoStack.pop();
-    if (!entry) return;
-    entry.undo();
-    this.redoStack.push(entry);
+    const step = this.undoStack.pop();
+    if (!step) return;
+    step.entry.undo();
+    this.redoStack.push(step);
     this.onChange?.();
   }
 
   redo(): void {
-    const entry = this.redoStack.pop();
-    if (!entry) return;
-    entry.redo();
-    this.undoStack.push(entry);
+    const step = this.redoStack.pop();
+    if (!step) return;
+    step.entry.redo();
+    this.undoStack.push(step);
     this.onChange?.();
   }
 
@@ -170,6 +199,7 @@ export class History {
     this.redoStack = [];
     this.pending = [];
     this.txDepth = 0;
+    this.txLabel = null;
     this.evictedForMemory = false;
     this.onChange?.();
   }

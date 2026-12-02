@@ -1,3 +1,20 @@
+import { LockBadge } from '../licence-dialog/lock-badge';
+import BringToFront from 'lucide-solid/icons/bring-to-front';
+import SendToBack from 'lucide-solid/icons/send-to-back';
+import MoveUp from 'lucide-solid/icons/move-up';
+import MoveDown from 'lucide-solid/icons/move-down';
+import { gradientEditTarget, liveVectorSelection, nodeEditTarget, shapeBuilderLayer, vectorSelectionActions } from '../../state/vector-selection-store';
+import ShapesIcon from 'lucide-solid/icons/shapes';
+import { fillKindOf, type FillKind } from '../../engine/vector/gradient';
+import SplinePointer from 'lucide-solid/icons/spline-pointer';
+import SquaresUnite from 'lucide-solid/icons/squares-unite';
+import SquaresSubtract from 'lucide-solid/icons/squares-subtract';
+import SquaresIntersect from 'lucide-solid/icons/squares-intersect';
+import SquaresExclude from 'lucide-solid/icons/squares-exclude';
+import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2';
+import GalleryHorizontal from 'lucide-solid/icons/gallery-horizontal';
+import { ArtboardOptions } from '../artboard/artboard-options';
+import VectorStyleBar from '../vector-style/vector-style-bar';
 import type { Component, JSX } from 'solid-js';
 import { createEffect, createSignal, For, onCleanup, onMount } from 'solid-js';
 import { Portal } from 'solid-js/web';
@@ -177,6 +194,7 @@ import {
   clearLayer,
   createPanelGrid,
   documentState,
+  findLayerMeta,
   setDistortMode,
   setWarpMode,
   transformApply,
@@ -249,6 +267,8 @@ import {
   toggleForceOpacityPressure,
   setBrushSizeScaling,
 } from '../../state/settings-store';
+import { sideSlidersShown, workspaceAdds } from '../../state/workspace-store';
+import { TransformFieldsBar } from '../transform-fields/transform-fields';
 import { formatCombo } from '../../input/keybindings';
 import { createPressureProvider, type PressureProvider } from '../../input/pressure';
 import {
@@ -278,6 +298,7 @@ import {
   selectionToLayer,
 } from '../../state/clipboard-store';
 import { setPathMenuAt } from '../../state/path-ops-store';
+import { setShapeMenuAt } from '../../state/shape-ops-store';
 import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide, floatHome, registerFloatPositioner } from '../../state/dock-store';
 import { rendersOwnWindow } from '../../state/panel-host';
@@ -338,6 +359,38 @@ const PANEL_LAYOUTS = [
 ];
 
 const ICON_SIZE = 18;
+
+/** Is the active layer a vector layer (a paths list, even empty)? The Shape
+ *  tool draws vector objects there. */
+const activeIsVector = (): boolean => {
+  const id = documentState.activeLayerId;
+  return !!id && !!findLayerMeta(id)?.paths;
+};
+/** How many objects the Select Shape tool has picked on the active layer. */
+const vselCount = (): number => {
+  const id = documentState.activeLayerId;
+  const n = id ? findLayerMeta(id)?.paths?.length ?? 0 : 0;
+  return liveVectorSelection(id ?? null, n).length;
+};
+/** The fill kind of the first selected shape (what the Fill picker shows). */
+const vselFillKind = (): FillKind => {
+  const id = documentState.activeLayerId;
+  const paths = id ? findLayerMeta(id)?.paths : undefined;
+  const first = paths ? liveVectorSelection(id ?? null, paths.length)[0] : undefined;
+  return first === undefined || !paths ? 'none' : fillKindOf(paths[first]);
+};
+/** Is Shape Builder on for the active layer's selection? */
+const buildingShapes = (): boolean => shapeBuilderLayer() === documentState.activeLayerId && vselCount() >= 2;
+/** Is a shape's gradient being aimed (Select Shape) on the active layer? */
+const aimingGradient = (): boolean => {
+  const t = gradientEditTarget();
+  return !!t && t.layerId === documentState.activeLayerId && vselCount() === 1;
+};
+/** Is a shape's points being edited (Select Shape) on the active layer? */
+const editingPoints = (): boolean => {
+  const t = nodeEditTarget();
+  return !!t && t.layerId === documentState.activeLayerId && vselCount() === 1;
+};
 
 /** The chord currently bound to the fg/bg colour actions, for tooltips — reads
  *  the registry so a rebind in Settings ▸ Brush shows up here too. */
@@ -2040,6 +2093,28 @@ const Toolbar: Component<{
         </button>
         <button
           class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'vselect', 'has-lock': true }}
+          data-tip="Select shape (A) — on a vector layer: click a shape to select it (Shift adds), drag to move, Delete removes; the options bar restyles and recolours it"
+          aria-label="Select shape"
+          data-testid="tool-vselect"
+          onClick={() => setTool('vselect')}
+        >
+          <MousePointer2 size={ICON_SIZE} />
+          <LockBadge feature="vector-select" />
+        </button>
+        <button
+          class="button button--icon"
+          classList={{ 'is-active': toolState.tool === 'artboard', 'has-lock': true }}
+          data-tip="Artboard (Shift+C) — drag on the canvas to draw an artboard, drag one to move it (with its shapes and text), drag a handle to resize; each exports as its own file"
+          aria-label="Artboard"
+          data-testid="tool-artboard"
+          onClick={() => setTool('artboard')}
+        >
+          <GalleryHorizontal size={ICON_SIZE} />
+          <LockBadge feature="artboards" />
+        </button>
+        <button
+          class="button button--icon"
           classList={{ 'is-active': toolState.tool === 'panel' }}
           data-tip="Panel (manga) — drag on the page to draw a frame; drag across an existing frame to cut it in two. Art on a panel's layers is clipped to its shape"
           aria-label="Panel"
@@ -2160,7 +2235,7 @@ const Toolbar: Component<{
       </div>
 
       {/* Size / Opacity strip docked "With the tools" (round 27). */}
-      <Show when={settingsState.sideSliders && settingsState.sideSlidersMode === 'tools'}>
+      <Show when={sideSlidersShown() && settingsState.sideSlidersMode === 'tools'}>
         <SideSliders embedded={{ vertical: !isCompact() && (tb().orientation === 'vertical' || !!railSide()) }} />
       </Show>
 
@@ -2244,7 +2319,200 @@ const Toolbar: Component<{
                   >
                     <PaintBucket size={ICON_SIZE} />
                   </button>
+                  {/* What a drag makes here — the same tool paints on a paint
+                      layer and adds an editable shape on a vector layer. */}
+                  <span
+                    class="toolbar__label vector-target"
+                    classList={{ 'vector-target--vector': activeIsVector() }}
+                    data-testid="shape-target"
+                    data-tip={
+                      activeIsVector()
+                        ? 'Vector layer: the shape is an editable vector object (double-click it with Select Shape to edit its points)'
+                        : 'Paint layer: the shape is painted with the brush. Pick a vector layer (Layers ▸ the vector button) for an editable shape'
+                    }
+                  >
+                    {activeIsVector() ? 'Vector layer' : 'Paint layer'}
+                  </span>
                 </div>
+                <Show when={activeIsVector()}>
+                  <VectorStyleBar stroke fill={toolState.shapeFill} />
+                </Show>
+              </Show>
+
+              {/* Artboard tool: the selected board, presets, export. */}
+              <Show when={toolState.tool === 'artboard'}>
+                <ArtboardOptions />
+              </Show>
+
+              {/* Select Shape (vector layers): the selection's count, its stroke
+                  (the bar restyles every selected shape) and colour actions. */}
+              <Show when={toolState.tool === 'vselect'}>
+                <div class="toolbar__group" role="group" aria-label="Selected shapes">
+                  <span class="toolbar__label vector-target" classList={{ 'vector-target--vector': activeIsVector() }} data-testid="vselect-count">
+                    {!activeIsVector()
+                      ? 'Pick a vector layer'
+                      : editingPoints()
+                        ? 'Editing points'
+                        : aimingGradient()
+                        ? 'Aiming gradient: drag on the canvas'
+                        : buildingShapes()
+                        ? 'Shape Builder: drag across pieces to merge · Alt to delete'
+                        : vselCount()
+                        ? `${vselCount()} selected`
+                        : 'Click a shape'}
+                  </span>
+                  <Show when={vselCount() === 1}>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': editingPoints() }}
+                      data-testid="vselect-points"
+                      data-tip="Edit points (double-click the shape, or Enter): drag a point or handle; Alt+click a point to switch corner ⇄ smooth, Alt+click the outline to add one, Ctrl/⌘+click to delete; Esc to finish"
+                      aria-label="Edit points"
+                      aria-pressed={editingPoints()}
+                      onClick={() => vectorSelectionActions()?.toggleNodes()}
+                    >
+                      <SplinePointer size={ICON_SIZE} />
+                    </button>
+                    <Show when={editingPoints()}>
+                      <select
+                        class="brush-panel__select"
+                        value={toolState.penEditMode}
+                        title="Tablet edit mode — keyboard-free editing of an existing path (desktop Alt/Cmd still work)"
+                        aria-label="Point edit mode"
+                        data-testid="vselect-point-mode"
+                        onChange={(e) =>
+                          setPenEditMode(e.currentTarget.value as 'normal' | 'insert' | 'delete' | 'convert')
+                        }
+                      >
+                        <option value="normal">Edit: Move</option>
+                        <option value="insert">Edit: Add pt</option>
+                        <option value="delete">Edit: Delete pt</option>
+                        <option value="convert">Edit: Corner⇄Smooth</option>
+                      </select>
+                    </Show>
+                  </Show>
+                  <Show when={vselCount() > 0}>
+                    <button
+                      class="button"
+                      data-testid="vselect-recolor"
+                      data-tip="Recolour — stroke in the foreground colour; a filled shape's fill in the Fill FG / BG swatch"
+                      onClick={() => vectorSelectionActions()?.recolor()}
+                    >
+                      Recolour
+                    </button>
+                    <button
+                      class="button button--icon"
+                      data-testid="vselect-fill"
+                      data-tip="Fill on / off for the selection (a new fill takes the Fill FG / BG swatch)"
+                      aria-label="Fill on or off"
+                      onClick={() => vectorSelectionActions()?.toggleFill()}
+                    >
+                      <PaintBucket size={ICON_SIZE} />
+                    </button>
+                    <select
+                      class="brush-panel__select"
+                      data-testid="vselect-fill-kind"
+                      aria-label="Fill"
+                      title="Fill — none, a solid colour, or a gradient (a new gradient runs foreground → background across the shape)"
+                      value={vselFillKind()}
+                      onChange={(e) => vectorSelectionActions()?.setFillKind(e.currentTarget.value as FillKind)}
+                    >
+                      <option value="none">Fill: None</option>
+                      <option value="solid">Fill: Solid</option>
+                      <option value="linear">Fill: Linear</option>
+                      <option value="radial">Fill: Radial</option>
+                    </select>
+                    <Show when={vselCount() === 1 && (vselFillKind() === 'linear' || vselFillKind() === 'radial')}>
+                      <button
+                        class="button button--icon"
+                        classList={{ 'is-active': aimingGradient() }}
+                        data-testid="vselect-gradient"
+                        data-tip="Aim the gradient: drag on the canvas from where it starts to where it ends, or drag its ends (circle = start, square = end); Shift snaps to 45°; Esc or a click to finish"
+                        aria-label="Aim gradient"
+                        aria-pressed={aimingGradient()}
+                        onClick={() => vectorSelectionActions()?.toggleGradient()}
+                      >
+                        <Blend size={ICON_SIZE} />
+                      </button>
+                      <button
+                        class="button"
+                        data-testid="vselect-gradient-colors"
+                        data-tip="Gradient colours — edit the stops, midpoints and presets in the Colour panel"
+                        onClick={() => revealColorPanel()}
+                      >
+                        Colours…
+                      </button>
+                    </Show>
+                    <Show when={vselCount() > 1}>
+                      <div class="toolbar__seg" role="group" aria-label="Pathfinder">
+                        <button class="button button--icon has-lock" data-testid="vselect-unite" data-tip="Unite — merge the selected shapes into one (takes the front shape's style)" aria-label="Unite" onClick={() => vectorSelectionActions()?.pathfinder('union')}>
+                          <SquaresUnite size={ICON_SIZE} />
+                        <LockBadge feature="vector-pathfinder" /></button>
+                        <button class="button button--icon has-lock" data-testid="vselect-minus-front" data-tip="Minus Front — cut the shapes in front out of the backmost one" aria-label="Minus front" onClick={() => vectorSelectionActions()?.pathfinder('subtract')}>
+                          <SquaresSubtract size={ICON_SIZE} />
+                        <LockBadge feature="vector-pathfinder" /></button>
+                        <button class="button button--icon has-lock" data-testid="vselect-intersect" data-tip="Intersect — keep only where all the selected shapes overlap" aria-label="Intersect" onClick={() => vectorSelectionActions()?.pathfinder('intersect')}>
+                          <SquaresIntersect size={ICON_SIZE} />
+                        <LockBadge feature="vector-pathfinder" /></button>
+                        <button class="button button--icon has-lock" data-testid="vselect-exclude" data-tip="Exclude — keep where an odd number of shapes overlap (the overlaps become holes)" aria-label="Exclude" onClick={() => vectorSelectionActions()?.pathfinder('exclude')}>
+                          <SquaresExclude size={ICON_SIZE} />
+                        <LockBadge feature="vector-pathfinder" /></button>
+                        <button
+                          class="button button--icon"
+                          classList={{ 'is-active': buildingShapes(), 'has-lock': true }}
+                          data-testid="vselect-shape-builder"
+                          data-tip="Shape Builder (Shift+M) — drag across the pieces the shapes make to merge them into one; Alt+drag or Alt+click deletes pieces; Esc to finish"
+                          aria-label="Shape Builder"
+                          aria-pressed={buildingShapes()}
+                          onClick={() => vectorSelectionActions()?.toggleShapeBuilder()}
+                        >
+                          <ShapesIcon size={ICON_SIZE} />
+                        <LockBadge feature="vector-pathfinder" /></button>
+                        <button class="button button--icon has-lock" data-testid="vselect-divide" data-tip="Divide — split the shapes into every piece their outlines make (each keeps the colour of the shape on top of it)" aria-label="Divide" onClick={() => vectorSelectionActions()?.pathfinder('divide')}>
+                          <Grid2x2 size={ICON_SIZE} />
+                        <LockBadge feature="vector-pathfinder" /></button>
+                      </div>
+                    </Show>
+                    <button
+                      class="button"
+                      data-testid="vselect-path-menu"
+                      data-tip="Path operations for the selected shapes — Offset Path…, Outline Stroke"
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setShapeMenuAt({ x: r.left, y: r.bottom + 4 });
+                      }}
+                    >
+                      Path ▾
+                    </button>
+                    <div class="toolbar__seg" role="group" aria-label="Arrange">
+                      <button class="button button--icon" data-testid="vselect-front" data-tip="Bring to front" aria-label="Bring to front" onClick={() => vectorSelectionActions()?.arrange('front')}>
+                        <BringToFront size={ICON_SIZE} />
+                      </button>
+                      <button class="button button--icon" data-testid="vselect-forward" data-tip="Bring forward (one step)" aria-label="Bring forward" onClick={() => vectorSelectionActions()?.arrange('forward')}>
+                        <MoveUp size={ICON_SIZE} />
+                      </button>
+                      <button class="button button--icon" data-testid="vselect-backward" data-tip="Send backward (one step)" aria-label="Send backward" onClick={() => vectorSelectionActions()?.arrange('backward')}>
+                        <MoveDown size={ICON_SIZE} />
+                      </button>
+                      <button class="button button--icon" data-testid="vselect-back" data-tip="Send to back" aria-label="Send to back" onClick={() => vectorSelectionActions()?.arrange('back')}>
+                        <SendToBack size={ICON_SIZE} />
+                      </button>
+                    </div>
+                    <button
+                      class="button button--icon"
+                      data-testid="vselect-delete"
+                      data-tip="Delete the selected shapes (Delete / Backspace)"
+                      aria-label="Delete selected shapes"
+                      onClick={() => vectorSelectionActions()?.remove()}
+                    >
+                      <Trash2 size={ICON_SIZE} />
+                    </button>
+                  </Show>
+                </div>
+                <Show when={vselCount() > 0}>
+                  <VectorStyleBar stroke fill />
+                </Show>
               </Show>
 
               {/* Panel (manga) options. The grid presets used to live in the Layers
@@ -2369,6 +2637,10 @@ const Toolbar: Component<{
                     Path ▾
                   </button>
                 </div>
+                <VectorStyleBar
+                  stroke={toolState.penOutput === 'shape'}
+                  fill={toolState.penFill && toolState.penOutput !== 'path'}
+                />
               </Show>
 
               <Show when={toolState.tool === 'liquify'}>
@@ -2563,6 +2835,11 @@ const Toolbar: Component<{
                 </div>
               </Show>
 
+              {/* Pro workspace: typed X / Y / W / H / angle for the live box, in
+                  the bar as in Krita and Illustrator (pro-workspace-spec ph. 2). */}
+              <Show when={toolState.tool === 'move' && workspaceAdds('optionsTransform')}>
+                <TransformFieldsBar />
+              </Show>
               <Show when={toolState.tool === 'move'}>
                 <div class="toolbar__group" role="group" aria-label="Transform">
                   <button

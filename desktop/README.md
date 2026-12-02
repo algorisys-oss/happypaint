@@ -368,3 +368,13 @@ test-csp.mjs` serves the production build with this exact policy as a header
 and drives the main workflows, failing on any violation — it runs in Chromium,
 so check a release build in the native webview (WebKitGTK / WKWebView /
 WebView2) on each platform too.
+
+### Two drafts for one version
+
+Occasionally two build jobs create the draft release at the same moment and
+GitHub keeps both: the installers split between two drafts named `v<version>`,
+and `updater-manifest` fails with "Missing signatures". Move the smaller
+draft's assets into the other (download each asset through the API, check its
+size, upload it to the other draft), confirm all 16 build files are on one
+draft, delete the emptied draft, and re-run the failed job. Seen with
+v0.215.15.

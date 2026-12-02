@@ -32,7 +32,7 @@ const MUST_REACH: Record<string, string> = {
   Animation: 'setAnimationEnabled()',
   'Transform & align': 'toggleAlignPanel()',
   'Text panel': 'toggleTextPanel()',
-  'Reset panel layout': 'resetPanelLayout()',
+  'Reset panel layout': 'resetWorkspaceLayout()',
   Shortcuts: 'toggleHelp()',
   Theme: 'toggleTheme()',
   Settings: 'toggleSettings()',

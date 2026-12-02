@@ -1,9 +1,25 @@
+import { requireFeature, requireLayerRoom } from '../../state/features';
 import type { Component } from 'solid-js';
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
+import { unwrap } from 'solid-js/store';
+import { registerThumbnailer } from '../../state/navigator-store';
+import { withoutTaper } from '../../engine/brush/brush-presets';
+import { fillForNewPath, loadVectorStyle, recolorSpec, registerStyleEditor, restyleSpec, strokeForNewPath, styleFromSpec, vectorStyle } from '../../state/vector-style-store';
+import { shapeToSubpath } from '../../engine/vector/shape-paths';
+import { drawVectorSpecs, type VectorContext } from '../../engine/vector/vector-paths';
+import { hitTestSpecs, nextSelection, nodeAt, type NodeHit } from '../../engine/vector/hit-test';
+import { expandToInstances, instanceParts, makeSymbol, placeInstance, redefineSymbol, reinstance, soleInstance, symbolMaster, symbolsIn, unlinked } from '../../engine/vector/symbols';
+import { objectsInRect } from '../../engine/vector/object-ops';
+import { geometryBox, handleAt, handlePoints, rotateMap, scaleMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
+import { clearVectorSelection, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
+import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
+import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
+import { offsetSpec, outlineStrokeSpecs } from '../../engine/vector/offset';
+import { convertNode, deleteNode, dragNode, insertNode } from '../../engine/vector/node-edit';
 import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
-import type { DocTransform, InitialNode, SmudgeDab } from '../../engine/paint-engine';
+import type { DocTransform, InitialNode, LayerMeta, SmudgeDab } from '../../engine/paint-engine';
 import { docTransformAffine, EnginePixelsUnavailableError, EngineSaveStaleError, PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { circleThrough, drawGuides, guidesActive, RULER_PX, VP_HANDLE_RADIUS } from './guides-overlay';
@@ -48,6 +64,8 @@ import {
   clipboardRegion,
   pasteSource,
   setClipboardNode,
+  setClipboardShapes,
+  takeClipboardShapes,
   registerClipboardHandler,
   setClipboardRegion,
 } from '../../state/clipboard-store';
@@ -85,6 +103,7 @@ import {
   type ScaleMods,
 } from './transform-drag';
 import { applyTransformFields, readTransformFields } from './transform-numeric';
+import { transformRef } from '../../state/transform-ref-store';
 import {
   distanceToPolygonEdge,
   nearestVertex,
@@ -137,6 +156,9 @@ import { gradientState } from '../../state/gradient-store';
 import {
   activeLayerClearBlock,
   addPathObject,
+  addPathObjects,
+  replacePathObjects,
+  setPathObjects,
   addTextObject,
   beginPathEdit,
   bumpContentVersion,
@@ -144,8 +166,12 @@ import {
   commitPathEdit,
   createPathLayer,
   createTextLayer,
+  createVectorLayer,
   documentState,
   previewPathObject,
+  removePathObject,
+  batchHistory,
+  arrangePathObjects,
   updatePathObject,
   findLayerMeta,
   registerDocumentHandler,
@@ -222,8 +248,12 @@ import {
   setAdjustmentSampling,
 } from '../../state/adjustments-store';
 import { createAltKey, isAltPress, releaseWasLost } from '../../input/alt-key';
-import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
-import { textObjectQuad, scaleRunSizes, sameBalloon } from '../../engine/text/text-renderer';
+import { createArtboardTool } from './artboard-tool';
+import { fitCanvasToArtboards, MIN_ARTBOARD, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
+import { artboardList, registerArtboardActions, selectArtboard, selectedArtboardId, setArtboardList, artboardMovesArt } from '../../state/artboard-store';
+import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
+import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon } from '../../engine/text/text-renderer';
+import { docTextPath, nearestLength, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
@@ -272,6 +302,8 @@ import {
   cutOutHandle,
   setOutHandleOnly,
   simulatedPressure,
+  affinePathSpec,
+  pathSpecsBounds,
 } from '../../engine/stroke/bezier-path';
 import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
 import { registerPathOpsHandler, setPathMenuAt, type StrokePathTool } from '../../state/path-ops-store';
@@ -327,6 +359,8 @@ interface PaintCanvasProps {
   initialLayers?: InitialNode[];
   /** The document's saved selections (v0.194.0), restored after the engine starts. */
   savedSelections?: import('../../engine/selection/saved-selection').StoredSavedSelection[];
+  /** The document's artboards (v0.228.0), restored after the engine starts. */
+  artboards?: import('../../engine/artboards').Artboard[];
   /** Fired after a canvas resize so the editor can reflow its size props. */
   onDocResized?: (width: number, height: number) => void;
   /**
@@ -604,6 +638,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       y: ed.y,
       rotation: ed.baseSpec.rotation,
       boxWidth: ed.baseSpec.boxWidth,
+      // Type on a path keeps its path. Its anchor is the path's origin, so
+      // x, y above (the editor's spot) stay right too.
+      onPath: ed.baseSpec.onPath,
     };
     await ensureFontReady(spec);
     if (editingExisting) {
@@ -631,7 +668,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   };
   const activeIsPathLayer = () => {
     const id = documentState.activeLayerId;
-    return !!id && !!findLayerMeta(id)?.paths?.length;
+    // A vector layer, even an empty one (v0.219.0).
+    return !!id && !!findLayerMeta(id)?.paths;
   };
   const activeIsAdjustmentLayer = () => {
     const id = documentState.activeLayerId;
@@ -997,6 +1035,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         setSavedSelectionList(list);
         if (!restoringSavedSelections) scheduleSave();
       },
+      // The layer limit without a licence (state/features.ts).
+      canAddLayers: (adding, current) => requireLayerRoom(current, adding),
+      onArtboardsChanged: (boards) => {
+        setArtboardList(boards);
+        markDirty();
+        if (!restoringSavedSelections) scheduleSave();
+      },
       onDocSizeChanged: (w, h) => {
         // Bubble the new dimensions up so the editor reflows its size props
         // (status bar, overlays, save meta), then re-fit the reframed canvas.
@@ -1005,7 +1050,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         fitToView(viewSize(), { width: w, height: h }, rulerReserve());
       },
     });
-    registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo() });
+    registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo(), step: (n) => engine.stepHistory(n) });
     // A layer or mask the GPU refused to allocate (review F15) fails before
     // anything is inserted, so the drawing is unchanged — say why, instead of
     // an uncaught error.
@@ -1030,6 +1075,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // edit, so it must not schedule a save.
     restoringSavedSelections = true;
     engine.setSavedSelections(props.savedSelections);
+    engine.loadArtboards(props.artboards);
     restoringSavedSelections = false;
 
     setActiveColorDepth(engine.colorDepth);
@@ -1179,10 +1225,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
     };
     const doCopy = () => {
+      if (copyVSelection(false)) return; // Select Shape: the shapes, not pixels
       const r = engine.copyRegion();
       setClipboardRegion(r ? { ...r, sourceDocumentId: engine.documentId } : null);
     };
     const doCut = () => {
+      if (copyVSelection(true)) return;
       const r = engine.copyRegion();
       if (!r) return;
       setClipboardRegion({ ...r, sourceDocumentId: engine.documentId });
@@ -1203,6 +1251,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       );
     };
     const doSelectionToLayer = (cut: boolean) => {
+      // Select Shape: Ctrl+J duplicates the selected shapes on their layer.
+      if (!cut && duplicateVSelection()) return;
       if (!engine.hasSelection) {
         if (!cut && documentState.activeLayerId) {
           engine.duplicateLayer(documentState.activeLayerId);
@@ -1216,6 +1266,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const doPaste = () => {
       const src = pasteSource();
+      if (src === 'shapes') {
+        pasteShapes();
+        return;
+      }
       if (src === 'node') {
         const clip = clipboardNode()!;
         if (!engine.pasteNode(clip)) return;
@@ -1237,7 +1291,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // Guides are undoable through the same stack as everything else (see
     // PaintEngine.pushExternalHistory) — an accidental nudge should answer to
     // Ctrl+Z like any other edit.
-    registerGuideHistory((entry) => engine.pushExternalHistory(entry));
+    registerGuideHistory((entry) => engine.pushExternalHistory(entry, 'Guide'));
     registerClipboardHandler({
       insertImageFile: pickImageFile,
       insertImageBlob: insertImageFromBlob,
@@ -1505,7 +1559,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const restoreUi = () => {
       if (!savedUi) return;
-      setTool(savedUi.tool);
+      if (toolAvailable(savedUi.tool)) setTool(savedUi.tool);
       setLayersPanelOpen(savedUi.layers);
       setBrushPanelOpen(savedUi.brush);
       savedUi = null;
@@ -2060,12 +2114,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       textLayerAt: (p) => engine.textLayerAt(p),
       rasterizeTextLayer: (id) => engine.rasterizeTextLayer(id),
       createPathLayer: (spec, name) => engine.createPathLayer(spec, undefined, name),
+      createVectorLayer: () => engine.createVectorLayer(),
+      arrangePathObjects: (id, indices, dir) => engine.arrangePathObjects(id, indices, dir),
       createPanelGrid: (rows, cols, gutter) => {
         const ids = engine.createPanelGrid(rows, cols, gutter);
         markDirty();
         return ids;
       },
       addPathObject: (id, spec) => engine.addPathObject(id, spec),
+      addPathObjects: (id, specs) => engine.addPathObjects(id, specs),
+      replacePathObjects: (id, indices, specs, at) => engine.replacePathObjects(id, indices, specs, at),
+      setPathObjects: (id, specs) => engine.setPathObjects(id, specs),
       updatePathObject: (id, index, spec) => engine.updatePathObject(id, index, spec),
       removePathObject: (id, index) => engine.removePathObject(id, index),
       rasterizePathLayer: (id) => engine.rasterizePathLayer(id),
@@ -2251,6 +2310,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             animation: animationMetaForSave(),
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
+            artboards: engine.artboardsForSave(),
             psd: (await getDocumentPsd(engine.documentId)) ?? undefined,
             updatedAt: Date.now(),
           },
@@ -2258,6 +2318,37 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           thumbnail,
           __APP_VERSION__,
         );
+      },
+      exportSvg: async () => {
+        if (restoringPixels) throw new EnginePixelsUnavailableError('exportSvg'); // see exportHappyPaint
+        await engine.patternsReady();
+        // Filters and styles bake into a layer's pixels (no SVG reader runs ours).
+        const nodes = await engine.serializeLayersForFile({ bakeFilters: true, keepStyles: false });
+        const { buildSvg, exportsAsPaths } = await import('../../storage/svg-export');
+        type SvgNode = Parameters<typeof buildSvg>[0]['nodes'][number];
+        const dataUrl = (b: Blob) =>
+          new Promise<string>((resolve, reject) => {
+            const r = new FileReader();
+            r.onload = () => resolve(String(r.result));
+            r.onerror = () => reject(r.error);
+            r.readAsDataURL(b);
+          });
+        const convert = async (n: (typeof nodes)[number]): Promise<SvgNode> => {
+          const base = {
+            name: n.name,
+            visible: n.visible,
+            opacity: n.opacity,
+            blendMode: n.blendMode,
+            ...(n.maskPng && n.maskEnabled !== false ? { maskHref: await dataUrl(n.maskPng) } : {}),
+          };
+          if (n.children) return { ...base, kind: 'group', children: await Promise.all(n.children.map(convert)) };
+          // Fills and plain strokes go as real paths; anything else as pixels.
+          if (n.paths && exportsAsPaths(n.paths)) return { ...base, kind: 'vector', specs: n.paths };
+          if (n.png && n.bbox) return { ...base, kind: 'image', ...n.bbox, href: await dataUrl(n.png) };
+          return { ...base, kind: 'empty' };
+        };
+        const svg = buildSvg({ width: engine.width, height: engine.height, nodes: await Promise.all(nodes.map(convert)) });
+        return new Blob([svg], { type: 'image/svg+xml' });
       },
       exportPsd: async () => {
         if (restoringPixels) throw new EnginePixelsUnavailableError('exportPsd'); // see exportHappyPaint
@@ -2327,7 +2418,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const t = ensureXform();
         const b = engine.transformBounds;
         if (!t || !b || engine.distortActive || engine.warpActive) return false;
-        xform = applyTransformFields(b, t, docSize(), patch, lockAspect);
+        xform = applyTransformFields(b, t, docSize(), patch, lockAspect, untrack(transformRef));
         pushXform();
         return true;
       },
@@ -2543,6 +2634,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             animation: animationMetaForSave(),
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
+            artboards: engine.artboardsForSave(),
             workspace: captureWorkspace(),
           },
           data: { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
@@ -2786,6 +2878,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       height: canvas.clientHeight,
     });
     const docSize = () => ({ width: props.docWidth, height: props.docHeight });
+    // The Navigator panel's overview picture (state/navigator-store.ts).
+    registerThumbnailer((w, h) => engine.requestDocumentThumbnail(w, h));
 
     // Eyedropper loupe (touch-and-hold / drag): Procreate-style split circle that
     // floats above the finger — top half = colour under the crosshair (live),
@@ -2912,10 +3006,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               }
             }
           }
+          artTool.draw(overlayCtx, toolState.tool === 'artboard');
           drawPolyDraft(overlayCtx);
           drawPanelDraft(overlayCtx);
           drawFillDraft(overlayCtx);
           drawShapeFillDraft(overlayCtx);
+          drawVectorShapeDraft(overlayCtx);
+          drawVSelection(overlayCtx);
           drawWorkPaths(overlayCtx);
           drawPenDraft(overlayCtx);
           drawPenEdit(overlayCtx);
@@ -3183,6 +3280,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             engine.cancelStroke();
             resetShapeState();
           }
+          vecShapeDrag = null;
           if (shapeEdit) commitShapeEdit();
           if (penEditDrag) {
             cancelPathEdit(penEditActiveId());
@@ -3553,9 +3651,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const publishXformFields = () => {
       const b = engine.transformBounds;
       publishTransformFields(
-        xform && b && !engine.distortActive && !engine.warpActive ? readTransformFields(b, xform, docSize()) : null,
+        xform && b && !engine.distortActive && !engine.warpActive ? readTransformFields(b, xform, docSize(), untrack(transformRef)) : null,
       );
     };
+    // The reference point changes what X / Y read. Untracked above (this runs
+    // inside the tool-switch effects, which must not re-run on a ref change),
+    // so republish here, once per change.
+    createEffect(on(transformRef, () => publishXformFields(), { defer: true }));
     const pushXform = () => {
       if (xform) {
         engine.setTransformParams(xform);
@@ -3693,6 +3795,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       | { kind: 'corner'; opp: Pt2; corner0: Pt2; base: TextSpec }
       | { kind: 'rotate'; center: Pt2; a0: number; base: TextSpec }
       | { kind: 'width'; origin: Pt2; ux: number; uy: number; pad: number; base: TextSpec }
+      | { kind: 'start'; base: TextSpec }
       | null = null;
     const MIN_BOX_WIDTH = 8; // doc px — keep the wrap column from collapsing to 0
     /** Screen px the text box stands off the glyphs, so its handles don't sit
@@ -3753,6 +3856,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const quad = paddedTextQuad(raw);
       const hitR = HANDLE_HIT_PX / viewportState.scale;
       const near = (q: Pt2) => Math.hypot(p.x - q.x, p.y - q.y) <= hitR;
+      // Type on a path: the start marker slides the text along its path.
+      const startPt = base.onPath ? textPathStartPoint(base) : null;
+      if (startPt && near(startPt)) {
+        if (!engine.beginTextObjectEdit(sel.layerId, sel.objIndex)) return false;
+        textHandleDrag = { kind: 'start', base };
+        return true;
+      }
       if (near(textRotatePoint(quad))) {
         if (!engine.beginTextObjectEdit(sel.layerId, sel.objIndex)) return false;
         textHandleDrag = {
@@ -3772,7 +3882,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       // Right-edge handle → set the wrap width (boxWidth). Projects onto the text's
       // local x-axis, so dragging it left/right narrows/widens the column.
-      if (near(textWidthPoint(quad))) {
+      // Text on a path has no column to wrap.
+      if (!base.onPath && near(textWidthPoint(quad))) {
         if (!engine.beginTextObjectEdit(sel.layerId, sel.objIndex)) return false;
         textHandleDrag = {
           kind: 'width',
@@ -3804,6 +3915,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           y: d.center.y + sin * rx + cos * ry,
           rotation: base.rotation + da,
         });
+      } else if (d.kind === 'start') {
+        const path = docTextPath(base);
+        if (path && path.poly.length > 0) {
+          const start = Math.min(1, Math.max(0, nearestLength(path.poly, p) / path.poly.length));
+          engine.previewTextObjectSpec({ ...base, onPath: { ...base.onPath!, start } });
+        }
       } else if (d.kind === 'width') {
         // Project the pointer onto the local x-axis from the block origin → column width.
         const w = (p.x - d.origin.x) * d.ux + (p.y - d.origin.y) * d.uy - d.pad;
@@ -3942,12 +4059,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     /** Re-stroke an arbitrary sampled path through the brush/smudge engine
      *  (fresh each call — cancels any in-progress stroke first). */
-    const restrokePath = (path: { x: number; y: number }[], ctx: ShapeCtx) => {
+    const restrokePath = (path: { x: number; y: number }[], ctx: ShapeCtx, closed = false) => {
       if (path.length < 2) return;
       const rest = path.slice(1).map((p) => ({ x: p.x, y: p.y, pressure: 1 }));
       if (ctx.kind === 'brush') {
         engine.cancelStroke();
-        engine.beginStroke({ ...path[0], pressure: 1 }, ctx.eb, ctx.color, ctx.erase, ctx.sym);
+        // A closed outline starts and ends at the same point: a tapering brush
+        // (G-pen) thinned both ends there and left a notch in the circle's
+        // edge and the rectangle's corner. A loop has no ends to taper.
+        const eb = closed ? withoutTaper(ctx.eb) : ctx.eb;
+        engine.beginStroke({ ...path[0], pressure: 1 }, eb, ctx.color, ctx.erase, ctx.sym);
         engine.continueStroke(rest);
       } else {
         engine.cancelSmudge();
@@ -3957,7 +4078,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     /** Re-stroke an ideal QuickShape's path through the brush/smudge engine. */
     const restrokeShape = (shape: QuickShape, ctx: ShapeCtx) => {
-      restrokePath(samplePath(shape, 2), ctx);
+      restrokePath(samplePath(shape, 2), ctx, shape.kind !== 'line');
     };
     /** Shape tool: rebuild the ideal shape from the current drag and re-stroke it.
      *  Called on every move, and again whenever a modifier changes under a
@@ -4133,6 +4254,1074 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         else engine.createPanel(d.from, d.to);
       }
       markDirty();
+    };
+
+    // ── Shape tool on a vector layer: the shape becomes a vector object ──
+    // (docs/pro-vector-roadmap.md). The drag previews the exact path on the
+    // overlay; lifting adds it to the layer as one undo step. It stays
+    // editable with the Pen afterwards (anchors, handles).
+    let vecShapeDrag: {
+      layerId: string;
+      origin: Pt;
+      last: Pt;
+      constrain: boolean;
+      fromCenter: boolean;
+      shape: QuickShape | null;
+    } | null = null;
+    /** The path object a vector shape commits as: the Pen's vector style
+     *  (Brush or Plain stroke), the Shape tool's Fill toggle. */
+    const vectorShapeSpec = (shape: QuickShape): PathSpec => {
+      const eb = effectiveBrush();
+      const rgb = hexToRgb01(currentHex());
+      const fill = fillForNewPath(vectorStyle, toolState.shapeFill && shape.kind !== 'line', rgb, hexToRgb01(backgroundHex()), eb.opacity);
+      return {
+        subpaths: [shapeToSubpath(shape)],
+        stroke: strokeForNewPath(
+          vectorStyle,
+          { brushId: brushState.presetId, size: eb.size, opacity: eb.opacity, seed: Math.floor(Math.random() * 0x7fffffff) },
+          rgb,
+        ),
+        ...(fill ? { fill } : {}),
+      };
+    };
+    const startVectorShapeDrag = (e: PointerEvent, layerId: string) => {
+      if (!requireFeature('vector-shapes')) return;
+      const origin = toDocRaw(e.clientX, e.clientY);
+      if (gridSnapOn()) {
+        const n = snapToGridNode(origin);
+        origin.x = n.x;
+        origin.y = n.y;
+      }
+      vecShapeDrag = { layerId, origin, last: { ...origin }, constrain: e.shiftKey || touchConstrain, fromCenter: e.altKey, shape: null };
+      markDirty();
+    };
+    const moveVectorShapeDrag = (e: PointerEvent) => {
+      if (!vecShapeDrag) return;
+      const cur = toDocRaw(e.clientX, e.clientY);
+      if (gridSnapOn()) {
+        const n = snapToGridNode(cur);
+        cur.x = n.x;
+        cur.y = n.y;
+      }
+      vecShapeDrag.last = cur;
+      vecShapeDrag.constrain = e.shiftKey || touchConstrain;
+      vecShapeDrag.fromCenter = e.altKey;
+      vecShapeDrag.shape = dragShape(toolState.shapeKind, vecShapeDrag.origin, cur, {
+        constrain: vecShapeDrag.constrain,
+        fromCenter: vecShapeDrag.fromCenter,
+        sides: toolState.shapeSides,
+      });
+      markDirty();
+    };
+    const endVectorShapeDrag = () => {
+      const d = vecShapeDrag;
+      vecShapeDrag = null;
+      if (d?.shape) {
+        addPathObject(d.layerId, vectorShapeSpec(d.shape));
+        pushRecent(currentHex());
+      }
+      markDirty();
+    };
+    /** The vector shape being dragged, drawn exactly on the overlay. A brush
+     *  stroke previews as a plain line of the brush's size (only the brush
+     *  engine can draw the real one, on lift). */
+    const drawVectorShapeDraft = (ctx: CanvasRenderingContext2D) => {
+      if (!vecShapeDrag?.shape) return;
+      const spec = vectorShapeSpec(vecShapeDrag.shape);
+      if (spec.stroke && spec.stroke.kind !== 'plain') spec.stroke = { ...spec.stroke, kind: 'plain', cap: 'round', join: 'round' };
+      const v = viewSize();
+      const doc = docSize();
+      ctx.save();
+      // The document → screen map of utils/coords.ts, as a canvas transform.
+      ctx.translate(v.width / 2 + viewportState.offsetX, v.height / 2 + viewportState.offsetY);
+      ctx.rotate(viewportState.rotation);
+      ctx.scale(viewportState.scale, viewportState.scale);
+      ctx.translate(-doc.width / 2, -doc.height / 2);
+      drawVectorSpecs(ctx as unknown as VectorContext, [spec]);
+      ctx.restore();
+    };
+
+    // ── Select Shape tool (A): pick, move and delete objects on a vector layer ──
+    // (docs/pro-vector-roadmap.md). Selection lives in vector-selection-store;
+    // a move previews through previewPathObject and commits ONE undo step for
+    // every moved object (beginPathEdit / commitPathEdit).
+    /** A drag on selected shapes. `copy` (Alt held at press): on release the
+     *  originals go back and moved copies are added instead, one undo step. */
+    let vselMove: { layerId: string; from: Pt; base: { index: number; spec: PathSpec }[]; moved: boolean; copy?: boolean; last?: Pt } | null = null;
+    /** A marquee dragged from empty canvas: picks every object it touches
+     *  (Shift adds them to what was selected). */
+    let vselMarquee: { layerId: string; from: Pt; to: Pt; base: number[]; shift: boolean } | null = null;
+    /** A scale / rotate drag on the selection's handles. */
+    let vselXform: { layerId: string; handle: VselHandle; box: Box; start: Pt; base: { index: number; spec: PathSpec }[]; moved: boolean } | null = null;
+    /** Dragging one point of the object being point-edited. */
+    let vselNodeDrag: { layerId: string; index: number; hit: NodeHit; base: PathSpec; preview: PathSpec | null } | null = null;
+    /** The last plain click (no Shift, no drag), to spot a double-click on a
+     *  shape (point editing). */
+    let vselLastTap: { t: number; at: Pt; hit: number } | null = null;
+    /** The second press of a double-click: point editing starts on release,
+     *  unless the press turns into a drag (a quick click-then-drag moves). */
+    let vselDblPending: { layerId: string; index: number } | null = null;
+    const VSEL_DBLCLICK_MS = 400;
+    /** A drag while aiming a gradient: one of its ends, or a new aim from
+     *  `from` (a press off the handles). */
+    let vselGradDrag: { layerId: string; index: number; which: 'start' | 'end' | 'new'; from: Pt; base: PathSpec; preview: PathSpec | null } | null = null;
+    /** The object whose gradient is being aimed on the active layer, or null. */
+    const activeGradTarget = (): { id: string; index: number; spec: PathSpec } | null => {
+      const g = gradientEditTarget();
+      const v = activeVector();
+      if (!g || !v || g.layerId !== v.id || g.index >= v.paths.length || !v.paths[g.index].fill?.gradient) return null;
+      return { id: v.id, index: g.index, spec: v.paths[g.index] };
+    };
+    // ── Shape Builder (Shift+M): drag across the pieces the selected shapes'
+    // outlines make to merge them; Alt to delete them. ──
+    /** The pieces of the current selection, cached by the specs' CONTENT: the
+     *  store updates objects in place (reconcile), so the same object can hold
+     *  new geometry after an edit, and an identity check kept stale pieces. */
+    let sbCache: { key: string; faces: ShapeFace[] } | null = null;
+    let sbHover = -1;
+    let sbDrag: { layerId: string; picked: Set<number>; remove: boolean } | null = null;
+    /** Shape Builder's layer, selection and pieces, or null when it is off. */
+    const activeBuilder = (): { id: string; sel: number[]; specs: PathSpec[]; faces: ShapeFace[] } | null => {
+      if (toolState.tool !== 'vselect') return null;
+      const v = activeVector();
+      const sel = selectedNow();
+      if (!v || shapeBuilderLayer() !== v.id || sel.length < 2) return null;
+      const specs = sel.map((i) => v.paths[i]);
+      const key = JSON.stringify(specs.map((sp) => sp.subpaths));
+      if (!sbCache || sbCache.key !== key) {
+        const plain = specs.map((sp) => JSON.parse(JSON.stringify(sp)) as PathSpec);
+        const f = shapeFaces(plain);
+        sbCache = { key, faces: f.failed || f.tooMany ? [] : f.faces };
+      }
+      return { id: v.id, sel, specs, faces: sbCache.faces };
+    };
+    /** The piece under `p` (the last match, if pieces nest), or -1. */
+    const sbFaceAt = (faces: readonly ShapeFace[], p: Pt): number => {
+      let best = -1;
+      for (let k = 0; k < faces.length; k++) if (pointInRegion(faces[k].region, p.x, p.y)) best = k;
+      return best;
+    };
+    /** The object being point-edited on the active layer, or null. */
+    const activeNodeTarget = (): { id: string; index: number; spec: PathSpec } | null => {
+      const n = nodeEditTarget();
+      const v = activeVector();
+      if (!n || !v || n.layerId !== v.id || n.index >= v.paths.length) return null;
+      return { id: v.id, index: n.index, spec: v.paths[n.index] };
+    };
+    /** Handle grab radius and knob distance, in screen px. */
+    const VSEL_HANDLE_PX = 8;
+    const VSEL_KNOB_PX = 26;
+    /** Is `p` on one of the selection's handles? */
+    const overVselHandle = (p: Pt): boolean => {
+      const box = vselBox();
+      return !!box && !!handleAt(box, p, VSEL_HANDLE_PX / viewportState.scale, VSEL_KNOB_PX / viewportState.scale);
+    };
+    /** Is `p` on a shape of the active vector layer? (Alt there duplicates.) */
+    const overVselShape = (p: Pt): boolean => {
+      const v = activeVector();
+      return !!v && hitTestSpecs(v.paths, p, 6 / viewportState.scale) >= 0;
+    };
+    /** The selected objects' box, or null. */
+    const vselBox = (): Box | null => {
+      const v = activeVector();
+      const sel = selectedNow();
+      return v && sel.length ? geometryBox(sel.map((i) => v.paths[i])) : null;
+    };
+    /** The active vector layer's id and objects, or null. */
+    const activeVector = (): { id: string; paths: PathSpec[] } | null => {
+      const id = documentState.activeLayerId;
+      const m = id ? findLayerMeta(id) : null;
+      return id && m?.paths ? { id, paths: m.paths } : null;
+    };
+    /** Every vector layer in the document (nested ones too), id and objects. */
+    const allVectorLayers = (): { id: string; paths: PathSpec[] }[] => {
+      const out: { id: string; paths: PathSpec[] }[] = [];
+      const walk = (ls: readonly LayerMeta[]) => {
+        for (const l of ls) {
+          if (l.paths) out.push({ id: l.id, paths: l.paths });
+          if (l.children) walk(l.children);
+        }
+      };
+      walk(documentState.layers);
+      return out;
+    };
+    const selectedNow = (): number[] => {
+      const v = activeVector();
+      return v ? liveVectorSelection(v.id, v.paths.length) : [];
+    };
+    const startVSelect = (e: PointerEvent) => {
+      const v = activeVector();
+      if (!v) {
+        flashNotice('Select shape works on a vector layer — pick one, or make one with the vector button in Layers', 3200);
+        return;
+      }
+      const at = toDocRaw(e.clientX, e.clientY);
+      const locked = !!findLayerMeta(v.id)?.locked;
+      // Shape Builder: every press collects pieces; release merges or deletes them.
+      const sb = activeBuilder();
+      if (sb && !locked) {
+        const f = sbFaceAt(sb.faces, at);
+        sbDrag = { layerId: sb.id, picked: new Set(f >= 0 ? [f] : []), remove: e.altKey };
+        markDirty();
+        return;
+      }
+      // Aiming a gradient: every press is a gradient drag — on an end to move
+      // it, anywhere else to draw a new aim (Illustrator's Gradient tool).
+      const gt = activeGradTarget();
+      if (gt && !locked) {
+        const ends = gradientHandles(gt.spec.fill!.gradient!);
+        const r = VSEL_HANDLE_PX / viewportState.scale;
+        const near = (p: Pt) => Math.hypot(at.x - p.x, at.y - p.y) < r;
+        const which = near(ends.end) ? 'end' : near(ends.start) ? 'start' : 'new';
+        beginPathEdit(gt.id);
+        vselGradDrag = { layerId: gt.id, index: gt.index, which, from: at, base: JSON.parse(JSON.stringify(gt.spec)) as PathSpec, preview: null };
+        markDirty();
+        return;
+      }
+      // Point editing: the object's anchors and handle tips come first.
+      // Ctrl/⌘ on an anchor deletes it, Alt converts it corner ⇄ smooth, Alt
+      // on the outline adds one (the Pen's keys; on a tablet, the Pen's edit
+      // mode picker does the same with a plain tap). A press elsewhere on the
+      // object still moves it; anywhere else ends point editing.
+      const nt = activeNodeTarget();
+      if (nt && !locked) {
+        const r = VSEL_HANDLE_PX / viewportState.scale;
+        const spec = JSON.parse(JSON.stringify(nt.spec)) as PathSpec; // a store proxy: plain copy
+        const node = nodeAt(spec, at, r);
+        if (node && node.target === 'anchor' && (e.metaKey || e.ctrlKey || toolState.penEditMode === 'delete')) {
+          const next = deleteNode(spec, node.subIdx, node.anchorIdx);
+          if (next !== spec) updatePathObject(nt.id, nt.index, next);
+          else flashNotice('A path keeps at least two points', 2400);
+          markDirty();
+          return;
+        }
+        if (node && node.target === 'anchor' && (e.altKey || toolState.penEditMode === 'convert')) {
+          updatePathObject(nt.id, nt.index, convertNode(spec, node.subIdx, node.anchorIdx));
+          markDirty();
+          return;
+        }
+        if (node) {
+          beginPathEdit(nt.id);
+          vselNodeDrag = { layerId: nt.id, index: nt.index, hit: node, base: spec, preview: null };
+          markDirty();
+          return;
+        }
+        if (e.altKey || toolState.penEditMode === 'insert') {
+          const added = insertNode(spec, at, r);
+          if (added) {
+            updatePathObject(nt.id, nt.index, added);
+            markDirty();
+            return;
+          }
+        }
+      }
+      // A few screen pixels of slack, so a hairline is still easy to click.
+      const hit = hitTestSpecs(v.paths, at, 6 / viewportState.scale);
+      // A double-click on a shape edits its points (Illustrator's way in).
+      // Spotted here, before the scale handles that sit on the shape's edges
+      // claim the press; it takes effect on release if the press did not drag.
+      const last = vselLastTap;
+      vselLastTap = e.shiftKey ? null : { t: e.timeStamp, at, hit };
+      vselDblPending =
+        hit >= 0 &&
+        !locked &&
+        !e.shiftKey &&
+        hit !== nt?.index &&
+        !!last &&
+        last.hit === hit &&
+        e.timeStamp - last.t < VSEL_DBLCLICK_MS &&
+        Math.hypot(at.x - last.at.x, at.y - last.at.y) * viewportState.scale < 8
+          ? { layerId: v.id, index: hit }
+          : null;
+      if (vselDblPending) vselLastTap = null;
+      // The selection's handles: scale from a corner or an edge, or rotate
+      // from the knob. Hidden while its points are being edited.
+      const box = nt ? null : vselBox();
+      if (box && !locked) {
+        const handle = handleAt(box, at, VSEL_HANDLE_PX / viewportState.scale, VSEL_KNOB_PX / viewportState.scale);
+        if (handle) {
+          beginPathEdit(v.id);
+          vselXform = {
+            layerId: v.id,
+            handle,
+            box,
+            start: at,
+            base: selectedNow().map((index) => ({ index, spec: structuredClone(unwrap(v.paths[index])) })),
+            moved: false,
+          };
+          return;
+        }
+      }
+      if (nt && hit !== nt.index) endNodeEdit();
+      const before = selectedNow();
+      // A symbol instance selects as one: a click on any part takes them all,
+      // and a Shift-click that drops a part drops the whole instance.
+      const toggled = nextSelection(before, hit, e.shiftKey);
+      const parts = hit >= 0 ? instanceParts(v.paths, hit) : [];
+      const next = e.shiftKey && hit >= 0 && !toggled.includes(hit)
+        ? toggled.filter((i) => !parts.includes(i))
+        : expandToInstances(v.paths, toggled);
+      setVectorSelection(v.id, next);
+      if (hit < 0) {
+        vselMarquee = { layerId: v.id, from: at, to: at, base: before, shift: e.shiftKey };
+        markDirty();
+        return;
+      }
+      const m = findLayerMeta(v.id);
+      if (hit >= 0 && next.includes(hit) && !m?.locked) {
+        beginPathEdit(v.id);
+        vselMove = {
+          layerId: v.id,
+          from: at,
+          base: next.map((index) => ({ index, spec: structuredClone(unwrap(v.paths[index])) })),
+          moved: false,
+          copy: e.altKey,
+        };
+      }
+      markDirty();
+    };
+    const moveVSelect = (e: PointerEvent) => {
+      if (sbDrag) {
+        const sb = activeBuilder();
+        const f = sb ? sbFaceAt(sb.faces, toDocRaw(e.clientX, e.clientY)) : -1;
+        if (f >= 0 && !sbDrag.picked.has(f)) {
+          sbDrag.picked.add(f);
+          markDirty();
+        }
+        return;
+      }
+      if (vselGradDrag) {
+        const d = vselGradDrag;
+        const at = toDocRaw(e.clientX, e.clientY);
+        if (d.which === 'new' && Math.hypot(at.x - d.from.x, at.y - d.from.y) * viewportState.scale < 3) return;
+        const ends = gradientHandles(d.base.fill!.gradient!);
+        // The fixed end, and the moving one; Shift snaps the aim to 45°.
+        const fixed = d.which === 'start' ? ends.end : d.which === 'end' ? ends.start : d.from;
+        let v = { x: at.x - fixed.x, y: at.y - fixed.y };
+        if (e.shiftKey || touchConstrain) v = constrainHandleVec(v.x, v.y);
+        const moving = { x: fixed.x + v.x, y: fixed.y + v.y };
+        d.preview = d.which === 'start' ? aimSpecGradient(d.base, moving, fixed) : aimSpecGradient(d.base, fixed, moving);
+        previewPathObject(d.layerId, d.index, d.preview);
+        markDirty();
+        return;
+      }
+      if (vselNodeDrag) {
+        const d = vselNodeDrag;
+        d.preview = dragNode(d.base, d.hit, toDocRaw(e.clientX, e.clientY), {
+          constrain: e.shiftKey || touchConstrain,
+          breakSmooth: e.altKey,
+        });
+        previewPathObject(d.layerId, d.index, d.preview);
+        markDirty();
+        return;
+      }
+      if (vselXform) {
+        const at = toDocRaw(e.clientX, e.clientY);
+        const x = vselXform;
+        const map =
+          x.handle === 'rot'
+            ? rotateMap(x.box, x.start, at, e.shiftKey).map
+            : scaleMap(x.box, x.handle, at, { fromCenter: e.altKey, keepAspect: e.shiftKey });
+        x.moved = true;
+        for (const b of x.base) previewPathObject(x.layerId, b.index, affinePathSpec(b.spec, map));
+        markDirty();
+        return;
+      }
+      if (vselMarquee) {
+        vselMarquee.to = toDocRaw(e.clientX, e.clientY);
+        const v = activeVector();
+        if (v && v.id === vselMarquee.layerId) {
+          const inRect = expandToInstances(v.paths, objectsInRect(v.paths, vselMarquee.from, vselMarquee.to));
+          setVectorSelection(v.id, vselMarquee.shift ? [...vselMarquee.base, ...inRect] : inRect);
+        }
+        markDirty();
+        return;
+      }
+      if (!vselMove) return;
+      const at = toDocRaw(e.clientX, e.clientY);
+      const dx = at.x - vselMove.from.x;
+      const dy = at.y - vselMove.from.y;
+      if (!vselMove.moved && Math.hypot(dx, dy) * viewportState.scale < 3) return;
+      vselMove.moved = true;
+      vselMove.last = at;
+      for (const b of vselMove.base) {
+        previewPathObject(vselMove.layerId, b.index, affinePathSpec(b.spec, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }));
+      }
+      markDirty();
+    };
+    const endVSelect = () => {
+      // A drag is not a click: neither half of a double-click.
+      const dragged = !!(vselMove?.moved || vselXform?.moved || vselMarquee);
+      if (dragged) vselLastTap = null;
+      const dbl = dragged ? null : vselDblPending;
+      vselDblPending = null;
+      if (sbDrag) {
+        const d = sbDrag;
+        sbDrag = null;
+        const sb = activeBuilder();
+        if (sb && d.picked.size) {
+          const plain = sb.specs.map((sp) => JSON.parse(JSON.stringify(sp)) as PathSpec);
+          const r = buildShapes(plain, sb.faces, [...d.picked], d.remove);
+          if (r.failed) flashNotice('Shape Builder could not compute that — nothing was changed', 3000);
+          else if (!r.specs.length) {
+            // Everything deleted: remove the shapes and leave the mode.
+            batchHistory(() => {
+              for (const i of [...sb.sel].reverse()) removePathObject(sb.id, i);
+            });
+            clearVectorSelection();
+          } else {
+            const added = replacePathObjects(sb.id, sb.sel, r.specs, 'front');
+            if (added) {
+              setVectorSelection(sb.id, added); // keep building on the result
+              if (added.length >= 2) startShapeBuilder(sb.id);
+            }
+          }
+        }
+        markDirty();
+        return;
+      }
+      if (vselGradDrag) {
+        const d = vselGradDrag;
+        vselGradDrag = null;
+        if (d.preview) commitPathEdit(d.layerId, d.index);
+        else {
+          cancelPathEdit(d.layerId);
+          if (d.which === 'new') endGradientEdit(); // a click, not a drag: done aiming
+        }
+        markDirty();
+        return;
+      }
+      if (dbl) {
+        if (vselMove) cancelPathEdit(vselMove.layerId);
+        if (vselXform) cancelPathEdit(vselXform.layerId);
+        vselMove = null;
+        vselXform = null;
+        startNodeEdit(dbl.layerId, dbl.index);
+        markDirty();
+        return;
+      }
+      if (vselNodeDrag) {
+        const d = vselNodeDrag;
+        vselNodeDrag = null;
+        if (d.preview) commitPathEdit(d.layerId, d.index);
+        else cancelPathEdit(d.layerId); // a click on a point: nothing to undo
+        markDirty();
+        return;
+      }
+      if (vselXform) {
+        const x = vselXform;
+        vselXform = null;
+        if (x.moved) commitPathEdit(x.layerId, x.base.map((b) => b.index));
+        else cancelPathEdit(x.layerId);
+        markDirty();
+        return;
+      }
+      if (vselMarquee) {
+        vselMarquee = null; // the selection was kept up to date while dragging
+        markDirty();
+        return;
+      }
+      const m = vselMove;
+      vselMove = null;
+      if (!m) return;
+      if (m.moved && m.copy && m.last) {
+        // Alt-drag: the originals stay, the moved copies are new objects.
+        cancelPathEdit(m.layerId);
+        const dx = m.last.x - m.from.x;
+        const dy = m.last.y - m.from.y;
+        addShapes(m.layerId, m.base.map((b) => affinePathSpec(b.spec, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy })));
+        markDirty();
+        return;
+      }
+      if (m.moved) commitPathEdit(m.layerId, m.base.map((b) => b.index));
+      else cancelPathEdit(m.layerId); // a click, not a drag: nothing to undo
+      markDirty();
+    };
+    /** Add `specs` on top of layer `id` (one undo step) and select them. */
+    const addShapes = (id: string, specs: PathSpec[]): void => {
+      // Copies of a symbol instance are new instances of the same symbol.
+      specs = reinstance(specs);
+      const n0 = findLayerMeta(id)?.paths?.length ?? 0;
+      addPathObjects(id, specs);
+      setVectorSelection(id, specs.map((_, k) => n0 + k));
+    };
+    /** Plain copies of the selected objects (store proxies unwrapped). */
+    const selectedSpecs = (): PathSpec[] | null => {
+      const v = activeVector();
+      const sel = selectedNow();
+      if (toolState.tool !== 'vselect' || !v || !sel.length) return null;
+      return sel.map((i) => JSON.parse(JSON.stringify(v.paths[i])) as PathSpec);
+    };
+    /** Copy (or cut) the selected shapes to the shapes clipboard. */
+    const copyVSelection = (cut: boolean): boolean => {
+      const specs = selectedSpecs();
+      if (!specs) return false;
+      if (cut && findLayerMeta(activeVector()!.id)?.locked) {
+        flashNotice('Layer is locked', 2000);
+        return true;
+      }
+      setClipboardShapes(specs, cut);
+      if (cut) deleteVSelection();
+      flashNotice(`${cut ? 'Cut' : 'Copied'} ${specs.length} shape${specs.length === 1 ? '' : 's'} — Paste to place ${specs.length === 1 ? 'it' : 'them'}`, 2000);
+      return true;
+    };
+    /** Duplicate the selected shapes a step along, on their layer, selected. */
+    const duplicateVSelection = (): boolean => {
+      const specs = selectedSpecs();
+      const v = activeVector();
+      if (!specs || !v) return false;
+      if (findLayerMeta(v.id)?.locked) {
+        flashNotice('Layer is locked', 2000);
+        return true;
+      }
+      addShapes(v.id, specs.map((sp) => affinePathSpec(sp, { a: 1, b: 0, c: 0, d: 1, e: 10, f: 10 })));
+      markDirty();
+      return true;
+    };
+    /**
+     * Paste copied shapes onto the active vector layer, or onto a new one when
+     * the active layer is not a vector layer (or is locked), and select them
+     * with Select Shape. A cut pastes in place first; each further paste (and
+     * a copy's first) lands 10 px further along, so copies do not hide.
+     */
+    const pasteShapes = (): void => {
+      const clip = takeClipboardShapes();
+      if (!clip) return;
+      const k = 10 * clip.pastes;
+      // Pasted symbol instances are new instances (addShapes does it again; harmless).
+      const specs = reinstance(clip.specs.map((sp) => (k ? affinePathSpec(sp, { a: 1, b: 0, c: 0, d: 1, e: k, f: k }) : JSON.parse(JSON.stringify(sp)) as PathSpec)));
+      const v = activeVector();
+      const target = v && !findLayerMeta(v.id)?.locked ? v.id : null;
+      setTool('vselect');
+      if (target) addShapes(target, specs);
+      else {
+        let id: string | null = null;
+        batchHistory(() => {
+          id = createVectorLayer();
+          if (id) addPathObjects(id, specs);
+        });
+        if (id) setVectorSelection(id, specs.map((_, i) => i));
+      }
+      flashNotice(`Pasted ${specs.length} shape${specs.length === 1 ? '' : 's'}`, 1600);
+      markDirty();
+    };
+    /** Delete the selected objects, highest index first so the rest keep theirs. */
+    const deleteVSelection = (): boolean => {
+      const v = activeVector();
+      const sel = selectedNow();
+      if (!v || !sel.length) return false;
+      batchHistory(() => {
+        for (const i of [...sel].reverse()) removePathObject(v.id, i);
+      });
+      clearVectorSelection();
+      markDirty();
+      return true;
+    };
+    /**
+     * Change every selected object in one undo step: `edit` maps each spec to
+     * its new form (restyle, recolour). Locked layers are left alone.
+     */
+    const editVSelection = (edit: (spec: PathSpec) => PathSpec): boolean => {
+      const v = activeVector();
+      const sel = selectedNow();
+      if (!v || !sel.length || findLayerMeta(v.id)?.locked) return false;
+      beginPathEdit(v.id);
+      for (const i of sel) previewPathObject(v.id, i, edit(structuredClone(unwrap(v.paths[i]))));
+      commitPathEdit(v.id, sel);
+      markDirty();
+      return true;
+    };
+    // The options bar edits the selection while the Select Shape tool is on.
+    registerStyleEditor((style, patch) => {
+      // Only stroke settings restyle; Fill FG / BG just picks a swatch for
+      // Recolour and Fill, and must not push an empty undo step.
+      const strokeKeys = ['stroke', 'width', 'cap', 'join', 'dash'] as const;
+      if (toolState.tool === 'vselect' && strokeKeys.some((k) => k in patch)) {
+        editVSelection((spec) => restyleSpec(spec, style));
+      }
+    });
+    // ── Artboards (v0.228.0; components/canvas/artboard-tool.ts) ──
+    const artTool = createArtboardTool({
+      boards: artboardList,
+      selected: selectedArtboardId,
+      select: selectArtboard,
+      movesArt: artboardMovesArt,
+      docSize,
+      toScreen: (p) => documentToScreen(p, viewportState, viewSize(), docSize()),
+      scale: () => viewportState.scale,
+      setArtboards: (next, label) => engine.setArtboards(next, label),
+      resizeCanvas: (w, h, dx, dy) => engine.resizeCanvas(w, h, dx, dy),
+      batch: batchHistory,
+      objectLayers: () => {
+        const out: { id: string; locked: boolean; paths?: readonly PathSpec[]; texts?: readonly TextSpec[] }[] = [];
+        const walk = (ls: readonly LayerMeta[]) => {
+          for (const l of ls) {
+            if (l.paths || l.texts?.length) out.push({ id: l.id, locked: !!l.locked, paths: l.paths, texts: l.texts });
+            if (l.children) walk(l.children);
+          }
+        };
+        walk(documentState.layers);
+        return out;
+      },
+      setPathObjects: (id, specs) => void setPathObjects(id, specs),
+      updateTextObject: (id, i, spec) => updateTextObject(id, i, spec),
+      textBounds: textSpecBounds,
+      notice: (m) => flashNotice(m, 2400),
+      markDirty,
+    });
+    const artboardActionsImpl = {
+      add: (width: number, height: number) => {
+        const boards = artboardList();
+        const spot = nextArtboardSpot(boards, Math.max(MIN_ARTBOARD, Math.round(width)), Math.max(MIN_ARTBOARD, Math.round(height)));
+        const board: Artboard = { id: newArtboardId(), name: nextArtboardName(boards), ...spot };
+        artTool.commit([...boards, board], 'New artboard');
+        selectArtboard(board.id);
+      },
+      update: (id: string, patch: Partial<Omit<Artboard, 'id'>>) => {
+        const boards = artboardList();
+        const next = boards.map((b) => {
+          if (b.id !== id) return b;
+          const n = { ...b, ...patch };
+          n.width = Math.max(MIN_ARTBOARD, Math.round(Number(n.width) || b.width));
+          n.height = Math.max(MIN_ARTBOARD, Math.round(Number(n.height) || b.height));
+          n.x = Math.round(Number(n.x) || 0);
+          n.y = Math.round(Number(n.y) || 0);
+          n.name = (n.name ?? '').trim() || b.name;
+          return n;
+        });
+        artTool.commit(next, 'Change artboard');
+      },
+      remove: (id: string) => {
+        artTool.commit(artboardList().filter((b) => b.id !== id), 'Delete artboard');
+        selectArtboard(null);
+      },
+      fitCanvas: () => {
+        const f = fitCanvasToArtboards(artboardList(), 40);
+        if (!f) return void flashNotice('Make an artboard first', 2000);
+        engine.resizeCanvas(f.width, f.height, f.dx, f.dy);
+        markDirty();
+      },
+    };
+    registerArtboardActions(artboardActionsImpl);
+    onCleanup(() => registerArtboardActions(null));
+
+    registerVectorSelectionActions({
+      recolor: () => {
+        const fg = hexToRgb01(currentHex());
+        const fill = vectorStyle.fillFrom === 'bg' ? hexToRgb01(backgroundHex()) : fg;
+        // A gradient fill takes foreground → background, keeping its aim.
+        const bg = hexToRgb01(backgroundHex());
+        editVSelection((spec) =>
+          spec.fill?.gradient ? recolorGradient(recolorSpec(spec, fg, undefined), fg, bg) : recolorSpec(spec, fg, spec.fill ? fill : undefined),
+        );
+      },
+      toggleFill: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return;
+        // Any selected object without a fill → fill them all; else remove.
+        const add = sel.some((i) => !v.paths[i].fill);
+        const color = vectorStyle.fillFrom === 'bg' ? hexToRgb01(backgroundHex()) : hexToRgb01(currentHex());
+        editVSelection((spec) => recolorSpec(spec, undefined, add ? color : null));
+      },
+      remove: () => void deleteVSelection(),
+      setFillKind: (kind) => {
+        const from = hexToRgb01(currentHex());
+        const to = hexToRgb01(backgroundHex());
+        editVSelection((spec) => withFillKind(spec, kind, from, to));
+        if (kind === 'none' || kind === 'solid') endGradientEdit();
+      },
+      offsetPath: (d) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select shapes to offset', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        const picked = new Set(sel);
+        const out: PathSpec[] = [];
+        const added: number[] = [];
+        let failed = false;
+        v.paths.forEach((p, i) => {
+          const spec = JSON.parse(JSON.stringify(p)) as PathSpec;
+          if (!picked.has(i)) return void out.push(spec);
+          const r = offsetSpec(spec, d);
+          failed ||= r.failed;
+          // Illustrator's order: an outward offset sits behind its shape, an
+          // inward one in front of it.
+          if (r.spec && d > 0) added.push(out.push(r.spec) - 1);
+          out.push(spec);
+          if (r.spec && d < 0) added.push(out.push(r.spec) - 1);
+        });
+        if (!added.length) {
+          flashNotice(failed ? 'Offset Path could not be computed — nothing was changed' : d < 0 ? 'Nothing is left that far inside' : 'Nothing to offset', 2800);
+          return;
+        }
+        endNodeEdit();
+        endGradientEdit();
+        if (setPathObjects(v.id, out)) setVectorSelection(v.id, added);
+        markDirty();
+      },
+      outlineStroke: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select stroked shapes to outline', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        const picked = new Set(sel);
+        const out: PathSpec[] = [];
+        const added: number[] = [];
+        let changed = false;
+        let failed = false;
+        v.paths.forEach((p, i) => {
+          const spec = JSON.parse(JSON.stringify(p)) as PathSpec;
+          if (!picked.has(i)) return void out.push(spec);
+          const r = outlineStrokeSpecs(spec);
+          failed ||= r.failed;
+          if (!r.specs.length) {
+            added.push(out.push(spec) - 1);
+            return;
+          }
+          changed = true;
+          for (const s of r.specs) added.push(out.push(s) - 1);
+        });
+        if (!changed) {
+          flashNotice(failed ? 'Outline Stroke could not be computed — nothing was changed' : 'No stroke to outline', 2600);
+          return;
+        }
+        endNodeEdit();
+        endGradientEdit();
+        if (setPathObjects(v.id, out)) setVectorSelection(v.id, added);
+        markDirty();
+      },
+      newSymbol: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select shapes to make a symbol', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        const used = new Set(symbolsIn(allVectorLayers()).map((x) => x.name));
+        let n = 1;
+        while (used.has(`Symbol ${n}`)) n++;
+        const name = `Symbol ${n}`;
+        const made = makeSymbol(sel.map((i) => v.paths[i]), name);
+        const picked = new Set(sel);
+        let k = 0;
+        const out = v.paths.map((p, i) => (picked.has(i) ? made[k++] : JSON.parse(JSON.stringify(p)) as PathSpec));
+        endNodeEdit();
+        endGradientEdit();
+        if (setPathObjects(v.id, out)) setVectorSelection(v.id, sel);
+        flashNotice(`${name} made — copy, duplicate or Place it; Redefine Symbol updates every copy`, 3000);
+        markDirty();
+      },
+      redefineSymbol: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !soleInstance(v.paths, sel)) return void flashNotice('Select one symbol instance (all of it) to redefine from', 2400);
+        const layers = allVectorLayers();
+        const changed = redefineSymbol(layers, v.paths, sel);
+        if (!changed) return void flashNotice('That instance is squashed flat — it cannot redefine the symbol', 2400);
+        if (!changed.size) return void flashNotice('There are no other copies to update', 2000);
+        if ([...changed.keys()].some((li) => findLayerMeta(layers[li].id)?.locked)) return void flashNotice('A layer with copies is locked', 2400);
+        endNodeEdit();
+        endGradientEdit();
+        batchHistory(() => {
+          for (const [li, paths] of changed) setPathObjects(layers[li].id, paths);
+        });
+        setVectorSelection(v.id, sel);
+        const link = v.paths[sel[0]].symbol!;
+        const copies = new Set<string>();
+        for (const ps of changed.values()) for (const p of ps) if (p.symbol?.id === link.id && p.symbol.instance !== link.instance) copies.add(p.symbol.instance);
+        const n = copies.size;
+        flashNotice(`Updated ${n} cop${n === 1 ? 'y' : 'ies'}`, 2000);
+        markDirty();
+      },
+      breakSymbolLink: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.some((i) => v.paths[i].symbol)) return void flashNotice('Select a symbol instance', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        const picked = new Set(sel);
+        const out = v.paths.map((p, i) => {
+          const c = JSON.parse(JSON.stringify(p)) as PathSpec;
+          return picked.has(i) ? unlinked(c) : c;
+        });
+        if (setPathObjects(v.id, out)) setVectorSelection(v.id, sel);
+        markDirty();
+      },
+      placeSymbol: (id) => {
+        const master = symbolMaster(allVectorLayers(), id);
+        if (!master?.length) return;
+        // Centred in the view.
+        const c = screenToDocument({ x: viewSize().width / 2, y: viewSize().height / 2 }, viewportState, viewSize(), docSize());
+        const b = pathSpecsBounds(master);
+        const m = { a: 1, b: 0, c: 0, d: 1, e: c.x - (b ? b.x + b.width / 2 : 0), f: c.y - (b ? b.y + b.height / 2 : 0) };
+        const specs = placeInstance(master, m);
+        const v = activeVector();
+        setTool('vselect');
+        if (v && !findLayerMeta(v.id)?.locked) addShapes(v.id, specs);
+        else {
+          let nid: string | null = null;
+          batchHistory(() => {
+            nid = createVectorLayer();
+            if (nid) addPathObjects(nid, specs);
+          });
+          if (nid) setVectorSelection(nid, specs.map((_, i) => i));
+        }
+        markDirty();
+      },
+      typeOnPath: async () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || sel.length !== 1) return void flashNotice('Select one shape to put type on', 2000);
+        const sub = v.paths[sel[0]].subpaths.find((s) => s.anchors.length >= 2);
+        if (!sub) return void flashNotice('That shape has no path to follow', 2000);
+        // The text's anchor is the path's first point; the path is stored
+        // relative to it, in ems (engine/text/text-on-path.ts).
+        const origin = { x: sub.anchors[0].x, y: sub.anchors[0].y };
+        const st = textState.style;
+        const spec: TextSpec = {
+          ...st,
+          bgColor: undefined,
+          balloon: undefined,
+          text: 'Type on a path',
+          color: currentHex(),
+          x: origin.x,
+          y: origin.y,
+          rotation: 0,
+          onPath: { path: toTextPath(sub, origin, st.fontSizePx), start: 0 },
+        };
+        await ensureFontReady(spec);
+        endNodeEdit();
+        endGradientEdit();
+        const id = createTextLayer(spec); // a new text layer above the shapes
+        if (!id) return;
+        setTool('text');
+        setActiveText({ layerId: id, objIndex: 0 });
+        setTextPanelOpen(true); // its Path row: start, Flip, Release
+        // Straight into typing, the placeholder selected so the first key replaces it.
+        setTextEdit({ x: spec.x, y: spec.y, layerId: id, objIndex: 0, baseSpec: spec });
+        queueMicrotask(() => {
+          const el = textEditEl;
+          if (!el) return;
+          el.focus();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const s = window.getSelection();
+          s?.removeAllRanges();
+          s?.addRange(range);
+        });
+        markDirty();
+      },
+      moveShapes: (offsets) => {
+        const v = activeVector();
+        if (!v || findLayerMeta(v.id)?.locked) return false;
+        const moves = [...offsets].filter(([i, d]) => i >= 0 && i < v.paths.length && (Math.abs(d.dx) > 1e-9 || Math.abs(d.dy) > 1e-9));
+        if (!moves.length) return false;
+        beginPathEdit(v.id);
+        for (const [i, d] of moves) {
+          previewPathObject(v.id, i, affinePathSpec(JSON.parse(JSON.stringify(v.paths[i])) as PathSpec, { a: 1, b: 0, c: 0, d: 1, e: d.dx, f: d.dy }));
+        }
+        commitPathEdit(v.id, moves.map(([i]) => i));
+        markDirty();
+        return true;
+      },
+      toggleShapeBuilder: () => {
+        const v = activeVector();
+        if (activeBuilder()) endShapeBuilder();
+        else if (v && selectedNow().length >= 2) {
+          if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+          const f = shapeFaces(selectedNow().map((i) => JSON.parse(JSON.stringify(v.paths[i])) as PathSpec));
+          if (f.tooMany) return void flashNotice(`Shape Builder takes up to ${DIVIDE_MAX} shapes at a time`, 2800);
+          startShapeBuilder(v.id);
+        } else flashNotice('Select two or more shapes (Shift+click) for Shape Builder', 2400);
+        markDirty();
+      },
+      pathfinder: (op) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || sel.length < 2) {
+          flashNotice('Select two or more shapes (Shift+click) for Pathfinder', 2400);
+          return;
+        }
+        if (findLayerMeta(v.id)?.locked) {
+          flashNotice('Layer is locked', 2000);
+          return;
+        }
+        const specs = sel.map((i) => JSON.parse(JSON.stringify(v.paths[i])) as PathSpec);
+        const r = pathfinder(specs, op);
+        if (r.failed) {
+          flashNotice('Pathfinder could not combine these shapes — nothing was changed', 3200);
+          return;
+        }
+        if (r.tooMany) {
+          flashNotice(`Divide takes up to ${DIVIDE_MAX} shapes at a time`, 2800);
+          return;
+        }
+        if (!r.specs.length) {
+          flashNotice(op === 'intersect' ? 'These shapes do not overlap — nothing to keep' : 'Nothing would be left — nothing was changed', 2800);
+          return;
+        }
+        endNodeEdit();
+        endGradientEdit();
+        const added = replacePathObjects(v.id, sel, r.specs, op === 'subtract' ? 'back' : 'front');
+        if (added) setVectorSelection(v.id, added);
+        markDirty();
+      },
+      toggleGradient: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (activeGradTarget()) endGradientEdit();
+        else if (v && sel.length === 1 && v.paths[sel[0]].fill?.gradient) startGradientEdit(v.id, sel[0]);
+        else flashNotice('Select one shape with a gradient fill to aim it', 2400);
+        markDirty();
+      },
+      toggleNodes: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (activeNodeTarget()) endNodeEdit();
+        else if (v && sel.length === 1) startNodeEdit(v.id, sel[0]);
+        else flashNotice('Select one shape to edit its points', 2400);
+        markDirty();
+      },
+      arrange: (dir) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return;
+        const moved = arrangePathObjects(v.id, sel, dir);
+        if (moved) setVectorSelection(v.id, moved); // the selection follows its shapes
+        markDirty();
+      },
+    });
+    onCleanup(() => {
+      registerStyleEditor(null);
+      registerVectorSelectionActions(null);
+    });
+    // Picking an object shows its style in the bar (Illustrator does the same),
+    // without writing it back.
+    // The style is read field by field, so an undo of a restyle puts the bar
+    // back: the layer list updates in place, so the object is the same one.
+    createEffect(
+      on(
+        () => {
+          const sel = vectorSelection();
+          const v = activeVector();
+          const spec = sel && v && sel.layerId === v.id ? v.paths[sel.indices[0]] : undefined;
+          return spec ? JSON.stringify(styleFromSpec(spec)) : '';
+        },
+        (style) => {
+          if (style) loadVectorStyle(JSON.parse(style));
+        },
+      ),
+    );
+    // Another layer, or another tool, ends the selection.
+    createEffect(
+      on(
+        () => [documentState.activeLayerId, toolState.tool] as const,
+        ([id, tool]) => {
+          const sel = untrack(vectorSelection);
+          if (sel && (sel.layerId !== id || tool !== 'vselect')) clearVectorSelection();
+        },
+        { defer: true },
+      ),
+    );
+
+    /** Dashed boxes round the selected objects (overlay, screen space), and
+     *  the marquee while it is dragged. */
+    const drawVSelection = (ctx: CanvasRenderingContext2D) => {
+      if (toolState.tool !== 'vselect') return;
+      if (vselMarquee) {
+        // A rectangle in document space: four mapped corners, so it turns with
+        // a rotated canvas.
+        const { from: f, to: t } = vselMarquee;
+        const quad = [
+          { x: f.x, y: f.y },
+          { x: t.x, y: f.y },
+          { x: t.x, y: t.y },
+          { x: f.x, y: t.y },
+        ].map((p) => documentToScreen(p, viewportState, viewSize(), docSize()));
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+        ctx.fillStyle = 'rgba(80,160,255,0.08)';
+        ctx.beginPath();
+        quad.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      const v = activeVector();
+      const sel = selectedNow();
+      if (!v || !sel.length) return;
+      const sb = activeBuilder();
+      if (sb) {
+        drawBuilderFaces(ctx, sb.faces);
+        return;
+      }
+      const gt = activeGradTarget();
+      if (gt) {
+        const spec = vselGradDrag?.preview ?? gt.spec;
+        drawPathOutline(ctx, spec);
+        drawGradientHandles(ctx, spec);
+        return;
+      }
+      const nt = activeNodeTarget();
+      if (nt) {
+        // Mid-drag the store is a move behind: draw what the engine shows.
+        const spec = vselNodeDrag?.preview ?? nt.spec;
+        drawPathOutline(ctx, spec);
+        drawAnchors(ctx, spec);
+        return;
+      }
+      // Alt-drag: the originals stay put; show where they are.
+      if (vselMove?.copy && vselMove.moved) for (const b of vselMove.base) drawPathOutline(ctx, b.spec);
+      const view = viewSize();
+      const doc = docSize();
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+      for (const i of sel) {
+        const b = pathSpecsBounds([v.paths[i]]);
+        if (!b) continue;
+        const corners = [
+          { x: b.x, y: b.y },
+          { x: b.x + b.width, y: b.y },
+          { x: b.x + b.width, y: b.y + b.height },
+          { x: b.x, y: b.y + b.height },
+        ].map((p) => documentToScreen(p, viewportState, view, doc));
+        ctx.beginPath();
+        corners.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+      // The selection's box, its eight handles and the rotate knob.
+      const box = vselMarquee ? null : vselBox();
+      if (!box || findLayerMeta(v.id)?.locked) return;
+      const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
+      const hp = handlePoints(box, VSEL_KNOB_PX / viewportState.scale);
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+      ctx.beginPath();
+      [hp.nw, hp.ne, hp.se, hp.sw].map(toS).forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.stroke();
+      const top = toS(hp.n);
+      const knob = toS(hp.rot);
+      ctx.beginPath();
+      ctx.moveTo(top.x, top.y);
+      ctx.lineTo(knob.x, knob.y);
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      for (const id of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const) {
+        const p = toS(hp[id]);
+        ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
+        ctx.strokeRect(p.x - 4, p.y - 4, 8, 8);
+      }
+      ctx.beginPath();
+      ctx.arc(knob.x, knob.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     };
 
     const startShapeDrag = (e: PointerEvent) => {
@@ -4418,7 +5607,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     /** A plain paint layer can take pixels; a path/text/adjustment/group can't. */
     const isPaintTarget = (id: string | null | undefined): id is string => {
       const m = id ? findLayerMeta(id) : null;
-      return !!m && m.kind === 'layer' && !m.paths?.length && !m.texts?.length && !m.adjustmentKind && !m.locked;
+      return !!m && m.kind === 'layer' && !m.paths && !m.texts?.length && !m.adjustmentKind && !m.locked;
     };
     /** The active path layer's specs, detached from the store. */
     const activePathsCopy = (): { id: string; specs: PathSpec[] } | null => {
@@ -4521,6 +5710,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const fillOn = toolState.penFill && output !== 'path';
         const doClose = closed || fillOn;
         const rgb = hexToRgb01(hex);
+        // Fill in the foreground (as before) or the background swatch.
+        const fillRgb = vectorStyle.fillFrom === 'bg' ? hexToRgb01(backgroundHex()) : rgb;
         const sub: Subpath = { anchors, closed: doClose };
         const activeId = documentState.activeLayerId;
         if (output === 'pixels') {
@@ -4533,7 +5724,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           engine.batchHistory(() => {
             if (fillOn) {
               const contour = flattenSubpath(sub, 2);
-              if (contour.length >= 3) engine.fillShape(contour, rgb, undefined, eb.opacity);
+              if (contour.length >= 3) engine.fillShape(contour, fillRgb, undefined, eb.opacity);
             }
             strokeSubpathsOnto(activeId, [sub], 'brush', false);
           });
@@ -4543,21 +5734,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               ? { subpaths: [sub] }
               : {
                   subpaths: [sub],
-                  stroke: {
-                    brushId: brushState.presetId,
-                    size: eb.size,
-                    color: rgb,
-                    opacity: eb.opacity,
-                    seed: Math.floor(Math.random() * 0x7fffffff),
-                  },
-                  ...(fillOn ? { fill: { color: rgb, opacity: eb.opacity } } : {}),
+                  // Brush (textured, as before) or plain (exact vector), from
+                  // the Pen's vector style (state/vector-style-store.ts).
+                  stroke: strokeForNewPath(
+                    vectorStyle,
+                    { brushId: brushState.presetId, size: eb.size, opacity: eb.opacity, seed: Math.floor(Math.random() * 0x7fffffff) },
+                    rgb,
+                  ),
+                  ...(fillOn
+                    ? { fill: { color: fillRgb, opacity: eb.opacity } }
+                    : {}),
                 };
           // Add to the active path layer when it is the same kind — a bare path
           // joins a work path, a shape joins a shape layer — so a styled shape
           // and an invisible work path never share a layer.
           const activePaths = activeId ? findLayerMeta(activeId)?.paths : undefined;
           const activeIsWork = !!activePaths?.length && activePaths.every((sp) => !sp.stroke && !sp.fill);
-          const intoPathLayer = activePaths?.length && activeIsWork === (output === 'path') ? activeId : null;
+          // An empty vector layer takes shapes (it is no work path).
+          const intoPathLayer = activePaths && activeIsWork === (output === 'path') ? activeId : null;
           if (intoPathLayer) addPathObject(intoPathLayer, spec);
           else createPathLayer(spec, output === 'path' ? 'Work path' : undefined);
           if (output !== 'path') pushRecent(hex);
@@ -4988,53 +6182,153 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.restore();
     };
 
+    /** Anchors (white square = corner, blue = smooth) and handles of `spec`,
+     *  on the overlay in screen space (Pen editing, Select Shape points). */
+    const drawAnchors = (ctx: CanvasRenderingContext2D, spec: PathSpec) => {
+      const v = viewSize();
+      const doc = docSize();
+      ctx.save();
+      for (const sub of spec.subpaths) {
+        for (const a of sub.anchors) {
+          const s = documentToScreen(a, viewportState, v, doc);
+          const handle = (hx?: number, hy?: number) => {
+            if (hx === undefined || hy === undefined) return;
+            const h = documentToScreen({ x: a.x + hx, y: a.y + hy }, viewportState, v, doc);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(80,160,255,0.6)';
+            ctx.beginPath();
+            ctx.moveTo(s.x, s.y);
+            ctx.lineTo(h.x, h.y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(h.x, h.y, 3, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(80,160,255,1)';
+            ctx.fill();
+          };
+          handle(a.inX, a.inY);
+          handle(a.outX, a.outY);
+        }
+        for (const a of sub.anchors) {
+          const s = documentToScreen(a, viewportState, v, doc);
+          const r = 3.5;
+          ctx.fillStyle = a.kind === 'smooth' ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
+          ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.rect(s.x - r, s.y - r, 2 * r, 2 * r);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    };
+    /** Shape Builder's pieces: thin outlines, the one under the pointer
+     *  tinted, the ones a drag has collected filled (red when deleting). */
+    const drawBuilderFaces = (ctx: CanvasRenderingContext2D, faces: readonly ShapeFace[]) => {
+      const v = viewSize();
+      const doc = docSize();
+      const trace = (f: ShapeFace) => {
+        ctx.beginPath();
+        for (const poly of f.region) {
+          for (const ring of poly) {
+            ring.forEach(([x, y], k) => {
+              const q = documentToScreen({ x, y }, viewportState, v, doc);
+              if (k) ctx.lineTo(q.x, q.y);
+              else ctx.moveTo(q.x, q.y);
+            });
+            ctx.closePath();
+          }
+        }
+      };
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(80,160,255,0.9)';
+      for (const f of faces) {
+        trace(f);
+        ctx.stroke();
+      }
+      // The hovered / collected pieces on top: a strong tint and a white
+      // outline, so they read over dark and light artwork alike.
+      ctx.setLineDash([]);
+      faces.forEach((f, k) => {
+        const picked = sbDrag?.picked.has(k);
+        if (!picked && (sbDrag || k !== sbHover)) return;
+        trace(f);
+        ctx.fillStyle = picked && sbDrag?.remove ? 'rgba(255,70,70,0.55)' : 'rgba(80,160,255,0.5)';
+        ctx.fill('evenodd');
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.stroke();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+      });
+      ctx.restore();
+    };
+    /** A gradient's aim: a line from its start (a circle in the first colour)
+     *  to its end (a square in the last), on the overlay. */
+    const drawGradientHandles = (ctx: CanvasRenderingContext2D, spec: PathSpec) => {
+      const g = spec.fill?.gradient;
+      if (!g) return;
+      const v = viewSize();
+      const doc = docSize();
+      const { start, end } = gradientHandles(g);
+      const a = documentToScreen(start, viewportState, v, doc);
+      const b = documentToScreen(end, viewportState, v, doc);
+      const css = (c: readonly number[]) => `rgb(${c.map((x) => Math.round(x * 255)).join(',')})`;
+      ctx.save();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(80,160,255,1)';
+      ctx.fillStyle = css(g.stops[0].color);
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = css(g.stops[g.stops.length - 1].color);
+      ctx.fillRect(b.x - 5.5, b.y - 5.5, 11, 11);
+      ctx.strokeRect(b.x - 5.5, b.y - 5.5, 11, 11);
+      ctx.restore();
+    };
+    /** A thin outline of `spec`'s geometry (Select Shape points), so the path
+     *  shows under a thick or dashed stroke. */
+    const drawPathOutline = (ctx: CanvasRenderingContext2D, spec: PathSpec) => {
+      const v = viewSize();
+      const doc = docSize();
+      ctx.save();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+      for (const sub of spec.subpaths) {
+        const pts = flattenSubpath(sub, 2 / Math.max(viewportState.scale, 0.01)).map((p) => documentToScreen(p, viewportState, v, doc));
+        if (pts.length < 2) continue;
+        ctx.beginPath();
+        pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        if (sub.closed) ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
     /** Editable anchors + handles of the active path layer (Pen tool, not mid-build),
      *  so a committed path can be re-shaped by dragging. */
     const drawPenEdit = (ctx: CanvasRenderingContext2D) => {
       if (toolState.tool !== 'pen' || toolState.penMode === 'curvature' || penBuilding()) return;
       const specs = activePathSpecs();
       if (!specs || !specs.length) return;
-      const v = viewSize();
-      const doc = docSize();
-      ctx.save();
       for (let pi = 0; pi < specs.length; pi++) {
         // Mid-drag the store's copy is one pointermove behind — draw the spec the
         // engine is actually rasterizing so anchors and handles track the curve.
-        const spec = penEditPreview && penEditPreview.pathIdx === pi ? penEditPreview.spec : specs[pi];
-        for (const sub of spec.subpaths) {
-          for (const a of sub.anchors) {
-            const s = documentToScreen(a, viewportState, v, doc);
-            const handle = (hx?: number, hy?: number) => {
-              if (hx === undefined || hy === undefined) return;
-              const h = documentToScreen({ x: a.x + hx, y: a.y + hy }, viewportState, v, doc);
-              ctx.lineWidth = 1;
-              ctx.strokeStyle = 'rgba(80,160,255,0.6)';
-              ctx.beginPath();
-              ctx.moveTo(s.x, s.y);
-              ctx.lineTo(h.x, h.y);
-              ctx.stroke();
-              ctx.beginPath();
-              ctx.arc(h.x, h.y, 3, 0, Math.PI * 2);
-              ctx.fillStyle = 'rgba(80,160,255,1)';
-              ctx.fill();
-            };
-            handle(a.inX, a.inY);
-            handle(a.outX, a.outY);
-          }
-          for (const a of sub.anchors) {
-            const s = documentToScreen(a, viewportState, v, doc);
-            const r = 3.5;
-            ctx.fillStyle = a.kind === 'smooth' ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
-            ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.rect(s.x - r, s.y - r, 2 * r, 2 * r);
-            ctx.fill();
-            ctx.stroke();
-          }
-        }
+        drawAnchors(ctx, penEditPreview && penEditPreview.pathIdx === pi ? penEditPreview.spec : specs[pi]);
       }
-      ctx.restore();
     };
 
     /** Shape tool: live preview of the fill. The outline is a real GL stroke, but
@@ -5093,6 +6387,39 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     // Per-object text transform box (Text tool): corners (uniform scale) + a
     // rotate knob, hugging the selected object's glyphs at any rotation.
+    /** The path a type-on-path object follows, dashed, with its start marker. */
+    const drawTextPathGuide = (ctx: CanvasRenderingContext2D, spec: TextSpec) => {
+      const path = docTextPath(spec);
+      const start = textPathStartPoint(spec);
+      if (!path || !start || path.poly.pts.length < 2) return;
+      const scr = (q: Pt2) => documentToScreen(q, viewportState, viewSize(), docSize());
+      ctx.save();
+      ctx.beginPath();
+      path.poly.pts.forEach((q, i) => {
+        const s = scr(q);
+        if (i === 0) ctx.moveTo(s.x, s.y);
+        else ctx.lineTo(s.x, s.y);
+      });
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.stroke();
+      ctx.lineDashOffset = 4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // The start marker: a bar across the path, like Illustrator's bracket.
+      const s = scr(start);
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#2f7bf6';
+      ctx.stroke();
+      ctx.restore();
+    };
+
     const drawTextTransformBox = (ctx: CanvasRenderingContext2D) => {
       if (toolState.tool !== 'text' || textEdit()) return;
       const sel = toolState.activeText;
@@ -5115,7 +6442,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const rotate = { x: topMid.x + nx * off, y: topMid.y + ny * off };
       // The single right-edge handle sets the wrap width (boxWidth); pass it as the
       // only edge midpoint so drawHandleBox renders it alongside the corner handles.
-      drawHandleBox(ctx, quad.corners, [textWidthPoint(quad)], rotate, viewportState, viewSize(), docSize(), {
+      // Text on a path has no wrap width; it shows its path and start marker.
+      if (spec.onPath) drawTextPathGuide(ctx, spec);
+      drawHandleBox(ctx, quad.corners, spec.onPath ? [] : [textWidthPoint(quad)], rotate, viewportState, viewSize(), docSize(), {
         edges: true,
       });
     };
@@ -6123,7 +7452,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Alt on a transform handle means "scale from the centre", so it must
         // not be eaten by the eyedropper.
         if (
-          (isAltPress(e, altKey) && !(tool === 'move' && xform && overTransformHandle(toDocRaw(e.clientX, e.clientY)))) ||
+          (isAltPress(e, altKey) &&
+            !(tool === 'move' && xform && overTransformHandle(toDocRaw(e.clientX, e.clientY))) &&
+            // Alt on a Select Shape handle is "scale from the centre"; while
+            // a shape's points are edited, Alt converts and adds points.
+            !(tool === 'vselect' && (overVselHandle(toDocRaw(e.clientX, e.clientY)) || activeNodeTarget() || activeGradTarget() || activeBuilder() || overVselShape(toDocRaw(e.clientX, e.clientY))))) ||
           tool === 'eyedropper'
         ) {
           eyedropDrag = true;
@@ -6137,7 +7470,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (isPaintTool(tool) && activeIsPathLayer()) {
-          flashNotice('Path layer — “Convert to paint layer” to draw on it');
+          // The Shape tool draws vector shapes on a vector layer; painting
+          // tools need a paint layer.
+          const id = documentState.activeLayerId;
+          const m = id ? findLayerMeta(id) : null;
+          if (tool === 'shape' && id && m && !m.locked) {
+            startVectorShapeDrag(e, id);
+            return;
+          }
+          flashNotice(m?.locked ? 'Layer is locked' : 'Vector layer — draw on it with the Pen or Shape tool, or “Convert to paint layer” to paint', 3200);
           return;
         }
         // Adjustment layers hold no pixels — block painting unless the mask is
@@ -6158,6 +7499,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (tool === 'panel') {
           startPanelDrag(e);
+          return;
+        }
+        if (tool === 'vselect') {
+          startVSelect(e);
+          return;
+        }
+        if (tool === 'artboard') {
+          artTool.start(toDocRaw(e.clientX, e.clientY));
           return;
         }
         if (tool === 'fill') {
@@ -6470,6 +7819,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
+        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselGradDrag || sbDrag) {
+          moveVSelect(e);
+          return;
+        }
+        if (artTool.active()) {
+          artTool.move(toDocRaw(e.clientX, e.clientY));
+          return;
+        }
+        if (vecShapeDrag) {
+          moveVectorShapeDrag(e);
+          return;
+        }
         // Shape tool: the shape is a function of press + cursor, so every move
         // just rebuilds it. No point accumulation, no coalesced events needed.
         if (shapeDrag) {
@@ -6760,6 +8121,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
+        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselGradDrag || sbDrag) {
+          endVSelect();
+          return;
+        }
+        if (artTool.active()) {
+          artTool.end();
+          return;
+        }
+        if (vecShapeDrag) {
+          endVectorShapeDrag();
+          return;
+        }
         // Shape tool: lifting hands the shape to the same editable state a snapped
         // QuickShape lands in — handles live, commit on tap-off / Enter / tool
         // switch. A drag too short to make a shape (or one the engine refused to
@@ -6888,6 +8261,26 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (textDragStart) {
           textDragStart = null;
           engine.cancelTextMove();
+          markDirty();
+          return;
+        }
+        if (vecShapeDrag) {
+          vecShapeDrag = null;
+          markDirty();
+          return;
+        }
+        if (artTool.active()) artTool.cancel();
+        // A gesture took over mid-drag on the selection: put the shapes back.
+        if (vselMove || vselXform || vselMarquee || vselNodeDrag || vselGradDrag || sbDrag) {
+          sbDrag = null;
+          const id = vselMove?.layerId ?? vselXform?.layerId ?? vselNodeDrag?.layerId ?? vselGradDrag?.layerId;
+          vselGradDrag = null;
+          vselMove = null;
+          vselXform = null;
+          vselNodeDrag = null;
+          vselDblPending = null;
+          vselMarquee = null;
+          if (id) cancelPathEdit(id);
           markDirty();
           return;
         }
@@ -7237,6 +8630,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         polyCursor = e.shiftKey ? constrainTo45(last, p) : p;
         markDirty();
       }
+      // Shape Builder: highlight the piece under the pointer.
+      if (toolState.tool === 'vselect' && !sbDrag) {
+        const sb = activeBuilder();
+        const f = sb ? sbFaceAt(sb.faces, p) : -1;
+        if (f !== sbHover) {
+          sbHover = f;
+          markDirty();
+        }
+      }
       // Pen: track the cursor for the rubber-band while building; also keep the
       // edit overlay (active path layer) repainting as the pointer moves.
       if (toolState.tool === 'pen') {
@@ -7304,6 +8706,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-shape':
           setTool('shape');
+          break;
+        case 'tool-vselect':
+          setTool('vselect');
+          break;
+        case 'tool-artboard':
+          setTool('artboard');
           break;
         case 'tool-select-rect':
           setTool('select-rect');
@@ -7658,6 +9066,59 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       // A MODIFIED Backspace is a fill (Alt = foreground, Ctrl/⌘ = background),
       // handled by the shortcut registry below; only the bare key clears.
+      // Select Shape: Delete removes the selected objects, not the layer's pixels.
+      if (toolState.tool === 'artboard' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const id = selectedArtboardId();
+        if ((e.key === 'Delete' || e.key === 'Backspace') && id) {
+          e.preventDefault();
+          artboardActionsImpl.remove(id);
+          return;
+        }
+        if (e.key === 'Escape' && id) {
+          e.preventDefault();
+          selectArtboard(null);
+          markDirty();
+          return;
+        }
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && toolState.tool === 'vselect' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        deleteVSelection();
+        return;
+      }
+      // Enter edits the one selected shape's points; Esc steps back out of
+      // point editing first, then drops the selection.
+      if (e.key === 'Enter' && toolState.tool === 'vselect' && !activeNodeTarget() && selectedNow().length === 1) {
+        e.preventDefault();
+        vectorSelectionActions()?.toggleNodes();
+        return;
+      }
+      if (e.key === 'Escape' && toolState.tool === 'vselect' && activeBuilder()) {
+        endShapeBuilder();
+        markDirty();
+        return;
+      }
+      // Shift+M: Shape Builder (Illustrator's key) for two or more selected shapes.
+      if ((e.key === 'M' || e.key === 'm') && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && toolState.tool === 'vselect') {
+        e.preventDefault();
+        vectorSelectionActions()?.toggleShapeBuilder();
+        return;
+      }
+      if (e.key === 'Escape' && toolState.tool === 'vselect' && activeGradTarget()) {
+        endGradientEdit();
+        markDirty();
+        return;
+      }
+      if (e.key === 'Escape' && toolState.tool === 'vselect' && activeNodeTarget()) {
+        endNodeEdit();
+        markDirty();
+        return;
+      }
+      if (e.key === 'Escape' && toolState.tool === 'vselect' && vectorSelection()) {
+        clearVectorSelection();
+        markDirty();
+        return;
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         const block = activeLayerClearBlock();
@@ -7785,6 +9246,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       resizeObserver.disconnect();
       registerHistoryHandler(null);
       registerDocumentHandler(null);
+      registerThumbnailer(null);
       registerSelectionHandler(null);
       registerAdjustmentHandler(null);
       setTransformPending(false);

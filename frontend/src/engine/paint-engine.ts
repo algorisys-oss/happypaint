@@ -1,3 +1,4 @@
+import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -10,7 +11,7 @@ import { BrushEngine } from './brush/brush-engine';
 import type { SymmetryTransform } from './brush/brush-engine';
 import { applyTransform } from './brush/symmetry';
 import type { BrushSettings } from './brush/brush-presets';
-import { getPreset } from './brush/brush-presets';
+import { getPreset, withoutTaper } from './brush/brush-presets';
 import { tipAngleRadOf, tipRoundnessOf } from './brush/tip-form';
 import { pigmentOpacity } from './brush/paint-medium';
 import { SmudgeRenderer } from './brush/smudge-renderer';
@@ -75,7 +76,7 @@ import { nodeContains } from './layer-tree';
 import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
-import { rasterizeTexts, textSpecBounds, runsPlainText, scaleRunSizes } from './text/text-renderer';
+import { rasterizeTexts, textSpecContains, runsPlainText, scaleRunSizes } from './text/text-renderer';
 import { renderLightning } from './adjustments/lightning';
 import { Recorder } from './recording/recorder';
 import { installGlErrorAssert } from './renderer/gl-debug';
@@ -130,13 +131,16 @@ import type { PathSpec, Subpath } from './stroke/bezier-path';
 import { panelMetaOf, type PanelSpec } from './panel/panel-meta';
 import { labelMetaOf } from './label-meta';
 import { mappedSigOf, psdMetaOf, type PsdLayerRaw } from './psd-meta';
-import { fitMaskToSize, type ClipNode, type NodeClip } from './node-clip';
+import { clipLayerCount, fitMaskToSize, type ClipNode, type NodeClip } from './node-clip';
 import { PanelRenderer } from './panel/panel-renderer';
 import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPolygonByLine } from './panel/panel-geometry';
 
 /** Name marking the derived border layer, so it can be found and rebuilt. */
 const PANEL_BORDER_LAYER = 'Panel borders';
 import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
+import { drawVectorSpecs, isPlainStroke, isVectorSpec, vectorSpecBounds, type VectorContext } from './vector/vector-paths';
+import { gradientSampler } from './vector/gradient';
+import { arrangeObjects, replaceObjects, type ArrangeDir } from './vector/object-ops';
 import { screenToDocument, type Size, type ViewportState } from '../utils/coords';
 import { lodFactor, partialComposite, treeAllowsLod, type StageFrame } from './partial-composite';
 import { legacyStops, type GradientShape, type ResolvedStop } from '../utils/gradient';
@@ -322,6 +326,14 @@ export interface PaintEngineOptions {
   onSelectionChanged?: (hasSelection: boolean) => void;
   /** Called when the document's saved selections change (v0.194.0). */
   onSavedSelectionsChanged?: (list: { id: string; name: string }[]) => void;
+  /** Called when the document's artboards change (v0.228.0). */
+  onArtboardsChanged?: (boards: Artboard[]) => void;
+  /**
+   * May `adding` more layers be added to a drawing that has `current`? Asked
+   * before every operation that makes layers (state/features.ts sets the
+   * layer limit without a licence). Absent = always.
+   */
+  canAddLayers?: (adding: number, current: number) => boolean;
   /** Called when the document's pixel dimensions change (canvas resize). */
   onDocSizeChanged?: (width: number, height: number) => void;
 }
@@ -392,6 +404,8 @@ export interface HistoryStats {
   bytes: number;
   /** The memory budget, not the step setting, has dropped older steps. */
   memoryLimited: boolean;
+  /** Step names, oldest first (`History.labels`): the Undo History panel. */
+  labels?: { undo: string[]; redo: string[] };
 }
 
 export interface LayerMeta {
@@ -1196,6 +1210,7 @@ export class PaintEngine {
       steps: h.steps,
       bytes: h.bytes,
       memoryLimited: h.memoryLimited,
+      labels: h.labels(),
     });
   }
 
@@ -1343,7 +1358,7 @@ export class PaintEngine {
     let entry: HistoryEntry = snapshot;
     if (carveId) entry = this.withHeightRegionHistory(entry, carveId, rect, heightBefore);
     else if (laid) entry = this.withHeightRegionHistory(entry, layerId, laid.rect, laid.before);
-    this.history.push(entry);
+    this.history.push(entry, erase ? 'Erase' : maskTarget ? 'Paint on mask' : 'Brush stroke');
     this.contentChanged(layer.id, rect);
   }
 
@@ -1435,7 +1450,7 @@ export class PaintEngine {
       this.selectionBase = null; // empty commit over a prior selection = deselect
       this.options.onSelectionChanged?.(false);
     }
-    this.pushSelectionHistory(before, this.snapshotMask());
+    this.pushSelectionHistory(before, this.snapshotMask(), 'Select');
     this.options.onNeedsRender?.();
   }
 
@@ -1450,7 +1465,7 @@ export class PaintEngine {
     this.selectionWorking = null;
     this.uploadSelectionMask(mask, true);
     this.options.onSelectionChanged?.(true);
-    this.pushSelectionHistory(before, this.snapshotMask());
+    this.pushSelectionHistory(before, this.snapshotMask(), 'Select all');
     this.options.onNeedsRender?.();
   }
 
@@ -1485,7 +1500,7 @@ export class PaintEngine {
       this.selectionWorking = null;
       this.options.onSelectionChanged?.(false);
     }
-    this.pushSelectionHistory(before, this.snapshotMask());
+    this.pushSelectionHistory(before, this.snapshotMask(), 'Select layer pixels');
     this.options.onNeedsRender?.();
     return true;
   }
@@ -1529,7 +1544,7 @@ export class PaintEngine {
     // The paint itself does not change, so the base entry is a no-op; all the state that
     // moved is the height field, which withHeightHistory restores on either side.
     const base: HistoryEntry = { bytes: 0, undo: () => {}, redo: () => {} };
-    this.history.push(this.withHeightHistory(base, id, heightBefore));
+    this.history.push(this.withHeightHistory(base, id, heightBefore), 'Bevel');
 
     this.contentChanged();
     this.options.onNeedsRender?.();
@@ -1549,7 +1564,7 @@ export class PaintEngine {
     this.heightRenderer.release(id);
     this.record('clearBevel', { id });
     const base: HistoryEntry = { bytes: 0, undo: () => {}, redo: () => {} };
-    this.history.push(this.withHeightHistory(base, id, heightBefore));
+    this.history.push(this.withHeightHistory(base, id, heightBefore), 'Clear bevel');
     this.contentChanged();
     this.options.onNeedsRender?.();
     return true;
@@ -1618,7 +1633,7 @@ export class PaintEngine {
         this.layersChanged();
         this.contentChanged();
       },
-    });
+    }, 'Mask from selection');
     return true;
   }
 
@@ -1687,7 +1702,7 @@ export class PaintEngine {
       this.selectionWorking = null;
       this.options.onSelectionChanged?.(false);
     }
-    this.pushSelectionHistory(before, this.snapshotMask());
+    this.pushSelectionHistory(before, this.snapshotMask(), 'Select by color');
     this.options.onNeedsRender?.();
     return true;
   }
@@ -1706,7 +1721,7 @@ export class PaintEngine {
       this.uploadSelectionMask(inv, true);
       this.options.onSelectionChanged?.(true);
     }
-    this.pushSelectionHistory(before, this.snapshotMask());
+    this.pushSelectionHistory(before, this.snapshotMask(), 'Invert selection');
     this.options.onNeedsRender?.();
   }
 
@@ -1718,7 +1733,7 @@ export class PaintEngine {
     this.selectionBase = null;
     this.selectionWorking = null;
     this.options.onSelectionChanged?.(false);
-    this.pushSelectionHistory(before, null);
+    this.pushSelectionHistory(before, null, 'Deselect');
     this.options.onNeedsRender?.();
   }
 
@@ -1805,12 +1820,12 @@ export class PaintEngine {
     this.options.onNeedsRender?.();
   }
 
-  private pushSelectionHistory(before: Uint8Array | null, after: Uint8Array | null): void {
+  private pushSelectionHistory(before: Uint8Array | null, after: Uint8Array | null, label = 'Selection'): void {
     this.history.push({
       bytes: (before?.length ?? 0) + (after?.length ?? 0) + 8,
       undo: () => this.restoreMask(before),
       redo: () => this.restoreMask(after),
-    });
+    }, label);
   }
 
   /** Mask texture strokes/ants should use right now, or null. */
@@ -2041,7 +2056,7 @@ export class PaintEngine {
     if (!res) return;
     this.writeLayerRegion(layer, res.rect, res.after);
     this.history.push(
-      this.buildRegionEntry(layer, res.rect, res.before, res.after),
+      this.buildRegionEntry(layer, res.rect, res.before, res.after), 'Fill',
     );
     this.contentChanged();
   }
@@ -2100,7 +2115,7 @@ export class PaintEngine {
     this.colorDrop = null;
     if (!s || !s.last) return;
     this.history.push(
-      this.buildRegionEntry(s.layer, s.last.rect, s.last.before, s.last.after),
+      this.buildRegionEntry(s.layer, s.last.rect, s.last.before, s.last.after), 'Color drop',
     );
     this.contentChanged();
   }
@@ -2184,7 +2199,7 @@ export class PaintEngine {
     blendCoverageFill(pixels, rect, mask, w, color, opacity, layer.alphaLock);
     this.writeLayerRegion(layer, rect, pixels);
     this.history.push(
-      this.buildRegionEntry(layer, rect, before, pixels),
+      this.buildRegionEntry(layer, rect, before, pixels), 'Fill shape',
     );
     this.contentChanged();
   }
@@ -2689,7 +2704,7 @@ export class PaintEngine {
         this.record(warpMoved ? 'warp' : 'distort', warpMoved ? { points: s.warp } : { corners: s.quad });
         this.history.transact(() => {
           for (const target of s.targets) this.commitTransformedPixels(s, target);
-        });
+        }, 'Transform');
       } else if (affineMoved) {
         this.record('transform', { t: s.t });
         this.history.transact(() => {
@@ -2711,7 +2726,7 @@ export class PaintEngine {
             // leave it as it is).
             this.commitVectorMaskTransform(target.layer, docTransformAffine(s.t, this.doc.width, this.doc.height));
           }
-        });
+        }, 'Transform');
       }
       this.disposeTransformTargets(s);
     }
@@ -2733,7 +2748,7 @@ export class PaintEngine {
     if (isTextLayer(target.layer) || isPathLayer(target.layer)) {
       // A non-uniform text stretch can't be a font size, and path layers don't
       // (yet) transform their specs → bake to pixels.
-      this.pushRasterizingEntry(target.layer, this.fullRect(), target.before, after);
+      this.pushRasterizingEntry(target.layer, this.fullRect(), target.before, after, 'Transform');
       return;
     }
     const base = this.buildRegionEntry(target.layer, this.fullRect(), target.before, after);
@@ -2742,7 +2757,7 @@ export class PaintEngine {
       : base;
     // Whatever now lies past the canvas edge is kept, not deleted (round 22).
     const overflowAfter = target.layer.adjustmentKind ? target.overflowBefore : this.transformedOverflow(s, target);
-    this.history.push(this.withOverflowHistory(withHeight, target.layer, target.overflowBefore, overflowAfter));
+    this.history.push(this.withOverflowHistory(withHeight, target.layer, target.overflowBefore, overflowAfter), 'Transform');
   }
 
   /** Map a layer's linked vector mask through an affine, one undo entry
@@ -2756,7 +2771,7 @@ export class PaintEngine {
       this.layersChanged();
     };
     apply(next);
-    this.history.push({ bytes: 256, undo: () => apply(prev), redo: () => apply(next) });
+    this.history.push({ bytes: 256, undo: () => apply(prev), redo: () => apply(next) }, 'Transform mask');
   }
 
   /**
@@ -2789,7 +2804,7 @@ export class PaintEngine {
         layer.name = this.textLayerName(newTexts);
         this.layersChanged();
       },
-    });
+    }, 'Transform text');
     this.layersChanged();
     this.contentChanged();
   }
@@ -2819,7 +2834,7 @@ export class PaintEngine {
         layer.paths = newPaths;
         this.layersChanged();
       },
-    });
+    }, 'Transform paths');
     this.layersChanged();
     this.contentChanged();
   }
@@ -3485,7 +3500,7 @@ export class PaintEngine {
     const before = this.readLayerRegion({ ...s.layer, framebuffer: this.smudgeBefore.framebuffer }, rect);
     const after = this.readLayerRegion(s.layer, rect);
     const entry = this.buildRegionEntry(s.layer, rect, before, after);
-    this.history.push(laid ? this.withHeightRegionHistory(entry, s.layer.id, laid.rect, laid.before) : entry);
+    this.history.push(laid ? this.withHeightRegionHistory(entry, s.layer.id, laid.rect, laid.before) : entry, 'Smudge');
     this.contentChanged(s.layer.id, rect);
   }
 
@@ -4158,7 +4173,7 @@ export class PaintEngine {
         const before = this.readFramebufferRegion(this.wetBefore.framebuffer, rect);
         const after = this.readLayerRegion(layer, rect);
         const entry = this.buildRegionEntry(layer, rect, before, after);
-        this.history.push(laid ? this.withHeightRegionHistory(entry, layer.id, laid.rect, laid.before) : entry);
+        this.history.push(laid ? this.withHeightRegionHistory(entry, layer.id, laid.rect, laid.before) : entry, 'Wet paint');
       }
     }
     this.wetRenderer.release();
@@ -4224,7 +4239,7 @@ export class PaintEngine {
     );
     const after = this.readLayerRegion(layer, rect);
     this.history.push(
-      this.buildRegionEntry(layer, rect, before, after),
+      this.buildRegionEntry(layer, rect, before, after), 'Gradient',
     );
     this.contentChanged();
   }
@@ -4305,6 +4320,7 @@ export class PaintEngine {
       case 'scaleImage':
         this.scaleImage(a.newWidth as number, a.newHeight as number);
         break;
+      case 'setArtboards': this.setArtboards(a.boards as Artboard[]); break;
       case 'airbrush': this.brushEngine.spray(a.n as number); break;
       case 'endStroke': this.endStroke(); break;
       case 'floodFill':
@@ -4476,7 +4492,12 @@ export class PaintEngine {
       case 'removeTextObject': this.removeTextObject(a.id as string, a.index as number); break;
       case 'rasterizeTextLayer': this.rasterizeTextLayer(a.id as string); break;
       case 'createPathLayer': this.createPathLayer(a.spec as PathSpec, a.id as string, (a.name as string | undefined) ?? 'Path'); break;
+      case 'createVectorLayer': this.createVectorLayer(a.id as string, (a.name as string | undefined) ?? 'Vector'); break;
+      case 'arrangePathObjects': this.arrangePathObjects(a.id as string, a.indices as number[], a.dir as ArrangeDir); break;
       case 'addPathObject': this.addPathObject(a.id as string, a.spec as PathSpec); break;
+      case 'addPathObjects': this.addPathObjects(a.id as string, a.specs as PathSpec[]); break;
+      case 'setPathObjects': this.setPathObjects(a.id as string, a.specs as PathSpec[]); break;
+      case 'replacePathObjects': this.replacePathObjects(a.id as string, a.indices as number[], a.specs as PathSpec[], a.at as 'front' | 'back'); break;
       case 'updatePathObject': this.updatePathObject(a.id as string, a.index as number, a.spec as PathSpec); break;
       case 'removePathObject': this.removePathObject(a.id as string, a.index as number); break;
       case 'rasterizePathLayer': this.rasterizePathLayer(a.id as string); break;
@@ -4526,6 +4547,29 @@ export class PaintEngine {
     this.record('redo', {});
     this.history.redo();
     this.options.onNeedsRender?.();
+  }
+
+  /** Names of the undo / redo steps, oldest first (`History.labels`). */
+  historyLabels(): { undo: string[]; redo: string[] } {
+    return this.history.labels();
+  }
+
+  /**
+   * Undo (negative) or redo (positive) `steps` steps at once — a click in the
+   * Undo History panel. Each step goes through `undo()` / `redo()`, so each is
+   * recorded for replay and stays exactly one Ctrl+Z.
+   */
+  stepHistory(steps: number): void {
+    const n = Math.trunc(steps);
+    for (let i = 0; i < Math.abs(n); i += 1) {
+      if (n < 0) {
+        if (!this.history.canUndo) break;
+        this.undo();
+      } else {
+        if (!this.history.canRedo) break;
+        this.redo();
+      }
+    }
   }
 
   // ── Layer operations (all structural ops push history entries) ──
@@ -4653,7 +4697,7 @@ export class PaintEngine {
       bytes: 128,
       undo: () => this.applyLayerProps(id, before),
       redo: () => this.applyLayerProps(id, after),
-    });
+    }, 'Layer properties');
   }
 
   /**
@@ -4677,7 +4721,7 @@ export class PaintEngine {
       bytes: 256,
       undo: () => this.applyLayerLook(id, before),
       redo: () => this.applyLayerLook(id, after),
-    });
+    }, 'Layer look');
   }
 
   private applyLayerLook(id: string, look: LookPatch): void {
@@ -4748,7 +4792,7 @@ export class PaintEngine {
     // Clearing the whole layer empties it, off-canvas pixels included; a
     // selection only reaches the canvas, so those stay.
     const ovBefore = layer.overflow ?? null;
-    this.history.push(this.withOverflowHistory(withHeight, layer, ovBefore, mask ? ovBefore : null));
+    this.history.push(this.withOverflowHistory(withHeight, layer, ovBefore, mask ? ovBefore : null), 'Clear layer');
     this.contentChanged();
   }
 
@@ -4780,7 +4824,7 @@ export class PaintEngine {
     const after = this.readLayerRegion(layer, rect);
     const base = this.buildRegionEntry(layer, rect, before, after);
     const withHeight = hadHeight ? this.withHeightHistory(base, id, heightBefore) : base;
-    this.history.push(this.withOverflowHistory(withHeight, layer, layer.overflow ?? null, null));
+    this.history.push(this.withOverflowHistory(withHeight, layer, layer.overflow ?? null, null), 'Fill layer');
     this.contentChanged();
   }
 
@@ -4946,7 +4990,7 @@ export class PaintEngine {
         this.layersChanged();
         this.contentChanged();
       },
-    });
+    }, 'Add mask');
   }
 
   /** Remove a layer's mask (the layer's pixels are untouched). Undoable —
@@ -4979,7 +5023,7 @@ export class PaintEngine {
         this.layersChanged();
         this.contentChanged();
       },
-    });
+    }, 'Delete mask');
   }
 
   /** Toggle whether painting targets the mask or the layer colour. This is a
@@ -5009,7 +5053,7 @@ export class PaintEngine {
       bytes: 16,
       undo: () => { node.maskEnabled = before; this.layersChanged(); this.contentChanged(); },
       redo: () => { node.maskEnabled = after; this.layersChanged(); this.contentChanged(); },
-    });
+    }, 'Toggle mask');
   }
 
   /** Invert a layer's mask (swap hidden/revealed). Undoable as one mask edit. */
@@ -5033,15 +5077,21 @@ export class PaintEngine {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, after instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, after);
     gl.bindTexture(gl.TEXTURE_2D, null);
     this.history.push(
-      this.buildRegionEntry(layer, rect, before, after, true),
+      this.buildRegionEntry(layer, rect, before, after, true), 'Invert mask',
     );
     this.layersChanged();
     this.contentChanged();
   }
 
   /** Insert a new transparent layer above the active node (same container). */
+  /** Room for `adding` more layers (the host's layer limit; groups do not count). */
+  private layerRoom(adding = 1): boolean {
+    const ask = this.options.canAddLayers;
+    return !ask || ask(adding, flattenPaintLayers(this.doc.layers).length);
+  }
+
   addLayer(id?: string): void {
-    if (this.contextLost || this.activeStroke) return;
+    if (this.contextLost || this.activeStroke || !this.layerRoom()) return;
     const loc = this.findNode(this.activeLayerId);
     const parentId = loc?.parent?.id ?? null;
     const index = loc ? loc.index + 1 : this.doc.layers.length;
@@ -5063,7 +5113,7 @@ export class PaintEngine {
         this.activeLayerId = layer.id;
         this.layersChanged();
       },
-    });
+    }, 'New layer');
     this.layersChanged();
   }
 
@@ -5073,7 +5123,7 @@ export class PaintEngine {
    * just the layer beneath). Returns the new layer id, or null.
    */
   createAdjustmentLayer(kind: AdjustmentKind, id?: string, params?: AdjustmentParams): string | null {
-    if (this.contextLost || this.activeStroke) return null;
+    if (this.contextLost || this.activeStroke || !this.layerRoom()) return null;
     const loc = this.findNode(this.activeLayerId);
     const parentId = loc?.parent?.id ?? null;
     const index = loc ? loc.index + 1 : this.doc.layers.length;
@@ -5097,7 +5147,7 @@ export class PaintEngine {
         this.activeLayerId = layer.id;
         this.layersChanged();
       },
-    });
+    }, 'New adjustment layer');
     this.layersChanged();
     return layer.id;
   }
@@ -5136,7 +5186,7 @@ export class PaintEngine {
         ...params,
       });
       if (id) this.addMask(id);
-    });
+    }, 'New tone layer');
     return id;
   }
 
@@ -5169,7 +5219,7 @@ export class PaintEngine {
       // Moves the selection into the tone's mask and clears it, leaving the
       // mask active so the next eraser stroke scrapes.
       if (id) this.maskFromSelection(id);
-    });
+    }, 'Tone fill');
     return id;
   }
 
@@ -5199,7 +5249,7 @@ export class PaintEngine {
         layer.adjustmentParams = plainParams(a);
         this.layersChanged();
       },
-    });
+    }, 'Adjustment settings');
     this.layersChanged();
   }
 
@@ -5233,7 +5283,7 @@ export class PaintEngine {
         const layer = this.paintLayerById(id);
         if (layer) layer.maskActive = false;
       }
-    });
+    }, 'New fill layer');
     this.layersChanged();
     return id;
   }
@@ -5251,7 +5301,7 @@ export class PaintEngine {
    * insert and paste.
    */
   private addFilledLayer(name: string, fill: (layer: Layer) => void, id?: string): void {
-    if (this.contextLost || this.activeStroke) return;
+    if (this.contextLost || this.activeStroke || !this.layerRoom()) return;
     const loc = this.findNode(this.activeLayerId);
     const parentId = loc?.parent?.id ?? null;
     const index = loc ? loc.index + 1 : this.doc.layers.length;
@@ -5274,7 +5324,7 @@ export class PaintEngine {
         this.activeLayerId = layer.id;
         this.layersChanged();
       },
-    });
+    }, 'New layer');
     this.layersChanged();
   }
 
@@ -5327,7 +5377,7 @@ export class PaintEngine {
         this.activeLayerId = merged.id;
         this.layersChanged();
       },
-    });
+    }, 'Flatten image');
     this.layersChanged();
     return merged.id;
   }
@@ -5453,7 +5503,7 @@ export class PaintEngine {
       this.contentChanged();
     };
     const bytes = 256 + JSON.stringify(before.texts ?? []).length + JSON.stringify(after.texts ?? []).length;
-    this.history.push({ bytes, undo: () => restore(before), redo: () => restore(after) });
+    this.history.push({ bytes, undo: () => restore(before), redo: () => restore(after) }, 'Edit text');
   }
 
   /** Mutate a text layer's objects, re-render, and push one undo entry. */
@@ -5478,6 +5528,7 @@ export class PaintEngine {
     rect: Rect,
     before: Uint8Array | Float32Array,
     after: Uint8Array | Float32Array,
+    label: string,
   ): void {
     const entry = this.buildRegionEntry(layer, rect, before, after);
     // Drop the object specs (text or path) — the layer becomes plain pixels.
@@ -5508,7 +5559,7 @@ export class PaintEngine {
           this.layersChanged();
         }
       },
-    });
+    }, label);
   }
 
   /**
@@ -5526,11 +5577,7 @@ export class PaintEngine {
       if (!isTextLayer(l) || !l.visible) continue;
       const specs = l.texts!;
       for (let j = specs.length - 1; j >= 0; j--) {
-        const bb = textSpecBounds(specs[j]);
-        if (!bb) continue;
-        if (x >= bb.x - pad && x < bb.x + bb.width + pad && y >= bb.y - pad && y < bb.y + bb.height + pad) {
-          return { id: l.id, index: j, spec: specs[j] };
-        }
+        if (textSpecContains(specs[j], { x, y }, pad)) return { id: l.id, index: j, spec: specs[j] };
       }
     }
     return null;
@@ -5630,7 +5677,7 @@ export class PaintEngine {
         layer.texts = undefined;
         this.layersChanged();
       },
-    });
+    }, 'Rasterize text');
     this.layersChanged();
   }
 
@@ -5640,6 +5687,20 @@ export class PaintEngine {
    *  later fill) each path. Stroked through the real brush engine so paths
    *  inherit the preset's textured nib. */
   private renderPathLayer(layer: Layer): void {
+    // All vector (fills and plain strokes): one 2D-canvas pass for the whole
+    // layer, uploaded once — the way text layers render (v0.224.4). The
+    // per-object path below reads, blends and writes the layer once per
+    // object on the CPU: ~5 ms a shape, so a 200-shape layer took over a
+    // second per edit and every drag frame. One pass is a few ms. The 2D
+    // canvas blends overlaps in sRGB (as browsers and the sharp display do).
+    const paths = layer.paths ?? [];
+    if (paths.length && paths.every(isVectorSpec)) {
+      const canvas = this.drawVectorLayer(layer, 1);
+      if (canvas) {
+        this.uploadCanvasToLayer(layer, canvas);
+        return;
+      }
+    }
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
     gl.clearColor(0, 0, 0, 0);
@@ -5655,6 +5716,10 @@ export class PaintEngine {
     this.rasterizePathFill(layer, spec);
     const s = spec.stroke;
     if (!s) return; // fill-only path: done
+    if (isPlainStroke(s)) {
+      this.rasterizePlainStroke(layer, spec);
+      return;
+    }
     // Smoothing/stabilizer make the brush LAG behind its input — fine for
     // freehand, but a path must trace its polyline exactly (the EMA otherwise
     // falls short of a far endpoint). Disable both for faithful vector raster.
@@ -5698,7 +5763,9 @@ export class PaintEngine {
       if (poly.length < 2) continue;
       if (!batched) this.clearStrokeBuffer();
       this.brushEngine.begin(
-        brush,
+        // A closed subpath has no ends to taper (a tapering nib notched it
+        // where it starts and ends).
+        sub.closed ? withoutTaper(brush) : brush,
         color,
         { framebuffer: this.strokeFramebuffer, width: this.doc.width, height: this.doc.height, mask: null },
         { x: poly[0].x, y: poly[0].y, pressure: 1 },
@@ -5755,20 +5822,52 @@ export class PaintEngine {
     if (maxX < minX) return;
 
     const rect: Rect = { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    // A gradient is sampled at each pixel centre, in document space.
+    const shade = f.gradient ? gradientSampler(f.gradient) : null;
+    this.compositeCoverage(
+      layer,
+      rect,
+      (x, y) => cov[(rect.y + y) * w + (rect.x + x)],
+      f.color,
+      f.opacity,
+      shade ? (x, y) => shade(rect.x + x + 0.5, rect.y + y + 0.5) : undefined,
+    );
+  }
+
+  /**
+   * Source-over a solid colour into `rect` of the layer, weighted per pixel by
+   * `coverage(x, y)` (0..255, rect-relative): an edge pixel blends in
+   * proportion to how much of it the shape covers. Premultiplied:
+   * out = colour·a + dst·(1 − a), a = opacity · coverage/255. Scene-linear
+   * (float) documents get the colour converted to linear light.
+   */
+  private compositeCoverage(
+    layer: Layer,
+    rect: Rect,
+    coverage: (x: number, y: number) => number,
+    color: Rgb,
+    opacity: number,
+    /** Per-pixel colour and alpha (rect-relative), e.g. a gradient; replaces
+     *  `color`, and its alpha multiplies `opacity`. */
+    shade?: (x: number, y: number) => [number, number, number, number],
+  ): void {
     const pixels = this.readLayerRegion(layer, rect);
     const float = pixels instanceof Float32Array;
     const FULL = float ? 1 : 255;
     const enc = (v: number) => (float ? v : Math.round(v));
-    const c = float ? rgbToLinear(f.color) : f.color; // scene-linear docs store linear-light
-    const fillOpacity = Math.max(0, Math.min(1, f.opacity));
-    // Premultiplied source-over: out = fillPremult + dst·(1 − alpha), where the
-    // alpha is the fill's opacity scaled by that pixel's coverage — so an edge
-    // pixel blends in proportion to how much of it the path actually covers.
+    let c = float ? rgbToLinear(color) : color; // scene-linear docs store linear-light
+    const fillOpacity = Math.max(0, Math.min(1, opacity));
     for (let y = 0; y < rect.height; y++) {
       for (let x = 0; x < rect.width; x++) {
-        const coverage = cov[(rect.y + y) * w + (rect.x + x)];
-        if (!coverage) continue;
-        const a = fillOpacity * (coverage / 255);
+        const cv = coverage(x, y);
+        if (!cv) continue;
+        let a = fillOpacity * (cv / 255);
+        if (shade) {
+          const s = shade(x, y);
+          const rgb: Rgb = [s[0], s[1], s[2]];
+          c = float ? rgbToLinear(rgb) : rgb;
+          a *= s[3];
+        }
         const inv = 1 - a;
         const aFull = FULL * a;
         const i = (y * rect.width + x) * 4;
@@ -5779,6 +5878,36 @@ export class PaintEngine {
       }
     }
     this.writeLayerRegion(layer, rect, pixels);
+  }
+
+  /**
+   * A plain (exact vector) stroke into `layer.framebuffer`: the 2D canvas draws
+   * the stroke — exact curves, caps, joins, dashes (`vector/vector-paths.ts`) —
+   * in white over the stroke's own bounds, and its alpha becomes the coverage
+   * for `compositeCoverage` in the stroke's colour. Using coverage rather than
+   * the canvas's RGB keeps the colour exact and lets float documents take it
+   * in linear light. Docs/pro-vector-roadmap.md: rendering option C.
+   */
+  private rasterizePlainStroke(layer: Layer, spec: PathSpec): void {
+    const s = spec.stroke;
+    if (!s || !isPlainStroke(s) || s.size <= 0 || s.opacity <= 0) return;
+    const b = vectorSpecBounds(spec);
+    if (!b) return;
+    const x0 = Math.max(0, Math.floor(b.x));
+    const y0 = Math.max(0, Math.floor(b.y));
+    const x1 = Math.min(this.doc.width, Math.ceil(b.x + b.width));
+    const y1 = Math.min(this.doc.height, Math.ceil(b.y + b.height));
+    if (x1 <= x0 || y1 <= y0) return;
+    const rect: Rect = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+    const canvas = document.createElement('canvas');
+    canvas.width = rect.width;
+    canvas.height = rect.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.translate(-rect.x, -rect.y);
+    drawVectorSpecs(ctx as unknown as VectorContext, [spec], 'stroke');
+    const alpha = ctx.getImageData(0, 0, rect.width, rect.height).data;
+    this.compositeCoverage(layer, rect, (x, y) => alpha[(y * rect.width + x) * 4 + 3], s.color, s.opacity);
   }
 
   /** Snapshot → mutate the paths → re-rasterize → push one undo entry. */
@@ -5808,7 +5937,7 @@ export class PaintEngine {
       this.contentChanged();
     };
     const bytes = 256 + JSON.stringify(before ?? []).length + JSON.stringify(after ?? []).length;
-    this.history.push({ bytes, undo: () => restore(before), redo: () => restore(after) });
+    this.history.push({ bytes, undo: () => restore(before), redo: () => restore(after) }, 'Edit paths');
   }
 
   /** New vector-path layer holding one path object; returns its id. */
@@ -5829,6 +5958,44 @@ export class PaintEngine {
     return newId;
   }
 
+  /**
+   * A new, empty vector layer above the active one (Layers ▸ New vector
+   * layer). Pen shapes and, on it, Shape-tool shapes become editable vector
+   * objects here; painting is off until it is converted to a paint layer.
+   */
+  createVectorLayer(layerId?: string, name = 'Vector'): string | null {
+    if (this.contextLost || this.activeStroke) return null;
+    let newId: string | null = null;
+    this.addFilledLayer(
+      name,
+      (layer) => {
+        layer.paths = [];
+        newId = layer.id;
+        this.renderPathLayer(layer);
+      },
+      layerId,
+    );
+    if (newId) this.record('createVectorLayer', { id: newId, name });
+    return newId;
+  }
+
+  /**
+   * Restack objects of a vector layer (Select Shape ▸ Arrange): one undo step.
+   * Returns where the selected objects ended up, or null when nothing moved.
+   */
+  arrangePathObjects(id: string, indices: readonly number[], dir: ArrangeDir): number[] | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return null;
+    const r = arrangeObjects(layer.paths!, indices, dir);
+    if (!r.selected.length || r.items.every((p, i) => p === layer.paths![i])) return null;
+    this.record('arrangePathObjects', { id, indices: [...indices], dir });
+    this.mutatePathLayer(layer, () => {
+      layer.paths = r.items;
+    });
+    return r.selected;
+  }
+
   /** Append a path object to an existing path layer. */
   addPathObject(id: string, spec: PathSpec): void {
     if (this.contextLost || this.activeStroke) return;
@@ -5838,6 +6005,46 @@ export class PaintEngine {
     this.mutatePathLayer(layer, () => {
       layer.paths = [...(layer.paths ?? []), clonePaths(spec)];
     });
+  }
+
+  /** Append many path objects at once (SVG import): one re-render, one undo
+   *  step — adding them one by one re-rendered the layer per object. */
+  addPathObjects(id: string, specs: readonly PathSpec[]): void {
+    if (this.contextLost || this.activeStroke || !specs.length) return;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return;
+    this.record('addPathObjects', { id, specs });
+    this.mutatePathLayer(layer, () => {
+      layer.paths = [...(layer.paths ?? []), ...specs.map((s) => clonePaths(s))];
+    });
+  }
+
+  /** Replace a vector layer's whole object list in one undo step (Offset
+   *  Path / Outline Stroke, which insert and swap objects in several places). */
+  setPathObjects(id: string, specs: readonly PathSpec[]): boolean {
+    if (this.contextLost || this.activeStroke) return false;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return false;
+    this.record('setPathObjects', { id, specs });
+    this.mutatePathLayer(layer, () => {
+      layer.paths = specs.map((s) => clonePaths(s));
+    });
+    return true;
+  }
+
+  /** Swap the objects at `indices` for `specs` in one undo step (Pathfinder),
+   *  placed at the frontmost or backmost selected spot (`replaceObjects`).
+   *  Returns the new objects' indexes, or null when nothing changed. */
+  replacePathObjects(id: string, indices: readonly number[], specs: readonly PathSpec[], at: 'front' | 'back'): number[] | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked || !indices.length) return null;
+    const r = replaceObjects(layer.paths!, indices, specs.map((s) => clonePaths(s)), at);
+    this.record('replacePathObjects', { id, indices: [...indices], specs, at });
+    this.mutatePathLayer(layer, () => {
+      layer.paths = r.items;
+    });
+    return r.added;
   }
 
   /** Replace one path object on a layer and re-rasterize. */
@@ -5862,8 +6069,8 @@ export class PaintEngine {
     if (index < 0 || index >= layer.paths!.length) return;
     this.record('removePathObject', { id, index });
     this.mutatePathLayer(layer, () => {
-      const next = layer.paths!.filter((_, k) => k !== index);
-      layer.paths = next.length ? next : undefined;
+      // An empty list keeps it a vector layer, ready for the next shape.
+      layer.paths = layer.paths!.filter((_, k) => k !== index);
     });
   }
 
@@ -5888,7 +6095,7 @@ export class PaintEngine {
         layer.paths = undefined;
         this.layersChanged();
       },
-    });
+    }, 'Rasterize paths');
     this.layersChanged();
   }
 
@@ -5924,7 +6131,7 @@ export class PaintEngine {
       this.layersChanged();
     };
     apply(after);
-    this.history.push({ bytes: 256, undo: () => apply(from), redo: () => apply(after) });
+    this.history.push({ bytes: 256, undo: () => apply(from), redo: () => apply(after) }, 'Smart filters');
   }
 
   /** Add one filter on top of the stack. Returns its id. */
@@ -5998,7 +6205,7 @@ export class PaintEngine {
         if (hadSpecs) clearObjectSpecs(layer);
         this.layersChanged();
       },
-    });
+    }, 'Bake smart filters');
     this.layersChanged();
   }
 
@@ -6032,7 +6239,7 @@ export class PaintEngine {
       this.history.transact(() => {
         this.setLayerStyles(id, styles);
         this.applyGlobalLight(globalLight, id);
-      });
+      }, 'Layer style');
       return;
     }
     const after = styles && hasStyles(styles) ? cloneStyles(styles) : undefined;
@@ -6045,7 +6252,7 @@ export class PaintEngine {
       this.layersChanged();
     };
     apply(after);
-    this.history.push({ bytes: 512, undo: () => apply(from), redo: () => apply(after) });
+    this.history.push({ bytes: 512, undo: () => apply(from), redo: () => apply(after) }, 'Layer style');
   }
 
   /**
@@ -6069,7 +6276,7 @@ export class PaintEngine {
       this.layersChanged();
     };
     apply('after');
-    this.history.push({ bytes: 256 * changes.length, undo: () => apply('before'), redo: () => apply('after') });
+    this.history.push({ bytes: 256 * changes.length, undo: () => apply('before'), redo: () => apply('after') }, 'Global light');
   }
 
   /** Show changed styles WITHOUT history — the dialog's live preview. The next
@@ -6118,7 +6325,7 @@ export class PaintEngine {
       this.history.transact(() => {
         this.bakeSmartFilters(id);
         this.bakeLayerStyles(id);
-      });
+      }, 'Bake layer style');
       return;
     }
     this.record('bakeLayerStyles', { id });
@@ -6160,7 +6367,7 @@ export class PaintEngine {
         if (hadSpecs) clearObjectSpecs(layer);
         this.layersChanged();
       },
-    });
+    }, 'Bake layer style');
     this.layersChanged();
   }
 
@@ -6215,7 +6422,7 @@ export class PaintEngine {
       this.selectionWorking = null;
       this.options.onSelectionChanged?.(false);
     }
-    this.pushSelectionHistory(before, this.snapshotMask());
+    this.pushSelectionHistory(before, this.snapshotMask(), 'Select from paths');
     this.options.onNeedsRender?.();
     return true;
   }
@@ -6254,7 +6461,7 @@ export class PaintEngine {
     const before = pixels.slice();
     blendCoverageFill(pixels, rect, mask, w, color, opacity, layer.alphaLock);
     this.writeLayerRegion(layer, rect, pixels);
-    this.history.push(this.buildRegionEntry(layer, rect, before, pixels));
+    this.history.push(this.buildRegionEntry(layer, rect, before, pixels), 'Fill paths');
     this.contentChanged();
     return true;
   }
@@ -6282,7 +6489,7 @@ export class PaintEngine {
       bytes: 256,
       undo: () => this.applyLayerLook(targetId, before),
       redo: () => this.applyLayerLook(targetId, after),
-    });
+    }, 'Mask from paths');
     this.contentChanged();
     return true;
   }
@@ -6322,15 +6529,17 @@ export class PaintEngine {
 
   /** Finish a drag-edit: push one undo entry (pre-drag → current) restoring both
    *  pixels and specs, and record the resulting spec for replay. */
-  commitPathEdit(id: string, index: number): void {
+  commitPathEdit(id: string, index: number | readonly number[]): void {
     const s = this.pathEditState;
     this.pathEditState = null;
     if (!s || s.layerId !== id || this.contextLost) return;
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer)) return;
     const afterPaths = clonePaths(layer.paths!);
-    if (index >= 0 && index < afterPaths.length) {
-      this.record('updatePathObject', { id, index, spec: afterPaths[index] });
+    // Several objects at once (the Select Shape tool's move / restyle): each is
+    // recorded, so a replay changes all of them.
+    for (const i of typeof index === 'number' ? [index] : index) {
+      if (i >= 0 && i < afterPaths.length) this.record('updatePathObject', { id, index: i, spec: afterPaths[i] });
     }
     this.pushPathLayerEntry(layer, s.beforePaths, afterPaths);
     this.layersChanged();
@@ -6545,6 +6754,8 @@ export class PaintEngine {
     if (this.contextLost || this.activeStroke || !this.selectionBase) return null;
     const source = this.activeLayer();
     if (!source || (cut && source.locked)) return null;
+    // Before the cut: a refused new layer must not have cleared the source.
+    if (!this.layerRoom()) return null;
     const region = this.copyRegion();
     if (!region) return null;
     let id: string | null = null;
@@ -6554,7 +6765,7 @@ export class PaintEngine {
         id = layer.id;
         this.writeLayerRegion(layer, region.rect, region.pixels);
       });
-    });
+    }, cut ? 'Cut to new layer' : 'Copy to new layer');
     return id;
   }
 
@@ -6701,15 +6912,22 @@ export class PaintEngine {
 
     // The extension colour belongs to the forward op only: undo reframes back to
     // the original bounds, where there is no exposed area to fill.
+    // Artboards move with the content too.
+    const boardsBefore = this.artboards;
+    const boardsAfter = shiftArtboards(boardsBefore, dx, dy);
     const forward = () => {
       apply(nw, nh, dx, dy, dx, dy, extend);
       this.savedSelections = savedAfter;
       this.savedSelectionsChanged();
+      this.artboards = boardsAfter;
+      this.artboardsChanged();
     };
     const backward = () => {
       apply(ow, oh, 0, 0, 0, 0);
       this.savedSelections = savedBefore;
       this.savedSelectionsChanged();
+      this.artboards = boardsBefore;
+      this.artboardsChanged();
     };
 
     forward();
@@ -6726,7 +6944,7 @@ export class PaintEngine {
         forward();
         this.afterResize(nw, nh);
       },
-    });
+    }, 'Canvas size');
     this.afterResize(nw, nh);
   }
 
@@ -6822,7 +7040,7 @@ export class PaintEngine {
           this.setTransformParams({ dx: Math.round(m.dx), dy: Math.round(m.dy), scale: 1, rotation: 0 });
           this.endTransform();
         }
-      });
+      }, 'Align');
     } finally {
       this.recorder = recorder;
     }
@@ -6885,6 +7103,8 @@ export class PaintEngine {
     const savedBefore = this.savedSelections;
     const savedAfter = savedBefore.map((s) => ({ id: s.id, name: s.name, mask: resampleMask(s.mask, ow, oh, nw, nh) }));
 
+    const boardsBefore = this.artboards;
+    const boardsAfter = scaleArtboards(boardsBefore, nw / ow, nh / oh);
     const finish = (tw: number, th: number) => {
       this.doc.width = tw;
       this.doc.height = th;
@@ -6892,6 +7112,8 @@ export class PaintEngine {
       this.clearSelectionState();
       this.savedSelections = tw === nw && th === nh ? savedAfter : savedBefore;
       this.savedSelectionsChanged();
+      this.artboards = tw === nw && th === nh ? boardsAfter : boardsBefore;
+      this.artboardsChanged();
     };
 
     const forward = () => {
@@ -6941,7 +7163,7 @@ export class PaintEngine {
         forward();
         this.afterResize(nw, nh);
       },
-    });
+    }, 'Image size');
     this.afterResize(nw, nh);
   }
 
@@ -7211,7 +7433,7 @@ export class PaintEngine {
         }
         this.restoreStructure(after);
       },
-    });
+    }, 'Delete layer');
     this.layersChanged();
   }
 
@@ -7220,8 +7442,8 @@ export class PaintEngine {
    * duplicate / merge / lock / delete). The ops record themselves for replay
    * as usual; only the history entries collapse.
    */
-  batchHistory(fn: () => void): void {
-    this.history.transact(fn);
+  batchHistory(fn: () => void, label?: string): void {
+    this.history.transact(fn, label);
   }
 
   /**
@@ -7233,9 +7455,9 @@ export class PaintEngine {
    * surprise. `History` already takes any `{bytes, undo, redo}`, so this is
    * just the door in.
    */
-  pushExternalHistory(entry: { bytes: number; undo(): void; redo(): void }): void {
+  pushExternalHistory(entry: { bytes: number; undo(): void; redo(): void }, label = 'Edit'): void {
     if (this.contextLost) return;
-    this.history.push(entry);
+    this.history.push(entry, label);
   }
 
   /**
@@ -7255,6 +7477,7 @@ export class PaintEngine {
     if (this.contextLost || this.activeStroke) return;
     const loc = this.findNode(id);
     if (!loc) return;
+    if (!this.layerRoom(isGroup(loc.node) ? flattenPaintLayers(loc.node.children).length : 1)) return;
     const parentId = loc.parent?.id ?? null;
     const gl = this.gl;
 
@@ -7328,7 +7551,7 @@ export class PaintEngine {
         this.activeLayerId = copyNode.id;
         this.layersChanged();
       },
-    });
+    }, 'Duplicate layer');
     this.layersChanged();
   }
 
@@ -7430,7 +7653,7 @@ export class PaintEngine {
    * canvas. Returns the new root's id.
    */
   pasteNode(clip: NodeClip): string | null {
-    if (this.contextLost || this.activeStroke) return null;
+    if (this.contextLost || this.activeStroke || !this.layerRoom(clipLayerCount(clip.root))) return null;
     const loc = this.findNode(this.activeLayerId);
     const parentId = loc?.parent?.id ?? null;
     const index = loc ? loc.index + 1 : this.doc.layers.length;
@@ -7487,7 +7710,7 @@ export class PaintEngine {
         this.activeLayerId = root.id;
         this.layersChanged();
       },
-    });
+    }, 'Paste');
     this.layersChanged();
     return root.id;
   }
@@ -7519,7 +7742,7 @@ export class PaintEngine {
       bytes: 64,
       undo: () => this.restoreStructure(before),
       redo: () => this.restoreStructure(after),
-    });
+    }, 'Reorder layer');
   }
 
   private applyMove(id: string, delta: 1 | -1): boolean {
@@ -7575,7 +7798,7 @@ export class PaintEngine {
       bytes: 64,
       undo: () => this.restoreStructure(before),
       redo: () => this.restoreStructure(after),
-    });
+    }, 'Move layer');
   }
 
   /**
@@ -7624,7 +7847,7 @@ export class PaintEngine {
       bytes: 64,
       undo: () => this.restoreStructure(before),
       redo: () => this.restoreStructure(after),
-    });
+    }, 'Move layers');
     this.layersChanged();
   }
 
@@ -7679,6 +7902,8 @@ export class PaintEngine {
     if (innerW <= 0 || innerH <= 0) return [];
     const cellW = innerW / c;
     const cellH = innerH / r;
+    // Each panel brings an Art layer (plus a borders layer when drawn).
+    if (!this.layerRoom(r * c + (border > 0 ? 1 : 0))) return [];
 
     const ids: string[] = [];
     const borders: Subpath[] = [];
@@ -7721,8 +7946,8 @@ export class PaintEngine {
         bytes: 64,
         undo: () => this.restoreStructure(before),
         redo: () => this.restoreStructure(after),
-      });
-    });
+      }, 'Panel grid');
+    }, 'Panel grid');
     this.activeLayerId = ids[0] ?? this.activeLayerId;
     this.layersChanged();
     return ids;
@@ -7792,6 +8017,7 @@ export class PaintEngine {
     const outline = rectOutline(a, b);
     if (Math.abs(polygonArea(outline)) < 4) return null; // a tap, not a frame
     let id: string | null = null;
+    if (!this.layerRoom()) return null;
     const before = this.captureStructure();
     this.history.transact(() => {
       const group = createGroup(`Panel ${this.panelGroups().length + 1}`);
@@ -7805,9 +8031,9 @@ export class PaintEngine {
         bytes: 64,
         undo: () => this.restoreStructure(before),
         redo: () => this.restoreStructure(after),
-      });
+      }, 'New panel');
       this.rebuildPanelBorders();
-    });
+    }, 'New panel');
     this.activeLayerId = id ?? this.activeLayerId;
     this.layersChanged();
     return id;
@@ -7825,6 +8051,7 @@ export class PaintEngine {
     if (this.contextLost || this.activeStroke) return null;
     const loc = this.findNode(groupId);
     if (!loc || !isGroup(loc.node) || !loc.node.panel) return null;
+    if (!this.layerRoom()) return null;
     const group = loc.node;
     // Bind the spec once: TS cannot see that the guard above narrows a mutable
     // optional property, and every use below wants the same object anyway.
@@ -7855,9 +8082,9 @@ export class PaintEngine {
           this.restoreStructure(after);
           this.rebuildPanelBorders();
         },
-      });
+      }, 'Split panel');
       this.rebuildPanelBorders();
-    });
+    }, 'Split panel');
     this.layersChanged();
     return newId;
   }
@@ -7917,7 +8144,7 @@ export class PaintEngine {
       bytes: 64,
       undo: () => set(from),
       redo: () => set(to),
-    });
+    }, 'Panel outline');
   }
 
   /** Every panel's id and frame, for the tool's handle overlay and hit-tests. */
@@ -7959,7 +8186,7 @@ export class PaintEngine {
       bytes: 64,
       undo: () => this.restoreStructure(before),
       redo: () => this.restoreStructure(after),
-    });
+    }, 'Group layer');
     this.layersChanged();
   }
 
@@ -8013,7 +8240,7 @@ export class PaintEngine {
       bytes: 64,
       undo: () => this.restoreStructure(before),
       redo: () => this.restoreStructure(after),
-    });
+    }, 'Group layers');
     this.layersChanged();
   }
 
@@ -8034,7 +8261,7 @@ export class PaintEngine {
       bytes: 64,
       undo: () => this.restoreStructure(before),
       redo: () => this.restoreStructure(after),
-    });
+    }, 'Ungroup');
     this.layersChanged();
   }
 
@@ -8060,7 +8287,7 @@ export class PaintEngine {
         if (upper.filters?.length) this.bakeSmartFilters(upper.id);
         if (below.filters?.length) this.bakeSmartFilters(below.id);
         this.mergeDown(id);
-      });
+      }, 'Merge down');
       return;
     }
     // Styles too (round 26): they are part of how each layer looks.
@@ -8069,7 +8296,7 @@ export class PaintEngine {
         if (upper.styles) this.bakeLayerStyles(upper.id);
         if (below.styles) this.bakeLayerStyles(below.id);
         this.mergeDown(id);
-      });
+      }, 'Merge down');
       return;
     }
     this.record('mergeDown', { id });
@@ -8164,7 +8391,7 @@ export class PaintEngine {
         this.activeLayerId = lower.id;
         this.layersChanged();
       },
-    });
+    }, 'Merge down');
     this.layersChanged();
   }
 
@@ -9077,6 +9304,52 @@ export class PaintEngine {
    * adjustment source) must not have. Off by default: sampling is the path
    * that breaks silently when it's wrong.
    */
+  // ── Artboards (v0.228.0; engine/artboards.ts) ──
+  // Document rectangles that export on their own. Kept here, not in a UI
+  // store, so canvas resize, image scale and undo move them with the pixels.
+  private artboards: Artboard[] = [];
+
+  /** The document's artboards (copies). */
+  artboardList(): Artboard[] {
+    return this.artboards.map((b) => ({ ...b }));
+  }
+
+  private artboardsChanged(): void {
+    this.options.onArtboardsChanged?.(this.artboardList());
+  }
+
+  /** Replace the artboards as one undo step (recorded for replay). */
+  setArtboards(next: readonly Artboard[], label = 'Artboards'): void {
+    const before = this.artboards;
+    const after = sanitizeArtboards(next);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.record('setArtboards', { boards: after });
+    this.artboards = after;
+    this.history.push({
+      bytes: 64 * (before.length + after.length + 1),
+      undo: () => {
+        this.artboards = before;
+        this.artboardsChanged();
+      },
+      redo: () => {
+        this.artboards = after;
+        this.artboardsChanged();
+      },
+    }, label);
+    this.artboardsChanged();
+  }
+
+  /** Restore a document's artboards (no undo step). */
+  loadArtboards(stored: unknown): void {
+    this.artboards = sanitizeArtboards(stored);
+    this.artboardsChanged();
+  }
+
+  /** Artboards in their stored form; undefined when there are none. */
+  artboardsForSave(): Artboard[] | undefined {
+    return this.artboards.length ? this.artboardList() : undefined;
+  }
+
   // ── Saved selections (v0.194.0; Photoshop's Select › Save / Load Selection) ──
   // Named binary masks kept with the document. `rle` caches the stored form
   // (cleared when a canvas change rewrites the mask).
@@ -9111,7 +9384,7 @@ export class PaintEngine {
         this.savedSelections = [...this.savedSelections, entry];
         this.savedSelectionsChanged();
       },
-    });
+    }, 'Save selection');
     this.savedSelectionsChanged();
     return 'ok';
   }
@@ -9134,7 +9407,7 @@ export class PaintEngine {
         this.savedSelections = this.savedSelections.filter((s) => s.id !== id);
         this.savedSelectionsChanged();
       },
-    });
+    }, 'Delete saved selection');
     this.savedSelectionsChanged();
   }
 
@@ -9167,7 +9440,7 @@ export class PaintEngine {
       this.selectionWorking = null;
       this.options.onSelectionChanged?.(false);
     }
-    this.pushSelectionHistory(before, this.snapshotMask());
+    this.pushSelectionHistory(before, this.snapshotMask(), 'Select');
     this.options.onNeedsRender?.();
     return true;
   }
@@ -9365,7 +9638,8 @@ export class PaintEngine {
       layer.animRole = s.animRole;
       const texts = normalizeTexts(s);
       if (texts) layer.texts = texts;
-      if (s.paths && s.paths.length > 0) layer.paths = s.paths;
+      // Any paths list, even an empty one: an empty vector layer stays one.
+      if (Array.isArray(s.paths)) layer.paths = s.paths;
       if (s.adjustmentKind) {
         layer.adjustmentKind = s.adjustmentKind;
         layer.adjustmentParams = s.adjustmentParams ?? defaultParams(s.adjustmentKind);
@@ -9645,7 +9919,7 @@ export class PaintEngine {
     gl.bindTexture(gl.TEXTURE_2D, null);
     // History undo/redo restores text-layer pixels here; the supersampled
     // display texture must regenerate so zoomed text isn't stale.
-    if (layer.texts) layer.displayScale = undefined;
+    if (layer.texts || layer.paths) layer.displayScale = undefined;
   }
 
   private emitLayers(): void {
@@ -9844,7 +10118,7 @@ export class PaintEngine {
       // Liquifying a text layer rasterizes it (one undo step with the warp).
       const rect = this.fullRect();
       const after = this.readLayerRegion(layer, rect);
-      this.pushRasterizingEntry(layer, rect, s.before, after);
+      this.pushRasterizingEntry(layer, rect, s.before, after, 'Liquify');
     }
     this.freeLiquifyTargets(s);
     this.contentChanged();
@@ -9910,7 +10184,7 @@ export class PaintEngine {
       const parentId = loc?.parent?.id ?? null;
       const index = loc ? loc.index + 1 : this.doc.layers.length;
       const container = this.containerOf(parentId);
-      if (!container) {
+      if (!container || !this.layerRoom()) {
         gl.deleteFramebuffer(originalFbo);
         gl.deleteTexture(originalTexture);
         return null;
@@ -9987,7 +10261,7 @@ export class PaintEngine {
           this.activeLayerId = newLayer.id;
           this.layersChanged();
         },
-      });
+      }, 'Adjustment');
       this.adjustState = null;
       this.gl.deleteFramebuffer(s.originalFbo);
       this.gl.deleteTexture(s.originalTexture);
@@ -10003,7 +10277,7 @@ export class PaintEngine {
       // Adjusting a text layer rasterizes it (one undo step with the edit).
       const rect = this.fullRect();
       const after = this.readLayerRegion(layer, rect);
-      this.pushRasterizingEntry(layer, rect, s.before, after);
+      this.pushRasterizingEntry(layer, rect, s.before, after, 'Adjustment');
     }
     this.gl.deleteFramebuffer(s.originalFbo);
     this.gl.deleteTexture(s.originalTexture);
@@ -10366,12 +10640,28 @@ export class PaintEngine {
       return f < 1 && treeAllowsLod(this.doc.layers) ? f : 1;
     }
     if (scale <= 1.25) return 1;
-    if (!flattenPaintLayers(this.doc.layers).some((l) => l.visible && isTextLayer(l))) return 1;
+    if (!flattenPaintLayers(this.doc.layers).some((l) => l.visible && isCrispObjectLayer(l))) return 1;
     const area = this.doc.width * this.doc.height;
     const budget = 512 * 1024 * 1024; // ~6 doc-buffers worth at the chosen ss
     let ss = Math.min(3, Math.ceil(scale - 1e-3));
     while (ss > 1 && 6 * ss * ss * area * 4 > budget) ss--;
     return ss;
+  }
+
+  /**
+   * An all-vector path layer drawn by the 2D canvas at `ss`× (fills and plain
+   * strokes, in order): its sharp display texture when zoomed in, the way a
+   * text layer gets one. Null when the canvas cannot be made.
+   */
+  private drawVectorLayer(layer: Layer, ss: number): HTMLCanvasElement | null {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(this.doc.width * ss));
+    canvas.height = Math.max(1, Math.round(this.doc.height * ss));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.scale(ss, ss);
+    drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? []);
+    return canvas;
   }
 
   /**
@@ -10389,12 +10679,18 @@ export class PaintEngine {
       }
     };
     for (const layer of flattenPaintLayers(this.doc.layers)) {
-      if (ss <= 1 || !isTextLayer(layer)) {
+      if (ss <= 1 || !isCrispObjectLayer(layer)) {
         drop(layer);
         continue;
       }
       if (layer.displayScale === ss && layer.displayTexture) continue;
-      const { canvas } = rasterizeTexts(layer.texts ?? [], this.doc.width, this.doc.height, ss);
+      const canvas = isTextLayer(layer)
+        ? rasterizeTexts(layer.texts ?? [], this.doc.width, this.doc.height, ss).canvas
+        : this.drawVectorLayer(layer, ss);
+      if (!canvas) {
+        drop(layer);
+        continue;
+      }
       if (!layer.displayTexture) layer.displayTexture = createTexture(gl, canvas.width, canvas.height);
       gl.bindTexture(gl.TEXTURE_2D, layer.displayTexture);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -10845,4 +11141,15 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number)
 /** A transform that leaves every pixel where it was. */
 function isIdentityTransform(t: DocTransform): boolean {
   return t.dx === 0 && t.dy === 0 && t.scale === 1 && t.rotation === 0 && (t.scaleY === undefined || t.scaleY === 1);
+}
+
+/**
+ * Layers redrawn sharp at the current zoom from their specs (a supersampled
+ * display texture): text, and path layers drawn entirely as vector — fills and
+ * plain strokes. A path with a brush stroke is pixels from the brush engine,
+ * so its layer keeps the plain texture.
+ */
+function isCrispObjectLayer(layer: Layer): boolean {
+  if (isTextLayer(layer)) return true;
+  return isPathLayer(layer) && (layer.paths ?? []).every(isVectorSpec);
 }

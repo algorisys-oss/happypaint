@@ -1,0 +1,273 @@
+import { linearStops, periodicStops } from './gradient';
+import {
+  segmentControls,
+  type PathFillStyle,
+  type PathGradient,
+  type PathSpec,
+  type PathStrokeStyle,
+  type StrokeCap,
+  type StrokeJoin,
+  type Subpath,
+} from '../stroke/bezier-path';
+
+/**
+ * vector-paths — exact ("plain") vector drawing of path specs, the first step
+ * of the vector port (docs/pro-vector-roadmap.md, rendering option C as the
+ * stopgap: a 2D canvas draws, the engine uploads).
+ *
+ * A path's anchors are already cubic Béziers, so a path converts one-to-one to
+ * canvas / SVG path commands: no flattening, exact curves, and the browser's
+ * own caps, joins, miters and dashes — the same rules as SVG and Illustrator.
+ * The same command list becomes the SVG `d` string, so drawing and SVG export
+ * share one source.
+ *
+ * Pure apart from the `PathSink` it draws into (a CanvasRenderingContext2D in
+ * the app, a recorder in tests).
+ */
+
+export const DEFAULT_CAP: StrokeCap = 'round';
+export const DEFAULT_JOIN: StrokeJoin = 'round';
+export const DEFAULT_MITER_LIMIT = 4;
+
+/** True for an exact vector stroke (not the textured brush). */
+export function isPlainStroke(s: PathStrokeStyle | undefined): boolean {
+  return !!s && s.kind === 'plain';
+}
+
+/** A spec that draws entirely as vector: its stroke (if any) is plain. A layer
+ *  of only these can be re-drawn sharp at any zoom. */
+export function isVectorSpec(spec: PathSpec): boolean {
+  return !spec.stroke || isPlainStroke(spec.stroke);
+}
+
+/** The subset of CanvasRenderingContext2D a path needs. */
+export interface PathSink {
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  bezierCurveTo(c1x: number, c1y: number, c2x: number, c2y: number, x: number, y: number): void;
+  closePath(): void;
+}
+
+/**
+ * Trace subpaths as path commands. A segment with no handles is a straight
+ * line; otherwise a cubic. A closed subpath also draws its closing segment
+ * (last → first, curved if either end has a handle), then closes, so the join
+ * at the first anchor is a real join, not two caps.
+ */
+export function traceSubpaths(sink: PathSink, subpaths: readonly Subpath[]): void {
+  for (const sub of subpaths) {
+    const a = sub.anchors;
+    if (a.length === 0) continue;
+    sink.moveTo(a[0].x, a[0].y);
+    const n = sub.closed ? a.length : a.length - 1;
+    for (let i = 0; i < n; i++) {
+      const from = a[i];
+      const to = a[(i + 1) % a.length];
+      const straight =
+        from.outX === undefined && from.outY === undefined && to.inX === undefined && to.inY === undefined;
+      if (straight) sink.lineTo(to.x, to.y);
+      else {
+        const [, c1, c2, p] = segmentControls(from, to);
+        sink.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, p.x, p.y);
+      }
+    }
+    if (sub.closed) sink.closePath();
+  }
+}
+
+/** Round to `digits` decimals and drop trailing zeros (SVG stays small). */
+const num = (v: number, digits: number): string => {
+  const r = Number(v.toFixed(digits));
+  return String(Object.is(r, -0) ? 0 : r);
+};
+
+/** Subpaths as an SVG path `d` string (the same commands `traceSubpaths` draws). */
+export function subpathsToSvgD(subpaths: readonly Subpath[], digits = 2): string {
+  const out: string[] = [];
+  const n = (v: number) => num(v, digits);
+  traceSubpaths(
+    {
+      moveTo: (x, y) => out.push(`M${n(x)} ${n(y)}`),
+      lineTo: (x, y) => out.push(`L${n(x)} ${n(y)}`),
+      bezierCurveTo: (a, b, c, d, x, y) => out.push(`C${n(a)} ${n(b)} ${n(c)} ${n(d)} ${n(x)} ${n(y)}`),
+      closePath: () => out.push('Z'),
+    },
+    subpaths,
+  );
+  return out.join(' ');
+}
+
+/**
+ * How far a plain stroke's paint can reach past the path's geometry: half the
+ * width, times the miter limit at sharp corners (SVG: a miter extends up to
+ * `miterLimit · width/2`), times √2 for square caps (the cap's corner).
+ */
+export function plainStrokePad(s: PathStrokeStyle): number {
+  const half = Math.max(0, s.size) / 2;
+  const join = s.join ?? DEFAULT_JOIN;
+  const miter = join === 'miter' ? Math.max(1, s.miterLimit ?? DEFAULT_MITER_LIMIT) : 1;
+  const cap = (s.cap ?? DEFAULT_CAP) === 'square' ? Math.SQRT2 : 1;
+  return half * Math.max(miter, cap);
+}
+
+/**
+ * A spec's paint bounds in document px, or null when it has no anchors. The
+ * box of the anchors and control points contains every cubic (the convex-hull
+ * property), so this never clips a curve; it can be a little loose, which only
+ * costs a few pixels of canvas. Padded by the stroke reach and 1px of
+ * antialiasing.
+ */
+export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width: number; height: number } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const add = (x: number, y: number) => {
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  };
+  for (const sub of spec.subpaths) {
+    for (const a of sub.anchors) {
+      add(a.x, a.y);
+      if (a.inX !== undefined || a.inY !== undefined) add(a.x + (a.inX ?? 0), a.y + (a.inY ?? 0));
+      if (a.outX !== undefined || a.outY !== undefined) add(a.x + (a.outX ?? 0), a.y + (a.outY ?? 0));
+    }
+  }
+  if (!(maxX >= minX)) return null;
+  const pad = (spec.stroke ? plainStrokePad(spec.stroke) : 0) + 1;
+  return { x: minX - pad, y: minY - pad, width: maxX - minX + 2 * pad, height: maxY - minY + 2 * pad };
+}
+
+/** CSS colour from straight RGB 0..1 (sRGB) and an alpha. */
+export function cssRgba(c: readonly [number, number, number], alpha = 1): string {
+  const b = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255);
+  return `rgba(${b(c[0])}, ${b(c[1])}, ${b(c[2])}, ${Math.min(1, Math.max(0, alpha))})`;
+}
+
+/** What `drawVectorSpecs` needs from a 2D context. */
+export interface VectorContext extends PathSink {
+  beginPath(): void;
+  fill(rule?: 'nonzero' | 'evenodd'): void;
+  stroke(): void;
+  setLineDash(segments: number[]): void;
+  fillStyle: string | CanvasGradient | CanvasPattern;
+  strokeStyle: string | CanvasGradient | CanvasPattern;
+  lineWidth: number;
+  lineCap: CanvasLineCap;
+  lineJoin: CanvasLineJoin;
+  miterLimit: number;
+  // Gradient fills need these; a context without them (a test fake) fills
+  // with the gradient's first colour instead.
+  save?(): void;
+  restore?(): void;
+  transform?(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  createLinearGradient?(x0: number, y0: number, x1: number, y1: number): CanvasGradient;
+  createRadialGradient?(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): CanvasGradient;
+  globalAlpha?: number;
+}
+
+/**
+ * Fill the current path with a gradient. The path was traced in document
+ * space; the gradient is made in its own space under its transform, which the
+ * canvas applies at fill time (the path is already fixed), so the gradient
+ * lands exactly as `PathGradient` defines it. False when the context cannot
+ * (no gradient support, or a flattened transform).
+ */
+function fillGradient(ctx: VectorContext, fill: PathFillStyle & { gradient: PathGradient }): boolean {
+  const g = fill.gradient;
+  const m = g.transform;
+  if (!ctx.save || !ctx.restore || !ctx.transform || !ctx.createLinearGradient || !ctx.createRadialGradient) return false;
+  if (Math.abs(m.a * m.d - m.b * m.c) < 1e-12) return false;
+  ctx.save();
+  ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+  // The canvas only pads: a repeating / reflecting gradient is drawn as
+  // PERIODS copies of its stops over a gradient stretched to match (linear:
+  // periods −half … half−1, so period 0 is the gradient itself; radial: out to
+  // the circle at t = PERIODS).
+  const periodic = g.spread === 'reflect' || g.spread === 'repeat';
+  const PERIODS = 32;
+  const half = PERIODS / 2;
+  const fx = g.kind === 'radial' ? (g.focal?.x ?? 0) : 0;
+  const fy = g.kind === 'radial' ? (g.focal?.y ?? 0) : 0;
+  const cg =
+    g.kind === 'linear'
+      ? periodic
+        ? ctx.createLinearGradient(-half, 0, half, 0)
+        : ctx.createLinearGradient(0, 0, 1, 0)
+      : // SVG's radial family: the circle at t is the unit circle scaled by t
+        // about the focal point f — centre f + t(c − f), radius t (c = 0).
+        // Stretched to t = PERIODS, the end circle is centre f(1 − P), radius P.
+        periodic
+        ? ctx.createRadialGradient(fx, fy, 0, fx * (1 - PERIODS), fy * (1 - PERIODS), PERIODS)
+        : ctx.createRadialGradient(fx, fy, 0, 0, 0, 1);
+  // For reflect, period 0 must be unflipped: an even count (half) before it
+  // keeps it so on the linear one.
+  let stops = linearStops(g.stops);
+  if (periodic) stops = periodicStops(stops, g.spread, PERIODS);
+  for (const s of stops) cg.addColorStop(Math.max(0, Math.min(1, s.offset)), cssRgba(s.color, s.opacity));
+  ctx.fillStyle = cg;
+  if (ctx.globalAlpha !== undefined) ctx.globalAlpha = ctx.globalAlpha * fill.opacity;
+  ctx.fill('evenodd');
+  ctx.restore();
+  return true;
+}
+
+/**
+ * Apply a plain stroke's style to a context. Dashes are validated the way SVG
+ * does: a negative or non-finite entry, or an all-zero pattern, means solid.
+ */
+export function applyStrokeStyle(ctx: VectorContext, s: PathStrokeStyle, color: string): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(0, s.size);
+  ctx.lineCap = s.cap ?? DEFAULT_CAP;
+  ctx.lineJoin = s.join ?? DEFAULT_JOIN;
+  ctx.miterLimit = Math.max(1, s.miterLimit ?? DEFAULT_MITER_LIMIT);
+  const dash = s.dash ?? [];
+  const valid = dash.length > 0 && dash.every((d) => Number.isFinite(d) && d >= 0) && dash.some((d) => d > 0);
+  ctx.setLineDash(valid ? dash : []);
+}
+
+/**
+ * Draw specs in order, each fill under its own stroke, in document px (the
+ * caller sets any scale / offset on the context first). Brush strokes are
+ * skipped: only the brush engine draws those. Fills use even-odd, as the
+ * engine's own fill does, so a nested subpath is a hole.
+ *
+ * `parts` limits what is drawn: 'stroke' is how the engine gets a plain
+ * stroke's coverage for a layer that also holds brush strokes.
+ */
+export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], parts: 'all' | 'stroke' = 'all'): void {
+  for (const spec of specs) {
+    if (parts === 'all' && spec.fill && spec.fill.opacity > 0) {
+      const closed = spec.subpaths.filter((s) => s.closed && s.anchors.length >= 3);
+      if (closed.length) {
+        ctx.beginPath();
+        traceSubpaths(ctx, closed);
+        const f = spec.fill;
+        if (!f.gradient || !fillGradient(ctx, { ...f, gradient: f.gradient })) {
+          ctx.fillStyle = cssRgba(f.color, f.opacity);
+          ctx.fill('evenodd');
+        }
+      }
+    }
+    const s = spec.stroke;
+    if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0) {
+      ctx.beginPath();
+      traceSubpaths(ctx, spec.subpaths);
+      applyStrokeStyle(ctx, s, parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(s.color, s.opacity));
+      ctx.stroke();
+    }
+  }
+}
+
+/** Dash presets for the UI, as multiples of the stroke width (so a dash stays
+ *  in proportion when the width changes). */
+export type DashPreset = 'solid' | 'dash' | 'dot';
+export function dashFor(preset: DashPreset, width: number): number[] | undefined {
+  const w = Math.max(0.5, width);
+  if (preset === 'dash') return [w * 3, w * 2];
+  if (preset === 'dot') return [w, w * 1.5];
+  return undefined;
+}

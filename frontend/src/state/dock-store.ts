@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js';
+import { createSignal, untrack } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { clampFloatSize, type Size } from '../utils/float-resize';
 import { colorState, setPickerPos } from './color-store';
@@ -27,7 +27,19 @@ import {
 
 // Order breaks ties when docked panels have no saved order: 'properties' right
 // after 'layers' puts it under Layers in the right dock, as in Photoshop.
-export const DOCK_PANEL_IDS = ['layers', 'properties', 'brush', 'library', 'reference', 'color', 'palettes', 'align', 'text'] as const;
+export const DOCK_PANEL_IDS = [
+  'layers',
+  'properties',
+  'brush',
+  'library',
+  'reference',
+  'color',
+  'palettes',
+  'align',
+  'text',
+  'navigator',
+  'history',
+] as const;
 export type DockPanelId = (typeof DOCK_PANEL_IDS)[number];
 export type DockSide = 'left' | 'right';
 
@@ -62,6 +74,9 @@ export interface Layout {
   align: Placement;
   properties: Placement;
   text: Placement;
+  /** Krita dockers (Pro workspace, phase 3): overview + undo history. */
+  navigator: Placement;
+  history: Placement;
   width: Record<DockSide, number>;
   /** Vertical order of panels within each side dock (top → bottom). */
   order: Record<DockSide, DockPanelId[]>;
@@ -116,6 +131,8 @@ export const FLOAT_RESIZE: Record<DockPanelId, { min: Size; axes: 'both' | 'x' }
   align: { min: { w: 200, h: 160 }, axes: 'both' },
   properties: { min: { w: 220, h: 160 }, axes: 'both' },
   text: { min: { w: 240, h: 160 }, axes: 'both' },
+  navigator: { min: { w: 180, h: 140 }, axes: 'both' },
+  history: { min: { w: 180, h: 160 }, axes: 'both' },
 };
 
 const DEFAULTS: Layout = {
@@ -128,12 +145,14 @@ const DEFAULTS: Layout = {
   align: { kind: 'home' }, // its floating window, until docked
   properties: { kind: 'dock', side: 'right' }, // under Layers, as in Photoshop (closed until used)
   text: { kind: 'home' }, // its floating window over the canvas, shown under the Text tool
+  navigator: { kind: 'home' }, // its floating window, until docked (Pro docks it)
+  history: { kind: 'home' }, // its floating window, until docked (Pro docks it)
   width: { left: DOCK_DEFAULT_W, right: DOCK_DEFAULT_W },
   order: { left: [], right: [] },
-  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1, properties: 1, text: 1 },
-  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false },
-  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false },
-  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false },
+  weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1, properties: 1, text: 1, navigator: 1, history: 1 },
+  collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
+  floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
+  open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
   toolsDock: 'left', // pinned as a rail by default (2026-10-10); null = floating
   tabbed: { left: false, right: false },
   activeTab: { left: null, right: null },
@@ -271,9 +290,15 @@ function load(): Layout {
 
 const [layout, setLayout] = createStore<Layout>(load());
 
+/** The stored form. A floating tool strip is written as 'float': `parseLayout`
+ *  reads a stored null as "never chosen" and docks it left. */
+function serializeLayout(l: Layout): string {
+  return JSON.stringify({ ...l, toolsDock: l.toolsDock ?? 'float' });
+}
+
 function persist(): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ ...layout, toolsDock: layout.toolsDock ?? 'float' }));
+    localStorage.setItem(KEY, serializeLayout(layout));
   } catch {
     // non-fatal — layout just won't survive the session
   }
@@ -555,7 +580,11 @@ export function panelOpenSaved(id: DockPanelId): boolean {
 }
 
 export function savePanelOpen(id: DockPanelId, open: boolean): void {
-  if (layout.open[id] === open) return;
+  // Untracked: the editor calls this from effects keyed on each panel's own
+  // open flag. A tracked read here made those effects ALSO depend on the
+  // layout, so replacing it (a workspace switch) re-ran them and wrote the
+  // old, closed flags straight back over the new layout's open ones.
+  if (untrack(() => layout.open[id]) === open) return;
   setLayout('open', id, open);
   persist();
 }
@@ -889,4 +918,31 @@ export function resetPanelLayout(): void {
   setLayout(structuredClone(DEFAULTS));
   persist();
   setPickerPos(null); // the color picker predates this store but is part of the layout
+}
+
+/**
+ * Workspaces (`state/workspace-store.ts`, docs/pro-workspace-spec.md): each
+ * workspace keeps its own copy of this layout. These three are the whole seam —
+ * the rest of the app keeps reading the one live layout above.
+ */
+
+/** A fresh copy of the built-in default layout (the Paint workspace's). */
+export function defaultPanelLayout(): Layout {
+  return structuredClone(DEFAULTS);
+}
+
+/** A detached copy of the live layout, safe to store and mutate. */
+export function snapshotPanelLayout(): Layout {
+  return parseLayout(serializeLayout(layout));
+}
+
+/**
+ * Replace the live layout with `l`, as a whole. It goes through `parseLayout`,
+ * so a stored snapshot from an older build is repaired the same way a reload
+ * would repair it, and through `reconcile`, because a plain `setLayout(obj)`
+ * MERGES — the previous workspace's float groups and sizes would survive.
+ */
+export function replacePanelLayout(l: Layout): void {
+  setLayout(reconcile(parseLayout(serializeLayout(l))));
+  persist();
 }

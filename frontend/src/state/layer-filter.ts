@@ -63,7 +63,7 @@ export function filterActive(f: LayerFilter): boolean {
 }
 
 const isText = (n: LayerMeta): boolean => !!n.texts?.length;
-const isPath = (n: LayerMeta): boolean => !!n.paths?.length;
+const isPath = (n: LayerMeta): boolean => !!n.paths; // a vector layer, even empty
 const isAdjustment = (n: LayerMeta): boolean => !!n.adjustmentKind;
 const isGroup = (n: LayerMeta): boolean => n.kind === 'group';
 

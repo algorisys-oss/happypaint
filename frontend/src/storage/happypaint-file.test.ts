@@ -293,6 +293,16 @@ describe('happypaint file round trip', () => {
     expect(out.meta.guides?.grid?.size).toBe(32);
   });
 
+  test('artboards ride along in the document meta (v0.228.0)', async () => {
+    const boards = [{ id: 'ab1', name: 'Home', x: 10, y: 20, width: 300, height: 200 }];
+    const out = await decodeHappyPaint(
+      await encodeHappyPaint({ ...meta(), artboards: boards }, [leaf('a')], null, '0.0.0-test'),
+    );
+    expect(out.meta.artboards).toEqual(boards);
+    const none = await decodeHappyPaint(await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'));
+    expect(none.meta.artboards).toBeUndefined();
+  });
+
   test('a document with no guides carries no guides key', async () => {
     const out = await decodeHappyPaint(
       await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'),

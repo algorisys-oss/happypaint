@@ -92,6 +92,7 @@ export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'
       animation: decoded.meta.animation,
       guides: decoded.meta.guides,
       savedSelections: decoded.meta.savedSelections,
+      artboards: decoded.meta.artboards,
       ...(decoded.meta.psd ? { psd: decoded.meta.psd } : {}),
       updatedAt: Date.now(),
       thumbnail: decoded.thumbnail,

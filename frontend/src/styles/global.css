@@ -2590,8 +2590,17 @@ select.toolbar__fill-select {
   background: var(--bg-elevated);
 }
 
+.brush-lib__search {
+  display: flex;
+  gap: 0.3rem;
+  align-items: center;
+}
+.brush-lib__manage.is-active {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
 .brush-lib__search-input {
   width: 100%;
+  min-width: 0;
   padding: 0.4rem 0.55rem;
   background: var(--bg);
   color: var(--fg);
@@ -4391,6 +4400,16 @@ select.toolbar__fill-select {
   box-shadow: none;
 }
 
+/* Docked, the brushes come first: a tighter pin, and the scope row's long
+   hint goes (its tooltip-free sentence wrapped to three lines at 320px). */
+.brush-lib--docked .brush-lib__pin {
+  gap: 0.4rem;
+  padding-bottom: 0.35rem;
+}
+.brush-lib--docked .brush-lib__scope-hint {
+  display: none;
+}
+
 /* Compact keeps the slide-in drawer — no tearing off. */
 @media (max-width: 900px) {
   .layer-panel__header--drag {
@@ -5428,6 +5447,12 @@ select.toolbar__fill-select {
   height: 1px;
   margin: 0.3rem 0.2rem;
   background: var(--border);
+}
+/* A quiet count after a menu item's label (the Path menu's symbol copies). */
+.layer-menu__hint {
+  margin-left: auto;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (pointer: coarse) {

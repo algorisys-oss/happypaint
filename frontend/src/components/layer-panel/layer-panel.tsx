@@ -1,3 +1,4 @@
+import { LockBadge } from '../licence-dialog/lock-badge';
 import type { Component, JSX } from 'solid-js';
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
@@ -42,6 +43,7 @@ import type { LayerMeta } from '../../state/document-store';
 import { flashNotice, isCompact, toggleLayersPanel } from '../../state/ui-store';
 import {
   addLayer,
+  createVectorLayer,
   clearLayer,
   deleteLayer,
   documentState,
@@ -938,8 +940,8 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
                 T
               </span>
             </Show>
-            <Show when={node().paths?.length}>
-              <span class="layer-row__text-badge" title="Vector path layer (editable)">
+            <Show when={node().paths}>
+              <span class="layer-row__text-badge" title="Vector layer (editable shapes)">
                 <Spline size={11} />
               </span>
             </Show>
@@ -1395,7 +1397,7 @@ const LayerMenu: Component = () => {
                       onSelect={() => rasterizeTextLayer(node().id)}
                     />
                   </Show>
-                  <Show when={node().paths?.length}>
+                  <Show when={node().paths}>
                     {/* The Pen's path menu, reachable without the Pen (round 21). */}
                     <MenuItem
                       icon={<Spline size={ICON} />}
@@ -1417,7 +1419,7 @@ const LayerMenu: Component = () => {
                     label={node().adjustmentKind ? 'Merge down (bake)' : 'Merge down'}
                     onSelect={() => {
                       if (node().texts?.length) flashNotice('Text layer rasterized on merge');
-                      else if (node().paths?.length) flashNotice('Path layer rasterized on merge');
+                      else if (node().paths) flashNotice('Vector layer rasterized on merge');
                       else if (node().adjustmentKind) flashNotice('Adjustment baked into the layer below');
                       mergeDown(node().id);
                     }}
@@ -1832,6 +1834,16 @@ const LayerPanel: Component = () => {
           </div>
           <button class="button button--icon" data-tip="Add layer" aria-label="Add layer" onClick={() => addLayer()}>
             <Plus size={ICON} />
+          </button>
+          <button
+            class="button button--icon has-lock"
+            data-tip="New vector layer — the Pen and Shape tools draw editable vector shapes on it"
+            aria-label="New vector layer"
+            data-testid="add-vector-layer"
+            onClick={() => createVectorLayer()}
+          >
+            <Spline size={ICON} />
+            <LockBadge feature="vector-layers" />
           </button>
           <button
             class="button button--icon panel-title__close"

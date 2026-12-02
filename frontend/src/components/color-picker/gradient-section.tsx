@@ -242,11 +242,11 @@ const GradientSection: Component = () => {
   return (
     <div class="grad-section" data-testid="gradient-section">
       <div class="color-picker__section">
-        {isFill() ? `Gradient fill · ${target().layerName}` : 'Gradient'}
+        {target().title}
       </div>
 
       <div class="grad-section__shapes" role="radiogroup" aria-label="Gradient shape">
-        <For each={GRADIENT_SHAPES}>
+        <For each={GRADIENT_SHAPES.filter((s) => !target().shapes || target().shapes!.includes(s))}>
           {(shape) => (
             <button
               class="grad-section__shape"

@@ -1,4 +1,4 @@
-import { createStore } from 'solid-js/store';
+import { createStore, reconcile } from 'solid-js/store';
 import type { HistoryStats } from '../engine/paint-engine';
 import { adjustmentsState, redoAdjustmentEdit, undoAdjustmentEdit } from './adjustments-store';
 
@@ -12,11 +12,23 @@ import { adjustmentsState, redoAdjustmentEdit, undoAdjustmentEdit } from './adju
 export interface HistoryHandler {
   undo(): void;
   redo(): void;
+  /** Undo (negative) or redo (positive) several steps at once. */
+  step?(steps: number): void;
 }
 
 const noStats: HistoryStats = { steps: 0, bytes: 0, memoryLimited: false };
 
-const [state, setState] = createStore({ canUndo: false, canRedo: false, stats: noStats });
+interface HistoryUi {
+  canUndo: boolean;
+  canRedo: boolean;
+  stats: HistoryStats;
+  /** Step names, oldest first; `redo[0]` is what Redo brings back next. */
+  labels: { undo: string[]; redo: string[] };
+}
+
+const noLabels = (): HistoryUi['labels'] => ({ undo: [], redo: [] });
+
+const [state, setState] = createStore<HistoryUi>({ canUndo: false, canRedo: false, stats: noStats, labels: noLabels() });
 
 export const historyState = state;
 
@@ -24,7 +36,10 @@ let handler: HistoryHandler | null = null;
 
 export function registerHistoryHandler(h: HistoryHandler | null): void {
   handler = h;
-  if (!h) setState({ canUndo: false, canRedo: false, stats: noStats });
+  if (!h) {
+    setState({ canUndo: false, canRedo: false, stats: noStats });
+    setState('labels', noLabels());
+  }
 }
 
 export function setHistoryAvailability(
@@ -33,6 +48,8 @@ export function setHistoryAvailability(
   stats: HistoryStats = noStats,
 ): void {
   setState({ canUndo, canRedo, stats });
+  // reconcile: one new step re-renders one row of the History panel, not all.
+  setState('labels', reconcile(stats.labels ?? noLabels()));
 }
 
 /**
@@ -59,4 +76,21 @@ export function undo(): void {
 export function redo(): void {
   if (redoAdjustmentEdit()) return;
   handler?.redo();
+}
+
+/**
+ * Go to a point in history: `index` counts undo steps from the start, so 0 is
+ * "before every kept step" and `labels.undo.length` is "now". Indexes past now
+ * redo. The Undo History panel's click (docs/pro-workspace-spec.md, phase 3).
+ * Refused while an adjustment panel is open: undo belongs to its edits then.
+ */
+export function goToHistoryStep(index: number): void {
+  if (adjustmentsState.activeKind !== null) return;
+  const delta = Math.trunc(index) - state.labels.undo.length;
+  if (!delta || !handler) return;
+  if (handler.step) {
+    handler.step(delta);
+    return;
+  }
+  for (let i = 0; i < Math.abs(delta); i += 1) (delta < 0 ? handler.undo : handler.redo)();
 }

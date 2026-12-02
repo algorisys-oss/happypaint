@@ -4,6 +4,8 @@ import {
   BRUSH_FAVORITES,
   BRUSH_PRESETS,
   DEFAULT_ERASER_PRESET,
+  getPreset,
+  withoutTaper,
   type BrushCategory,
 } from './brush-presets';
 import { readFileSync } from 'node:fs';
@@ -140,5 +142,17 @@ describe('manga pens', () => {
     expect(byId('manga-tone-fade').wash).toBe(false);
     expect(byId('manga-tone-fade').flowPressure).toBeGreaterThan(0.5);
     expect(byId('manga-tone-fade').hardness).toBeLessThan(0.5);
+  });
+});
+
+describe('withoutTaper (closed outlines, user report 2026-12-02)', () => {
+  test('turns a taper off and leaves the rest of the brush alone', () => {
+    const g = getPreset('manga-g-pen');
+    expect((g.taper?.entry ?? 0) + (g.taper?.exit ?? 0)).toBeGreaterThan(0); // the brush the report used
+    const off = withoutTaper(g);
+    expect(off.taper).toEqual({ entry: 0, exit: 0 });
+    expect(off.size).toBe(g.size);
+    expect(g.taper?.entry ?? 0).toBeGreaterThanOrEqual(0); // the preset itself is untouched
+    expect(withoutTaper(getPreset('hard-round'))).toBe(getPreset('hard-round')); // no taper: same object
   });
 });

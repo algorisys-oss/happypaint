@@ -238,6 +238,8 @@ export interface StoredDocMeta {
   psd?: StoredPsdDoc | null;
   /** Saved selections (v0.194.0): named binary masks as run lengths. */
   savedSelections?: StoredSavedSelection[];
+  /** Artboards (v0.228.0; engine/artboards.ts); additive, old builds ignore it. */
+  artboards?: import('../engine/artboards').Artboard[];
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */

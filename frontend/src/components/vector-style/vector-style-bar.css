@@ -1,0 +1,21 @@
+/* VectorStyleBar — the Pen's stroke / fill style in the options bar. */
+.vector-style__width {
+  width: 3.6em;
+}
+.vector-style__fill {
+  padding-inline: 0.45rem;
+  font-size: 0.74rem;
+}
+
+/* The Shape tool's "what a drag makes here" label: a vector layer reads in the
+   accent colour, so it is clear before the drag that the shape stays editable. */
+.vector-target {
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+.vector-target--vector {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}

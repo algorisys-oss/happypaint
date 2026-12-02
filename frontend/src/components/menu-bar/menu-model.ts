@@ -1,3 +1,6 @@
+import { featureLocked } from '../../state/features';
+import { artboardList, exportArtboards } from '../../state/artboard-store';
+import { importSvgFile } from '../../state/svg-import-action';
 import { type ActionId, formatCombo } from '../../input/keybindings';
 import { runAction } from '../../state/action-runner';
 import { combosFor, setSideSliders, setSideSlidersMode, settingsState } from '../../state/settings-store';
@@ -15,6 +18,8 @@ import {
   toggleProofBlackInk,
   toggleProofPaperWhite,
   togglePropertiesPanel,
+  toggleNavigatorPanel,
+  toggleHistoryPanel,
   toggleReference,
   toggleScrollbars,
   toggleSettings,
@@ -26,6 +31,7 @@ import {
 } from '../../state/ui-store';
 import { clearPressProfile, loadPressProfileFile, pressProfile } from '../../state/press-profile-store';
 import { toggleTextPanel, toolState } from '../../state/tool-store';
+import { vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
 import {
   guidesState,
   toggleGuidesEditing,
@@ -56,6 +62,7 @@ import {
 import {
   activeLayerClearBlock,
   addLayer,
+  createVectorLayer,
   addMask,
   clearLayer,
   deleteLayer,
@@ -79,7 +86,7 @@ import {
 import { canStyle, openLayerStyle } from '../../state/layer-style-store';
 import { animationState, setAnimationEnabled } from '../../state/animation-store';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../../state/recording-store';
-import { resetPanelLayout } from '../../state/dock-store';
+import { chooseWorkspace, listWorkspaceDefs, resetWorkspaceLayout, sideSlidersShown, workspace, workspaceBlockedReason, workspaceHides } from '../../state/workspace-store';
 import { isAboutOpen, openAbout } from '../about-dialog/about-dialog';
 import { isLicenceOpen, openLicence } from '../licence-dialog/licence-dialog';
 import { openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
@@ -170,6 +177,8 @@ const onActive = (fn: (id: string) => void) => () => {
 };
 
 const clearActiveLayer = () => {
+  // Select Shape with shapes picked: Clear deletes them (like the Delete key).
+  if (toolState.tool === 'vselect' && vectorSelection()) return vectorSelectionActions()?.remove();
   const block = activeLayerClearBlock();
   if (block) return flashNotice(block);
   const id = documentState.activeLayerId;
@@ -219,9 +228,17 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       item('Save As…', ctx.saveDocumentAs, { shortcut: key('ctrl+shift+s') }),
       ...(ctx.saveBook ? [item('Save book (every page)', ctx.saveBook)] : []),
       ...(ctx.openCloud ? [item('Google Drive…', ctx.openCloud)] : []),
-      item('Export… (PNG · JPEG · TIFF · PSD)', ctx.openExport),
+      item('Export… (PNG · JPEG · TIFF · PSD · SVG)', ctx.openExport),
+      ...(artboardList().length
+        ? [
+            item('Export artboards as PNG', () => void exportArtboards('png')),
+            item('Export artboards as JPEG', () => void exportArtboards('jpeg')),
+            item('Export artboards as SVG', () => void exportArtboards('svg')),
+          ]
+        : []),
       SEP,
       item('Insert image…', () => insertImageFile()),
+      item(featureLocked('svg-import') ? 'Import SVG as vector layer… (licence)' : 'Import SVG as vector layer…', () => importSvgFile()),
       item('Paste image from clipboard', () => pasteImageFromSystem()),
       ...(ctx.openCamera ? [item('Insert camera photo…', ctx.openCamera)] : []),
     ],
@@ -302,6 +319,8 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       header('Panels'),
       item('Layers', () => toggleLayersPanel(), { shortcut: keyFor('toggle-layers-panel'), checked: uiState.layersPanelOpen }),
       item('Properties', () => togglePropertiesPanel(), { checked: uiState.propertiesOpen }),
+      item('Navigator', () => toggleNavigatorPanel(), { checked: uiState.navigatorOpen }),
+      item('Undo history', () => toggleHistoryPanel(), { checked: uiState.historyOpen }),
       item('Brush settings', () => toggleBrushPanel(), {
         shortcut: keyFor('toggle-brush-panel'),
         checked: uiState.brushPanelOpen,
@@ -328,22 +347,34 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       item('Replays…', ctx.openReplays),
       SEP,
       header('Workspace'),
+      // One checked item per workspace (pro-workspace-spec). A workspace the
+      // window is too narrow for stays listed, greyed, with the reason.
+      ...listWorkspaceDefs().map((w) => {
+        const blocked = w.id === workspace() ? null : workspaceBlockedReason(w.id);
+        return item(`Workspace: ${w.label}${blocked ? ` — ${blocked.toLowerCase()}` : ''}`, () => chooseWorkspace(w.id), {
+          checked: workspace() === w.id,
+          disabled: !!blocked,
+        });
+      }),
       item('Zen mode (hide all chrome)', () => toggleChrome(), { shortcut: key('tab'), checked: uiState.chromeHidden }),
+      // The Pro workspace moves Size / Opacity into the options row, so the
+      // side-slider items have nothing to act on there.
       item('Size & opacity sliders', () => setSideSliders(!settingsState.sideSliders), {
-        checked: settingsState.sideSliders,
+        checked: sideSlidersShown(),
+        disabled: workspaceHides('sideSliders'),
       }),
       // Where the strip sits (round 27): one checked item per placement.
       ...SIDE_SLIDER_MODES.map((m) =>
         item(`Sliders: ${m.label.toLowerCase()}`, () => setSideSlidersMode(m.id), {
           checked: settingsState.sideSlidersMode === m.id,
-          disabled: !settingsState.sideSliders,
+          disabled: !sideSlidersShown(),
         }),
       ),
       item('Horizontal toolbar', () => toggleToolbarOrientation(), {
         checked: uiState.toolbar.orientation === 'horizontal',
       }),
       item('Reset panel layout', () => {
-        resetPanelLayout();
+        resetWorkspaceLayout();
         flashNotice('Panel layout reset');
       }),
       item(uiState.theme === 'dark' ? 'Light theme' : 'Dark theme', () => toggleTheme()),
@@ -370,6 +401,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       const isGroup = l?.kind === 'group';
       return [
         item('New layer', () => addLayer()),
+        item(featureLocked('vector-layers') ? 'New vector layer (licence)' : 'New vector layer', () => createVectorLayer()),
         item(isGroup ? 'Duplicate group' : 'Duplicate', onActive(duplicateLayer), { disabled: none }),
         item(isGroup ? 'Delete group' : 'Delete', onActive(deleteLayer), { disabled: none }),
         SEP,
@@ -397,7 +429,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
         item('Pattern', addPatternFillLayer),
         ...(l?.texts?.length
           ? [SEP, item('Convert to paint layer', onActive(rasterizeTextLayer))]
-          : l?.paths?.length
+          : l?.paths
             ? [SEP, item('Convert to paint layer', onActive(rasterizePathLayer))]
             : []),
       ];

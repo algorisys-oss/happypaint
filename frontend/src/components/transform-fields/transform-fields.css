@@ -1,0 +1,79 @@
+/* Shared by the Transform & Align panel and Pro's options bar. */
+.transform-field__name {
+  width: 1em;
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  text-align: center;
+}
+.transform-field__unit {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  font-size: 0.68rem;
+}
+
+/* 3×3 reference-point grid. `all: unset` first: the global button rules
+   (padding, radius, active ring) would turn nine dots into nine buttons. */
+.ref-point {
+  display: grid;
+  grid-template-columns: repeat(3, 7px);
+  grid-auto-rows: 7px;
+  gap: 3px;
+  padding: 3px;
+  flex-shrink: 0;
+}
+.ref-point__dot {
+  all: unset;
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--fg-muted);
+  border-radius: 1px;
+  cursor: pointer;
+}
+.ref-point__dot:hover {
+  border-color: var(--fg);
+}
+.ref-point__dot.is-on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.ref-point__dot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* Coarse pointers: dots big enough to hit with a finger or pen. */
+@media (pointer: coarse) {
+  .ref-point {
+    grid-template-columns: repeat(3, 12px);
+    grid-auto-rows: 12px;
+    gap: 5px;
+  }
+  .ref-point__dot {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+/* Options-bar row (Pro, Move tool). */
+.transform-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.transform-bar__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.75rem;
+}
+.transform-bar__field input {
+  width: 58px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.transform-bar__field input:disabled {
+  opacity: 0.45;
+}

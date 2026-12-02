@@ -1,3 +1,4 @@
+import { requireFeature } from './features';
 import type { SmartFilter } from '../engine/layer';
 import type { LookPatch } from '../engine/paint-engine';
 import type { GlobalLight, LayerStyles } from '../engine/styles/layer-styles';
@@ -128,6 +129,8 @@ export interface DocumentHandler {
   stayOnDocument(): void;
   /** Encode the live document to a .psd Blob (layers, groups, blend modes, masks). */
   exportPsd(): Promise<Blob | null>;
+  /** The drawing as SVG: vector layers as paths, the rest as pixels. */
+  exportSvg(): Promise<Blob | null>;
   /** Create a new text (vector/object) layer with one object; returns its id. */
   createTextLayer(spec: TextSpec): string | null;
   /** Append a text object to an existing text layer. */
@@ -142,9 +145,17 @@ export interface DocumentHandler {
   rasterizeTextLayer(id: string): void;
   /** Create a new vector path (object) layer with one path; returns its id. */
   createPathLayer(spec: PathSpec, name?: string): string | null;
+  /** A new, empty vector layer (Layers ▸ New vector layer). */
+  createVectorLayer(): string | null;
+  /** Restack objects of a vector layer; the selection's new indexes, or null. */
+  arrangePathObjects(id: string, indices: readonly number[], dir: 'front' | 'forward' | 'backward' | 'back'): number[] | null;
   createPanelGrid(rows: number, cols: number, gutter?: number): string[];
   /** Append a path object to an existing path layer. */
   addPathObject(id: string, spec: PathSpec): void;
+  /** Many at once: one re-render, one undo step (SVG import). */
+  addPathObjects(id: string, specs: readonly PathSpec[]): void;
+  replacePathObjects(id: string, indices: readonly number[], specs: readonly PathSpec[], at: 'front' | 'back'): number[] | null;
+  setPathObjects(id: string, specs: readonly PathSpec[]): boolean;
   /** Replace one path object on a layer and re-rasterize. */
   updatePathObject(id: string, index: number, spec: PathSpec): void;
   /** Remove one path object from a layer. */
@@ -156,7 +167,7 @@ export interface DocumentHandler {
   /** Re-rasterize one path object live (no history) during a drag. */
   previewPathObject(id: string, index: number, spec: PathSpec): void;
   /** Commit a path drag-edit (one undo entry). */
-  commitPathEdit(id: string, index: number): void;
+  commitPathEdit(id: string, index: number | readonly number[]): void;
   /** Abandon a path drag-edit, restoring the pre-drag state. */
   cancelPathEdit(id: string): void;
   /** Merge all visible layers into a new layer on top (originals kept); returns its id. */
@@ -384,7 +395,7 @@ export function activeLayerClearBlock(): string | null {
   if (meta.kind === 'group') return 'Select a layer to clear, not a group';
   if (meta.locked) return 'Layer is locked';
   if (meta.texts && meta.texts.length > 0) return 'Convert text layer to a paint layer first';
-  if (meta.paths && meta.paths.length > 0) return 'Convert path layer to a paint layer first';
+  if (meta.paths) return 'Vector layer: pick shapes with Select Shape (A), then Delete — or convert it to a paint layer to clear pixels';
   return null;
 }
 
@@ -434,6 +445,7 @@ export const stayOnDocument = (): void => handler?.stayOnDocument();
 
 export const exportPsd = (): Promise<Blob | null> =>
   handler?.exportPsd() ?? Promise.resolve(null);
+export const exportSvg = (): Promise<Blob | null> => handler?.exportSvg() ?? Promise.resolve(null);
 export const resizeCanvas = (
   width: number, height: number, dx: number, dy: number,
   extend?: [number, number, number, number] | null,
@@ -460,11 +472,19 @@ export const textLayerAt = (p: { x: number; y: number }) => handler?.textLayerAt
 export const rasterizeTextLayer = (id: string): void => handler?.rasterizeTextLayer(id);
 export const createPathLayer = (spec: PathSpec, name?: string): string | null =>
   handler?.createPathLayer(spec, name) ?? null;
+export const createVectorLayer = (): string | null =>
+  requireFeature('vector-layers') ? (handler?.createVectorLayer() ?? null) : null;
+export const arrangePathObjects = (id: string, indices: readonly number[], dir: 'front' | 'forward' | 'backward' | 'back'): number[] | null =>
+  handler?.arrangePathObjects(id, indices, dir) ?? null;
 /** Lay out a grid of panel groups over the page (docs/manga-spec.md P6). */
 export const createPanelGrid = (rows: number, cols: number, gutter?: number): string[] =>
   handler?.createPanelGrid(rows, cols, gutter) ?? [];
 export const addPathObject = (id: string, spec: PathSpec): void =>
   handler?.addPathObject(id, spec);
+export const addPathObjects = (id: string, specs: readonly PathSpec[]): void => handler?.addPathObjects(id, specs);
+export const setPathObjects = (id: string, specs: readonly PathSpec[]): boolean => handler?.setPathObjects(id, specs) ?? false;
+export const replacePathObjects = (id: string, indices: readonly number[], specs: readonly PathSpec[], at: 'front' | 'back'): number[] | null =>
+  handler?.replacePathObjects(id, indices, specs, at) ?? null;
 export const updatePathObject = (id: string, index: number, spec: PathSpec): void =>
   handler?.updatePathObject(id, index, spec);
 export const removePathObject = (id: string, index: number): void =>
@@ -473,7 +493,7 @@ export const rasterizePathLayer = (id: string): void => handler?.rasterizePathLa
 export const beginPathEdit = (id: string): void => handler?.beginPathEdit(id);
 export const previewPathObject = (id: string, index: number, spec: PathSpec): void =>
   handler?.previewPathObject(id, index, spec);
-export const commitPathEdit = (id: string, index: number): void => handler?.commitPathEdit(id, index);
+export const commitPathEdit = (id: string, index: number | readonly number[]): void => handler?.commitPathEdit(id, index);
 export const cancelPathEdit = (id: string): void => handler?.cancelPathEdit(id);
 export const stampVisible = (): string | null => handler?.stampVisible() ?? null;
 export const flattenImage = (): string | null => handler?.flattenImage() ?? null;

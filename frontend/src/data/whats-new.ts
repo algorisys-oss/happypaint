@@ -23,6 +23,244 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.228.1',
+    date: '2026-12-02',
+    title: 'Vector tools come with a licence',
+    items: [
+      'The new vector tools — vector layers, Select Shape, Pathfinder, symbols, type on a path and artboards — are part of a happypaint licence (Help ▸ Licence). They show a small lock until one is entered.',
+      'Painting, text, the Pen and everything you already used stay free, up to 5 layers in a drawing. Drawings always open, save and export, whatever is in them.',
+    ],
+  },
+  {
+    version: '0.228.0',
+    date: '2026-12-02',
+    title: 'Artboards',
+    items: [
+      'Lay out several designs in one drawing with the Artboard tool (Shift+C): social posts, screen sizes or icons side by side, from presets or drawn by hand.',
+      'Moving an artboard takes its shapes and text along, and Export saves each artboard as its own PNG, JPEG or SVG.',
+    ],
+  },
+  {
+    version: '0.227.0',
+    date: '2026-12-02',
+    title: 'Symbols',
+    items: [
+      'Turn shapes into a symbol (Path ▾ ▸ New Symbol) and place as many copies as you like, each moved, sized and turned on its own.',
+      'Change one copy, then Redefine Symbol: every other copy updates to match, staying where it is.',
+    ],
+  },
+  {
+    version: '0.226.0',
+    date: '2026-12-02',
+    title: 'Type on a path',
+    items: [
+      'Put text along any shape: select it with Select Shape, then Path ▾ ▸ Type on Path, and type. The letters follow the curve and stay editable.',
+      'Drag the round marker to slide the text along the path; the Text panel can flip it to the other side or release it back to a plain line.',
+    ],
+  },
+  {
+    version: '0.225.2',
+    date: '2026-12-02',
+    title: 'More of SVG gradients',
+    items: [
+      'SVG import and export keep a radial gradient’s focal point and repeating or mirrored gradients, matching what browsers show.',
+    ],
+  },
+  {
+    version: '0.225.1',
+    date: '2026-12-02',
+    title: 'Outline Stroke keeps corners and dashes',
+    items: [
+      'Outline Stroke now keeps miter and bevel corners and turns a dashed line into one filled piece per dash.',
+    ],
+  },
+  {
+    version: '0.225.0',
+    date: '2026-12-02',
+    title: 'Shape Builder',
+    items: [
+      'Select shapes and press Shift+M: drag across the pieces their outlines make to merge them, Alt+drag to delete pieces, or click one to separate it.',
+    ],
+  },
+  {
+    version: '0.224.4',
+    date: '2026-12-02',
+    title: 'Much faster vector layers',
+    items: [
+      'Editing a vector layer with many shapes is up to 60× faster: moving one of 200 shapes went from over a second to about 17 ms, so drags stay smooth.',
+    ],
+  },
+  {
+    version: '0.224.3',
+    date: '2026-12-02',
+    title: 'A Vector shapes chapter in the manual',
+    items: [
+      'The user guide has a Vector shapes section: layers, stroke and fill, gradients, points, Pathfinder, offset, copy and paste, SVG.',
+      'Fixed: the screenshots in the in-app user guide did not load, and its Documents link jumped to the wrong section.',
+    ],
+  },
+  {
+    version: '0.224.2',
+    date: '2026-12-02',
+    title: 'Offset, outline and align shapes',
+    items: [
+      'Select Shape: Path ▾ has Offset Path… (grow or shrink a shape into a new one) and Outline Stroke (a stroke becomes a filled shape).',
+      'The Transform & Align panel aligns and distributes selected shapes, not just layers.',
+    ],
+  },
+  {
+    version: '0.224.1',
+    date: '2026-12-02',
+    title: 'Edit shape gradients',
+    items: [
+      'Select Shape: Colours… opens a shape’s gradient in the Colour panel — add stops, drag midpoints, use presets, Reverse.',
+    ],
+  },
+  {
+    version: '0.224.0',
+    date: '2026-12-02',
+    title: 'Pathfinder',
+    items: [
+      'Select two or more shapes and combine them: Unite, Minus Front, Intersect, Exclude or Divide.',
+      'Curves stay editable curves, and the result keeps the right colour and place in the stack.',
+    ],
+  },
+  {
+    version: '0.223.1',
+    date: '2026-12-02',
+    title: 'Copy, paste and duplicate shapes',
+    items: [
+      'Select Shape: Ctrl/⌘+C, X and V copy, cut and paste shapes; Ctrl/⌘+J duplicates them; Alt+drag drags off a copy.',
+      'Edit ▸ Clear deletes the selected shapes, like Delete. On a vector layer the hint now points to Select Shape.',
+    ],
+  },
+  {
+    version: '0.223.0',
+    date: '2026-12-02',
+    title: 'Gradient fills for shapes',
+    items: [
+      'Select Shape: the new Fill picker gives shapes a linear or radial gradient, foreground → background.',
+      'Aim gradient: drag across the shape to set where it starts and ends, or drag its ends. It follows the shape when you scale or rotate it.',
+      'SVG export writes real gradients, and SVG import now reads them (they used to come in black).',
+    ],
+  },
+  {
+    version: '0.222.1',
+    date: '2026-12-02',
+    title: 'Edit a shape’s points',
+    items: [
+      'Select Shape: double-click a shape (or press Enter) to show its points, then drag points and curve handles to reshape it.',
+      'Alt+click a point for corner ⇄ smooth, Alt+click the outline to add a point, Ctrl/⌘+click to delete one. On a tablet, the Edit picker does the same with a tap.',
+    ],
+  },
+  {
+    version: '0.222.0',
+    date: '2026-12-02',
+    title: 'Import SVG',
+    items: [
+      'File ▸ Import SVG as vector layer…: bring in drawings from Illustrator, Inkscape or Figma as editable shapes on a new vector layer.',
+      'Paths, rectangles, circles, polygons, groups and transforms come in with their fill and stroke, ready for Select Shape and the Pen.',
+    ],
+  },
+  {
+    version: '0.221.2',
+    date: '2026-12-02',
+    title: 'Scale and rotate selected shapes',
+    items: [
+      'Select Shape: drag a corner or edge handle to scale the selected shapes (Shift keeps proportions, Alt scales from the centre).',
+      'Drag the round knob above them to rotate (Shift snaps to 15°). Shapes stay exact, and line widths and dashes scale too.',
+    ],
+  },
+  {
+    version: '0.221.1',
+    date: '2026-12-02',
+    title: 'Marquee and Arrange for shapes',
+    items: [
+      'Select Shape: drag on empty canvas to select every shape the box touches.',
+      'Arrange buttons bring the selected shapes to the front, forward, backward or to the back.',
+      'With a Plain line on a vector layer, the Shape tool hides the brush controls it does not use.',
+    ],
+  },
+  {
+    version: '0.221.0',
+    date: '2026-12-02',
+    title: 'Export to SVG',
+    items: [
+      'File ▸ Export… → SVG: vector shapes drawn with Plain strokes and fills arrive in Illustrator, Inkscape or Figma as real, editable shapes.',
+      'Painted layers come along as pictures, and layer names, groups, opacity, blend modes, masks and hidden layers are kept.',
+    ],
+  },
+  {
+    version: '0.220.0',
+    date: '2026-12-02',
+    title: 'Select Shape tool',
+    items: [
+      'New Select Shape tool (A, the arrow in the tool strip) for vector layers: click a shape to select it, Shift-click to add more, and drag to move them.',
+      'With shapes selected, the options bar changes their stroke, Recolour paints them in your colours, the bucket turns their fill on or off, and Delete removes them.',
+      'The status bar now names every tool (Pen, Shape, Text, Liquify and others showed an internal name).',
+    ],
+  },
+  {
+    version: '0.219.0',
+    date: '2026-12-02',
+    title: 'Vector layers',
+    items: [
+      'New vector layer: the curve button beside + in the Layers panel, or Layer ▸ New vector layer. It holds editable shapes instead of pixels, the way a text layer holds text.',
+      'The Shape tool draws editable vector shapes on a vector layer, with the stroke and fill controls in the options bar, and still paints on a paint layer. The options bar says which one you are on.',
+      'Reshape a vector shape afterwards with the Pen. Deleting the last shape keeps the layer ready for more.',
+    ],
+  },
+  {
+    version: '0.218.0',
+    date: '2026-12-02',
+    title: 'Plain vector lines for Pen shapes',
+    items: [
+      'Pen shapes can now have a plain vector outline instead of a brush stroke: choose Stroke: Plain in the Pen options, then set the width, the line ends, the corners and dashes.',
+      'Plain lines stay sharp however far you zoom in.',
+      'Fill a shape with the background colour (Fill: BG) for a two-colour shape: outline in the foreground, fill in the background.',
+    ],
+  },
+  {
+    version: '0.217.1',
+    date: '2026-12-02',
+    title: 'Clean circles and rectangles with tapering brushes',
+    items: [
+      'Fixed: a circle or rectangle drawn with a tapering brush such as G-pen had a notch where the outline started and ended. Closed shapes now keep an even line all the way round; lines still taper.',
+    ],
+  },
+  {
+    version: '0.217.0',
+    date: '2026-12-02',
+    title: 'Navigator and Undo History',
+    items: [
+      'Navigator panel: the whole drawing small, with the part on screen outlined. Press or drag on it to move there; zoom and fit buttons sit below it.',
+      'Undo History panel: every undo step by name. Click one to go back to it, and click a dimmed step to go forward again.',
+      'Both open from View ▸ Panels in any workspace. Pro docks them on the right, folded until you open them.',
+      'Docked Brushes put the brushes first: Save, Export, Capture and Import fold behind the ⋯ beside the search box.',
+    ],
+  },
+  {
+    version: '0.216.1',
+    date: '2026-12-02',
+    title: 'Exact numbers, and sums in the fields',
+    items: [
+      'Pro workspace: with the Move tool, X, Y, W, H and the angle sit in the options bar, so you can type exact values without opening a panel.',
+      'A 3×3 reference point picks which point X and Y measure: a corner, an edge middle or the centre. Resizing keeps that point in place, so the centre grows a shape evenly on every side.',
+      'Number fields take sums: *2 doubles, 50% halves, 120+16 adds. This works in the Transform fields and in Pro’s Size and Opacity boxes.',
+    ],
+  },
+  {
+    version: '0.216.0',
+    date: '2026-12-02',
+    title: 'A Pro workspace, laid out like Krita',
+    items: [
+      'New Pro workspace: Colour, Brushes and Layers stay docked on the right, and the tools are on the left. Switch between Paint and Pro at the right of the status bar, or in View ▸ Workspace.',
+      'In Pro, brush Size and Opacity are in the options bar. Drag across a box to set it, or click it to type an exact value.',
+      'Each workspace remembers its own panel arrangement, and Reset panel layout resets only the one you are in.',
+      'Pro needs a window at least 1024px wide. If the window gets narrower, the app switches to Paint and returns to Pro when there is room again.',
+    ],
+  },
+  {
     version: '0.215.15',
     date: '2026-12-01',
     title: 'Smoother text, and undo that sticks',

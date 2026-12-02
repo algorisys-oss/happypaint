@@ -1,0 +1,68 @@
+/* Krita-style slider-spinboxes (Pro workspace options row). The bar fill is
+   the value; the text sits on top of it. Global button/input rules are not
+   inherited: the control is a div, and the input is sized explicitly. */
+.opt-spins {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.opt-spin {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 132px;
+  height: 24px;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 4px);
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--accent) 35%, transparent) var(--fill, 0%),
+    var(--bg) var(--fill, 0%)
+  );
+  color: var(--fg);
+  font-size: 0.78rem;
+  line-height: 1;
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+  box-sizing: border-box;
+}
+.opt-spin:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.opt-spin__label {
+  color: var(--fg-muted);
+}
+.opt-spin__value {
+  font-variant-numeric: tabular-nums;
+}
+.opt-spin__unit {
+  margin-left: 0.15rem;
+  color: var(--fg-muted);
+}
+
+.opt-spin--editing {
+  cursor: text;
+  background: var(--bg);
+  border-color: var(--accent);
+}
+.opt-spin__input {
+  width: 56px;
+  min-width: 0;
+  height: 20px;
+  padding: 0 0.25rem;
+  border: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.opt-spin__input:focus {
+  outline: none;
+}

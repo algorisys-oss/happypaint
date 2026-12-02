@@ -33,6 +33,32 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.228.1](0.228.1.md) — Vector tools come with a licence
+- [0.228.0](0.228.0.md) — Artboards
+- [0.227.0](0.227.0.md) — Symbols
+- [0.226.0](0.226.0.md) — Type on a path
+- [0.225.2](0.225.2.md) — More of SVG gradients
+- [0.225.1](0.225.1.md) — Outline Stroke keeps corners and dashes
+- [0.225.0](0.225.0.md) — Shape Builder
+- [0.224.4](0.224.4.md) — Much faster vector layers
+- [0.224.3](0.224.3.md) — A Vector shapes chapter in the manual
+- [0.224.2](0.224.2.md) — Offset, outline and align shapes
+- [0.224.1](0.224.1.md) — Edit shape gradients
+- [0.224.0](0.224.0.md) — Pathfinder
+- [0.223.1](0.223.1.md) — Copy, paste and duplicate shapes
+- [0.223.0](0.223.0.md) — Gradient fills for shapes
+- [0.222.1](0.222.1.md) — Edit a shape's points
+- [0.222.0](0.222.0.md) — Import SVG
+- [0.221.2](0.221.2.md) — Scale and rotate selected shapes
+- [0.221.1](0.221.1.md) — Marquee and Arrange for shapes
+- [0.221.0](0.221.0.md) — Export to SVG
+- [0.220.0](0.220.0.md) — Select Shape tool
+- [0.219.0](0.219.0.md) — Vector layers
+- [0.218.0](0.218.0.md) — Plain vector lines for Pen shapes
+- [0.217.1](0.217.1.md) — Clean circles and rectangles with tapering brushes
+- [0.217.0](0.217.0.md) — Navigator and Undo History
+- [0.216.1](0.216.1.md) — Exact numbers, and sums in the fields
+- [0.216.0](0.216.0.md) — A Pro workspace, laid out like Krita
 - [0.215.15](0.215.15.md) — Smoother text, and undo that sticks
 - [0.215.14](0.215.14.md) — New drawing fits on one screen
 - [0.215.13](0.215.13.md) — Faster painting over idle layers

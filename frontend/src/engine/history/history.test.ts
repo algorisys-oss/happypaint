@@ -264,3 +264,49 @@ describe('History with entries whose size is known later (deferred snapshots)', 
     expect(h.bytes).toBe(90);
   });
 });
+
+describe('step names (the Undo History panel)', () => {
+  test('each step keeps its name; undo moves it to the redo list', () => {
+    const h = new History();
+    h.push(entry(), 'Brush stroke');
+    h.push(entry(), 'New layer');
+    h.push(entry());
+    expect(h.labels()).toEqual({ undo: ['Brush stroke', 'New layer', 'Edit'], redo: [] });
+    h.undo();
+    h.undo();
+    // redo lists the next Redo first.
+    expect(h.labels()).toEqual({ undo: ['Brush stroke'], redo: ['New layer', 'Edit'] });
+    h.redo();
+    expect(h.labels()).toEqual({ undo: ['Brush stroke', 'New layer'], redo: ['Edit'] });
+  });
+
+  test('a new step drops the redo names, as it drops the redo steps', () => {
+    const h = new History();
+    h.push(entry(), 'A');
+    h.push(entry(), 'B');
+    h.undo();
+    h.push(entry(), 'C');
+    expect(h.labels()).toEqual({ undo: ['A', 'C'], redo: [] });
+  });
+
+  test('a transaction is one step: its own name, else its first child\'s', () => {
+    const h = new History();
+    h.transact(() => {
+      h.push(entry(), 'Delete layer');
+      h.push(entry(), 'Delete layer');
+    });
+    h.transact(() => {
+      h.push(entry(), 'Merge down');
+      h.transact(() => h.push(entry(), 'inner'), 'ignored: nested');
+    }, 'Merge visible');
+    expect(h.labels().undo).toEqual(['Delete layer', 'Merge visible']);
+  });
+
+  test('evicted steps take their names with them', () => {
+    const h = new History(undefined, Infinity, 2);
+    h.push(entry(), 'A');
+    h.push(entry(), 'B');
+    h.push(entry(), 'C');
+    expect(h.labels().undo).toEqual(['B', 'C']);
+  });
+});

@@ -20,6 +20,11 @@ import type { DocTransform } from '../../engine/paint-engine';
  * about its centre, as the rotate handle does; editing X/Y only moves it.
  * Mirroring (a negative scale) is Flip's job and survives a resize.
  *
+ * **Reference point** (Pro workspace phase 2, the 3×3 grid of Illustrator and
+ * yappydraw): which point of those bounds X/Y measure — a corner, an edge
+ * middle or the centre — and therefore which point stays put when W/H
+ * change. The default is the top-left, which is everything above.
+ *
  * Pure (no DOM/GL), like `transform-drag.ts` — see `transform-numeric.test.ts`.
  */
 
@@ -32,10 +37,21 @@ export interface TransformFields {
   angle: number;
 }
 
-/** Axis-aligned top-left of the transformed box. */
-function aabbMin(b: RectLike, t: DocTransform, doc: Size): Point {
+/** A point of a box as fractions of its size: (0,0) top-left … (1,1) bottom-right. */
+export interface RefPoint {
+  fx: 0 | 0.5 | 1;
+  fy: 0 | 0.5 | 1;
+}
+export const REF_TOP_LEFT: RefPoint = { fx: 0, fy: 0 };
+
+/** The reference point of the transformed box's axis-aligned bounds. */
+function aabbPoint(b: RectLike, t: DocTransform, doc: Size, ref: RefPoint): Point {
   const cs = boundsCorners(b).map((p) => applyDocTransform(p, t, doc));
-  return { x: Math.min(...cs.map((p) => p.x)), y: Math.min(...cs.map((p) => p.y)) };
+  const xs = cs.map((p) => p.x);
+  const ys = cs.map((p) => p.y);
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  return { x: minX + ref.fx * (Math.max(...xs) - minX), y: minY + ref.fy * (Math.max(...ys) - minY) };
 }
 
 /** Radians → degrees in (−180, 180]. */
@@ -47,10 +63,10 @@ function toDegrees(rad: number): number {
 }
 
 /** Read the panel's values off a live transform. */
-export function readTransformFields(b: RectLike, t: DocTransform, doc: Size): TransformFields {
+export function readTransformFields(b: RectLike, t: DocTransform, doc: Size, ref: RefPoint = REF_TOP_LEFT): TransformFields {
   const n = normT(t);
-  const min = aabbMin(b, n, doc);
-  return { x: min.x, y: min.y, w: Math.abs(n.scale) * b.width, h: Math.abs(n.scaleY) * b.height, angle: toDegrees(n.rotation) };
+  const at = aabbPoint(b, n, doc, ref);
+  return { x: at.x, y: at.y, w: Math.abs(n.scale) * b.width, h: Math.abs(n.scaleY) * b.height, angle: toDegrees(n.rotation) };
 }
 
 /**
@@ -64,6 +80,7 @@ export function applyTransformFields(
   doc: Size,
   patch: Partial<TransformFields>,
   lockAspect: boolean,
+  ref: RefPoint = REF_TOP_LEFT,
 ): Required<DocTransform> {
   const t0 = normT(t);
   if (!(b.width > 0 && b.height > 0)) return t0;
@@ -89,9 +106,10 @@ export function applyTransformFields(
   const m = applyM(sx, sy, rotation, cb.x - C.x, cb.y - C.y);
   const out = { scale: sx, scaleY: sy, rotation, dx: q.x - C.x - m.x, dy: q.y - C.y - m.y };
 
-  // …then a resize puts the top-left back where it was, and X/Y go where typed.
-  const now = aabbMin(b, out, doc);
-  const before = aabbMin(b, t0, doc);
+  // …then a resize puts the reference point back where it was, and X/Y go
+  // where typed.
+  const now = aabbPoint(b, out, doc, ref);
+  const before = aabbPoint(b, t0, doc, ref);
   const resized = hasW || hasH;
   const wantX = given(patch.x) ? patch.x : resized ? before.x : now.x;
   const wantY = given(patch.y) ? patch.y : resized ? before.y : now.y;

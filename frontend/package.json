@@ -1,6 +1,6 @@
 {
   "name": "happypaint-frontend",
-  "version": "0.215.15",
+  "version": "0.228.1",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "scripts": {
@@ -17,6 +17,7 @@
     "gifenc": "1.0.3",
     "lucide-solid": "1.18.0",
     "mp4-muxer": "5.2.2",
+    "polygon-clipping": "0.15.7",
     "solid-js": "1.9.13"
   },
   "devDependencies": {

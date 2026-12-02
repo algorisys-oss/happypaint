@@ -347,10 +347,13 @@ describe('review fixes', () => {
     expect(alpha.api.stroke([[1, 1]])).toBe(true);
   });
 
-  test('empty texts/paths lists are paint layers, as in the engine', () => {
-    const { api } = fakeEngine({ layersMeta: () => [layer('L1', { texts: [], paths: [] } as never)] });
+  test('an empty texts list is paint; an empty paths list is a vector layer, as in the engine', () => {
+    const { api } = fakeEngine({ layersMeta: () => [layer('L1', { texts: [] } as never)] });
     expect(api.doc().layers[0].kind).toBe('layer');
     expect(api.stroke([[1, 1]])).toBe(true);
+    // A new vector layer starts empty and stays a vector layer (v0.219.0).
+    const v = fakeEngine({ layersMeta: () => [layer('V1', { paths: [] } as never)] });
+    expect(v.api.doc().layers[0].kind).toBe('path');
   });
 
   test('simulatePressure tapers a two-point line', () => {

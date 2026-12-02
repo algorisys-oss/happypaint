@@ -21,7 +21,7 @@ import { togglePalettes } from '../../state/ui-store';
 import { toolState } from '../../state/tool-store';
 import GradientSection from './gradient-section';
 import MixSection from './mix-section';
-import { activeGradientFillId } from '../../state/gradient-target';
+import { activeGradientFillId, selectedShapeGradient } from '../../state/gradient-target';
 
 /**
  * ColorPicker — switchable HSV pickers (Square SV+hue, hue Wheel, Sliders) plus
@@ -289,7 +289,7 @@ const ColorPicker: Component = () => {
       {/* The Gradient tool's options live here, not in another panel (round 25):
           shown first while that tool is active, gone the moment you switch —
           and whenever a Gradient fill layer is selected, which it then edits. */}
-      <Show when={toolState.tool === 'gradient' || activeGradientFillId() !== null}>
+      <Show when={toolState.tool === 'gradient' || activeGradientFillId() !== null || selectedShapeGradient() !== null}>
         <GradientSection />
       </Show>
       <Show when={pickerTarget() !== 'fg'}>

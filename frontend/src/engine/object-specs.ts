@@ -22,7 +22,8 @@
  */
 
 import { scaleRunSizes, type TextSpec } from './text/text-renderer';
-import type { PathSpec } from './stroke/bezier-path';
+import { composeAffine, type PathSpec } from './stroke/bezier-path';
+import { cloneTextPath } from './text/text-on-path';
 
 /** The object-spec fields of a layer node — the shape every carrier sees. */
 export interface ObjectSpecs {
@@ -68,9 +69,13 @@ export function cloneObjectSpecs(node: Partial<ObjectSpecs>): ObjectSpecs {
   return out;
 }
 
-/** Deep copy of one text object (`runs` is the only nested array). */
+/** Deep copy of one text object (`runs` and a type-on-path path are nested). */
 export function cloneTextSpec(spec: TextSpec): TextSpec {
-  return { ...spec, ...(spec.runs ? { runs: spec.runs.map((r) => ({ ...r })) } : {}) };
+  return {
+    ...spec,
+    ...(spec.runs ? { runs: spec.runs.map((r) => ({ ...r })) } : {}),
+    ...(spec.onPath ? { onPath: cloneTextPath(spec.onPath) } : {}),
+  };
 }
 
 /** Deep copy of one path object (subpaths → anchors, plus the colour tuples). */
@@ -79,13 +84,22 @@ export function clonePathSpec(spec: PathSpec): PathSpec {
     subpaths: spec.subpaths.map((s) => ({ closed: s.closed, anchors: s.anchors.map((a) => ({ ...a })) })),
   };
   if (spec.stroke) out.stroke = { ...spec.stroke, color: [...spec.stroke.color] };
-  if (spec.fill) out.fill = { ...spec.fill, color: [...spec.fill.color] };
+  if (spec.fill) {
+    out.fill = { ...spec.fill, color: [...spec.fill.color] };
+    const g = spec.fill.gradient;
+    if (g) {
+      out.fill.gradient = { ...g, transform: { ...g.transform }, stops: g.stops.map((s) => ({ ...s, color: [...s.color] })) };
+      if (g.focal) out.fill.gradient.focal = { ...g.focal };
+    }
+  }
+  if (spec.symbol) out.symbol = { ...spec.symbol, transform: { ...spec.symbol.transform } };
   return out;
 }
 
-/** True when the node is an object layer of any kind (has a non-empty spec list). */
+/** True when the node is an object layer of any kind: text with specs, or a
+ *  vector layer (a paths list, even an empty one). */
 export function hasObjectSpecs(node: Partial<ObjectSpecs>): boolean {
-  return !!node.texts?.length || !!node.paths?.length;
+  return !!node.texts?.length || Array.isArray(node.paths);
 }
 
 /**
@@ -127,6 +141,10 @@ export function translateObjectSpecs(specs: ObjectSpecs, dx: number, dy: number)
           a.y += dy;
         }
       }
+      // Gradient and symbol placements are document-space maps: they move too.
+      const g = copy.fill?.gradient;
+      if (g) g.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, g.transform);
+      if (copy.symbol) copy.symbol.transform = composeAffine({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, copy.symbol.transform);
       return copy;
     });
   }
@@ -177,6 +195,10 @@ export function scaleObjectSpecs(specs: ObjectSpecs, sx: number, sy: number): Ob
         }
       }
       if (copy.stroke) copy.stroke.size *= sy;
+      const m = { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 };
+      const g = copy.fill?.gradient;
+      if (g) g.transform = composeAffine(m, g.transform);
+      if (copy.symbol) copy.symbol.transform = composeAffine(m, copy.symbol.transform);
       return copy;
     });
   }

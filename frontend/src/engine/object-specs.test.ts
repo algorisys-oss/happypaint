@@ -144,9 +144,10 @@ describe('cloneObjectSpecs', () => {
 });
 
 describe('hasObjectSpecs', () => {
-  test('true only when a spec list is non-empty', () => {
+  test('text needs a spec; a paths list, even empty, is a vector layer (v0.219.0)', () => {
     expect(hasObjectSpecs({})).toBe(false);
-    expect(hasObjectSpecs({ texts: [], paths: [] })).toBe(false);
+    expect(hasObjectSpecs({ texts: [] })).toBe(false);
+    expect(hasObjectSpecs({ paths: [] })).toBe(true);
     expect(hasObjectSpecs({ texts: [text()] })).toBe(true);
     expect(hasObjectSpecs({ paths: [path()] })).toBe(true);
   });

@@ -8,6 +8,7 @@ import Notice from './components/notice/notice';
 import WhatsNewDialog from './components/whats-new-dialog/whats-new-dialog';
 import AboutDialog from './components/about-dialog/about-dialog';
 import LicenceDialog from './components/licence-dialog/licence-dialog';
+import LockedPrompt from './components/licence-dialog/locked-prompt';
 import { StorageWarning } from './components/storage-warning/storage-warning';
 import DesktopUpdate from './components/desktop-update/desktop-update';
 import { initLicence } from './state/licence-store';
@@ -136,6 +137,8 @@ const App: ParentComponent = (props) => {
       {/* Licence activation + status, with the online/offline indicator.
           Self-gated, same reason as About. */}
       <LicenceDialog />
+      {/* A licensed feature used without a licence (state/features.ts). */}
+      <LockedPrompt />
       {/* Drawings database fell back to memory (storage/idb-open.ts): say so
           on every route. Self-gated. */}
       <StorageWarning />

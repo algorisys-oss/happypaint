@@ -218,7 +218,10 @@ export function isTextLayer(node: LayerNode): boolean {
 
 /** True ⇒ a vector path (object) layer (has at least one path object). */
 export function isPathLayer(node: LayerNode): boolean {
-  return node.kind === 'layer' && !!(node as Layer).paths && (node as Layer).paths!.length > 0;
+  // A vector layer is one with a paths list — even an empty one: a new vector
+  // layer starts empty, and deleting its last shape keeps it a vector layer
+  // (v0.219.0; before, "path layer" meant at least one path).
+  return node.kind === 'layer' && Array.isArray((node as Layer).paths);
 }
 
 /** True ⇒ a non-destructive adjustment layer (composites a filter over layers below).

@@ -49,6 +49,7 @@ export async function exportBook(
         animation: meta.animation,
         guides: meta.guides,
         savedSelections: meta.savedSelections,
+        artboards: meta.artboards,
         psd: meta.psd ?? undefined,
         updatedAt: meta.updatedAt,
       },
