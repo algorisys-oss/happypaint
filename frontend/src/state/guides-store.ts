@@ -6,6 +6,7 @@ import {
   guideIntersectsDoc,
   makeGuide,
   normalizeGuideAngle,
+  reframeGuide,
 } from './guide-lines';
 
 /**
@@ -364,6 +365,22 @@ export function pruneGuidesOutside(width: number, height: number): void {
     const kept = ls.filter((l) => guideIntersectsDoc(l, width, height));
     return kept.length === ls.length ? ls : kept;
   });
+}
+
+/**
+ * The guide lines' side of a canvas reframe (Canvas Size, Crop, Trim, Image
+ * Size). The engine calls this once per operation and runs `forward` /
+ * `backward` inside its own undo step, so the guides move with the artwork and
+ * come back with it. Guides that end up off the new canvas are kept: undo
+ * needs them, and the prune-on-drag rule still removes them if touched.
+ */
+export function reframeGuides(sx: number, sy: number, dx: number, dy: number): { forward(): void; backward(): void } {
+  const before = snapshotLines();
+  const after = before.map((l) => reframeGuide(l, sx, sy, dx, dy));
+  return {
+    forward: () => setState('lines', after.map((l) => ({ ...l }))),
+    backward: () => setState('lines', before.map((l) => ({ ...l }))),
+  };
 }
 
 // ── Rulers, units, guide snapping ──

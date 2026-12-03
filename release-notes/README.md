@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.228.3](0.228.3.md) — Light lines stay light
+- [0.228.2](0.228.2.md) — Guides stay on the artwork
 - [0.228.1](0.228.1.md) — Vector tools come with a licence
 - [0.228.0](0.228.0.md) — Artboards
 - [0.227.0](0.227.0.md) — Symbols

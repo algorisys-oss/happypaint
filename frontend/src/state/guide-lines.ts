@@ -40,6 +40,17 @@ export function makeGuide(x: number, y: number, angle: number): GuideLine {
   return { id: crypto.randomUUID(), x, y, angle: normalizeGuideAngle(angle) };
 }
 
+/**
+ * A guide after the canvas is reframed: `x' = x·sx + dx`, `y' = y·sy + dy`
+ * (Canvas Size / Crop shift, Image Size scales). Under a non-uniform scale the
+ * direction stretches too, so a diagonal guide stays on the same artwork.
+ */
+export function reframeGuide(g: GuideLine, sx: number, sy: number, dx: number, dy: number): GuideLine {
+  const d = guideDirection(g.angle);
+  const angle = sx === sy ? g.angle : normalizeGuideAngle(Math.atan2(d.y * sy, d.x * sx));
+  return { ...g, x: g.x * sx + dx, y: g.y * sy + dy, angle };
+}
+
 /** Unit vector along the guide. */
 export function guideDirection(angle: number): Pt {
   return { x: Math.cos(angle), y: Math.sin(angle) };

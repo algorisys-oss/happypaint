@@ -37,6 +37,7 @@ import {
   beginGuideEdit,
   commitGuideEdit,
   pruneGuidesOutside,
+  reframeGuides,
   removeGuide,
   registerGuideHistory,
   setGuideAngle,
@@ -284,6 +285,7 @@ import {
   zoomAt,
 } from '../../state/viewport-store';
 import { documentToScreen, screenToDocument } from '../../utils/coords';
+import { addPressureSample, newPressureProfile, pathPressures, type PressureProfile } from '../../engine/stroke/pressure-profile';
 import { holdDragShape, moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
 import { dragShape } from '../../engine/stroke/shape-tool';
 import { shapeContains, translateShape } from '../../engine/stroke/quick-shape';
@@ -1037,6 +1039,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       // The layer limit without a licence (state/features.ts).
       canAddLayers: (adding, current) => requireLayerRoom(current, adding),
+      // Guide lines move with the artwork on Canvas Size / Crop / Image Size.
+      onReframe: (sx, sy, dx, dy) => (guidesState.lines.length ? reframeGuides(sx, sy, dx, dy) : undefined),
       onArtboardsChanged: (boards) => {
         setArtboardList(boards);
         markDirty();
@@ -3977,6 +3981,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           sym: ReturnType<typeof strokeSymmetry>;
         };
     let shapePts: { x: number; y: number }[] = [];
+    // The freehand stroke's pressure by arc length, so QuickShape and the Hard
+    // perspective line re-draw at the hand's pressure, not full (round 45).
+    // Null for the Shape tool, which has no stroke to copy.
+    let shapePressure: PressureProfile | null = null;
+    const notePressure = (x: number, y: number, pressure: number) => {
+      if (shapePressure) addPressureSample(shapePressure, x, y, pressure);
+    };
+    const startPressure = (x: number, y: number, pressure: number) => {
+      shapePressure = newPressureProfile();
+      addPressureSample(shapePressure, x, y, pressure);
+    };
     // Idle is judged from the moves' own timestamps, so a long frame mid-stroke
     // can't pass for a hold (see input/idle-hold.ts).
     const shapeHold = createIdleHold(HOLD_MS, () => fireQuickShape());
@@ -4036,6 +4051,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       shapeHoldDrag = null;
       shapeDragAt = null;
       shapePts = [];
+      shapePressure = null;
       shapeCtx = null;
       shapeLastClient = null;
       shapeDrag = null;
@@ -4061,18 +4077,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      *  (fresh each call — cancels any in-progress stroke first). */
     const restrokePath = (path: { x: number; y: number }[], ctx: ShapeCtx, closed = false) => {
       if (path.length < 2) return;
-      const rest = path.slice(1).map((p) => ({ x: p.x, y: p.y, pressure: 1 }));
+      // The hand's pressure at the same fraction of the length (full for the
+      // Shape tool, which has no freehand stroke behind it).
+      const pr = pathPressures(path, shapePressure);
+      const rest = path.slice(1).map((p, i) => ({ x: p.x, y: p.y, pressure: pr[i + 1] }));
       if (ctx.kind === 'brush') {
         engine.cancelStroke();
         // A closed outline starts and ends at the same point: a tapering brush
         // (G-pen) thinned both ends there and left a notch in the circle's
         // edge and the rectangle's corner. A loop has no ends to taper.
         const eb = closed ? withoutTaper(ctx.eb) : ctx.eb;
-        engine.beginStroke({ ...path[0], pressure: 1 }, eb, ctx.color, ctx.erase, ctx.sym);
+        engine.beginStroke({ ...path[0], pressure: pr[0] }, eb, ctx.color, ctx.erase, ctx.sym);
         engine.continueStroke(rest);
       } else {
         engine.cancelSmudge();
-        engine.beginSmudge({ ...path[0], pressure: 1 }, ctx.size, ctx.opacity, ctx.color, ctx.sym, ctx.wet, undefined, ctx.dab);
+        engine.beginSmudge({ ...path[0], pressure: pr[0] }, ctx.size, ctx.opacity, ctx.color, ctx.sym, ctx.wet, undefined, ctx.dab);
         engine.continueSmudge(rest);
       }
     };
@@ -7613,6 +7632,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             lastShift = e.shiftKey;
             shapeCtx = { kind: 'smudge', size: smSize, opacity: strength, color: null, dab, sym };
             shapePts = [p];
+            startPressure(fp.x, fp.y, fp.pressure);
             armShapeHold();
           }
           markDirty();
@@ -7707,6 +7727,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             lastShift = e.shiftKey;
             shapeCtx = { kind: 'smudge', size: eb.size, opacity: wetStrength, color: wetColor, wet, sym };
             shapePts = [p];
+            startPressure(fp.x, fp.y, fp.pressure);
             armShapeHold();
           }
           markDirty();
@@ -7747,6 +7768,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           resetShapeState();
           lastShift = e.shiftKey;
           shapeCtx = { kind: 'brush', eb, color, erase: tool === 'eraser', sym };
+          startPressure(fp.x, fp.y, fp.pressure);
           if (hardPerspActive()) {
             // Hard perspective: drive a re-aimable preview (restroked each move),
             // committed on release — no freehand snap, no QuickShape hold. Fish-eye
@@ -7977,6 +7999,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           engine.continueSmudge(
             (events.length > 0 ? events : [e]).map((ev) => {
               const fp = toDocPoint(ev.clientX, ev.clientY, ev.timeStamp, ev.pressure, ev.tiltX, ev.tiltY, ev.twist);
+              notePressure(fp.x, fp.y, fp.pressure);
               const p = snapping ? applySnap({ x: fp.x, y: fp.y }) : fp;
               return { x: p.x, y: p.y, pressure: fp.pressure };
             }),
@@ -7999,6 +8022,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         // Hard perspective: re-aim the preview (line, or fish-eye arc) and
         // re-stroke it live; nothing commits until release.
+        // The hand's pressure is recorded all along, so the re-stroked line
+        // keeps it (round 45: Hard snap drew everything at full pressure).
+        if ((perspArc || perspLine) && shapeCtx) {
+          const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+          for (const ev of evs.length ? evs : [e]) {
+            const sp = toDocPoint(ev.clientX, ev.clientY, ev.timeStamp, ev.pressure, ev.tiltX, ev.tiltY, ev.twist);
+            notePressure(sp.x, sp.y, sp.pressure);
+          }
+        }
         if (perspArc && shapeCtx) {
           const cur = toDocRaw(e.clientX, e.clientY);
           const curve = pickFisheyeCurve(perspArc.origin, cur);
@@ -8020,6 +8052,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.continueStroke(
           (events.length > 0 ? events : [e]).map((ev) => {
             const sp = toDocPoint(ev.clientX, ev.clientY, ev.timeStamp, ev.pressure, ev.tiltX, ev.tiltY, ev.twist);
+            notePressure(sp.x, sp.y, sp.pressure);
             if (snapping) {
               const s = applySnap({ x: sp.x, y: sp.y });
               sp.x = s.x;
@@ -8905,15 +8938,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     onCleanup(() => registerActionRunner(null));
 
     // ── Keyboard navigation ──
+    /** Shortcuts that only move the view, so they work with an adjustment open. */
+    const VIEW_ONLY_ACTIONS = new Set<string>(['zoom-in', 'zoom-out', 'zoom-fit', 'zoom-100', 'rotate-left', 'rotate-right', 'rotate-reset']);
     const onKeyDown = (e: KeyboardEvent) => {
       // Ctrl/Cmd with = - 0 is the browser's page zoom, and what tablet
       // express keys send. Never let it through — it scales the whole app —
       // and drive the canvas with it instead, unless something below owns the
-      // keyboard (typing, Settings, an adjustment), where it is just blocked.
+      // keyboard (typing, Settings), where it is just blocked. An open
+      // adjustment does not: zooming in to judge the effect is the point
+      // (round 45; Photoshop zooms inside its adjustment dialogs too).
       const pageZoom = browserZoomAction(e);
       if (pageZoom) {
         e.preventDefault();
-        if (!isTextEntryTarget(e.target) && !uiState.settingsOpen && !adjustmentsState.activeKind) {
+        if (!isTextEntryTarget(e.target) && !uiState.settingsOpen) {
           runRegistryAction(pageZoom, e);
         }
         return;
@@ -8936,8 +8973,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       // An open adjustment session owns Enter/Esc (Apply/Cancel) and shouldn't
-      // let tool/nav shortcuts fire underneath its panel.
-      if (adjustmentsState.activeKind) return;
+      // let tool shortcuts fire underneath its panel. Moving the view is
+      // allowed — zoom, rotate, Space-pan — since it changes nothing in the
+      // drawing and is how you check the effect up close (round 45).
+      if (adjustmentsState.activeKind) {
+        if (e.code === 'Space' || e.key === ' ') {
+          if (!e.repeat) setSpacePan(true);
+          e.preventDefault();
+          return;
+        }
+        const viewAction = actionForEvent(e);
+        if (viewAction && VIEW_ONLY_ACTIONS.has(viewAction) && runRegistryAction(viewAction, e)) e.preventDefault();
+        return;
+      }
       // Shift/Alt pressed mid-transform-drag: re-apply straight away — the
       // pointer is usually standing still, so no move event is coming to do it.
       if (lastDragDoc && (e.key === 'Shift' || e.key === 'Alt')) {

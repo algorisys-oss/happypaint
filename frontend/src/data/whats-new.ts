@@ -23,6 +23,23 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.228.3',
+    date: '2026-12-03',
+    title: 'Light lines stay light',
+    items: [
+      'Perspective Hard snap and draw-and-hold shapes (QuickShape) now keep your pen pressure: a light sketch line snaps to a light line instead of a bold one.',
+      'You can zoom and pan while a filter or adjustment panel is open, to judge the effect up close: Ctrl + = / − / 0, your tablet’s zoom keys, Ctrl+wheel and Space-drag.',
+    ],
+  },
+  {
+    version: '0.228.2',
+    date: '2026-12-03',
+    title: 'Guides stay on the artwork',
+    items: [
+      'Guide lines now move with your drawing when you change the canvas size, crop or trim, and scale with it on Image Size. One undo puts them back.',
+    ],
+  },
+  {
     version: '0.228.1',
     date: '2026-12-02',
     title: 'Vector tools come with a licence',

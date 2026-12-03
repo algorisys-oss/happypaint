@@ -8,6 +8,7 @@ import {
   guidesState,
   moveGuide,
   registerGuideHistory,
+  reframeGuides,
   removeGuide,
   resetGuides,
   withGuideHistory,
@@ -127,5 +128,27 @@ describe('without a registered history', () => {
     registerGuideHistory(null);
     expect(() => withGuideHistory(() => addGuide(1, 2, 0))).not.toThrow();
     expect(guidesState.lines).toHaveLength(1);
+  });
+});
+
+describe('reframeGuides (canvas size / image size)', () => {
+  test('shift moves every guide, backward restores it', () => {
+    addGuide(10, 20, 0);
+    addGuide(30, 40, Math.PI / 2);
+    const r = reframeGuides(1, 1, 100, -5);
+    r.forward();
+    expect(guidesState.lines.map((l) => [l.x, l.y])).toEqual([[110, 15], [130, 35]]);
+    r.backward();
+    expect(guidesState.lines.map((l) => [l.x, l.y])).toEqual([[10, 20], [30, 40]]);
+    r.forward(); // redo is repeatable
+    expect(guidesState.lines[0].x).toBe(110);
+  });
+
+  test('a non-uniform scale keeps a diagonal guide on the same artwork', () => {
+    addGuide(0, 0, Math.PI / 4); // through (0,0) and (10,10)
+    reframeGuides(2, 1, 0, 0).forward();
+    const g = guidesState.lines[0];
+    // (10,10) is now (20,10): the guide must pass through it.
+    expect(Math.abs(Math.tan(g.angle) - 0.5)).toBeLessThan(1e-9);
   });
 });

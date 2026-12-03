@@ -334,6 +334,13 @@ export interface PaintEngineOptions {
    * layer limit without a licence). Absent = always.
    */
   canAddLayers?: (adding: number, current: number) => boolean;
+  /**
+   * The canvas is being reframed: document point p becomes
+   * `(p.x·sx + dx, p.y·sy + dy)` (Canvas Size / Crop shift, Image Size
+   * scales). Host-held document-space state (the guide lines) returns how to
+   * move itself; the engine runs it inside the same undo step.
+   */
+  onReframe?: (sx: number, sy: number, dx: number, dy: number) => { forward(): void; backward(): void } | void;
   /** Called when the document's pixel dimensions change (canvas resize). */
   onDocSizeChanged?: (width: number, height: number) => void;
 }
@@ -6915,12 +6922,14 @@ export class PaintEngine {
     // Artboards move with the content too.
     const boardsBefore = this.artboards;
     const boardsAfter = shiftArtboards(boardsBefore, dx, dy);
+    const host = this.options.onReframe?.(1, 1, dx, dy) || null;
     const forward = () => {
       apply(nw, nh, dx, dy, dx, dy, extend);
       this.savedSelections = savedAfter;
       this.savedSelectionsChanged();
       this.artboards = boardsAfter;
       this.artboardsChanged();
+      host?.forward();
     };
     const backward = () => {
       apply(ow, oh, 0, 0, 0, 0);
@@ -6928,6 +6937,7 @@ export class PaintEngine {
       this.savedSelectionsChanged();
       this.artboards = boardsBefore;
       this.artboardsChanged();
+      host?.backward();
     };
 
     forward();
@@ -7105,6 +7115,7 @@ export class PaintEngine {
 
     const boardsBefore = this.artboards;
     const boardsAfter = scaleArtboards(boardsBefore, nw / ow, nh / oh);
+    const host = this.options.onReframe?.(nw / ow, nh / oh, 0, 0) || null;
     const finish = (tw: number, th: number) => {
       this.doc.width = tw;
       this.doc.height = th;
@@ -7114,6 +7125,8 @@ export class PaintEngine {
       this.savedSelectionsChanged();
       this.artboards = tw === nw && th === nh ? boardsAfter : boardsBefore;
       this.artboardsChanged();
+      if (tw === nw && th === nh) host?.forward();
+      else host?.backward();
     };
 
     const forward = () => {
