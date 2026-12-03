@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { PathSpec } from './stroke/bezier-path';
+import { affinePathSpec, type PathSpec } from './stroke/bezier-path';
 import type { TextSpec } from './text/text-renderer';
 import {
   clearObjectSpecs,
@@ -272,5 +272,15 @@ describe('scaleObjectSpecs', () => {
     scaleObjectSpecs(specs, 2, 3);
     expect(specs.texts![0].x).toBe(10);
     expect(specs.paths![0].subpaths[0].anchors[0].x).toBe(10);
+  });
+});
+
+describe('shape id survives clones and transforms', () => {
+  test('clone, translate, scale and affine keep PathSpec.id', () => {
+    const p = { ...path(), id: 'keep-me' };
+    expect(clonePathSpec(p).id).toBe('keep-me');
+    expect(translateObjectSpecs({ paths: [p] }, 5, 5).paths![0].id).toBe('keep-me');
+    expect(scaleObjectSpecs({ paths: [p] }, 2, 2).paths![0].id).toBe('keep-me');
+    expect(affinePathSpec(clonePathSpec(p), { a: 1, b: 0, c: 0, d: 1, e: 3, f: 4 }).id).toBe('keep-me');
   });
 });

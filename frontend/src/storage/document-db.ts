@@ -240,6 +240,8 @@ export interface StoredDocMeta {
   savedSelections?: StoredSavedSelection[];
   /** Artboards (v0.228.0; engine/artboards.ts); additive, old builds ignore it. */
   artboards?: import('../engine/artboards').Artboard[];
+  /** Symbol library (v0.228.7; engine/vector/symbol-library.ts); additive. */
+  symbols?: import('../engine/vector/symbol-library').SymbolDef[];
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */

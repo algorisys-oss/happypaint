@@ -3,6 +3,9 @@ import Plus from 'lucide-solid/icons/plus';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Maximize from 'lucide-solid/icons/maximize';
 import Download from 'lucide-solid/icons/download';
+import Copy from 'lucide-solid/icons/copy';
+import ChevronLeft from 'lucide-solid/icons/chevron-left';
+import ChevronRight from 'lucide-solid/icons/chevron-right';
 import { ARTBOARD_PRESETS } from '../../engine/artboards';
 import './artboard-options.css';
 import {
@@ -10,6 +13,8 @@ import {
   artboardList,
   artboardMovesArt,
   exportArtboards,
+  ARTBOARD_SCALES,
+  type ArtboardFormat,
   selectedArtboard,
   setArtboardMovesArt,
 } from '../../state/artboard-store';
@@ -22,7 +27,8 @@ const ICON = 16;
  * canvas, and export every board as files.
  */
 export const ArtboardOptions: Component = () => {
-  const [format, setFormat] = createSignal<'png' | 'jpeg' | 'svg'>('png');
+  const [format, setFormat] = createSignal<ArtboardFormat>('png');
+  const [scale, setScale] = createSignal(1);
   const sel = selectedArtboard;
   const update = (patch: Parameters<NonNullable<ReturnType<typeof artboardActions>>['update']>[1]) => {
     const b = sel();
@@ -38,6 +44,21 @@ export const ArtboardOptions: Component = () => {
 
   return (
     <div class="toolbar__group" role="group" aria-label="Artboards">
+      <Show when={artboardList().length > 1}>
+        <select
+          class="brush-panel__select"
+          data-testid="artboard-pick"
+          aria-label="Go to artboard"
+          data-tip="The artboards, in export order: pick one to select it and bring it into view"
+          value={sel()?.id ?? ''}
+          onChange={(e) => e.currentTarget.value && artboardActions()?.reveal(e.currentTarget.value)}
+        >
+          <option value="" disabled selected={!sel()}>
+            Artboards…
+          </option>
+          <For each={artboardList()}>{(b, i) => <option value={b.id} selected={sel()?.id === b.id}>{`${i() + 1}. ${b.name}`}</option>}</For>
+        </select>
+      </Show>
       <Show
         when={sel()}
         fallback={
@@ -126,8 +147,48 @@ export const ArtboardOptions: Component = () => {
         >
           <Trash2 size={ICON} />
         </button>
+        <button
+          class="button button--icon"
+          data-testid="artboard-duplicate"
+          data-tip="Duplicate the artboard beside the others, with its artwork when Move artwork is on (or Alt+drag a board)"
+          aria-label="Duplicate artboard"
+          onClick={() => {
+            const b = sel();
+            if (b) artboardActions()?.duplicate(b.id);
+          }}
+        >
+          <Copy size={ICON} />
+        </button>
+        <Show when={artboardList().length > 1}>
+          <button
+            class="button button--icon"
+            data-testid="artboard-earlier"
+            data-tip="Earlier in the export order"
+            aria-label="Move artboard earlier"
+            disabled={artboardList()[0]?.id === sel()?.id}
+            onClick={() => {
+              const b = sel();
+              if (b) artboardActions()?.reorder(b.id, -1);
+            }}
+          >
+            <ChevronLeft size={ICON} />
+          </button>
+          <button
+            class="button button--icon"
+            data-testid="artboard-later"
+            data-tip="Later in the export order"
+            aria-label="Move artboard later"
+            disabled={artboardList()[artboardList().length - 1]?.id === sel()?.id}
+            onClick={() => {
+              const b = sel();
+              if (b) artboardActions()?.reorder(b.id, 1);
+            }}
+          >
+            <ChevronRight size={ICON} />
+          </button>
+        </Show>
       </Show>
-      <label class="toolbar__control" data-tip="Moving an artboard moves the vector shapes and text on it (paint stays where it is)">
+      <label class="toolbar__control" data-tip="Moving or duplicating an artboard takes the artwork on it: the paint inside it and the vector shapes and text centred on it">
         <input
           type="checkbox"
           data-testid="artboard-move-art"
@@ -151,18 +212,31 @@ export const ArtboardOptions: Component = () => {
         data-testid="artboard-export-format"
         aria-label="Artboard export format"
         value={format()}
-        onChange={(e) => setFormat(e.currentTarget.value as 'png' | 'jpeg' | 'svg')}
+        onChange={(e) => setFormat(e.currentTarget.value as ArtboardFormat)}
       >
         <option value="png">PNG</option>
         <option value="jpeg">JPEG</option>
         <option value="svg">SVG</option>
+        <option value="pdf">PDF</option>
       </select>
+      <Show when={format() !== 'svg'}>
+        <select
+          class="brush-panel__select"
+          data-testid="artboard-export-scale"
+          aria-label="Artboard export scale"
+          data-tip="Export size: 2× and 3× are for high-density screens (files end @2x, @3x). In a PDF it sets the image resolution; the page size stays."
+          value={String(scale())}
+          onChange={(e) => setScale(Number(e.currentTarget.value))}
+        >
+          <For each={ARTBOARD_SCALES}>{(k) => <option value={String(k)}>{k}×</option>}</For>
+        </select>
+      </Show>
       <button
         class="button button--ghost"
         data-testid="artboard-export"
-        data-tip="Export each artboard as its own file (several come as one .zip)"
+        data-tip="Export each artboard as its own file (several come as one .zip; PDF: one page each)"
         disabled={!artboardList().length}
-        onClick={() => void exportArtboards(format())}
+        onClick={() => void exportArtboards(format(), undefined, scale())}
       >
         <Download size={ICON} /> Export
       </button>

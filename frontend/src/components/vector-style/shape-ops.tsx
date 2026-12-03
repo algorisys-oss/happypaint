@@ -10,7 +10,8 @@ import Unlink from 'lucide-solid/icons/unlink';
 import Stamp from 'lucide-solid/icons/stamp';
 import { documentState } from '../../state/document-store';
 import type { LayerMeta } from '../../engine/paint-engine';
-import { symbolsIn } from '../../engine/vector/symbols';
+import { symbolEntries } from '../../engine/vector/symbol-library';
+import { setSymbolsPanelOpen, symbolLibrary } from '../../state/symbol-store';
 import {
   offsetDialogOpen,
   offsetDistance,
@@ -24,7 +25,7 @@ import { pushEscape } from '../../utils/escape-stack';
 
 const ICON = 15;
 
-/** Symbols used anywhere in the document (nested layers too). */
+/** The document's symbols: its library merged with the instances (v0.228.7). */
 const docSymbols = () => {
   const out: LayerMeta[] = [];
   const walk = (ls: readonly LayerMeta[]) => {
@@ -34,7 +35,7 @@ const docSymbols = () => {
     }
   };
   walk(documentState.layers);
-  return symbolsIn(out);
+  return symbolEntries(symbolLibrary(), out);
 };
 const MENU_W = 210;
 
@@ -84,6 +85,9 @@ export const ShapeOpsMenu: Component = () => {
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-break-symbol" onClick={run(() => vectorSelectionActions()?.breakSymbolLink())}>
               <Unlink size={ICON} /> Break Link to Symbol <LockBadge feature="vector-symbols" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-symbols-panel" onClick={run(() => setSymbolsPanelOpen(true))}>
+              <Shapes size={ICON} /> Symbols… <span class="layer-menu__hint">{docSymbols().length}</span>
             </button>
             <For each={docSymbols()}>
               {(sym) => (

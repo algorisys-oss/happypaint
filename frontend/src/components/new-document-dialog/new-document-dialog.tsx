@@ -24,7 +24,7 @@ import { PAPER_PRESETS, type PaperPreset } from '../../utils/paper-presets';
 import PaperPicker from '../paper-picker/paper-picker';
 import { CURRENT_WET_MODEL } from '../../engine/wet/wet-model';
 import type { SizePreset } from './saved-presets';
-import { addSavedPreset, removeSavedPreset, renameSavedPreset, savedPresetId } from './saved-presets';
+import { addRecentSize, addSavedPreset, removeSavedPreset, renameSavedPreset, savedPresetId } from './saved-presets';
 
 export interface NewDocumentSpec {
   name: string;
@@ -132,7 +132,7 @@ const clampDpi = (v: number) =>
  * 4961 px, past the safe WebGL texture limit, so the bigger sheets are offered
  * at 200 (still a real print resolution, and what Rebelle itself defaults to).
  */
-type PresetTab = 'print' | 'screen' | 'saved';
+type PresetTab = 'recent' | 'print' | 'screen' | 'saved';
 
 
 const PRINT_PRESETS: SizePreset[] = [
@@ -155,12 +155,14 @@ const SCREEN_PRESETS: SizePreset[] = [
   { id: 'phone', name: 'Phone', width: 1170, height: 2532, dpi: 72 },
 ];
 
-// ── Saved presets (localStorage) ──
+// ── Saved presets and recent sizes (localStorage) ──
 const SAVED_KEY = 'happypaint:size-presets';
+/** Sizes drawings were created at, newest first (round 44). */
+const RECENT_KEY = 'happypaint:recent-sizes';
 
-function loadSaved(): SizePreset[] {
+function loadSaved(key = SAVED_KEY): SizePreset[] {
   try {
-    const raw = localStorage.getItem(SAVED_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const v = JSON.parse(raw);
     if (!Array.isArray(v)) return [];
@@ -174,9 +176,9 @@ function loadSaved(): SizePreset[] {
   }
 }
 
-function persistSaved(list: SizePreset[]): void {
+function persistSaved(list: SizePreset[], key = SAVED_KEY): void {
   try {
-    localStorage.setItem(SAVED_KEY, JSON.stringify(list));
+    localStorage.setItem(key, JSON.stringify(list));
   } catch {
     /* private mode / quota — the preset just doesn't outlive the session */
   }
@@ -196,10 +198,14 @@ const NewDocumentDialog: Component<{
   const [name, setName] = createSignal('Untitled');
   const [unit, setUnit] = createSignal<Unit>('px');
   // width/height are stored in the *current* unit; px is derived via the DPI.
-  const [width, setWidth] = createSignal<number>(SCREEN_PRESETS[0].width);
-  const [height, setHeight] = createSignal<number>(SCREEN_PRESETS[0].height);
-  const [dpi, setDpi] = createSignal(SCREEN_PRESETS[0].dpi);
-  const [tab, setTab] = createSignal<PresetTab>('screen');
+  // The last size you made starts selected, under Recent (round 44), as
+  // Photoshop's New Document opens on its Recent tab.
+  const [recent, setRecent] = createSignal<SizePreset[]>(loadSaved(RECENT_KEY));
+  const start = recent()[0] ?? SCREEN_PRESETS[0];
+  const [width, setWidth] = createSignal<number>(start.width);
+  const [height, setHeight] = createSignal<number>(start.height);
+  const [dpi, setDpi] = createSignal(start.dpi);
+  const [tab, setTab] = createSignal<PresetTab>(recent().length ? 'recent' : 'screen');
   const [saved, setSaved] = createSignal<SizePreset[]>(loadSaved());
   const [depth, setDepth] = createSignal<ColorDepth>(DEFAULT_COLOR_DEPTH);
   const [paper, setPaper] = createSignal('smooth');
@@ -249,7 +255,7 @@ const NewDocumentDialog: Component<{
   };
 
   const presets = (): SizePreset[] =>
-    tab() === 'print' ? PRINT_PRESETS : tab() === 'screen' ? SCREEN_PRESETS : saved();
+    tab() === 'recent' ? recent() : tab() === 'print' ? PRINT_PRESETS : tab() === 'screen' ? SCREEN_PRESETS : saved();
 
   /** A preset is "active" when the current px size *and* DPI match it. Compared
    *  in px so it still lights up after a unit switch. */
@@ -294,6 +300,17 @@ const NewDocumentDialog: Component<{
   };
 
   const removeSaved = (id: string) => commitSaved(removeSavedPreset(saved(), id));
+  const removeRecent = (id: string) => {
+    const next = removeSavedPreset(recent(), id);
+    setRecent(next);
+    persistSaved(next, RECENT_KEY);
+    if (!next.length && tab() === 'recent') setTab('screen');
+  };
+  /** Remember the size being created, named after the preset it matches. */
+  const noteRecent = (w: number, h: number, d: number) => {
+    const named = [...saved(), ...PRINT_PRESETS, ...SCREEN_PRESETS].find((p) => p.width === w && p.height === h && p.dpi === d && p.name);
+    persistSaved(addRecentSize(recent(), w, h, d, named?.name ?? ''), RECENT_KEY);
+  };
 
   // Creating a document writes to IndexedDB and then navigates, which takes a
   // moment on a big canvas — and the dialog only closes because the gallery
@@ -307,6 +324,7 @@ const NewDocumentDialog: Component<{
     if (busy()) return;
     const pp = PAPER_PRESETS.find((x) => x.id === paper());
     setBusy(true);
+    noteRecent(widthPx(), heightPx(), clampDpi(dpi()));
     const done = props.onCreate({
       name: name().trim() || 'Untitled',
       width: widthPx(),
@@ -353,9 +371,10 @@ const NewDocumentDialog: Component<{
             <div class="dialog__field">
               Size
               <div class="preset-tabs" role="tablist" aria-label="Preset group">
-                <For each={[['print', 'Print'], ['screen', 'Screen'], ['saved', 'Saved']] as const}>
+                <For each={([['recent', 'Recent'], ['print', 'Print'], ['screen', 'Screen'], ['saved', 'Saved']] as const).filter(([id]) => id !== 'recent' || recent().length > 0)}>
                   {([id, label]) => (
                     <button
+                      data-testid={`preset-tab-${id}`}
                       class="preset-tabs__tab"
                       classList={{ 'is-active': tab() === id }}
                       role="tab"
@@ -414,6 +433,22 @@ const NewDocumentDialog: Component<{
                       <span class="preset-card__meta">
                         {p.width} × {p.height} · {p.dpi} DPI
                       </span>
+                      <Show when={tab() === 'recent'}>
+                        <span class="preset-card__actions">
+                          <span
+                            class="preset-card__action"
+                            role="button"
+                            aria-label={`Forget recent size ${p.width} × ${p.height}`}
+                            data-tip="Remove from Recent"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeRecent(p.id);
+                            }}
+                          >
+                            ✕
+                          </span>
+                        </span>
+                      </Show>
                       <Show when={tab() === 'saved'}>
                         <span class="preset-card__actions">
                           <span

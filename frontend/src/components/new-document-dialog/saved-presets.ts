@@ -43,3 +43,16 @@ export function renameSavedPreset(list: SizePreset[], id: string, name: string):
 export function removeSavedPreset(list: SizePreset[], id: string): SizePreset[] {
   return list.filter((p) => p.id !== id);
 }
+
+/** How many recently used sizes are kept (round 44: "recently used canvas sizes"). */
+export const MAX_RECENT = 6;
+
+/**
+ * Record a size a drawing was just created at: it goes first, an equal size +
+ * DPI moves up instead of repeating, and the list keeps MAX_RECENT. `name` is
+ * the preset it matches ("A4"), or empty for a typed size.
+ */
+export function addRecentSize(list: SizePreset[], w: number, h: number, dpi: number, name = ''): SizePreset[] {
+  const id = savedPresetId(w, h, dpi);
+  return [{ id, name: name.trim(), width: w, height: h, dpi }, ...list.filter((p) => p.id !== id)].slice(0, MAX_RECENT);
+}

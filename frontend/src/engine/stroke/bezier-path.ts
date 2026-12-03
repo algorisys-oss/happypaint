@@ -133,6 +133,9 @@ export interface PathSpec {
   fill?: PathFillStyle;
   /** A part of a symbol instance (`engine/vector/symbols.ts`). */
   symbol?: SymbolLink;
+  /** A stable id, given when something links to the shape (type on a path,
+   *  v0.228.6). Copies of the shape do not carry it. */
+  id?: string;
 }
 
 // ── Cubic segment helpers ──
@@ -515,6 +518,8 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
       : {}),
     // A symbol instance's placement takes the same map, so the link stays right.
     ...(spec.symbol ? { symbol: { ...spec.symbol, transform: composeAffine(m, spec.symbol.transform) } } : {}),
+    // The same shape, moved: text linked to it follows (v0.228.6).
+    ...(spec.id ? { id: spec.id } : {}),
   };
 }
 

@@ -109,3 +109,13 @@ describe('symbols', () => {
     expect(scaleObjectSpecs({ paths: [g] }, 2, 3).paths![0].fill!.gradient!.transform).toEqual({ a: 20, b: 0, c: 0, d: 30, e: 0, f: 0 });
   });
 });
+
+describe('shape ids (link targets)', () => {
+  const base = { subpaths: [{ closed: false, anchors: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }], id: 'shape1' };
+  test('copies drop the id; a new symbol keeps it; geometry results drop it', () => {
+    expect(reinstance([base])[0].id).toBeUndefined();
+    expect(base.id).toBe('shape1'); // the original keeps it
+    expect(makeSymbol([base], 'Symbol 1')[0].id).toBe('shape1');
+    expect(unlinked(base).id).toBeUndefined();
+  });
+});

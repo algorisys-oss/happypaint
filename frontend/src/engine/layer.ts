@@ -209,6 +209,10 @@ export interface Layer {
    */
   displayTexture?: WebGLTexture;
   displayScale?: number;
+  /** Region display (v0.229.0): this object layer rasterized for the
+   *  compositor's region stage — the visible doc rect at screen resolution.
+   *  `key` names the rect, scale and content it was drawn for. */
+  regionDisplay?: { tex: WebGLTexture; key: string; w: number; h: number };
 }
 
 /** True ⇒ a text/object layer (has at least one text object). */
@@ -343,6 +347,7 @@ export function createLayer(
 
 export function destroyLayer(gl: WebGL2RenderingContext, layer: Layer): void {
   if (layer.displayTexture) gl.deleteTexture(layer.displayTexture);
+  if (layer.regionDisplay) gl.deleteTexture(layer.regionDisplay.tex);
   const color = colorSurface(layer);
   const mask = maskSurface(layer);
   if (color && mask) {

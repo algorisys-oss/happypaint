@@ -271,3 +271,41 @@ export function dashFor(preset: DashPreset, width: number): number[] | undefined
   if (preset === 'dot') return [w, w * 1.5];
   return undefined;
 }
+
+type DRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * Damage rects for an object edit (v0.228.9): one per changed object, with
+ * overlapping (or touching) ones merged until none overlap. Redrawing a few
+ * separate boxes beats one bounding box when the edited objects are far
+ * apart (twenty shapes moved across a 4K canvas would otherwise redraw most
+ * of it). Falls back to the single union when the pieces are many or cover
+ * nearly as much as the union anyway.
+ */
+export function mergeDamage(rects: readonly (DRect | null)[], maxPieces = 48): DRect[] {
+  let out = rects.filter((r): r is DRect => !!r && r.width > 0 && r.height > 0).map((r) => ({ ...r }));
+  const meets = (a: DRect, b: DRect) => a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height;
+  const join = (a: DRect, b: DRect): DRect => {
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    outer: for (let i = 0; i < out.length; i++) {
+      for (let j = i + 1; j < out.length; j++) {
+        if (meets(out[i], out[j])) {
+          out[i] = join(out[i], out[j]);
+          out.splice(j, 1);
+          changed = true;
+          break outer;
+        }
+      }
+    }
+  }
+  if (out.length <= 1) return out;
+  const all = out.reduce(join);
+  const area = out.reduce((n, r) => n + r.width * r.height, 0);
+  if (out.length > maxPieces || area > 0.7 * all.width * all.height) return [all];
+  return out;
+}

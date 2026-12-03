@@ -104,6 +104,23 @@ Since v0.214.0 the desktop app updates itself through
   `WEBKIT_INSPECTOR_HTTP_SERVER` set. Locally `linuxdeploy` needs
   `APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=true`.
 
+## Interface size (UI scaling)
+
+Settings ▸ Interface size (75–200%, v0.228.4) calls the `set_ui_scale`
+command (`src/lib.rs`), which sets the webview's page zoom
+(`WebviewWindow::set_zoom`) — the same thing a browser's zoom does. The page
+sees a new `devicePixelRatio`, so the canvas keeps rendering at the screen's
+full resolution and pointer mapping needs no change. The webview starts at
+100% on every launch; the frontend re-applies the stored size at startup
+(`frontend/src/utils/ui-scale.ts`). Checked on WebKitGTK under Xvfb; WebView2
+and WKWebView implement the same call.
+
+To test a build under Xvfb, unset `WAYLAND_DISPLAY` and set
+`GDK_BACKEND=x11` (otherwise GTK opens the window on the real Wayland screen),
+point `XDG_DATA_HOME` / `XDG_CONFIG_HOME` / `XDG_CACHE_HOME` at a scratch
+directory (otherwise it shares the installed app's drawings), and leave
+`WEBKIT_DISABLE_COMPOSITING_MODE` unset (it stops fixed overlays painting).
+
 ## Where the desktop app keeps its data (Linux)
 
 The `.deb`, `.rpm` and dev builds share `~/.local/share/com.happypaint.desktop`.

@@ -935,3 +935,12 @@ export function textSpecContains(spec: TextSpec, p: { x: number; y: number }, pa
     return Math.abs(gx) <= gl.width / 2 + pad && gy >= -gl.size * 0.95 - pad && gy <= gl.size * 0.3 + pad;
   });
 }
+
+/**
+ * Draw text objects onto an existing context at document coordinates (the
+ * engine's shared object canvas, v0.228.9: region redraws must use the same
+ * canvas and coordinates as full ones to give identical pixels).
+ */
+export function drawTextSpecs(ctx: CanvasRenderingContext2D, specs: readonly TextSpec[]): void {
+  for (const s of specs) drawSpec(ctx, s);
+}

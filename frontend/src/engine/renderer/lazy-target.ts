@@ -33,6 +33,11 @@ export class LazyTarget {
     private readonly size: () => { width: number; height: number } | null,
   ) {}
 
+  /** The pair as it is now, without allocating (null when none). */
+  peek(): TargetPair | null {
+    return this.pair;
+  }
+
   /** The pair at the current size, allocating it if needed (`now` in ms). */
   get(now = performance.now()): TargetPair | null {
     const s = this.size();

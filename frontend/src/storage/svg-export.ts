@@ -1,5 +1,5 @@
-import type { PathGradient, PathSpec } from '../engine/stroke/bezier-path';
-import { linearStops } from '../engine/vector/gradient';
+import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
+import { invertAffine, linearStops } from '../engine/vector/gradient';
 import { DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isPlainStroke, subpathsToSvgD } from '../engine/vector/vector-paths';
 
 /**
@@ -15,8 +15,29 @@ import { DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isPlainStroke, subpaths
  * layers and layer masks (an SVG luminance `<mask>`) carry over. Each layer
  * and group is an Inkscape layer, so they open as layers there.
  *
+ * Symbols (v0.228.7) go out as `<symbol>`s in `<defs>`, one per symbol, and
+ * each instance as a `<use>` with its placement — Illustrator and Inkscape
+ * open them as symbols. An instance goes out as plain paths instead when it
+ * would not draw the same as a `<use>`: its parts were edited away from the
+ * symbol, it is stretched unevenly (SVG would stretch its stroke too), or its
+ * parts are not next to each other in the stacking order.
+ *
  * Pure: the caller hands in data URLs for the pixels (see `paint-canvas`).
  */
+
+/** Rotation, uniform scale and mirroring only: stroke widths scale evenly. */
+function isSimilarity(t: Affine): boolean {
+  const sx = t.a * t.a + t.b * t.b;
+  const sy = t.c * t.c + t.d * t.d;
+  return sx > 1e-12 && Math.abs(sx - sy) < 1e-9 * Math.max(1, sx) && Math.abs(t.a * t.c + t.b * t.d) < 1e-9 * Math.max(1, sx);
+}
+
+/** Two masters the same to within float noise (rounded JSON). */
+function sameMaster(a: readonly PathSpec[], b: readonly PathSpec[]): boolean {
+  const norm = (v: readonly PathSpec[]) =>
+    JSON.stringify(v.map((p) => ({ ...p, symbol: undefined, id: undefined })), (_k, x) => (typeof x === 'number' ? Math.round(x * 1e4) / 1e4 : x));
+  return norm(a) === norm(b);
+}
 
 interface SvgBase {
   name: string;
@@ -132,6 +153,51 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
     defs.push(gradientElement(id, g));
     return id;
   };
+  // Symbols: the <symbol> made for each symbol id, with the master it holds.
+  const symbolDefs = new Map<string, { svgId: string; master: PathSpec[] }>();
+  let symN = 0;
+  /** The `<use>` for one instance (its parts, in order), or null for plain paths. */
+  const useFor = (parts: PathSpec[]): string | null => {
+    const link = parts[0].symbol!;
+    const t = link.transform;
+    if (!isSimilarity(t)) return null;
+    const inv = invertAffine(t);
+    if (!inv) return null;
+    const master = parts.map((p) => affinePathSpec(JSON.parse(JSON.stringify(p)) as PathSpec, inv));
+    let def = symbolDefs.get(link.id);
+    if (!def) {
+      const svgId = `symbol${++symN}`;
+      defs.push(
+        `<symbol id="${svgId}" inkscape:label="${escapeXml(link.name)}" overflow="visible">` +
+          master.map((p) => pathElement(p, defineGradient)).join('') +
+          `</symbol>`,
+      );
+      symbolDefs.set(link.id, (def = { svgId, master }));
+    } else if (!sameMaster(def.master, master)) return null;
+    return `<use href="#${def.svgId}" transform="matrix(${[t.a, t.b, t.c, t.d, t.e, t.f].map(num6).join(' ')})"/>`;
+  };
+  /** A vector layer's objects: runs of one instance's parts become a `<use>`. */
+  const vectorBody = (specs: PathSpec[]): string => {
+    const out: string[] = [];
+    for (let i = 0; i < specs.length; ) {
+      const link = specs[i].symbol;
+      if (link) {
+        let j = i;
+        while (j < specs.length && specs[j].symbol?.id === link.id && specs[j].symbol?.instance === link.instance) j++;
+        // The run must be the whole instance (no part elsewhere on the layer).
+        const whole = !specs.some((p, k) => (k < i || k >= j) && p.symbol?.id === link.id && p.symbol?.instance === link.instance);
+        const use = whole ? useFor(specs.slice(i, j)) : null;
+        if (use) {
+          out.push(use);
+          i = j;
+          continue;
+        }
+      }
+      out.push(pathElement(specs[i], defineGradient));
+      i++;
+    }
+    return out.join('');
+  };
   // `inner` is a thunk so a group is numbered before its children (ids in
   // document order).
   const wrap = (n: SvgBase, inner: () => string): string => {
@@ -161,7 +227,7 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
       case 'group':
         return wrap(n, () => n.children.map(node).join(''));
       case 'vector':
-        return wrap(n, () => n.specs.map((sp) => pathElement(sp, defineGradient)).join(''));
+        return wrap(n, () => vectorBody(n.specs));
       case 'image':
         return wrap(n, () => `<image x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" href="${n.href}"/>`);
       default:

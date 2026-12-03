@@ -93,6 +93,9 @@ export function clonePathSpec(spec: PathSpec): PathSpec {
     }
   }
   if (spec.symbol) out.symbol = { ...spec.symbol, transform: { ...spec.symbol.transform } };
+  // A clone is the same shape (an undo snapshot, a transform): it keeps its
+  // id. Copies that are new shapes drop it (symbols.ts `reinstance`).
+  if (spec.id) out.id = spec.id;
   return out;
 }
 

@@ -2,6 +2,7 @@ import { requireFeature } from './features';
 import { affinePathSpec } from '../engine/stroke/bezier-path';
 import { addPathObjects, batchHistory, createVectorLayer, documentState, setLayerProps } from './document-store';
 import { flashNotice } from './ui-store';
+import { adoptSymbols } from './symbol-store';
 
 /**
  * File ▸ Import SVG as vector layer… (docs/pro-vector-roadmap.md, I/O): the
@@ -37,6 +38,7 @@ export async function importSvgText(text: string, name = 'SVG'): Promise<string 
     if (!id) return;
     setLayerProps(id, { name });
     addPathObjects(id, placed);
+    adoptSymbols(placed); // <symbol>s come in as happypaint symbols (v0.228.7)
   });
   if (id) {
     const note = skipped ? ` (${skipped} text / image item${skipped === 1 ? '' : 's'} skipped)` : '';

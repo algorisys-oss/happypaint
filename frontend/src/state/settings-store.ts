@@ -1,4 +1,5 @@
 import { createStore } from 'solid-js/store';
+import { applyUiScale, clampUiScale } from '../utils/ui-scale';
 import { DEFAULT_MAX_HISTORY_ENTRIES } from '../engine/history/history';
 import { type ActionId, KEY_ACTIONS, eventToCombo } from '../input/keybindings';
 import {
@@ -137,6 +138,9 @@ interface SettingsState {
   /** Keep layers nobody is editing as compact tiles (v0.215.6+); off returns
    *  to one full-size texture per layer. Default on. */
   compactLayers: boolean;
+  /** Interface size, as a fraction (1 = 100%). Acts in the desktop app only
+   *  (`utils/ui-scale.ts`); a browser's own zoom does the same in a tab. */
+  uiScale: number;
 }
 
 const STORAGE_KEY = 'happypaint-settings';
@@ -248,6 +252,7 @@ function load(): SettingsState {
           sideSlidersFloat: coerceFloat(parsed.sideSlidersFloat),
           autosave: coerceAutosave(parsed.autosave),
           compactLayers: compactLayersFrom(parsed),
+          uiScale: clampUiScale(parsed.uiScale ?? 1),
         };
       }
     }
@@ -276,6 +281,7 @@ function load(): SettingsState {
     sideSlidersFloat: { ...DEFAULT_FLOAT },
     autosave: DEFAULT_AUTOSAVE,
     compactLayers: true,
+    uiScale: 1,
   };
 }
 
@@ -360,6 +366,13 @@ export function compactLayersFrom(parsed: unknown): boolean {
 export function setCompactLayers(on: boolean): void {
   setState('compactLayers', on);
   persist();
+}
+
+/** Interface size (desktop app): stored, then applied to the webview. */
+export function setUiScale(scale: number): void {
+  setState('uiScale', clampUiScale(scale));
+  persist();
+  void applyUiScale(state.uiScale);
 }
 
 /** Show or hide the open-documents tab strip. */

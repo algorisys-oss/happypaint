@@ -1,4 +1,4 @@
-import { cubicAt, segmentControls, segmentIsCurved, segmentLength, type Pt, type Subpath } from '../stroke/bezier-path';
+import { cubicAt, segmentControls, segmentIsCurved, segmentLength, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
 
 /**
  * text-on-path — type on a path (Illustrator's Type on a Path, Inkscape's
@@ -26,6 +26,19 @@ export interface TextPath {
   start?: number;
   /** Run the text the other way along the path, on its other side. */
   flip?: boolean;
+  /**
+   * The vector shape the path comes from (v0.228.6). While it is set, `path`
+   * is derived: the engine re-derives it from the shape whenever either
+   * layer renders, so editing, moving or undoing the shape moves the text.
+   * `path` keeps the last derived copy, for a shape that is gone.
+   */
+  source?: TextPathSource;
+}
+
+/** Which shape a text on a path follows: its layer and its `PathSpec.id`. */
+export interface TextPathSource {
+  layer: string;
+  shape: string;
 }
 
 /** A flattened path: points, cumulative arc length, total length. */
@@ -208,7 +221,11 @@ export function toTextPath(sub: Subpath, origin: Pt, size: number): Subpath {
 
 /** Deep copy of a TextPath. */
 export function cloneTextPath(p: TextPath): TextPath {
-  return { ...p, path: { closed: p.path.closed, anchors: p.path.anchors.map((a) => ({ ...a })) } };
+  return {
+    ...p,
+    path: { closed: p.path.closed, anchors: p.path.anchors.map((a) => ({ ...a })) },
+    ...(p.source ? { source: { ...p.source } } : {}),
+  };
 }
 
 /** Arc length of the point on `poly` nearest to `p`. */
@@ -268,4 +285,48 @@ export function textPathStartPoint(spec: PathTextFrame): Pt | null {
   const d = docTextPath(spec);
   if (!d || d.poly.length <= 0) return null;
   return pointAtLength(d.poly, (spec.onPath!.start ?? 0) * d.poly.length);
+}
+
+/**
+ * The path a linked text object follows, from its shape: the shape's first
+ * subpath with at least two points, taken into the text's local frame
+ * (undo its anchor and rotation) and into ems. Null when the shape has no
+ * such subpath.
+ */
+export function shapeToTextPath(shape: Pick<PathSpec, 'subpaths'>, frame: PathTextFrame): Subpath | null {
+  const sub = shape.subpaths.find((s) => s.anchors.length >= 2);
+  if (!sub) return null;
+  const k = 1 / (frame.fontSizePx || 1);
+  const cos = Math.cos(frame.rotation);
+  const sin = Math.sin(frame.rotation);
+  // Inverse rotation of a vector, then scale to ems.
+  const rot = (x: number, y: number) => ({ x: (x * cos + y * sin) * k, y: (-x * sin + y * cos) * k });
+  return {
+    closed: sub.closed,
+    anchors: sub.anchors.map((a) => {
+      const p = rot(a.x - frame.x, a.y - frame.y);
+      const out = { ...a, x: p.x, y: p.y };
+      if (a.inX !== undefined || a.inY !== undefined) {
+        const h = rot(a.inX ?? 0, a.inY ?? 0);
+        out.inX = h.x;
+        out.inY = h.y;
+      }
+      if (a.outX !== undefined || a.outY !== undefined) {
+        const h = rot(a.outX ?? 0, a.outY ?? 0);
+        out.outX = h.x;
+        out.outY = h.y;
+      }
+      return out;
+    }),
+  };
+}
+
+/** True when two subpaths are the same to within float noise. */
+export function sameSubpath(a: Subpath, b: Subpath): boolean {
+  if (a.closed !== b.closed || a.anchors.length !== b.anchors.length) return false;
+  const eq = (u: number | undefined, v: number | undefined) => (u === undefined ? v === undefined : v !== undefined && Math.abs(u - v) < 1e-9);
+  return a.anchors.every((p, i) => {
+    const q = b.anchors[i];
+    return eq(p.x, q.x) && eq(p.y, q.y) && eq(p.inX, q.inX) && eq(p.inY, q.inY) && eq(p.outX, q.outX) && eq(p.outY, q.outY);
+  });
 }

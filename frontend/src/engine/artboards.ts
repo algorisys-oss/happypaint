@@ -196,3 +196,48 @@ export function growCanvasFor(
     dy: Math.round(top),
   };
 }
+
+/** A snap guide: a vertical line at `x` or a horizontal one at `y`. */
+export type SnapLine = { x: number } | { y: number };
+
+/**
+ * Snap a board being moved or resized to the other boards (v0.228.8): its
+ * edges and centre (moving) or the edges being dragged (resizing) jump to
+ * any other board's edge or centre within `tol` document px. Returns the
+ * snapped rectangle and the lines it snapped to (for the overlay).
+ *
+ * `edges` names what may move: 'move' for the whole board, else the sides a
+ * resize handle drags ('n', 'e', 's', 'w' letters).
+ */
+export function snapArtboard(
+  r: { x: number; y: number; width: number; height: number },
+  others: readonly { x: number; y: number; width: number; height: number }[],
+  tol: number,
+  edges: 'move' | string,
+): { rect: { x: number; y: number; width: number; height: number }; lines: SnapLine[] } {
+  const xs = others.flatMap((o) => [o.x, o.x + o.width / 2, o.x + o.width]);
+  const ys = others.flatMap((o) => [o.y, o.y + o.height / 2, o.y + o.height]);
+  /** The nearest target to any of `vals` within tol: [shift, target] or null. */
+  const best = (vals: number[], targets: number[]): [number, number] | null => {
+    let out: [number, number] | null = null;
+    for (const v of vals) for (const t of targets) {
+      const d = t - v;
+      if (Math.abs(d) <= tol && (!out || Math.abs(d) < Math.abs(out[0]))) out = [d, t];
+    }
+    return out;
+  };
+  const lines: SnapLine[] = [];
+  let { x, y, width, height } = r;
+  if (edges === 'move') {
+    const bx = best([x, x + width / 2, x + width], xs);
+    const by = best([y, y + height / 2, y + height], ys);
+    if (bx) { x += bx[0]; lines.push({ x: bx[1] }); }
+    if (by) { y += by[0]; lines.push({ y: by[1] }); }
+  } else {
+    if (edges.includes('w')) { const b = best([x], xs); if (b) { x += b[0]; width -= b[0]; lines.push({ x: b[1] }); } }
+    if (edges.includes('e')) { const b = best([x + width], xs); if (b) { width += b[0]; lines.push({ x: b[1] }); } }
+    if (edges.includes('n')) { const b = best([y], ys); if (b) { y += b[0]; height -= b[0]; lines.push({ y: b[1] }); } }
+    if (edges.includes('s')) { const b = best([y + height], ys); if (b) { height += b[0]; lines.push({ y: b[1] }); } }
+  }
+  return { rect: { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }, lines };
+}

@@ -5,12 +5,14 @@ import {
   newArtboardId,
   nextArtboardName,
   rectFromCorners,
+  snapArtboard,
   MIN_ARTBOARD,
   type Artboard,
+  type SnapLine,
 } from '../../engine/artboards';
 import { affinePathSpec, pathSpecsBounds, type PathSpec } from '../../engine/stroke/bezier-path';
 import type { TextSpec } from '../../engine/text/text-renderer';
-import { expandToInstances } from '../../engine/vector/symbols';
+import { expandToInstances, reinstance } from '../../engine/vector/symbols';
 import { handleAt, handlePoints, type HandleId } from '../../engine/vector/selection-transform';
 
 /**
@@ -40,6 +42,9 @@ export interface ArtboardToolDeps {
   objectLayers(): { id: string; locked: boolean; paths?: readonly PathSpec[]; texts?: readonly TextSpec[] }[];
   setPathObjects(id: string, specs: PathSpec[]): void;
   updateTextObject(id: string, index: number, spec: TextSpec): void;
+  addTextObject(id: string, spec: TextSpec): void;
+  /** Move (or copy) the paint inside `rect` on every unlocked paint layer. */
+  shiftPaint(rect: { x: number; y: number; width: number; height: number }, dx: number, dy: number, copy: boolean, label: string): void;
   textBounds(spec: TextSpec): { x: number; y: number; width: number; height: number } | null;
   notice(msg: string): void;
   markDirty(): void;
@@ -47,10 +52,12 @@ export interface ArtboardToolDeps {
 
 type Drag =
   | { kind: 'create'; from: Pt; to: Pt }
-  | { kind: 'move'; id: string; from: Pt; base: Artboard; to: Pt; moved: boolean }
+  | { kind: 'move'; id: string; from: Pt; base: Artboard; to: Pt; moved: boolean; copy: boolean }
   | { kind: 'resize'; id: string; handle: Exclude<HandleId, 'rot'>; base: Artboard; to: Pt };
 
 const HANDLE_PX = 9;
+/** Snap distance to other boards, in screen px. */
+const SNAP_PX = 8;
 
 export function createArtboardTool(d: ArtboardToolDeps) {
   let drag: Drag | null = null;
@@ -60,13 +67,26 @@ export function createArtboardTool(d: ArtboardToolDeps) {
     const list = d.boards();
     if (!drag || drag.kind === 'create') return list;
     const next = boardAfterDrag(drag);
+    // Alt+drag: the original stays; the copy follows the pointer.
+    if (drag.kind === 'move' && drag.copy && drag.moved) return [...list, { ...next, id: '__copy', name: `${drag.base.name} copy` }];
     return list.map((b) => (b.id === next.id ? next : b));
   };
 
+  /** The lines the drag is snapped to (drawn by the overlay). */
+  let snapLines: SnapLine[] = [];
+  /** The other boards a drag snaps to: all but the one dragged (a copy also
+   *  snaps to its original). */
+  const snapTargets = (g: Exclude<Drag, { kind: 'create' }>) =>
+    d.boards().filter((o) => o.id !== g.id || (g.kind === 'move' && g.copy));
+
   const boardAfterDrag = (g: Exclude<Drag, { kind: 'create' }>): Artboard => {
     const b = g.base;
+    const tol = SNAP_PX / d.scale();
     if (g.kind === 'move') {
-      return { ...b, x: Math.round(b.x + g.to.x - g.from.x), y: Math.round(b.y + g.to.y - g.from.y) };
+      const raw = { x: Math.round(b.x + g.to.x - g.from.x), y: Math.round(b.y + g.to.y - g.from.y), width: b.width, height: b.height };
+      const snapped = snapArtboard(raw, snapTargets(g), tol, 'move');
+      snapLines = snapped.lines;
+      return { ...b, x: snapped.rect.x, y: snapped.rect.y };
     }
     let x0 = b.x;
     let y0 = b.y;
@@ -76,7 +96,10 @@ export function createArtboardTool(d: ArtboardToolDeps) {
     if (g.handle.includes('e')) x1 = g.to.x;
     if (g.handle.includes('n')) y0 = g.to.y;
     if (g.handle.includes('s')) y1 = g.to.y;
-    return { ...b, ...rectFromCorners({ x: x0, y: y0 }, { x: x1, y: y1 }) };
+    const r = rectFromCorners({ x: x0, y: y0 }, { x: x1, y: y1 });
+    const snapped = snapArtboard(r, snapTargets(g), tol, g.handle);
+    snapLines = snapped.lines;
+    return { ...b, ...snapped.rect };
   };
 
   /** Grow the canvas if a board now sticks out (inside the caller's batch). */
@@ -86,9 +109,38 @@ export function createArtboardTool(d: ArtboardToolDeps) {
     if (g) d.resizeCanvas(g.width, g.height, g.dx, g.dy);
   };
 
-  /** Move the unlocked vector shapes and text whose centre is on `board` by (dx, dy). */
-  const carryArt = (board: Artboard, dx: number, dy: number) => {
+  /**
+   * Move — or, with `copy`, duplicate — the unlocked vector shapes and text
+   * whose centre is on `board`, and the paint inside it, by (dx, dy).
+   */
+  const carryArt = (board: Artboard, dx: number, dy: number, copy = false) => {
     const m = { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy };
+    if (copy) {
+      for (const l of d.objectLayers()) {
+        if (l.locked) continue;
+        const paths = l.paths ?? [];
+        const on = paths.flatMap((p, i) => {
+          const bb = pathSpecsBounds([p]);
+          return bb && centreInBoard(board, bb) ? [i] : [];
+        });
+        if (on.length) {
+          const copies = reinstance(expandToInstances(paths, on).map((i) => affinePathSpec(JSON.parse(JSON.stringify(paths[i])) as PathSpec, m)));
+          d.setPathObjects(l.id, [...paths.map((p) => JSON.parse(JSON.stringify(p)) as PathSpec), ...copies]);
+        }
+        for (const t of l.texts ?? []) {
+          const bb = d.textBounds(t);
+          if (!bb || !centreInBoard(board, bb)) continue;
+          // A copy of linked type on a path keeps following the original shape:
+          // drop the link, it keeps its path.
+          const c = JSON.parse(JSON.stringify(t)) as TextSpec;
+          if (c.onPath?.source) delete c.onPath.source;
+          d.addTextObject(l.id, { ...c, x: t.x + dx, y: t.y + dy });
+        }
+      }
+      d.shiftPaint(board, dx, dy, true, 'Duplicate artboard');
+      return;
+    }
+    d.shiftPaint(board, dx, dy, false, 'Move artboard');
     for (const l of d.objectLayers()) {
       if (l.locked) continue;
       const paths = l.paths ?? [];
@@ -112,11 +164,21 @@ export function createArtboardTool(d: ArtboardToolDeps) {
   };
 
   /** Commit a new board list (and optionally carry art), growing the canvas to fit. One undo step. */
-  const commit = (next: Artboard[], label: string, carry?: { board: Artboard; dx: number; dy: number }) => {
+  const commit = (next: Artboard[], label: string, carry?: { board: Artboard; dx: number; dy: number; copy?: boolean }) => {
     d.batch(() => {
       d.setArtboards(next, label);
-      if (carry && (carry.dx || carry.dy)) carryArt(carry.board, carry.dx, carry.dy);
+      // Grow first, so paint carried past the old edge has canvas to land on;
+      // the carry's board and offset are in the grown canvas's coordinates.
       growToFit(next);
+      if (carry && (carry.dx || carry.dy)) {
+        const after = d.boards();
+        const moved = after.find((b) => b.id === carry.board.id);
+        const was = next.find((b) => b.id === carry.board.id);
+        // A grow shifts everything by the same amount: board and art alike.
+        const sx = moved && was ? moved.x - was.x : 0;
+        const sy = moved && was ? moved.y - was.y : 0;
+        carryArt({ ...carry.board, x: carry.board.x + sx, y: carry.board.y + sy }, carry.dx, carry.dy, carry.copy);
+      }
     });
     d.markDirty();
   };
@@ -124,7 +186,8 @@ export function createArtboardTool(d: ArtboardToolDeps) {
   return {
     active: () => !!drag,
 
-    start(at: Pt): void {
+    start(at: Pt, opts: { copy?: boolean } = {}): void {
+      snapLines = [];
       const sel = d.boards().find((b) => b.id === d.selected());
       if (sel) {
         const h = handleAt(sel, at, HANDLE_PX / d.scale(), 0);
@@ -136,7 +199,8 @@ export function createArtboardTool(d: ArtboardToolDeps) {
       const hit = artboardAt(d.boards(), at);
       if (hit) {
         d.select(hit.id);
-        drag = { kind: 'move', id: hit.id, from: at, base: { ...hit }, to: at, moved: false };
+        // Alt+drag duplicates the board (with its artwork), as Illustrator does.
+        drag = { kind: 'move', id: hit.id, from: at, base: { ...hit }, to: at, moved: false, copy: !!opts.copy };
       } else {
         drag = { kind: 'create', from: at, to: at };
       }
@@ -172,6 +236,14 @@ export function createArtboardTool(d: ArtboardToolDeps) {
         return;
       }
       const next = boardAfterDrag(g);
+      snapLines = [];
+      if (g.kind === 'move' && g.copy) {
+        const dup: Artboard = { ...next, id: newArtboardId(), name: `${g.base.name} copy`.slice(0, 60) };
+        const carry = d.movesArt() ? { board: g.base, dx: next.x - g.base.x, dy: next.y - g.base.y, copy: true } : undefined;
+        commit([...d.boards(), dup], 'Duplicate artboard', carry);
+        d.select(dup.id);
+        return;
+      }
       const list = d.boards().map((b) => (b.id === next.id ? next : b));
       if (g.kind === 'move') {
         const carry = d.movesArt() ? { board: g.base, dx: next.x - g.base.x, dy: next.y - g.base.y } : undefined;
@@ -183,6 +255,7 @@ export function createArtboardTool(d: ArtboardToolDeps) {
 
     cancel(): void {
       drag = null;
+      snapLines = [];
       d.markDirty();
     },
 
@@ -262,6 +335,20 @@ export function createArtboardTool(d: ArtboardToolDeps) {
         ctx.stroke();
         ctx.setLineDash([]);
         label(`${creating.width} × ${creating.height}`, quad(creating)[0], true);
+      }
+      // Snap guides: the line a dragged board's edge or centre snapped to.
+      if (drag && snapLines.length) {
+        const { width, height } = d.docSize();
+        ctx.strokeStyle = '#ff2d95';
+        ctx.lineWidth = 1;
+        for (const l of snapLines) {
+          const a = d.toScreen('x' in l ? { x: l.x, y: -1e5 } : { x: -1e5, y: l.y });
+          const b = d.toScreen('x' in l ? { x: l.x, y: height + 1e5 } : { x: width + 1e5, y: l.y });
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     },

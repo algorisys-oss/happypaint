@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { makeSymbol, placeInstance } from '../engine/vector/symbols';
 import type { PathSpec } from '../engine/stroke/bezier-path';
 import { buildSvg, escapeXml, exportsAsPaths, gradientElement, hexColor, pathElement } from './svg-export';
 
@@ -124,5 +125,41 @@ describe('gradient focal point and spread out', () => {
     });
     expect(xml).toContain('fx="0.25" fy="-0.5"');
     expect(xml).toContain('spreadMethod="repeat"');
+  });
+});
+
+describe('symbols as <symbol> and <use> (v0.228.7)', () => {
+  const sq: PathSpec = {
+    subpaths: [{ closed: true, anchors: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }] }],
+    fill: { color: [1, 0, 0], opacity: 1 },
+  };
+  const a = makeSymbol([sq], 'Badge', 'S1', 'i1');
+  const rot = { a: Math.cos(0.5) * 2, b: Math.sin(0.5) * 2, c: -Math.sin(0.5) * 2, d: Math.cos(0.5) * 2, e: 100, f: 40 };
+  const b = placeInstance(a, rot, 'i2');
+  const svgOf = (specs: PathSpec[]) => buildSvg({ width: 200, height: 200, nodes: [{ kind: 'vector', name: 'V', visible: true, opacity: 1, specs }] });
+
+  test('one <symbol>, a <use> per instance, placed by its matrix', () => {
+    const svg = svgOf([...a, ...b]);
+    expect(svg.match(/<symbol /g)?.length).toBe(1);
+    expect(svg).toContain('inkscape:label="Badge"');
+    expect(svg.match(/<use /g)?.length).toBe(2);
+    expect(svg).toContain('<use href="#symbol1" transform="matrix(1 0 0 1 0 0)"/>');
+    expect(svg).toMatch(/<use href="#symbol1" transform="matrix\(1\.755165 0\.958851 -0\.958851 1\.755165 100 40\)"\/>/);
+    // The symbol's content is drawn once, in the defs.
+    expect(svg.match(/<path /g)?.length).toBe(1);
+  });
+
+  test('an instance edited away from the symbol goes out as plain paths', () => {
+    const edited = [{ ...b[0], fill: { color: [0, 0, 1] as [number, number, number], opacity: 1 } }];
+    const svg = svgOf([...a, ...edited]);
+    expect(svg.match(/<use /g)?.length).toBe(1);
+    expect(svg.match(/<path /g)?.length).toBe(2);
+  });
+
+  test('an unevenly stretched instance goes out as plain paths', () => {
+    const c = placeInstance(a, { a: 3, b: 0, c: 0, d: 1, e: 0, f: 0 }, 'i3');
+    const svg = svgOf([...c]);
+    expect(svg).not.toContain('<use ');
+    expect(svg).not.toContain('<symbol ');
   });
 });

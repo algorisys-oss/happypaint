@@ -57,6 +57,12 @@ export interface ArtboardActions {
   remove(id: string): void;
   /** Resize the canvas to the boards plus a margin. */
   fitCanvas(): void;
+  /** A copy of the board (and, with Move artwork on, its artwork) beside the others. */
+  duplicate(id: string): void;
+  /** Move a board earlier (-1) or later (+1) in the list (the export order). */
+  reorder(id: string, dir: -1 | 1): void;
+  /** Select a board and bring it to the middle of the view. */
+  reveal(id: string): void;
 }
 
 let actions: ArtboardActions | null = null;
@@ -66,10 +72,13 @@ export function registerArtboardActions(a: ArtboardActions | null): void {
 export const artboardActions = (): ArtboardActions | null => actions;
 
 /** Export every board (or only `id`) as files; registered by the editor route. */
-export type ArtboardExport = (format: 'png' | 'jpeg' | 'svg', id?: string) => Promise<void>;
+export type ArtboardFormat = 'png' | 'jpeg' | 'svg' | 'pdf';
+/** Export scales offered for the raster formats (Figma / Xcode's @2x, @3x). */
+export const ARTBOARD_SCALES = [1, 2, 3] as const;
+export type ArtboardExport = (format: ArtboardFormat, id?: string, scale?: number) => Promise<void>;
 let exporter: ArtboardExport | null = null;
 export function registerArtboardExport(fn: ArtboardExport | null): void {
   exporter = fn;
 }
-export const exportArtboards = (format: 'png' | 'jpeg' | 'svg', id?: string): Promise<void> =>
-  exporter ? exporter(format, id) : Promise.resolve();
+export const exportArtboards = (format: ArtboardFormat, id?: string, scale = 1): Promise<void> =>
+  exporter ? exporter(format, id, scale) : Promise.resolve();

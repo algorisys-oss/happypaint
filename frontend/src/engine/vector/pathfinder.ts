@@ -184,10 +184,12 @@ export function multiPolyToSubpaths(mp: MultiPoly): Subpath[] {
 
 /** A style donor's stroke and fill on new geometry (deep copies). */
 function styled(donor: PathSpec, subpaths: Subpath[]): PathSpec {
-  // A result is a new shape: it is not part of the donor's symbol instance.
-  const { subpaths: _drop, symbol: _link, ...style } = JSON.parse(JSON.stringify(donor)) as PathSpec;
+  // A result is a new shape: not part of the donor's symbol instance, and
+  // nothing links to it yet (no id).
+  const { subpaths: _drop, symbol: _link, id: _id, ...style } = JSON.parse(JSON.stringify(donor)) as PathSpec;
   void _drop;
   void _link;
+  void _id;
   return { ...style, subpaths };
 }
 

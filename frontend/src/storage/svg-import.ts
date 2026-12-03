@@ -15,10 +15,15 @@ import { geometryBox } from '../engine/vector/selection-transform';
  * Each shape becomes one PathSpec with a plain stroke; transforms are applied
  * to the geometry exactly (Béziers map through affine transforms). Not read:
  * text, images, patterns (their shape still comes in, with a black fill),
- * clip paths, masks, filters, <use>, CSS stylesheets. Linear and radial
+ * clip paths, masks, filters, CSS stylesheets. Linear and radial
  * gradient fills are read (`gradientFromSvg`): stops, units, transform and
  * href inheritance; not the focal point or spread (they pad). Hidden
  * shapes (display:none, visibility:hidden) are skipped.
+ *
+ * `<use>` (v0.228.7) draws what it points at, placed by its x / y and
+ * transform. When it points at a `<symbol>`, the shapes come in as an
+ * instance of a happypaint symbol (one symbol per `<symbol>` id, one
+ * instance per `<use>`), so our own SVG export round-trips its symbols.
  *
  * The parsing below is pure; `svgToPathSpecs` needs a DOMParser (the browser).
  */
@@ -650,7 +655,7 @@ export function stopOf(get: (name: string) => string | null): GradientStop {
 
 // ── The document ──
 
-const SKIP = new Set(['defs', 'clippath', 'mask', 'pattern', 'lineargradient', 'radialgradient', 'filter', 'symbol', 'marker', 'style', 'script', 'title', 'desc', 'metadata', 'text', 'image', 'foreignobject', 'use']);
+const SKIP = new Set(['defs', 'clippath', 'mask', 'pattern', 'lineargradient', 'radialgradient', 'filter', 'symbol', 'marker', 'style', 'script', 'title', 'desc', 'metadata', 'text', 'image', 'foreignobject']);
 
 /**
  * Every shape in the SVG as a PathSpec, in paint order, in document pixels
@@ -692,16 +697,47 @@ export function svgToPathSpecs(text: string): { specs: PathSpec[]; width: number
     const stopEls = chain.map((el) => Array.from(el.children).filter((c) => c.localName.toLowerCase() === 'stop')).find((l) => l.length) ?? [];
     return gradientFromSvg(tag, get, stopEls.map((el) => stopOf(at(el))), box, { width, height });
   };
+  // <use> of a <symbol>: one happypaint symbol per <symbol> element, a fresh
+  // instance per <use>. `inUse` guards against reference cycles.
+  const symbolIds = new Map<Element, { id: string; name: string }>();
+  const fresh = () => Math.random().toString(36).slice(2, 10);
+  const inUse = new Set<Element>();
   const walk = (el: Element, m: Affine, style: SvgStyle, groupOpacity: number) => {
     const tag = el.localName.toLowerCase();
     if (SKIP.has(tag)) {
-      if (tag === 'text' || tag === 'image' || tag === 'use') skipped++;
+      if (tag === 'text' || tag === 'image') skipped++;
       return;
     }
     const get = at(el);
     const st = resolveStyle(get, style);
     if (st.hidden) return;
     const mm = multiply(m, parseTransform(get('transform')));
+    if (tag === 'use') {
+      const href = get('href') ?? el.getAttributeNS('http://www.w3.org/1999/xlink', 'href') ?? get('xlink:href');
+      const target = href?.startsWith('#') ? byId(href.slice(1)) : null;
+      if (!target || inUse.has(target) || inUse.size > 16) return;
+      const place = multiply(mm, { a: 1, b: 0, c: 0, d: 1, e: parseFloat(get('x') ?? '0') || 0, f: parseFloat(get('y') ?? '0') || 0 });
+      inUse.add(target);
+      const from = specs.length;
+      const ttag = target.localName.toLowerCase();
+      if (ttag === 'symbol') {
+        // A symbol's own viewBox is not read; its content draws in its user space.
+        for (const c of Array.from(target.children)) walk(c, place, { ...st, opacity: 1 }, groupOpacity * st.opacity);
+        let sym = symbolIds.get(target);
+        if (!sym) {
+          const label = target.getAttribute('inkscape:label') ?? target.getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'label') ?? target.getAttribute('id') ?? 'Symbol';
+          symbolIds.set(target, (sym = { id: fresh(), name: label.trim().slice(0, 60) || 'Symbol' }));
+        }
+        const instance = fresh();
+        for (let k = from; k < specs.length; k++) {
+          if (!specs[k].symbol) specs[k] = { ...specs[k], symbol: { id: sym.id, name: sym.name, instance, transform: { ...place } } };
+        }
+      } else {
+        walk(target, place, st, groupOpacity);
+      }
+      inUse.delete(target);
+      return;
+    }
     if (tag === 'g' || tag === 'svg' || tag === 'a' || tag === 'switch') {
       for (const c of Array.from(el.children)) walk(c, mm, { ...st, opacity: 1 }, groupOpacity * st.opacity);
       return;

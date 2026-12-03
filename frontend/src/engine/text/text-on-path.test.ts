@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  cloneTextPath,
+  sameSubpath,
+  shapeToTextPath,
   docTextPath,
   nearestLength,
   pathPolyline,
@@ -146,5 +149,60 @@ describe('bounds and helpers', () => {
     const back = r.toLocal(end);
     expect(back.x).toBeCloseTo(100, 6);
     expect(back.y).toBeCloseTo(0, 6);
+  });
+});
+
+describe('linked to a shape', () => {
+  const shape = {
+    subpaths: [
+      { closed: false, anchors: [{ x: 0, y: 0 }] }, // too short: skipped
+      { closed: true, anchors: [{ x: 120, y: 60, outX: 10, outY: -5 }, { x: 220, y: 90, inX: -8, inY: 4 }, { x: 160, y: 160 }] },
+    ],
+  };
+  const frame = { x: 100, y: 50, rotation: 0.5, fontSizePx: 20 };
+
+  it('derives the first usable subpath into the text frame, exactly invertible', () => {
+    const sub = shapeToTextPath(shape, frame)!;
+    expect(sub.closed).toBe(true);
+    const cos = Math.cos(frame.rotation), sin = Math.sin(frame.rotation);
+    const toDoc = (x: number, y: number) => ({ x: frame.x + (x * cos - y * sin) * frame.fontSizePx, y: frame.y + (x * sin + y * cos) * frame.fontSizePx });
+    const vec = (x: number, y: number) => ({ x: (x * cos - y * sin) * frame.fontSizePx, y: (x * sin + y * cos) * frame.fontSizePx });
+    sub.anchors.forEach((a, i) => {
+      const o = shape.subpaths[1].anchors[i] as { x: number; y: number; inX?: number; inY?: number; outX?: number; outY?: number };
+      const d = toDoc(a.x, a.y);
+      expect(d.x).toBeCloseTo(o.x, 9);
+      expect(d.y).toBeCloseTo(o.y, 9);
+      if (o.outX !== undefined) {
+        const h = vec(a.outX!, a.outY!);
+        expect(h.x).toBeCloseTo(o.outX, 9);
+        expect(h.y).toBeCloseTo(o.outY!, 9);
+      }
+      if (o.inX !== undefined) {
+        const h = vec(a.inX!, a.inY!);
+        expect(h.x).toBeCloseTo(o.inX, 9);
+      }
+    });
+  });
+
+  it('matches toTextPath for an unrotated frame', () => {
+    const f0 = { ...frame, rotation: 0 };
+    const a = shapeToTextPath(shape, f0)!;
+    const b = toTextPath(shape.subpaths[1], { x: f0.x, y: f0.y }, f0.fontSizePx);
+    expect(sameSubpath(a, b)).toBe(true);
+  });
+
+  it('no usable subpath → null; sameSubpath sees a moved point', () => {
+    expect(shapeToTextPath({ subpaths: [{ closed: false, anchors: [{ x: 1, y: 1 }] }] }, frame)).toBeNull();
+    const a = shapeToTextPath(shape, frame)!;
+    const b = { ...a, anchors: a.anchors.map((p, i) => (i === 1 ? { ...p, x: p.x + 0.01 } : p)) };
+    expect(sameSubpath(a, a)).toBe(true);
+    expect(sameSubpath(a, b)).toBe(false);
+  });
+
+  it('cloneTextPath copies the link', () => {
+    const tp = { path: shape.subpaths[1], source: { layer: 'L', shape: 'S' } };
+    const c = cloneTextPath(tp);
+    expect(c.source).toEqual(tp.source);
+    expect(c.source).not.toBe(tp.source);
   });
 });

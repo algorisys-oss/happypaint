@@ -37,17 +37,24 @@ export function newSymbolId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-/** A copy of `spec` with no symbol link (results of geometry operations). */
+/** A copy of `spec` with no symbol link and no shape id (results of
+ *  geometry operations are new shapes: nothing links to them yet). */
 export function unlinked(spec: PathSpec): PathSpec {
-  if (!spec.symbol) return spec;
-  const { symbol: _drop, ...rest } = spec;
+  if (!spec.symbol && !spec.id) return spec;
+  const { symbol: _drop, id: _id, ...rest } = spec;
   void _drop;
+  void _id;
   return rest;
 }
 
 /** Turn `specs` into one instance of a new symbol (identity placement). */
 export function makeSymbol(specs: PathSpec[], name: string, id = newSymbolId(), instance = newSymbolId()): PathSpec[] {
-  return specs.map((s) => ({ ...JSON.parse(JSON.stringify(unlinked(s))), symbol: { id, name, instance, transform: { ...IDENTITY } } }));
+  // The shape keeps its own id: text linked to it stays linked.
+  return specs.map((s) => ({
+    ...JSON.parse(JSON.stringify(unlinked(s))),
+    ...(s.id ? { id: s.id } : {}),
+    symbol: { id, name, instance, transform: { ...IDENTITY } },
+  }));
 }
 
 /** Indices of every part of the instance object `i` belongs to (just `i` if none). */
@@ -68,10 +75,18 @@ export function expandToInstances(paths: readonly PathSpec[], indices: readonly 
   return [...out].sort((a, b) => a - b);
 }
 
-/** Fresh instance ids for copies, one per original instance (paste, duplicate). */
+/** Fresh instance ids for copies, one per original instance (paste,
+ *  duplicate); copies also drop the shape id (`PathSpec.id`). */
 export function reinstance(specs: PathSpec[], fresh: () => string = newSymbolId): PathSpec[] {
   const map = new Map<string, string>();
-  return specs.map((s) => {
+  return specs.map((orig) => {
+    // A copy is a new shape: the original's id (a link target) stays with it.
+    let s = orig;
+    if (s.id) {
+      const { id: _id, ...rest } = s;
+      void _id;
+      s = rest;
+    }
     if (!s.symbol) return s;
     const key = `${s.symbol.id}/${s.symbol.instance}`;
     if (!map.has(key)) map.set(key, fresh());
@@ -105,7 +120,7 @@ export function symbolsIn(layers: { paths?: readonly PathSpec[] }[]): { id: stri
 }
 
 /** A symbol's master artwork (symbol space), from any one instance; null if none. */
-export function symbolMaster(layers: { paths?: readonly PathSpec[] }[], id: string): PathSpec[] | null {
+export function symbolMaster(layers: readonly { paths?: readonly PathSpec[] }[], id: string): PathSpec[] | null {
   for (const l of layers) {
     const paths = l.paths ?? [];
     const first = paths.findIndex((p) => p.symbol?.id === id);
@@ -162,4 +177,15 @@ export function redefineSymbol(
     out.set(li, next);
   });
   return out;
+}
+
+/** The master artwork (symbol space) of the instance made of `indices` on
+ *  `paths`, or null when that is not exactly one instance or its placement
+ *  cannot be inverted. */
+export function instanceMaster(paths: readonly PathSpec[], indices: readonly number[]): PathSpec[] | null {
+  const link = soleInstance(paths, indices);
+  if (!link) return null;
+  const inv = invertAffine(link.transform);
+  if (!inv) return null;
+  return [...indices].sort((a, b) => a - b).map((k) => affinePathSpec(JSON.parse(JSON.stringify(paths[k])) as PathSpec, inv));
 }

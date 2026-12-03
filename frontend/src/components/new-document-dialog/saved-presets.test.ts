@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { MAX_SAVED, addSavedPreset, removeSavedPreset, renameSavedPreset } from './saved-presets';
+import { MAX_RECENT, MAX_SAVED, addRecentSize, addSavedPreset, removeSavedPreset, renameSavedPreset } from './saved-presets';
 
 /**
  * Saved canvas sizes (artist feedback round 21): they can be named and
@@ -47,5 +47,22 @@ describe('saved size presets', () => {
   test('remove', () => {
     const list = addSavedPreset(addSavedPreset([], 1, 1, 72), 2, 2, 72);
     expect(removeSavedPreset(list, list[0].id).map((p) => p.width)).toEqual([1]);
+  });
+});
+
+describe('recent sizes', () => {
+  test('newest first, no repeats, capped', () => {
+    let list = addRecentSize([], 100, 200, 72);
+    list = addRecentSize(list, 2480, 3508, 300, 'A4');
+    list = addRecentSize(list, 100, 200, 72);
+    expect(list.map((p) => [p.width, p.name])).toEqual([[100, ''], [2480, 'A4']]);
+    for (let i = 0; i < 10; i++) list = addRecentSize(list, 10 + i, 10, 72);
+    expect(list.length).toBe(MAX_RECENT);
+    expect(list[0].width).toBe(19);
+  });
+
+  test('the same size at another DPI is another entry', () => {
+    const list = addRecentSize(addRecentSize([], 100, 100, 72), 100, 100, 300);
+    expect(list.length).toBe(2);
   });
 });

@@ -303,6 +303,16 @@ describe('happypaint file round trip', () => {
     expect(none.meta.artboards).toBeUndefined();
   });
 
+  test('the symbol library rides along in the document meta (v0.228.7)', async () => {
+    const symbols = [{ id: 'S1', name: 'Badge', master: [{ subpaths: [{ closed: true, anchors: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }] }], fill: { color: [1, 0, 0] as [number, number, number], opacity: 1 } }] }];
+    const out = await decodeHappyPaint(
+      await encodeHappyPaint({ ...meta(), symbols }, [leaf('a')], null, '0.0.0-test'),
+    );
+    expect(out.meta.symbols).toEqual(symbols);
+    const none = await decodeHappyPaint(await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'));
+    expect(none.meta.symbols).toBeUndefined();
+  });
+
   test('a document with no guides carries no guides key', async () => {
     const out = await decodeHappyPaint(
       await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'),

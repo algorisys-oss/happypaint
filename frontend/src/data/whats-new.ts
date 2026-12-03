@@ -23,6 +23,70 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.229.0',
+    date: '2026-12-03',
+    title: 'Sharp at any zoom',
+    items: [
+      'Vector shapes and text stay sharp however far you zoom in, on any canvas size — 800 %, 3200 % and beyond on a 4K drawing. They sharpen a moment after a zoom or pan comes to rest.',
+      'Works with blend modes, groups, layer and clipping masks, painting and the paper tooth.',
+      'Fixed: with Select Shape, the selection box and handles now move with the shapes while you drag, not only when you let go.',
+    ],
+  },
+  {
+    version: '0.228.9',
+    date: '2026-12-03',
+    title: 'Smooth vector editing on big canvases',
+    items: [
+      'Moving, scaling and reshaping vector shapes and text now redraws only what changed: a 4K drawing with 2 000 shapes drags at 60 fps (it was 8–15 fps).',
+    ],
+  },
+  {
+    version: '0.228.8',
+    date: '2026-12-03',
+    title: 'Artboards carry their paint',
+    items: [
+      'Moving an artboard now takes the paint on it along, not only shapes and text.',
+      'Alt+drag (or the copy button) duplicates an artboard with its artwork.',
+      'Artboards snap to each other, and the options bar lists them: jump to one, or change the export order.',
+    ],
+  },
+  {
+    version: '0.228.7',
+    date: '2026-12-03',
+    title: 'A Symbols panel',
+    items: [
+      'Path ▾ ▸ Symbols… lists your symbols with thumbnails and copy counts: place, rename (every copy too) and delete them.',
+      'Symbols are saved with the drawing, so one stays even after its last copy is deleted.',
+      'SVG export writes symbols as <symbol> and <use>, and SVG import reads them back as symbols.',
+    ],
+  },
+  {
+    version: '0.228.6',
+    date: '2026-12-03',
+    title: 'Type on a path follows its shape',
+    items: [
+      'Text on a path now stays linked to its shape: move, scale or reshape the shape and the text goes with it. Unlink in the Text panel to edit them apart.',
+    ],
+  },
+  {
+    version: '0.228.5',
+    date: '2026-12-03',
+    title: 'Artboards to PDF, and at 2× and 3×',
+    items: [
+      'Export artboards as one PDF with a page per board, each page the board’s real size at your DPI.',
+      'Export PNG, JPEG or PDF at 1×, 2× or 3× for high-density screens; files are named @2x and @3x.',
+    ],
+  },
+  {
+    version: '0.228.4',
+    date: '2026-12-03',
+    title: 'Interface size and recent canvas sizes',
+    items: [
+      'Desktop app: Settings ▸ Interface size makes buttons, panels and text larger or smaller (75–200%) for big or high-resolution screens. The canvas stays sharp at any size.',
+      'New drawing remembers the sizes you used last: a Recent tab, opened on your last size.',
+    ],
+  },
+  {
     version: '0.228.3',
     date: '2026-12-03',
     title: 'Light lines stay light',

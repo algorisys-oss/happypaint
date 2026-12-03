@@ -8,7 +8,9 @@ import { fillForNewPath, loadVectorStyle, recolorSpec, registerStyleEditor, rest
 import { shapeToSubpath } from '../../engine/vector/shape-paths';
 import { drawVectorSpecs, type VectorContext } from '../../engine/vector/vector-paths';
 import { hitTestSpecs, nextSelection, nodeAt, type NodeHit } from '../../engine/vector/hit-test';
-import { expandToInstances, instanceParts, makeSymbol, placeInstance, redefineSymbol, reinstance, soleInstance, symbolMaster, symbolsIn, unlinked } from '../../engine/vector/symbols';
+import { expandToInstances, instanceMaster, instanceParts, makeSymbol, placeInstance, redefineSymbol, reinstance, soleInstance, unlinked } from '../../engine/vector/symbols';
+import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntries, upsertSymbol } from '../../engine/vector/symbol-library';
+import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
 import { objectsInRect } from '../../engine/vector/object-ops';
 import { geometryBox, handleAt, handlePoints, rotateMap, scaleMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
 import { clearVectorSelection, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
@@ -170,6 +172,7 @@ import {
   createVectorLayer,
   documentState,
   previewPathObject,
+  previewPathObjects,
   removePathObject,
   batchHistory,
   arrangePathObjects,
@@ -250,7 +253,7 @@ import {
 } from '../../state/adjustments-store';
 import { createAltKey, isAltPress, releaseWasLost } from '../../input/alt-key';
 import { createArtboardTool } from './artboard-tool';
-import { fitCanvasToArtboards, MIN_ARTBOARD, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
+import { artboardAt, fitCanvasToArtboards, MIN_ARTBOARD, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
 import { artboardList, registerArtboardActions, selectArtboard, selectedArtboardId, setArtboardList, artboardMovesArt } from '../../state/artboard-store';
 import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon } from '../../engine/text/text-renderer';
@@ -363,6 +366,8 @@ interface PaintCanvasProps {
   savedSelections?: import('../../engine/selection/saved-selection').StoredSavedSelection[];
   /** The document's artboards (v0.228.0), restored after the engine starts. */
   artboards?: import('../../engine/artboards').Artboard[];
+  /** The document's symbol library (v0.228.7), restored after the engine starts. */
+  symbols?: import('../../engine/vector/symbol-library').SymbolDef[];
   /** Fired after a canvas resize so the editor can reflow its size props. */
   onDocResized?: (width: number, height: number) => void;
   /**
@@ -1041,6 +1046,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       canAddLayers: (adding, current) => requireLayerRoom(current, adding),
       // Guide lines move with the artwork on Canvas Size / Crop / Image Size.
       onReframe: (sx, sy, dx, dy) => (guidesState.lines.length ? reframeGuides(sx, sy, dx, dy) : undefined),
+      onSymbolsChanged: (lib) => {
+        setSymbolLibraryView(lib);
+        markDirty();
+        if (!restoringSavedSelections) scheduleSave();
+      },
       onArtboardsChanged: (boards) => {
         setArtboardList(boards);
         markDirty();
@@ -1080,6 +1090,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     restoringSavedSelections = true;
     engine.setSavedSelections(props.savedSelections);
     engine.loadArtboards(props.artboards);
+    engine.loadSymbols(props.symbols);
+    registerSymbolLibrarySetter((next, label) => engine.setSymbolLibrary(next, label));
+    onCleanup(() => registerSymbolLibrarySetter(null));
     restoringSavedSelections = false;
 
     setActiveColorDepth(engine.colorDepth);
@@ -2134,6 +2147,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       rasterizePathLayer: (id) => engine.rasterizePathLayer(id),
       beginPathEdit: (id) => engine.beginPathEdit(id),
       previewPathObject: (id, index, spec) => engine.previewPathObject(id, index, spec),
+      previewPathObjects: (id, changes) => engine.previewPathObjects(id, changes),
       commitPathEdit: (id, index) => engine.commitPathEdit(id, index),
       cancelPathEdit: (id) => engine.cancelPathEdit(id),
       stampVisible: () => {
@@ -2315,6 +2329,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
+            symbols: engine.symbolsForSave(),
             psd: (await getDocumentPsd(engine.documentId)) ?? undefined,
             updatedAt: Date.now(),
           },
@@ -2639,6 +2654,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
+            symbols: engine.symbolsForSave(),
             workspace: captureWorkspace(),
           },
           data: { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
@@ -4372,6 +4388,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let vselMarquee: { layerId: string; from: Pt; to: Pt; base: number[]; shift: boolean } | null = null;
     /** A scale / rotate drag on the selection's handles. */
     let vselXform: { layerId: string; handle: VselHandle; box: Box; start: Pt; base: { index: number; spec: PathSpec }[]; moved: boolean } | null = null;
+    /**
+     * The selected objects as the current move / scale / rotate drag shows
+     * them. The store copy of the layer is updated only when the drag ends
+     * (a store update per pointermove would be far too slow), so the outlines
+     * and the handle box read this while a drag is live, or they would stay
+     * behind until release.
+     */
+    let vselLive: Map<number, PathSpec> | null = null;
+    const livePath = (v: { paths: PathSpec[] }, i: number): PathSpec => vselLive?.get(i) ?? v.paths[i];
     /** Dragging one point of the object being point-edited. */
     let vselNodeDrag: { layerId: string; index: number; hit: NodeHit; base: PathSpec; preview: PathSpec | null } | null = null;
     /** The last plain click (no Shift, no drag), to spot a double-click on a
@@ -4444,7 +4469,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const vselBox = (): Box | null => {
       const v = activeVector();
       const sel = selectedNow();
-      return v && sel.length ? geometryBox(sel.map((i) => v.paths[i])) : null;
+      return v && sel.length ? geometryBox(sel.map((i) => livePath(v, i))) : null;
     };
     /** The active vector layer's id and objects, or null. */
     const activeVector = (): { id: string; paths: PathSpec[] } | null => {
@@ -4642,7 +4667,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             ? rotateMap(x.box, x.start, at, e.shiftKey).map
             : scaleMap(x.box, x.handle, at, { fromCenter: e.altKey, keepAspect: e.shiftKey });
         x.moved = true;
-        for (const b of x.base) previewPathObject(x.layerId, b.index, affinePathSpec(b.spec, map));
+        vselLive = new Map(x.base.map((b) => [b.index, affinePathSpec(b.spec, map)]));
+        previewPathObjects(x.layerId, vselLive);
         markDirty();
         return;
       }
@@ -4663,9 +4689,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!vselMove.moved && Math.hypot(dx, dy) * viewportState.scale < 3) return;
       vselMove.moved = true;
       vselMove.last = at;
-      for (const b of vselMove.base) {
-        previewPathObject(vselMove.layerId, b.index, affinePathSpec(b.spec, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }));
-      }
+      const m = { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy };
+      vselLive = new Map(vselMove.base.map((b) => [b.index, affinePathSpec(b.spec, m)]));
+      previewPathObjects(vselMove.layerId, vselLive);
       markDirty();
     };
     const endVSelect = () => {
@@ -4714,6 +4740,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (vselMove) cancelPathEdit(vselMove.layerId);
         if (vselXform) cancelPathEdit(vselXform.layerId);
         vselMove = null;
+        vselLive = null;
         vselXform = null;
         startNodeEdit(dbl.layerId, dbl.index);
         markDirty();
@@ -4730,6 +4757,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (vselXform) {
         const x = vselXform;
         vselXform = null;
+        vselLive = null;
         if (x.moved) commitPathEdit(x.layerId, x.base.map((b) => b.index));
         else cancelPathEdit(x.layerId);
         markDirty();
@@ -4742,6 +4770,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       const m = vselMove;
       vselMove = null;
+      vselLive = null;
       if (!m) return;
       if (m.moved && m.copy && m.last) {
         // Alt-drag: the originals stay, the moved copies are new objects.
@@ -4761,7 +4790,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Copies of a symbol instance are new instances of the same symbol.
       specs = reinstance(specs);
       const n0 = findLayerMeta(id)?.paths?.length ?? 0;
-      addPathObjects(id, specs);
+      batchHistory(() => {
+        addPathObjects(id, specs);
+        adoptSymbols(specs); // from another drawing: into this one's library
+      });
       setVectorSelection(id, specs.map((_, k) => n0 + k));
     };
     /** Plain copies of the selected objects (store proxies unwrapped). */
@@ -4818,6 +4850,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         batchHistory(() => {
           id = createVectorLayer();
           if (id) addPathObjects(id, specs);
+          adoptSymbols(specs);
         });
         if (id) setVectorSelection(id, specs.map((_, i) => i));
       }
@@ -4845,7 +4878,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const sel = selectedNow();
       if (!v || !sel.length || findLayerMeta(v.id)?.locked) return false;
       beginPathEdit(v.id);
-      for (const i of sel) previewPathObject(v.id, i, edit(structuredClone(unwrap(v.paths[i]))));
+      previewPathObjects(v.id, new Map(sel.map((i) => [i, edit(structuredClone(unwrap(v.paths[i])))])));
       commitPathEdit(v.id, sel);
       markDirty();
       return true;
@@ -4884,6 +4917,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       setPathObjects: (id, specs) => void setPathObjects(id, specs),
       updateTextObject: (id, i, spec) => updateTextObject(id, i, spec),
+      addTextObject: (id, spec) => addTextObject(id, spec),
+      shiftPaint: (rect, dx, dy, copy, label) => engine.shiftPaintRegion(rect, dx, dy, copy, label),
       textBounds: textSpecBounds,
       notice: (m) => flashNotice(m, 2400),
       markDirty,
@@ -4913,6 +4948,32 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       remove: (id: string) => {
         artTool.commit(artboardList().filter((b) => b.id !== id), 'Delete artboard');
         selectArtboard(null);
+      },
+      duplicate: (id: string) => {
+        const boards = artboardList();
+        const b = boards.find((x) => x.id === id);
+        if (!b) return;
+        const spot = nextArtboardSpot(boards, b.width, b.height);
+        const dup: Artboard = { ...b, id: newArtboardId(), name: `${b.name} copy`.slice(0, 60), x: spot.x, y: spot.y };
+        artTool.commit([...boards, dup], 'Duplicate artboard', artboardMovesArt() ? { board: b, dx: spot.x - b.x, dy: spot.y - b.y, copy: true } : undefined);
+        selectArtboard(dup.id);
+      },
+      reorder: (id: string, dir: -1 | 1) => {
+        const boards = artboardList();
+        const i = boards.findIndex((b) => b.id === id);
+        const j = i + dir;
+        if (i < 0 || j < 0 || j >= boards.length) return;
+        const next = [...boards];
+        [next[i], next[j]] = [next[j], next[i]];
+        artTool.commit(next, 'Reorder artboards');
+      },
+      reveal: (id: string) => {
+        const b = artboardList().find((x) => x.id === id);
+        if (!b) return;
+        selectArtboard(id);
+        const c = documentToScreen({ x: b.x + b.width / 2, y: b.y + b.height / 2 }, viewportState, viewSize(), docSize());
+        panBy(viewSize().width / 2 - c.x, viewSize().height / 2 - c.y);
+        markDirty();
       },
       fitCanvas: () => {
         const f = fitCanvasToArtboards(artboardList(), 40);
@@ -5015,17 +5076,22 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const sel = selectedNow();
         if (!v || !sel.length) return void flashNotice('Select shapes to make a symbol', 2000);
         if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
-        const used = new Set(symbolsIn(allVectorLayers()).map((x) => x.name));
-        let n = 1;
-        while (used.has(`Symbol ${n}`)) n++;
-        const name = `Symbol ${n}`;
+        const lib = engine.symbolLibrary();
+        const name = nextSymbolName(symbolEntries(lib, allVectorLayers()));
         const made = makeSymbol(sel.map((i) => v.paths[i]), name);
         const picked = new Set(sel);
         let k = 0;
         const out = v.paths.map((p, i) => (picked.has(i) ? made[k++] : JSON.parse(JSON.stringify(p)) as PathSpec));
         endNodeEdit();
         endGradientEdit();
-        if (setPathObjects(v.id, out)) setVectorSelection(v.id, sel);
+        // The shapes and the library entry change in one undo step (v0.228.7):
+        // the library keeps the symbol even once every copy is deleted.
+        let ok = false;
+        batchHistory(() => {
+          ok = setPathObjects(v.id, out);
+          if (ok) engine.setSymbolLibrary(upsertSymbol(lib, { id: made[0].symbol!.id, name, master: made }), 'New Symbol');
+        });
+        if (ok) setVectorSelection(v.id, sel);
         flashNotice(`${name} made — copy, duplicate or Place it; Redefine Symbol updates every copy`, 3000);
         markDirty();
       },
@@ -5035,20 +5101,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (!v || !soleInstance(v.paths, sel)) return void flashNotice('Select one symbol instance (all of it) to redefine from', 2400);
         const layers = allVectorLayers();
         const changed = redefineSymbol(layers, v.paths, sel);
-        if (!changed) return void flashNotice('That instance is squashed flat — it cannot redefine the symbol', 2400);
-        if (!changed.size) return void flashNotice('There are no other copies to update', 2000);
+        const master = instanceMaster(v.paths, sel);
+        if (!changed || !master) return void flashNotice('That instance is squashed flat — it cannot redefine the symbol', 2400);
         if ([...changed.keys()].some((li) => findLayerMeta(layers[li].id)?.locked)) return void flashNotice('A layer with copies is locked', 2400);
         endNodeEdit();
         endGradientEdit();
+        const src = v.paths[sel[0]].symbol!;
+        const lib = symbolEntries(engine.symbolLibrary(), layers).map(({ instances: _n, ...d }) => d);
         batchHistory(() => {
           for (const [li, paths] of changed) setPathObjects(layers[li].id, paths);
+          // The library's master follows too, so Place makes the new version.
+          engine.setSymbolLibrary(upsertSymbol(lib, { id: src.id, name: lib.find((d) => d.id === src.id)?.name ?? src.name, master }), 'Redefine Symbol');
         });
         setVectorSelection(v.id, sel);
         const link = v.paths[sel[0]].symbol!;
         const copies = new Set<string>();
         for (const ps of changed.values()) for (const p of ps) if (p.symbol?.id === link.id && p.symbol.instance !== link.instance) copies.add(p.symbol.instance);
         const n = copies.size;
-        flashNotice(`Updated ${n} cop${n === 1 ? 'y' : 'ies'}`, 2000);
+        flashNotice(n ? `Updated ${n} cop${n === 1 ? 'y' : 'ies'}` : 'Symbol updated — Place makes the new version', 2000);
         markDirty();
       },
       breakSymbolLink: () => {
@@ -5065,7 +5135,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       placeSymbol: (id) => {
-        const master = symbolMaster(allVectorLayers(), id);
+        const master = libraryMaster(engine.symbolLibrary(), allVectorLayers(), id);
         if (!master?.length) return;
         // Centred in the view.
         const c = screenToDocument({ x: viewSize().width / 2, y: viewSize().height / 2 }, viewportState, viewSize(), docSize());
@@ -5085,6 +5155,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         markDirty();
       },
+      renameSymbol: (id, name) => {
+        const layers = allVectorLayers();
+        const r = renameSymbol(engine.symbolLibrary(), layers, id, name);
+        if ([...r.layers.keys()].some((li) => findLayerMeta(layers[li].id)?.locked)) return void flashNotice('A layer with copies is locked', 2400);
+        batchHistory(() => {
+          for (const [li, paths] of r.layers) setPathObjects(layers[li].id, paths);
+          engine.setSymbolLibrary(r.lib, 'Rename Symbol');
+        });
+        markDirty();
+      },
+      deleteSymbol: (id) => {
+        const layers = allVectorLayers();
+        const next = deleteSymbol(symbolEntries(engine.symbolLibrary(), layers).map(({ instances: _n, ...d }) => d), layers, id);
+        if (!next) return void flashNotice('Delete or Break Link on its copies first — a symbol in use stays in the library', 2800);
+        engine.setSymbolLibrary(next, 'Delete Symbol');
+        markDirty();
+      },
       typeOnPath: async () => {
         const v = activeVector();
         const sel = selectedNow();
@@ -5095,6 +5182,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // relative to it, in ems (engine/text/text-on-path.ts).
         const origin = { x: sub.anchors[0].x, y: sub.anchors[0].y };
         const st = textState.style;
+        // Linked to the shape (v0.228.6): editing the shape moves the text.
+        const shapeId = engine.linkShape(v.id, sel[0]);
         const spec: TextSpec = {
           ...st,
           bgColor: undefined,
@@ -5104,7 +5193,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           x: origin.x,
           y: origin.y,
           rotation: 0,
-          onPath: { path: toTextPath(sub, origin, st.fontSizePx), start: 0 },
+          onPath: {
+            path: toTextPath(sub, origin, st.fontSizePx),
+            start: 0,
+            ...(shapeId ? { source: { layer: v.id, shape: shapeId } } : {}),
+          },
         };
         await ensureFontReady(spec);
         endNodeEdit();
@@ -5134,9 +5227,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const moves = [...offsets].filter(([i, d]) => i >= 0 && i < v.paths.length && (Math.abs(d.dx) > 1e-9 || Math.abs(d.dy) > 1e-9));
         if (!moves.length) return false;
         beginPathEdit(v.id);
-        for (const [i, d] of moves) {
-          previewPathObject(v.id, i, affinePathSpec(JSON.parse(JSON.stringify(v.paths[i])) as PathSpec, { a: 1, b: 0, c: 0, d: 1, e: d.dx, f: d.dy }));
-        }
+        previewPathObjects(v.id, new Map(moves.map(([i, d]) => [i, affinePathSpec(JSON.parse(JSON.stringify(v.paths[i])) as PathSpec, { a: 1, b: 0, c: 0, d: 1, e: d.dx, f: d.dy })])));
         commitPathEdit(v.id, moves.map(([i]) => i));
         markDirty();
         return true;
@@ -5298,7 +5389,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.setLineDash([4, 3]);
       ctx.strokeStyle = 'rgba(80,160,255,0.95)';
       for (const i of sel) {
-        const b = pathSpecsBounds([v.paths[i]]);
+        const b = pathSpecsBounds([livePath(v, i)]);
         if (!b) continue;
         const corners = [
           { x: b.x, y: b.y },
@@ -7475,7 +7566,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             !(tool === 'move' && xform && overTransformHandle(toDocRaw(e.clientX, e.clientY))) &&
             // Alt on a Select Shape handle is "scale from the centre"; while
             // a shape's points are edited, Alt converts and adds points.
-            !(tool === 'vselect' && (overVselHandle(toDocRaw(e.clientX, e.clientY)) || activeNodeTarget() || activeGradTarget() || activeBuilder() || overVselShape(toDocRaw(e.clientX, e.clientY))))) ||
+            !(tool === 'vselect' && (overVselHandle(toDocRaw(e.clientX, e.clientY)) || activeNodeTarget() || activeGradTarget() || activeBuilder() || overVselShape(toDocRaw(e.clientX, e.clientY)))) &&
+            // Alt+drag on an artboard duplicates it (Illustrator).
+            !(tool === 'artboard' && artboardAt(artboardList(), toDocRaw(e.clientX, e.clientY)))) ||
           tool === 'eyedropper'
         ) {
           eyedropDrag = true;
@@ -7525,7 +7618,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (tool === 'artboard') {
-          artTool.start(toDocRaw(e.clientX, e.clientY));
+          artTool.start(toDocRaw(e.clientX, e.clientY), { copy: e.altKey });
           return;
         }
         if (tool === 'fill') {
@@ -8309,6 +8402,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const id = vselMove?.layerId ?? vselXform?.layerId ?? vselNodeDrag?.layerId ?? vselGradDrag?.layerId;
           vselGradDrag = null;
           vselMove = null;
+          vselLive = null;
           vselXform = null;
           vselNodeDrag = null;
           vselDblPending = null;

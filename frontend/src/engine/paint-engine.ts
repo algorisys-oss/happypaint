@@ -1,4 +1,5 @@
 import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
+import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -30,7 +31,7 @@ import { AdjustmentRenderer, defaultParams, isFillKind, isIdentity } from './adj
 import type { LiquifyMode } from './liquify/liquify-renderer';
 import { LiquifyRenderer } from './liquify/liquify-renderer';
 import type { ActiveStrokeState, DocTransform } from './compositor';
-import { Compositor, docTransformMatrix, quadHomography } from './compositor';
+import { Compositor, docTransformMatrix, quadHomography, regionKeyOf, regionStageSize, type RegionStage } from './compositor';
 import type { PaintDocument } from './document';
 import { createDocument, destroyDocument, ENGINE_DEFAULT_DPI, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
@@ -76,7 +77,8 @@ import { nodeContains } from './layer-tree';
 import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
-import { rasterizeTexts, textSpecContains, runsPlainText, scaleRunSizes } from './text/text-renderer';
+import { drawTextSpecs, rasterizeTexts, textSpecBounds, textSpecContains, runsPlainText, scaleRunSizes } from './text/text-renderer';
+import { sameSubpath, shapeToTextPath } from './text/text-on-path';
 import { renderLightning } from './adjustments/lightning';
 import { Recorder } from './recording/recorder';
 import { installGlErrorAssert } from './renderer/gl-debug';
@@ -100,6 +102,26 @@ const WARP_GRID = 12;
 /** Normalize legacy singular `text` and current `texts[]` to an array (or undefined). */
 /** Deep-clone a path spec / array. Proxy-safe (Solid store proxies break
  *  `structuredClone`, but a `PathSpec` is plain JSON). */
+/** Extra px around object bounds for region redraws (antialiasing bleed). */
+const REGION_AA = 2;
+/** Still time before a region stage re-rasterizes object layers (ms). */
+const REGION_SETTLE_MS = 120;
+/** Margin drawn (not uploaded) around each region piece (see renderPathRect). */
+const REGION_MARGIN = 8;
+
+/**
+ * A text object's bounds plus a margin for what layout metrics miss — italic
+ * overhangs, accents above the ascent, antialiasing: half the font size, at
+ * least 4 px.
+ */
+function paddedTextBounds(t: TextSpec): Rect | null {
+  const b = textSpecBounds(t);
+  if (!b) return null;
+  const size = Math.max(t.fontSizePx ?? 16, ...(t.runs ?? []).map((r) => r.fontSizePx ?? 0));
+  const m = Math.max(4, Math.ceil(size * 0.5));
+  return { x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m };
+}
+
 function clonePaths<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
@@ -138,7 +160,7 @@ import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPoly
 /** Name marking the derived border layer, so it can be found and rebuilt. */
 const PANEL_BORDER_LAYER = 'Panel borders';
 import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
-import { drawVectorSpecs, isPlainStroke, isVectorSpec, vectorSpecBounds, type VectorContext } from './vector/vector-paths';
+import { drawVectorSpecs, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type VectorContext } from './vector/vector-paths';
 import { gradientSampler } from './vector/gradient';
 import { arrangeObjects, replaceObjects, type ArrangeDir } from './vector/object-ops';
 import { screenToDocument, type Size, type ViewportState } from '../utils/coords';
@@ -326,6 +348,8 @@ export interface PaintEngineOptions {
   onSelectionChanged?: (hasSelection: boolean) => void;
   /** Called when the document's saved selections change (v0.194.0). */
   onSavedSelectionsChanged?: (list: { id: string; name: string }[]) => void;
+  /** Called when the document's symbol library changes (v0.228.7). */
+  onSymbolsChanged?: (lib: SymbolDef[]) => void;
   /** Called when the document's artboards change (v0.228.0). */
   onArtboardsChanged?: (boards: Artboard[]) => void;
   /**
@@ -4328,6 +4352,8 @@ export class PaintEngine {
         this.scaleImage(a.newWidth as number, a.newHeight as number);
         break;
       case 'setArtboards': this.setArtboards(a.boards as Artboard[]); break;
+      case 'setSymbolLibrary': this.setSymbolLibrary(a.lib as SymbolDef[]); break;
+      case 'shiftPaintRegion': this.shiftPaintRegion(a.rect as Rect, a.dx as number, a.dy as number, a.copy as boolean, a.label as string); break;
       case 'airbrush': this.brushEngine.spray(a.n as number); break;
       case 'endStroke': this.endStroke(); break;
       case 'floodFill':
@@ -5456,15 +5482,64 @@ export class PaintEngine {
 
   /** Re-rasterize all of a text layer's objects into its texture. */
   private renderTextLayer(layer: Layer): void {
+    // Text on a path linked to a shape follows it (v0.228.6): re-derive first.
+    if (layer.texts?.some((t) => t.onPath?.source)) this.syncLinkedTexts(layer);
     // While an object is being edited, omit it from the layer texture so the
     // editor textarea is the only copy on screen (no double — the rasterized
     // glyphs under a rotated/offset textarea read as a second text otherwise).
-    let specs = layer.texts ?? [];
-    const e = this.editingText;
-    if (e && e.id === layer.id) specs = specs.filter((_, i) => i !== e.index);
-    const { canvas } = rasterizeTexts(specs, this.doc.width, this.doc.height);
-    this.uploadCanvasToLayer(layer, canvas);
     layer.displayScale = undefined; // text changed → regenerate the crisp display texture
+    if (layer.regionDisplay) layer.regionDisplay.key = '';
+    // The shared object canvas, as region redraws use (renderObjectRect).
+    this.renderTextRect(layer, this.visibleTexts(layer), { x: 0, y: 0, width: this.doc.width, height: this.doc.height });
+  }
+
+  /**
+   * Re-derive the path of each text object on `layer` that is linked to a
+   * shape, from that shape (`TextPath.source`). The path is derived state:
+   * it is never recorded on its own, so whatever put the shape where it is
+   * (an edit, a move, an undo) also put the text there. A shape that is gone
+   * leaves the text on its last path. Returns true when anything changed.
+   */
+  private syncLinkedTexts(layer: Layer): boolean {
+    let changed = false;
+    for (const t of layer.texts ?? []) {
+      const src = t.onPath?.source;
+      if (!src) continue;
+      const shape = this.paintLayerById(src.layer)?.paths?.find((p) => p.id === src.shape);
+      if (!shape) continue;
+      const path = shapeToTextPath(shape, t);
+      if (path && !sameSubpath(path, t.onPath!.path)) {
+        t.onPath = { ...t.onPath!, path };
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Re-render every text layer with text linked to a shape on `shapeLayerId`. */
+  private refreshTextsLinkedTo(shapeLayerId: string): void {
+    const walk = (nodes: LayerNode[]) => {
+      for (const n of nodes) {
+        if (isGroup(n)) walk(n.children);
+        else if (isTextLayer(n) && n.texts?.some((t) => t.onPath?.source?.layer === shapeLayerId)) this.renderTextLayer(n);
+      }
+    };
+    walk(this.doc.layers);
+  }
+
+  /**
+   * Give shape `index` on vector layer `layerId` a stable id (if it has none)
+   * and return it, for a link to the shape (type on a path). Not an undo
+   * step: an id changes nothing you can see.
+   */
+  linkShape(layerId: string, index: number): string | null {
+    const spec = this.paintLayerById(layerId)?.paths?.[index];
+    if (!spec) return null;
+    if (!spec.id) {
+      spec.id = Math.random().toString(36).slice(2, 10);
+      this.layersChanged(); // the store's copy carries the id too
+    }
+    return spec.id;
   }
 
   /**
@@ -5694,6 +5769,12 @@ export class PaintEngine {
    *  later fill) each path. Stroked through the real brush engine so paths
    *  inherit the preset's textured nib. */
   private renderPathLayer(layer: Layer): void {
+    this.renderPathLayerPixels(layer);
+    // Text on a path linked to one of these shapes follows them (v0.228.6).
+    this.refreshTextsLinkedTo(layer.id);
+  }
+
+  private renderPathLayerPixels(layer: Layer): void {
     // All vector (fills and plain strokes): one 2D-canvas pass for the whole
     // layer, uploaded once — the way text layers render (v0.224.4). The
     // per-object path below reads, blends and writes the layer once per
@@ -5702,11 +5783,12 @@ export class PaintEngine {
     // canvas blends overlaps in sRGB (as browsers and the sharp display do).
     const paths = layer.paths ?? [];
     if (paths.length && paths.every(isVectorSpec)) {
-      const canvas = this.drawVectorLayer(layer, 1);
-      if (canvas) {
-        this.uploadCanvasToLayer(layer, canvas);
-        return;
-      }
+      // The same renderer as an edit's region redraw (renderPathRect), over
+      // the whole document, so the two give identical pixels.
+      layer.displayScale = undefined; // regenerated at its scale on demand
+      if (layer.regionDisplay) layer.regionDisplay.key = ''; // and the region raster
+      this.renderPathRegion(layer, [{ x: 0, y: 0, width: this.doc.width, height: this.doc.height }]);
+      return;
     }
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
@@ -6523,15 +6605,193 @@ export class PaintEngine {
   /** Re-rasterize one path object with a new spec, WITHOUT pushing history
    *  (live drag preview). */
   previewPathObject(id: string, index: number, spec: PathSpec): void {
-    if (this.contextLost) return;
+    this.previewPathObjects(id, new Map([[index, spec]]));
+  }
+
+  /**
+   * Live drag preview of several objects at once, WITHOUT history: one
+   * render for the whole frame (v0.228.9; it was one full-layer redraw and
+   * upload per selected shape). Only the area the change touches is redrawn
+   * and uploaded — the old and new bounds of the changed objects.
+   */
+  previewPathObjects(id: string, changes: ReadonlyMap<number, PathSpec>): void {
+    if (this.contextLost || !changes.size) return;
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer)) return;
-    if (index < 0 || index >= layer.paths!.length) return;
     const next = [...layer.paths!];
-    next[index] = clonePaths(spec);
+    const pieces: (Rect | null)[] = [];
+    // Antialiasing reaches a little past a shape's geometric bounds (which
+    // carry 1 px for it); the region path adds a safety margin on both sides
+    // of the test, so no partly covered pixel is left out.
+    const grow = (r: Rect | null): Rect | null => (r ? { x: r.x - REGION_AA, y: r.y - REGION_AA, width: r.width + 2 * REGION_AA, height: r.height + 2 * REGION_AA } : null);
+    for (const [index, spec] of changes) {
+      if (index < 0 || index >= next.length) continue;
+      const was = vectorSpecBounds(next[index]);
+      next[index] = clonePaths(spec);
+      pieces.push(grow(unionRects(was, vectorSpecBounds(next[index]))));
+    }
     layer.paths = next;
+    this.renderPathLayerDamage(layer, mergeDamage(pieces));
+  }
+
+  /**
+   * Re-render `damage` (doc px) of a path layer and say so as narrowly as
+   * possible: a region redraw + upload when the layer is all vector, else the
+   * whole layer. Scoped `contentChanged`, and the rect fed to the next
+   * frame's partial composite.
+   */
+  private renderPathLayerDamage(layer: Layer, pieces: Rect[]): void {
+    const damage = pieces.reduce<Rect | null>((u, r) => unionRects(u, r), null);
+    if (damage && this.renderPathRegion(layer, pieces)) {
+      this.refreshTextsLinkedTo(layer.id);
+      const rect = this.clampRect(damage);
+      // Off the canvas entirely: no pixels changed, but the data did (save).
+      this.contentChanged(layer.id, rect ?? undefined);
+      if (rect) this.noteObjectDamage(rect);
+      return;
+    }
     this.renderPathLayer(layer);
     this.contentChanged();
+  }
+
+  /** `r` grown to whole pixels and clamped to the document; null if outside it. */
+  private clampRect(r: Rect): Rect | null {
+    const x = Math.max(0, Math.floor(r.x));
+    const y = Math.max(0, Math.floor(r.y));
+    const x2 = Math.min(this.doc.width, Math.ceil(r.x + r.width));
+    const y2 = Math.min(this.doc.height, Math.ceil(r.y + r.height));
+    return x2 > x && y2 > y ? { x, y, width: x2 - x, height: y2 - y } : null;
+  }
+
+  /** Reused canvas for zoomed display-texture region redraws (grown as needed). */
+  private regionCanvas: HTMLCanvasElement | null = null;
+  /** One doc-sized CPU canvas shared by every vector layer's redraws. */
+  private vectorCanvas: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
+  private vectorDocCanvas(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+    const w = this.doc.width;
+    const h = this.doc.height;
+    let v = this.vectorCanvas;
+    if (!v || v.canvas.width !== w || v.canvas.height !== h) {
+      const canvas = v?.canvas ?? document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      v = this.vectorCanvas = { canvas, ctx };
+    }
+    return v;
+  }
+
+  /**
+   * Redraw `rect` of an all-vector layer: the objects whose bounds meet it, in
+   * order, onto a rect-sized canvas, uploaded into just that rect (and into
+   * the zoomed display texture's matching rect when there is one). False when
+   * the layer is not all vector (brush strokes re-render whole).
+   */
+  private renderPathRegion(layer: Layer, areas: readonly Rect[]): boolean {
+    const paths = layer.paths ?? [];
+    if (!paths.every(isVectorSpec)) return false;
+    const bounds = paths.map((p) => vectorSpecBounds(p));
+    for (const area of areas) {
+      const rect = this.clampRect(area);
+      if (rect) this.renderPathRect(layer, paths, bounds, rect);
+    }
+    return true;
+  }
+
+  private renderPathRect(layer: Layer, paths: readonly PathSpec[], bounds: readonly (Rect | null)[], rect: Rect): void {
+    const m = REGION_AA;
+    const hit = paths.filter((_, i) => {
+      const b = bounds[i];
+      return !!b && b.x - m < rect.x + rect.width && b.x + b.width + m > rect.x && b.y - m < rect.y + rect.height && b.y + b.height + m > rect.y;
+    });
+    this.renderObjectRect(layer, rect, (ctx) => drawVectorSpecs(ctx as unknown as VectorContext, hit));
+  }
+
+  /**
+   * Redraw `rect` of an object layer (vector or text) with `draw`, which
+   * paints at document coordinates: into the layer's texture, and into its
+   * zoomed display texture when it has one.
+   *
+   * The layer's own pixels are drawn on one shared doc-sized CPU canvas at
+   * their true coordinates and only `rect` is uploaded (measured in
+   * v0.228.9): a shape rasterized at another canvas position differs by a
+   * coverage level at curve joins (float precision depends on the
+   * coordinate's size), the GPU canvas picks other path renderers for shapes
+   * cut by its edge, and a clip that cuts a shape changes its coverage
+   * across the shape. Same canvas, same coordinates, no clip: a region
+   * redraw is bit-identical to a full one. Only `rect` is cleared; what the
+   * objects leave outside it is cleared by any later rect that takes it.
+   */
+  private renderObjectRect(layer: Layer, rect: Rect, draw: (ctx: CanvasRenderingContext2D) => void): void {
+    const doc = this.vectorDocCanvas();
+    if (!doc) return;
+    doc.ctx.clearRect(rect.x, rect.y, rect.width, rect.height);
+    doc.ctx.save();
+    draw(doc.ctx);
+    doc.ctx.restore();
+    this.compositor.uploadCanvasRegion(layer.texture, layer.framebuffer, doc.canvas, rect, { x: rect.x, y: rect.y });
+    this.updateRegionDisplay(layer, rect, draw);
+    // The zoomed display texture (a view-only cache, never saved): a
+    // piece-sized canvas at its scale, with a margin kept off the upload.
+    const ss = layer.displayScale;
+    if (!layer.displayTexture || !ss || ss <= 1) return;
+    const M = REGION_MARGIN;
+    const w = Math.max(1, Math.round(rect.width * ss)) + 2 * M;
+    const h = Math.max(1, Math.round(rect.height * ss)) + 2 * M;
+    const c = this.regionCanvas ?? (this.regionCanvas = document.createElement('canvas'));
+    if (c.width < w || c.height < h) {
+      c.width = Math.max(c.width, w);
+      c.height = Math.max(c.height, h);
+    }
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      layer.displayScale = undefined;
+      return;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.setTransform(ss, 0, 0, ss, M - rect.x * ss, M - rect.y * ss);
+    draw(ctx);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const fbo = createFramebuffer(this.gl, layer.displayTexture);
+    // The display texture is round(doc × ss): keep the piece inside it.
+    const x = Math.round(rect.x * ss);
+    const y = Math.round(rect.y * ss);
+    const width = Math.min(w - 2 * M, Math.round(this.doc.width * ss) - x);
+    const height = Math.min(h - 2 * M, Math.round(this.doc.height * ss) - y);
+    if (width > 0 && height > 0) this.compositor.uploadCanvasRegion(layer.displayTexture, fbo, c, { x, y, width, height }, { x: M, y: M });
+    this.gl.deleteFramebuffer(fbo);
+  }
+
+  /** A text layer's objects minus the one being edited (the editor shows it). */
+  private visibleTexts(layer: Layer): TextSpec[] {
+    const specs = layer.texts ?? [];
+    const e = this.editingText;
+    return e && e.id === layer.id ? specs.filter((_, i) => i !== e.index) : specs;
+  }
+
+  /** Text objects drawn in a region: those whose (padded) bounds meet it. */
+  private renderTextRect(layer: Layer, specs: readonly TextSpec[], rect: Rect): void {
+    const hit = specs.filter((t) => {
+      const b = paddedTextBounds(t);
+      return !!b && b.x < rect.x + rect.width && b.x + b.width > rect.x && b.y < rect.y + rect.height && b.y + b.height > rect.y;
+    });
+    this.renderObjectRect(layer, rect, (ctx) => drawTextSpecs(ctx, hit));
+  }
+
+  /**
+   * Object-layer damage for the next frame's partial composite: valid only
+   * while nothing else has asked for a render since the last composite
+   * (`renderGen` advances once per `contentChanged`). Several scoped edits in
+   * one frame chain into one rect; anything else in between breaks the chain
+   * and the frame composites in full, as before.
+   */
+  private objectDamage: { rect: Rect; before: number; after: number } | null = null;
+  private noteObjectDamage(rect: Rect): void {
+    const after = this.renderGen;
+    const d = this.objectDamage;
+    this.objectDamage = d && d.after === after - 1 ? { rect: unionRects(d.rect, rect)!, before: d.before, after } : { rect, before: after - 1, after };
   }
 
   /** Finish a drag-edit: push one undo entry (pre-drag → current) restoring both
@@ -6549,8 +6809,8 @@ export class PaintEngine {
       if (i >= 0 && i < afterPaths.length) this.record('updatePathObject', { id, index: i, spec: afterPaths[i] });
     }
     this.pushPathLayerEntry(layer, s.beforePaths, afterPaths);
-    this.layersChanged();
-    this.contentChanged();
+    this.emitLayers(); // the pixels are already current (the previews drew them)
+    this.contentChanged(id);
   }
 
   /** Abandon a drag-edit, restoring the pre-drag specs + pixels. */
@@ -6620,8 +6880,23 @@ export class PaintEngine {
     const layer = this.paintLayerById(drag.id);
     if (!layer || !isTextLayer(layer)) return null;
     const next = [...layer.texts!];
+    const was = next[drag.index];
     next[drag.index] = { ...spec };
     layer.texts = next;
+    // Only the area the object leaves and enters (v0.228.9). Text on a path
+    // linked to a shape is re-derived as it renders: redraw it whole.
+    const damage = was && !layer.texts.some((t) => t.onPath?.source) ? unionRects(paddedTextBounds(was), paddedTextBounds(next[drag.index])) : null;
+    const rect = damage ? this.clampRect(damage) : null;
+    if (damage && !rect) {
+      this.contentChanged(layer.id); // moved off the canvas: data only
+      return spec;
+    }
+    if (rect) {
+      this.renderTextRect(layer, this.visibleTexts(layer), rect);
+      this.contentChanged(layer.id, rect);
+      this.noteObjectDamage(rect);
+      return spec;
+    }
     this.renderTextLayer(layer);
     this.contentChanged();
     return spec;
@@ -7388,6 +7663,7 @@ export class PaintEngine {
   /** Post-resize notifications: refresh layer metadata/thumbnails, redraw, and
    *  tell the UI the new dimensions (to reflow props + re-fit the viewport). */
   private afterResize(w: number, h: number): void {
+    this.regionEpoch++; // every region display is in the old coordinates
     this.layersChanged();
     this.options.onNeedsRender?.();
     this.options.onDocSizeChanged?.(w, h);
@@ -9352,6 +9628,95 @@ export class PaintEngine {
     this.artboardsChanged();
   }
 
+  /**
+   * Move (or, with `copy`, copy) the pixels inside `rect` by (dx, dy) on every
+   * unlocked paint layer — the paint on an artboard going with it
+   * (v0.228.8). Composited source-over at the destination (premultiplied, as
+   * the layers are stored); with a move the source is cleared first. One
+   * undo step; skipped layers (text, vector, adjustment, locked, or nothing
+   * painted there) take no history. The bottom layer stays: it stands in for
+   * the paper (as Canvas Size's new-area fill treats it), and moving it would
+   * cut a hole in the background where the board was.
+   */
+  shiftPaintRegion(rect: Rect, dx: number, dy: number, copy = false, label = 'Move artboard'): void {
+    if (this.contextLost || !this.pixelsReadable || (!dx && !dy)) return;
+    dx = Math.round(dx);
+    dy = Math.round(dy);
+    const W = this.doc.width;
+    const H = this.doc.height;
+    const clip = (r: Rect): Rect | null => {
+      const x0 = Math.max(0, Math.round(r.x));
+      const y0 = Math.max(0, Math.round(r.y));
+      const x1 = Math.min(W, Math.round(r.x + r.width));
+      const y1 = Math.min(H, Math.round(r.y + r.height));
+      return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
+    };
+    const src = clip(rect);
+    if (!src) return;
+    const dst = clip({ x: src.x + dx, y: src.y + dy, width: src.width, height: src.height });
+    const ux0 = Math.min(src.x, dst?.x ?? src.x);
+    const uy0 = Math.min(src.y, dst?.y ?? src.y);
+    const ux1 = Math.max(src.x + src.width, dst ? dst.x + dst.width : 0);
+    const uy1 = Math.max(src.y + src.height, dst ? dst.y + dst.height : 0);
+    const U: Rect = { x: ux0, y: uy0, width: ux1 - ux0, height: uy1 - uy0 };
+    const edits: { layer: Layer; before: Uint8Array | Float32Array; after: Uint8Array | Float32Array }[] = [];
+    const paper = this.doc.layers[0];
+    const walk = (nodes: LayerNode[]) => {
+      for (const n of nodes) {
+        if (isGroup(n)) { walk(n.children); continue; }
+        if (n === paper || n.locked || isTextLayer(n) || isPathLayer(n) || isAdjustmentLayer(n)) continue;
+        const before = this.readLayerRegion(n, U);
+        const float = before instanceof Float32Array;
+        const one = float ? 1 : 255;
+        // Anything painted inside the source?
+        let any = false;
+        for (let y = src.y; y < src.y + src.height && !any; y++) {
+          for (let x = src.x; x < src.x + src.width; x++) {
+            if (before[((y - U.y) * U.width + (x - U.x)) * 4 + 3] > 0) { any = true; break; }
+          }
+        }
+        if (!any) continue;
+        const after = before.slice();
+        if (!copy) {
+          for (let y = src.y; y < src.y + src.height; y++) after.fill(0, ((y - U.y) * U.width + (src.x - U.x)) * 4, ((y - U.y) * U.width + (src.x - U.x + src.width)) * 4);
+        }
+        for (let y = src.y; y < src.y + src.height; y++) {
+          const ty = y + dy;
+          if (ty < U.y || ty >= U.y + U.height || ty < 0 || ty >= H) continue;
+          for (let x = src.x; x < src.x + src.width; x++) {
+            const tx = x + dx;
+            if (tx < U.x || tx >= U.x + U.width || tx < 0 || tx >= W) continue;
+            const si = ((y - U.y) * U.width + (x - U.x)) * 4;
+            const sa = before[si + 3];
+            if (sa <= 0) continue;
+            const di = ((ty - U.y) * U.width + (tx - U.x)) * 4;
+            const k = 1 - sa / one;
+            for (let c = 0; c < 4; c++) {
+              const v = before[si + c] + after[di + c] * k;
+              after[di + c] = float ? v : Math.min(255, Math.round(v));
+            }
+          }
+        }
+        edits.push({ layer: n, before, after });
+      }
+    };
+    walk(this.doc.layers);
+    if (!edits.length) return;
+    this.record('shiftPaintRegion', { rect: { ...rect }, dx, dy, copy, label });
+    const apply = (which: 'before' | 'after') => {
+      for (const e of edits) {
+        this.writeLayerRegion(e.layer, U, e[which]);
+        this.contentChanged(e.layer.id, U);
+      }
+    };
+    apply('after');
+    this.history.push({
+      bytes: edits.reduce((n, e) => n + e.before.byteLength + e.after.byteLength, 64),
+      undo: () => apply('before'),
+      redo: () => apply('after'),
+    }, label);
+  }
+
   /** Restore a document's artboards (no undo step). */
   loadArtboards(stored: unknown): void {
     this.artboards = sanitizeArtboards(stored);
@@ -9361,6 +9726,64 @@ export class PaintEngine {
   /** Artboards in their stored form; undefined when there are none. */
   artboardsForSave(): Artboard[] | undefined {
     return this.artboards.length ? this.artboardList() : undefined;
+  }
+
+  // ── Symbol library (v0.228.7; engine/vector/symbol-library.ts) ──
+  // Each symbol's master artwork and name, kept apart from its instances so a
+  // symbol outlives its last copy. Document data like the artboards.
+  private symbolLib: SymbolDef[] = [];
+
+  /** The library (deep copies). */
+  symbolLibrary(): SymbolDef[] {
+    return JSON.parse(JSON.stringify(this.symbolLib)) as SymbolDef[];
+  }
+
+  private symbolsChanged(): void {
+    this.options.onSymbolsChanged?.(this.symbolLibrary());
+  }
+
+  /** Replace the library as one undo step (recorded for replay). */
+  setSymbolLibrary(next: readonly SymbolDef[], label = 'Symbols'): void {
+    const before = this.symbolLib;
+    const after = sanitizeSymbolLibrary(next);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.record('setSymbolLibrary', { lib: after });
+    this.symbolLib = after;
+    this.history.push({
+      bytes: JSON.stringify(after).length + JSON.stringify(before).length,
+      undo: () => {
+        this.symbolLib = before;
+        this.symbolsChanged();
+      },
+      redo: () => {
+        this.symbolLib = after;
+        this.symbolsChanged();
+      },
+    }, label);
+    this.symbolsChanged();
+  }
+
+  /**
+   * Restore a document's library (no undo step), merged with the symbols its
+   * shapes use: a drawing made before the library existed (or one whose
+   * library lost an entry) gets one for every symbol it has copies of.
+   */
+  loadSymbols(stored: unknown): void {
+    const vector: { paths?: PathSpec[] }[] = [];
+    const walk = (nodes: LayerNode[]) => {
+      for (const n of nodes) {
+        if (isGroup(n)) walk(n.children);
+        else if (n.paths?.length) vector.push({ paths: n.paths });
+      }
+    };
+    walk(this.doc.layers);
+    this.symbolLib = sanitizeSymbolLibrary(mergeLibrary(sanitizeSymbolLibrary(stored), vector));
+    this.symbolsChanged();
+  }
+
+  /** The library in its stored form; undefined when empty. */
+  symbolsForSave(): SymbolDef[] | undefined {
+    return this.symbolLib.length ? this.symbolLibrary() : undefined;
   }
 
   // ── Saved selections (v0.194.0; Photoshop's Select › Save / Load Selection) ──
@@ -10534,7 +10957,6 @@ export class PaintEngine {
       this.compositor.render(this.doc, viewport, viewSize, undefined, { texture: selection, time: timeSec }, ss, true);
       return;
     }
-    this.ensureTextDisplay(ss);
     // Wet paint settles INTO the layer every frame without a content change;
     // a smart-filtered wet layer must re-filter as it settles.
     if (this.wetSession) this.compositor.invalidateFilters();
@@ -10557,6 +10979,13 @@ export class PaintEngine {
     // shader reads as "real output" and screens true dots for.
     this.compositor.adjustDpi = this.docDpi;
     this.compositor.toneViewScale = viewport.scale;
+    // Zoomed in on a document that qualifies: a region stage at screen
+    // resolution (v0.229.0), so object layers stay sharp at any zoom.
+    const strokeState = this.strokeOverlay();
+    const region = this.computeRegionStage(viewport, viewSize, strokeState);
+    this.ensureTextDisplay(region ? 1 : ss);
+    if (region) this.ensureRegionDisplays(region);
+    else this.dropRegionDisplays();
     const selTexture = this.activeSelectionTexture();
     const cache = this.layerCacheTarget();
     this.compositor.layerCacheFor = cache.id;
@@ -10565,13 +10994,187 @@ export class PaintEngine {
       this.doc,
       viewport,
       viewSize,
-      this.strokeOverlay(),
+      strokeState,
       selTexture ? { texture: selTexture, time: timeSec } : undefined,
-      ss,
+      region ? 1 : ss,
       false,
       this.stageFrame(viewport, viewSize),
+      region,
     );
     this.scheduleIdleRelease();
+  }
+
+  // ── Region stage (v0.229.0; Compositor.regionEligible) ──
+  /** Bumped when every region display goes stale (a document resize). */
+  private regionEpoch = 0;
+  /** The region the last frame used, and when it last changed. */
+  private regionView: RegionStage | null = null;
+  private regionViewKey = '';
+  private regionViewAt = 0;
+  private regionSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Reused canvas for whole-region rasters. */
+  private regionFullCanvas: HTMLCanvasElement | null = null;
+
+  /**
+   * The region stage for this frame, or null for the whole-document stage:
+   * zoomed in past 1.25 device px per doc px, a sharp object layer visible,
+   * no interaction whose preview is not region-aware, a tree the compositor
+   * can composite in a region, and a stage that fits.
+   */
+  private computeRegionStage(viewport: ViewportState, viewSize: Size, stroke: ActiveStrokeState | undefined): RegionStage | null {
+    if (!partialComposite.regionStage) return null;
+    const dpr = this.canvas.width / Math.max(1, viewSize.width);
+    const scale = viewport.scale * dpr;
+    if (scale <= 1.25) return null;
+    if (this.transformState || this.liquifyState || this.adjustState || this.colorDrop || this.smudgeState || this.wetSession) return null;
+    if (partialComposite.regionStage !== 'force' && !flattenPaintLayers(this.doc.layers).some((l) => l.visible && isCrispObjectLayer(l))) return null;
+    if (!this.compositor.regionEligible(this.doc, stroke)) return null;
+    const v = this.visibleDocRect(viewport, viewSize);
+    if (!v) return null;
+    const r: RegionStage = { x: v.x, y: v.y, width: v.width, height: v.height, scale, epoch: this.regionEpoch };
+    const st = regionStageSize(r);
+    const max = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
+    // A rotated view's bounding box is larger than the screen; past 4× its
+    // pixels (or the texture limit) the whole-document stage is cheaper.
+    if (st.width > max || st.height > max || st.width * st.height > 4 * this.canvas.width * this.canvas.height) return null;
+    return r;
+  }
+
+  /** Content bounds of an object layer (doc px), or null when empty. */
+  private objectBounds(layer: Layer): Rect | null {
+    let u: Rect | null = null;
+    if (isTextLayer(layer)) for (const t of layer.texts ?? []) u = unionRects(u, paddedTextBounds(t));
+    else for (const p of layer.paths ?? []) u = unionRects(u, vectorSpecBounds(p));
+    return u;
+  }
+
+  /**
+   * Keep each visible object layer that meets the region rasterized for it
+   * at the region's scale. While the view is moving the region changes every
+   * frame; rasterizing then would cost a screen-sized redraw per layer per
+   * frame, so a layer waits until the view has been still for
+   * REGION_SETTLE_MS, drawing from its normal-resolution texture meanwhile
+   * (sharpening a moment after a zoom or pan, as other editors do).
+   */
+  private ensureRegionDisplays(region: RegionStage): void {
+    const key = regionKeyOf(region);
+    const now = performance.now();
+    if (key !== this.regionViewKey) {
+      this.regionViewKey = key;
+      this.regionViewAt = now;
+    }
+    this.regionView = region;
+    const settled = now - this.regionViewAt >= REGION_SETTLE_MS;
+    let waiting = false;
+    for (const layer of flattenPaintLayers(this.doc.layers)) {
+      if (!layer.visible || !isCrispObjectLayer(layer)) continue;
+      if (layer.regionDisplay?.key === key) continue;
+      const b = this.objectBounds(layer);
+      const meets = !!b && b.x < region.x + region.width && b.x + b.width > region.x && b.y < region.y + region.height && b.y + b.height > region.y;
+      if (!meets) continue; // its normal texture shows nothing here
+      if (!settled) {
+        waiting = true;
+        continue;
+      }
+      this.rasterizeRegionDisplay(layer, region, key);
+    }
+    if (waiting && !this.regionSettleTimer) {
+      this.regionSettleTimer = setTimeout(() => {
+        this.regionSettleTimer = null;
+        this.options.onNeedsRender?.();
+      }, REGION_SETTLE_MS + 10);
+    }
+  }
+
+  /** Draw an object layer's content at document coordinates (for region rasters). */
+  private drawObjectLayer(layer: Layer, ctx: CanvasRenderingContext2D): void {
+    if (isTextLayer(layer)) drawTextSpecs(ctx, this.visibleTexts(layer));
+    else drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? []);
+  }
+
+  private rasterizeRegionDisplay(layer: Layer, region: RegionStage, key: string): void {
+    const gl = this.gl;
+    const st = regionStageSize(region);
+    const c = this.regionFullCanvas ?? (this.regionFullCanvas = document.createElement('canvas'));
+    if (c.width !== st.width || c.height !== st.height) {
+      c.width = st.width;
+      c.height = st.height;
+    }
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, st.width, st.height);
+    ctx.setTransform(region.scale, 0, 0, region.scale, -region.x * region.scale, -region.y * region.scale);
+    ctx.save();
+    this.drawObjectLayer(layer, ctx);
+    ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    let rd = layer.regionDisplay;
+    if (!rd || rd.w !== st.width || rd.h !== st.height || !gl.isTexture(rd.tex)) {
+      if (rd && gl.isTexture(rd.tex)) gl.deleteTexture(rd.tex);
+      const tex = createTexture(gl, st.width, st.height);
+      this.compositor.registerRegionTexture(tex);
+      rd = { tex, key: '', w: st.width, h: st.height };
+    }
+    const fbo = createFramebuffer(gl, rd.tex);
+    this.compositor.uploadCanvasRegion(rd.tex, fbo, c, { x: 0, y: 0, width: st.width, height: st.height });
+    gl.deleteFramebuffer(fbo);
+    layer.regionDisplay = { ...rd, key };
+  }
+
+  /**
+   * Keep a current region display in step with an edit: redraw the part of
+   * `rect` inside the region at the region's scale, instead of rasterizing
+   * the whole region again (that would be a screen-sized redraw per frame).
+   */
+  private updateRegionDisplay(layer: Layer, rect: Rect, draw: (ctx: CanvasRenderingContext2D) => void): void {
+    const rd = layer.regionDisplay;
+    const r = this.regionView;
+    if (!rd || !r || rd.key !== this.regionViewKey || !this.gl.isTexture(rd.tex)) return;
+    const s = r.scale;
+    // The piece in stage px, clamped to the region texture.
+    const x0 = Math.max(0, Math.floor((rect.x - r.x) * s));
+    const y0 = Math.max(0, Math.floor((rect.y - r.y) * s));
+    const x1 = Math.min(rd.w, Math.ceil((rect.x + rect.width - r.x) * s));
+    const y1 = Math.min(rd.h, Math.ceil((rect.y + rect.height - r.y) * s));
+    if (x1 <= x0 || y1 <= y0) return;
+    const M = REGION_MARGIN;
+    const w = x1 - x0 + 2 * M;
+    const h = y1 - y0 + 2 * M;
+    const c = this.regionCanvas ?? (this.regionCanvas = document.createElement('canvas'));
+    if (c.width < w || c.height < h) {
+      c.width = Math.max(c.width, w);
+      c.height = Math.max(c.height, h);
+    }
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      rd.key = '';
+      return;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    // Stage px (x0, y0) sits at canvas (M, M): doc → stage is s·(p − r) .
+    ctx.setTransform(s, 0, 0, s, M - x0 - r.x * s, M - y0 - r.y * s);
+    ctx.save();
+    draw(ctx);
+    ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const fbo = createFramebuffer(this.gl, rd.tex);
+    this.compositor.uploadCanvasRegion(rd.tex, fbo, c, { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, { x: M, y: M });
+    this.gl.deleteFramebuffer(fbo);
+  }
+
+  /** Free every region display (the whole-document stage is in use). */
+  private dropRegionDisplays(): void {
+    if (!this.regionView) return;
+    this.regionView = null;
+    this.regionViewKey = '';
+    for (const layer of flattenPaintLayers(this.doc.layers)) {
+      if (layer.regionDisplay) {
+        if (this.gl.isTexture(layer.regionDisplay.tex)) this.gl.deleteTexture(layer.regionDisplay.tex);
+        layer.regionDisplay = undefined;
+      }
+    }
   }
 
   // ── Partial compositing during a brush stroke (partial-composite.ts) ──
@@ -10607,11 +11210,16 @@ export class PaintEngine {
     const last = this.lastFrame;
     this.lastFrame = { stroke: s, gen: this.renderGen };
     const quiet = (s === null ? !this.interactionActive : tracked && !this.smudgeState) && !this.wetSession;
-    const unchanged = quiet && !!last && last.stroke === s && last.gen === this.renderGen;
+    // An object edit (v0.228.9) is a change, but a bounded one: when it is the
+    // only thing since the last composite, composite just its rect.
+    const od = this.objectDamage;
+    this.objectDamage = null;
+    const objectOnly = !!od && quiet && s === null && !!last && last.stroke === null && last.gen === od.before && od.after === this.renderGen;
+    const unchanged = objectOnly || (quiet && !!last && last.stroke === s && last.gen === this.renderGen);
     return {
       visible: this.visibleDocRect(viewport, viewSize),
       unchanged,
-      damage: tracked ? this.strokeDamage : null,
+      damage: tracked ? this.strokeDamage : objectOnly ? od!.rect : null,
     };
   }
 
@@ -10670,7 +11278,8 @@ export class PaintEngine {
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(this.doc.width * ss));
     canvas.height = Math.max(1, Math.round(this.doc.height * ss));
-    const ctx = canvas.getContext('2d');
+    // CPU raster (see renderPathRect): region redraws must match it exactly.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
     ctx.scale(ss, ss);
     drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? []);

@@ -12,6 +12,8 @@ import LockedPrompt from './components/licence-dialog/locked-prompt';
 import { StorageWarning } from './components/storage-warning/storage-warning';
 import DesktopUpdate from './components/desktop-update/desktop-update';
 import { initLicence } from './state/licence-store';
+import { settingsState } from './state/settings-store';
+import { applyUiScale } from './utils/ui-scale';
 import AskDialog from './components/ask-dialog/ask-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
 import { CUSTOM_TITLE_BAR, DesktopTitleBar } from './components/window-controls/window-controls';
@@ -79,6 +81,8 @@ function recoverStuckRoute(): void {
 const App: ParentComponent = (props) => {
   // Load the stored licence and start its background re-check (no-op offline).
   initLicence();
+  // Interface size (desktop app): the webview starts at 100% each launch.
+  if (settingsState.uiScale !== 1) void applyUiScale(settingsState.uiScale);
   const isRouting = useIsRouting();
   const location = useLocation();
   createEffect(() => {

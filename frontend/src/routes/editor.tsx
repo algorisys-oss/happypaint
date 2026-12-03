@@ -1,4 +1,5 @@
-import { artboardList, registerArtboardExport } from '../state/artboard-store';
+import { artboardList, registerArtboardExport, type ArtboardFormat } from '../state/artboard-store';
+import { buildPdf, type PdfPage } from '../utils/pdf-writer';
 import { artboardFileName, cropSvgToArtboard } from '../engine/artboards';
 import { zipStore } from '../storage/happypaint-book';
 import { vectorStyle } from '../state/vector-style-store';
@@ -27,6 +28,7 @@ import PalettePanel from '../components/palette-panel/palette-panel';
 import CopyPasteMenu from '../components/copy-paste-menu/copy-paste-menu';
 import { PathMenu, StrokePathDialog } from '../components/path-ops/path-ops';
 import { OffsetPathDialog, ShapeOpsMenu } from '../components/vector-style/shape-ops';
+import SymbolsPanel from '../components/symbols-panel/symbols-panel';
 import AnimationBar from '../components/animation-bar/animation-bar';
 import { animationState, seedAnimation } from '../state/animation-store';
 import { loadReference } from '../state/reference-store';
@@ -167,6 +169,8 @@ interface LoadedDoc {
   savedSelections?: import('../engine/selection/saved-selection').StoredSavedSelection[];
   /** Artboards (v0.228.0). */
   artboards?: import('../engine/artboards').Artboard[];
+  /** Symbol library (v0.228.7). */
+  symbols?: import('../engine/vector/symbol-library').SymbolDef[];
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -362,6 +366,7 @@ async function applyLoadedDoc(
     guides: stored.meta.guides,
     savedSelections: stored.meta.savedSelections,
     artboards: stored.meta.artboards,
+    symbols: stored.meta.symbols,
     layers,
     workspace: stored.meta.workspace,
     projectId: stored.meta.projectId ?? undefined,
@@ -900,20 +905,29 @@ const Editor: Component = () => {
    * Export the artboards (all, or only `id`) as files, each cut from the
    * whole picture: PNG / JPEG from the composite (with DPI and colour
    * profile, as Export does), SVG from the document SVG with its viewBox set
-   * to the board. One board saves as one file; several as one .zip.
+   * to the board. One board saves as one file; several as one .zip. PDF puts
+   * every board on its own page (page size from the board and the DPI) in
+   * one file.
+   *
+   * `scale` (1, 2, 3) resamples the raster formats from the drawing's pixels
+   * (high-quality smoothing) and names files @2x / @3x; SVG is resolution-
+   * free and ignores it. In a PDF it raises the image resolution only — the
+   * page keeps its physical size.
    */
-  const exportBoards = async (format: 'png' | 'jpeg' | 'svg', id?: string) => {
+  const exportBoards = async (format: ArtboardFormat, id?: string, scale = 1) => {
     try {
       const boards = artboardList().filter((b) => !id || b.id === id);
       if (!boards.length) return flashNotice('No artboards to export');
+      const k = format === 'svg' ? 1 : Math.max(1, Math.min(3, Math.round(scale)));
       const ext = format === 'jpeg' ? '.jpg' : `.${format}`;
+      const suffix = k > 1 ? `@${k}x` : '';
       const names = new Set<string>();
       const fileName = (name: string, i: number) => {
         const base = artboardFileName(name, `artboard-${i + 1}`);
         let n = base;
-        for (let k = 2; names.has(n); k++) n = `${base}-${k}`;
+        for (let j = 2; names.has(n); j++) n = `${base}-${j}`;
         names.add(n);
-        return `${n}${ext}`;
+        return `${n}${suffix}${ext}`;
       };
       const files: { name: string; data: Uint8Array }[] = [];
       if (format === 'svg') {
@@ -926,20 +940,41 @@ const Editor: Component = () => {
         if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
         const composite = compositeToCanvas({ surface: true });
         if (!composite) return;
+        const pdfPages: PdfPage[] = [];
+        const dpi = effectiveDpi();
         for (const [i, b] of boards.entries()) {
           const out = document.createElement('canvas');
-          out.width = b.width;
-          out.height = b.height;
-          const ctx = out.getContext('2d')!;
-          if (format === 'jpeg') {
+          out.width = b.width * k;
+          out.height = b.height * k;
+          const ctx = out.getContext('2d', { willReadFrequently: format === 'pdf' })!;
+          if (format !== 'png') {
+            // JPEG and PDF pages are opaque: transparency reads as paper white.
             ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, b.width, b.height);
+            ctx.fillRect(0, 0, out.width, out.height);
           }
-          ctx.drawImage(composite, -b.x, -b.y);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(composite, b.x, b.y, b.width, b.height, 0, 0, out.width, out.height);
+          if (format === 'pdf') {
+            pdfPages.push({
+              rgba: ctx.getImageData(0, 0, out.width, out.height).data,
+              width: out.width,
+              height: out.height,
+              widthPt: (b.width / dpi) * 72,
+              heightPt: (b.height / dpi) * 72,
+            });
+            continue;
+          }
           const raw = await new Promise<Blob | null>((r) => out.toBlob(r, format === 'png' ? 'image/png' : 'image/jpeg', 0.92));
           if (!raw) continue;
-          const blob = await embedIcc(await embedDpi(raw, effectiveDpi()), loaded()?.colorSpace ?? 'srgb');
+          const blob = await embedIcc(await embedDpi(raw, dpi * k), loaded()?.colorSpace ?? 'srgb');
           files.push({ name: fileName(b.name, i), data: new Uint8Array(await blob.arrayBuffer()) });
+        }
+        if (format === 'pdf') {
+          const pdf = await buildPdf(pdfPages, loaded()?.name ?? 'happypaint');
+          const name = id && boards.length === 1 ? fileName(boards[0].name, 0) : docFileName(`-artboards${suffix}.pdf`);
+          await saveBlobNamed(new Blob([pdf as BlobPart], { type: 'application/pdf' }), name, 'PDF document', 'application/pdf', '.pdf');
+          return;
         }
       }
       if (!files.length) return;
@@ -1319,6 +1354,7 @@ const Editor: Component = () => {
                   initialLayers={doc().layers}
                   savedSelections={doc().savedSelections}
                   artboards={doc().artboards}
+                  symbols={doc().symbols}
                   workspace={doc().workspace}
                   onDocResized={(w, h) => {
                     const id = loaded()?.id;
@@ -1383,6 +1419,7 @@ const Editor: Component = () => {
                 <PathMenu />
                 <StrokePathDialog />
                 <ShapeOpsMenu />
+                <SymbolsPanel />
                 <OffsetPathDialog />
                 {/* Animation Assist transport (P1; the P2 timeline grows here). */}
                 <Show when={animationState.enabled}>

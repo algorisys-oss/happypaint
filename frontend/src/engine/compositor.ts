@@ -83,12 +83,19 @@ uniform sampler2D u_vmask;  // the vector mask, rasterized (coverage in .r)
 uniform float u_hasMask;
 uniform float u_hasVmask;
 uniform float u_density; // Photoshop mask density: 1 = the mask hides fully
+// Region stage (v0.229.0): x = on, y = the source is stage-sized, z = the
+// mask is stage-sized (a live mask preview); zw of u_regionSize = stage px.
+uniform vec4 u_region;
+uniform vec2 u_regionSize;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
-  float m = u_hasMask > 0.5 ? 1.0 - u_density * (1.0 - texture(u_mask, v_uv).r) : 1.0;
+  vec2 st = gl_FragCoord.xy / max(u_regionSize, vec2(1.0));
+  vec2 muv = u_region.x > 0.5 && u_region.z > 0.5 ? st : v_uv;
+  vec2 suv = u_region.x > 0.5 && u_region.y > 0.5 ? st : v_uv;
+  float m = u_hasMask > 0.5 ? 1.0 - u_density * (1.0 - texture(u_mask, muv).r) : 1.0;
   float v = u_hasVmask > 0.5 ? texture(u_vmask, v_uv).r : 1.0;
-  outColor = texture(u_src, v_uv) * (m * v);
+  outColor = texture(u_src, suv) * (m * v);
 }`;
 
 /**
@@ -183,25 +190,35 @@ uniform float u_paperTexel;   // 1 / (tile px × scale): doc px → grain uv
 uniform float u_paperAmt;     // visible-tooth strength 0..1
 uniform vec2 u_paperDoc;      // doc size in px (the tooth is doc-anchored)
 uniform float u_paperLinear;  // 1 = the tooth is shading scene-linear pixels
+// Region stage (v0.229.0): a stage-sized source (a scratch, a region display
+// texture) is read at the fragment's own stage pixel, since the quad's uv is
+// document uv there. x = on, yz = stage size in px.
+uniform vec3 u_stageUV;
+// Doc uv of the quad's uv: identity, except when presenting a region stage
+// (its quad is the region): offset xy, scale zw. Paper, relief, metallic and
+// the selection mask are anchored to the document, so they read this.
+uniform vec4 u_docUv;
 in vec2 v_uv;
 out vec4 outColor;
 float mhash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 void main() {
+  vec2 duv = u_docUv.xy + v_uv * u_docUv.zw;
   float keep = 1.0;
-  if (u_maskMode > 0.5) keep = texture(u_selMask, v_uv).r;
-  else if (u_maskMode < -0.5) keep = 1.0 - texture(u_selMask, v_uv).r;
+  if (u_maskMode > 0.5) keep = texture(u_selMask, duv).r;
+  else if (u_maskMode < -0.5) keep = 1.0 - texture(u_selMask, duv).r;
   // Premultiplied alpha: scaling the whole color applies opacity.
-  vec4 c = texture(u_tex, v_uv) * u_opacity * keep;
+  vec2 tuv = u_stageUV.x > 0.5 ? gl_FragCoord.xy / u_stageUV.yz : v_uv;
+  vec4 c = texture(u_tex, tuv) * u_opacity * keep;
   // Impasto relief (wet-engine Phase 3): normal from the height field, one
   // fixed directional light — thick paint catches light along its ridges.
   // Gated to height presence so flat canvas is byte-identical.
   if (u_relief > 0.5) {
-    float hl = texture(u_height, v_uv - vec2(u_heightTexel.x, 0.0)).r;
-    float hr = texture(u_height, v_uv + vec2(u_heightTexel.x, 0.0)).r;
-    float hu = texture(u_height, v_uv - vec2(0.0, u_heightTexel.y)).r;
-    float hd = texture(u_height, v_uv + vec2(0.0, u_heightTexel.y)).r;
+    float hl = texture(u_height, duv - vec2(u_heightTexel.x, 0.0)).r;
+    float hr = texture(u_height, duv + vec2(u_heightTexel.x, 0.0)).r;
+    float hu = texture(u_height, duv - vec2(0.0, u_heightTexel.y)).r;
+    float hd = texture(u_height, duv + vec2(0.0, u_heightTexel.y)).r;
     float amt = smoothstep(0.02, 0.25, max(max(hl, hr), max(hu, hd)));
     vec3 n = normalize(vec3((hl - hr) * 9.0, (hu - hd) * 9.0, 1.0));
     if (amt > 0.0) {
@@ -222,7 +239,7 @@ void main() {
     // exist; flat metallic strokes still glint from the flakes alone.
     if (u_metallic > 0.003 && c.a > 0.003) {
       vec3 straight = c.rgb / max(c.a, 1e-4);
-      vec2 fp = floor(v_uv * u_metalDoc);
+      vec2 fp = floor(duv * u_metalDoc);
       vec2 fj = vec2(mhash(fp), mhash(fp + 17.7)) - 0.5;
       vec3 nm = normalize(vec3(n.xy * 2.0 + fj * 1.6, 1.0));
       vec3 Lm = normalize(vec3(
@@ -260,7 +277,7 @@ void main() {
   // always valid, while brightening could push rgb past alpha and produce a
   // colour that can't exist. On white paper a pure darken still reads as tooth.
   if (u_paperVis > 0.5) {
-    vec2 pUv = v_uv * u_paperDoc * u_paperTexel;
+    vec2 pUv = duv * u_paperDoc * u_paperTexel;
     vec2 pTexel = vec2(u_paperTexel);
     float pl = texture(u_paperTex, pUv - vec2(pTexel.x, 0.0)).r;
     float pr = texture(u_paperTex, pUv + vec2(pTexel.x, 0.0)).r;
@@ -385,6 +402,10 @@ uniform float u_alphaLock;    // 1 = recolour inside the backdrop's own alpha
 uniform int u_blendIf;
 uniform vec4 u_bifSrc[4];
 uniform vec4 u_bifDst[4];
+// Region stage (v0.229.0): x = on, y = the source is stage-sized, zw = stage
+// size. The backdrop is always a stage-sized copy, read at the fragment's
+// stage pixel; a doc-sized source keeps the quad's (doc) uv.
+uniform vec4 u_region;
 in vec2 v_uv;
 out vec4 outColor;
 ${PIGMENT_GLSL}
@@ -417,8 +438,9 @@ vec3 blendColor(int m, vec3 b, vec3 s) {
   return blendRgb(m, b, s);
 }
 void main() {
-  vec4 sp = texture(u_src, v_uv) * u_opacity;
-  vec4 bp = texture(u_backdrop, v_uv);
+  vec2 stuv = gl_FragCoord.xy / max(u_region.zw, vec2(1.0));
+  vec4 sp = texture(u_src, u_region.x > 0.5 && u_region.y > 0.5 ? stuv : v_uv) * u_opacity;
+  vec4 bp = texture(u_backdrop, u_region.x > 0.5 ? stuv : v_uv);
   // Scene-linear doc: convert to sRGB so the blend + over math reproduces the
   // 8-bit look exactly, then convert the result back to linear for storage.
   if (u_linear > 0.5) { sp = premLin2Srgb(sp); bp = premLin2Srgb(bp); }
@@ -481,10 +503,14 @@ const SRGB_DECODE_FRAGMENT_SRC = `#version 300 es
 precision highp float;
 ${SRGB_GLSL}
 uniform sampler2D u_tex;
+// The target pixel's texel: fragment position minus the viewport origin. An
+// exact fetch, so a region upload decodes bit-for-bit like a whole one (a
+// filtered read at computed coordinates can mix in a neighbour's low bits).
+uniform ivec2 u_origin;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
-  vec4 p = texture(u_tex, v_uv);
+  vec4 p = texelFetch(u_tex, ivec2(gl_FragCoord.xy) - u_origin, 0);
   vec3 s = p.a > 0.0 ? p.rgb / p.a : p.rgb;
   outColor = vec4(srgb2lin(s) * p.a, p.a);
 }`;
@@ -627,6 +653,7 @@ export class Compositor {
   private readonly vao: WebGLVertexArrayObject;
   private readonly gradientProgram: WebGLProgram;
   private readonly blendProgram: WebGLProgram;
+  private readonly uBlendRegion: WebGLUniformLocation | null;
   private readonly uBlendMatrix: WebGLUniformLocation | null;
   private readonly uBlendOpacity: WebGLUniformLocation | null;
   private readonly uBlendMode: WebGLUniformLocation | null;
@@ -634,6 +661,8 @@ export class Compositor {
   private readonly uBlendAlphaLock: WebGLUniformLocation | null;
   private readonly uMatrix: WebGLUniformLocation | null;
   private readonly uOpacity: WebGLUniformLocation | null;
+  private readonly uStageUV: WebGLUniformLocation | null;
+  private readonly uDocUv: WebGLUniformLocation | null;
   private readonly uSelMask: WebGLUniformLocation | null;
   private readonly uMaskMode: WebGLUniformLocation | null;
   private readonly uGrayscale: WebGLUniformLocation | null;
@@ -861,6 +890,9 @@ export class Compositor {
   private readonly uCheckerSquare: WebGLUniformLocation | null;
   private readonly srgbDecodeProgram: WebGLProgram;
   private readonly uSrgbDecodeMatrix: WebGLUniformLocation | null;
+  private readonly uSrgbDecodeOrigin: WebGLUniformLocation | null;
+  /** Reused sRGB scratch for region uploads on float docs (grows only). */
+  private regionScratch: { tex: WebGLTexture; w: number; h: number } | null = null;
   private readonly maskMulProgram: WebGLProgram;
   private readonly clipAdjustProgram: WebGLProgram;
   private readonly uMaskMulMatrix: WebGLUniformLocation | null;
@@ -926,6 +958,9 @@ export class Compositor {
     this.uDistortOpacity = gl.getUniformLocation(this.distortProgram, 'u_opacity');
     this.uDistortMaskMode = gl.getUniformLocation(this.distortProgram, 'u_maskMode');
     this.uDistortGray = gl.getUniformLocation(this.distortProgram, 'u_grayscale');
+    // It shares the main fragment shader: its doc-uv map starts as identity.
+    gl.useProgram(this.distortProgram);
+    gl.uniform4f(gl.getUniformLocation(this.distortProgram, 'u_docUv'), 0, 0, 1, 1);
     this.uDistortOetf = gl.getUniformLocation(this.distortProgram, 'u_oetf');
     gl.useProgram(this.distortProgram);
     // EVERY sampler in FRAGMENT_SRC needs its unit here, not just the two this
@@ -943,6 +978,10 @@ export class Compositor {
     gl.uniform1i(gl.getUniformLocation(this.distortProgram, 'u_proofLut'), 7);
     this.uMatrix = gl.getUniformLocation(this.program, 'u_matrix');
     this.uOpacity = gl.getUniformLocation(this.program, 'u_opacity');
+    this.uStageUV = gl.getUniformLocation(this.program, 'u_stageUV');
+    this.uDocUv = gl.getUniformLocation(this.program, 'u_docUv');
+    gl.useProgram(this.program);
+    gl.uniform4f(this.uDocUv, 0, 0, 1, 1); // identity (GL starts uniforms at 0)
     this.uSelMask = gl.getUniformLocation(this.program, 'u_selMask');
     this.uMaskMode = gl.getUniformLocation(this.program, 'u_maskMode');
     this.uGrayscale = gl.getUniformLocation(this.program, 'u_grayscale');
@@ -1010,6 +1049,7 @@ export class Compositor {
 
     this.srgbDecodeProgram = createProgram(gl, VERTEX_SRC, SRGB_DECODE_FRAGMENT_SRC, { a_pos: 0 });
     this.uSrgbDecodeMatrix = gl.getUniformLocation(this.srgbDecodeProgram, 'u_matrix');
+    this.uSrgbDecodeOrigin = gl.getUniformLocation(this.srgbDecodeProgram, 'u_origin');
 
     this.maskMulProgram = createProgram(gl, VERTEX_SRC, MASKMUL_FRAGMENT_SRC, { a_pos: 0 });
     this.clipAdjustProgram = createProgram(gl, VERTEX_SRC, CLIP_ADJUST_FRAGMENT_SRC, { a_pos: 0 });
@@ -1037,6 +1077,7 @@ export class Compositor {
 
     this.blendProgram = createProgram(gl, VERTEX_SRC, BLEND_FRAGMENT_SRC, { a_pos: 0 });
     this.uBlendMatrix = gl.getUniformLocation(this.blendProgram, 'u_matrix');
+    this.uBlendRegion = gl.getUniformLocation(this.blendProgram, 'u_region');
     this.uBlendOpacity = gl.getUniformLocation(this.blendProgram, 'u_opacity');
     this.uBlendMode = gl.getUniformLocation(this.blendProgram, 'u_mode');
     this.uBlendLinear = gl.getUniformLocation(this.blendProgram, 'u_linear');
@@ -1079,10 +1120,13 @@ export class Compositor {
     /** What changed this frame and what is on screen (partial-composite.ts):
      *  the stage is then composited only where it must be. Absent: all of it. */
     frame: StageFrame | null = null,
+    /** A region stage (v0.229.0): composite only this doc rect, at `scale`
+     *  stage px per doc px, instead of the whole document at `superSample`. */
+    region: RegionStage | null = null,
   ): void {
     const gl = this.gl;
-    const reuse = reuseStage && this.stageReusable(doc, superSample);
-    this.currentSS = superSample;
+    const reuse = !region && reuseStage && this.stageReusable(doc, superSample);
+    this.currentSS = region ? 1 : superSample;
     this.docPx = { width: doc.width, height: doc.height };
     this.tiles.releaseAll();
     partialComposite.factor = superSample;
@@ -1093,8 +1137,23 @@ export class Compositor {
     // space, so only the stage/scratch *resolution* changes — matrices don't.
     // Below 1 the same machinery is a level of detail for a zoomed-out view
     // (partial-composite.ts lodFactor): layers minify into a smaller stage.
-    const renderDoc = superSample !== 1 ? { ...doc, ...stageSize(doc, superSample) } : doc;
+    const renderDoc = region
+      ? { ...doc, ...regionStageSize(region) }
+      : superSample !== 1 ? { ...doc, ...stageSize(doc, superSample) } : doc;
     this.ensureScratches(renderDoc);
+    // The region's exact doc extent: whole stage pixels at `scale`.
+    const regionDoc = region
+      ? { x: region.x, y: region.y, width: renderDoc.width / region.scale, height: renderDoc.height / region.scale }
+      : null;
+    if (regionDoc) {
+      this.docMatrix = new Float32Array([
+        (2 * doc.width) / regionDoc.width, 0, 0,
+        0, (2 * doc.height) / regionDoc.height, 0,
+        (-2 * regionDoc.x) / regionDoc.width - 1, (-2 * regionDoc.y) / regionDoc.height - 1, 1,
+      ]);
+      this.regionStageSize = { width: renderDoc.width, height: renderDoc.height };
+      this.regionKey = regionKeyOf(region!);
+    }
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.enable(gl.BLEND);
@@ -1103,8 +1162,36 @@ export class Compositor {
     // document space — advanced blend modes need the backdrop in a shader, which
     // only works when layer and backdrop are pixel-aligned. The stage is then
     // drawn to screen through the viewport transform.
-    if (!reuse) {
-      const stageTarget = { fbo: this.stageFramebuffer, matrix: DOC_SPACE_MATRIX };
+    if (!reuse && regionDoc) {
+      // Region stage: composite the visible rect whole, every frame (no
+      // partial plan, no layer cache — both assume a whole-document stage).
+      const stageTarget = { fbo: this.stageFramebuffer, matrix: this.docMatrix };
+      this.regionComposite = true;
+      this.tileRegion = {
+        x: Math.max(0, Math.floor(regionDoc.x) - 2),
+        y: Math.max(0, Math.floor(regionDoc.y) - 2),
+        width: Math.min(doc.width, Math.ceil(regionDoc.x + regionDoc.width) + 2) - Math.max(0, Math.floor(regionDoc.x) - 2),
+        height: Math.min(doc.height, Math.ceil(regionDoc.y + regionDoc.height) + 2) - Math.max(0, Math.floor(regionDoc.y) - 2),
+      };
+      try {
+        this.bindTarget(stageTarget, renderDoc);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.compositeDoc(stageTarget, renderDoc, stroke, false);
+      } finally {
+        this.regionComposite = false;
+        this.tileRegion = null;
+        this.docMatrix = DOC_SPACE_MATRIX;
+        gl.useProgram(this.program);
+        gl.uniform3f(this.uStageUV, 0, 1, 1);
+      }
+      partialComposite.full++;
+      partialComposite.lastPlan = 'region';
+      this.stageValid = null;
+      this.stageKey = `region:${this.regionKey}`;
+      this.stageSig = null;
+    } else if (!reuse) {
+      const stageTarget = { fbo: this.stageFramebuffer, matrix: this.docMatrix };
       const plan = this.planStageFor(doc, renderDoc, stroke, frame, superSample);
       const box = plan.kind === 'box' ? plan.box : null;
       // Neighbour-reading passes (a blur layer, styles): composite the box
@@ -1112,7 +1199,7 @@ export class Compositor {
       // every input was inside the grown one, is exact and reaches the stage.
       const work = plan.kind === 'box' && plan.work ? this.scratch.work.get() : null;
       const workBox = plan.kind === 'box' ? plan.work : undefined;
-      const drawTarget = work && workBox ? { fbo: work.framebuffer, matrix: DOC_SPACE_MATRIX } : stageTarget;
+      const drawTarget = work && workBox ? { fbo: work.framebuffer, matrix: this.docMatrix } : stageTarget;
       const scissorBox = work && workBox ? workBox : box;
       if (plan.kind === 'reuse') {
         partialComposite.reused++;
@@ -1212,7 +1299,11 @@ export class Compositor {
     if (oetf) gl.uniform1f(this.uOetf, 1);
     // P3 document on a P3-tagged canvas: re-encode sRGB→Display-P3 on this blit.
     if (this.displayP3) gl.uniform1f(this.uGamut, 1);
-    this.drawQuad(this.stageTexture!, matrix, 1);
+    // A region stage covers only its rect: place it there, and tell the
+    // document-anchored looks (paper tooth…) where its uv sits in the doc.
+    if (regionDoc) gl.uniform4f(this.uDocUv, regionDoc.x / doc.width, regionDoc.y / doc.height, regionDoc.width / doc.width, regionDoc.height / doc.height);
+    this.drawQuad(this.stageTexture!, regionDoc ? mulMat3(matrix, regionToUnitMatrix(regionDoc, doc)) : matrix, 1);
+    if (regionDoc) gl.uniform4f(this.uDocUv, 0, 0, 1, 1);
     if (paper) {
       gl.uniform1f(this.uPaperVis, 0);
       this.bindPaperLook(false);
@@ -1438,6 +1529,68 @@ export class Compositor {
    */
   /** The supersample factor of the render in progress (1 = none / doc-res). */
   private currentSS = 1;
+
+  // ── Region stage (v0.229.0) ──
+  // When zoomed in on a document whose tree qualifies (regionEligible), the
+  // stage holds only the visible doc rect, at screen resolution, instead of
+  // the whole document at ss×: object layers then draw from textures
+  // rasterized for that rect at that scale, so they are sharp at any zoom on
+  // any document size. Document-sized sources (layer pixels, the stroke) need
+  // no change — every doc-space draw goes through `docMatrix`, which maps
+  // the document quad so that the region fills the stage. Stage-sized
+  // sources (scratches, region display textures) are read at the fragment's
+  // own stage pixel (`u_stageUV`).
+  /** The doc-space draw matrix: DOC_SPACE_MATRIX, or the region map. */
+  private docMatrix: Float32Array = DOC_SPACE_MATRIX;
+  /** True while compositing into a region stage. */
+  private regionComposite = false;
+  /** The region stage's size (stage px). */
+  private regionStageSize: Size = { width: 1, height: 1 };
+  /** Identifies the current region and scale (matches Layer.regionDisplay.key). */
+  private regionKey = '';
+  /** Region display textures (stage-sized), registered by the engine. */
+  private readonly regionTextures = new WeakSet<WebGLTexture>();
+  registerRegionTexture(tex: WebGLTexture): void {
+    this.regionTextures.add(tex);
+  }
+
+  /**
+   * Can this document composite into a region stage? Only trees whose every
+   * pass is region-aware: the main program and the blend shader (plain
+   * layers, every blend mode and Blend If, opacity, groups, live strokes
+   * with any brush mode). Anything else keeps the whole-document stage,
+   * exactly as before. Widen this as more passes learn the region.
+   */
+  regionEligible(doc: PaintDocument, _stroke?: ActiveStrokeState): boolean {
+    if (this.animPreview || this.heights) return false;
+    const ok = (nodes: LayerNode[]): boolean =>
+      nodes.every((n) => {
+        if (!n.visible) return true;
+        if (isGroup(n)) {
+          if (hasActiveStyles(n.styles) || this.panels?.(n.id)) return false;
+          const g = n as unknown as { maskTexture?: unknown; vectorMask?: unknown };
+          if (g.maskTexture || g.vectorMask) return false;
+          return ok(n.children);
+        }
+        // Clipping and inherit-alpha draw through the main program; clipped
+        // adjustment layers (their own shader) and knockout do not yet.
+        if (isAdjustmentLayer(n) || n.knockout) return false;
+        // Raster masks yes; a feathered one is blurred into a whole-document
+        // cache, and a vector mask rasterizes at the render size: not yet.
+        if (vectorMaskActive(n.vectorMask) || ((n.maskFeather ?? 0) > 0 && this.hasMaskPixels(n))) return false;
+        if (this.styledLayer(n) || activeFilters(n).length > 0) return false;
+        if ((n.metallic ?? 0) > 0) return false;
+        return true;
+      });
+    return ok(doc.layers);
+  }
+
+  /** A stage-sized texture: one of ours (the stage, scratches, group slots) or a region display. */
+  private isStageTexture(t: WebGLTexture): boolean {
+    if (t === this.stageTexture || this.regionTextures.has(t)) return true;
+    if (this.groupScratch.some((g) => g.tex === t)) return true;
+    return Object.values(this.scratch).some((l) => l.peek()?.texture === t);
+  }
   /** The document's own size while `currentSS` ≠ 1, when the `doc` passed
    *  around the composite is the stage's render size instead. */
   private docPx: Size = { width: 1, height: 1 };
@@ -1708,6 +1861,7 @@ export class Compositor {
   }
 
   private layerTex(layer: Layer): WebGLTexture {
+    if (this.regionComposite && layer.regionDisplay && layer.regionDisplay.key === this.regionKey) return layer.regionDisplay.tex;
     return this.currentSS > 1 && layer.displayTexture && layer.displayScale === this.currentSS
       ? layer.displayTexture
       : this.layerSource(layer);
@@ -1785,7 +1939,7 @@ export class Compositor {
     gl.uniform1f(this.uMetallic, metallic);
     gl.uniform2f(this.uLightRot, Math.cos(this.viewRotation), Math.sin(this.viewRotation));
     gl.uniform2f(this.uMetalDoc, doc.width, doc.height);
-    this.drawQuad(base, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(base, this.docMatrix, 1);
     gl.uniform1f(this.uRelief, 0);
     gl.uniform1f(this.uMetallic, 0);
     gl.enable(gl.BLEND);
@@ -1892,10 +2046,13 @@ export class Compositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.maskScratchFramebuffer);
     gl.viewport(0, 0, doc.width, doc.height);
     gl.disable(gl.BLEND);
-    gl.uniformMatrix3fv(this.uMaskMulMatrix, false, DOC_SPACE_MATRIX);
+    gl.uniformMatrix3fv(this.uMaskMulMatrix, false, this.docMatrix);
     gl.uniform1f(this.uMaskMulDensity, density);
     gl.uniform1f(gl.getUniformLocation(this.maskMulProgram, 'u_hasMask'), maskTex ? 1 : 0);
     gl.uniform1f(gl.getUniformLocation(this.maskMulProgram, 'u_hasVmask'), vmask ? 1 : 0);
+    const on = this.regionComposite;
+    gl.uniform4f(gl.getUniformLocation(this.maskMulProgram, 'u_region'), on ? 1 : 0, on && this.isStageTexture(tex) ? 1 : 0, on && maskTex && this.isStageTexture(maskTex) ? 1 : 0, 0);
+    gl.uniform2f(gl.getUniformLocation(this.maskMulProgram, 'u_regionSize'), this.regionStageSize.width, this.regionStageSize.height);
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, vmask);
     gl.activeTexture(gl.TEXTURE5);
@@ -1922,8 +2079,8 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(this.layerSource(layer, true), DOC_SPACE_MATRIX, 1);
-    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
+    this.drawQuad(this.layerSource(layer, true), this.docMatrix, 1);
+    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, this.docMatrix), stroke.opacity);
     return this.maskPreviewTexture!;
   }
 
@@ -2658,6 +2815,7 @@ export class Compositor {
     gl.uniform1f(this.uBlendAlphaLock, 0);
     gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode === 'pass-through' ? 'normal' : mode] ?? 0);
     this.setBlendIf(bif);
+    this.setBlendRegion(tex);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.activeTexture(gl.TEXTURE1);
@@ -2666,6 +2824,13 @@ export class Compositor {
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.BLEND);
     gl.useProgram(this.program); // restore for subsequent fixed-path draws
+  }
+
+  /** Region uniforms for the blend program (in use): off outside a region
+   *  composite. Every blendProgram draw sets this — uniforms persist. */
+  private setBlendRegion(src: WebGLTexture | null): void {
+    const on = this.regionComposite;
+    this.gl.uniform4f(this.uBlendRegion, on ? 1 : 0, on && src && this.isStageTexture(src) ? 1 : 0, this.regionStageSize.width, this.regionStageSize.height);
   }
 
   /** Blend If uniforms for the blend program (in use); none = off. Every
@@ -2701,10 +2866,10 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(layerContent, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(layerContent, this.docMatrix, 1);
     if (this.fixedMode(stroke.blendMode)) {
       applyBlendMode(gl, stroke.blendMode);
-      this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
+      this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, this.docMatrix), stroke.opacity);
     } else {
       // Advanced brush mode: blend the stroke over the layer-so-far in a shader.
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.contentFramebuffer);
@@ -2717,12 +2882,13 @@ export class Compositor {
       gl.viewport(0, 0, doc.width, doc.height);
       gl.useProgram(this.blendProgram);
       gl.disable(gl.BLEND);
-      gl.uniformMatrix3fv(this.uBlendMatrix, false, DOC_SPACE_MATRIX);
+      gl.uniformMatrix3fv(this.uBlendMatrix, false, this.docMatrix);
       gl.uniform1f(this.uBlendOpacity, stroke.opacity);
       gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
       gl.uniform1f(this.uBlendAlphaLock, 0);
       gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[stroke.blendMode] ?? 0);
       this.setBlendIf(undefined);
+      this.setBlendRegion(stroke.texture);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, stroke.texture);
       gl.activeTexture(gl.TEXTURE1);
@@ -2754,7 +2920,7 @@ export class Compositor {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(layerContent, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(layerContent, this.docMatrix, 1);
     // A sub-rect stroke quad (the wet-sim preview) can't take the shader path —
     // it samples the backdrop at the quad's own uv. Those strokes are always
     // 'normal', so the fixed path below is the only one they need.
@@ -2764,7 +2930,7 @@ export class Compositor {
       return this.contentTexture!;
     }
     gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
-    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
+    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, this.docMatrix), stroke.opacity);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     return this.contentTexture!;
   }
@@ -2803,15 +2969,15 @@ export class Compositor {
       gl.COLOR_BUFFER_BIT, gl.NEAREST,
     );
     // masked = content × backdrop.alpha, into the family scratch.
-    this.bindTarget({ fbo: this.familyFramebuffer, matrix: DOC_SPACE_MATRIX }, doc);
+    this.bindTarget({ fbo: this.familyFramebuffer, matrix: this.docMatrix }, doc);
     gl.useProgram(this.program);
     gl.enable(gl.BLEND);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(content, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(content, this.docMatrix, 1);
     gl.blendFunc(gl.ZERO, gl.SRC_ALPHA); // dst ×= src.alpha (backdrop's coverage)
-    this.drawQuad(this.backdropTexture!, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(this.backdropTexture!, this.docMatrix, 1);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     // composite the masked layer over the target with its own blend/opacity.
     this.compositeResult(this.familyTexture!, mode, opacity, target, doc);
@@ -2835,7 +3001,7 @@ export class Compositor {
     } else {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
-    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), opacity);
+    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, this.docMatrix), opacity);
   }
 
   /** base + clipped layers → family scratch (alpha stays the base's). */
@@ -2846,7 +3012,7 @@ export class Compositor {
     stroke?: ActiveStrokeState,
   ): WebGLTexture {
     const gl = this.gl;
-    const familyTarget = { fbo: this.familyFramebuffer, matrix: DOC_SPACE_MATRIX };
+    const familyTarget = { fbo: this.familyFramebuffer, matrix: this.docMatrix };
     this.bindTarget(familyTarget, doc);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -2859,13 +3025,13 @@ export class Compositor {
       const tex = this.applyMask(this.combineErasePreview(base, stroke, doc), base, doc);
       this.bindTarget(familyTarget, doc);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      this.drawQuad(tex, DOC_SPACE_MATRIX, 1);
+      this.drawQuad(tex, this.docMatrix, 1);
     } else {
       // Mask the base first (applyMask may rebind the FBO/program), then draw.
       const baseTex = this.maskedContent(base, doc);
       this.bindTarget(familyTarget, doc);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      this.drawQuad(baseTex, DOC_SPACE_MATRIX, 1);
+      this.drawQuad(baseTex, this.docMatrix, 1);
       // dst here is the freshly-drawn base, so an alpha-locked stroke clips to
       // the base's own alpha.
       if (baseActive) this.drawStrokeOver(base, stroke, stroke.opacity, false, doc);
@@ -2893,7 +3059,7 @@ export class Compositor {
     stroke?: ActiveStrokeState,
   ): WebGLTexture {
     const gl = this.gl;
-    const familyTarget = { fbo: this.familyFramebuffer, matrix: DOC_SPACE_MATRIX };
+    const familyTarget = { fbo: this.familyFramebuffer, matrix: this.docMatrix };
     this.bindTarget(familyTarget, doc);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -2901,7 +3067,7 @@ export class Compositor {
     gl.enable(gl.BLEND);
     // Base at full opacity — the caller composites the family at the group's.
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(baseTex, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(baseTex, this.docMatrix, 1);
     this.drawClipped(clipped, familyTarget, doc, stroke);
     return this.familyTexture!;
   }
@@ -2934,7 +3100,7 @@ export class Compositor {
           this.bindTarget(familyTarget, doc);
           gl.enable(gl.BLEND);
           clipBlend();
-          this.drawQuad(ftex, DOC_SPACE_MATRIX, layer.opacity);
+          this.drawQuad(ftex, this.docMatrix, layer.opacity);
         }
         continue;
       }
@@ -2962,7 +3128,7 @@ export class Compositor {
           gl.activeTexture(gl.TEXTURE3);
           gl.bindTexture(gl.TEXTURE_2D, vmask);
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_density'), layer.maskDensity ?? 1);
-          gl.uniformMatrix3fv(gl.getUniformLocation(this.clipAdjustProgram, 'u_matrix'), false, DOC_SPACE_MATRIX);
+          gl.uniformMatrix3fv(gl.getUniformLocation(this.clipAdjustProgram, 'u_matrix'), false, this.docMatrix);
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_opacity'), layer.opacity);
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_hasMask'), mask ? 1 : 0);
           gl.activeTexture(gl.TEXTURE7);
@@ -2986,13 +3152,13 @@ export class Compositor {
         const tex = this.applyMask(this.combineErasePreview(layer, stroke, doc), layer, doc);
         this.bindTarget(familyTarget, doc);
         clipBlend();
-        this.drawQuad(tex, DOC_SPACE_MATRIX, layer.opacity);
+        this.drawQuad(tex, this.docMatrix, layer.opacity);
         continue;
       }
       const ctex = this.maskedContent(layer, doc);
       this.bindTarget(familyTarget, doc);
       clipBlend();
-      this.drawQuad(ctex, DOC_SPACE_MATRIX, layer.opacity);
+      this.drawQuad(ctex, this.docMatrix, layer.opacity);
       if (active) this.drawStrokeOver(layer, stroke, stroke.opacity * layer.opacity, true, doc);
     }
   }
@@ -3011,7 +3177,7 @@ export class Compositor {
     const slot = this.groupSlot(this.groupDepth, doc);
     this.groupDepth++;
     try {
-      const groupTarget = { fbo: slot.fbo, matrix: DOC_SPACE_MATRIX };
+      const groupTarget = { fbo: slot.fbo, matrix: this.docMatrix };
       this.bindTarget(groupTarget, doc);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -3098,9 +3264,9 @@ export class Compositor {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(layerContent, DOC_SPACE_MATRIX, 1);
+    this.drawQuad(layerContent, this.docMatrix, 1);
     gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_ALPHA);
-    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, DOC_SPACE_MATRIX), stroke.opacity);
+    this.drawQuad(stroke.texture, this.strokeMatrix(stroke, doc, this.docMatrix), stroke.opacity);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     return this.contentTexture!;
   }
@@ -3137,12 +3303,13 @@ export class Compositor {
     gl.viewport(0, 0, target.width, target.height);
     gl.useProgram(this.blendProgram);
     gl.disable(gl.BLEND);
-    gl.uniformMatrix3fv(this.uBlendMatrix, false, DOC_SPACE_MATRIX);
+    gl.uniformMatrix3fv(this.uBlendMatrix, false, this.docMatrix);
     gl.uniform1f(this.uBlendOpacity, opacity);
     gl.uniform1f(this.uBlendLinear, isFloatColor(gl) ? 1 : 0);
     gl.uniform1f(this.uBlendAlphaLock, alphaLock ? 1 : 0);
     gl.uniform1i(this.uBlendMode, BLEND_MODE_INDEX[mode === 'pass-through' ? 'normal' : mode] ?? 0);
     this.setBlendIf(blendIfIsOff(blendIf) ? undefined : blendIf);
+    this.setBlendRegion(texture);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.activeTexture(gl.TEXTURE1);
@@ -3376,6 +3543,10 @@ export class Compositor {
 
   dispose(): void {
     const gl = this.gl;
+    if (this.regionScratch) {
+      gl.deleteTexture(this.regionScratch.tex);
+      this.regionScratch = null;
+    }
     for (const c of this.maskLookCache.values()) {
       gl.deleteFramebuffer(c.framebuffer);
       gl.deleteTexture(c.texture);
@@ -3524,6 +3695,10 @@ export class Compositor {
 
   private drawQuad(texture: WebGLTexture, matrix: Float32Array, opacity: number): void {
     const gl = this.gl;
+    if (this.regionComposite) {
+      const stage = this.isStageTexture(texture);
+      gl.uniform3f(this.uStageUV, stage ? 1 : 0, this.regionStageSize.width, this.regionStageSize.height);
+    }
     gl.uniformMatrix3fv(this.uMatrix, false, matrix);
     gl.uniform1f(this.uOpacity, opacity);
     gl.activeTexture(gl.TEXTURE0);
@@ -3552,6 +3727,7 @@ export class Compositor {
     gl.bindVertexArray(this.vao);
     gl.disable(gl.BLEND);
     gl.uniformMatrix3fv(this.uSrgbDecodeMatrix, false, DOC_SPACE_MATRIX);
+    gl.uniform2i(this.uSrgbDecodeOrigin, 0, 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tmp);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -3561,6 +3737,67 @@ export class Compositor {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.deleteFramebuffer(tmpFbo);
     gl.deleteTexture(tmp);
+  }
+
+  /**
+   * Upload `canvas` (an sRGB, non-premultiplied 2D raster) into `rect` of a
+   * layer-format texture, leaving the rest of the texture untouched — the
+   * damage-rect path for object layers (v0.228.9). 8-bit: one texSubImage2D.
+   * Float: the canvas goes into a rect-sized temporary texture and the sRGB
+   * decode pass draws it into `framebuffer` with the viewport set to `rect`,
+   * instead of a doc-sized copy-and-decode.
+   */
+  uploadCanvasRegion(
+    texture: WebGLTexture,
+    framebuffer: WebGLFramebuffer,
+    canvas: HTMLCanvasElement | OffscreenCanvas,
+    rect: { x: number; y: number; width: number; height: number },
+    skip: { x: number; y: number } = { x: 0, y: 0 },
+  ): void {
+    // `canvas` may be larger than `rect`: the rect.width × rect.height block
+    // at `skip` in it is what goes up (WebGL 2 sub-rect upload, UNPACK_SKIP_*).
+    const gl = this.gl;
+    const fmt = colorFormatOf(gl);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, skip.x);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, skip.y);
+    const unskip = () => {
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    };
+    if (!isFloatColor(gl)) {
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, rect.x, rect.y, rect.width, rect.height, gl.RGBA, fmt.type, canvas as TexImageSource);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      unskip();
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return;
+    }
+    let sc = this.regionScratch;
+    if (!sc || sc.w < rect.width || sc.h < rect.height) {
+      if (sc) gl.deleteTexture(sc.tex);
+      const w = Math.max(rect.width, sc?.w ?? 0);
+      const h = Math.max(rect.height, sc?.h ?? 0);
+      sc = this.regionScratch = { tex: createTexture(gl, w, h), w, h };
+    }
+    gl.bindTexture(gl.TEXTURE_2D, sc.tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, rect.width, rect.height, gl.RGBA, fmt.type, canvas as TexImageSource);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    unskip();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(rect.x, rect.y, rect.width, rect.height);
+    gl.useProgram(this.srgbDecodeProgram);
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.BLEND);
+    gl.uniformMatrix3fv(this.uSrgbDecodeMatrix, false, DOC_SPACE_MATRIX);
+    gl.uniform2i(this.uSrgbDecodeOrigin, rect.x, rect.y);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sc.tex);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
   /** Fill the document quad with an opaque screen-fixed transparency checker. */
@@ -3662,4 +3899,43 @@ export function docRegionOf(box: Rect, ss: number, doc: Size): TileRegion {
   const x1 = Math.min(doc.width, Math.ceil((box.x + box.width) / ss) + m);
   const y1 = Math.min(doc.height, Math.ceil((box.y + box.height) / ss) + m);
   return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+}
+
+/** A region stage: a doc rect and the stage px per doc px to composite it at. */
+export interface RegionStage {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scale: number;
+  /** Bumped when every region display goes stale (a document resize). */
+  epoch?: number;
+}
+
+/** The region stage's size in stage px. */
+export function regionStageSize(r: RegionStage): { width: number; height: number } {
+  return { width: Math.max(1, Math.ceil(r.width * r.scale)), height: Math.max(1, Math.ceil(r.height * r.scale)) };
+}
+
+/** Names a region and scale (a region display texture is valid for one). */
+export function regionKeyOf(r: RegionStage): string {
+  return `${r.x.toFixed(3)},${r.y.toFixed(3)},${r.width.toFixed(3)},${r.height.toFixed(3)}@${r.scale.toFixed(5)}#${r.epoch ?? 0}`;
+}
+
+/** Unit quad → the region's place in the document's unit square. */
+export function regionToUnitMatrix(r: { x: number; y: number; width: number; height: number }, doc: Size): Float32Array {
+  return new Float32Array([r.width / doc.width, 0, 0, 0, r.height / doc.height, 0, r.x / doc.width, r.y / doc.height, 1]);
+}
+
+/** a · b for column-major 3×3 matrices. */
+export function mulMat3(a: Float32Array, b: Float32Array): Float32Array {
+  const o = new Float32Array(9);
+  for (let c = 0; c < 3; c++) {
+    for (let r = 0; r < 3; r++) {
+      let v = 0;
+      for (let k = 0; k < 3; k++) v += a[k * 3 + r] * b[c * 3 + k];
+      o[c * 3 + r] = v;
+    }
+  }
+  return o;
 }

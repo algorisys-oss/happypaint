@@ -470,6 +470,17 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
               >
                 Release
               </button>
+              <Show when={t().spec.onPath!.source}>
+                <button
+                  type="button"
+                  class="button button--ghost"
+                  data-testid="text-path-unlink"
+                  title="The text follows its shape: editing or moving the shape moves the text. Unlink keeps a copy of the path, so the two can be edited apart"
+                  onClick={() => patchPath({ source: undefined })}
+                >
+                  Unlink
+                </button>
+              </Show>
             </div>
           )}
         </Show>

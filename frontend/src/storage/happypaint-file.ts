@@ -122,6 +122,8 @@ export interface HappyPaintMeta {
   savedSelections?: StoredSavedSelection[];
   /** Artboards (v0.228.0); additive JSON, no version bump. */
   artboards?: import('../engine/artboards').Artboard[];
+  /** Symbol library (v0.228.7); additive JSON, no version bump. */
+  symbols?: import('../engine/vector/symbol-library').SymbolDef[];
   /** PSD-born document: the original file shell (docs/psd-parity-spec.md). */
   psd?: StoredPsdDoc;
   createdAt?: number;
@@ -235,6 +237,8 @@ interface Manifest {
     savedSelections?: StoredSavedSelection[];
     /** Artboards (v0.228.0); additive JSON. */
     artboards?: import('../engine/artboards').Artboard[];
+    /** Symbol library (v0.228.7); additive JSON. */
+    symbols?: import('../engine/vector/symbol-library').SymbolDef[];
     /** PSD-born document: its original file shell as a chunk (additive). */
     psd?: { chunk: ManifestChunk; layersIn: StoredPsdDoc['layersIn']; layerCount?: number; layerTrailing?: number };
     createdAt: number;
@@ -407,7 +411,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols,
       ...(meta.psd
         ? { psd: { chunk: push(meta.psd.shell), layersIn: meta.psd.layersIn, layerCount: meta.psd.layerCount, layerTrailing: meta.psd.layerTrailing } }
         : {}),
@@ -535,7 +539,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined,
       ...(d.psd && !isBad(d.psd.chunk)
         ? { psd: { shell: slice(d.psd.chunk, 'application/octet-stream')!, layersIn: d.psd.layersIn, layerCount: d.psd.layerCount, layerTrailing: d.psd.layerTrailing } }
         : {}),

@@ -166,6 +166,7 @@ export interface DocumentHandler {
   beginPathEdit(id: string): void;
   /** Re-rasterize one path object live (no history) during a drag. */
   previewPathObject(id: string, index: number, spec: PathSpec): void;
+  previewPathObjects(id: string, changes: ReadonlyMap<number, PathSpec>): void;
   /** Commit a path drag-edit (one undo entry). */
   commitPathEdit(id: string, index: number | readonly number[]): void;
   /** Abandon a path drag-edit, restoring the pre-drag state. */
@@ -493,6 +494,9 @@ export const rasterizePathLayer = (id: string): void => handler?.rasterizePathLa
 export const beginPathEdit = (id: string): void => handler?.beginPathEdit(id);
 export const previewPathObject = (id: string, index: number, spec: PathSpec): void =>
   handler?.previewPathObject(id, index, spec);
+/** Several objects' drag preview in one render (v0.228.9). */
+export const previewPathObjects = (id: string, changes: ReadonlyMap<number, PathSpec>): void =>
+  handler?.previewPathObjects(id, changes);
 export const commitPathEdit = (id: string, index: number | readonly number[]): void => handler?.commitPathEdit(id, index);
 export const cancelPathEdit = (id: string): void => handler?.cancelPathEdit(id);
 export const stampVisible = (): string | null => handler?.stampVisible() ?? null;

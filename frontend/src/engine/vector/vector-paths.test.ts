@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { affinePathSpec, type PathSpec, type PathStrokeStyle, type Subpath } from '../stroke/bezier-path';
 import {
+  mergeDamage,
   applyStrokeStyle,
   cssRgba,
   dashFor,
@@ -174,5 +175,24 @@ describe('style', () => {
 
   test('css colours clamp', () => {
     expect(cssRgba([2, -1, 0.5], 1.5)).toBe('rgba(255, 0, 128, 1)');
+  });
+});
+
+describe('mergeDamage', () => {
+  test('far apart rects stay separate; overlapping ones merge', () => {
+    const out = mergeDamage([{ x: 0, y: 0, width: 10, height: 10 }, { x: 5, y: 5, width: 10, height: 10 }, { x: 500, y: 500, width: 10, height: 10 }, null]);
+    expect(out).toEqual([{ x: 0, y: 0, width: 15, height: 15 }, { x: 500, y: 500, width: 10, height: 10 }]);
+  });
+  test('merging can cascade', () => {
+    const out = mergeDamage([{ x: 0, y: 0, width: 10, height: 10 }, { x: 20, y: 0, width: 10, height: 10 }, { x: 8, y: 0, width: 14, height: 10 }]);
+    expect(out).toEqual([{ x: 0, y: 0, width: 30, height: 10 }]);
+  });
+  test('pieces covering most of their union become the union', () => {
+    const out = mergeDamage([{ x: 0, y: 0, width: 10, height: 10 }, { x: 11, y: 0, width: 10, height: 10 }]);
+    expect(out).toEqual([{ x: 0, y: 0, width: 21, height: 10 }]);
+  });
+  test('too many pieces become the union', () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ x: i * 100, y: 0, width: 5, height: 5 }));
+    expect(mergeDamage(many, 16)).toEqual([{ x: 0, y: 0, width: 1905, height: 5 }]);
   });
 });

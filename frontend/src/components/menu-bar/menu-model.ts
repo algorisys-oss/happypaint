@@ -234,6 +234,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
             item('Export artboards as PNG', () => void exportArtboards('png')),
             item('Export artboards as JPEG', () => void exportArtboards('jpeg')),
             item('Export artboards as SVG', () => void exportArtboards('svg')),
+            item('Export artboards as PDF', () => void exportArtboards('pdf')),
           ]
         : []),
       SEP,

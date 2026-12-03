@@ -133,6 +133,10 @@ export interface VectorSelectionActions {
   breakSymbolLink(): void;
   /** A new instance of symbol `id`, centred in the view. */
   placeSymbol(id: string): void;
+  /** Rename symbol `id`: its library entry and every instance (one undo step). */
+  renameSymbol(id: string, name: string): void;
+  /** Remove symbol `id` from the library (only once no instances are left). */
+  deleteSymbol(id: string): void;
   /** Type on a path: a new text object that follows the selected shape's outline. */
   typeOnPath(): void;
   /** Move shapes by index (the Align panel), one undo step; false if none moved. */
@@ -158,6 +162,8 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   redefineSymbol: 'vector-symbols',
   breakSymbolLink: 'vector-symbols',
   placeSymbol: 'vector-symbols',
+  renameSymbol: 'vector-symbols',
+  deleteSymbol: 'vector-symbols',
   typeOnPath: 'type-on-path',
   toggleGradient: 'vector-gradients',
 };

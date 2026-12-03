@@ -252,6 +252,10 @@ function contains(outer: Rect, inner: Rect): boolean {
  */
 export const partialComposite = {
   enabled: true,
+  /** Zoomed in: composite only the visible rect at screen resolution, for
+   *  trees that qualify (Compositor.regionEligible; v0.229.0). 'force' also
+   *  without a sharp object layer (tests compare the two stages with it). */
+  regionStage: true as boolean | 'force',
   /** Composite at a lower resolution when zoomed out (lodFactor). Separate
    *  from `enabled`, so a full composite can be compared at the same factor. */
   lod: true,

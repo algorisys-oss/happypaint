@@ -26,6 +26,9 @@
 //                    restarts. On Windows the installer takes over and quits
 //                    the app itself.
 //
+// Interface size: `set_ui_scale` sets the webview's page zoom (Settings ▸
+// Interface size), as Krita and Photoshop scale their UI.
+//
 // Licence: `licence_request` makes the licence server calls (frontend
 // `licence/licence-api.ts`). From the webview they would be cross-origin, and
 // the server does not allow the Tauri origins; from Rust there is no CORS.
@@ -254,6 +257,18 @@ async fn licence_request(call: String, body: serde_json::Value) -> Result<Licenc
     Ok(LicenceReply { status, body })
 }
 
+/// Interface size (frontend Settings ▸ Interface size; artist round 44): the
+/// webview's own page zoom, exactly what a browser's zoom does. The page reads
+/// the new devicePixelRatio and keeps drawing the canvas at full resolution,
+/// so nothing in the app needs to know it is scaled. Clamped to 50–300%.
+#[tauri::command]
+fn set_ui_scale(window: tauri::WebviewWindow, scale: f64) -> Result<(), String> {
+    if !scale.is_finite() {
+        return Err("scale must be a number".into());
+    }
+    window.set_zoom(scale.clamp(0.5, 3.0)).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -285,7 +300,8 @@ pub fn run() {
             write_save_target,
             check_update,
             install_update,
-            licence_request
+            licence_request,
+            set_ui_scale
         ])
         .run(tauri::generate_context!())
         .expect("error while running HappyPaint");

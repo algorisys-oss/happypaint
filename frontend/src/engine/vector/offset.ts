@@ -230,10 +230,11 @@ export function offsetSpec(spec: PathSpec, d: number): { spec: PathSpec | null; 
   if (!result) return { spec: null, failed: true };
   const subpaths = multiPolyToSubpaths(result.filter((p) => p[0]?.length >= 3));
   if (!subpaths.length) return { spec: null, failed: false };
-  // The offset is a new shape, outside any symbol instance.
-  const { subpaths: _s, symbol: _link, ...style } = JSON.parse(JSON.stringify(spec)) as PathSpec;
+  // The offset is a new shape, outside any symbol instance, with no id.
+  const { subpaths: _s, symbol: _link, id: _id, ...style } = JSON.parse(JSON.stringify(spec)) as PathSpec;
   void _s;
   void _link;
+  void _id;
   // An open path's offset is a closed shape: give it the stroke colour as a
   // fill when it had none, or it would draw as a bare outline.
   if (!area.length && !style.fill && style.stroke) {

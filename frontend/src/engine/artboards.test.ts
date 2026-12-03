@@ -13,6 +13,7 @@ import {
   sanitizeArtboards,
   scaleArtboards,
   shiftArtboards,
+  snapArtboard,
   type Artboard,
 } from './artboards';
 
@@ -66,5 +67,22 @@ describe('artboards', () => {
     expect(cut).toContain('<rect width="10" height="10"/>');
     expect(centreInBoard(A, { x: 40, y: 10, width: 10, height: 10 })).toBe(true);
     expect(centreInBoard(A, { x: 90, y: 10, width: 40, height: 10 })).toBe(false);
+  });
+});
+
+describe('snapping boards to each other', () => {
+  const other = { x: 0, y: 0, width: 100, height: 100 };
+  test('a moved board snaps its nearest edge or centre, within the tolerance', () => {
+    // Left edge 104 is 4 from the other's right edge 100.
+    const r = snapArtboard({ x: 104, y: 47, width: 50, height: 10 }, [other], 6, 'move');
+    expect(r.rect).toEqual({ x: 100, y: 45, width: 50, height: 10 }); // centre y 52 → 50
+    expect(r.lines).toEqual([{ x: 100 }, { y: 50 }]);
+    expect(snapArtboard({ x: 120, y: 300, width: 50, height: 10 }, [other], 6, 'move').lines).toEqual([]);
+  });
+  test('a resize snaps only the dragged sides', () => {
+    const r = snapArtboard({ x: 200, y: 0, width: 97, height: 103 }, [{ x: 0, y: 0, width: 300, height: 100 }], 6, 'se');
+    expect(r.rect).toEqual({ x: 200, y: 0, width: 100, height: 100 });
+    // The west side was not dragged, so it does not move even if near a target.
+    expect(snapArtboard({ x: 3, y: 0, width: 50, height: 50 }, [other], 6, 'e').rect.x).toBe(3);
   });
 });

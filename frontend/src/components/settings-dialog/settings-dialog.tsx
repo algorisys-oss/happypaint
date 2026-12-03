@@ -1,4 +1,5 @@
 import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { canScaleUi, UI_SCALES } from '../../utils/ui-scale';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { toggleSettings } from '../../state/ui-store';
 import { DEFAULT_MAX_HISTORY_ENTRIES, HISTORY_MEMORY_BUDGET } from '../../engine/history/history';
@@ -28,6 +29,7 @@ import {
   setCompactLayers,
   setDocumentTabs,
   setSideSliders,
+  setUiScale,
   setSideSlidersMode,
   setMaxBrushSize,
   setMaxHistorySteps,
@@ -252,6 +254,35 @@ const SettingsDialog: Component = () => {
               >
                 <RotateCcw size={13} />
               </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings__group">
+          <h3 class="settings__group-title">Interface</h3>
+          <div class="settings__row">
+            <span class="settings__label">
+              Interface size
+              <span class="settings__sublabel">
+                <Show
+                  when={canScaleUi()}
+                  fallback={<>In a browser tab, use the browser’s own zoom (its menu ▸ Zoom) — it scales happypaint the same way. This setting works in the desktop app.</>}
+                >
+                  Makes buttons, panels and text larger or smaller, for a big or
+                  high-resolution screen. The canvas stays sharp at any size.
+                </Show>
+              </span>
+            </span>
+            <div class="settings__binding">
+              <select
+                class="settings__num"
+                data-testid="settings-ui-scale"
+                disabled={!canScaleUi()}
+                value={String(settingsState.uiScale)}
+                onChange={(e) => setUiScale(Number(e.currentTarget.value))}
+              >
+                <For each={UI_SCALES}>{(v) => <option value={String(v)}>{Math.round(v * 100)}%</option>}</For>
+              </select>
             </div>
           </div>
         </section>

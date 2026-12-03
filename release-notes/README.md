@@ -33,6 +33,13 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.229.0](0.229.0.md) — Sharp at any zoom
+- [0.228.9](0.228.9.md) — Smooth vector editing on big canvases
+- [0.228.8](0.228.8.md) — Artboards carry their paint
+- [0.228.7](0.228.7.md) — A Symbols panel
+- [0.228.6](0.228.6.md) — Type on a path follows its shape
+- [0.228.5](0.228.5.md) — Artboards to PDF, and at 2× and 3×
+- [0.228.4](0.228.4.md) — Interface size and recent canvas sizes
 - [0.228.3](0.228.3.md) — Light lines stay light
 - [0.228.2](0.228.2.md) — Guides stay on the artwork
 - [0.228.1](0.228.1.md) — Vector tools come with a licence
