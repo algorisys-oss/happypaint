@@ -48,6 +48,14 @@ export type ActionId =
   | 'toggle-perspective-edit'
   | 'toggle-rulers'
   | 'toggle-guides-edit'
+  | 'toggle-smart-guides'
+  | 'create-outlines'
+  | 'vector-group'
+  | 'vector-ungroup'
+  | 'vector-compound'
+  | 'vector-clip'
+  | 'vector-release-clip'
+  | 'vector-release-compound'
   | 'toggle-measure'
   | 'zoom-in'
   | 'zoom-out'
@@ -152,6 +160,19 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'toggle-perspective-edit', label: 'Edit perspective points', category: 'View', defaults: ['shift+p'] },
   { id: 'toggle-rulers', label: 'Rulers on/off', category: 'View', defaults: ['shift+r'] },
   { id: 'toggle-guides-edit', label: 'Edit guides (draw / move / angle)', category: 'View', defaults: ['shift+g'] },
+  // Illustrator's key for the same thing.
+  // Illustrator's key for Create Outlines.
+  // Illustrator's keys. They act on shapes selected with Select Shape.
+  { id: 'vector-group', label: 'Group shapes', category: 'Tools', defaults: ['ctrl+g'] },
+  { id: 'vector-ungroup', label: 'Ungroup shapes', category: 'Tools', defaults: ['ctrl+shift+g'] },
+  // Illustrator's keys; a browser tab may keep Ctrl/⌘+digits for switching
+  // tabs (the desktop app gets them; the Path ▾ menu always works).
+  { id: 'vector-clip', label: 'Make clipping mask', category: 'Tools', defaults: ['ctrl+7'] },
+  { id: 'vector-release-clip', label: 'Release clipping mask', category: 'Tools', defaults: ['ctrl+alt+7'] },
+  { id: 'vector-compound', label: 'Make compound path', category: 'Tools', defaults: ['ctrl+8'] },
+  { id: 'vector-release-compound', label: 'Release compound path', category: 'Tools', defaults: ['ctrl+alt+shift+8'] },
+  { id: 'create-outlines', label: 'Create outlines (text → vector shapes)', category: 'Tools', defaults: ['ctrl+shift+o'] },
+  { id: 'toggle-smart-guides', label: 'Smart guides (snap shapes to each other)', category: 'View', defaults: ['ctrl+u'] },
   { id: 'toggle-measure', label: 'Measure (distance & angle)', category: 'View', defaults: ['shift+d'] },
   { id: 'rotate-reset', label: 'Reset canvas rotation', category: 'View', defaults: ['5'] },
   { id: 'toggle-layers-panel', label: 'Layers panel', category: 'View', defaults: ['alt+l'] },

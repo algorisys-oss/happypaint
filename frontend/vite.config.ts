@@ -154,6 +154,10 @@ export default defineConfig(({ mode }) => ({
   // the app shell at `/app/`. Same origin — that is the whole point, since
   // IndexedDB documents, the service worker and the Google OAuth redirect URIs
   // are all origin-scoped and a subdomain would strand every one of them.
+  // fontkit is imported only when Create Outlines runs (a lazy chunk). Listed
+  // here so the dev server pre-bundles it at start instead of discovering it
+  // on first use and reloading the page mid-session.
+  optimizeDeps: { include: ['fontkit'] },
   build: {
     rollupOptions: {
       // Paths are relative to Vite's `root` (this directory) — which avoids

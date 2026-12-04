@@ -33,6 +33,25 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.239.9](0.239.9.md) — Sharp zoom with feathered masks
+- [0.239.8](0.239.8.md) — Restack shapes by touch
+- [0.239.7](0.239.7.md) — Hide and lock single shapes
+- [0.239.6](0.239.6.md) — Drag shapes in the Layers panel
+- [0.239.5](0.239.5.md) — Measurements while dragging
+- [0.239.4](0.239.4.md) — Hide and lock groups
+- [0.239.3](0.239.3.md) — SVG export keeps groups
+- [0.239.2](0.239.2.md) — Clipping masks clip Brush strokes
+- [0.239.1](0.239.1.md) — Fading gradients in PDF
+- [0.239.0](0.239.0.md) — Equal spacing
+- [0.238.0](0.238.0.md) — Work inside a group
+- [0.237.0](0.237.0.md) — SVG import keeps groups and clipping masks
+- [0.236.0](0.236.0.md) — Shapes in the Layers panel
+- [0.235.0](0.235.0.md) — Clipping masks
+- [0.234.0](0.234.0.md) — Compound paths
+- [0.233.0](0.233.0.md) — Groups
+- [0.232.0](0.232.0.md) — Vector PDF
+- [0.231.0](0.231.0.md) — Create outlines
+- [0.230.0](0.230.0.md) — Smart guides
 - [0.229.0](0.229.0.md) — Sharp at any zoom
 - [0.228.9](0.228.9.md) — Smooth vector editing on big canvases
 - [0.228.8](0.228.8.md) — Artboards carry their paint

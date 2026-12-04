@@ -1,4 +1,6 @@
 import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
+import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
+import { clipLookup } from '../engine/vector/vector-paths';
 import { invertAffine, linearStops } from '../engine/vector/gradient';
 import { DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isPlainStroke, subpathsToSvgD } from '../engine/vector/vector-paths';
 
@@ -49,7 +51,7 @@ interface SvgBase {
 }
 export type SvgNode =
   | (SvgBase & { kind: 'group'; children: SvgNode[] })
-  | (SvgBase & { kind: 'vector'; specs: PathSpec[] })
+  | (SvgBase & { kind: 'vector'; specs: PathSpec[]; tree?: VectorNode[] })
   | (SvgBase & { kind: 'image'; x: number; y: number; width: number; height: number; href: string })
   /** A layer with nothing SVG can show (an adjustment layer, an empty layer). */
   | (SvgBase & { kind: 'empty' });
@@ -124,7 +126,7 @@ export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) =
   const closed = spec.subpaths.some((s) => s.closed && s.anchors.length >= 3);
   if (spec.fill && spec.fill.opacity > 0 && closed) {
     const g = spec.fill.gradient;
-    a.push(g && defineGradient ? `fill="url(#${defineGradient(g)})"` : `fill="${hexColor(spec.fill.color)}"`, 'fill-rule="evenodd"');
+    a.push(g && defineGradient ? `fill="url(#${defineGradient(g)})"` : `fill="${hexColor(spec.fill.color)}"`, `fill-rule="${spec.fillRule ?? 'evenodd'}"`);
     if (spec.fill.opacity < 1) a.push(`fill-opacity="${num(spec.fill.opacity)}"`);
   } else a.push('fill="none"');
   const s = spec.stroke;
@@ -176,8 +178,55 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
     } else if (!sameMaster(def.master, master)) return null;
     return `<use href="#${def.svgId}" transform="matrix(${[t.a, t.b, t.c, t.d, t.e, t.f].map(num6).join(' ')})"/>`;
   };
-  /** A vector layer's objects: runs of one instance's parts become a `<use>`. */
-  const vectorBody = (specs: PathSpec[]): string => {
+  // Clipping masks: each clip path once, as a <clipPath> with its own rule.
+  let clipN = 0;
+  const clipDefs = new Map<PathSpec, string>();
+  const clipRef = (c: PathSpec): string => {
+    let id = clipDefs.get(c);
+    if (!id) {
+      id = `clip${++clipN}`;
+      const d = /\sd="([^"]*)"/.exec(pathElement({ ...c, fill: { color: [0, 0, 0], opacity: 1 }, stroke: undefined }))?.[1] ?? '';
+      defs.push(`<clipPath id="${id}" clipPathUnits="userSpaceOnUse"><path d="${d}" clip-rule="${c.fillRule ?? 'evenodd'}"/></clipPath>`);
+      clipDefs.set(c, id);
+    }
+    return id;
+  };
+  /** A vector layer's objects: runs of one instance's parts become a `<use>`;
+   *  with clipping masks, each clipped shape sits inside its clip paths. */
+  const vectorBody = (specs: PathSpec[], tree?: VectorNode[]): string => {
+    const clips = clipLookup(clipInfo(tree), specs);
+    if (clips || hasGroups(tree)) {
+      // Groups as named <g>s (v0.240.0), so Illustrator / Inkscape — and our
+      // own import — get the structure back; clipped shapes sit inside their
+      // clip paths, and a clip path itself is not drawn.
+      const byId = new Map(specs.map((p) => [p.id ?? '', p]));
+      // `done`: clip paths an enclosing <g clip-path> already applies.
+      const shapeEl = (spec: PathSpec, done: ReadonlySet<PathSpec> = new Set()): string => {
+        if (clips?.skips(spec)) return '';
+        let el = pathElement(spec, defineGradient);
+        for (const c of [...(clips?.clipsOf(spec) ?? [])].reverse()) if (!done.has(c)) el = `<g clip-path="url(#${clipRef(c)})">${el}</g>`;
+        return el;
+      };
+      const render = (nodes: readonly VectorNode[], done: ReadonlySet<PathSpec>): string =>
+        nodes
+          .map((n) => {
+            if (n.kind === 'shape') {
+              const spec = byId.get(n.id);
+              return spec ? shapeEl(spec, done) : '';
+            }
+            const label = `inkscape:label="${escapeXml(n.group.name)}"`;
+            const top = n.children[n.children.length - 1];
+            const clip = n.group.clip && top?.kind === 'shape' ? byId.get(top.id) : undefined;
+            // A clipping mask: one <g clip-path> around its members (as
+            // Illustrator writes it), so an import gets one mask back.
+            if (clip) return `<g ${label} clip-path="url(#${clipRef(clip)})">${render(n.children.slice(0, -1), new Set([...done, clip]))}</g>`;
+            return `<g ${label}>${render(n.children, done)}</g>`;
+          })
+          .join('');
+      // Shapes the tree does not name (none, normally) still go out, on top.
+      const named = new Set(flattenIds(tree ?? []));
+      return render(tree ?? [], new Set()) + specs.filter((p) => !p.id || !named.has(p.id)).map((p) => shapeEl(p)).join('');
+    }
     const out: string[] = [];
     for (let i = 0; i < specs.length; ) {
       const link = specs[i].symbol;
@@ -227,7 +276,7 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
       case 'group':
         return wrap(n, () => n.children.map(node).join(''));
       case 'vector':
-        return wrap(n, () => vectorBody(n.specs));
+        return wrap(n, () => vectorBody(n.specs, n.tree));
       case 'image':
         return wrap(n, () => `<image x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" href="${n.href}"/>`);
       default:

@@ -1,4 +1,5 @@
 import { featureLocked } from '../../state/features';
+import { createOutlines } from '../../state/text-outlines-action';
 import { artboardList, exportArtboards } from '../../state/artboard-store';
 import { importSvgFile } from '../../state/svg-import-action';
 import { type ActionId, formatCombo } from '../../input/keybindings';
@@ -22,6 +23,7 @@ import {
   toggleHistoryPanel,
   toggleReference,
   toggleScrollbars,
+  toggleSmartGuides,
   toggleSettings,
   toggleCommandPalette,
   toggleSoftProof,
@@ -235,6 +237,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
             item('Export artboards as JPEG', () => void exportArtboards('jpeg')),
             item('Export artboards as SVG', () => void exportArtboards('svg')),
             item('Export artboards as PDF', () => void exportArtboards('pdf')),
+            item('Export artboards as PDF (flattened image)', () => void exportArtboards('pdf-image')),
           ]
         : []),
       SEP,
@@ -308,6 +311,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
         checked: guidesState.linesEditing,
       }),
       item('Measure', () => toggleMeasuring(), { shortcut: keyFor('toggle-measure'), checked: guidesState.measuring }),
+      item('Smart guides', () => toggleSmartGuides(), { shortcut: keyFor('toggle-smart-guides'), checked: uiState.smartGuides }),
       item('Symmetry — vertical', () => toggleSymmetryAxis('vertical'), { checked: symVert() }),
       item('Symmetry — horizontal', () => toggleSymmetryAxis('horizontal'), { checked: symHoriz() }),
       item('Move symmetry axis', () => toggleSymmetryEditing(), {
@@ -429,7 +433,11 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
         item('Gradient', addGradientFillLayer),
         item('Pattern', addPatternFillLayer),
         ...(l?.texts?.length
-          ? [SEP, item('Convert to paint layer', onActive(rasterizeTextLayer))]
+          ? [
+              SEP,
+              item('Create outlines', onActive((id) => void createOutlines(id)), { shortcut: keyFor('create-outlines') }),
+              item('Convert to paint layer', onActive(rasterizeTextLayer)),
+            ]
           : l?.paths
             ? [SEP, item('Convert to paint layer', onActive(rasterizePathLayer))]
             : []),

@@ -50,7 +50,7 @@ import StatusBar from '../components/status-bar/status-bar';
 import SideSliders from '../components/side-sliders/side-sliders';
 import Toolbar from '../components/toolbar/toolbar';
 import { EnginePixelsUnavailableError, type InitialNode } from '../engine/paint-engine';
-import { compositeToCanvas, documentState, findLayerMeta, exportHappyPaint, exportPsd, exportSvg, fillsReady, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
+import { compositeToCanvas, documentState, findLayerMeta, exportHappyPaint, exportPdfNodes, exportPsd, exportSvg, fillsReady, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
@@ -601,7 +601,7 @@ const Editor: Component = () => {
 
   // Export dialog (PNG/JPEG + scale + quality).
   const [exportOpen, setExportOpen] = createSignal(false);
-  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'tiff' | 'psd' | 'ppm' | 'svg'>('png');
+  const [exportFormat, setExportFormat] = createSignal<'png' | 'jpeg' | 'tiff' | 'psd' | 'ppm' | 'svg' | 'pdf'>('png');
   const [ppmAscii, setPpmAscii] = createSignal(false);
   const [exportScale, setExportScale] = createSignal(100);
   const [exportQuality, setExportQuality] = createSignal(92);
@@ -918,8 +918,8 @@ const Editor: Component = () => {
     try {
       const boards = artboardList().filter((b) => !id || b.id === id);
       if (!boards.length) return flashNotice('No artboards to export');
-      const k = format === 'svg' ? 1 : Math.max(1, Math.min(3, Math.round(scale)));
-      const ext = format === 'jpeg' ? '.jpg' : `.${format}`;
+      const k = format === 'svg' || format === 'pdf' ? 1 : Math.max(1, Math.min(3, Math.round(scale)));
+      const ext = format === 'jpeg' ? '.jpg' : format === 'pdf-image' ? '.pdf' : `.${format}`;
       const suffix = k > 1 ? `@${k}x` : '';
       const names = new Set<string>();
       const fileName = (name: string, i: number) => {
@@ -930,6 +930,18 @@ const Editor: Component = () => {
         return `${n}${suffix}${ext}`;
       };
       const files: { name: string; data: Uint8Array }[] = [];
+      if (format === 'pdf') {
+        // Real paths: every board a page of the same layer tree.
+        const nodes = await exportPdfNodes();
+        if (!nodes) return;
+        const { buildVectorPdf } = await import('../utils/pdf-vector');
+        const dpi = effectiveDpi();
+        const pages = boards.map((b) => ({ rect: b, widthPt: (b.width / dpi) * 72, heightPt: (b.height / dpi) * 72, nodes }));
+        const pdf = await buildVectorPdf(pages, loaded()?.name ?? 'happypaint');
+        const name = id && boards.length === 1 ? fileName(boards[0].name, 0) : docFileName('-artboards.pdf');
+        await saveBlobNamed(new Blob([pdf as BlobPart], { type: 'application/pdf' }), name, 'PDF document', 'application/pdf', '.pdf');
+        return;
+      }
       if (format === 'svg') {
         const blob = await exportSvg();
         if (!blob) return;
@@ -946,7 +958,7 @@ const Editor: Component = () => {
           const out = document.createElement('canvas');
           out.width = b.width * k;
           out.height = b.height * k;
-          const ctx = out.getContext('2d', { willReadFrequently: format === 'pdf' })!;
+          const ctx = out.getContext('2d', { willReadFrequently: format === 'pdf-image' })!;
           if (format !== 'png') {
             // JPEG and PDF pages are opaque: transparency reads as paper white.
             ctx.fillStyle = '#ffffff';
@@ -955,7 +967,7 @@ const Editor: Component = () => {
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(composite, b.x, b.y, b.width, b.height, 0, 0, out.width, out.height);
-          if (format === 'pdf') {
+          if (format === 'pdf-image') {
             pdfPages.push({
               rgba: ctx.getImageData(0, 0, out.width, out.height).data,
               width: out.width,
@@ -970,7 +982,7 @@ const Editor: Component = () => {
           const blob = await embedIcc(await embedDpi(raw, dpi * k), loaded()?.colorSpace ?? 'srgb');
           files.push({ name: fileName(b.name, i), data: new Uint8Array(await blob.arrayBuffer()) });
         }
-        if (format === 'pdf') {
+        if (format === 'pdf-image') {
           const pdf = await buildPdf(pdfPages, loaded()?.name ?? 'happypaint');
           const name = id && boards.length === 1 ? fileName(boards[0].name, 0) : docFileName(`-artboards${suffix}.pdf`);
           await saveBlobNamed(new Blob([pdf as BlobPart], { type: 'application/pdf' }), name, 'PDF document', 'application/pdf', '.pdf');
@@ -996,6 +1008,21 @@ const Editor: Component = () => {
     try {
       const blob = await exportSvg();
       if (blob) await saveBlob(blob, '.svg', 'SVG image', 'image/svg+xml');
+    } catch (err) {
+      exportFailed(err);
+    }
+  };
+  /** The whole drawing as one vector PDF page (utils/pdf-vector.ts). */
+  const savePdf = async () => {
+    try {
+      const nodes = await exportPdfNodes();
+      if (!nodes) return;
+      const { buildVectorPdf } = await import('../utils/pdf-vector');
+      const dpi = effectiveDpi();
+      const W = documentState.docWidth;
+      const H = documentState.docHeight;
+      const pdf = await buildVectorPdf([{ rect: { x: 0, y: 0, width: W, height: H }, widthPt: (W / dpi) * 72, heightPt: (H / dpi) * 72, nodes }], loaded()?.name ?? 'happypaint');
+      await saveBlob(new Blob([pdf as BlobPart], { type: 'application/pdf' }), '.pdf', 'PDF document', 'application/pdf');
     } catch (err) {
       exportFailed(err);
     }
@@ -1502,7 +1529,7 @@ const Editor: Component = () => {
                 <div class="dialog dialog--export" role="dialog" aria-label="Export image">
                   <h2 class="dialog__title">Export image</h2>
                   {/* An SVG keeps transparency, as a PNG does: preview it that way. */}
-                  <ExportPreview format={exportFormat() === 'svg' ? 'png' : (exportFormat() as Exclude<ReturnType<typeof exportFormat>, 'svg'>)} />
+                  <ExportPreview format={exportFormat() === 'svg' || exportFormat() === 'pdf' ? 'png' : (exportFormat() as Exclude<ReturnType<typeof exportFormat>, 'svg' | 'pdf'>)} />
                   <div class="export__row">
                     <span class="export__label">Format</span>
                     <div class="export__seg">
@@ -1538,6 +1565,13 @@ const Editor: Component = () => {
                         SVG
                       </button>
                       <button
+                        classList={{ 'is-active': exportFormat() === 'pdf' }}
+                        data-testid="export-pdf"
+                        onClick={() => setExportFormat('pdf')}
+                      >
+                        PDF
+                      </button>
+                      <button
                         classList={{ 'is-active': exportFormat() === 'ppm' }}
                         onClick={() => setExportFormat('ppm')}
                       >
@@ -1546,15 +1580,25 @@ const Editor: Component = () => {
                     </div>
                   </div>
                   <Show
-                    when={exportFormat() !== 'psd' && exportFormat() !== 'svg'}
+                    when={exportFormat() !== 'psd' && exportFormat() !== 'svg' && exportFormat() !== 'pdf'}
                     fallback={
                       <Show
                         when={exportFormat() === 'svg'}
                         fallback={
+                          exportFormat() === 'pdf' ? (
+                            <p class="export__note">
+                              PDF (full size, page size from the drawing's DPI) — vector layers drawn
+                              with Plain strokes and fills become real paths, with their gradients;
+                              every other layer (paint, text, Brush strokes) goes in as its pixels.
+                              Keeps opacity, blend modes and masks. For print, a logo hand-off or
+                              Illustrator. Text stays pixels unless you Create outlines first.
+                            </p>
+                          ) : (
                           <p class="export__note">
                             Photoshop document — keeps layers, groups, opacity, blend modes and masks
                             (full size). Opens in Photoshop, Krita, Photopea, …
                           </p>
+                          )
                         }
                       >
                         <p class="export__note">
@@ -1668,6 +1712,7 @@ const Editor: Component = () => {
                         const fmt = exportFormat();
                         if (fmt === 'psd') void savePsd();
                         else if (fmt === 'svg') void saveSvg();
+                        else if (fmt === 'pdf') void savePdf();
                         else if (fmt === 'tiff') exportCmykTiff(exportScale());
                         else if (fmt === 'ppm') exportPpm(exportScale(), ppmAscii());
                         else void exportImage(fmt, exportScale(), exportQuality());

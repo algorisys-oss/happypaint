@@ -23,7 +23,7 @@ export async function importSvgText(text: string, name = 'SVG'): Promise<string 
     flashNotice('That file is not an SVG drawing', 3200);
     return null;
   }
-  const { specs, width, height, skipped } = parsed;
+  const { specs, tree, width, height, skipped } = parsed;
   if (!specs.length) {
     flashNotice(skipped ? 'No shapes to import — that SVG holds only text or images' : 'No shapes found in that SVG', 3200);
     return null;
@@ -37,7 +37,7 @@ export async function importSvgText(text: string, name = 'SVG'): Promise<string 
     id = createVectorLayer();
     if (!id) return;
     setLayerProps(id, { name });
-    addPathObjects(id, placed);
+    addPathObjects(id, placed, tree); // groups and clipping masks too (v0.237.0)
     adoptSymbols(placed); // <symbol>s come in as happypaint symbols (v0.228.7)
   });
   if (id) {

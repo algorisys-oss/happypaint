@@ -131,6 +131,17 @@ export interface PathSpec {
   subpaths: Subpath[];
   stroke?: PathStrokeStyle;
   fill?: PathFillStyle;
+  /**
+   * How overlapping contours fill (v0.231.0). Absent = even-odd, which is
+   * what every shape did before, so saved drawings render the same. Glyph
+   * outlines (Create Outlines) and SVG shapes without a rule are 'nonzero':
+   * a contour wound the other way is a hole, one wound the same way adds.
+   */
+  fillRule?: 'nonzero' | 'evenodd';
+  /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
+  hidden?: boolean;
+  /** Locked from the Layers panel: not selectable on the canvas. */
+  locked?: boolean;
   /** A part of a symbol instance (`engine/vector/symbols.ts`). */
   symbol?: SymbolLink;
   /** A stable id, given when something links to the shape (type on a path,
@@ -520,6 +531,11 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...(spec.symbol ? { symbol: { ...spec.symbol, transform: composeAffine(m, spec.symbol.transform) } } : {}),
     // The same shape, moved: text linked to it follows (v0.228.6).
     ...(spec.id ? { id: spec.id } : {}),
+    // A map keeps the fill rule (a mirror flips every contour's direction,
+    // which non-zero does not care about).
+    ...(spec.fillRule ? { fillRule: spec.fillRule } : {}),
+    ...(spec.hidden ? { hidden: true } : {}),
+    ...(spec.locked ? { locked: true } : {}),
   };
 }
 

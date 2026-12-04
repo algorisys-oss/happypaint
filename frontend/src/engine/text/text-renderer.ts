@@ -944,3 +944,144 @@ export function textSpecContains(spec: TextSpec, p: { x: number; y: number }, pa
 export function drawTextSpecs(ctx: CanvasRenderingContext2D, specs: readonly TextSpec[]): void {
   for (const s of specs) drawSpec(ctx, s);
 }
+
+// ── Create Outlines: the layout as glyph runs ──────────────────────────────
+
+/**
+ * One run of text as the renderer draws it, for Create Outlines
+ * (engine/text/text-outlines.ts): its font, where its alphabetic baseline
+ * starts, and its measured width. Local space (before the object's
+ * translate + rotate). Text on a path gives one piece per character, turned
+ * by `angle` about `(originX, originY)` and starting `dx` along it.
+ */
+export interface OutlinePiece {
+  text: string;
+  family: string;
+  bold: boolean;
+  italic: boolean;
+  size: number;
+  /** Tracking the renderer adds after each character (0 for path glyphs). */
+  letterSpacing: number;
+  originX: number;
+  originY: number;
+  angle: number;
+  dx: number;
+  /** The canvas's measured width (tracking included). */
+  width: number;
+  color: string;
+}
+
+export interface OutlineRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: string;
+}
+
+export interface OutlineLayout {
+  pieces: OutlinePiece[];
+  /** Underlines and strikethroughs, in their run's colour. */
+  rects: OutlineRect[];
+  /** The background block (`bgColor`), drawn first. */
+  bg: OutlineRect | null;
+  /** The outline (`outlineWidth`): stroked under the fill at twice the width. */
+  outline: { width: number; color: string } | null;
+}
+
+/** The alphabetic baseline's distance below the 'top' anchor for the ctx's
+ *  current font (the trick `layoutRuns` uses; ~0.8 em where unsupported). */
+function topToBaseline(ctx: CanvasRenderingContext2D, size: number): number {
+  const keep = ctx.textBaseline;
+  ctx.textBaseline = 'alphabetic';
+  const ma = ctx.measureText('Mg');
+  ctx.textBaseline = 'top';
+  const mt = ctx.measureText('Mg');
+  ctx.textBaseline = keep;
+  return ma.fontBoundingBoxAscent && typeof mt.fontBoundingBoxAscent === 'number'
+    ? ma.fontBoundingBoxAscent - mt.fontBoundingBoxAscent
+    : 0.8 * size;
+}
+
+/**
+ * What `drawSpec` draws, as glyph runs, rectangles and the bg / outline —
+ * from the same layout functions, so outlines land where the text was.
+ * Null for empty text or no canvas.
+ */
+export function textOutlineLayout(spec: TextSpec): OutlineLayout | null {
+  if (spec.text.length === 0) return null;
+  const ctx = measuringCtx();
+  if (!ctx) return null;
+  const ow = spec.outlineWidth ?? 0;
+  const outline = ow > 0 ? { width: ow, color: spec.outlineColor ?? '#000000' } : null;
+  const pieces: OutlinePiece[] = [];
+  const rects: OutlineRect[] = [];
+  const font = (run: TextStyleRun) => ({
+    family: run.fontFamily ?? spec.fontFamily,
+    bold: !!(run.bold ?? spec.bold),
+    italic: !!(run.italic ?? spec.italic),
+    size: runSize(spec, run),
+  });
+
+  if (spec.onPath) {
+    const L = pathTextLayout(ctx, spec);
+    for (const p of L.placed) {
+      const g = L.glyphs[p.index];
+      if (!g.ch.trim()) continue;
+      pieces.push({
+        text: g.ch,
+        ...font(g.run),
+        letterSpacing: 0,
+        originX: p.x,
+        originY: p.y,
+        angle: p.angle,
+        dx: -(g.width - spec.letterSpacing) / 2,
+        width: g.width - spec.letterSpacing,
+        color: g.run.color ?? spec.color,
+      });
+    }
+    return { pieces, rects, bg: null, outline };
+  }
+
+  if (spec.runs && spec.runs.length > 0) {
+    const L = layoutRuns(ctx, spec);
+    const pad = L.maxSize * 0.18;
+    const bg = spec.bgColor ? { x: -pad, y: -pad, w: L.blockW + pad * 2, h: L.blockH + pad * 2, color: spec.bgColor } : null;
+    let top = 0;
+    for (const line of L.lines) {
+      const left = spec.align === 'center' ? (L.blockW - line.width) / 2 : spec.align === 'right' ? L.blockW - line.width : 0;
+      const by = top + line.baseline;
+      let x = left;
+      for (const f of line.frags) {
+        const color = f.run.color ?? spec.color;
+        const fnt = font(f.run);
+        if (!f.ws) {
+          pieces.push({ text: f.text, ...fnt, letterSpacing: spec.letterSpacing, originX: x, originY: by, angle: 0, dx: 0, width: f.width, color });
+        }
+        const thick = Math.max(1, fnt.size * 0.06);
+        if (f.run.underline) rects.push({ x, y: by + fnt.size * 0.1, w: f.width, h: thick, color });
+        if (f.run.strikethrough) rects.push({ x, y: by - fnt.size * 0.28, w: f.width, h: thick, color });
+        x += f.width;
+      }
+      top += line.height;
+    }
+    return { pieces, rects, bg, outline };
+  }
+
+  const L = layoutSpec(ctx, spec); // leaves the spec's font applied
+  const ascent = topToBaseline(ctx, spec.fontSizePx);
+  const pad = spec.fontSizePx * 0.18;
+  const bg = spec.bgColor ? { x: -pad, y: -pad, w: L.blockW + pad * 2, h: L.blockH + pad * 2, color: spec.bgColor } : null;
+  const base = { text: '' } as TextStyleRun;
+  L.lines.forEach((line, i) => {
+    if (!line) return;
+    const lw = ctx.measureText(line).width;
+    const x = lineLeft(spec.align, L.anchorDx, lw);
+    const top = i * L.lineH + L.halfLeading;
+    if (line.trim()) {
+      pieces.push({ text: line, ...font(base), letterSpacing: spec.letterSpacing, originX: x, originY: top + ascent, angle: 0, dx: 0, width: lw, color: spec.color });
+    }
+    if (spec.underline) rects.push({ x, y: top + spec.fontSizePx * 0.92, w: lw, h: Math.max(1, spec.fontSizePx * 0.06), color: spec.color });
+  });
+  return { pieces, rects, bg, outline };
+}

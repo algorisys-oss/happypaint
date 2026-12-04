@@ -1,4 +1,5 @@
 import { LockBadge } from '../licence-dialog/lock-badge';
+import { keyFor } from '../menu-bar/menu-model';
 import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
@@ -8,6 +9,11 @@ import Shapes from 'lucide-solid/icons/shapes';
 import RefreshCw from 'lucide-solid/icons/refresh-cw';
 import Unlink from 'lucide-solid/icons/unlink';
 import Stamp from 'lucide-solid/icons/stamp';
+import GroupIcon from 'lucide-solid/icons/group';
+import UngroupIcon from 'lucide-solid/icons/ungroup';
+import Combine from 'lucide-solid/icons/combine';
+import Crop from 'lucide-solid/icons/crop';
+import Split from 'lucide-solid/icons/split';
 import { documentState } from '../../state/document-store';
 import type { LayerMeta } from '../../engine/paint-engine';
 import { symbolEntries } from '../../engine/vector/symbol-library';
@@ -67,6 +73,25 @@ export const ShapeOpsMenu: Component = () => {
       <Show when={shapeMenuAt()}>
         <div class="layer-menu__backdrop" onClick={() => setShapeMenuAt(null)} onContextMenu={(e) => (e.preventDefault(), setShapeMenuAt(null))}>
           <div ref={el} class="layer-menu path-menu" role="menu" aria-label="Shape path" style={{ width: `${MENU_W}px` }} onClick={(e) => e.stopPropagation()}>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-group" onClick={run(() => vectorSelectionActions()?.group())}>
+              <GroupIcon size={ICON} /> Group <span class="layer-menu__hint">{keyFor('vector-group')}</span>
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-ungroup" onClick={run(() => vectorSelectionActions()?.ungroup())}>
+              <UngroupIcon size={ICON} /> Ungroup <span class="layer-menu__hint">{keyFor('vector-ungroup')}</span>
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-clip" onClick={run(() => vectorSelectionActions()?.makeClip())}>
+              <Crop size={ICON} /> Make Clipping Mask <span class="layer-menu__hint">{keyFor('vector-clip')}</span>
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-release-clip" onClick={run(() => vectorSelectionActions()?.releaseClip())}>
+              <Crop size={ICON} /> Release Clipping Mask <span class="layer-menu__hint">{keyFor('vector-release-clip')}</span>
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-compound" onClick={run(() => vectorSelectionActions()?.makeCompound())}>
+              <Combine size={ICON} /> Make Compound Path <span class="layer-menu__hint">{keyFor('vector-compound')}</span>
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-release-compound" onClick={run(() => vectorSelectionActions()?.releaseCompound())}>
+              <Split size={ICON} /> Release Compound Path <span class="layer-menu__hint">{keyFor('vector-release-compound')}</span>
+            </button>
+            <div class="layer-menu__sep" role="separator" />
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-offset" onClick={run(() => setOffsetDialogOpen(true))}>
               <SquareDashed size={ICON} /> Offset Path… <LockBadge feature="vector-path-ops" inline />
             </button>

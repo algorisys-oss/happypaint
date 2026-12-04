@@ -1,4 +1,6 @@
 import { importSvgFile } from '../../state/svg-import-action';
+import { vectorSelectionActions } from '../../state/vector-selection-store';
+import { createOutlinesHere } from '../../state/text-outlines-action';
 import { type ActionId, formatCombo } from '../../input/keybindings';
 import { combosFor } from '../../state/settings-store';
 import { runAction } from '../../state/action-runner';
@@ -21,6 +23,7 @@ import {
   toggleHistoryPanel,
   toggleReference,
   toggleScrollbars,
+  toggleSmartGuides,
   toggleSettings,
   toggleSoftProof,
   toggleTheme,
@@ -406,6 +409,22 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('layer:fill-pattern', 'New pattern fill layer', 'LAYERS', addPatternFillLayer, {
     keywords: ['texture fill layer', 'pattern'],
   });
+  // Shape structure (Select Shape): they act on the selected shapes.
+  const shapes = (fn: (a: NonNullable<ReturnType<typeof vectorSelectionActions>>) => void) => () => {
+    setTool('vselect');
+    const acts = vectorSelectionActions();
+    if (acts) fn(acts);
+  };
+  add('shape:group', 'Group shapes', 'LAYERS', shapes((a) => a.group()), { shortcut: keyFor('vector-group'), keywords: ['group objects', 'vector group'] });
+  add('shape:ungroup', 'Ungroup shapes', 'LAYERS', shapes((a) => a.ungroup()), { shortcut: keyFor('vector-ungroup'), keywords: ['ungroup objects'] });
+  add('shape:clip', 'Make clipping mask', 'LAYERS', shapes((a) => a.makeClip()), { shortcut: keyFor('vector-clip'), keywords: ['clip', 'mask shapes', 'frame'] });
+  add('shape:release-clip', 'Release clipping mask', 'LAYERS', shapes((a) => a.releaseClip()), { shortcut: keyFor('vector-release-clip'), keywords: ['unclip'] });
+  add('shape:compound', 'Make compound path', 'LAYERS', shapes((a) => a.makeCompound()), { shortcut: keyFor('vector-compound'), keywords: ['combine paths', 'holes', 'donut'] });
+  add('shape:release-compound', 'Release compound path', 'LAYERS', shapes((a) => a.releaseCompound()), { shortcut: keyFor('vector-release-compound'), keywords: ['split paths'] });
+  add('layer:create-outlines', 'Create outlines (text → vector shapes)', 'LAYERS', () => void createOutlinesHere(), {
+    shortcut: keyFor('create-outlines'),
+    keywords: ['outline text', 'convert text to shapes', 'text to paths', 'text to vector'],
+  });
   add('layer:rasterize-text', 'Convert text to paint layer', 'LAYERS', onActive(rasterizeTextLayer), {
     keywords: ['rasterize text', 'bake font to pixels'],
   });
@@ -492,6 +511,10 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('view:guides-edit', 'Edit guides (draw / move / angle)', 'VIEW', () => toggleGuidesEditing(), {
     shortcut: keyFor('toggle-guides-edit'),
     keywords: ['guidelines', 'snapping lines'],
+  });
+  add('view:smart-guides', 'Smart guides on/off', 'VIEW', () => toggleSmartGuides(), {
+    shortcut: keyFor('toggle-smart-guides'),
+    keywords: ['snap', 'snapping', 'align shapes', 'alignment guides', 'magnet'],
   });
   add('view:measure', 'Measure (distance & angle)', 'VIEW', () => toggleMeasuring(), {
     shortcut: keyFor('toggle-measure'),

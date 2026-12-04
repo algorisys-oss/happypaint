@@ -186,10 +186,13 @@ export function multiPolyToSubpaths(mp: MultiPoly): Subpath[] {
 function styled(donor: PathSpec, subpaths: Subpath[]): PathSpec {
   // A result is a new shape: not part of the donor's symbol instance, and
   // nothing links to it yet (no id).
-  const { subpaths: _drop, symbol: _link, id: _id, ...style } = JSON.parse(JSON.stringify(donor)) as PathSpec;
+  // Its contours are clean polygons with holes, so even-odd (the default)
+  // fills them right whatever rule the donor had.
+  const { subpaths: _drop, symbol: _link, id: _id, fillRule: _rule, ...style } = JSON.parse(JSON.stringify(donor)) as PathSpec;
   void _drop;
   void _link;
   void _id;
+  void _rule;
   return { ...style, subpaths };
 }
 

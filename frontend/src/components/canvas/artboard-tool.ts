@@ -46,6 +46,9 @@ export interface ArtboardToolDeps {
   /** Move (or copy) the paint inside `rect` on every unlocked paint layer. */
   shiftPaint(rect: { x: number; y: number; width: number; height: number }, dx: number, dy: number, copy: boolean, label: string): void;
   textBounds(spec: TextSpec): { x: number; y: number; width: number; height: number } | null;
+  /** The visible shapes' boxes a board also snaps to (smart guides), or []
+   *  when smart guides are off. */
+  shapeBoxes(): { x: number; y: number; width: number; height: number }[];
   notice(msg: string): void;
   markDirty(): void;
 }
@@ -76,8 +79,13 @@ export function createArtboardTool(d: ArtboardToolDeps) {
   let snapLines: SnapLine[] = [];
   /** The other boards a drag snaps to: all but the one dragged (a copy also
    *  snaps to its original). */
-  const snapTargets = (g: Exclude<Drag, { kind: 'create' }>) =>
-    d.boards().filter((o) => o.id !== g.id || (g.kind === 'move' && g.copy));
+  /** The shapes' boxes for this drag (read once; null between drags). */
+  let shapeBoxes: { x: number; y: number; width: number; height: number }[] | null = null;
+  const snapTargets = (g: Exclude<Drag, { kind: 'create' }>) => {
+    // Shapes a moved board carries move with it: they are not targets.
+    shapeBoxes ??= d.shapeBoxes().filter((b) => !(g.kind === 'move' && !g.copy && d.movesArt() && centreInBoard(g.base, b)));
+    return [...d.boards().filter((o) => o.id !== g.id || (g.kind === 'move' && g.copy)), ...shapeBoxes];
+  };
 
   const boardAfterDrag = (g: Exclude<Drag, { kind: 'create' }>): Artboard => {
     const b = g.base;
@@ -188,6 +196,7 @@ export function createArtboardTool(d: ArtboardToolDeps) {
 
     start(at: Pt, opts: { copy?: boolean } = {}): void {
       snapLines = [];
+      shapeBoxes = null;
       const sel = d.boards().find((b) => b.id === d.selected());
       if (sel) {
         const h = handleAt(sel, at, HANDLE_PX / d.scale(), 0);
@@ -237,6 +246,7 @@ export function createArtboardTool(d: ArtboardToolDeps) {
       }
       const next = boardAfterDrag(g);
       snapLines = [];
+      shapeBoxes = null;
       if (g.kind === 'move' && g.copy) {
         const dup: Artboard = { ...next, id: newArtboardId(), name: `${g.base.name} copy`.slice(0, 60) };
         const carry = d.movesArt() ? { board: g.base, dx: next.x - g.base.x, dy: next.y - g.base.y, copy: true } : undefined;
@@ -256,6 +266,7 @@ export function createArtboardTool(d: ArtboardToolDeps) {
     cancel(): void {
       drag = null;
       snapLines = [];
+      shapeBoxes = null;
       d.markDirty();
     },
 

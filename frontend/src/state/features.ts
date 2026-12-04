@@ -46,6 +46,8 @@ export const FEATURES = {
   'vector-path-ops': { label: 'Offset Path and Outline Stroke', tier: 'licence' },
   /** Symbols: New, Place, Redefine. */
   'vector-symbols': { label: 'Symbols', tier: 'licence' },
+  /** Create Outlines: text as editable vector shapes (v0.231.0). */
+  'text-outlines': { label: 'Create outlines', tier: 'licence' },
   /** Making type on a path from a shape. */
   'type-on-path': { label: 'Type on a path', tier: 'licence' },
   /** The Artboard tool (drawing and editing artboards). */
@@ -65,7 +67,7 @@ export type FeatureId = keyof typeof FEATURES;
  */
 export const FREE_LIMITS = {
   /** Layers in a drawing (groups are not counted; what is in them is). */
-  layers: 5,
+  layers: 10,
 };
 
 /** A dev build. In dev, `localStorage['happypaint:dev-as-unlicensed'] = '1'`

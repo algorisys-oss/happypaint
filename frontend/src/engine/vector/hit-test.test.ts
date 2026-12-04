@@ -67,3 +67,27 @@ describe('nextSelection', () => {
     expect(nextSelection([0, 2], -1, true)).toEqual([0, 2]);
   });
 });
+
+describe('fill rule', () => {
+  // Two squares, the inner one wound the same way as the outer: even-odd
+  // makes it a hole, non-zero fills it (overlapping glyph contours rely on that).
+  const sq = (x0: number, y0: number, x1: number, y1: number): PathSpec['subpaths'][number] => ({
+    closed: true,
+    anchors: [
+      { x: x0, y: y0, kind: 'corner' },
+      { x: x1, y: y0, kind: 'corner' },
+      { x: x1, y: y1, kind: 'corner' },
+      { x: x0, y: y1, kind: 'corner' },
+    ],
+  });
+  const f = { color: [0, 0, 0] as [number, number, number], opacity: 1 };
+  test('absent = even-odd: the same-direction inner square is a hole', () => {
+    expect(specHit({ subpaths: [sq(0, 0, 100, 100), sq(40, 40, 60, 60)], fill: f }, { x: 50, y: 50 }, 0)).toBe(false);
+  });
+  test('non-zero fills it; an opposite-wound inner square is still a hole', () => {
+    expect(specHit({ subpaths: [sq(0, 0, 100, 100), sq(40, 40, 60, 60)], fill: f, fillRule: 'nonzero' }, { x: 50, y: 50 }, 0)).toBe(true);
+    const reversed = { ...sq(40, 40, 60, 60) };
+    reversed.anchors = [...reversed.anchors].reverse();
+    expect(specHit({ subpaths: [sq(0, 0, 100, 100), reversed], fill: f, fillRule: 'nonzero' }, { x: 50, y: 50 }, 0)).toBe(false);
+  });
+});

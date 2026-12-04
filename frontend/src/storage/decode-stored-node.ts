@@ -69,6 +69,7 @@ export async function decodeStoredNode(
     // Back-compat: old docs stored a single `text`; lift into `texts`.
     texts: n.texts ?? (n.text ? [n.text] : undefined),
     paths: n.paths,
+    vectorTree: n.vectorTree,
     adjustmentKind: n.adjustmentKind,
     adjustmentParams: n.adjustmentParams,
     filters: n.filters,

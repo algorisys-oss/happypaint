@@ -1,4 +1,6 @@
 import { LockBadge } from '../licence-dialog/lock-badge';
+import { shapesOpen, toggleShapesOpen, VectorRows } from './vector-rows';
+import { createOutlines } from '../../state/text-outlines-action';
 import type { Component, JSX } from 'solid-js';
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { Portal } from 'solid-js/web';
@@ -895,7 +897,23 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
       >
         <Show
           when={node().kind === 'group'}
-          fallback={<span class="layer-row__twirl-spacer" aria-hidden="true" />}
+          fallback={
+            <Show when={node().paths} fallback={<span class="layer-row__twirl-spacer" aria-hidden="true" />}>
+              <button
+                class="button button--icon button--bare layer-row__twirl"
+                data-testid="vector-shapes-twirl"
+                data-tip={shapesOpen(node().id) ? 'Hide the shapes' : `Show the shapes (${node().paths!.length})`}
+                aria-label={shapesOpen(node().id) ? 'Hide the shapes' : 'Show the shapes'}
+                aria-expanded={shapesOpen(node().id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleShapesOpen(node().id);
+                }}
+              >
+                {shapesOpen(node().id) ? <ChevronDown size={ICON} /> : <ChevronRight size={ICON} />}
+              </button>
+            </Show>
+          }
         >
           <button
             class="button button--icon button--bare layer-row__twirl"
@@ -1213,6 +1231,9 @@ const NodeRows: Component<{ nodes: LayerMeta[]; depth: number }> = (props) => (
         <Show when={!node.children && node.filters?.length}>
           <SmartFilterRows node={node} depth={props.depth} />
         </Show>
+        <Show when={node.paths && shapesOpen(node.id)}>
+          <VectorRows node={node} depth={props.depth} />
+        </Show>
         <Show when={node.children && !isCollapsed(node)}>
           <NodeRows nodes={[...node.children!].reverse()} depth={props.depth + 1} />
         </Show>
@@ -1391,6 +1412,11 @@ const LayerMenu: Component = () => {
                     />
                   </Show>
                   <Show when={node().texts?.length}>
+                    <MenuItem
+                      icon={<Spline size={ICON} />}
+                      label="Create outlines"
+                      onSelect={() => void createOutlines(node().id)}
+                    />
                     <MenuItem
                       icon={<Type size={ICON} />}
                       label="Convert to paint layer"

@@ -150,6 +150,7 @@ export function cssRgba(c: readonly [number, number, number], alpha = 1): string
 export interface VectorContext extends PathSink {
   beginPath(): void;
   fill(rule?: 'nonzero' | 'evenodd'): void;
+  clip?(rule?: 'nonzero' | 'evenodd'): void;
   stroke(): void;
   setLineDash(segments: number[]): void;
   fillStyle: string | CanvasGradient | CanvasPattern;
@@ -175,7 +176,7 @@ export interface VectorContext extends PathSink {
  * lands exactly as `PathGradient` defines it. False when the context cannot
  * (no gradient support, or a flattened transform).
  */
-function fillGradient(ctx: VectorContext, fill: PathFillStyle & { gradient: PathGradient }): boolean {
+function fillGradient(ctx: VectorContext, fill: PathFillStyle & { gradient: PathGradient }, rule: 'nonzero' | 'evenodd' = 'evenodd'): boolean {
   const g = fill.gradient;
   const m = g.transform;
   if (!ctx.save || !ctx.restore || !ctx.transform || !ctx.createLinearGradient || !ctx.createRadialGradient) return false;
@@ -209,7 +210,7 @@ function fillGradient(ctx: VectorContext, fill: PathFillStyle & { gradient: Path
   for (const s of stops) cg.addColorStop(Math.max(0, Math.min(1, s.offset)), cssRgba(s.color, s.opacity));
   ctx.fillStyle = cg;
   if (ctx.globalAlpha !== undefined) ctx.globalAlpha = ctx.globalAlpha * fill.opacity;
-  ctx.fill('evenodd');
+  ctx.fill(rule);
   ctx.restore();
   return true;
 }
@@ -232,23 +233,37 @@ export function applyStrokeStyle(ctx: VectorContext, s: PathStrokeStyle, color: 
 /**
  * Draw specs in order, each fill under its own stroke, in document px (the
  * caller sets any scale / offset on the context first). Brush strokes are
- * skipped: only the brush engine draws those. Fills use even-odd, as the
- * engine's own fill does, so a nested subpath is a hole.
+ * skipped: only the brush engine draws those. Fills use the shape's
+ * `fillRule` (absent = even-odd, so a nested subpath is a hole).
  *
  * `parts` limits what is drawn: 'stroke' is how the engine gets a plain
  * stroke's coverage for a layer that also holds brush strokes.
  */
-export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], parts: 'all' | 'stroke' = 'all'): void {
+export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], parts: 'all' | 'stroke' = 'all', clips?: ClipLookup | null): void {
   for (const spec of specs) {
+    if (clips?.skips(spec)) continue; // a clipping path, or a hidden group's shape
+    const chain = clips?.clipsOf(spec);
+    if (chain?.length && ctx.save && ctx.restore && ctx.clip) {
+      ctx.save();
+      for (const c of chain) {
+        ctx.beginPath();
+        traceSubpaths(ctx, c.subpaths.filter((sp) => sp.closed && sp.anchors.length >= 3));
+        ctx.clip(c.fillRule ?? 'evenodd');
+      }
+      drawVectorSpecs(ctx, [spec], parts);
+      ctx.restore();
+      continue;
+    }
     if (parts === 'all' && spec.fill && spec.fill.opacity > 0) {
       const closed = spec.subpaths.filter((s) => s.closed && s.anchors.length >= 3);
       if (closed.length) {
         ctx.beginPath();
         traceSubpaths(ctx, closed);
         const f = spec.fill;
-        if (!f.gradient || !fillGradient(ctx, { ...f, gradient: f.gradient })) {
+        const rule = spec.fillRule ?? 'evenodd';
+        if (!f.gradient || !fillGradient(ctx, { ...f, gradient: f.gradient }, rule)) {
           ctx.fillStyle = cssRgba(f.color, f.opacity);
-          ctx.fill('evenodd');
+          ctx.fill(rule);
         }
       }
     }
@@ -260,6 +275,32 @@ export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], 
       ctx.stroke();
     }
   }
+}
+
+/**
+ * Which shapes clip which (a layer's clipping masks, vector/vector-tree.ts
+ * `clipInfo`), resolved against the specs as they are now — a drag preview
+ * included — so a part redraw of a few shapes still clips them right.
+ */
+export interface ClipLookup {
+  /** Not drawn: a clip path, or a shape in a hidden group. */
+  skips(spec: PathSpec): boolean;
+  /** The clip paths a shape is drawn inside, outermost first. */
+  clipsOf(spec: PathSpec): readonly PathSpec[] | undefined;
+}
+
+export function clipLookup(info: { clipIds: Set<string>; chainOf: Map<string, string[]>; hiddenIds?: Set<string> } | null, specs: readonly PathSpec[]): ClipLookup | null {
+  // Hidden shapes (v0.239.7) need a lookup even without clips or hidden groups.
+  if (!info && !specs.some((s) => s.hidden)) return null;
+  const byId = new Map<string, PathSpec>();
+  for (const p of specs) if (p.id) byId.set(p.id, p);
+  return {
+    skips: (spec) => !!spec.hidden || (!!spec.id && !!info && (info.clipIds.has(spec.id) || !!info.hiddenIds?.has(spec.id))),
+    clipsOf: (spec) => {
+      const chain = spec.id && info ? info.chainOf.get(spec.id) : undefined;
+      return chain?.map((id) => byId.get(id)).filter((c): c is PathSpec => !!c);
+    },
+  };
 }
 
 /** Dash presets for the UI, as multiples of the stroke width (so a dash stays

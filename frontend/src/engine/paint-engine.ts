@@ -74,6 +74,7 @@ import {
   type StoredOverflow,
 } from './layer-overflow';
 import { nodeContains } from './layer-tree';
+import { arrangeItems, clipInfo, groupItems, hasGroups, listGroups, makeClipGroup, mapScope, moveNode, patchGroup, reconcileTree, releaseClipGroups, treeOf, ungroupItems, type VectorNode } from './vector/vector-tree';
 import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
@@ -122,6 +123,13 @@ function paddedTextBounds(t: TextSpec): Rect | null {
   return { x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m };
 }
 
+/** A clip chain's coverage (v0.240.0): alpha per document pixel, the canvas
+ *  it was drawn on, and its texture once a Brush stroke needed one. */
+type ClipMask = { canvas: HTMLCanvasElement; alpha: Uint8Array; texture: WebGLTexture | null };
+
+/** A vector layer's shapes and groups (an undo snapshot). */
+type PathState = { paths: PathSpec[] | undefined; tree: VectorNode[] | undefined };
+
 function clonePaths<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
 }
@@ -160,7 +168,7 @@ import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPoly
 /** Name marking the derived border layer, so it can be found and rebuilt. */
 const PANEL_BORDER_LAYER = 'Panel borders';
 import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
-import { drawVectorSpecs, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type VectorContext } from './vector/vector-paths';
+import { clipLookup, drawVectorSpecs, traceSubpaths, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type ClipLookup, type VectorContext } from './vector/vector-paths';
 import { gradientSampler } from './vector/gradient';
 import { arrangeObjects, replaceObjects, type ArrangeDir } from './vector/object-ops';
 import { screenToDocument, type Size, type ViewportState } from '../utils/coords';
@@ -258,6 +266,7 @@ export interface InitialNode {
   text?: TextSpec;
   /** Present & non-empty ⇒ a vector path (object) layer. */
   paths?: PathSpec[];
+  vectorTree?: VectorNode[];
   /** Present ⇒ rebuild as a non-destructive adjustment layer. */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -487,6 +496,7 @@ export interface LayerMeta {
   texts?: TextSpec[];
   /** Present & non-empty ⇒ a vector path (object) layer; the editable paths. */
   paths?: PathSpec[];
+  vectorTree?: VectorNode[];
   /** Present ⇒ a non-destructive adjustment layer of this kind. */
   adjustmentKind?: AdjustmentKind;
   /** The adjustment layer's current parameters (re-editable). */
@@ -542,6 +552,7 @@ export interface SerializedNode {
   text?: TextSpec;
   /** Present & non-empty ⇒ a vector path (object) layer. */
   paths?: PathSpec[];
+  vectorTree?: VectorNode[];
   /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -620,6 +631,7 @@ export interface FileLayerData {
   text?: TextSpec;
   /** Present & non-empty ⇒ a vector path (object) layer. */
   paths?: PathSpec[];
+  vectorTree?: VectorNode[];
   /** Present ⇒ non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -4526,9 +4538,17 @@ export class PaintEngine {
       case 'rasterizeTextLayer': this.rasterizeTextLayer(a.id as string); break;
       case 'createPathLayer': this.createPathLayer(a.spec as PathSpec, a.id as string, (a.name as string | undefined) ?? 'Path'); break;
       case 'createVectorLayer': this.createVectorLayer(a.id as string, (a.name as string | undefined) ?? 'Vector'); break;
-      case 'arrangePathObjects': this.arrangePathObjects(a.id as string, a.indices as number[], a.dir as ArrangeDir); break;
+      case 'arrangePathObjects': this.arrangePathObjects(a.id as string, a.indices as number[], a.dir as ArrangeDir, a.scope as string | undefined); break;
+      case 'groupPathObjects': this.groupPathObjects(a.id as string, a.indices as number[], a.name as string | undefined, a.scope as string | undefined); break;
+      case 'ungroupPathObjects': this.ungroupPathObjects(a.id as string, a.indices as number[], a.scope as string | undefined); break;
+      case 'moveVectorNode': this.moveVectorNode(a.id as string, a.key as string, a.target as string, a.where as 'above' | 'below' | 'inside'); break;
+      case 'setShapeFlags': this.setShapeFlags(a.id as string, a.shapeId as string, a.flags as { hidden?: boolean; locked?: boolean }); break;
+      case 'setVectorGroupFlags': this.setVectorGroupFlags(a.id as string, a.groupId as string, a.flags as { hidden?: boolean; locked?: boolean }); break;
+      case 'renameVectorGroup': this.renameVectorGroup(a.id as string, a.groupId as string, a.name as string); break;
+      case 'makeClippingMask': this.makeClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
+      case 'releaseClippingMask': this.releaseClippingMask(a.id as string, a.indices as number[], a.scope as string | undefined); break;
       case 'addPathObject': this.addPathObject(a.id as string, a.spec as PathSpec); break;
-      case 'addPathObjects': this.addPathObjects(a.id as string, a.specs as PathSpec[]); break;
+      case 'addPathObjects': this.addPathObjects(a.id as string, a.specs as PathSpec[], a.tree as VectorNode[] | undefined); break;
       case 'setPathObjects': this.setPathObjects(a.id as string, a.specs as PathSpec[]); break;
       case 'replacePathObjects': this.replacePathObjects(a.id as string, a.indices as number[], a.specs as PathSpec[], a.at as 'front' | 'back'); break;
       case 'updatePathObject': this.updatePathObject(a.id as string, a.index as number, a.spec as PathSpec); break;
@@ -4634,6 +4654,7 @@ export class PaintEngine {
       collapsed: isGroup(n) ? n.collapsed : undefined,
       texts: isGroup(n) ? undefined : n.texts,
       paths: isGroup(n) ? undefined : n.paths,
+      vectorTree: isGroup(n) ? undefined : n.vectorTree,
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
       adjustmentParams: isGroup(n) ? undefined : n.adjustmentParams,
       filters: isGroup(n) ? undefined : n.filters,
@@ -5616,9 +5637,11 @@ export class PaintEngine {
     // Drop the object specs (text or path) — the layer becomes plain pixels.
     const prevTexts = layer.texts;
     const prevPaths = layer.paths;
+    const prevTree = layer.vectorTree;
     if (prevTexts || prevPaths) {
       layer.texts = undefined;
       layer.paths = undefined;
+      layer.vectorTree = undefined;
       this.layersChanged();
     }
     this.history.push({
@@ -5630,6 +5653,7 @@ export class PaintEngine {
         if (prevTexts || prevPaths) {
           layer.texts = prevTexts;
           layer.paths = prevPaths;
+          layer.vectorTree = prevTree;
           this.layersChanged();
         }
       },
@@ -5638,6 +5662,7 @@ export class PaintEngine {
         if (prevTexts || prevPaths) {
           layer.texts = undefined;
           layer.paths = undefined;
+          layer.vectorTree = undefined;
           this.layersChanged();
         }
       },
@@ -5795,18 +5820,72 @@ export class PaintEngine {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    for (const spec of layer.paths ?? []) this.rasterizePathSpec(layer, spec);
+    // Clipping masks (v0.240.0): a clip path is not drawn; a clipped shape —
+    // fills, Plain and Brush strokes alike — is drawn inside its clip chain.
+    const clips = this.clipsOf(layer);
+    const masks = new Map<string, ClipMask>();
+    try {
+      for (const spec of layer.paths ?? []) {
+        if (clips?.skips(spec)) continue;
+        const chain = clips?.clipsOf(spec);
+        let mask: ClipMask | null = null;
+        if (chain?.length) {
+          const key = chain.map((c) => c.id ?? '').join('/');
+          mask = masks.get(key) ?? this.clipMask(chain);
+          if (mask) masks.set(key, mask);
+        }
+        this.rasterizePathSpec(layer, spec, mask);
+      }
+    } finally {
+      for (const m of masks.values()) if (m.texture) this.gl.deleteTexture(m.texture);
+    }
     layer.displayScale = undefined; // content changed → regenerate any crisp display texture
+  }
+
+  /** A clip chain's coverage over the document (the paths intersected), as
+   *  alpha for CPU coverage; its texture is made when a Brush stroke needs it. */
+  private clipMask(chain: readonly PathSpec[]): ClipMask | null {
+    const { width: w, height: h } = this.doc;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    chain.forEach((c, k) => {
+      ctx.globalCompositeOperation = k === 0 ? 'source-over' : 'destination-in';
+      ctx.beginPath();
+      traceSubpaths(ctx as unknown as VectorContext, c.subpaths.filter((sp) => sp.closed && sp.anchors.length >= 3));
+      ctx.fillStyle = '#ffffff';
+      ctx.fill(c.fillRule ?? 'evenodd');
+    });
+    const data = ctx.getImageData(0, 0, w, h).data;
+    const alpha = new Uint8Array(w * h);
+    for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3];
+    return { canvas, alpha, texture: null };
+  }
+
+  /** The mask as a texture (made once, freed after the layer renders). */
+  private clipMaskTexture(m: ClipMask): WebGLTexture {
+    if (m.texture) return m.texture;
+    const gl = this.gl;
+    const tex = createTexture(gl, this.doc.width, this.doc.height);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, colorFormatOf(gl).internalFormat, gl.RGBA, colorFormatOf(gl).type, m.canvas);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    m.texture = tex;
+    return tex;
   }
 
   /** Rasterize one PathSpec into `layer.framebuffer`: fill first (under), then
    *  stroke through the brush engine (on top). Either may be absent. */
-  private rasterizePathSpec(layer: Layer, spec: PathSpec): void {
-    this.rasterizePathFill(layer, spec);
+  private rasterizePathSpec(layer: Layer, spec: PathSpec, mask: ClipMask | null = null): void {
+    this.rasterizePathFill(layer, spec, mask);
     const s = spec.stroke;
     if (!s) return; // fill-only path: done
     if (isPlainStroke(s)) {
-      this.rasterizePlainStroke(layer, spec);
+      this.rasterizePlainStroke(layer, spec, mask);
       return;
     }
     // Smoothing/stabilizer make the brush LAG behind its input — fine for
@@ -5820,7 +5899,9 @@ export class PaintEngine {
       stabilizer: undefined,
     };
     const color: Rgb = s.color;
-    const compositeStroke = () =>
+    const compositeStroke = () => {
+      // A clipped shape: the stroke buffer keeps only what is inside the clip.
+      if (mask) this.compositor.multiplyByMask(this.strokeFramebuffer, this.clipMaskTexture(mask), this.doc);
       this.compositor.drawTextureOnto(
         layer.framebuffer,
         this.strokeTexture,
@@ -5831,6 +5912,7 @@ export class PaintEngine {
         0,
         false,
       );
+    };
 
     /**
      * A path with many subpaths — speed lines emit hundreds — used to cost a
@@ -5874,7 +5956,7 @@ export class PaintEngine {
    *  even-odd across subpaths so islands become holes). No-op when the spec has no
    *  fill or no closed subpath. Mirrors `fillShape`'s premultiplied/linear math but
    *  composites at the fill opacity rather than a hard opaque fill. */
-  private rasterizePathFill(layer: Layer, spec: PathSpec): void {
+  private rasterizePathFill(layer: Layer, spec: PathSpec, mask: ClipMask | null = null): void {
     const f = spec.fill;
     if (!f) return;
     const { width: w, height: h } = this.doc;
@@ -5892,6 +5974,8 @@ export class PaintEngine {
     // The contours share one even-odd tally, so a nested subpath is a hole.
     const cov = new Uint8Array(w * h);
     rasterizeContoursCoverage(cov, w, h, contours);
+    // A clipping mask: coverage only inside the clip chain.
+    if (mask) for (let k = 0; k < cov.length; k++) if (cov[k]) cov[k] = Math.round((cov[k] * mask.alpha[k]) / 255);
 
     // Bounds of the filled region (skip the readback/write if empty). Any
     // non-zero coverage counts — the soft edge is part of the fill.
@@ -5977,7 +6061,7 @@ export class PaintEngine {
    * the canvas's RGB keeps the colour exact and lets float documents take it
    * in linear light. Docs/pro-vector-roadmap.md: rendering option C.
    */
-  private rasterizePlainStroke(layer: Layer, spec: PathSpec): void {
+  private rasterizePlainStroke(layer: Layer, spec: PathSpec, mask: ClipMask | null = null): void {
     const s = spec.stroke;
     if (!s || !isPlainStroke(s) || s.size <= 0 || s.opacity <= 0) return;
     const b = vectorSpecBounds(spec);
@@ -5996,17 +6080,162 @@ export class PaintEngine {
     ctx.translate(-rect.x, -rect.y);
     drawVectorSpecs(ctx as unknown as VectorContext, [spec], 'stroke');
     const alpha = ctx.getImageData(0, 0, rect.width, rect.height).data;
-    this.compositeCoverage(layer, rect, (x, y) => alpha[(y * rect.width + x) * 4 + 3], s.color, s.opacity);
+    const dw = this.doc.width;
+    this.compositeCoverage(
+      layer,
+      rect,
+      mask
+        ? (x, y) => Math.round((alpha[(y * rect.width + x) * 4 + 3] * mask.alpha[(rect.y + y) * dw + rect.x + x]) / 255)
+        : (x, y) => alpha[(y * rect.width + x) * 4 + 3],
+      s.color,
+      s.opacity,
+    );
   }
 
   /** Snapshot → mutate the paths → re-rasterize → push one undo entry. */
   private mutatePathLayer(layer: Layer, mutate: () => void): void {
-    const before = layer.paths ? clonePaths(layer.paths) : undefined;
+    const before = this.pathState(layer);
     mutate();
+    this.reconcileVectorTree(layer);
     this.renderPathLayer(layer);
-    this.pushPathLayerEntry(layer, before, layer.paths ? clonePaths(layer.paths) : undefined);
+    this.pushPathLayerEntry(layer, before, this.pathState(layer));
     this.layersChanged();
     this.contentChanged();
+  }
+
+  /** The layer's clipping masks against its shapes as they are now (null
+   *  when it has none). */
+  private clipsOf(layer: Layer): ClipLookup | null {
+    return clipLookup(clipInfo(layer.vectorTree), layer.paths ?? []);
+  }
+
+  /**
+   * Make a clipping mask of the shapes at `indices` (Ctrl/⌘+7): they are
+   * grouped and the group's topmost shape becomes the clip path — it is not
+   * drawn, and the rest show only inside it. Returns the group's shapes'
+   * indices, or null (fewer than two items, or a group on top).
+   */
+  makeClippingMask(id: string, indices: readonly number[], scope?: string | null): number[] | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked || indices.length < 2) return null;
+    this.reconcileVectorTree(layer);
+    const ids = new Set(indices.map((i) => layer.paths![i]?.id).filter((x): x is string => !!x));
+    let groupId = '';
+    const name = `Clip Group ${listGroups(layer.vectorTree).length + 1}`;
+    const next = mapScope(treeOf(layer.vectorTree, layer.paths!), scope, (items) => {
+      const r = makeClipGroup(items, ids, name);
+      if (r) groupId = r.groupId;
+      return r?.tree ?? null;
+    });
+    if (!next) return null;
+    this.record('makeClippingMask', { id, indices: [...indices], scope });
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = next;
+    });
+    const members = new Set(listGroups(layer.vectorTree).find((g) => g.group.id === groupId)?.ids ?? []);
+    return layer.paths!.flatMap((p, i) => (members.has(p.id!) ? [i] : []));
+  }
+
+  /** Release the clipping masks holding the shapes at `indices`
+   *  (Ctrl/⌘+Alt+7): ungrouped, the clip path drawn again. */
+  releaseClippingMask(id: string, indices: readonly number[], scope?: string | null): boolean {
+    if (this.contextLost || this.activeStroke) return false;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked || !hasGroups(layer.vectorTree)) return false;
+    const ids = new Set(indices.map((i) => layer.paths![i]?.id).filter((x): x is string => !!x));
+    const next = mapScope(layer.vectorTree!, scope, (items) => releaseClipGroups(items, ids));
+    if (!next) return false;
+    this.record('releaseClippingMask', { id, indices: [...indices], scope });
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = next;
+    });
+    return true;
+  }
+
+  /** Rename a group of a vector layer (Layers panel); one undo step. */
+  renameVectorGroup(id: string, groupId: string, name: string): boolean {
+    if (this.contextLost) return false;
+    const layer = this.paintLayerById(id);
+    const clean = name.trim().slice(0, 80);
+    if (!layer || !isPathLayer(layer) || layer.locked || !clean || !layer.vectorTree) return false;
+    if (listGroups(layer.vectorTree).find((g) => g.group.id === groupId)?.group.name === clean) return false; // no change, no undo step
+    const next = patchGroup(layer.vectorTree, groupId, { name: clean });
+    if (!next) return false;
+    this.record('renameVectorGroup', { id, groupId, name: clean });
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = next;
+    });
+    return true;
+  }
+
+  /** Move a shape or group next to (or into) another, from the Layers panel's
+   *  shape list; one undo step. */
+  moveVectorNode(id: string, key: string, target: string, where: 'above' | 'below' | 'inside'): boolean {
+    if (this.contextLost || this.activeStroke) return false;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return false;
+    this.reconcileVectorTree(layer);
+    const next = moveNode(treeOf(layer.vectorTree, layer.paths!), key, target, where);
+    if (!next) return false;
+    this.record('moveVectorNode', { id, key, target, where });
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = next;
+    });
+    return true;
+  }
+
+  /** Hide / show or lock / unlock one shape (Layers panel); one undo step. */
+  setShapeFlags(id: string, shapeId: string, flags: { hidden?: boolean; locked?: boolean }): boolean {
+    if (this.contextLost || this.activeStroke) return false;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked) return false;
+    const i = layer.paths!.findIndex((p) => p.id === shapeId);
+    if (i < 0) return false;
+    this.record('setShapeFlags', { id, shapeId, flags });
+    this.mutatePathLayer(layer, () => {
+      const next = [...layer.paths!];
+      const spec = { ...next[i] };
+      for (const k of ['hidden', 'locked'] as const) {
+        if (flags[k] === undefined) continue;
+        if (flags[k]) spec[k] = true;
+        else delete spec[k];
+      }
+      next[i] = spec;
+      layer.paths = next;
+    });
+    return true;
+  }
+
+  /** Hide / show or lock / unlock a group of shapes (Layers panel); one undo step. */
+  setVectorGroupFlags(id: string, groupId: string, flags: { hidden?: boolean; locked?: boolean }): boolean {
+    if (this.contextLost) return false;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked || !layer.vectorTree) return false;
+    const next = patchGroup(layer.vectorTree, groupId, flags);
+    if (!next) return false;
+    this.record('setVectorGroupFlags', { id, groupId, flags });
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = next;
+    });
+    return true;
+  }
+
+  /** A layer's shapes and their groups, copied (an undo snapshot). */
+  private pathState(layer: Layer): PathState {
+    return { paths: layer.paths ? clonePaths(layer.paths) : undefined, tree: layer.vectorTree ? clonePaths(layer.vectorTree) : undefined };
+  }
+
+  /** Keep the groups and the shape list in step after a change (ids for new
+   *  shapes, removed ones out of their groups, the list in tree order). */
+  private reconcileVectorTree(layer: Layer): void {
+    if (!layer.paths) {
+      layer.vectorTree = undefined;
+      return;
+    }
+    const r = reconcileTree(layer.vectorTree, layer.paths);
+    layer.paths = r.paths;
+    layer.vectorTree = r.tree;
   }
 
   /**
@@ -6018,9 +6247,10 @@ export class PaintEngine {
    * `mutatePathLayer` ones never restored `layer.paths`, so the undone change
    * came back on the next re-render or after a save and reopen.
    */
-  private pushPathLayerEntry(layer: Layer, before: PathSpec[] | undefined, after: PathSpec[] | undefined): void {
-    const restore = (p: PathSpec[] | undefined) => {
-      layer.paths = p ? clonePaths(p) : undefined;
+  private pushPathLayerEntry(layer: Layer, before: PathState, after: PathState): void {
+    const restore = (st: PathState) => {
+      layer.paths = st.paths ? clonePaths(st.paths) : undefined;
+      layer.vectorTree = st.tree ? clonePaths(st.tree) : undefined;
       this.renderPathLayer(layer);
       this.layersChanged(); // path-or-paint kind may have changed
       this.contentChanged();
@@ -6072,10 +6302,21 @@ export class PaintEngine {
    * Restack objects of a vector layer (Select Shape ▸ Arrange): one undo step.
    * Returns where the selected objects ended up, or null when nothing moved.
    */
-  arrangePathObjects(id: string, indices: readonly number[], dir: ArrangeDir): number[] | null {
+  arrangePathObjects(id: string, indices: readonly number[], dir: ArrangeDir, scope?: string | null): number[] | null {
     if (this.contextLost || this.activeStroke) return null;
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer) || layer.locked) return null;
+    if (hasGroups(layer.vectorTree)) {
+      // Groups move whole: restack the top-level items holding the selection.
+      const ids = new Set(indices.map((i) => layer.paths![i]?.id).filter((x): x is string => !!x));
+      const next = mapScope(layer.vectorTree!, scope, (items) => arrangeItems(items, ids, dir));
+      if (!next) return null;
+      this.record('arrangePathObjects', { id, indices: [...indices], dir, scope });
+      this.mutatePathLayer(layer, () => {
+        layer.vectorTree = next;
+      });
+      return layer.paths!.flatMap((p, i) => (ids.has(p.id!) ? [i] : []));
+    }
     const r = arrangeObjects(layer.paths!, indices, dir);
     if (!r.selected.length || r.items.every((p, i) => p === layer.paths![i])) return null;
     this.record('arrangePathObjects', { id, indices: [...indices], dir });
@@ -6083,6 +6324,51 @@ export class PaintEngine {
       layer.paths = r.items;
     });
     return r.selected;
+  }
+
+  /**
+   * Group the shapes at `indices` (whole groups they belong to included) into
+   * a new group at the topmost one's place (Ctrl/⌘+G). One undo step. Returns
+   * the grouped shapes' new indices, or null when nothing was grouped.
+   */
+  groupPathObjects(id: string, indices: readonly number[], name?: string, scope?: string | null): number[] | null {
+    if (this.contextLost || this.activeStroke) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked || !indices.length) return null;
+    this.reconcileVectorTree(layer); // every shape has an id from here on
+    const ids = new Set(indices.map((i) => layer.paths![i]?.id).filter((x): x is string => !!x));
+    if (!ids.size) return null;
+    const tree = treeOf(layer.vectorTree, layer.paths!);
+    const label = name ?? `Group ${listGroups(layer.vectorTree).length + 1}`;
+    let groupId = '';
+    const next = mapScope(tree, scope, (items) => {
+      const r = groupItems(items, ids, { name: label });
+      if (r) groupId = r.groupId;
+      return r?.tree ?? null;
+    });
+    if (!next) return null;
+    this.record('groupPathObjects', { id, indices: [...indices], name: label, scope });
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = next;
+    });
+    const members = new Set(listGroups(layer.vectorTree).find((g) => g.group.id === groupId)?.ids ?? []);
+    return layer.paths!.flatMap((p, i) => (members.has(p.id!) ? [i] : []));
+  }
+
+  /** Ungroup the groups holding the shapes at `indices` (Ctrl/⌘+Shift+G):
+   *  their contents take their place. One undo step; false if none. */
+  ungroupPathObjects(id: string, indices: readonly number[], scope?: string | null): boolean {
+    if (this.contextLost || this.activeStroke) return false;
+    const layer = this.paintLayerById(id);
+    if (!layer || !isPathLayer(layer) || layer.locked || !hasGroups(layer.vectorTree)) return false;
+    const ids = new Set(indices.map((i) => layer.paths![i]?.id).filter((x): x is string => !!x));
+    const next = mapScope(layer.vectorTree!, scope, (items) => ungroupItems(items, ids));
+    if (!next) return false;
+    this.record('ungroupPathObjects', { id, indices: [...indices], scope });
+    this.mutatePathLayer(layer, () => {
+      layer.vectorTree = next;
+    });
+    return true;
   }
 
   /** Append a path object to an existing path layer. */
@@ -6098,12 +6384,18 @@ export class PaintEngine {
 
   /** Append many path objects at once (SVG import): one re-render, one undo
    *  step — adding them one by one re-rendered the layer per object. */
-  addPathObjects(id: string, specs: readonly PathSpec[]): void {
+  addPathObjects(id: string, specs: readonly PathSpec[], tree?: readonly VectorNode[]): void {
     if (this.contextLost || this.activeStroke || !specs.length) return;
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer) || layer.locked) return;
-    this.record('addPathObjects', { id, specs });
+    this.record('addPathObjects', { id, specs, ...(tree ? { tree } : {}) });
     this.mutatePathLayer(layer, () => {
+      // With a tree (SVG import's groups and clipping masks), it goes on top of
+      // the layer's own; `specs` carry the ids it names.
+      if (tree?.length) {
+        this.reconcileVectorTree(layer);
+        layer.vectorTree = [...treeOf(layer.vectorTree, layer.paths ?? []), ...clonePaths(tree as VectorNode[])];
+      }
       layer.paths = [...(layer.paths ?? []), ...specs.map((s) => clonePaths(s))];
     });
   }
@@ -6173,15 +6465,19 @@ export class PaintEngine {
     // specs, so a conversion without an entry would be reverted by undoing an
     // earlier path edit. The pixels are the same before and after.
     const before = clonePaths(layer.paths!);
+    const beforeTree = layer.vectorTree ? clonePaths(layer.vectorTree) : undefined;
     layer.paths = undefined;
+    layer.vectorTree = undefined;
     this.history.push({
       bytes: 256 + JSON.stringify(before).length,
       undo: () => {
         layer.paths = clonePaths(before);
+        layer.vectorTree = beforeTree ? clonePaths(beforeTree) : undefined;
         this.layersChanged();
       },
       redo: () => {
         layer.paths = undefined;
+        layer.vectorTree = undefined;
         this.layersChanged();
       },
     }, 'Rasterize paths');
@@ -6705,7 +7001,8 @@ export class PaintEngine {
       const b = bounds[i];
       return !!b && b.x - m < rect.x + rect.width && b.x + b.width + m > rect.x && b.y - m < rect.y + rect.height && b.y + b.height + m > rect.y;
     });
-    this.renderObjectRect(layer, rect, (ctx) => drawVectorSpecs(ctx as unknown as VectorContext, hit));
+    const clips = this.clipsOf(layer);
+    this.renderObjectRect(layer, rect, (ctx) => drawVectorSpecs(ctx as unknown as VectorContext, hit, 'all', clips));
   }
 
   /**
@@ -6808,7 +7105,9 @@ export class PaintEngine {
     for (const i of typeof index === 'number' ? [index] : index) {
       if (i >= 0 && i < afterPaths.length) this.record('updatePathObject', { id, index: i, spec: afterPaths[i] });
     }
-    this.pushPathLayerEntry(layer, s.beforePaths, afterPaths);
+    // A drag edits shapes, never the groups: both sides keep the tree.
+    const tree = layer.vectorTree ? clonePaths(layer.vectorTree) : undefined;
+    this.pushPathLayerEntry(layer, { paths: s.beforePaths, tree }, { paths: afterPaths, tree });
     this.emitLayers(); // the pixels are already current (the previews drew them)
     this.contentChanged(id);
   }
@@ -9418,7 +9717,7 @@ export class PaintEngine {
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
-        alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
+        alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths, vectorTree: node.vectorTree,
         ...animMetaOf(node), ...labelMetaOf(node), ...lookMetaOf(node), ...psdMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters,
         styles: node.styles, maskPng,
@@ -9496,6 +9795,7 @@ export class PaintEngine {
       ...animMetaOf(layer), ...labelMetaOf(layer), ...lookMetaOf(layer), ...psdMetaOf(layer),
       texts: layer.texts,
       paths: layer.paths,
+      vectorTree: layer.vectorTree,
       adjustmentKind: layer.adjustmentKind,
       adjustmentParams: layer.adjustmentParams,
       filters: layer.filters,
@@ -9557,7 +9857,7 @@ export class PaintEngine {
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
-        alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths,
+        alphaLock: node.alphaLock, metallic: node.metallic, inheritAlpha: node.inheritAlpha, texts: node.texts, paths: node.paths, vectorTree: node.vectorTree,
         ...animMetaOf(node), ...labelMetaOf(node), ...lookMetaOf(node), ...psdMetaOf(node),
         adjustmentKind: node.adjustmentKind, adjustmentParams: node.adjustmentParams, filters: node.filters,
         styles: node.styles, maskTiles,
@@ -10075,7 +10375,13 @@ export class PaintEngine {
       const texts = normalizeTexts(s);
       if (texts) layer.texts = texts;
       // Any paths list, even an empty one: an empty vector layer stays one.
-      if (Array.isArray(s.paths)) layer.paths = s.paths;
+      if (Array.isArray(s.paths)) {
+        // Groups over the shapes (v0.233.0); every shape gets an id, and the
+        // list is kept in the tree's order.
+        const r = reconcileTree(Array.isArray(s.vectorTree) ? s.vectorTree : undefined, s.paths);
+        layer.paths = r.paths;
+        layer.vectorTree = r.tree;
+      }
       if (s.adjustmentKind) {
         layer.adjustmentKind = s.adjustmentKind;
         layer.adjustmentParams = s.adjustmentParams ?? defaultParams(s.adjustmentKind);
@@ -11089,7 +11395,7 @@ export class PaintEngine {
   /** Draw an object layer's content at document coordinates (for region rasters). */
   private drawObjectLayer(layer: Layer, ctx: CanvasRenderingContext2D): void {
     if (isTextLayer(layer)) drawTextSpecs(ctx, this.visibleTexts(layer));
-    else drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? []);
+    else drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? [], 'all', this.clipsOf(layer));
   }
 
   private rasterizeRegionDisplay(layer: Layer, region: RegionStage, key: string): void {
@@ -11282,7 +11588,7 @@ export class PaintEngine {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
     ctx.scale(ss, ss);
-    drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? []);
+    drawVectorSpecs(ctx as unknown as VectorContext, layer.paths ?? [], 'all', this.clipsOf(layer));
     return canvas;
   }
 

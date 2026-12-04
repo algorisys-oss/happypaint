@@ -204,3 +204,16 @@ describe('gradient focal point and spread', () => {
     expect(gradientFromSvg('radialgradient', g({}), stops, { x: 0, y: 0, width: 10, height: 10 }, { width: 10, height: 10 })!.focal).toBeUndefined();
   });
 });
+
+describe('fill-rule', () => {
+  const sq = parsePathData('M0 0 L10 0 L10 10 L0 10 Z');
+  test("SVG's default is non-zero, and that is kept", () => {
+    const st = resolveStyle(g({ fill: '#000' }), INITIAL_STYLE);
+    expect(specsFromStyle(sq, st, 1)[0].fillRule).toBe('nonzero');
+  });
+  test('an explicit even-odd is our default: nothing written; it inherits', () => {
+    const parent = resolveStyle(g({ 'fill-rule': 'evenodd' }), INITIAL_STYLE);
+    const child = resolveStyle(g({ fill: '#f00' }), parent);
+    expect(specsFromStyle(sq, child, 1)[0].fillRule).toBeUndefined();
+  });
+});

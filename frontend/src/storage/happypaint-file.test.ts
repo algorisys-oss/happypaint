@@ -655,3 +655,22 @@ describe('header flags and chunk checksums', () => {
     expect(await out.nodes[0].tiles![0].png.text()).toBe('hello');
   });
 });
+
+/**
+ * Groups and clipping masks over a vector layer's shapes (v0.233.0+). The
+ * file writer `serializeLayersForFile` listed `paths` without `vectorTree`
+ * until v0.235.0 — autosave kept the groups, a saved .happypaint lost them.
+ */
+describe('the vector tree survives the file', () => {
+  test('groups and a clipping mask come back as saved; a layer without one gains no key', async () => {
+    const tree = [
+      { kind: 'shape' as const, id: 'a' },
+      { kind: 'group' as const, group: { id: 'g', name: 'Clip Group 1', clip: true }, children: [{ kind: 'shape' as const, id: 'b' }, { kind: 'shape' as const, id: 'c' }] },
+    ];
+    const sq = { closed: true, anchors: [{ x: 0, y: 0, kind: 'corner' as const }, { x: 4, y: 0, kind: 'corner' as const }, { x: 4, y: 4, kind: 'corner' as const }] };
+    const paths = ['a', 'b', 'c'].map((id) => ({ id, subpaths: [sq], fill: { color: [1, 0, 0] as [number, number, number], opacity: 1 } }));
+    const { nodes } = await roundTrip([leaf('v', { paths, vectorTree: tree }), leaf('w', { paths: [paths[0]] })]);
+    expect(nodes[0].vectorTree).toEqual(tree);
+    expect('vectorTree' in nodes[1] && nodes[1].vectorTree !== undefined).toBe(false);
+  });
+});

@@ -95,6 +95,7 @@ export function storedNodeToFile(
   if (node.texts) out.texts = node.texts;
   if (node.text) out.text = node.text;
   if (node.paths) out.paths = node.paths;
+  if (node.vectorTree) out.vectorTree = node.vectorTree;
   if (node.adjustmentKind) out.adjustmentKind = node.adjustmentKind;
   if (node.adjustmentParams) out.adjustmentParams = node.adjustmentParams;
   if (node.filters?.length) out.filters = node.filters;

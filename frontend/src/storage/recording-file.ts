@@ -59,6 +59,7 @@ interface ManifestNode {
   height?: ChunkRef;
   texts?: FileLayerData['texts'];
   paths?: FileLayerData['paths'];
+  vectorTree?: FileLayerData['vectorTree'];
   adjustmentKind?: FileLayerData['adjustmentKind'];
   adjustmentParams?: FileLayerData['adjustmentParams'];
   filters?: FileLayerData['filters'];
@@ -107,7 +108,7 @@ export async function encodeRecording(rec: Recording): Promise<Blob> {
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths, vectorTree: n.vectorTree,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
       metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n),
     };
@@ -187,7 +188,7 @@ export async function decodeRecording(file: Blob): Promise<Recording> {
       : {
           id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
           blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-          alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths,
+          alphaLock: n.alphaLock, inheritAlpha: n.inheritAlpha, texts: n.texts, paths: n.paths, vectorTree: n.vectorTree,
           adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
           metallic: n.metallic, maskEnabled: n.maskEnabled, ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n),
           bbox: n.bbox, png: slice(n.chunk),

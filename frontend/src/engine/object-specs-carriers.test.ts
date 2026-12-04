@@ -87,6 +87,7 @@ describe('object-spec carriers', () => {
       // Grouped carriers — each covers a field set, which is the point of them.
       texts: /setObjectSpecs\(copy,/,
       paths: /setObjectSpecs\(copy,/,
+      vectorTree: /setObjectSpecs\(copy,/,
       adjustmentKind: /copy\.adjustmentKind =/,
       adjustmentParams: /copy\.adjustmentParams =/,
       filters: /copy\.filters =/,

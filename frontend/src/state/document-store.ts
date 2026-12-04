@@ -131,6 +131,9 @@ export interface DocumentHandler {
   exportPsd(): Promise<Blob | null>;
   /** The drawing as SVG: vector layers as paths, the rest as pixels. */
   exportSvg(): Promise<Blob | null>;
+  /** The layer tree for a vector PDF (utils/pdf-vector.ts): vector layers as
+   *  shapes, the rest as decoded pixels, with opacity, blend and masks. */
+  exportPdfNodes(): Promise<import('../utils/pdf-vector').PdfNode[] | null>;
   /** Create a new text (vector/object) layer with one object; returns its id. */
   createTextLayer(spec: TextSpec): string | null;
   /** Append a text object to an existing text layer. */
@@ -148,12 +151,20 @@ export interface DocumentHandler {
   /** A new, empty vector layer (Layers ▸ New vector layer). */
   createVectorLayer(): string | null;
   /** Restack objects of a vector layer; the selection's new indexes, or null. */
-  arrangePathObjects(id: string, indices: readonly number[], dir: 'front' | 'forward' | 'backward' | 'back'): number[] | null;
+  arrangePathObjects(id: string, indices: readonly number[], dir: 'front' | 'forward' | 'backward' | 'back', scope?: string | null): number[] | null;
+  groupPathObjects(id: string, indices: readonly number[], scope?: string | null): number[] | null;
+  ungroupPathObjects(id: string, indices: readonly number[], scope?: string | null): boolean;
+  makeClippingMask(id: string, indices: readonly number[], scope?: string | null): number[] | null;
+  releaseClippingMask(id: string, indices: readonly number[], scope?: string | null): boolean;
+  renameVectorGroup(id: string, groupId: string, name: string): boolean;
+  setVectorGroupFlags(id: string, groupId: string, flags: { hidden?: boolean; locked?: boolean }): boolean;
+  moveVectorNode(id: string, key: string, target: string, where: 'above' | 'below' | 'inside'): boolean;
+  setShapeFlags(id: string, shapeId: string, flags: { hidden?: boolean; locked?: boolean }): boolean;
   createPanelGrid(rows: number, cols: number, gutter?: number): string[];
   /** Append a path object to an existing path layer. */
   addPathObject(id: string, spec: PathSpec): void;
   /** Many at once: one re-render, one undo step (SVG import). */
-  addPathObjects(id: string, specs: readonly PathSpec[]): void;
+  addPathObjects(id: string, specs: readonly PathSpec[], tree?: readonly import('../engine/vector/vector-tree').VectorNode[]): void;
   replacePathObjects(id: string, indices: readonly number[], specs: readonly PathSpec[], at: 'front' | 'back'): number[] | null;
   setPathObjects(id: string, specs: readonly PathSpec[]): boolean;
   /** Replace one path object on a layer and re-rasterize. */
@@ -447,6 +458,7 @@ export const stayOnDocument = (): void => handler?.stayOnDocument();
 export const exportPsd = (): Promise<Blob | null> =>
   handler?.exportPsd() ?? Promise.resolve(null);
 export const exportSvg = (): Promise<Blob | null> => handler?.exportSvg() ?? Promise.resolve(null);
+export const exportPdfNodes = () => handler?.exportPdfNodes() ?? Promise.resolve(null);
 export const resizeCanvas = (
   width: number, height: number, dx: number, dy: number,
   extend?: [number, number, number, number] | null,
@@ -475,14 +487,33 @@ export const createPathLayer = (spec: PathSpec, name?: string): string | null =>
   handler?.createPathLayer(spec, name) ?? null;
 export const createVectorLayer = (): string | null =>
   requireFeature('vector-layers') ? (handler?.createVectorLayer() ?? null) : null;
-export const arrangePathObjects = (id: string, indices: readonly number[], dir: 'front' | 'forward' | 'backward' | 'back'): number[] | null =>
-  handler?.arrangePathObjects(id, indices, dir) ?? null;
+export const arrangePathObjects = (id: string, indices: readonly number[], dir: 'front' | 'forward' | 'backward' | 'back', scope?: string | null): number[] | null =>
+  handler?.arrangePathObjects(id, indices, dir, scope) ?? null;
+/** Group shapes on a vector layer (Ctrl/⌘+G); the grouped shapes' indices. */
+export const groupPathObjects = (id: string, indices: readonly number[], scope?: string | null): number[] | null => handler?.groupPathObjects(id, indices, scope) ?? null;
+/** Ungroup the groups holding these shapes (Ctrl/⌘+Shift+G). */
+export const ungroupPathObjects = (id: string, indices: readonly number[], scope?: string | null): boolean => handler?.ungroupPathObjects(id, indices, scope) ?? false;
+/** Clipping mask from the selection (Ctrl/⌘+7): the topmost shape clips the rest. */
+export const makeClippingMask = (id: string, indices: readonly number[], scope?: string | null): number[] | null => handler?.makeClippingMask(id, indices, scope) ?? null;
+/** Release the clipping masks holding these shapes (Ctrl/⌘+Alt+7). */
+export const releaseClippingMask = (id: string, indices: readonly number[], scope?: string | null): boolean => handler?.releaseClippingMask(id, indices, scope) ?? false;
+/** Rename a group of shapes (Layers panel). */
+export const renameVectorGroup = (id: string, groupId: string, name: string): boolean => handler?.renameVectorGroup(id, groupId, name) ?? false;
+/** Move a shape or group in a vector layer's tree (Layers panel drag). */
+export const moveVectorNode = (id: string, key: string, target: string, where: 'above' | 'below' | 'inside'): boolean =>
+  handler?.moveVectorNode(id, key, target, where) ?? false;
+/** Hide / lock one shape (Layers panel). */
+export const setShapeFlags = (id: string, shapeId: string, flags: { hidden?: boolean; locked?: boolean }): boolean =>
+  handler?.setShapeFlags(id, shapeId, flags) ?? false;
+/** Hide / lock a group of shapes (Layers panel). */
+export const setVectorGroupFlags = (id: string, groupId: string, flags: { hidden?: boolean; locked?: boolean }): boolean =>
+  handler?.setVectorGroupFlags(id, groupId, flags) ?? false;
 /** Lay out a grid of panel groups over the page (docs/manga-spec.md P6). */
 export const createPanelGrid = (rows: number, cols: number, gutter?: number): string[] =>
   handler?.createPanelGrid(rows, cols, gutter) ?? [];
 export const addPathObject = (id: string, spec: PathSpec): void =>
   handler?.addPathObject(id, spec);
-export const addPathObjects = (id: string, specs: readonly PathSpec[]): void => handler?.addPathObjects(id, specs);
+export const addPathObjects = (id: string, specs: readonly PathSpec[], tree?: readonly import('../engine/vector/vector-tree').VectorNode[]): void => handler?.addPathObjects(id, specs, tree);
 export const setPathObjects = (id: string, specs: readonly PathSpec[]): boolean => handler?.setPathObjects(id, specs) ?? false;
 export const replacePathObjects = (id: string, indices: readonly number[], specs: readonly PathSpec[], at: 'front' | 'back'): number[] | null =>
   handler?.replacePathObjects(id, indices, specs, at) ?? null;

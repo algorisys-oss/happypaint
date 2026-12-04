@@ -24,6 +24,7 @@
 import { scaleRunSizes, type TextSpec } from './text/text-renderer';
 import { composeAffine, type PathSpec } from './stroke/bezier-path';
 import { cloneTextPath } from './text/text-on-path';
+import { cloneTree, type VectorNode } from './vector/vector-tree';
 
 /** The object-spec fields of a layer node — the shape every carrier sees. */
 export interface ObjectSpecs {
@@ -31,10 +32,13 @@ export interface ObjectSpecs {
   texts?: TextSpec[];
   /** Present & non-empty ⇒ a vector path (object) layer. See `Layer.paths`. */
   paths?: PathSpec[];
+  /** A vector layer's groups over its shapes (v0.233.0; vector/vector-tree.ts).
+   *  Absent = every shape top-level. `paths` stays in its depth-first order. */
+  vectorTree?: VectorNode[];
 }
 
 /** Every object-spec field, in serialization order — the list to extend. */
-export const OBJECT_SPEC_FIELDS = ['texts', 'paths'] as const;
+export const OBJECT_SPEC_FIELDS = ['texts', 'paths', 'vectorTree'] as const;
 
 /**
  * Pick the object specs off a node **by reference**, for a serializer to spread
@@ -49,6 +53,7 @@ export function objectSpecsOf(node: Partial<ObjectSpecs>): ObjectSpecs {
   const out: ObjectSpecs = {};
   if (node.texts !== undefined) out.texts = node.texts;
   if (node.paths !== undefined) out.paths = node.paths;
+  if (node.vectorTree !== undefined) out.vectorTree = node.vectorTree;
   return out;
 }
 
@@ -66,6 +71,7 @@ export function cloneObjectSpecs(node: Partial<ObjectSpecs>): ObjectSpecs {
   const out: ObjectSpecs = {};
   if (node.texts !== undefined) out.texts = node.texts.map(cloneTextSpec);
   if (node.paths !== undefined) out.paths = node.paths.map(clonePathSpec);
+  if (node.vectorTree !== undefined) out.vectorTree = cloneTree(node.vectorTree);
   return out;
 }
 
@@ -96,6 +102,11 @@ export function clonePathSpec(spec: PathSpec): PathSpec {
   // A clone is the same shape (an undo snapshot, a transform): it keeps its
   // id. Copies that are new shapes drop it (symbols.ts `reinstance`).
   if (spec.id) out.id = spec.id;
+  // Glyph outlines fill non-zero: a copy that dropped this re-filled their
+  // overlaps even-odd (duplicate layer, canvas resize — v0.231.0 to v0.232.0).
+  if (spec.fillRule) out.fillRule = spec.fillRule;
+  if (spec.hidden) out.hidden = true;
+  if (spec.locked) out.locked = true;
   return out;
 }
 
@@ -112,6 +123,7 @@ export function hasObjectSpecs(node: Partial<ObjectSpecs>): boolean {
 export function clearObjectSpecs(node: Partial<ObjectSpecs>): void {
   node.texts = undefined;
   node.paths = undefined;
+  node.vectorTree = undefined;
 }
 
 /**
@@ -123,6 +135,7 @@ export function clearObjectSpecs(node: Partial<ObjectSpecs>): void {
 export function setObjectSpecs(node: Partial<ObjectSpecs>, specs: ObjectSpecs): void {
   node.texts = specs.texts;
   node.paths = specs.paths;
+  node.vectorTree = specs.vectorTree;
 }
 
 /**
@@ -134,6 +147,7 @@ export function setObjectSpecs(node: Partial<ObjectSpecs>, specs: ObjectSpecs): 
  */
 export function translateObjectSpecs(specs: ObjectSpecs, dx: number, dy: number): ObjectSpecs {
   const out: ObjectSpecs = {};
+  if (specs.vectorTree) out.vectorTree = cloneTree(specs.vectorTree);
   if (specs.texts) out.texts = specs.texts.map((t) => ({ ...cloneTextSpec(t), x: t.x + dx, y: t.y + dy }));
   if (specs.paths) {
     out.paths = specs.paths.map((p) => {
@@ -169,6 +183,7 @@ export function translateObjectSpecs(specs: ObjectSpecs, dx: number, dy: number)
  */
 export function scaleObjectSpecs(specs: ObjectSpecs, sx: number, sy: number): ObjectSpecs {
   const out: ObjectSpecs = {};
+  if (specs.vectorTree) out.vectorTree = cloneTree(specs.vectorTree);
   if (specs.texts) {
     out.texts = specs.texts.map((t) => {
       const c = cloneTextSpec(t);

@@ -191,6 +191,8 @@ interface ManifestNode {
   text?: TextSpec;
   /** Present ⇒ vector path (object) layer (v6+). */
   paths?: PathSpec[];
+  /** Groups over `paths` (v0.233.0; additive — older readers ignore it). */
+  vectorTree?: import('../engine/vector/vector-tree').VectorNode[];
   /** Present ⇒ non-destructive adjustment layer (carries no pixel chunk) (v5+). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -299,6 +301,8 @@ export interface DecodedNode {
   texts?: TextSpec[];
   /** Present ⇒ vector path (object) layer. */
   paths?: PathSpec[];
+  /** Groups over `paths` (v0.233.0; additive — older readers ignore it). */
+  vectorTree?: import('../engine/vector/vector-tree').VectorNode[];
   /** Present ⇒ non-destructive adjustment layer. */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;
@@ -378,7 +382,7 @@ export async function encodeHappyPaint(
     const m: ManifestNode = {
       id: n.id, name: n.name, visible: n.visible, opacity: n.opacity,
       blendMode: n.blendMode, clipped: n.clipped, locked: n.locked,
-      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdToManifest(n), texts: n.texts, paths: n.paths,
+      alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha, ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdToManifest(n), texts: n.texts, paths: n.paths, vectorTree: n.vectorTree,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
       maskEnabled: n.maskEnabled,
     };
@@ -526,7 +530,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       alphaLock: n.alphaLock, metallic: n.metallic, inheritAlpha: n.inheritAlpha,
       ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdFromManifest(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
-      heightPng: heightPng ?? undefined, heightTiles, texts, paths: n.paths,
+      heightPng: heightPng ?? undefined, heightTiles, texts, paths: n.paths, vectorTree: n.vectorTree,
       overflow: n.overflow && overflowPng
         ? { rect: n.overflow.rect, png: overflowPng, ...(overflowFmt ? { fmt: overflowFmt } : {}) }
         : undefined,

@@ -81,7 +81,7 @@ describe('objectSpecsOf', () => {
    * since the real bug was a field that existed everywhere except the writers.
    */
   test('the declared field list is exactly what gets copied', () => {
-    const all: ObjectSpecs = { texts: [text()], paths: [path()] };
+    const all: ObjectSpecs = { texts: [text()], paths: [path()], vectorTree: [{ kind: 'group', group: { id: 'g', name: 'G' }, children: [{ kind: 'shape', id: 'a' }] }] };
     expect(Object.keys(objectSpecsOf(all)).sort()).toEqual([...OBJECT_SPEC_FIELDS].sort());
     expect(Object.keys(cloneObjectSpecs(all)).sort()).toEqual([...OBJECT_SPEC_FIELDS].sort());
   });
@@ -282,5 +282,21 @@ describe('shape id survives clones and transforms', () => {
     expect(translateObjectSpecs({ paths: [p] }, 5, 5).paths![0].id).toBe('keep-me');
     expect(scaleObjectSpecs({ paths: [p] }, 2, 2).paths![0].id).toBe('keep-me');
     expect(affinePathSpec(clonePathSpec(p), { a: 1, b: 0, c: 0, d: 1, e: 3, f: 4 }).id).toBe('keep-me');
+  });
+});
+
+describe('clonePathSpec keeps the fill rule', () => {
+  test('a non-zero shape stays non-zero through a clone (duplicate, resize)', () => {
+    const p = { ...path(), fillRule: 'nonzero' as const };
+    expect(clonePathSpec(p).fillRule).toBe('nonzero');
+    expect(cloneObjectSpecs({ paths: [p] }).paths![0].fillRule).toBe('nonzero');
+  });
+});
+
+describe('clonePathSpec keeps hide / lock', () => {
+  test('a hidden, locked shape stays so through a clone and a transform', () => {
+    const p = { ...path(), hidden: true, locked: true };
+    expect(clonePathSpec(p)).toMatchObject({ hidden: true, locked: true });
+    expect(affinePathSpec(p, { a: 2, b: 0, c: 0, d: 2, e: 0, f: 0 })).toMatchObject({ hidden: true, locked: true });
   });
 });

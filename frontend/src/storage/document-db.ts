@@ -91,6 +91,8 @@ export interface StoredNode {
   text?: TextSpec;
   /** Present ⇒ a vector path (object) layer (re-editable after reload). */
   paths?: PathSpec[];
+  /** Groups over `paths` (v0.233.0). */
+  vectorTree?: import('../engine/vector/vector-tree').VectorNode[];
   /** Present ⇒ a non-destructive adjustment layer (carries no pixels). */
   adjustmentKind?: AdjustmentKind;
   adjustmentParams?: AdjustmentParams;

@@ -1,4 +1,5 @@
 import { type Component, For, Show, createSignal } from 'solid-js';
+import { createOutlinesHere } from '../../state/text-outlines-action';
 import type { BalloonShape } from '../../engine/text/text-renderer';
 import AlignCenter from 'lucide-solid/icons/text-align-center';
 import AlignLeft from 'lucide-solid/icons/text-align-start';
@@ -483,6 +484,15 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
               </Show>
             </div>
           )}
+        </Show>
+
+        <Show when={toolState.activeText}>
+          <div class="text-panel__row" data-tip="Turn the selected text into vector shapes you can reshape (Ctrl/⌘+Shift+O). Uses the font's own outlines where its file can be read, otherwise traces the drawn text. One undo brings the text back">
+            <span class="text-panel__label">Shapes</span>
+            <button type="button" class="button button--ghost" data-testid="text-create-outlines" onClick={() => void createOutlinesHere()}>
+              Create outlines
+            </button>
+          </div>
         </Show>
 
         <label class="text-panel__row" data-tip="Outline (stroke) around the glyphs — width in px; 0 = none">

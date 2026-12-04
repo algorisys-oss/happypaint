@@ -162,6 +162,8 @@ export interface Layer {
    * layer, and pixel-only ops auto-rasterize (drop the specs). Parallels `texts`.
    */
   paths?: PathSpec[];
+  /** Groups over `paths` (v0.233.0, vector/vector-tree.ts); absent = all top-level. */
+  vectorTree?: import('./vector/vector-tree').VectorNode[];
   /**
    * Present ⇒ a non-destructive **adjustment layer**: it owns no pixels of its
    * own; at composite time it runs `adjustmentKind` (with `adjustmentParams`)

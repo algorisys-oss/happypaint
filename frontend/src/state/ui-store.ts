@@ -63,6 +63,14 @@ const THEME_KEY = 'happypaint-theme';
 // Declared before the store: its initial state calls loadScrollbars(), and a
 // `const` read before its line throws (the catch then always said "on").
 const SCROLLBARS_KEY = 'happypaint-scrollbars';
+const SMART_GUIDES_KEY = 'happypaint-smart-guides';
+function loadSmartGuides(): boolean {
+  try {
+    return localStorage.getItem(SMART_GUIDES_KEY) !== '0'; // on unless turned off
+  } catch {
+    return true;
+  }
+}
 function loadScrollbars(): boolean {
   try {
     return localStorage.getItem(SCROLLBARS_KEY) !== '0'; // on unless turned off
@@ -157,6 +165,10 @@ interface UiState {
   historyOpen: boolean;
   /** Canvas scrollbars (round 23, v0.192.0). Desktop only; remembered. */
   scrollbars: boolean;
+  /** Smart guides (v0.230.0): vector drags snap to other shapes' edges,
+   *  centres and anchors, the artboards and the document, with guide lines
+   *  showing what lined up. Ctrl+U; remembered; on unless turned off. */
+  smartGuides: boolean;
   /** Procreate-style copy/cut/paste pill menu (three-finger swipe down). */
   copyPasteOpen: boolean;
   toolbar: ToolbarLayout;
@@ -191,6 +203,7 @@ const [state, setState] = createStore<UiState>({
   navigatorOpen: false,
   historyOpen: false,
   scrollbars: loadScrollbars(),
+  smartGuides: loadSmartGuides(),
   copyPasteOpen: false,
   toolbar: loadToolbar(),
   notice: null,
@@ -308,6 +321,15 @@ export function togglePalettes(open?: boolean): void {
 
 export function toggleAlignPanel(open?: boolean): void {
   setState('alignOpen', (current) => open ?? !current);
+}
+
+export function toggleSmartGuides(on?: boolean): void {
+  setState('smartGuides', (c) => on ?? !c);
+  try {
+    localStorage.setItem(SMART_GUIDES_KEY, state.smartGuides ? '1' : '0');
+  } catch {
+    /* non-fatal */
+  }
 }
 
 export function toggleScrollbars(on?: boolean): void {

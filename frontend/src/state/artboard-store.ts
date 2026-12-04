@@ -72,7 +72,8 @@ export function registerArtboardActions(a: ArtboardActions | null): void {
 export const artboardActions = (): ArtboardActions | null => actions;
 
 /** Export every board (or only `id`) as files; registered by the editor route. */
-export type ArtboardFormat = 'png' | 'jpeg' | 'svg' | 'pdf';
+/** 'pdf' keeps vector layers as paths (v0.232.0); 'pdf-image' is one flattened image per page. */
+export type ArtboardFormat = 'png' | 'jpeg' | 'svg' | 'pdf' | 'pdf-image';
 /** Export scales offered for the raster formats (Figma / Xcode's @2x, @3x). */
 export const ARTBOARD_SCALES = [1, 2, 3] as const;
 export type ArtboardExport = (format: ArtboardFormat, id?: string, scale?: number) => Promise<void>;

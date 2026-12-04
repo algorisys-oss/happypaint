@@ -6137,6 +6137,83 @@ select.toolbar__fill-select {
 }
 
 /* Smart filters listed under their layer (round 21). */
+.vector-rows {
+  display: flex;
+  flex-direction: column;
+  padding: 0.1rem 0.5rem 0.3rem 0;
+  background: var(--bg-elevated);
+  font-size: 0.78rem;
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.vector-rows__row {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+  border-radius: 4px;
+}
+
+.vector-rows__grip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem;
+}
+
+.vector-rows__row.is-drop-above {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.vector-rows__row.is-drop-below {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.vector-rows__row.is-drop-inside {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.vector-rows__row.is-selected {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.vector-rows__name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.25rem;
+  background: none;
+  border: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vector-rows__swatch {
+  width: 0.7rem;
+  height: 0.7rem;
+  flex: none;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+}
+
+.vector-rows__note,
+.vector-rows__empty {
+  color: var(--fg-muted);
+}
+
+.vector-rows__rename {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+
 .smart-filters {
   display: flex;
   flex-direction: column;

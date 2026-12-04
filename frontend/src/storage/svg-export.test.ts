@@ -24,6 +24,10 @@ describe('pathElement', () => {
     );
   });
 
+  test('a non-zero shape writes its rule', () => {
+    expect(pathElement({ ...plain, fillRule: 'nonzero' })).toContain('fill-rule="nonzero"');
+  });
+
   test('no fill is fill="none"; defaults are written, SVG defaults left out', () => {
     const p = pathElement({ subpaths: [square], stroke: { kind: 'plain', brushId: 'b', size: 2, color: [0, 0, 1], opacity: 1 } });
     expect(p).toContain('fill="none"');
@@ -161,5 +165,19 @@ describe('symbols as <symbol> and <use> (v0.228.7)', () => {
     const svg = svgOf([...c]);
     expect(svg).not.toContain('<use ');
     expect(svg).not.toContain('<symbol ');
+  });
+});
+
+describe('groups and clipping masks as <g> (v0.240.0)', () => {
+  const sq = (id: string, x: number): PathSpec => ({ id, subpaths: [{ closed: true, anchors: [{ x, y: 0, kind: 'corner' }, { x: x + 10, y: 0, kind: 'corner' }, { x: x + 10, y: 10, kind: 'corner' }] }], fill: { color: [1, 0, 0], opacity: 1 } });
+  const base = { name: 'V', visible: true, opacity: 1, kind: 'vector' as const };
+  test('a group is a named <g> around its shapes', () => {
+    const svg = buildSvg({ width: 100, height: 100, nodes: [{ ...base, specs: [sq('a', 0), sq('b', 20), sq('c', 40)], tree: [{ kind: 'group', group: { id: 'g', name: 'Logo' }, children: [{ kind: 'shape', id: 'a' }, { kind: 'shape', id: 'b' }] }, { kind: 'shape', id: 'c' }] }] });
+    expect(svg).toMatch(/<g inkscape:label="Logo"><path[^>]*\/><path[^>]*\/><\/g><path/);
+  });
+  test('a clipping mask is one <g clip-path> around its members; the clip path is not drawn', () => {
+    const svg = buildSvg({ width: 100, height: 100, nodes: [{ ...base, specs: [sq('a', 0), sq('b', 20), sq('k', 5)], tree: [{ kind: 'group', group: { id: 'g', name: 'Clip Group 1', clip: true }, children: [{ kind: 'shape', id: 'a' }, { kind: 'shape', id: 'b' }, { kind: 'shape', id: 'k' }] }] }] });
+    expect(svg.match(/clip-path="url\(#clip1\)"/g)?.length).toBe(1);
+    expect(svg).toMatch(/<g inkscape:label="Clip Group 1" clip-path="url\(#clip1\)"><path[^>]*\/><path[^>]*\/><\/g>/);
   });
 });

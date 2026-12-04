@@ -1,4 +1,5 @@
 import { affinePathSpec, type Affine, type GradientStop, type PathAnchor, type PathGradient, type PathSpec, type StrokeCap, type StrokeJoin, type Subpath } from '../engine/stroke/bezier-path';
+import { hasGroups, type VectorNode } from '../engine/vector/vector-tree';
 import { normalizeStops } from '../engine/vector/gradient';
 import { geometryBox } from '../engine/vector/selection-transform';
 
@@ -391,6 +392,8 @@ export interface SvgStyle {
   miterLimit: number;
   dash: number[] | null;
   hidden: boolean;
+  /** SVG's `fill-rule` (inherited; initial value nonzero). */
+  fillRule?: 'nonzero' | 'evenodd';
 }
 
 /** SVG's initial values: black fill, no stroke, width 1, butt caps, miter joins. */
@@ -457,6 +460,8 @@ export function resolveStyle(get: (name: string) => string | null, parent: SvgSt
     // An odd count repeats (SVG), and a bad list means solid.
     s.dash = v.length && v.every((x) => x >= 0) && v.some((x) => x > 0) ? (v.length % 2 ? [...v, ...v] : v) : null;
   }
+  const rule = prop('fill-rule');
+  if (rule === 'nonzero' || rule === 'evenodd') s.fillRule = rule;
   const display = prop('display');
   const visibility = prop('visibility');
   s.hidden = parent.hidden || display === 'none' || visibility === 'hidden' || visibility === 'collapse';
@@ -474,12 +479,15 @@ export function specsFromStyle(subpaths: Subpath[], style: SvgStyle, groupOpacit
   const o = groupOpacity * style.opacity;
   const fillable = subpaths.filter((s) => s.anchors.length >= 3);
   const fill = style.fill && fillable.length ? { color: style.fill, opacity: o * style.fillOpacity } : undefined;
+  // SVG fills non-zero unless told otherwise; even-odd is our default, so only
+  // non-zero needs writing down.
+  const rule = (style.fillRule ?? 'nonzero') === 'nonzero' ? { fillRule: 'nonzero' as const } : {};
   const stroke = style.stroke && style.strokeWidth > 0 ? strokeOf(style, o) : undefined;
   if (!fill) return stroke ? [{ subpaths, stroke }] : [];
   const allClosed = subpaths.every((s) => s.closed);
-  if (allClosed) return [{ subpaths, fill, ...(stroke ? { stroke } : {}) }];
+  if (allClosed) return [{ subpaths, fill, ...rule, ...(stroke ? { stroke } : {}) }];
   const closedCopies = fillable.map((s) => ({ ...s, closed: true }));
-  return stroke ? [{ subpaths: closedCopies, fill }, { subpaths, stroke }] : [{ subpaths: closedCopies, fill }];
+  return stroke ? [{ subpaths: closedCopies, fill, ...rule }, { subpaths, stroke }] : [{ subpaths: closedCopies, fill, ...rule }];
 }
 
 function strokeOf(style: SvgStyle, o: number): NonNullable<PathSpec['stroke']> {
@@ -662,7 +670,7 @@ const SKIP = new Set(['defs', 'clippath', 'mask', 'pattern', 'lineargradient', '
  * (the root viewBox mapped to its width × height). Needs a DOMParser.
  * Throws when the text is not SVG.
  */
-export function svgToPathSpecs(text: string): { specs: PathSpec[]; width: number; height: number; skipped: number } {
+export function svgToPathSpecs(text: string): { specs: PathSpec[]; tree?: VectorNode[]; width: number; height: number; skipped: number } {
   const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
   const root = doc.documentElement;
   if (!root || root.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) throw new Error('Not an SVG file');
@@ -702,7 +710,42 @@ export function svgToPathSpecs(text: string): { specs: PathSpec[]; width: number
   const symbolIds = new Map<Element, { id: string; name: string }>();
   const fresh = () => Math.random().toString(36).slice(2, 10);
   const inUse = new Set<Element>();
-  const walk = (el: Element, m: Affine, style: SvgStyle, groupOpacity: number) => {
+  // Groups and clipping masks (v0.237.0): the walk builds the vector tree
+  // beside the shapes. A <g> of two or more drawn items is a group (one item:
+  // no wrapper — exporters wrap almost everything); clip-path="url(#…)" on a
+  // group or shape is a clipping mask whose clip path is the <clipPath>'s
+  // shapes joined into one, unpainted.
+  let groupN = 0;
+  const label = (el: Element): string =>
+    (el.getAttribute('inkscape:label') ?? el.getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'label') ?? el.getAttribute('id') ?? '').trim().slice(0, 60);
+  const clipRefOf = (el: Element): string | null => {
+    const raw = el.getAttribute('clip-path') ?? /(?:^|;)\s*clip-path\s*:\s*([^;]+)/.exec(el.getAttribute('style') ?? '')?.[1] ?? null;
+    return raw ? (/url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/.exec(raw)?.[1] ?? null) : null;
+  };
+  /** The clip path an element names, as one unpainted shape in its space. */
+  const clipShape = (id: string, mm: Affine, st: SvgStyle): PathSpec | null => {
+    const cp = byId(id);
+    if (!cp || cp.localName.toLowerCase() !== 'clippath' || cp.getAttribute('clipPathUnits') === 'objectBoundingBox') return null;
+    const sink: PathSpec[] = [];
+    const cm = multiply(mm, parseTransform(cp.getAttribute('transform')));
+    for (const c of Array.from(cp.children)) walk(c, cm, { ...st, opacity: 1 }, 1, [], sink);
+    const subpaths = sink.flatMap((p) => p.subpaths.filter((sp) => sp.closed));
+    if (!subpaths.length) return null;
+    const rule = cp.querySelector('[clip-rule="evenodd"]') ? {} : { fillRule: 'nonzero' as const };
+    return { id: fresh(), subpaths, ...rule };
+  };
+  /** Wrap `kids` as the element's group / clipping mask, into `out`. */
+  const wrapGroup = (el: Element, kids: VectorNode[], out: VectorNode[], sink: PathSpec[], mm: Affine, st: SvgStyle, isGroup: boolean) => {
+    const ref = clipRefOf(el);
+    const clip = ref ? clipShape(ref, mm, st) : null;
+    if (clip && kids.length) {
+      sink.push(clip);
+      out.push({ kind: 'group', group: { id: fresh(), name: label(el) || `Clip Group ${++groupN}`, clip: true }, children: [...kids, { kind: 'shape', id: clip.id! }] });
+    } else if (isGroup && kids.length >= 2) {
+      out.push({ kind: 'group', group: { id: fresh(), name: label(el) || `Group ${++groupN}` }, children: kids });
+    } else out.push(...kids);
+  };
+  const walk = (el: Element, m: Affine, style: SvgStyle, groupOpacity: number, out: VectorNode[] = topNodes, sink: PathSpec[] = specs) => {
     const tag = el.localName.toLowerCase();
     if (SKIP.has(tag)) {
       if (tag === 'text' || tag === 'image') skipped++;
@@ -718,41 +761,51 @@ export function svgToPathSpecs(text: string): { specs: PathSpec[]; width: number
       if (!target || inUse.has(target) || inUse.size > 16) return;
       const place = multiply(mm, { a: 1, b: 0, c: 0, d: 1, e: parseFloat(get('x') ?? '0') || 0, f: parseFloat(get('y') ?? '0') || 0 });
       inUse.add(target);
-      const from = specs.length;
+      const from = sink.length;
       const ttag = target.localName.toLowerCase();
       if (ttag === 'symbol') {
         // A symbol's own viewBox is not read; its content draws in its user space.
-        for (const c of Array.from(target.children)) walk(c, place, { ...st, opacity: 1 }, groupOpacity * st.opacity);
+        for (const c of Array.from(target.children)) walk(c, place, { ...st, opacity: 1 }, groupOpacity * st.opacity, out, sink);
         let sym = symbolIds.get(target);
         if (!sym) {
           const label = target.getAttribute('inkscape:label') ?? target.getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'label') ?? target.getAttribute('id') ?? 'Symbol';
           symbolIds.set(target, (sym = { id: fresh(), name: label.trim().slice(0, 60) || 'Symbol' }));
         }
         const instance = fresh();
-        for (let k = from; k < specs.length; k++) {
-          if (!specs[k].symbol) specs[k] = { ...specs[k], symbol: { id: sym.id, name: sym.name, instance, transform: { ...place } } };
+        for (let k = from; k < sink.length; k++) {
+          if (!sink[k].symbol) sink[k] = { ...sink[k], symbol: { id: sym.id, name: sym.name, instance, transform: { ...place } } };
         }
       } else {
-        walk(target, place, st, groupOpacity);
+        walk(target, place, st, groupOpacity, out, sink);
       }
       inUse.delete(target);
       return;
     }
     if (tag === 'g' || tag === 'svg' || tag === 'a' || tag === 'switch') {
-      for (const c of Array.from(el.children)) walk(c, mm, { ...st, opacity: 1 }, groupOpacity * st.opacity);
+      const kids: VectorNode[] = [];
+      for (const c of Array.from(el.children)) walk(c, mm, { ...st, opacity: 1 }, groupOpacity * st.opacity, kids, sink);
+      // An Inkscape / happypaint *layer* is not a group of shapes: its items
+      // go in flat (a clip on it still clips them).
+      const layerG = (el.getAttribute('inkscape:groupmode') ?? el.getAttributeNS('http://www.inkscape.org/namespaces/inkscape', 'groupmode')) === 'layer';
+      wrapGroup(el, kids, out, sink, mm, st, tag === 'g' && !layerG);
       return;
     }
     const d = shapeToPathData(tag, get);
     if (d === null) return;
+    const kids: VectorNode[] = [];
     for (const spec of specsFromStyle(parsePathData(d), st, groupOpacity)) {
       if (spec.fill && st.fillRef) {
         const box = geometryBox([spec]);
         const g = box ? gradientFor(st.fillRef, box) : null;
         if (g) spec.fill = { ...spec.fill, color: [...g.stops[0].color] as [number, number, number], gradient: g };
       }
-      specs.push(affinePathSpec(spec, mm));
+      const placed = { ...affinePathSpec(spec, mm), id: fresh() };
+      sink.push(placed);
+      kids.push({ kind: 'shape', id: placed.id });
     }
+    wrapGroup(el, kids, out, sink, mm, st, false);
   };
+  const topNodes: VectorNode[] = [];
   for (const c of Array.from(root.children)) walk(c, map, resolveStyle(at(root), INITIAL_STYLE), 1);
-  return { specs, width, height, skipped };
+  return { specs, ...(hasGroups(topNodes) ? { tree: topNodes } : {}), width, height, skipped };
 }

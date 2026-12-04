@@ -17,17 +17,22 @@ function segDist(p: Pt, a: Pt, b: Pt): number {
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
 }
 
-/** Even-odd point-in-polygon across several contours (holes stay holes). */
-function insideEvenOdd(p: Pt, contours: Pt[][]): boolean {
-  let inside = false;
+/** Point-in-polygon across several contours, by the shape's fill rule:
+ *  even-odd counts crossings, non-zero sums their directions (winding). */
+function insideContours(p: Pt, contours: Pt[][], rule: 'nonzero' | 'evenodd'): boolean {
+  let crossings = 0;
+  let winding = 0;
   for (const c of contours) {
     for (let i = 0, j = c.length - 1; i < c.length; j = i++) {
       const a = c[i];
       const b = c[j];
-      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+        crossings++;
+        winding += b.y > a.y ? 1 : -1;
+      }
     }
   }
-  return inside;
+  return rule === 'nonzero' ? winding !== 0 : crossings % 2 === 1;
 }
 
 /** Does `spec` cover `p`? */
@@ -35,7 +40,7 @@ export function specHit(spec: PathSpec, p: Pt, slack: number): boolean {
   const polys = spec.subpaths.map((s) => ({ closed: s.closed, pts: flattenSubpath(s, 2) }));
   if (spec.fill && spec.fill.opacity > 0) {
     const contours = polys.filter((q) => q.closed && q.pts.length >= 3).map((q) => q.pts);
-    if (contours.length && insideEvenOdd(p, contours)) return true;
+    if (contours.length && insideContours(p, contours, spec.fillRule ?? 'evenodd')) return true;
   }
   const reach = (spec.stroke ? spec.stroke.size / 2 : 0) + slack;
   for (const q of polys) {

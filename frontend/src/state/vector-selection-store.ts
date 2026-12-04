@@ -18,6 +18,31 @@ const [selection, setSelection] = createSignal<VectorSelection | null>(null);
 
 export const vectorSelection = selection;
 
+/**
+ * Isolation mode (v0.238.0): working inside one group of shapes. Double-click
+ * a grouped shape to enter its group; clicks then select its items, and
+ * Group / Arrange / clipping act inside it. Esc, a click on a shape outside
+ * it, another layer or another tool leaves it.
+ */
+export interface VectorIsolation {
+  layerId: string;
+  groupId: string;
+  name: string;
+}
+const [isolation, setIsolation] = createSignal<VectorIsolation | null>(null);
+export const vectorIsolation = isolation;
+export function enterIsolation(layerId: string, groupId: string, name: string): void {
+  setIsolation({ layerId, groupId, name });
+}
+export function exitIsolation(): void {
+  if (isolation()) setIsolation(null);
+}
+/** The group the active layer's operations are scoped to, if any. */
+export function isolationScope(layerId: string | null): string | null {
+  const iso = isolation();
+  return iso && iso.layerId === layerId ? iso.groupId : null;
+}
+
 export function setVectorSelection(layerId: string, indices: readonly number[]): void {
   const sorted = [...new Set(indices)].sort((a, b) => a - b);
   setSelection(sorted.length ? { layerId, indices: sorted } : null);
@@ -147,6 +172,18 @@ export interface VectorSelectionActions {
   pathfinder(op: 'union' | 'subtract' | 'intersect' | 'exclude' | 'divide'): void;
   /** Restack the selection within its layer (Illustrator's Arrange). */
   arrange(dir: 'front' | 'forward' | 'backward' | 'back'): void;
+  /** Group the selection (Ctrl/⌘+G): it then selects and moves as one. */
+  group(): void;
+  /** Ungroup the groups in the selection (Ctrl/⌘+Shift+G). */
+  ungroup(): void;
+  /** One shape from the selection's outlines, overlaps as holes (Ctrl/⌘+8). */
+  makeCompound(): void;
+  /** Split compound shapes into one per outer outline (Ctrl/⌘+Alt+Shift+8). */
+  releaseCompound(): void;
+  /** Clipping mask: the topmost selected shape clips the rest (Ctrl/⌘+7). */
+  makeClip(): void;
+  /** Release the clipping masks in the selection (Ctrl/⌘+Alt+7). */
+  releaseClip(): void;
 }
 let actions: VectorSelectionActions | null = null;
 /**

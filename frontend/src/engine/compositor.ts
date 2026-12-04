@@ -1575,9 +1575,9 @@ export class Compositor {
         // Clipping and inherit-alpha draw through the main program; clipped
         // adjustment layers (their own shader) and knockout do not yet.
         if (isAdjustmentLayer(n) || n.knockout) return false;
-        // Raster masks yes; a feathered one is blurred into a whole-document
-        // cache, and a vector mask rasterizes at the render size: not yet.
-        if (vectorMaskActive(n.vectorMask) || ((n.maskFeather ?? 0) > 0 && this.hasMaskPixels(n))) return false;
+        // Raster masks yes, feathered ones too (blurred at document size,
+        // v0.239.9); a vector mask rasterizes at the render size: not yet.
+        if (vectorMaskActive(n.vectorMask)) return false;
         if (this.styledLayer(n) || activeFilters(n).length > 0) return false;
         if ((n.metallic ?? 0) > 0) return false;
         return true;
@@ -2008,10 +2008,14 @@ export class Compositor {
    * content epoch), the feather or the document size changes. Photoshop's
    * feather radius is a Gaussian's sigma; our blur's radius r has sigma r/2.
    */
-  private lookMask(layer: Layer, doc: Size): WebGLTexture {
+  private lookMask(layer: Layer, renderSize: Size): WebGLTexture {
     const feather = layer.maskFeather ?? 0;
     if (feather <= 0 || !this.adjust) return this.layerSource(layer, true);
     const gl = this.gl;
+    // A region stage renders part of the document at screen resolution; the
+    // mask is the document's, so blur it at the document's size (the cache is
+    // then read at document positions, like a plain mask — v0.239.9).
+    const doc = this.regionComposite ? this.docPx : renderSize;
     // `doc` is the render size — the document × the display's supersample —
     // and the blur runs at that resolution, so its radius scales with it.
     const radius = feather * 2 * this.currentSS;
@@ -3475,6 +3479,25 @@ export class Compositor {
    * Draw a texture multiplied by the selection mask (keepSelected=true) or
    * its inverse — used to split a layer into selected/unselected halves.
    */
+  /**
+   * Clip a buffer by a coverage texture: dst *= mask alpha, colour and alpha
+   * alike (premultiplied, so the result stays valid). A clipping mask applied
+   * to a Brush stroke before it is composited (v0.240.0).
+   */
+  multiplyByMask(framebuffer: WebGLFramebuffer, mask: WebGLTexture, target: Size): void {
+    const gl = this.gl;
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.blendFuncSeparate(gl.ZERO, gl.SRC_ALPHA, gl.ZERO, gl.SRC_ALPHA);
+    this.drawQuad(mask, DOC_SPACE_MATRIX, 1);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
   drawTextureMasked(
     framebuffer: WebGLFramebuffer,
     texture: WebGLTexture,

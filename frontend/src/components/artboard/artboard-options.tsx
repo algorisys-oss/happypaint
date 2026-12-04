@@ -218,8 +218,9 @@ export const ArtboardOptions: Component = () => {
         <option value="jpeg">JPEG</option>
         <option value="svg">SVG</option>
         <option value="pdf">PDF</option>
+        <option value="pdf-image">PDF (flattened image)</option>
       </select>
-      <Show when={format() !== 'svg'}>
+      <Show when={format() !== 'svg' && format() !== 'pdf'}>
         <select
           class="brush-panel__select"
           data-testid="artboard-export-scale"

@@ -23,6 +23,149 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.239.9',
+    date: '2026-12-04',
+    title: 'Sharp zoom with feathered masks',
+    items: ['A drawing with a feathered layer mask now stays sharp at any zoom too (it used the older, softer rendering).'],
+  },
+  {
+    version: '0.239.8',
+    date: '2026-12-04',
+    title: 'Restack shapes by touch',
+    items: ['Shape and group rows in the Layers panel have a grip: drag it with a finger or a pen to restack on a touch screen.'],
+  },
+  {
+    version: '0.239.7',
+    date: '2026-12-04',
+    title: 'Hide and lock single shapes',
+    items: ['Every shape row in the Layers panel now has an eye and a lock too, not just groups.'],
+  },
+  {
+    version: '0.239.6',
+    date: '2026-12-04',
+    title: 'Drag shapes in the Layers panel',
+    items: ['Drag a shape or group row in a vector layer’s list to restack it, or drop it on a group to put it inside.'],
+  },
+  {
+    version: '0.239.5',
+    date: '2026-12-04',
+    title: 'Measurements while dragging',
+    items: ['Dragging shapes shows how far they moved (Δx, Δy); resizing shows their width and height — in the Guides panel’s units.'],
+  },
+  {
+    version: '0.239.4',
+    date: '2026-12-04',
+    title: 'Hide and lock groups',
+    items: ['In the Layers panel, a group of shapes has an eye (hide it: not drawn, not exported) and a lock (it cannot be selected on the canvas).'],
+  },
+  {
+    version: '0.239.3',
+    date: '2026-12-04',
+    title: 'SVG export keeps groups',
+    items: ['SVG export writes groups as named groups and each clipping mask as one clipped group, so Illustrator, Inkscape and SVG import here get the structure back.'],
+  },
+  {
+    version: '0.239.2',
+    date: '2026-12-04',
+    title: 'Clipping masks clip Brush strokes',
+    items: ['Shapes stroked with a textured Brush are now clipped by a clipping mask too, like fills and Plain strokes.'],
+  },
+  {
+    version: '0.239.1',
+    date: '2026-12-04',
+    title: 'Fading gradients in PDF',
+    items: ['A gradient that fades (stops of different opacity) now fades in the PDF too, instead of taking one average opacity.'],
+  },
+  {
+    version: '0.239.0',
+    date: '2026-12-04',
+    title: 'Equal spacing',
+    items: [
+      'Smart guides keep shapes evenly spaced: drop one between two others and both gaps match; past the end of a row it repeats the row’s gap. The matching gaps are marked.',
+      'Group, Ungroup, clipping masks and compound paths are in the command palette.',
+    ],
+  },
+  {
+    version: '0.238.0',
+    date: '2026-12-04',
+    title: 'Work inside a group',
+    items: [
+      'Double-click a shape of a group to work inside the group: select and move its shapes one by one, group and arrange inside it. Esc leaves.',
+    ],
+  },
+  {
+    version: '0.237.0',
+    date: '2026-12-04',
+    title: 'SVG import keeps groups and clipping masks',
+    items: [
+      'Importing an SVG keeps its groups (named from Inkscape labels) and turns clip paths into clipping masks — files from Illustrator, Inkscape and this app keep their structure.',
+    ],
+  },
+  {
+    version: '0.236.0',
+    date: '2026-12-04',
+    title: 'Shapes in the Layers panel',
+    items: [
+      'Open the ▸ on a vector layer to list its shapes and groups. Click a row to select it on the canvas, Shift-click to add, double-click a group to rename it.',
+    ],
+  },
+  {
+    version: '0.235.0',
+    date: '2026-12-03',
+    title: 'Clipping masks',
+    items: [
+      'Make Clipping Mask (Ctrl/⌘+7, Path ▾ menu): the topmost selected shape frames the rest — they show only inside it. Release with Ctrl/⌘+Alt+7.',
+      'Kept in SVG and PDF export. Groups and clipping masks now also survive a saved .happypaint file.',
+    ],
+  },
+  {
+    version: '0.234.0',
+    date: '2026-12-03',
+    title: 'Compound paths',
+    items: [
+      'Make Compound Path (Ctrl/⌘+8, Path ▾ menu): the selected shapes become one, where overlaps are holes — a donut from two circles. Release Compound Path splits it again.',
+    ],
+  },
+  {
+    version: '0.233.0',
+    date: '2026-12-03',
+    title: 'Groups',
+    items: [
+      'Group shapes with Ctrl/⌘+G (Path ▾ ▸ Group): a click on any of them selects the whole group, and moving, scaling, restyling and arranging act on all of it. Ctrl/⌘+Shift+G ungroups.',
+      'Groups nest, and are saved with the drawing.',
+    ],
+  },
+  {
+    version: '0.232.0',
+    date: '2026-12-03',
+    title: 'Vector PDF',
+    items: [
+      'PDF export keeps vector layers as real paths — sharp at any size, editable in Illustrator — with gradients, opacity, blend modes and masks. Paint and text go in as their pixels.',
+      'Export → PDF for the whole drawing; artboards export one page per board. “PDF (flattened image)” keeps the old single-image pages.',
+    ],
+  },
+  {
+    version: '0.231.0',
+    date: '2026-12-03',
+    title: 'Create outlines',
+    items: [
+      'Turn text into vector shapes: Ctrl/⌘+Shift+O, Layer ▸ Create outlines or the Text panel. Reshape the letters, recolour them, combine them with Pathfinder, export them as paths.',
+      'Uses the font’s own outlines for fonts you added and the bundled Cursive font (and installed fonts in Chrome, once allowed); otherwise traces the text very closely.',
+      'Shapes keep their holes properly: vector shapes now support the non-zero fill rule, and SVG files keep theirs on import.',
+    ],
+  },
+  {
+    version: '0.230.0',
+    date: '2026-12-03',
+    title: 'Smart guides',
+    items: [
+      'Shapes snap to each other: moving, resizing, dragging a point, drawing a new shape or clicking with the Pen lines up with the edges, centres and points of the other shapes, text, artboards, the canvas and straight guides. A magenta line shows what lined up.',
+      'Hold Ctrl/⌘ while dragging to place freely; Ctrl/⌘+U (or View ▸ Smart guides) turns them off and on.',
+      'Artboards snap to shapes as well as to each other.',
+      'Without a licence a drawing can now have 10 layers (was 5).',
+    ],
+  },
+  {
     version: '0.229.0',
     date: '2026-12-03',
     title: 'Sharp at any zoom',
