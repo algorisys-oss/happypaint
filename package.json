@@ -1,6 +1,6 @@
 {
   "name": "happypaint",
-  "version": "0.241.1",
+  "version": "0.241.2",
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
     "build": "npm --prefix frontend install && npm --prefix frontend run build && rm -rf dist && cp -r frontend/dist dist",

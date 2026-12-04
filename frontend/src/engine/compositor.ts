@@ -147,7 +147,11 @@ const REGION_POINTWISE_KINDS: ReadonlySet<string> = new Set([
 /** Adjustment kinds anchored to document positions (grain, tiles, dot screens,
  *  facets): on a region stage their shaders work in doc px through `u_view`,
  *  and the stage reaches past the view by `regionReach` (v0.240.3). */
-const REGION_POSITIONAL_KINDS: ReadonlySet<string> = new Set(['noise', 'halftone', 'tone', 'mosaic', 'crystallize']);
+const REGION_POSITIONAL_KINDS: ReadonlySet<string> = new Set([
+  'noise', 'halftone', 'tone', 'mosaic', 'crystallize',
+  // v0.241.2: blurs — their radius scaled to stage px, the stage grown by it.
+  'gaussian-blur', 'motion-blur', 'sharpen', 'bloom',
+]);
 
 const CLIP_ADJUST_FRAGMENT_SRC = `#version 300 es
 precision highp float;
@@ -1600,7 +1604,12 @@ export class Compositor {
         if (isGroup(n)) { walk(n.children); continue; }
         if (!isAdjustmentLayer(n)) continue;
         const cell = Math.max(2, n.adjustmentParams?.cellSize ?? (n.adjustmentKind === 'halftone' ? 6 : 16));
-        if (n.adjustmentKind === 'mosaic') reach = Math.max(reach, cell);
+        const p = n.adjustmentParams ?? {};
+        if (n.adjustmentKind === 'gaussian-blur') reach = Math.max(reach, p.radius ?? 0);
+        else if (n.adjustmentKind === 'motion-blur') reach = Math.max(reach, p.distance ?? 0);
+        else if (n.adjustmentKind === 'sharpen') reach = Math.max(reach, 2);
+        else if (n.adjustmentKind === 'bloom') reach = Math.max(reach, p.radius ?? 15);
+        else if (n.adjustmentKind === 'mosaic') reach = Math.max(reach, cell);
         else if (n.adjustmentKind === 'halftone') reach = Math.max(reach, cell);
         else if (n.adjustmentKind === 'crystallize') reach = Math.max(reach, cell * 2.5);
       }

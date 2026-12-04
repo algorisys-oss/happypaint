@@ -23,6 +23,12 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.2',
+    date: '2026-12-04',
+    title: 'Sharp zoom with blur adjustments',
+    items: ['Gaussian blur, motion blur, sharpen and bloom adjustment layers now stay sharp at any zoom.'],
+  },
+  {
     version: '0.241.1',
     date: '2026-12-04',
     title: 'Glitch controls',

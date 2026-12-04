@@ -2280,30 +2280,34 @@ export class AdjustmentRenderer {
     }
     gl.bindVertexArray(this.vao);
     gl.disable(gl.BLEND);
+    // Region stage (v0.241.2): radii are in doc px; the stage has `k` px per
+    // doc px, so the blurs reach k× as many stage px — the same kernel, read
+    // from a sharper source.
+    const k = ctx?.view?.scale ?? 1;
 
     switch (kind) {
       case 'gaussian-blur':
         this.ensureScratch(doc);
-        this.runBlur(src, this.scratchAFbo!, doc, [1 / doc.width, 0], params.radius ?? 0);
-        this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [0, 1 / doc.height], params.radius ?? 0);
+        this.runBlur(src, this.scratchAFbo!, doc, [1 / doc.width, 0], (params.radius ?? 0) * k);
+        this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [0, 1 / doc.height], (params.radius ?? 0) * k);
         this.runMix(src, this.scratchB!, dstFbo, doc, mask);
         break;
       case 'motion-blur': {
         this.ensureScratch(doc);
         const ang = ((params.angle ?? 0) * Math.PI) / 180;
         const dir: [number, number] = [Math.cos(ang) / doc.width, Math.sin(ang) / doc.height];
-        this.runBlur(src, this.scratchAFbo!, doc, dir, params.distance ?? 0);
+        this.runBlur(src, this.scratchAFbo!, doc, dir, (params.distance ?? 0) * k);
         this.runMix(src, this.scratchA!, dstFbo, doc, mask);
         break;
       }
       case 'sharpen':
         this.ensureScratch(doc);
-        this.runBlur(src, this.scratchAFbo!, doc, [1 / doc.width, 0], 2);
-        this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [0, 1 / doc.height], 2);
+        this.runBlur(src, this.scratchAFbo!, doc, [1 / doc.width, 0], 2 * k);
+        this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [0, 1 / doc.height], 2 * k);
         this.runSharpen(src, this.scratchB!, dstFbo, doc, params.amount ?? 0, mask);
         break;
       case 'bloom':
-        this.runBloom(src, dstFbo, doc, params, mask);
+        this.runBloom(src, dstFbo, doc, params, mask, k);
         break;
       case 'curves':
         this.runCurves(src, dstFbo, doc, params, params.curveMode ?? 'smooth', mask);
@@ -2745,6 +2749,7 @@ export class AdjustmentRenderer {
     doc: Size,
     params: AdjustmentParams,
     mask: WebGLTexture | null,
+    k = 1,
   ): void {
     const gl = this.gl;
     this.ensureScratch(doc);
@@ -2755,7 +2760,7 @@ export class AdjustmentRenderer {
     gl.uniform1f(gl.getUniformLocation(bright, 'u_threshold'), params.threshold ?? 0.6);
     this.drawTo(this.scratchAFbo!, doc);
     // 2. Separable Gaussian blur (scratchA → scratchB → scratchA).
-    const radius = params.radius ?? 15;
+    const radius = (params.radius ?? 15) * k;
     this.runBlur(this.scratchA!, this.scratchBFbo!, doc, [1 / doc.width, 0], radius);
     this.runBlur(this.scratchB!, this.scratchAFbo!, doc, [0, 1 / doc.height], radius);
     // 3. Screen the blurred glow back over the source.
