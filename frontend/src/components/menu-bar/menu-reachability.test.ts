@@ -58,6 +58,7 @@ const MUST_REACH: Record<string, string> = {
   'Merge visible': 'stampVisible()',
   'Zoom in': "'zoom-in'",
   'Rotate canvas': "'rotate-left'",
+  'Mirror canvas': "'flip-horizontal'",
 };
 
 describe('menu bar reachability', () => {

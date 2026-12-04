@@ -127,7 +127,8 @@ export type StoredLayer = StoredNode;
  * full settings snapshot so even a since-deleted custom brush restores.
  */
 export interface StoredWorkspace {
-  viewport?: { scale: number; rotation: number; offsetX: number; offsetY: number };
+  /** flipX / flipY: Mirror canvas (v0.240.5); absent = not mirrored. */
+  viewport?: { scale: number; rotation: number; offsetX: number; offsetY: number; flipX?: boolean; flipY?: boolean };
   tool?: string;
   activeLayerId?: string;
   brush?: { presetId: string; settings: Record<string, unknown> };

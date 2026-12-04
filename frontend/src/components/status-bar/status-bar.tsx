@@ -29,6 +29,7 @@ import {
   setRotation,
   viewportState,
   zoomAt,
+  clearFlip,
 } from '../../state/viewport-store';
 import { getPreset } from '../../engine/brush/brush-presets';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
@@ -341,6 +342,19 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
       <div class="statusbar__section statusbar__hide-sm">
         <span>{countLayers(documentState.layers)} layers</span>
       </div>
+
+      {/* Mirror canvas (v0.240.5): always visible while mirrored — a flipped
+          view must never be mistaken for the drawing. Click to unmirror. */}
+      <Show when={viewportState.flipX || viewportState.flipY}>
+        <button
+          class="statusbar__section statusbar__mirrored"
+          data-tip="The view is mirrored (the drawing is not) — click to unmirror"
+          aria-label="View mirrored — click to unmirror"
+          onClick={() => clearFlip()}
+        >
+          {viewportState.flipX && viewportState.flipY ? 'Mirrored ⇋⇵' : viewportState.flipX ? 'Mirrored ⇋' : 'Mirrored ⇵'}
+        </button>
+      </Show>
 
       {/* Rotation dial — drag to rotate, click dial (or double-click the label)
           to reset (Ctrl+[ / Ctrl+] · 5) */}

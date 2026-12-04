@@ -23,6 +23,59 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.1',
+    date: '2026-12-04',
+    title: 'Glitch controls',
+    items: [
+      'Glitch now goes from a subtle flicker to a wrecked signal: Amount sets how many bands tear and how far.',
+      'New: Direction (horizontal or vertical tears), Bands, Colour split, and Shuffle for a different set of torn bands.',
+    ],
+  },
+  {
+    version: '0.241.0',
+    date: '2026-12-04',
+    title: 'Mirror canvas',
+    items: [
+      'Flip the view horizontally (Shift+H) or vertically (Shift+V) to check proportions with fresh eyes — also in View ▸ Flip canvas and the Navigator panel.',
+      'Only the view is mirrored: your drawing, saves and exports are untouched, and you can keep painting while flipped. The status bar shows Mirrored until you flip back.',
+    ],
+  },
+  {
+    version: '0.240.4',
+    date: '2026-12-04',
+    title: 'Eyedropper sample size',
+    items: [
+      'The eyedropper now averages a 5×5 square by default, so a dark fleck in a textured paper (khadi, kraft) no longer makes a pick come out darker than the paint.',
+      'Choose Point, 3×3, 5×5 or 11×11 under Sample in the toolbar while the Eyedropper is active.',
+    ],
+  },
+  {
+    version: '0.240.3',
+    date: '2026-12-04',
+    title: 'Sharp zoom with pattern adjustments',
+    items: ['Noise, halftone, screentone, mosaic and crystallize adjustment layers now stay sharp at any zoom, their patterns fixed to the drawing as you pan and zoom.'],
+  },
+  {
+    version: '0.240.2',
+    date: '2026-12-04',
+    title: 'Sharp zoom with knockout',
+    items: ['Layers set to knock out (shallow or deep) no longer switch the drawing to the older, softer rendering when you zoom in.'],
+  },
+  {
+    version: '0.240.1',
+    date: '2026-12-04',
+    title: 'Sharp zoom with colour adjustment layers',
+    items: ['Drawings with colour adjustment layers (levels, curves, hue/saturation, colour balance, invert…), on their own or clipped, now stay sharp at any zoom.'],
+  },
+  {
+    version: '0.240.0',
+    date: '2026-12-04',
+    title: 'Sharp zoom for more drawings',
+    items: [
+      'Drawings with smart filters, vector masks, impasto, metallic layers or manga panels now stay sharp at any zoom too — before, any of them switched the whole drawing to the older, softer rendering.',
+    ],
+  },
+  {
     version: '0.239.9',
     date: '2026-12-04',
     title: 'Sharp zoom with feathered masks',

@@ -2,6 +2,8 @@ import { type Component, createEffect, createMemo, createSignal, on, onCleanup, 
 import ZoomIn from 'lucide-solid/icons/zoom-in';
 import ZoomOut from 'lucide-solid/icons/zoom-out';
 import Maximize from 'lucide-solid/icons/maximize';
+import FlipHorizontal2 from 'lucide-solid/icons/flip-horizontal-2';
+import FlipVertical2 from 'lucide-solid/icons/flip-vertical-2';
 import { documentState } from '../../state/document-store';
 import { pointerReadout } from '../../state/pointer-readout';
 import { requestNavigatorThumbnail } from '../../state/navigator-store';
@@ -168,6 +170,26 @@ export const NavigatorPanelBody: Component<{ docked?: boolean }> = (props) => {
           </button>
           <button class="button button--icon" data-tip="Fit to screen" aria-label="Fit to screen" onClick={() => runAction('zoom-fit')}>
             <Maximize size={15} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': viewportState.flipX === true }}
+            data-tip="Flip canvas horizontally (view only — checks proportions)"
+            aria-label="Flip canvas horizontally"
+            aria-pressed={viewportState.flipX === true}
+            onClick={() => runAction('flip-horizontal')}
+          >
+            <FlipHorizontal2 size={15} />
+          </button>
+          <button
+            class="button button--icon"
+            classList={{ 'is-active': viewportState.flipY === true }}
+            data-tip="Flip canvas vertically (view only)"
+            aria-label="Flip canvas vertically"
+            aria-pressed={viewportState.flipY === true}
+            onClick={() => runAction('flip-vertical')}
+          >
+            <FlipVertical2 size={15} />
           </button>
         </div>
       </div>

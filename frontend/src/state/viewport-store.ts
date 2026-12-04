@@ -10,7 +10,7 @@ import type { Point, Size, ViewportState } from '../utils/coords';
 export const MIN_SCALE = 0.05;
 export const MAX_SCALE = 64;
 
-const initial: ViewportState = { scale: 1, rotation: 0, offsetX: 0, offsetY: 0 };
+const initial: ViewportState = { scale: 1, rotation: 0, offsetX: 0, offsetY: 0, flipX: false, flipY: false };
 
 const [state, setState] = createStore<ViewportState>({ ...initial });
 
@@ -27,7 +27,28 @@ export function restoreViewport(v: ViewportState): void {
     rotation: Number.isFinite(v.rotation) ? v.rotation : 0,
     offsetX: Number.isFinite(v.offsetX) ? v.offsetX : 0,
     offsetY: Number.isFinite(v.offsetY) ? v.offsetY : 0,
+    flipX: v.flipX === true,
+    flipY: v.flipY === true,
   });
+}
+
+/**
+ * Mirror canvas (v0.240.5, Procreate's Flip Canvas): mirror what is on screen
+ * about the view centre, left↔right (`'x'`) or top↔bottom (`'y'`). View only.
+ * Toggling the document-space flip alone would mirror about the document's
+ * own (rotated) axis; negating the rotation and that axis's offset as well
+ * makes it the screen mirror, since diag(−1,1)·R(θ) = R(−θ)·diag(−1,1)
+ * (and likewise for y). Toggling twice restores the view exactly.
+ */
+export function toggleFlip(axis: 'x' | 'y'): void {
+  if (axis === 'x') setState({ flipX: !state.flipX, rotation: -state.rotation || 0, offsetX: -state.offsetX || 0 });
+  else setState({ flipY: !state.flipY, rotation: -state.rotation || 0, offsetY: -state.offsetY || 0 });
+}
+
+/** Undo any mirror, keeping what is centred where it is. */
+export function clearFlip(): void {
+  if (state.flipX) toggleFlip('x');
+  if (state.flipY) toggleFlip('y');
 }
 
 export function panBy(dx: number, dy: number): void {

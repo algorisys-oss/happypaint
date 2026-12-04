@@ -480,7 +480,9 @@ function drawPinnedRulers(ctx: Ctx, vp: ViewportState, view: Size, doc: Size, dp
   ctx.beginPath();
   ctx.rect(t, 0, view.width - t, t);
   ctx.clip();
-  const hx = rulerTicksSpan(toD(t, 0).x, toD(view.width, 0).x, vp.scale, units, dpi);
+  // Mirrored (v0.240.5) the doc range runs the other way along the bar.
+  const hA = toD(t, 0).x, hB = toD(view.width, 0).x;
+  const hx = rulerTicksSpan(Math.min(hA, hB), Math.max(hA, hB), vp.scale, units, dpi);
   ctx.beginPath();
   for (const k of hx) {
     const x = Math.round(toS(k.pos, 0).x) + 0.5; // crisp 1px lines
@@ -496,7 +498,8 @@ function drawPinnedRulers(ctx: Ctx, vp: ViewportState, view: Size, doc: Size, dp
   ctx.beginPath();
   ctx.rect(0, t, t, view.height - t);
   ctx.clip();
-  const vy = rulerTicksSpan(toD(0, t).y, toD(0, view.height).y, vp.scale, units, dpi);
+  const vA = toD(0, t).y, vB = toD(0, view.height).y;
+  const vy = rulerTicksSpan(Math.min(vA, vB), Math.max(vA, vB), vp.scale, units, dpi);
   ctx.beginPath();
   for (const k of vy) {
     const y = Math.round(toS(0, k.pos).y) + 0.5;

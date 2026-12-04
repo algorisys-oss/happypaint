@@ -93,6 +93,7 @@ import { isAboutOpen, openAbout } from '../about-dialog/about-dialog';
 import { isLicenceOpen, openLicence } from '../licence-dialog/licence-dialog';
 import { openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
 import { startTour } from '../onboarding-tour/onboarding-tour';
+import { viewportState } from '../../state/viewport-store';
 import {
   addGradientFillLayer,
   addPatternFillLayer,
@@ -281,6 +282,8 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       action('Rotate canvas left', 'rotate-left'),
       action('Rotate canvas right', 'rotate-right'),
       action('Reset rotation', 'rotate-reset'),
+      action('Flip canvas horizontally', 'flip-horizontal', { checked: viewportState.flipX === true }),
+      action('Flip canvas vertically', 'flip-vertical', { checked: viewportState.flipY === true }),
       SEP,
       item('Grayscale (value check)', () => toggleGrayscale(), { shortcut: key('ctrl+y'), checked: uiState.grayscale }),
       item('Print preview (CMYK proof)', () => toggleSoftProof(), { checked: uiState.softProof }),

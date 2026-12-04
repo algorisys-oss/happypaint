@@ -64,6 +64,8 @@ export type ActionId =
   | 'rotate-left'
   | 'rotate-right'
   | 'rotate-reset'
+  | 'flip-horizontal'
+  | 'flip-vertical'
   | 'toggle-layers-panel'
   | 'toggle-brush-panel'
   | 'toggle-reference'
@@ -175,6 +177,10 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'toggle-smart-guides', label: 'Smart guides (snap shapes to each other)', category: 'View', defaults: ['ctrl+u'] },
   { id: 'toggle-measure', label: 'Measure (distance & angle)', category: 'View', defaults: ['shift+d'] },
   { id: 'rotate-reset', label: 'Reset canvas rotation', category: 'View', defaults: ['5'] },
+  // Mirror canvas (v0.240.5). Krita's M is Rectangle select here, so Shift+H /
+  // Shift+V (horizontal / vertical), both free.
+  { id: 'flip-horizontal', label: 'Flip canvas horizontally (mirror view)', category: 'View', defaults: ['shift+h'] },
+  { id: 'flip-vertical', label: 'Flip canvas vertically (mirror view)', category: 'View', defaults: ['shift+v'] },
   { id: 'toggle-layers-panel', label: 'Layers panel', category: 'View', defaults: ['alt+l'] },
   { id: 'toggle-brush-panel', label: 'Brush settings panel', category: 'View', defaults: ['alt+b'] },
   { id: 'toggle-reference', label: 'Reference window', category: 'View', defaults: ['alt+r'] },

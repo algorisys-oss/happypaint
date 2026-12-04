@@ -53,6 +53,8 @@ export type AdjField = (
       scale: number;
       /** Show the value itself (e.g. 1.25 stops) rather than the slider's integer. */
       display?: 'value';
+      /** What the renderer uses while the param is unset (else 0). */
+      fallback?: (p: AdjustmentParams) => number;
       /** A CSS background for the track (Color Balance's colour ramps). */
       track?: string;
     }
@@ -336,7 +338,21 @@ export const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: A
   {
     kind: 'glitch',
     label: 'Glitch',
-    fields: [{ key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 }],
+    fields: [
+      { key: 'amount', label: 'Amount', min: 0, max: 100, scale: 0.01 },
+      {
+        type: 'select',
+        key: 'glitchDir',
+        label: 'Direction',
+        options: [
+          { value: 'horizontal', label: 'Horizontal' },
+          { value: 'vertical', label: 'Vertical' },
+        ],
+      },
+      { key: 'glitchBands', label: 'Bands', min: 2, max: 96, scale: 1, fallback: () => 24 },
+      { key: 'glitchSplit', label: 'Colour split', min: 0, max: 100, scale: 0.01, fallback: (p) => (p.amount ?? 0) * 0.4 },
+      { key: 'genSeed', label: 'Pattern', min: 1, max: 99, scale: 1, fallback: () => 23 },
+    ],
   },
   {
     kind: 'replace-color',
@@ -791,7 +807,7 @@ export const AdjustmentEditor: Component<{ node: () => LayerMeta }> = (props) =>
                 style={f.track ? { background: f.track } : undefined}
                 min={f.min}
                 max={f.max}
-                value={Math.round(((params()[f.key] as number) ?? 0) / f.scale)}
+                value={Math.round(((params()[f.key] as number | undefined) ?? f.fallback?.(params()) ?? 0) / f.scale)}
                 onPointerDown={begin}
                 onInput={(e) => preview({ [f.key]: Number(e.currentTarget.value) * f.scale })}
                 onChange={commit}

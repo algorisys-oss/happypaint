@@ -33,6 +33,13 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.1](0.241.1.md) — Glitch controls
+- [0.241.0](0.241.0.md) — Mirror canvas
+- [0.240.4](0.240.4.md) — Eyedropper sample size
+- [0.240.3](0.240.3.md) — Sharp zoom with pattern adjustments
+- [0.240.2](0.240.2.md) — Sharp zoom with knockout
+- [0.240.1](0.240.1.md) — Sharp zoom with colour adjustment layers
+- [0.240.0](0.240.0.md) — Sharp zoom for more drawings
 - [0.239.9](0.239.9.md) — Sharp zoom with feathered masks
 - [0.239.8](0.239.8.md) — Restack shapes by touch
 - [0.239.7](0.239.7.md) — Hide and lock single shapes

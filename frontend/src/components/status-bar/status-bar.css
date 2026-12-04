@@ -378,3 +378,16 @@
 .statusbar__workspace select:focus-visible {
   color: var(--fg);
 }
+
+/* Mirror canvas (v0.240.5): the view is mirrored — stand out until undone. */
+.statusbar__mirrored {
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 8px;
+  border: 1px solid var(--accent, #4a8cff);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #4a8cff) 18%, transparent);
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}

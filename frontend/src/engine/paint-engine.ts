@@ -11080,7 +11080,7 @@ export class PaintEngine {
    * relief. Other samplers (adjustment sources, brush capture) still read the
    * unshaded document: they consume pixels, not what the eye sees.
    */
-  pickColor(point: { x: number; y: number }): string | null {
+  pickColor(point: { x: number; y: number }, size = 1): string | null {
     if (this.contextLost) return null;
     const x = Math.floor(point.x);
     const y = Math.floor(point.y);
@@ -11089,24 +11089,31 @@ export class PaintEngine {
     this.compositor.compositeDocument(this.doc, this.scratchFramebuffer, true);
     const gl = this.gl;
     const float = isFloatColor(gl);
-    const px: Uint8Array | Float32Array = float ? new Float32Array(4) : new Uint8Array(4);
+    // Sample size (v0.240.4, Photoshop's "3 by 3 Average" …): the mean of a
+    // square around the point, clipped to the canvas. On a textured paper a
+    // single pixel can land on a fleck (khadi: up to ~16 % darker); the
+    // average is the colour the eye blends there. Weighted by alpha — the
+    // buffer is premultiplied, so summing it and dividing by summed alpha
+    // keeps half-transparent edge pixels from greying the colour.
+    const half = Math.max(0, Math.floor((Math.max(1, Math.round(size)) - 1) / 2));
+    const x0 = Math.max(0, x - half);
+    const y0 = Math.max(0, y - half);
+    const w = Math.min(this.doc.width, x + half + 1) - x0;
+    const h = Math.min(this.doc.height, y + half + 1) - y0;
+    const px: Uint8Array | Float32Array = float ? new Float32Array(4 * w * h) : new Uint8Array(4 * w * h);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratchFramebuffer);
-    gl.readPixels(x, y, 1, 1, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, px);
+    gl.readPixels(x0, y0, w, h, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, px);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-    if (px[3] === 0) return null;
+    const avg = averagePremultiplied(px);
+    if (!avg) return null;
+    const [r, g, b, a] = avg;
     if (float) {
       // Scene-linear: un-premultiply (alpha 0..1), encode linear→sRGB for the hex.
-      const a = px[3];
-      return rgbBytesToHex(
-        linearToSrgb(px[0] / a) * 255,
-        linearToSrgb(px[1] / a) * 255,
-        linearToSrgb(px[2] / a) * 255,
-      );
+      return rgbBytesToHex(linearToSrgb(r / a) * 255, linearToSrgb(g / a) * 255, linearToSrgb(b / a) * 255);
     }
     // 8-bit (sRGB) doc: un-premultiply to straight 0..255 bytes for the hex.
-    const a = px[3] / 255;
-    return rgbBytesToHex(px[0] / a, px[1] / a, px[2] / a);
+    const a01 = a / 255;
+    return rgbBytesToHex(r / a01, g / a01, b / a01);
   }
 
   // ── Display ──
@@ -11335,8 +11342,11 @@ export class PaintEngine {
     if (this.transformState || this.liquifyState || this.adjustState || this.colorDrop || this.smudgeState || this.wetSession) return null;
     if (partialComposite.regionStage !== 'force' && !flattenPaintLayers(this.doc.layers).some((l) => l.visible && isCrispObjectLayer(l))) return null;
     if (!this.compositor.regionEligible(this.doc, stroke)) return null;
-    const v = this.visibleDocRect(viewport, viewSize);
-    if (!v) return null;
+    const seen = this.visibleDocRect(viewport, viewSize);
+    if (!seen) return null;
+    // Grown by what positional adjustments read past the view (v0.240.3).
+    const reach = this.compositor.regionReach(this.doc);
+    const v = reach > 0 ? growRectInDoc(seen, reach, this.doc) : seen;
     const r: RegionStage = { x: v.x, y: v.y, width: v.width, height: v.height, scale, epoch: this.regionEpoch };
     const st = regionStageSize(r);
     const max = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
@@ -12080,4 +12090,25 @@ function isIdentityTransform(t: DocTransform): boolean {
 function isCrispObjectLayer(layer: Layer): boolean {
   if (isTextLayer(layer)) return true;
   return isPathLayer(layer) && (layer.paths ?? []).every(isVectorSpec);
+}
+
+/** `r` grown by `m` doc px on every side, kept inside the document. */
+function growRectInDoc(r: Rect, m: number, doc: Size): Rect {
+  const x = Math.max(0, r.x - m);
+  const y = Math.max(0, r.y - m);
+  return { x, y, width: Math.min(doc.width, r.x + r.width + m) - x, height: Math.min(doc.height, r.y + r.height + m) - y };
+}
+
+/**
+ * Mean of premultiplied RGBA pixels (`px` = n×4), or null when every pixel is
+ * fully transparent. Premultiplied, so the colour of the mean is alpha
+ * weighted: un-premultiplying it gives the colour the pixels show, not one
+ * greyed by transparent ones.
+ */
+export function averagePremultiplied(px: ArrayLike<number>): [number, number, number, number] | null {
+  const n = Math.floor(px.length / 4);
+  let r = 0, g = 0, b = 0, a = 0;
+  for (let i = 0; i < n * 4; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; a += px[i + 3]; }
+  if (n === 0 || a <= 0) return null;
+  return [r / n, g / n, b / n, a / n];
 }

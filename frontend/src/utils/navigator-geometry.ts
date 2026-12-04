@@ -41,8 +41,8 @@ export function viewQuad(vp: ViewportState, view: Size, doc: Size): Point[] {
  * `p` when `offset + R·scale·(p − docCentre) = 0`.
  */
 export function offsetCentring(p: Point, vp: ViewportState, doc: Size): { offsetX: number; offsetY: number } {
-  const dx = (p.x - doc.width / 2) * vp.scale;
-  const dy = (p.y - doc.height / 2) * vp.scale;
+  const dx = (p.x - doc.width / 2) * vp.scale * (vp.flipX ? -1 : 1);
+  const dy = (p.y - doc.height / 2) * vp.scale * (vp.flipY ? -1 : 1);
   const cos = Math.cos(vp.rotation);
   const sin = Math.sin(vp.rotation);
   // `|| 0` turns a -0 into 0 (a centred document has no offset).

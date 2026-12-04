@@ -531,6 +531,36 @@ const Sliders: Component<{ kind: AdjustmentKind }> = (props) => {
           value={Math.round((p().amount ?? 0.5) * 100)}
           onInput={(v) => setAdjustmentParam({ amount: v / 100 })}
         />
+        <div class="adj-row adj-row--type">
+          <span class="adj-row__label">Direction</span>
+          <select
+            aria-label="Glitch direction"
+            value={p().glitchDir ?? 'horizontal'}
+            onChange={(e) => setAdjustmentParam({ glitchDir: e.currentTarget.value as 'horizontal' | 'vertical' })}
+          >
+            <option value="horizontal">Horizontal</option>
+            <option value="vertical">Vertical</option>
+          </select>
+        </div>
+        <Slider
+          label="Bands"
+          min={2}
+          max={96}
+          value={p().glitchBands ?? 24}
+          onInput={(v) => setAdjustmentParam({ glitchBands: v })}
+        />
+        <Slider
+          label="Colour split"
+          min={0}
+          max={100}
+          value={Math.round((p().glitchSplit ?? (p().amount ?? 0.5) * 0.4) * 100)}
+          onInput={(v) => setAdjustmentParam({ glitchSplit: v / 100 })}
+        />
+        <button class="button adj-reroll" aria-label="Shuffle glitch pattern"
+          onClick={() => setAdjustmentParam({ genSeed: Math.floor(Math.random() * 98) + 1 })}>
+          🎲 Shuffle
+        </button>
+        <p class="adj-hint">Amount tears more bands, further. Shuffle picks a different set of bands.</p>
       </Match>
 
       <Match when={props.kind === 'radial-blur'}>

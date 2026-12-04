@@ -480,6 +480,14 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     shortcut: keyFor('rotate-right'),
     keywords: ['turn canvas clockwise'],
   });
+  add('view:flip-horizontal', 'Flip canvas horizontally', 'VIEW', () => void runAction('flip-horizontal'), {
+    shortcut: keyFor('flip-horizontal'),
+    keywords: ['mirror canvas', 'mirror view', 'flip view', 'check proportions'],
+  });
+  add('view:flip-vertical', 'Flip canvas vertically', 'VIEW', () => void runAction('flip-vertical'), {
+    shortcut: keyFor('flip-vertical'),
+    keywords: ['mirror canvas', 'mirror view', 'flip view upside down'],
+  });
   add('view:rotate-reset', 'Reset canvas rotation', 'VIEW', () => void runAction('rotate-reset'), {
     shortcut: keyFor('rotate-reset'),
     keywords: ['straighten canvas', '0 degrees'],

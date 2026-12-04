@@ -294,9 +294,10 @@ import {
   snapRotationDelta,
   snapAbsoluteRotation,
   viewportState,
+  toggleFlip,
   zoomAt,
 } from '../../state/viewport-store';
-import { documentToScreen, screenToDocument } from '../../utils/coords';
+import { documentToScreen, mirrorAngle, screenToDocument } from '../../utils/coords';
 import { addPressureSample, newPressureProfile, pathPressures, type PressureProfile } from '../../engine/stroke/pressure-profile';
 import { holdDragShape, moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
 import { dragShape } from '../../engine/stroke/shape-tool';
@@ -808,6 +809,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       theta = c.moveAngle; // null until the cursor has actually moved
     }
     if (formed) theta = (theta ?? viewportState.rotation) + tipAngle;
+    // Mirror canvas: tilt and a screen-fixed nib are screen angles; seen
+    // through the mirror they land mirrored in the document (v0.240.5).
+    if (theta !== null && src !== 'angle' && (viewportState.flipX || viewportState.flipY)) {
+      theta = mirrorAngle(theta, viewportState);
+    }
 
     if (theta === null && aspect === 1) return base;
     const sc = Math.sqrt(aspect); // major axis along local X (1/sc), minor along Y (sc)
@@ -2556,6 +2562,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           rotation: viewportState.rotation,
           offsetX: viewportState.offsetX,
           offsetY: viewportState.offsetY,
+          ...(viewportState.flipX ? { flipX: true } : {}),
+          ...(viewportState.flipY ? { flipY: true } : {}),
         },
         tool: toolState.tool,
         activeLayerId: documentState.activeLayerId ?? undefined,
@@ -2922,6 +2930,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       void viewportState.rotation;
       void viewportState.offsetX;
       void viewportState.offsetY;
+      void viewportState.flipX; // Mirror canvas: a flip alone can change only these
+      void viewportState.flipY;
       void toolState.tool;
       void brushState.presetId;
       void brushState.size;
@@ -3139,6 +3149,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       void viewportState.rotation;
       void viewportState.offsetX;
       void viewportState.offsetY;
+      void viewportState.flipX; // Mirror canvas: a flip alone can change only these
+      void viewportState.flipY;
       markDirty();
     });
 
@@ -4443,7 +4455,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // The document → screen map of utils/coords.ts, as a canvas transform.
       ctx.translate(v.width / 2 + viewportState.offsetX, v.height / 2 + viewportState.offsetY);
       ctx.rotate(viewportState.rotation);
-      ctx.scale(viewportState.scale, viewportState.scale);
+      ctx.scale(viewportState.scale * (viewportState.flipX ? -1 : 1), viewportState.scale * (viewportState.flipY ? -1 : 1));
       ctx.translate(-doc.width / 2, -doc.height / 2);
       drawVectorSpecs(ctx as unknown as VectorContext, [spec]);
       ctx.restore();
@@ -7764,7 +7776,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // adjustment, which decides where it lands (single target, or one row
         // of a Selective Colour+ stack).
         if (adjustmentsState.sampling) {
-          const hex = engine.pickColor(toDocRaw(e.clientX, e.clientY));
+          const hex = engine.pickColor(toDocRaw(e.clientX, e.clientY), toolState.eyedropperSample);
           if (hex) applySampledColor(hexToRgb01(hex));
           setAdjustmentSampling(false);
           return;
@@ -8903,7 +8915,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const pickAt = (client: { x: number; y: number }) => {
       const local = clientToLocal(client.x, client.y);
       const docPoint = screenToDocument(local, viewportState, viewSize(), docSize());
-      const hex = engine.pickColor(docPoint);
+      const hex = engine.pickColor(docPoint, toolState.eyedropperSample);
       // Capture the pre-pick colour once (start of the hold), then keep it as the
       // loupe's "previous" half for the rest of the drag.
       const previous = loupe ? loupe.previous : currentHex();
@@ -8929,10 +8941,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (!t) return;
           const cos = Math.cos(-viewportState.rotation);
           const sin = Math.sin(-viewportState.rotation);
-          t.dx += (cos * g.dx - sin * g.dy) / viewportState.scale;
-          t.dy += (sin * g.dx + cos * g.dy) / viewportState.scale;
+          const fx = viewportState.flipX ? -1 : 1;
+          const fy = viewportState.flipY ? -1 : 1;
+          t.dx += (fx * (cos * g.dx - sin * g.dy)) / viewportState.scale;
+          t.dy += (fy * (sin * g.dx + cos * g.dy)) / viewportState.scale;
           t.scale = Math.min(20, Math.max(0.05, t.scale * g.scale));
-          t.rotation += g.rotate;
+          // Mirrored on one axis, a clockwise twist on screen is anticlockwise
+          // in the document.
+          t.rotation += fx * fy * g.rotate;
           pushXform();
           return;
         }
@@ -9346,6 +9362,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'rotate-reset':
           resetRotation(viewSize());
+          break;
+        case 'flip-horizontal':
+          toggleFlip('x');
+          break;
+        case 'flip-vertical':
+          toggleFlip('y');
           break;
         case 'toggle-layers-panel':
           toggleLayersPanel();
@@ -10048,7 +10070,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                 // Match the object's own rotation (about its anchor) plus the
                 // viewport's, so editing happens in-place at the text's angle
                 // instead of snapping horizontal over the text below it.
-                transform: `rotate(${viewportState.rotation + ed().baseSpec.rotation}rad)`,
+                // Mirrored: R(view)·F·R(text), as utils/coords.ts maps it (v0.240.5).
+                transform: `rotate(${viewportState.rotation}rad) scale(${viewportState.flipX ? -1 : 1}, ${viewportState.flipY ? -1 : 1}) rotate(${ed().baseSpec.rotation}rad)`,
                 'transform-origin': 'left top',
                 width: ed().baseSpec.boxWidth
                   ? `${ed().baseSpec.boxWidth! * viewportState.scale}px`

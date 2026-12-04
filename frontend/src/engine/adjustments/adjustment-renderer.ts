@@ -310,7 +310,11 @@ export interface AdjustmentParams {
   genWarp?: number;    // domain-warp strength 0..1 (swirl)
   genColorA?: [number, number, number]; // ramp low (straight rgb 0..1)
   genColorB?: [number, number, number]; // ramp high
-  genSeed?: number;    // reproducible seed
+  genSeed?: number;    // reproducible seed (also Glitch's tear pattern; unset = 23 there)
+  // glitch (v0.241.1): tear direction, band count, RGB split 0..1 (unset = 0.4 × amount)
+  glitchDir?: 'horizontal' | 'vertical';
+  glitchBands?: number;
+  glitchSplit?: number;
   // lightning (branching bolt, drawn on a 2D canvas):
   lgtStartX?: number;  // 0..1 doc fraction (bolt starts at top)
   lgtEndX?: number;    // 0..1 doc fraction (bolt ends at bottom)
@@ -635,8 +639,10 @@ export function isIdentity(kind: AdjustmentKind, p: AdjustmentParams): boolean {
     case 'noise':
     case 'bloom':
     case 'chromatic-aberration':
-    case 'glitch':
       return (p.amount ?? 0) <= 0;
+    case 'glitch':
+      // A colour split alone still changes the picture.
+      return (p.amount ?? 0) <= 0 && (p.glitchSplit ?? 0) <= 0;
     case 'halftone':
       return false; // always screens
     case 'radial-blur':
@@ -698,6 +704,17 @@ void main() {
 // sRGB so curves/hue/levels behave exactly as in an 8-bit doc. `toWork` decodes
 // the linear storage value to sRGB on the way in; `fromWork` re-encodes the
 // adjusted value back to linear for storage. No-ops (identity) for 8-bit docs.
+/** What `apply` may need beyond the source: the screentone's DPI and zoom, and
+ *  on a region stage where the stage sits in the document (v0.240.3). */
+export interface AdjustCtx {
+  dpi?: number;
+  viewScale?: number;
+  /** Region stage: the doc px of stage px (0,0), and stage px per doc px. */
+  view?: { x: number; y: number; scale: number };
+  /** The document's size, when the stage is not the document. */
+  docSize?: { width: number; height: number };
+}
+
 const HEAD = `#version 300 es
 precision highp float;
 ${SRGB_GLSL}
@@ -967,7 +984,25 @@ void main() {
   outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
-const NOISE_SRC = `${HEAD}
+/**
+ * Document positions on a region stage (v0.240.3). There the source is the
+ * visible part of the document at screen resolution: stage px (0,0) is doc
+ * px \`u_view.xy\`, and \`u_view.z\` stage px make one doc px. On the
+ * whole-document stage it is (0, 0, 1) and these are the identity. Kinds whose
+ * pattern is anchored to the document (noise grain, mosaic tiles, dot screens,
+ * crystal facets) compute it in doc px so it does not move or rescale with
+ * the view. \`VIEW_UV\` needs \`u_size\` (the stage's size) declared first.
+ */
+const VIEW = `
+uniform vec3 u_view;
+uniform vec2 u_docSize; // the document, doc px
+`;
+const VIEW_UV = `
+vec2 docPx(vec2 uv) { return u_view.xy + uv * u_size / u_view.z; }
+vec2 uvOf(vec2 p) { return (p - u_view.xy) * u_view.z / u_size; }
+`;
+
+const NOISE_SRC = `${HEAD}${VIEW}
 uniform float u_amount; // 0..1
 uniform float u_mono;   // 0 or 1
 uniform float u_seed;
@@ -988,7 +1023,7 @@ void main() {
   vec4 s = texture(u_src, v_uv);
   float a = s.a;
   vec3 rgb = toWork(a > 0.0 ? s.rgb / a : s.rgb);
-  uvec2 px = uvec2(gl_FragCoord.xy);
+  uvec2 px = uvec2(floor(u_view.xy + gl_FragCoord.xy / u_view.z));
   uint seed = uint(u_seed) * 3u;
   vec3 n;
   if (u_mono > 0.5) {
@@ -1276,8 +1311,8 @@ void main() {
 // is ink if it falls inside the dot, else white. `mono` = black ink vs the cell
 // colour. Single pass through runColor.
 const HALFTONE_SRC = `${HEAD}
-uniform vec2 u_size;   // doc px
-uniform float u_scale; // cell size, doc px
+uniform vec2 u_size;   // the stage, px
+uniform float u_scale; // cell size, doc px${VIEW}${VIEW_UV}
 uniform float u_angle; // grid rotation, radians
 uniform float u_color; // 0 = black ink, 1 = keep cell colour
 vec3 straight(vec2 uv) {
@@ -1287,12 +1322,12 @@ vec3 straight(vec2 uv) {
 void main() {
   vec4 s = texture(u_src, v_uv);
   float a = s.a;
-  vec2 px = v_uv * u_size;
+  vec2 px = docPx(v_uv);
   float c = cos(u_angle), sn = sin(u_angle);
   vec2 rp = vec2(c * px.x - sn * px.y, sn * px.x + c * px.y);
   vec2 ccr = (floor(rp / u_scale) + 0.5) * u_scale;
   vec2 cellPx = vec2(c * ccr.x + sn * ccr.y, -sn * ccr.x + c * ccr.y);
-  vec3 cellRgb = straight(cellPx / u_size);
+  vec3 cellRgb = straight(uvOf(cellPx));
   float L = dot(cellRgb, vec3(0.299, 0.587, 0.114));
   float radius = (1.0 - L) * (u_scale * 0.72);
   float dist = length(rp - ccr);
@@ -1321,7 +1356,7 @@ void main() {
  * pixels, told only on screen: EXPORT MUST NEVER FLATTEN, which a test pins.
  */
 const TONE_SRC = `${HEAD}
-uniform vec2 u_size;     // doc px
+uniform vec2 u_size;     // the stage, px${VIEW}${VIEW_UV}
 uniform float u_cell;    // cell size in doc px (= dpi / lpi)
 uniform float u_angle;   // screen rotation, radians
 uniform float u_shape;   // 0 dot, 1 line, 2 cross, 3 sand
@@ -1337,7 +1372,7 @@ float rand(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 
 void main() {
   vec4 s = texture(u_src, v_uv);
-  vec2 px = v_uv * u_size;
+  vec2 px = docPx(v_uv);
 
   // Density: a flat level, a linear ramp, or the luminance of the art underneath
   // ("tonalize"). 0 flat / 1 gradient / 2 luminance.
@@ -1351,7 +1386,7 @@ void main() {
     // along it, so the ramp always spans the page whatever the angle.
     float gc = cos(u_gradAngle), gs = sin(u_gradAngle);
     vec2 dir = vec2(gs, gc); // 0 rad = top→bottom
-    float t = dot(px, dir) / max(dot(abs(dir), u_size), 1.0);
+    float t = dot(px, dir) / max(dot(abs(dir), u_docSize), 1.0);
     level = mix(u_level, u_levelEnd, clamp(t, 0.0, 1.0));
   }
 
@@ -1404,19 +1439,31 @@ void main() {
 
 // Glitch — horizontal band tears + RGB channel split, like a corrupt signal.
 // Deterministic (fixed seed) so replays match.
+// v0.241.1 (field report 2026-12-04: only horizontal, too subtle at 100 %):
+// Amount now sets both how many bands tear (10 % → 70 %) and how far (up to
+// a quarter of the width); Direction, Bands, Colour split and a seed are
+// their own controls. Unset split = 0.4 × amount and unset seed = 23, which
+// is the old colour split and pattern seed, so saved layers keep both.
 const GLITCH_SRC = `${HEAD}
-uniform float u_amount; // 0..1
+uniform float u_amount; // 0..1: share of bands torn and how far
 uniform float u_seed;
+uniform float u_dir;    // 0 = horizontal tears (bands are rows), 1 = vertical
+uniform float u_bands;  // bands across the image
+uniform float u_split;  // 0..1: RGB split, up to 3 % of the width
 float rand(float x) { return fract(sin(x * 12.9898 + u_seed) * 43758.5453); }
 void main() {
-  float band = floor(v_uv.y * 24.0);
-  float r = rand(band);
-  float shift = (r > 0.7 ? (rand(band + 1.0) - 0.5) : 0.0) * u_amount * 0.12;
-  vec2 uv = vec2(fract(v_uv.x + shift), v_uv.y);
-  float ca = u_amount * 0.012 * rand(band + 5.0);
-  vec4 sr = texture(u_src, uv + vec2(ca, 0.0));
+  // Work in "tear space": .y runs across the bands, .x along a tear.
+  vec2 st = u_dir > 0.5 ? v_uv.yx : v_uv;
+  float band = floor(st.y * max(u_bands, 1.0));
+  float torn = u_amount > 0.0 ? 0.1 + 0.6 * u_amount : 0.0;
+  float shift = (rand(band) < torn ? (rand(band + 1.0) - 0.5) * 2.0 : 0.0) * u_amount * 0.25;
+  vec2 ts = vec2(fract(st.x + shift), st.y);
+  vec2 uv = u_dir > 0.5 ? ts.yx : ts;
+  float caAmt = u_split * 0.03 * rand(band + 5.0);
+  vec2 ca = u_dir > 0.5 ? vec2(0.0, caAmt) : vec2(caAmt, 0.0);
+  vec4 sr = texture(u_src, uv + ca);
   vec4 sg = texture(u_src, uv);
-  vec4 sb = texture(u_src, uv - vec2(ca, 0.0));
+  vec4 sb = texture(u_src, uv - ca);
   vec3 cr = toWork(sr.a > 0.0 ? sr.rgb / sr.a : sr.rgb);
   vec3 cg = toWork(sg.a > 0.0 ? sg.rgb / sg.a : sg.rgb);
   vec3 cb = toWork(sb.a > 0.0 ? sb.rgb / sb.a : sb.rgb);
@@ -1553,15 +1600,15 @@ void main() {
 // that, 64 spread samples of a tile read as its mean.
 const MOSAIC_SRC = `${HEAD}
 uniform vec2 u_size;
-uniform float u_cell; // doc px
+uniform float u_cell; // doc px${VIEW}${VIEW_UV}
 void main() {
   vec4 s = texture(u_src, v_uv);
-  vec2 origin = floor(v_uv * u_size / u_cell) * u_cell;
+  vec2 origin = floor(docPx(v_uv) / u_cell) * u_cell;
   vec4 sum = vec4(0.0);
   for (int y = 0; y < 8; y++) {
     for (int x = 0; x < 8; x++) {
       vec2 p = origin + (vec2(float(x), float(y)) + 0.5) * (u_cell / 8.0);
-      sum += texture(u_src, min(p, u_size - 0.5) / u_size);
+      sum += texture(u_src, uvOf(min(p, u_docSize - 0.5)));
     }
   }
   outColor = mix(s, sum / 64.0, keepAt());
@@ -1573,17 +1620,17 @@ void main() {
 const CRYSTALLIZE_SRC = `${HEAD}
 uniform vec2 u_size;
 uniform float u_cell; // doc px
-uniform float u_seed;
+uniform float u_seed;${VIEW}${VIEW_UV}
 vec2 hash2(vec2 p) {
   p += u_seed * 17.0;
   vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.xx + p3.yz) * p3.zy);
 }
-vec4 at(vec2 px) { return texture(u_src, px / u_size); }
+vec4 at(vec2 px) { return texture(u_src, uvOf(px)); }
 void main() {
   vec4 s = texture(u_src, v_uv);
-  vec2 g = v_uv * u_size / u_cell;
+  vec2 g = docPx(v_uv) / u_cell;
   vec2 cell = floor(g);
   float best = 1e9;
   vec2 site = g;
@@ -2218,7 +2265,7 @@ export class AdjustmentRenderer {
      * and disables the preview's moiré flattening, because that deliberately
      * misreports the dots as flat grey. Export must always leave it 0.
      */
-    ctx?: { dpi?: number; viewScale?: number },
+    ctx?: AdjustCtx,
   ): void {
     const gl = this.gl;
     // A kind from a newer version's file: output nothing. Transparent reads as
@@ -2313,7 +2360,7 @@ export class AdjustmentRenderer {
     dstFbo: WebGLFramebuffer,
     doc: Size,
     mask: WebGLTexture | null,
-    ctx?: { dpi?: number; viewScale?: number },
+    ctx?: AdjustCtx,
   ): void {
     const gl = this.gl;
     const program = this.programs[kind];
@@ -2451,11 +2498,19 @@ export class AdjustmentRenderer {
       const ink = params.target ?? [0, 0, 0];
       gl.uniform3f(u('u_ink'), ink[0], ink[1], ink[2]);
     } else if (kind === 'glitch') {
-      gl.uniform1f(u('u_amount'), params.amount ?? 0);
-      gl.uniform1f(u('u_seed'), 23.0);
+      const amount = params.amount ?? 0;
+      gl.uniform1f(u('u_amount'), amount);
+      gl.uniform1f(u('u_seed'), params.genSeed ?? 23);
+      gl.uniform1f(u('u_dir'), params.glitchDir === 'vertical' ? 1 : 0);
+      gl.uniform1f(u('u_bands'), Math.max(2, Math.min(200, params.glitchBands ?? 24)));
+      gl.uniform1f(u('u_split'), Math.max(0, Math.min(1, params.glitchSplit ?? amount * 0.4)));
     } else {
       this.distortUniforms(kind, params, doc, u);
     }
+    // Where the stage sits in the document (kinds that use positions; v0.240.3).
+    const view = ctx?.view;
+    gl.uniform3f(u('u_view'), view?.x ?? 0, view?.y ?? 0, view?.scale ?? 1);
+    gl.uniform2f(u('u_docSize'), ctx?.docSize?.width ?? doc.width, ctx?.docSize?.height ?? doc.height);
     // Scene-linear docs: run the colour op in perceptual sRGB so it matches 8-bit.
     gl.uniform1f(u('u_linear'), isFloatColor(gl) ? 1 : 0);
     this.drawTo(dstFbo, doc);

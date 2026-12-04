@@ -59,6 +59,8 @@ const [state, setState] = createStore<{
   /** Grow the fill outward by N px so it tucks under anti-aliased edges (closes
    *  the 1px halo at a brushed outline). Applies to Fill + ColorDrop. */
   fillGrow: number;
+  /** Eyedropper sample size: 1 = one pixel, else the mean of an n×n square. */
+  eyedropperSample: EyedropperSample;
   /** Fill deposits a SCREENTONE layer instead of colour (docs/manga-spec.md P2).
    *  The tone bucket is the most-used manga action, and it is a bucket fill in
    *  every way that matters — same click, same tolerance, same grow — so it
@@ -172,6 +174,9 @@ const [state, setState] = createStore<{
   tool: 'brush',
   fillTolerance: 0.15,
   fillGrow: 1,
+  // 5×5: a single pixel on a textured paper can land on a fleck (field report
+  // 2026-12-04, khadi picked darker than the paint).
+  eyedropperSample: 5,
   fillTone: false,
   fillWash: false,
   wash: { water: 0.6, pigment: 0.7, grade: 0, soft: 0.2, speed: 0.5, sampleAll: true, waterOnly: false },
@@ -380,6 +385,14 @@ export function washFillOptions(): {
     soft: w.soft * 24,
     speed: 2 * Math.pow(25, w.speed),
   };
+}
+
+/** Eyedropper sample sizes, Photoshop's: point, 3×3, 5×5, 11×11 average. */
+export type EyedropperSample = 1 | 3 | 5 | 11;
+export const EYEDROPPER_SAMPLES: readonly EyedropperSample[] = [1, 3, 5, 11];
+
+export function setEyedropperSample(n: EyedropperSample): void {
+  if (EYEDROPPER_SAMPLES.includes(n)) setState('eyedropperSample', n);
 }
 
 export function toggleFillShapeMode(on?: boolean): void {

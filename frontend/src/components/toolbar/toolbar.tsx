@@ -257,8 +257,9 @@ import {
   toggleTransformFromCenter,
   toggleTransformUniform,
   toolState,
+  setEyedropperSample,
 } from '../../state/tool-store';
-import type { GradientOutput, LiquifyMode } from '../../state/tool-store';
+import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { MAX_SIDES, MIN_SIDES } from '../../engine/stroke/shape-tool';
 import {
   combosFor,
@@ -3092,6 +3093,22 @@ const Toolbar: Component<{
                     <SlidersHorizontal size={ICON_SIZE} />
                   </button>
                 </div>
+              </Show>
+
+              <Show when={toolState.tool === 'eyedropper'}>
+                <label class="toolbar__control" data-tip="Pick one pixel, or the average of a square around it (steadier on textured paper)">
+                  Sample
+                  <select
+                    value={String(toolState.eyedropperSample)}
+                    onChange={(e) => setEyedropperSample(Number(e.currentTarget.value) as EyedropperSample)}
+                    aria-label="Eyedropper sample size"
+                  >
+                    <option value="1">Point</option>
+                    <option value="3">3×3 average</option>
+                    <option value="5">5×5 average</option>
+                    <option value="11">11×11 average</option>
+                  </select>
+                </label>
               </Show>
 
               <Show when={toolState.tool === 'fill'}>

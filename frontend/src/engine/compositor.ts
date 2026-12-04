@@ -1,6 +1,6 @@
 import { blendIfIsOff, FULL_RANGE, type BlendIf } from './look-meta';
 import { rasterizeVectorMask, vectorMaskActive } from './vector-mask';
-import type { AdjustmentRenderer } from './adjustments/adjustment-renderer';
+import type { AdjustCtx, AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
 import { ENGINE_DEFAULT_DPI } from './document';
 import { isFillKind, readsBackdrop } from './adjustments/adjustment-renderer';
@@ -122,13 +122,32 @@ uniform sampler2D u_cur;   // the target so far (backdrop copy)
 uniform sampler2D u_bg;    // what the hole reveals
 uniform float u_hasBg;
 uniform float u_opacity;
+// Region stage (v0.240.2): which inputs are stage-sized, read at the
+// fragment's own pixel (x: cov, y: cur, z: bg) — the rest at document uv.
+uniform vec3 u_stageIn;
+uniform vec2 u_stageSize;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
-  float k = texture(u_cov, v_uv).a * u_opacity;
-  vec4 bg = u_hasBg > 0.5 ? texture(u_bg, v_uv) : vec4(0.0);
-  outColor = mix(texture(u_cur, v_uv), bg, k);
+  vec2 suv = gl_FragCoord.xy / max(u_stageSize, vec2(1.0));
+  float k = texture(u_cov, u_stageIn.x > 0.5 ? suv : v_uv).a * u_opacity;
+  vec4 bg = u_hasBg > 0.5 ? texture(u_bg, u_stageIn.z > 0.5 ? suv : v_uv) : vec4(0.0);
+  outColor = mix(texture(u_cur, u_stageIn.y > 0.5 ? suv : v_uv), bg, k);
 }`;
+
+/** Adjustment kinds whose result at a pixel depends on that pixel alone:
+ *  safe on a region stage as they are (v0.240.1). */
+const REGION_POINTWISE_KINDS: ReadonlySet<string> = new Set([
+  'brightness-contrast', 'hue-saturation', 'color-balance', 'gradient-map', 'color-to-alpha',
+  'replace-color', 'selective-color', 'exposure', 'vibrance', 'photo-filter', 'color-lookup',
+  'cmyk-selective-color', 'channel-mixer', 'black-white', 'threshold', 'posterize', 'levels',
+  'curves', 'invert', 'solid-fill',
+]);
+
+/** Adjustment kinds anchored to document positions (grain, tiles, dot screens,
+ *  facets): on a region stage their shaders work in doc px through `u_view`,
+ *  and the stage reaches past the view by `regionReach` (v0.240.3). */
+const REGION_POSITIONAL_KINDS: ReadonlySet<string> = new Set(['noise', 'halftone', 'tone', 'mosaic', 'crystallize']);
 
 const CLIP_ADJUST_FRAGMENT_SRC = `#version 300 es
 precision highp float;
@@ -140,11 +159,16 @@ uniform float u_hasMask;
 uniform float u_hasVmask;
 uniform float u_density;
 uniform float u_opacity;
+// Region stage (v0.240.1): base and adjusted are stage-sized there, read at
+// the fragment's own pixel (x: base, y: adjusted; zw: the stage size); the
+// masks are the document's, read at document uv.
+uniform vec4 u_stage;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
-  vec4 f = texture(u_base, v_uv);
-  vec4 a = texture(u_adj, v_uv);
+  vec2 suv = gl_FragCoord.xy / max(u_stage.zw, vec2(1.0));
+  vec4 f = texture(u_base, u_stage.x > 0.5 ? suv : v_uv);
+  vec4 a = texture(u_adj, u_stage.y > 0.5 ? suv : v_uv);
   float k = u_opacity * (u_hasMask > 0.5 ? 1.0 - u_density * (1.0 - texture(u_mask, v_uv).r) : 1.0)
     * (u_hasVmask > 0.5 ? texture(u_vmask, v_uv).r : 1.0);
   vec3 fc = f.a > 0.0 ? f.rgb / f.a : vec3(0.0);
@@ -1154,6 +1178,8 @@ export class Compositor {
       this.regionStageSize = { width: renderDoc.width, height: renderDoc.height };
       this.regionKey = regionKeyOf(region!);
     }
+    this.regionView = region ? { x: region.x, y: region.y, scale: region.scale } : null;
+    this.regionDocSize = { width: doc.width, height: doc.height };
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.enable(gl.BLEND);
@@ -1546,6 +1572,42 @@ export class Compositor {
   private regionComposite = false;
   /** The region stage's size (stage px). */
   private regionStageSize: Size = { width: 1, height: 1 };
+  /** The region stage's place in the document (doc px of stage px 0,0; scale). */
+  private regionView: { x: number; y: number; scale: number } | null = null;
+  private regionDocSize: Size = { width: 1, height: 1 };
+
+  /** Context for the adjustment renderer: the screentone's DPI and zoom, and
+   *  on a region stage where it sits in the document. */
+  private adjustCtx(): AdjustCtx {
+    const ctx: AdjustCtx = { dpi: this.adjustDpi, viewScale: this.toneViewScale };
+    if (this.regionComposite && this.regionView) {
+      ctx.view = this.regionView;
+      ctx.docSize = this.regionDocSize;
+    }
+    return ctx;
+  }
+
+  /**
+   * How far past the view (doc px) the region stage must reach so that the
+   * positional adjustment kinds read real pixels at the screen's edge: a
+   * mosaic tile, a halftone cell's centre, a crystal's site (v0.240.3).
+   */
+  regionReach(doc: PaintDocument): number {
+    let reach = 0;
+    const walk = (nodes: LayerNode[]): void => {
+      for (const n of nodes) {
+        if (!n.visible) continue;
+        if (isGroup(n)) { walk(n.children); continue; }
+        if (!isAdjustmentLayer(n)) continue;
+        const cell = Math.max(2, n.adjustmentParams?.cellSize ?? (n.adjustmentKind === 'halftone' ? 6 : 16));
+        if (n.adjustmentKind === 'mosaic') reach = Math.max(reach, cell);
+        else if (n.adjustmentKind === 'halftone') reach = Math.max(reach, cell);
+        else if (n.adjustmentKind === 'crystallize') reach = Math.max(reach, cell * 2.5);
+      }
+    };
+    walk(doc.layers);
+    return reach > 0 ? Math.ceil(reach) + 2 : 0;
+  }
   /** Identifies the current region and scale (matches Layer.regionDisplay.key). */
   private regionKey = '';
   /** Region display textures (stage-sized), registered by the engine. */
@@ -1562,24 +1624,24 @@ export class Compositor {
    * exactly as before. Widen this as more passes learn the region.
    */
   regionEligible(doc: PaintDocument, _stroke?: ActiveStrokeState): boolean {
-    if (this.animPreview || this.heights) return false;
+    // Animation preview (pegs in document px via docPxFor), impasto heights
+    // and metallic (the relief pass), manga panels (a document-sized mask),
+    // smart filters and feathered / vector masks (built at document size)
+    // are region-aware since v0.240.0.
     const ok = (nodes: LayerNode[]): boolean =>
       nodes.every((n) => {
         if (!n.visible) return true;
         if (isGroup(n)) {
-          if (hasActiveStyles(n.styles) || this.panels?.(n.id)) return false;
-          const g = n as unknown as { maskTexture?: unknown; vectorMask?: unknown };
-          if (g.maskTexture || g.vectorMask) return false;
+          if (hasActiveStyles(n.styles)) return false;
           return ok(n.children);
         }
-        // Clipping and inherit-alpha draw through the main program; clipped
-        // adjustment layers (their own shader) and knockout do not yet.
-        if (isAdjustmentLayer(n) || n.knockout) return false;
-        // Raster masks yes, feathered ones too (blurred at document size,
-        // v0.239.9); a vector mask rasterizes at the render size: not yet.
-        if (vectorMaskActive(n.vectorMask)) return false;
-        if (this.styledLayer(n) || activeFilters(n).length > 0) return false;
-        if ((n.metallic ?? 0) > 0) return false;
+        // Adjustment layers: the per-pixel kinds (v0.240.1) — what they do to
+        // a pixel depends on that pixel alone. Kinds that use positions or
+        // distances (blurs, noise, generators, distortions…) not yet.
+        if (isAdjustmentLayer(n) && !REGION_POINTWISE_KINDS.has(n.adjustmentKind!) && !REGION_POSITIONAL_KINDS.has(n.adjustmentKind!)) return false;
+        if (this.styledLayer(n)) return false;
+        // Smart filters run at document size; any other filter kind: not yet.
+        if (activeFilters(n).some((f) => !isSmartFilterKind(f.kind))) return false;
         return true;
       });
     return ok(doc.layers);
@@ -1588,6 +1650,7 @@ export class Compositor {
   /** A stage-sized texture: one of ours (the stage, scratches, group slots) or a region display. */
   private isStageTexture(t: WebGLTexture): boolean {
     if (t === this.stageTexture || this.regionTextures.has(t)) return true;
+    if (t === this.reliefTexture) return true; // the relief / metallic pass renders at the stage's size
     if (this.groupScratch.some((g) => g.tex === t)) return true;
     return Object.values(this.scratch).some((l) => l.peek()?.texture === t);
   }
@@ -1597,7 +1660,9 @@ export class Compositor {
   /** Size to divide document-pixel positions by: the render size passed
    *  around a composite is the stage's, not the document's, at ss ≠ 1. */
   private docPxFor(doc: Size): Size {
-    return this.currentSS === 1 ? doc : this.docPx;
+    // A region stage renders part of the document: its size is not the
+    // document's either (v0.240.0).
+    return this.currentSS === 1 && !this.regionComposite ? doc : this.docPx;
   }
 
   /** A layer's texture to sample — the supersampled display texture only when
@@ -1811,8 +1876,11 @@ export class Compositor {
   }
 
   /** The layer's pixels with its enabled smart filters applied, cached. */
-  private filteredTex(layer: Layer, doc: Size): WebGLTexture {
+  private filteredTex(layer: Layer, renderSize: Size): WebGLTexture {
     const gl = this.gl;
+    // The filters run over the whole layer: at the document's size on a
+    // region stage, read at document positions (v0.240.0).
+    const doc = this.regionComposite ? this.docPx : renderSize;
     const filters = activeFilters(layer).filter((f) => isSmartFilterKind(f.kind));
     if (!filters.length || !this.adjust) return this.layerTex(layer);
     const key = `${doc.width}x${doc.height}|${JSON.stringify(filters)}`;
@@ -1848,7 +1916,7 @@ export class Compositor {
       this.adjust!.apply(
         f.kind, f.params,
         src, toCache ? cache.framebuffer : scratch.framebuffer, doc, null,
-        { dpi: this.adjustDpi, viewScale: this.toneViewScale },
+        this.adjustCtx(),
       );
       src = toCache ? cache.texture : scratch.texture;
     }));
@@ -1938,7 +2006,8 @@ export class Compositor {
     gl.uniform2f(this.uHeightTexel, h ? 1 / h.width : 1, h ? 1 / h.height : 1);
     gl.uniform1f(this.uMetallic, metallic);
     gl.uniform2f(this.uLightRot, Math.cos(this.viewRotation), Math.sin(this.viewRotation));
-    gl.uniform2f(this.uMetalDoc, doc.width, doc.height);
+    const metalDoc = this.regionComposite ? this.docPx : doc; // flakes are fixed to the document
+    gl.uniform2f(this.uMetalDoc, metalDoc.width, metalDoc.height);
     this.drawQuad(base, this.docMatrix, 1);
     gl.uniform1f(this.uRelief, 0);
     gl.uniform1f(this.uMetallic, 0);
@@ -1970,10 +2039,14 @@ export class Compositor {
    * zoomed in. Cached per layer; re-drawn only when the paths or the size
    * change. Null when the layer has none (or it is switched off).
    */
-  private vectorMaskTex(layer: Layer, doc: Size): WebGLTexture | null {
+  private vectorMaskTex(layer: Layer, renderSize: Size): WebGLTexture | null {
     const spec = layer.vectorMask;
     if (!vectorMaskActive(spec)) return null;
     const gl = this.gl;
+    // On a region stage: rasterized at the document's size, read at document
+    // positions (v0.240.0; rasterizing just the view at screen resolution,
+    // for a sharper edge zoomed in, is a later step).
+    const doc = this.regionComposite ? this.docPx : renderSize;
     const key = `${doc.width}x${doc.height}|${this.currentSS}|${JSON.stringify(spec)}`;
     let c = this.vectorMaskCache.get(layer.id);
     if (c && c.key === key) return c.texture;
@@ -2593,6 +2666,14 @@ export class Compositor {
     gl.uniformMatrix3fv(this.uKnockoutMatrix, false, target.matrix);
     gl.uniform1f(this.uKnockoutHasBg, bg ? 1 : 0);
     gl.uniform1f(this.uKnockoutOpacity, opacity);
+    const on = this.regionComposite;
+    gl.uniform3f(
+      gl.getUniformLocation(this.knockoutProgram, 'u_stageIn'),
+      on && this.isStageTexture(cov) ? 1 : 0,
+      on && this.backdropTexture && this.isStageTexture(this.backdropTexture) ? 1 : 0,
+      on && bg && this.isStageTexture(bg) ? 1 : 0,
+    );
+    gl.uniform2f(gl.getUniformLocation(this.knockoutProgram, 'u_stageSize'), this.regionStageSize.width, this.regionStageSize.height);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, bg);
     gl.activeTexture(gl.TEXTURE1);
@@ -2638,7 +2719,7 @@ export class Compositor {
     this.adjust.apply(
       layer.adjustmentKind, params,
       this.backdropTexture!, this.contentFramebuffer!, doc, null,
-      { dpi: this.adjustDpi, viewScale: this.toneViewScale },
+      this.adjustCtx(),
     );
     // Restore our quad VAO, mask the adjusted result (if the layer has a mask),
     // then composite it over the original.
@@ -3122,12 +3203,20 @@ export class Compositor {
           this.adjust.apply(
             layer.adjustmentKind, clipParams,
             this.backdropTexture!, this.contentFramebuffer!, doc, null,
-            { dpi: this.adjustDpi, viewScale: this.toneViewScale },
+            this.adjustCtx(),
           );
           gl.bindVertexArray(this.vao);
           const mask = this.hasMaskPixels(layer) && layer.maskEnabled !== false ? this.lookMask(layer, doc) : null;
           const vmask = this.vectorMaskTex(layer, doc);
           gl.useProgram(this.clipAdjustProgram);
+          const onStage = this.regionComposite;
+          gl.uniform4f(
+            gl.getUniformLocation(this.clipAdjustProgram, 'u_stage'),
+            onStage && this.isStageTexture(this.backdropTexture!) ? 1 : 0,
+            onStage && this.isStageTexture(this.contentTexture!) ? 1 : 0,
+            this.regionStageSize.width,
+            this.regionStageSize.height,
+          );
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_hasVmask'), vmask ? 1 : 0);
           gl.activeTexture(gl.TEXTURE3);
           gl.bindTexture(gl.TEXTURE_2D, vmask);
@@ -3876,9 +3965,14 @@ function unitQuadToClipMatrix(
   const cos = Math.cos(vp.rotation);
   const sin = Math.sin(vp.rotation);
   const s = vp.scale;
-  const { width: dw, height: dh } = doc;
+  // Mirror canvas: F = diag(fx, fy) on the document side (utils/coords.ts).
+  const fx = vp.flipX ? -1 : 1;
+  const fy = vp.flipY ? -1 : 1;
+  const dw = doc.width * fx;
+  const dh = doc.height * fy;
 
-  // screen = center + offset + R·s·(docPoint − docCenter), docPoint = (u·dw, v·dh)
+  // screen = center + offset + R·s·F·(docPoint − docCenter), docPoint = (u·W, v·H);
+  // with dw = fx·W, dh = fy·H that is R·s·(u·dw − dw/2, v·dh − dh/2).
   const a = s * cos * dw;
   const b = -s * sin * dh;
   const tx = view.width / 2 + vp.offsetX - s * (cos * (dw / 2) - sin * (dh / 2));
