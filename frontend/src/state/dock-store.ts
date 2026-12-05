@@ -90,6 +90,11 @@ export interface Layout {
    * arrive folded in a dock, and the reverse.
    */
   floatCollapsed: Record<DockPanelId, boolean>;
+  /**
+   * Pinned panels (v0.241.12, tester request): fixed where they are — no
+   * drag, dock, undock or resize — until unpinned. Fold and close still work.
+   */
+  pinned: Record<DockPanelId, boolean>;
   /** Open/visible flags so docked/floating panels survive a reload. */
   open: Record<DockPanelId, boolean>;
   /** The main tool strip pinned to an edge as a rail (null = floating). */
@@ -152,6 +157,7 @@ const DEFAULTS: Layout = {
   weights: { layers: 1, brush: 1, library: 1, reference: 1, color: 1, palettes: 1, align: 1, properties: 1, text: 1, navigator: 1, history: 1 },
   collapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
   floatCollapsed: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
+  pinned: { layers: false, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
   open: { layers: true, brush: false, library: false, reference: false, color: false, palettes: false, align: false, properties: false, text: false, navigator: false, history: false },
   toolsDock: 'left', // pinned as a rail by default (2026-10-10); null = floating
   tabbed: { left: false, right: false },
@@ -218,6 +224,10 @@ export function parseLayout(raw: string | null): Layout {
     const col = obj['collapsed'] as Record<DockPanelId, boolean> | undefined;
     if (col && typeof col === 'object') {
       for (const id of ids) if (typeof col[id] === 'boolean') out.collapsed[id] = col[id];
+    }
+    const pin = obj['pinned'] as Record<DockPanelId, boolean> | undefined;
+    if (pin && typeof pin === 'object') {
+      for (const id of ids) if (typeof pin[id] === 'boolean') out.pinned[id] = pin[id];
     }
     const fcol = obj['floatCollapsed'] as Record<DockPanelId, boolean> | undefined;
     if (fcol && typeof fcol === 'object') {
@@ -564,6 +574,22 @@ export function toggleDockCollapsed(id: DockPanelId): void {
 }
 
 /** Is this floating panel folded to its title bar? */
+/** Is the panel pinned in place (v0.241.12)? */
+export function isPanelPinned(id: DockPanelId): boolean {
+  return !!layout.pinned?.[id];
+}
+
+/** Pin or unpin a panel (remembered with the layout). */
+export function togglePanelPinned(id: DockPanelId): void {
+  setLayout('pinned', id, !layout.pinned[id]);
+  persist();
+}
+
+/** Is any panel of floating group `gid` pinned? Then the group stays put. */
+export function isGroupPinned(gid: string): boolean {
+  return (layout.groups[gid]?.members ?? []).some((id) => isPanelPinned(id));
+}
+
 export function isFloatCollapsed(id: DockPanelId): boolean {
   return layout.floatCollapsed[id];
 }

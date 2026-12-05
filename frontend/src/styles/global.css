@@ -6474,3 +6474,11 @@ select.toolbar__fill-select {
   width: 100%;
   accent-color: var(--accent);
 }
+
+/* Pinned panels (v0.241.12): no resize grips, and the pin reads as on. */
+.panel--pinned .float-resize {
+  display: none;
+}
+.panel-title__pin.is-active {
+  color: var(--accent, #4a8cff);
+}

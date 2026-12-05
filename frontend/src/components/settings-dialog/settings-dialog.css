@@ -296,3 +296,22 @@
   align-items: center;
   gap: 0.4rem;
 }
+
+/* Search (v0.241.12). */
+.settings__search {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 0 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  background: var(--surface-2, transparent);
+  color: inherit;
+  font: inherit;
+}
+.settings__group[hidden],
+.settings__row[hidden],
+.settings__cat[hidden],
+.settings__hint[hidden] {
+  display: none;
+}

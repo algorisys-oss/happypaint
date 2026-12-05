@@ -162,6 +162,14 @@ export interface AdjustmentParams {
   contrast?: number; // -1..1
   hue?: number; // -180..180 (degrees)
   saturation?: number; // -1..1
+  /**
+   * Hue/Saturation's Brightness math (v0.241.12). true: Photoshop's
+   * Lightness — toward white above 0, toward black below. Absent: the math
+   * every layer saved before used (the HSV value scaled, clipped at 1), kept
+   * so an update never changes how an existing drawing looks. New layers and
+   * PSD imports get 'mix'; the panel offers to move an old layer over.
+   */
+  hsMixLight?: boolean;
   // curves — `curve` is the composite (RGB/value) curve applied to every
   // channel; the optional per-channel curves apply after it (Photoshop-style:
   // out_c = curveC(curve(value))). Absent channel curves are identity.
@@ -401,7 +409,7 @@ export function defaultParams(kind: AdjustmentKind): AdjustmentParams {
     case 'brightness-contrast':
       return { brightness: 0, contrast: 0 };
     case 'hue-saturation':
-      return { hue: 0, saturation: 0, brightness: 0 };
+      return { hue: 0, saturation: 0, brightness: 0, hsMixLight: true };
     case 'black-white':
       // Photoshop's Default preset; the tint is its default sepia.
       return { amount: 1, ...BW_DEFAULT_WEIGHTS, bwTint: false, bwTintColor: [225 / 255, 211 / 255, 179 / 255] };
@@ -830,6 +838,7 @@ const HUE_SAT_SRC = `${HEAD}
 uniform float u_hue;        // fraction of a turn
 uniform float u_saturation; // -1..1
 uniform float u_value;      // -1..1
+uniform float u_mixLight;   // 1: Photoshop lightness (v0.241.12); 0: legacy HSV value
 vec3 rgb2hsv(vec3 c) {
   vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
   vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
@@ -849,8 +858,19 @@ void main() {
   vec3 hsv = rgb2hsv(clamp(rgb, 0.0, 1.0));
   hsv.x = fract(hsv.x + u_hue);
   hsv.y = clamp(hsv.y * (1.0 + u_saturation), 0.0, 1.0);
-  hsv.z = clamp(hsv.z * (1.0 + u_value), 0.0, 1.0);
-  vec3 o = hsv2rgb(hsv);
+  vec3 o;
+  if (u_mixLight > 0.5) {
+    // Lightness, Photoshop's (v0.241.12): toward white above 0, toward black
+    // below. The legacy math (below) clipped at 1, so a pure colour or white
+    // could not get any lighter (tester report 2026-12-05); PSD files
+    // already map this slider to Photoshop's Lightness.
+    o = hsv2rgb(hsv);
+    o = u_value >= 0.0 ? mix(o, vec3(1.0), u_value) : o * (1.0 + u_value);
+  } else {
+    // Legacy (layers saved before v0.241.12 keep their look).
+    hsv.z = clamp(hsv.z * (1.0 + u_value), 0.0, 1.0);
+    o = hsv2rgb(hsv);
+  }
   outColor = mix(s, vec4(fromWork(o) * a, a), keepAt());
 }`;
 
@@ -2416,6 +2436,7 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_hue'), (params.hue ?? 0) / 360);
       gl.uniform1f(u('u_saturation'), params.saturation ?? 0);
       gl.uniform1f(u('u_value'), params.brightness ?? 0);
+      gl.uniform1f(u('u_mixLight'), params.hsMixLight ? 1 : 0);
     } else if (kind === 'color-balance') {
       gl.uniform3f(u('u_sh'), params.cbShadowCR ?? 0, params.cbShadowMG ?? 0, params.cbShadowYB ?? 0);
       gl.uniform3f(u('u_mid'), params.cyanRed ?? 0, params.magentaGreen ?? 0, params.yellowBlue ?? 0);

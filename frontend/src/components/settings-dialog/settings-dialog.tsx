@@ -1,4 +1,4 @@
-import { type Component, For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { type Component, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { canScaleUi, UI_SCALES } from '../../utils/ui-scale';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { toggleSettings } from '../../state/ui-store';
@@ -54,6 +54,39 @@ const mb = (bytes: number) => Math.round(bytes / (1024 * 1024));
 
 const SettingsDialog: Component = () => {
   const [capturing, setCapturing] = createSignal<ActionId | null>(null);
+  /**
+   * Search (v0.241.12, tester request): filter the rows as you type — by a
+   * setting's name or description, a shortcut's action or keys. A group whose
+   * title matches shows whole; groups and shortcut categories left empty
+   * hide. On the DOM, so every row (the pen-pressure pad included) is
+   * searchable without each needing its own keywords.
+   */
+  const [query, setQuery] = createSignal('');
+  let dialogEl: HTMLDivElement | undefined;
+  const [noMatch, setNoMatch] = createSignal(false);
+  createEffect(() => {
+    const q = query().trim().toLowerCase();
+    const root = dialogEl;
+    if (!root) return;
+    let any = false;
+    for (const group of Array.from(root.querySelectorAll<HTMLElement>('.settings__group'))) {
+      const title = group.querySelector('.settings__group-title')?.textContent?.toLowerCase() ?? '';
+      const whole = !q || title.includes(q);
+      let shown = 0;
+      for (const row of Array.from(group.querySelectorAll<HTMLElement>('.settings__row'))) {
+        const hit = whole || (row.textContent ?? '').toLowerCase().includes(q);
+        row.hidden = !hit;
+        if (hit) shown++;
+      }
+      for (const cat of Array.from(group.querySelectorAll<HTMLElement>('.settings__cat'))) {
+        cat.hidden = !cat.querySelector('.settings__row:not([hidden])');
+      }
+      for (const hint of Array.from(group.querySelectorAll<HTMLElement>('.settings__hint'))) hint.hidden = !!q && !whole;
+      group.hidden = shown === 0;
+      if (shown) any = true;
+    }
+    setNoMatch(!!q && !any);
+  });
 
   // Combos bound to more than one action — flagged so the user can fix clashes.
   const duplicates = createMemo(() => {
@@ -70,7 +103,10 @@ const SettingsDialog: Component = () => {
     if (!id) {
       if (e.key === 'Escape') {
         e.preventDefault();
-        toggleSettings(false);
+        // A search in progress: Esc clears it first (v0.241.12); the next
+        // Esc closes the dialog.
+        if (query()) setQuery('');
+        else toggleSettings(false);
       }
       // The canvas keyboard handler stands down while this dialog is open, so
       // the Settings chord has to close it from here — otherwise Ctrl+, opens
@@ -108,8 +144,20 @@ const SettingsDialog: Component = () => {
       class="dialog-backdrop"
       onPointerDown={(e) => e.target === e.currentTarget && toggleSettings(false)}
     >
-      <div class="dialog dialog--settings" role="dialog" aria-label="Settings">
+      <div class="dialog dialog--settings" role="dialog" aria-label="Settings" ref={dialogEl}>
         <h2 class="dialog__title">Settings</h2>
+        <input
+          class="settings__search"
+          type="search"
+          placeholder="Search settings and shortcuts"
+          aria-label="Search settings"
+          data-testid="settings-search"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+        />
+        <Show when={noMatch()}>
+          <p class="settings__hint" data-testid="settings-no-match">No setting matches “{query().trim()}”.</p>
+        </Show>
 
         <section class="settings__group">
           <h3 class="settings__group-title">Keyboard shortcuts</h3>

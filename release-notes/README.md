@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.12](0.241.12.md) — Pinned panels, settings search, steadier taps
 - [0.241.11](0.241.11.md) — Artboards carry their masks; steadier graphics on iPad
 - [0.241.10](0.241.10.md) — Smart guides for rotation and text
 - [0.241.9](0.241.9.md) — Edit a symbol in place

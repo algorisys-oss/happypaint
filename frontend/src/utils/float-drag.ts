@@ -20,7 +20,13 @@ import type { FloatPos } from '../state/dock-store';
 export function createFloatDrag(
   getEl: () => HTMLElement | null | undefined,
   setPos: (pos: FloatPos) => void,
-  opts: { onMove?: (e: PointerEvent) => void; onDrop?: (e: PointerEvent) => void } = {},
+  opts: {
+    onMove?: (e: PointerEvent) => void;
+    onDrop?: (e: PointerEvent) => void;
+    /** Pinned in place (v0.241.12): the drag does nothing. A panel root
+     *  carrying `panel--pinned` counts too, so panels need not pass this. */
+    pinned?: () => boolean;
+  } = {},
 ) {
   let off = { x: 0, y: 0 };
   let size = { w: 0, h: 0 };
@@ -55,6 +61,10 @@ export function createFloatDrag(
     if (activeId !== null) return;
     const el = getEl();
     if (!el) return;
+    if (opts.pinned?.() || el.classList.contains('panel--pinned')) {
+      pinnedHint();
+      return;
+    }
     e.preventDefault();
     const r = el.getBoundingClientRect();
     off = { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -73,4 +83,13 @@ export function createFloatDrag(
   };
 
   return { down, begin, isDragging: () => activeId !== null };
+}
+
+/** Say why a pinned panel did not move (once a second at most). */
+let pinnedHintAt = 0;
+function pinnedHint(): void {
+  const now = Date.now();
+  if (now - pinnedHintAt < 1000) return;
+  pinnedHintAt = now;
+  void import('../state/ui-store').then((m) => m.flashNotice('Panel is pinned — unpin it (the pin in its title) to move it', 2200));
 }

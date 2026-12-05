@@ -300,7 +300,7 @@ import {
 } from '../../state/clipboard-store';
 import { setPathMenuAt } from '../../state/path-ops-store';
 import { setShapeMenuAt } from '../../state/shape-ops-store';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, dropDockSide, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPanelSize, setPlacement, setToolsDock, toggleDockCollapsed, toolsDockSide, floatHome, registerFloatPositioner } from '../../state/dock-store';
 import { rendersOwnWindow } from '../../state/panel-host';
 import { gradientTarget } from '../../state/gradient-target';
@@ -1601,6 +1601,7 @@ export const ColorPanelBody: Component<{ docked?: boolean }> = (props) => (
     >
       <GripHorizontal size={14} class="toolbar__color-grip panel-title__grip" />
       <span class="panel-title__name">Color</span>
+      <PinButton id="color" />
       <Show when={!props.docked && colorFloating()}>
         <FloatCollapseButton id="color" />
       </Show>
@@ -1673,6 +1674,7 @@ export const BrushPanelBody: Component = () => (
           <ChevronDown size={15} />
         </button>
       </Show>
+      <PinButton id="brush" size={15} class="brush-panel__icon" />
       <Show when={brushFloating()}>
         <FloatCollapseButton id="brush" size={15} class="brush-panel__icon" />
       </Show>

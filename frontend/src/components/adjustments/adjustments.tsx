@@ -108,6 +108,16 @@ const HueSatPanel: Component = () => {
           <For each={HSV_TYPES}>{(t) => <option value={t}>{t}</option>}</For>
         </select>
       </div>
+      {/* A layer from before v0.241.12 keeps its old Brightness math, so the
+          drawing looks as it did; one click moves it to the new one. */}
+      <Show when={!p().hsMixLight}>
+        <p class="adj-hint" data-testid="hs-legacy-lightness">
+          This layer uses the older Brightness, which cannot lighten pure colours.{' '}
+          <button class="button button--small" data-testid="hs-use-new-lightness" onClick={() => setAdjustmentParam({ hsMixLight: true })}>
+            Use new Brightness
+          </button>
+        </p>
+      </Show>
       <Slider
         label={labels()[0]}
         min={-180}

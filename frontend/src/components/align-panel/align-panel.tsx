@@ -49,7 +49,7 @@ import {
   type AlignItem,
   type AlignMode,
 } from '../../utils/layer-align';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { RefPointPicker, TRANSFORM_FIELDS, TransformFieldInput, transformFieldsBusy } from '../transform-fields/transform-fields';
 import './align-panel.css';
 
@@ -304,6 +304,7 @@ export const AlignPanelBody: Component<{ docked?: boolean }> = (props) => {
         <GripHorizontal size={14} class="align-panel__grip panel-title__grip" />
         <span class="panel-title__name">Transform &amp; Align</span>
         <div class="align-panel__title-actions">
+          <PinButton id="align" />
           <Show when={!props.docked}>
             <FloatCollapseButton id="align" />
           </Show>

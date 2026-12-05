@@ -46,7 +46,7 @@ import {
   setPanelSize,
 } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { currentHex, setHex } from '../../state/color-store';
 import './text-panel.css';
 
@@ -196,6 +196,7 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
         <GripHorizontal size={15} class="text-panel__grip panel-title__grip" />
         <span class="panel-title__name">Text</span>
         <div class="text-panel__title-actions">
+          <PinButton id="text" />
           <Show when={!props.docked}>
             <FloatCollapseButton id="text" />
           </Show>

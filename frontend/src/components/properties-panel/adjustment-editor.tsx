@@ -132,6 +132,10 @@ export const ADJUSTMENT_LAYERS: { kind: AdjustmentKind; label: string; fields: A
     fields: [
       { key: 'hue', label: 'Hue', min: -180, max: 180, scale: 1 },
       { key: 'saturation', label: 'Saturation', min: -100, max: 100, scale: 0.01 },
+      // It had no Brightness here (v0.241.12); and an older layer can move to
+      // the new Brightness math (off: the math it was saved with).
+      { key: 'brightness', label: 'Brightness', min: -100, max: 100, scale: 0.01 },
+      { type: 'check', key: 'hsMixLight', label: 'New Brightness (lightens pure colours)' },
     ],
   },
   {

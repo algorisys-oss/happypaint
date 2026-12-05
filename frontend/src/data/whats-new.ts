@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.12',
+    date: '2026-12-06',
+    title: 'Pinned panels, settings search, steadier taps',
+    items: [
+      'Pin any panel (the pin in its title) so it stays exactly where it is.',
+      'Settings has a search box: type part of a setting or shortcut to find it.',
+      'A pen tap with the Move tool no longer nudges the layer.',
+      'Brightness in new Hue / Saturation / Brightness layers lightens toward white, so bright and pure colours lighten too (older layers keep their look; switch them in Properties).',
+      'With a hovering pen, the brush ring shows the size you actually paint at, and a huge brush shows a crosshair instead of a ring bigger than the screen.',
+    ],
+  },
+  {
     version: '0.241.11',
     date: '2026-12-05',
     title: 'Artboards carry their masks; steadier iPad graphics',

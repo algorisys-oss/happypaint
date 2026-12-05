@@ -15,7 +15,7 @@ import {
 } from '../../state/dock-store';
 import { togglePropertiesPanel } from '../../state/ui-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { AdjustmentEditor } from './adjustment-editor';
 import { LayerLookEditor } from './layer-look-editor';
 import './properties-panel.css';
@@ -102,6 +102,7 @@ export const PropertiesPanelBody: Component<{ docked?: boolean }> = (props) => (
       <GripHorizontal size={14} class="properties-panel__grip panel-title__grip" />
       <span class="panel-title__name">Properties</span>
       <div class="properties-panel__title-actions">
+        <PinButton id="properties" />
         <Show when={!props.docked}>
           <FloatCollapseButton id="properties" />
         </Show>

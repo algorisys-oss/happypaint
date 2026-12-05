@@ -112,7 +112,7 @@ import {
 } from '../../state/layer-filter';
 import { setPathMenuAt } from '../../state/path-ops-store';
 import { clipboardNode, copyLayer, pasteClipboard, pasteImageFromSystem, pasteSource } from '../../state/clipboard-store';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -1709,6 +1709,7 @@ const LayerPanel: Component = () => {
               <ChevronDown size={ICON} />
             </button>
           </Show>
+          <PinButton id="layers" size={ICON} />
           <Show when={floating()}>
             <FloatCollapseButton id="layers" size={ICON} />
           </Show>

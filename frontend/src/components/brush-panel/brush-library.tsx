@@ -16,7 +16,7 @@ import PanelRight from 'lucide-solid/icons/panel-right';
 import { importBrushesFromFile, isBrushFile } from '../../state/brush-import';
 import { encodeHappyBrush } from '../../storage/happybrush';
 import type { BrushSettings } from '../../engine/brush/brush-presets';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { applyPanelDrop, FLOAT_RESIZE, panelDropPreview, panelFloat, panelSizeStyle, placement, resizeFloatingPanel, setDockPreview, setPanelFloat, setPlacement, toggleDockCollapsed } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { createFloatDrag } from '../../utils/float-drag';
@@ -299,6 +299,7 @@ export const BrushLibraryBody: Component = () => {
               onDblClick={onFloatTitleDblClick('library', libFloating)}
             >
               <span class="panel-title__name">{title()}</span>
+              <PinButton id="library" class="brush-lib__close" />
               <Show when={libFloating()}>
                 <FloatCollapseButton id="library" class="brush-lib__close" />
               </Show>

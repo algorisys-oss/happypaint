@@ -1,3 +1,4 @@
+import { dabDiameterAt } from '../../engine/brush/brush-engine';
 import { requireFeature, requireLayerRoom } from '../../state/features';
 import type { Component } from 'solid-js';
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js';
@@ -720,7 +721,25 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     tiltX: number;
     tiltY: number;
     moveAngle: number | null;
+    /** A pen hovering (v0.241.12): the ring shows the dab at its usual pressure. */
+    pen?: boolean;
   } | null>(null);
+  /**
+   * The pressure this artist's pen strokes usually run at (v0.241.12): the
+   * median of the last pen stroke's samples, as the brush engine received
+   * them (after the app's pen curve). The hover ring is sized at it — at
+   * full pressure (as before) it was often several times the real dab, and
+   * with a big brush larger than the canvas (tester report 2026-12-05).
+   */
+  const [typicalPenPressure, setTypicalPenPressure] = createSignal(0.5);
+  let strokePenPressures: number[] | null = null;
+  const settleStrokePressure = () => {
+    const ps = strokePenPressures;
+    strokePenPressures = null;
+    if (!ps || ps.length < 4) return;
+    const sorted = [...ps].sort((a, b) => a - b);
+    setTypicalPenPressure(Math.min(1, Math.max(0.05, sorted[sorted.length >> 1])));
+  };
   // Hover-travel tracking for the drawing-angle preview (below). Kept as plain refs
   // — only the committed angle needs to be reactive (it rides on the cursor signal).
   let prevCursorPos: { x: number; y: number } | null = null;
@@ -835,7 +854,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (Math.hypot(dx, dy) >= MOVE_EPS) hoverAngle = Math.atan2(dy, dx);
     }
     prevCursorPos = { x, y };
-    setCursor({ x, y, tiltX: e.tiltX, tiltY: e.tiltY, moveAngle: hoverAngle });
+    // A hover after a stroke: that stroke's pressures are in.
+    if (e.buttons === 0 && strokePenPressures) settleStrokePressure();
+    setCursor({ x, y, tiltX: e.tiltX, tiltY: e.tiltY, moveAngle: hoverAngle, pen: e.pointerType === 'pen' });
   };
 
   // Wet-engine UI: controls shown while the drying simulation runs; actions
@@ -3477,9 +3498,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       twist = 0,
     ) => {
       const p = screenToDocument(clientToLocal(clientX, clientY), viewportState, viewSize(), docSize());
+      const pressure = pressureOf ? pressureOf(clientX, clientY, timeStamp, raw) : 0.5;
+      if (strokePenPressures && raw > 0 && strokePenPressures.length < 4096) strokePenPressures.push(pressure);
       return {
         ...p,
-        pressure: pressureOf ? pressureOf(clientX, clientY, timeStamp, raw) : 0.5,
+        pressure,
         // Normalize raw tilt (±90°) to a unit-ish vector for the brush dynamics.
         tiltX: Math.max(-1, Math.min(1, tiltX / 90)),
         tiltY: Math.max(-1, Math.min(1, tiltY / 90)),
@@ -3499,6 +3522,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let xform: DocTransform | null = null;
     let dragBase: DocTransform | null = null;
     let moveStartDoc: { x: number; y: number } | null = null;
+    /**
+     * Move tool (v0.241.12): where the press landed on screen, until the
+     * pointer has travelled far enough to mean a drag. A pen tap jitters a
+     * pixel or two between down and up, and that nudged the layer (tester
+     * report 2026-12-05). Null once the drag is under way.
+     */
+    let moveSlop: { x: number; y: number; px: number } | null = null;
+    /** Screen px a Move-tool press must travel before the layer moves. */
+    const moveSlopPx = (e: PointerEvent): number => (e.pointerType === 'touch' ? 8 : e.pointerType === 'pen' ? 6 : 3);
     // Active transform-handle drag. Corners scale uniformly (aspect-locked);
     // edges stretch one axis (Shift keeps the aspect); Alt pins the box centre
     // instead of the opposite side; rotate spins about the centre. null = plain
@@ -8201,6 +8233,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           dragBase = { ...t };
           moveStartDoc = p;
+          moveSlop = { x: e.clientX, y: e.clientY, px: moveSlopPx(e) };
           return;
         }
         if (tool === 'liquify') {
@@ -8291,6 +8324,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         pressureOf = createPressureProvider(e.pointerType, { ...settingsState.penPressure });
+        settleStrokePressure();
+        strokePenPressures = e.pointerType === 'pen' ? [] : null;
         const hex = currentHex();
         // Bake the size-scaling mode at stroke start: in 'screen' mode the UI
         // size is screen px, converted to doc px here so the mark's on-screen
@@ -8590,6 +8625,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         if (tool === 'move' && xform && dragBase && moveStartDoc) {
+          // Not a drag until it has gone past the slop; then the layer
+          // follows the whole way from the press (no jump, no lag).
+          if (moveSlop) {
+            if (Math.hypot(e.clientX - moveSlop.x, e.clientY - moveSlop.y) < moveSlop.px) return;
+            moveSlop = null;
+          }
           noteMods(e.shiftKey, e.altKey);
           dragTransformBody(toDocRaw(e.clientX, e.clientY), e.shiftKey || touchConstrain);
           return;
@@ -8849,6 +8890,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           // The session stays open across drags; Apply/tool-switch commits.
           dragBase = null;
           moveStartDoc = null;
+          moveSlop = null;
           handleDrag = null;
           lastDragDoc = null;
           distortDrag = null;
@@ -8996,6 +9038,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           dragBase = null;
           moveStartDoc = null;
+          moveSlop = null;
           handleDrag = null;
           lastDragDoc = null;
           distortDrag = null;
@@ -10055,14 +10098,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         {(c) => {
           // Cursor diameter in screen px. docBrushSize() folds in the scaling
           // mode, so in 'screen' mode the ring stays a constant size on screen.
-          const d = () =>
-            Math.max(2, docBrushSize(brushState.size, viewportState.scale) * viewportState.scale);
+          // A hovering pen (v0.241.12): the dab at its usual pressure
+          // (dabDiameterAt — the dab loop's own size paths), not at full
+          // pressure. A mouse has no pressure to go by: full size, as ever.
+          const fullD = () => Math.max(2, docBrushSize(brushState.size, viewportState.scale) * viewportState.scale);
+          const d = () => {
+            if (!c().pen || toolState.tool === 'smudge' || toolState.tool === 'mixer') return fullD();
+            const eb = effectiveBrush();
+            return Math.max(2, dabDiameterAt({ ...eb, size: docBrushSize(eb.size, viewportState.scale) }, typicalPenPressure()) * viewportState.scale);
+          };
+          // A ring wider than the view says nothing: past that, the crosshair.
+          const tooBig = () => d() > Math.min(canvasRef?.clientWidth || Infinity, canvasRef?.clientHeight || Infinity);
           const style = () => settingsState.brushCursor;
-          const showRing = () => style() === 'ring' || style() === 'both';
+          const showRing = () => (style() === 'ring' || style() === 'both') && !tooBig();
           // The centre marker is size-independent on purpose: its whole job is
           // marking the exact point when the ring is too big (or absent) to
           // tell you where the dab lands.
-          const showCross = () => style() === 'crosshair' || style() === 'both';
+          const showCross = () => style() === 'crosshair' || style() === 'both' || ((style() === 'ring') && tooBig());
           // Colour mode drops the difference blend — the point is to show the
           // actual paint colour, which inverting would defeat.
           const tint = () => (settingsState.cursorUseColor ? currentHex() : undefined);

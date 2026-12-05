@@ -847,10 +847,7 @@ export class BrushEngine {
   /** Pressure → stamp radius (sizePressure blends between fixed and linear). */
   private radiusFor(pressure: number): number {
     const b = this.brush!;
-    // Floor at 15% of brush size: even the lightest touch leaves a visible
-    // mark (otherwise fully pressure-driven brushes vanish at low pressure).
-    const factor = Math.max(0.15, 1 - b.sizePressure + b.sizePressure * pressure);
-    return Math.max(0.5, (b.size * factor) / 2);
+    return Math.max(0.5, (b.size * legacySizeFactor(b.sizePressure, pressure)) / 2);
   }
 
   /** Pressure → stamp alpha. */
@@ -877,4 +874,32 @@ export class BrushEngine {
       aspect: 1 - mag * strength * (1 - MIN_ASPECT),
     };
   }
+}
+
+/**
+ * The legacy size response: `sizePressure` blends between a fixed size and one
+ * linear in (curved) pressure. Floored at 15% of the brush size, so even the
+ * lightest touch leaves a visible mark.
+ */
+export function legacySizeFactor(sizePressure: number, curvedPressure: number): number {
+  return Math.max(0.15, 1 - sizePressure + sizePressure * curvedPressure);
+}
+
+/**
+ * The dab diameter (doc px, before speed and tilt) a brush stamps at a raw
+ * pen pressure — the same three paths as the dab loop: a forced size
+ * pressure, the dynamics size bindings, or the legacy response. The hover
+ * ring uses it so it matches the mark (v0.241.12); sensors a hover cannot
+ * know take their mid-stroke values (speed 0, fade done, random ½).
+ */
+export function dabDiameterAt(b: BrushSettings, pressure: number): number {
+  const p = Math.min(1, Math.max(0, pressure));
+  const cp = b.pressureCurve === 1 ? p : Math.pow(p, b.pressureCurve);
+  if (b.forceSizePressure) return b.size * Math.max(0.15, cp);
+  const dyn = b.dynamics;
+  if (dyn?.size?.length) {
+    const state: DynamicsState = { pressure: p, speed: 0, tilt: 0, twist: 0, angle: 0.5, distance: 0, fade: 1, random: 0.5 };
+    return b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine));
+  }
+  return b.size * legacySizeFactor(b.sizePressure, cp);
 }

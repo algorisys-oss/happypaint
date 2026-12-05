@@ -7,6 +7,7 @@ import {
   applyGroupDrop,
   floatDropPreview,
   floatGroups,
+  isGroupPinned,
   groupDropPreview,
   setDockPreview,
   groupMinSize,
@@ -46,6 +47,8 @@ import './float-group-window.css';
  */
 export function createGroupDrag(gid: string, getEl: () => HTMLElement | null | undefined) {
   return createFloatDrag(getEl, (pos) => setGroupPos(gid, pos), {
+    // A group stays put while any panel in it is pinned (v0.241.12).
+    pinned: () => isGroupPinned(gid),
     onMove: (e) => setDockPreview(groupDropPreview(e, getEl())),
     onDrop: (e) => {
       setDockPreview(null);
@@ -75,6 +78,8 @@ const FloatGroupWindow: Component<{ gid: string }> = (props) => {
         classList={{
           'panel-float--collapsed': collapsed(),
           'float-group--target': floatDropPreview() === `group:${props.gid}`,
+          // Any member pinned: the group stays put, no grips (v0.241.12).
+          'panel--pinned': isGroupPinned(props.gid),
         }}
         data-float-group={props.gid}
         style={{

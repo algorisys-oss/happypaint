@@ -14,7 +14,7 @@ import {
   setPanelSize,
 } from '../../state/dock-store';
 import { FloatResizeHandles } from './float-resize-handles';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from './float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from './float-collapse';
 import './dockable-window.css';
 
 /**
@@ -90,6 +90,7 @@ export function createDockableWindow(opts: {
       <GripHorizontal size={14} class="dock-window__grip panel-title__grip" />
       <span class="panel-title__name">{opts.label}</span>
       <div class="dock-window__actions">
+        <PinButton id={opts.id} />
         <Show when={!props.docked}>
           <FloatCollapseButton id={opts.id} />
         </Show>

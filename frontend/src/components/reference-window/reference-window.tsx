@@ -23,7 +23,7 @@ import { applyPanelDrop, FLOAT_RESIZE, floatHome, panelDropPreview, registerFloa
 // A floating group dissolving down to the reference window floats it where the group was.
 registerFloatPositioner('reference', (p) => setReferencePos(p));
 import { FloatResizeHandles } from '../dock/float-resize-handles';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import './reference-window.css';
 
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
@@ -233,6 +233,7 @@ export const ReferenceBody: Component<{ docked?: boolean }> = (props) => {
         <GripHorizontal size={14} class="ref-window__grip panel-title__grip" />
         <span class="panel-title__name">Reference</span>
         <div class="ref-window__title-actions">
+          <PinButton id="reference" />
           <Show when={!props.docked}>
             <FloatCollapseButton id="reference" />
           </Show>

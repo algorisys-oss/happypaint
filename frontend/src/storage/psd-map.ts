@@ -270,7 +270,8 @@ export function adjustmentFromPsd(a: AdjustmentLayer): { kind: AdjustmentKind; p
       const m = a.master;
       return {
         kind: 'hue-saturation',
-        params: { hue: m?.hue ?? 0, saturation: (m?.saturation ?? 0) / 100, brightness: (m?.lightness ?? 0) / 100 },
+        // Photoshop's Lightness: the new math (v0.241.12).
+        params: { hue: m?.hue ?? 0, saturation: (m?.saturation ?? 0) / 100, brightness: (m?.lightness ?? 0) / 100, hsMixLight: true },
       };
     }
     case 'levels': {

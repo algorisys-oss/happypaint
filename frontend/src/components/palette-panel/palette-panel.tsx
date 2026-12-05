@@ -38,7 +38,7 @@ import {
   setPanelSize,
 } from '../../state/dock-store';
 import { FloatResizeHandles } from '../dock/float-resize-handles';
-import { floatDropClass, FloatCollapseButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
+import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { askConfirm } from '../ask-dialog/ask';
 import './palette-panel.css';
 
@@ -264,6 +264,7 @@ export const PalettePanelBody: Component<{ docked?: boolean }> = (props) => {
         <GripHorizontal size={14} class="palette-panel__grip panel-title__grip" />
         <span class="panel-title__name">Palettes</span>
         <div class="palette-panel__title-actions">
+          <PinButton id="palettes" />
           <Show when={!props.docked}>
             <FloatCollapseButton id="palettes" />
           </Show>
