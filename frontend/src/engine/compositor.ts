@@ -153,6 +153,9 @@ const REGION_POSITIONAL_KINDS: ReadonlySet<string> = new Set([
   'noise', 'halftone', 'tone', 'mosaic', 'crystallize',
   // v0.241.2: blurs — their radius scaled to stage px, the stage grown by it.
   'gaussian-blur', 'motion-blur', 'sharpen', 'bloom',
+  // v0.241.6: generated kinds — a picture of document positions alone
+  // (genPx), read from nothing beneath, so no reach.
+  'gradient-fill', 'pattern-fill', 'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lens-flare',
 ]);
 
 const CLIP_ADJUST_FRAGMENT_SRC = `#version 300 es
@@ -3315,6 +3318,7 @@ export class Compositor {
           this.adjust.apply(
             layer.adjustmentKind, layer.adjustmentParams ?? {},
             this.familyTexture!, this.contentFramebuffer, doc, null,
+            this.adjustCtx(),
           );
           gl.bindVertexArray(this.vao);
           gl.useProgram(this.program);

@@ -747,6 +747,12 @@ uniform float u_seed;
 uniform float u_mode; // 0 = cloud field, 1 = starfield
 in vec2 v_uv;
 out vec4 outColor;
+// Region stage (v0.241.6): the output covers u_stage px whose px (0,0) is
+// doc px u_view.xy, u_view.z stage px a doc px; (0,0,1) and the document's
+// own size elsewhere, so genPx() is v_uv × size there, as before.
+uniform vec3 u_view;
+uniform vec2 u_stage;
+vec2 genPx() { return u_view.xy + v_uv * u_stage / u_view.z; }
 
 float hash(vec2 p) {
   p += u_seed * 37.0;
@@ -774,10 +780,10 @@ float fbm(vec2 p) {
 }
 
 void main() {
-  float mask = (u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0);
+  float mask = (u_maskMode > 0.5 ? texture(u_mask, genPx() / u_res).r : 1.0);
   if (u_mode > 0.5) {
     // ── Starfield: sparse bright points from thresholded per-cell hashes ──
-    vec2 g = v_uv * u_res / max(u_scale, 1.0);
+    vec2 g = genPx() / max(u_scale, 1.0);
     vec2 cell = floor(g), f = fract(g);
     float present = hash(cell);
     float cov = 0.0;
@@ -792,7 +798,7 @@ void main() {
     outColor = vec4(u_colB * cov, cov);
     return;
   }
-  vec2 p = v_uv * u_res / max(u_scale, 1.0);
+  vec2 p = genPx() / max(u_scale, 1.0);
   // Domain warp: offset the sample by a second, lower-freq noise field → swirl.
   if (u_warp > 0.001) {
     vec2 w = vec2(fbm(p + 11.3), fbm(p + 47.7)) - 0.5;
@@ -1922,6 +1928,12 @@ uniform vec3 u_tint;
 uniform float u_streak;
 in vec2 v_uv;
 out vec4 outColor;
+// Region stage (v0.241.6): the output covers u_stage px whose px (0,0) is
+// doc px u_view.xy, u_view.z stage px a doc px; (0,0,1) and the document's
+// own size elsewhere, so genPx() is v_uv × size there, as before.
+uniform vec3 u_view;
+uniform vec2 u_stage;
+vec2 genPx() { return u_view.xy + v_uv * u_stage / u_view.z; }
 const float POS[6] = float[6](0.35, 0.7, 1.1, 1.35, 1.7, 2.1);
 const float RAD[6] = float[6](0.05, 0.11, 0.03, 0.17, 0.07, 0.13);
 const vec3 GHOST[6] = vec3[6](
@@ -1933,7 +1945,7 @@ float ghost(vec2 p, vec2 c, float r) {
   return smoothstep(1.0, 0.8, d) * (0.55 + 0.45 * smoothstep(0.3, 1.0, d));
 }
 void main() {
-  vec2 px = v_uv * u_size;
+  vec2 px = genPx();
   vec2 d = px - u_center;
   float r = length(d) / u_scale;
   float a = atan(d.y, d.x);
@@ -1948,7 +1960,7 @@ void main() {
   for (int i = 0; i < 6; i++) col += GHOST[i] * ghost(px, u_center + axis * POS[i], u_scale * RAD[i]) * 0.12;
   col = clamp(col * u_amount, 0.0, 1.0);
   float cov = max(col.r, max(col.g, col.b));
-  float m = u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0;
+  float m = u_maskMode > 0.5 ? texture(u_mask, px / u_size).r : 1.0;
   outColor = vec4(col, cov) * m;
 }`;
 
@@ -1968,9 +1980,16 @@ uniform highp sampler2D u_lut;
 in vec2 v_uv;
 out vec4 outColor;
 ${GRADIENT_RAMP_GLSL}
+// Region stage (v0.241.6): the output covers u_stage px whose px (0,0) is
+// doc px u_view.xy, u_view.z stage px a doc px; (0,0,1) and the document's
+// own size elsewhere, so genPx() is v_uv × size there, as before.
+uniform vec3 u_view;
+uniform vec2 u_stage;
+vec2 genPx() { return u_view.xy + v_uv * u_stage / u_view.z; }
 void main() {
-  vec4 c = sampleRamp(u_lut, gradientT(v_uv * u_size, u_a, u_b, u_shape));
-  float m = u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0;
+  vec2 px = genPx();
+  vec4 c = sampleRamp(u_lut, gradientT(px, u_a, u_b, u_shape));
+  float m = u_maskMode > 0.5 ? texture(u_mask, px / u_size).r : 1.0;
   outColor = vec4(c.rgb * c.a, c.a) * m;
 }`;
 
@@ -2004,13 +2023,19 @@ uniform vec2 u_rot;        // (cos, sin) of the angle
 uniform float u_linear;
 in vec2 v_uv;
 out vec4 outColor;
+// Region stage (v0.241.6): the output covers u_stage px whose px (0,0) is
+// doc px u_view.xy, u_view.z stage px a doc px; (0,0,1) and the document's
+// own size elsewhere, so genPx() is v_uv × size there, as before.
+uniform vec3 u_view;
+uniform vec2 u_stage;
+vec2 genPx() { return u_view.xy + v_uv * u_stage / u_view.z; }
 void main() {
-  vec2 d = v_uv * u_size - u_origin;
+  vec2 d = genPx() - u_origin;
   // Standard rotation in y-down doc space = counter-clockwise on screen.
   vec2 r = vec2(u_rot.x * d.x - u_rot.y * d.y, u_rot.y * d.x + u_rot.x * d.y);
   vec4 t = texture(u_pat, r / u_tile);
   vec3 c = u_linear > 0.5 ? srgb2lin(t.rgb) : t.rgb;
-  float m = u_maskMode > 0.5 ? texture(u_mask, v_uv).r : 1.0;
+  float m = u_maskMode > 0.5 ? texture(u_mask, genPx() / u_size).r : 1.0;
   outColor = vec4(c * t.a, t.a) * m;
 }`;
 
@@ -2320,10 +2345,10 @@ export class AdjustmentRenderer {
       case 'fog':
       case 'smoke':
       case 'nebula':
-        this.runClouds(dstFbo, doc, params, mask, 0);
+        this.runClouds(dstFbo, doc, params, mask, 0, ctx);
         break;
       case 'starfield':
-        this.runClouds(dstFbo, doc, params, mask, 1);
+        this.runClouds(dstFbo, doc, params, mask, 1, ctx);
         break;
       case 'tilt-shift':
       case 'iris-blur':
@@ -2337,16 +2362,16 @@ export class AdjustmentRenderer {
         this.runLightRays(src, dstFbo, doc, params, mask);
         break;
       case 'lens-flare':
-        this.runLensFlare(dstFbo, doc, params, mask);
+        this.runLensFlare(dstFbo, doc, params, mask, ctx);
         break;
       case 'gradient-fill':
-        this.runGradientFill(dstFbo, doc, params, mask);
+        this.runGradientFill(dstFbo, doc, params, mask, ctx);
         break;
       case 'solid-fill':
         this.runSolidFill(dstFbo, doc, params, mask);
         break;
       case 'pattern-fill':
-        this.runPatternFill(dstFbo, doc, params, mask);
+        this.runPatternFill(dstFbo, doc, params, mask, ctx);
         break;
       default:
         this.runColor(kind, params, src, dstFbo, doc, mask, ctx);
@@ -2599,16 +2624,31 @@ export class AdjustmentRenderer {
     return this.white1;
   }
 
+  /**
+   * Where a generated kind draws (v0.241.6): sets `u_view` / `u_stage` for
+   * `genPx()` and returns the document's size, which every position, centre
+   * and scale is measured in. On a region stage `out` (the render size) is
+   * the stage; elsewhere it is the document and this is the identity.
+   */
+  private genView(program: WebGLProgram, out: Size, ctx: AdjustCtx | undefined): Size {
+    const gl = this.gl;
+    const v = ctx?.view;
+    gl.uniform3f(gl.getUniformLocation(program, 'u_view'), v?.x ?? 0, v?.y ?? 0, v?.scale ?? 1);
+    gl.uniform2f(gl.getUniformLocation(program, 'u_stage'), out.width, out.height);
+    return v && ctx?.docSize ? ctx.docSize : out;
+  }
+
   /** Procedural clouds (fBm) — synthesize into `dstFbo`, selection-masked. No
    *  source read. Premultiplied output; the caller composites onto the layer. */
-  private runClouds(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null, mode: 0 | 1): void {
+  private runClouds(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null, mode: 0 | 1, ctx?: AdjustCtx): void {
     const gl = this.gl;
     const program = this.programs.clouds;
     gl.useProgram(program);
     this.bindMask(program, mask, this.whiteTex());
     const u = (name: string) => gl.getUniformLocation(program, name);
+    const D = this.genView(program, doc, ctx);
     gl.uniform1f(u('u_mode'), mode);
-    gl.uniform2f(u('u_res'), doc.width, doc.height);
+    gl.uniform2f(u('u_res'), D.width, D.height);
     gl.uniform1f(u('u_scale'), Math.max(1, params.genScale ?? 220));
     gl.uniform1f(u('u_octaves'), params.genDetail ?? 5);
     gl.uniform1f(u('u_density'), params.genDensity ?? 0.5);
@@ -2961,15 +3001,16 @@ export class AdjustmentRenderer {
   }
 
   /** Lens flare — synthesized, selection-masked, no source read. */
-  private runLensFlare(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null): void {
+  private runLensFlare(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null, ctx?: AdjustCtx): void {
     const gl = this.gl;
     const program = this.programs['lens-flare'];
     gl.useProgram(program);
     this.bindMask(program, mask, this.whiteTex());
     const u = (name: string) => gl.getUniformLocation(program, name);
-    gl.uniform2f(u('u_size'), doc.width, doc.height);
-    gl.uniform2f(u('u_center'), (params.centerX ?? 0.3) * doc.width, (params.centerY ?? 0.3) * doc.height);
-    gl.uniform1f(u('u_scale'), Math.max(8, (params.extent ?? 0.5) * Math.min(doc.width, doc.height)));
+    const D = this.genView(program, doc, ctx);
+    gl.uniform2f(u('u_size'), D.width, D.height);
+    gl.uniform2f(u('u_center'), (params.centerX ?? 0.3) * D.width, (params.centerY ?? 0.3) * D.height);
+    gl.uniform1f(u('u_scale'), Math.max(8, (params.extent ?? 0.5) * Math.min(D.width, D.height)));
     gl.uniform1f(u('u_amount'), Math.max(0, params.amount ?? 0.8));
     const t = params.tint ?? [1, 0.9, 0.75];
     gl.uniform3f(u('u_tint'), t[0], t[1], t[2]);
@@ -3070,7 +3111,7 @@ export class AdjustmentRenderer {
   }
 
   /** Pattern fill — a tile repeated, scaled, rotated and offset. */
-  private runPatternFill(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null): void {
+  private runPatternFill(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null, ctx?: AdjustCtx): void {
     const gl = this.gl;
     const pat = this.patternTexture(params);
     if (!pat) {
@@ -3089,8 +3130,9 @@ export class AdjustmentRenderer {
     const u = (name: string) => gl.getUniformLocation(program, name);
     gl.uniform1i(u('u_pat'), 5);
     const scale = Math.max(0.05, params.patternScale ?? 1);
-    gl.uniform2f(u('u_size'), doc.width, doc.height);
-    gl.uniform2f(u('u_origin'), (params.patternOffX ?? 0) * doc.width, (params.patternOffY ?? 0) * doc.height);
+    const D = this.genView(program, doc, ctx);
+    gl.uniform2f(u('u_size'), D.width, D.height);
+    gl.uniform2f(u('u_origin'), (params.patternOffX ?? 0) * D.width, (params.patternOffY ?? 0) * D.height);
     gl.uniform2f(u('u_tile'), pat.w * scale, pat.h * scale);
     const a = ((params.patternAngle ?? 0) * Math.PI) / 180;
     gl.uniform2f(u('u_rot'), Math.cos(a), Math.sin(a));
@@ -3114,7 +3156,7 @@ export class AdjustmentRenderer {
   }
 
   /** Gradient fill — the stops baked into a lookup texture, no source read. */
-  private runGradientFill(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null): void {
+  private runGradientFill(dstFbo: WebGLFramebuffer, doc: Size, params: AdjustmentParams, mask: WebGLTexture | null, ctx?: AdjustCtx): void {
     const gl = this.gl;
     const program = this.programs['gradient-fill'];
     gl.useProgram(program);
@@ -3125,9 +3167,10 @@ export class AdjustmentRenderer {
     this.fillLutTexture = uploadGradientLut(gl, this.fillLutTexture, stops, isFloatColor(gl));
     gl.uniform1i(gl.getUniformLocation(program, 'u_lut'), 5);
     const u = (name: string) => gl.getUniformLocation(program, name);
-    gl.uniform2f(u('u_size'), doc.width, doc.height);
-    gl.uniform2f(u('u_a'), (params.gradAX ?? 0.5) * doc.width, (params.gradAY ?? 0) * doc.height);
-    gl.uniform2f(u('u_b'), (params.gradBX ?? 0.5) * doc.width, (params.gradBY ?? 1) * doc.height);
+    const D = this.genView(program, doc, ctx);
+    gl.uniform2f(u('u_size'), D.width, D.height);
+    gl.uniform2f(u('u_a'), (params.gradAX ?? 0.5) * D.width, (params.gradAY ?? 0) * D.height);
+    gl.uniform2f(u('u_b'), (params.gradBX ?? 0.5) * D.width, (params.gradBY ?? 1) * D.height);
     gl.uniform1i(u('u_shape'), shapeUniform(params.gradShape));
     this.drawTo(dstFbo, doc);
     gl.activeTexture(gl.TEXTURE5);

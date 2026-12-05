@@ -23,6 +23,12 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.6',
+    date: '2026-12-05',
+    title: 'Sharp zoom with fill layers and generators',
+    items: ['Gradient and pattern fill layers, and clouds, fog, smoke, nebula, starfield and lens flare layers, no longer turn off sharp zoom: they are drawn at screen resolution, so a pattern’s edges and a starfield’s stars stay crisp when you zoom in.'],
+  },
+  {
     version: '0.241.5',
     date: '2026-12-05',
     title: 'Sharper layer styles when zoomed in',
