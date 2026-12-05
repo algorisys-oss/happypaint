@@ -23,6 +23,30 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.10',
+    date: '2026-12-05',
+    title: 'Smart guides for rotation and text',
+    items: [
+      'Rotating shapes snaps their straight edges parallel to other shapes’ edges, or level and upright, and shows the angle as you turn.',
+      'Text objects dragged with the Text tool line up with shapes, other text and guides.',
+    ],
+  },
+  {
+    version: '0.241.9',
+    date: '2026-12-05',
+    title: 'Edit a symbol in place',
+    items: ['Double-click a symbol copy to edit the symbol: change its parts, then press Esc and every other copy updates to match.'],
+  },
+  {
+    version: '0.241.8',
+    date: '2026-12-05',
+    title: 'Outlines letter by letter',
+    items: [
+      'Create Outlines now makes a group per text object with one shape per letter, so you can move, recolour or reshape a single letter.',
+      'Pathfinder, Shape Builder and Offset Path keep a letter’s overlapping strokes filled instead of cutting holes where they cross.',
+    ],
+  },
+  {
     version: '0.241.7',
     date: '2026-12-05',
     title: 'Sharp zoom with more filters',

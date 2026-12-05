@@ -14,9 +14,9 @@ import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from 
 import { objectsInRect } from '../../engine/vector/object-ops';
 import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItems, unitGroupOf, type VectorNode } from '../../engine/vector/vector-tree';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
-import { buildSnapTargets, NO_HINT, snapMove, snapPoint, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
-import { geometryBox, handleAt, handlePoints, rotateMap, scaleMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
-import { clearVectorSelection, enterIsolation, exitIsolation, isolationScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
+import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
+import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
+import { clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolation, isolationScope, symbolEditScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
 import { offsetSpec, outlineStrokeSpecs } from '../../engine/vector/offset';
@@ -3875,7 +3875,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     // ── Text drag (Text tool): press on a text layer to move it; a tap (no
     // meaningful drag) opens the editor instead. ──
-    let textDragStart: { id: string; doc: { x: number; y: number }; moved: boolean } | null = null;
+    let textDragStart: {
+      id: string;
+      doc: { x: number; y: number };
+      moved: boolean;
+      /** Smart guides (v0.241.10): which object, and its box at the start. */
+      index?: number;
+      box?: Box | null;
+    } | null = null;
 
     // ── Per-object text transform box (Text tool): scale via a corner, rotate
     // via the top knob. The session is held on the engine (begin/preview/end);
@@ -4472,7 +4479,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      *  (Shift adds them to what was selected). */
     let vselMarquee: { layerId: string; from: Pt; to: Pt; base: number[]; shift: boolean } | null = null;
     /** A scale / rotate drag on the selection's handles. */
-    let vselXform: { layerId: string; handle: VselHandle; box: Box; start: Pt; base: { index: number; spec: PathSpec }[]; moved: boolean } | null = null;
+    let vselXform: {
+      layerId: string;
+      handle: VselHandle;
+      box: Box;
+      start: Pt;
+      base: { index: number; spec: PathSpec }[];
+      moved: boolean;
+      /** Rotating (v0.241.10): the turn so far, and the edges it can line up. */
+      angle?: number;
+      rot?: { own: Edge[]; targets: Edge[] };
+    } | null = null;
     /**
      * The selected objects as the current move / scale / rotate drag shows
      * them. The store copy of the layer is updated only when the drag ends
@@ -4509,6 +4526,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       skipLayer?: string,
       skip?: ReadonlySet<number>,
       keepAnchors?: { index: number; sub: number; anchor: number },
+      /** A text object being dragged (v0.241.10): not a target for itself. */
+      skipText?: { layerId: string; index: number },
     ): SnapTargets => {
       const boxes: Box[] = [];
       const anchors: { x: number; y: number }[] = [];
@@ -4530,7 +4549,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               }),
             );
           });
-          for (const t of l.texts ?? []) {
+          for (const [ti, t] of (l.texts ?? []).entries()) {
+            if (skipText && skipText.layerId === l.id && skipText.index === ti) continue;
             const q = textObjectQuad(t);
             if (!q) continue;
             const xs = q.corners.map((c) => c.x);
@@ -4555,6 +4575,34 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const gs = guidesState.grid;
       const grid = gridSnapOn() ? Math.max(1, gs.size / Math.max(1, gs.subdivisions)) : 0;
       return buildSnapTargets({ boxes, anchors, guides, grid });
+    };
+    /** How near (radians) a turn must come to an edge's direction to snap. */
+    const ROT_SNAP = (2 * Math.PI) / 180;
+    /**
+     * What a rotation can line up with (v0.241.10): the straight edges of the
+     * shapes on visible vector layers it is not turning, and the document's
+     * horizontal and vertical — drawn, when matched, through the selection.
+     */
+    const rotationTargets = (skipLayer: string, skip: ReadonlySet<number>, box: Box): Edge[] => {
+      const specs: PathSpec[] = [];
+      const walk = (ls: readonly LayerMeta[]) => {
+        for (const l of ls) {
+          if (!l.visible) continue;
+          if (l.children) walk(l.children);
+          (l.paths ?? []).forEach((spec, i) => {
+            if (!(l.id === skipLayer && skip.has(i)) && !spec.hidden) specs.push(spec);
+          });
+        }
+      };
+      walk(documentState.layers);
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      const r = Math.max(box.width, box.height) * 0.75 + 20;
+      return [
+        ...straightEdges(specs),
+        { angle: 0, a: { x: cx - r, y: cy }, b: { x: cx + r, y: cy } },
+        { angle: Math.PI / 2, a: { x: cx, y: cy - r }, b: { x: cx, y: cy + r } },
+      ];
     };
     /** Dragging one point of the object being point-edited. */
     let vselNodeDrag: { layerId: string; index: number; hit: NodeHit; base: PathSpec; preview: PathSpec | null } | null = null;
@@ -4641,6 +4689,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const selectableUnits = (v: { id: string; paths: PathSpec[]; tree?: VectorNode[] }, indices: readonly number[]): number[] => {
       // Shapes in a locked or hidden group are not picked on the canvas.
       const off = unpickable(v);
+      // Editing a symbol (v0.241.9): only its copy's parts, one at a time.
+      const se = symbolEditScope(v.id);
+      if (se) return indices.filter((i) => v.paths[i]?.symbol?.instance === se.instance && !off.has(v.paths[i]?.id ?? ''));
       const units = expandToUnits(v.tree, v.paths, expandToInstances(v.paths, indices.filter((i) => !off.has(v.paths[i]?.id ?? ''))), isolationScope(v.id));
       return units.filter((i) => !off.has(v.paths[i]?.id ?? ''));
     };
@@ -4650,6 +4701,66 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       for (const p of v.paths) if ((p.hidden || p.locked) && p.id) out.add(p.id); // single shapes (v0.239.7)
       return out;
     };
+    /**
+     * Redefine Symbol from the copy made of `sel` on layer `layerId`: every
+     * other copy is rebuilt from it, and the library's master follows. Path ▾
+     * ▸ Redefine Symbol, and leaving symbol-editing mode (v0.241.9, which
+     * passes the copy's parts and `fromEdit`).
+     */
+    const redefineFrom = (layerId: string, sel: number[], fromEdit = false): void => {
+      const paths = findLayerMeta(layerId)?.paths;
+      const v = paths ? { id: layerId, paths } : null;
+      if (!v || !soleInstance(v.paths, sel)) {
+        if (!fromEdit) flashNotice('Select one symbol instance (all of it) to redefine from', 2400);
+        return;
+      }
+      const layers = allVectorLayers();
+      const changed = redefineSymbol(layers, v.paths, sel);
+      const master = instanceMaster(v.paths, sel);
+      if (!changed || !master) return void flashNotice('That instance is squashed flat — it cannot redefine the symbol', 2400);
+      if ([...changed.keys()].some((li) => findLayerMeta(layers[li].id)?.locked)) return void flashNotice('A layer with copies is locked', 2400);
+      endNodeEdit();
+      endGradientEdit();
+      const src = v.paths[sel[0]].symbol!;
+      const lib = symbolEntries(engine.symbolLibrary(), layers).map(({ instances: _n, ...d }) => d);
+      batchHistory(() => {
+        for (const [li, ps] of changed) setPathObjects(layers[li].id, ps);
+        // The library's master follows too, so Place makes the new version.
+        engine.setSymbolLibrary(upsertSymbol(lib, { id: src.id, name: lib.find((d) => d.id === src.id)?.name ?? src.name, master }), 'Redefine Symbol');
+      });
+      if (!fromEdit) setVectorSelection(v.id, sel);
+      const copies = new Set<string>();
+      for (const ps of changed.values()) for (const p of ps) if (p.symbol?.id === src.id && p.symbol.instance !== src.instance) copies.add(p.symbol.instance);
+      const n = copies.size;
+      flashNotice(n ? `${src.name}: updated ${n} cop${n === 1 ? 'y' : 'ies'}` : `${src.name} updated — Place makes the new version`, 2000);
+      markDirty();
+    };
+    /**
+     * Symbol-editing mode (v0.241.9): what the copy looked like on the way in;
+     * on the way out, if it changed, every other copy is redefined from it.
+     */
+    let symbolEntry: { layerId: string; instance: string; json: string } | null = null;
+    const copyParts = (layerId: string, instance: string): number[] =>
+      (findLayerMeta(layerId)?.paths ?? []).flatMap((p, i) => (p.symbol?.instance === instance ? [i] : []));
+    const copyJson = (layerId: string, parts: number[]): string => {
+      const paths = findLayerMeta(layerId)?.paths ?? [];
+      return JSON.stringify(parts.map((i) => paths[i]));
+    };
+    createEffect(
+      on(vectorIsolation, (iso) => {
+        const was = symbolEntry;
+        if (was && (!iso?.symbol || iso.symbol.instance !== was.instance || iso.layerId !== was.layerId)) {
+          symbolEntry = null;
+          const parts = copyParts(was.layerId, was.instance);
+          if (!parts.length) flashNotice('The symbol copy was deleted — the other copies stay as they were', 2600);
+          else if (copyJson(was.layerId, parts) !== was.json) untrack(() => redefineFrom(was.layerId, parts, true));
+        }
+        if (iso?.symbol && !symbolEntry) {
+          const parts = copyParts(iso.layerId, iso.symbol.instance);
+          symbolEntry = { layerId: iso.layerId, instance: iso.symbol.instance, json: copyJson(iso.layerId, parts) };
+        }
+      }),
+    );
     /** Every vector layer in the document (nested ones too), id and objects. */
     const allVectorLayers = (): { id: string; paths: PathSpec[] }[] => {
       const out: { id: string; paths: PathSpec[] }[] = [];
@@ -4739,6 +4850,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // Isolation: a click on a shape outside the group leaves it.
       const iso = isolationScope(v.id);
       if (iso && hit >= 0 && !inScope(v.tree, v.paths[hit]?.id ?? '', iso)) exitIsolation();
+      // Editing a symbol: a click on any other shape leaves (and redefines).
+      const se = symbolEditScope(v.id);
+      if (se && hit >= 0 && v.paths[hit]?.symbol?.instance !== se.instance) exitIsolation();
       // A double-click on a shape edits its points (Illustrator's way in).
       // Spotted here, before the scale handles that sit on the shape's edges
       // claim the press; it takes effect on release if the press did not drag.
@@ -4854,10 +4968,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           at = r.p;
           smartHint = r.hint;
         } else smartHint = NO_HINT;
-        const map =
-          x.handle === 'rot'
-            ? rotateMap(x.box, x.start, at, e.shiftKey).map
-            : scaleMap(x.box, x.handle, at, { fromCenter: e.altKey, keepAspect: e.shiftKey });
+        let map;
+        if (x.handle === 'rot') {
+          const turn = rotateMap(x.box, x.start, at, e.shiftKey);
+          map = turn.map;
+          x.angle = turn.angle;
+          // Smart guides (v0.241.10): a straight edge of the selection comes
+          // parallel to a straight edge of another shape, or level / upright,
+          // within ROT_SNAP. Shift's 15° steps win.
+          if (!e.shiftKey && smartOn(e)) {
+            x.rot ??= { own: straightEdges(x.base.map((b) => b.spec)), targets: rotationTargets(x.layerId, new Set(x.base.map((b) => b.index)), x.box) };
+            const r = snapRotation(x.rot.own, x.rot.targets, turn.angle, ROT_SNAP);
+            if (r) {
+              x.angle = r.angle;
+              map = rotateAbout(x.box, r.angle);
+              smartHint = { lines: [], points: [], segs: [{ a: r.target.a, b: r.target.b }] };
+            } else smartHint = NO_HINT;
+          } else smartHint = NO_HINT;
+        } else map = scaleMap(x.box, x.handle, at, { fromCenter: e.altKey, keepAspect: e.shiftKey });
         x.moved = true;
         vselLive = new Map(x.base.map((b) => [b.index, affinePathSpec(b.spec, map)]));
         previewPathObjects(x.layerId, vselLive);
@@ -4951,11 +5079,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         vselXform = null;
         // A grouped shape: into its group (isolation); a shape of its own: its points.
         const dv = activeVector();
-        const g = dv && dv.id === dbl.layerId ? unitGroupOf(dv.tree, dv.paths[dbl.index]?.id ?? '', isolationScope(dv.id)) : null;
-        if (dv && g) {
+        const part = dv && dv.id === dbl.layerId ? dv.paths[dbl.index] : null;
+        const se = dv ? symbolEditScope(dv.id) : null;
+        const g = dv && part && !se ? unitGroupOf(dv.tree, part.id ?? '', isolationScope(dv.id)) : null;
+        if (se && part?.symbol?.instance === se.instance) startNodeEdit(dbl.layerId, dbl.index);
+        else if (dv && g) {
           enterIsolation(dv.id, g.id, g.name);
           setVectorSelection(dv.id, selectableUnits(dv, [dbl.index]));
           flashNotice(`Inside ${g.name} — Esc to leave`, 2000);
+        } else if (dv && part?.symbol) {
+          // Into the symbol (v0.241.9): its parts select one by one; leaving
+          // updates every copy (Illustrator's symbol-editing mode).
+          enterSymbolIsolation(dv.id, { id: part.symbol.id, instance: part.symbol.instance }, part.symbol.name);
+          setVectorSelection(dv.id, [dbl.index]);
+          flashNotice(`Editing ${part.symbol.name} — every copy updates when you leave (Esc)`, 2600);
         } else startNodeEdit(dbl.layerId, dbl.index);
         markDirty();
         return;
@@ -5330,29 +5467,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
       redefineSymbol: () => {
         const v = activeVector();
-        const sel = selectedNow();
-        if (!v || !soleInstance(v.paths, sel)) return void flashNotice('Select one symbol instance (all of it) to redefine from', 2400);
-        const layers = allVectorLayers();
-        const changed = redefineSymbol(layers, v.paths, sel);
-        const master = instanceMaster(v.paths, sel);
-        if (!changed || !master) return void flashNotice('That instance is squashed flat — it cannot redefine the symbol', 2400);
-        if ([...changed.keys()].some((li) => findLayerMeta(layers[li].id)?.locked)) return void flashNotice('A layer with copies is locked', 2400);
-        endNodeEdit();
-        endGradientEdit();
-        const src = v.paths[sel[0]].symbol!;
-        const lib = symbolEntries(engine.symbolLibrary(), layers).map(({ instances: _n, ...d }) => d);
-        batchHistory(() => {
-          for (const [li, paths] of changed) setPathObjects(layers[li].id, paths);
-          // The library's master follows too, so Place makes the new version.
-          engine.setSymbolLibrary(upsertSymbol(lib, { id: src.id, name: lib.find((d) => d.id === src.id)?.name ?? src.name, master }), 'Redefine Symbol');
-        });
-        setVectorSelection(v.id, sel);
-        const link = v.paths[sel[0]].symbol!;
-        const copies = new Set<string>();
-        for (const ps of changed.values()) for (const p of ps) if (p.symbol?.id === link.id && p.symbol.instance !== link.instance) copies.add(p.symbol.instance);
-        const n = copies.size;
-        flashNotice(n ? `Updated ${n} cop${n === 1 ? 'y' : 'ies'}` : 'Symbol updated — Place makes the new version', 2000);
-        markDirty();
+        if (!v) return;
+        redefineFrom(v.id, selectedNow());
       },
       breakSymbolLink: () => {
         const v = activeVector();
@@ -5650,6 +5766,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       } else if (vselXform?.moved && vselXform.handle !== 'rot') {
         const b = vselBox();
         if (b) text = `W ${fmt(b.width)}   H ${fmt(b.height)}`;
+      } else if (vselXform?.moved && vselXform.handle === 'rot' && vselXform.angle !== undefined) {
+        // The turn, in degrees, −180…180 (v0.241.10).
+        let d = (vselXform.angle * 180) / Math.PI;
+        d = ((((d + 180) % 360) + 360) % 360) - 180;
+        text = `${d < 0 ? '−' : ''}${Math.abs(d).toFixed(1)}°`;
       }
       if (!text) return;
       const b = vselBox();
@@ -5679,9 +5800,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const drawIsolation = (ctx: CanvasRenderingContext2D) => {
       const iso = vectorIsolation();
       const v = activeVector();
-      if (!iso || toolState.tool !== 'vselect' || !v || v.id !== iso.layerId || !v.tree) return;
-      const ids = new Set(flattenIds(scopeItems(v.tree, iso.groupId) ?? []));
-      const b = geometryBox(v.paths.filter((p) => p.id && ids.has(p.id)));
+      if (!iso || toolState.tool !== 'vselect' || !v || v.id !== iso.layerId) return;
+      // A symbol copy (v0.241.9): its parts; a group: the shapes inside it.
+      let inside: PathSpec[];
+      if (iso.symbol) inside = v.paths.filter((p) => p.symbol?.instance === iso.symbol!.instance);
+      else {
+        if (!v.tree) return;
+        const ids = new Set(flattenIds(scopeItems(v.tree, iso.groupId) ?? []));
+        inside = v.paths.filter((p) => p.id && ids.has(p.id));
+      }
+      const b = geometryBox(inside);
       if (!b) return;
       const pad = 6 / viewportState.scale;
       const view = viewSize();
@@ -5702,7 +5830,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.font = '12px system-ui, sans-serif';
-      const label = `${iso.name} — Esc to leave`;
+      const label = iso.symbol ? `Symbol: ${iso.name} — Esc to leave, every copy updates` : `${iso.name} — Esc to leave`;
       const w = ctx.measureText(label).width + 10;
       ctx.fillStyle = 'rgba(255, 150, 40, 0.95)';
       ctx.fillRect(pts[0].x, pts[0].y - 18, w, 17);
@@ -7873,7 +8001,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (hit && engine.beginTextMove(hit.id, hit.index)) {
             setActiveLayer(hit.id);
             selectTextObject(hit.id, hit.index, hit.spec);
-            textDragStart = { id: hit.id, doc: at, moved: false };
+            const q = textObjectQuad(hit.spec);
+            const qx = q?.corners.map((c) => c.x) ?? [];
+            const qy = q?.corners.map((c) => c.y) ?? [];
+            const box = q ? { x: Math.min(...qx), y: Math.min(...qy), width: Math.max(...qx) - Math.min(...qx), height: Math.max(...qy) - Math.min(...qy) } : null;
+            textDragStart = { id: hit.id, doc: at, moved: false, index: hit.index, box };
           } else {
             openTextEditor(at);
           }
@@ -8367,7 +8499,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const dy = p.y - textDragStart.doc.y;
           if (!textDragStart.moved && Math.hypot(dx, dy) * viewportState.scale < 4) return;
           textDragStart.moved = true;
-          engine.updateTextMove(dx, dy);
+          // Smart guides (v0.241.10): the text box lines up with shapes, other
+          // text, artboards, guides and the grid, as a vector drag does.
+          let sdx = dx;
+          let sdy = dy;
+          const b = textDragStart.box;
+          if (b && smartOn(e)) {
+            snapTargets ??= buildSmartTargets(undefined, undefined, undefined, { layerId: textDragStart.id, index: textDragStart.index ?? -1 });
+            const r = snapMove(snapTargets, { x: b.x + dx, y: b.y + dy, width: b.width, height: b.height }, smartTol());
+            sdx += r.dx;
+            sdy += r.dy;
+            smartHint = r.hint;
+          } else smartHint = NO_HINT;
+          engine.updateTextMove(sdx, sdy);
           markDirty();
           return;
         }
@@ -8617,6 +8761,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (textDragStart) {
           const drag = textDragStart;
           textDragStart = null;
+          endSmart();
           if (drag.moved) {
             engine.endTextMove();
           } else {

@@ -115,10 +115,18 @@ export function rotateMap(b: Box, start: Pt, p: Pt, snap = false): { map: Affine
   const cy = b.y + b.height / 2;
   let angle = Math.atan2(p.y - cy, p.x - cx) - Math.atan2(start.y - cy, start.x - cx);
   if (snap) angle = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
+  return { map: rotateAbout(b, angle), angle };
+}
+
+/** Rotation by `angle` (radians) about the box's centre (v0.241.10: a
+ *  smart-guide snap picks the angle itself). */
+export function rotateAbout(b: Box, angle: number): Affine {
+  const cx = b.x + b.width / 2;
+  const cy = b.y + b.height / 2;
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   // x' = c + R·(x − c)
-  return { map: { a: cos, b: sin, c: -sin, d: cos, e: cx - cos * cx + sin * cy, f: cy - sin * cx - cos * cy }, angle };
+  return { a: cos, b: sin, c: -sin, d: cos, e: cx - cos * cx + sin * cy, f: cy - sin * cx - cos * cy };
 }
 
 /** Apply an affine map to a point (canvas order). */

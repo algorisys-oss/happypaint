@@ -18,13 +18,20 @@ export function drawSmartHint(
   toScreen: (p: { x: number; y: number }) => { x: number; y: number },
   doc: { width: number; height: number },
 ): void {
-  if (!hint.lines.length && !hint.points.length && !hint.ring && !hint.gaps?.length) return;
+  if (!hint.lines.length && !hint.points.length && !hint.ring && !hint.gaps?.length && !hint.segs?.length) return;
   ctx.save();
   ctx.strokeStyle = COLOUR;
   ctx.fillStyle = COLOUR;
   ctx.lineWidth = 1;
   ctx.setLineDash([]);
   ctx.beginPath();
+  // Rotation: the edge the turned shape came parallel to (v0.241.10).
+  for (const s of hint.segs ?? []) {
+    const a = toScreen(s.a);
+    const b = toScreen(s.b);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+  }
   for (const l of hint.lines) {
     const span = l.axis === 'x' ? doc.height : doc.width;
     const from = Number.isFinite(l.from) ? l.from : 0;

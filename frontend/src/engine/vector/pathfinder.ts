@@ -143,12 +143,62 @@ export function clipMultiPolys(op: Exclude<PathfinderOp, 'divide'>, inputs: Mult
   }
 }
 
-/** A shape's area as a multipolygon: its subpaths combined even-odd. */
+/**
+ * A shape's area as a multipolygon: its subpaths combined by its fill rule —
+ * even-odd (absent, the default: a nested subpath is a hole) or non-zero
+ * (glyph outlines, SVG imports: overlapping contours wound the same way
+ * stay filled; v0.241.8, before which they were read even-odd too).
+ */
 export function specArea(spec: PathSpec): MultiPoly {
   const rings = spec.subpaths.map(subpathRing).filter((r): r is Ring => !!r);
   if (!rings.length) return [];
   if (rings.length === 1) return [[rings[0]]];
+  if (spec.fillRule === 'nonzero') return nonZeroArea(rings);
   return clipMultiPolys('exclude', rings.map((r) => [[r]])).result;
+}
+
+/** Twice a ring's signed area (its winding direction is the sign). */
+function signedArea2(ring: Ring): number {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % ring.length];
+    a += x0 * y1 - x1 * y0;
+  }
+  return a;
+}
+
+/**
+ * The non-zero area of a set of rings, exactly. The covered plane is kept
+ * as disjoint regions by winding number; each ring, with its direction as
+ * ±1, moves the part of every region inside it one level up or down and
+ * adds what no region covered yet at ±1. The area is every region whose
+ * winding is not 0. Glyphs have a handful of levels, so this is a few clip
+ * operations per contour.
+ */
+export function nonZeroArea(rings: Ring[]): MultiPoly {
+  const levels = new Map<number, MultiPoly>();
+  const put = (w: number, mp: MultiPoly) => {
+    if (!mp.length) return;
+    const had = levels.get(w);
+    levels.set(w, had ? clipMultiPolys('union', [had, mp]).result : mp);
+  };
+  for (const ring of rings) {
+    const s = signedArea2(ring) > 0 ? 1 : -1;
+    const r: MultiPoly = [[ring]];
+    const before = [...levels.entries()];
+    levels.clear();
+    const covered: MultiPoly[] = [];
+    for (const [w, mp] of before) {
+      covered.push(mp);
+      put(w, clipMultiPolys('subtract', [mp, r]).result);
+      put(w + s, clipMultiPolys('intersect', [mp, r]).result);
+    }
+    put(s, covered.length ? clipMultiPolys('subtract', [r, ...covered]).result : r);
+  }
+  const filled = [...levels.entries()].filter(([w]) => w !== 0).map(([, mp]) => mp);
+  if (!filled.length) return [];
+  return filled.length === 1 ? filled[0] : clipMultiPolys('union', filled).result;
 }
 
 function area(mp: MultiPoly): number {

@@ -1,5 +1,6 @@
 import { outlineText } from '../engine/text/text-outlines';
 import type { PathSpec } from '../engine/stroke/bezier-path';
+import { newVectorId, type VectorNode } from '../engine/vector/vector-tree';
 import { requireFeature } from './features';
 import { primeLocalFonts, resolveOutlineFont } from './font-source';
 import {
@@ -18,7 +19,8 @@ import { documentState } from './document-store';
 
 /**
  * Create Outlines (v0.231.0): text objects → a vector layer of shapes that
- * look like the text (engine/text/text-outlines.ts), in one undo step.
+ * look like the text (engine/text/text-outlines.ts), in one undo step — a
+ * group per object, a shape per glyph (v0.241.8).
  *
  * - The whole layer (`indices` absent): the vector layer takes the text
  *   layer's place, name, visibility, opacity and blend, and the text layer
@@ -42,7 +44,20 @@ export async function createOutlines(layerId: string, indices?: readonly number[
   }
   const specs = doable.map((i) => JSON.parse(JSON.stringify(texts[i])));
   const results = await Promise.all(specs.map((s) => outlineText(s, resolveOutlineFont)));
-  const shapes: PathSpec[] = results.flatMap((r) => r.specs);
+  // One group per text object, a shape per glyph inside it (v0.241.8), as
+  // Illustrator's Create Outlines: the word moves as one, and isolation or
+  // the Layers panel reaches each letter. A lone shape needs no group.
+  const shapes: PathSpec[] = [];
+  const tree: VectorNode[] = [];
+  results.forEach((r, k) => {
+    const own = r.specs.map((s) => ({ ...s, id: newVectorId() }));
+    shapes.push(...own);
+    const ids = own.map((s): VectorNode => ({ kind: 'shape', id: s.id! }));
+    if (own.length > 1) {
+      const name = specs[k].text.split('\n')[0].trim().slice(0, 24) || 'Text';
+      tree.push({ kind: 'group', group: { id: newVectorId(), name }, children: ids });
+    } else tree.push(...ids);
+  });
   if (!shapes.length) {
     flashNotice('Nothing to outline', 2500);
     return null;
@@ -66,7 +81,7 @@ export async function createOutlines(layerId: string, indices?: readonly number[
         ? { name: now.name, visible: now.visible, opacity: now.opacity, blendMode: now.blendMode }
         : { name: `${first || 'Text'} outlines` },
     );
-    addPathObjects(id, shapes);
+    addPathObjects(id, shapes, tree);
     if (whole) deleteLayer(layerId);
     else for (const i of [...doable].sort((a, b) => b - a)) removeTextObject(layerId, i);
   });

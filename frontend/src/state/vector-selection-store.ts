@@ -26,13 +26,24 @@ export const vectorSelection = selection;
  */
 export interface VectorIsolation {
   layerId: string;
+  /** The group worked inside ('' when editing a symbol). */
   groupId: string;
   name: string;
+  /**
+   * Symbol-editing mode (v0.241.9): working inside one copy of a symbol —
+   * Illustrator's double-click into a symbol. Its parts select one by one;
+   * leaving redefines the symbol from that copy (the canvas does it).
+   */
+  symbol?: { id: string; instance: string };
 }
 const [isolation, setIsolation] = createSignal<VectorIsolation | null>(null);
 export const vectorIsolation = isolation;
 export function enterIsolation(layerId: string, groupId: string, name: string): void {
   setIsolation({ layerId, groupId, name });
+}
+/** Edit a symbol in place, through one of its copies (v0.241.9). */
+export function enterSymbolIsolation(layerId: string, symbol: { id: string; instance: string }, name: string): void {
+  setIsolation({ layerId, groupId: '', name, symbol: { ...symbol } });
 }
 export function exitIsolation(): void {
   if (isolation()) setIsolation(null);
@@ -40,7 +51,12 @@ export function exitIsolation(): void {
 /** The group the active layer's operations are scoped to, if any. */
 export function isolationScope(layerId: string | null): string | null {
   const iso = isolation();
-  return iso && iso.layerId === layerId ? iso.groupId : null;
+  return iso && iso.layerId === layerId && !iso.symbol ? iso.groupId : null;
+}
+/** The symbol copy being edited on this layer, if any (v0.241.9). */
+export function symbolEditScope(layerId: string | null): { id: string; instance: string } | null {
+  const iso = isolation();
+  return iso && iso.layerId === layerId && iso.symbol ? iso.symbol : null;
 }
 
 export function setVectorSelection(layerId: string, indices: readonly number[]): void {

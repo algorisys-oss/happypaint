@@ -155,3 +155,56 @@ describe('shape builder', () => {
     expect(r.specs[r.specs.length - 1]).toEqual(far);
   });
 });
+
+describe('non-zero shapes (v0.241.8)', () => {
+  /** A closed square subpath, clockwise on screen (y down) or not. */
+  const ring = (x: number, y: number, s: number, cw = true) => {
+    const pts = [
+      { x, y }, { x: x + s, y }, { x: x + s, y: y + s }, { x, y: y + s },
+    ];
+    const ordered = cw ? pts : [...pts].reverse();
+    return { closed: true, anchors: ordered.map((p) => ({ ...p, kind: 'corner' as const })) };
+  };
+  const spec = (subpaths: ReturnType<typeof ring>[], fillRule?: 'nonzero'): PathSpec => ({
+    subpaths, fill: { color: RED, opacity: 1 }, ...(fillRule ? { fillRule } : {}),
+  });
+  /** Area with holes subtracted (outer ring minus the rest, per polygon). */
+  const net = (mp: ReturnType<typeof specArea>) => {
+    let t = 0;
+    for (const poly of mp) poly.forEach((r, i) => {
+      let a = 0;
+      for (let k = 0; k < r.length; k++) a += r[k][0] * r[(k + 1) % r.length][1] - r[(k + 1) % r.length][0] * r[k][1];
+      t += (i === 0 ? 1 : -1) * Math.abs(a) / 2;
+    });
+    return t;
+  };
+
+  test('overlapping contours wound the same way stay filled', () => {
+    const subs = [ring(0, 0, 20), ring(10, 0, 20)];
+    expect(net(specArea(spec(subs, 'nonzero')))).toBeCloseTo(600, 6); // the union
+    expect(net(specArea(spec(subs)))).toBeCloseTo(400, 6); // even-odd: the overlap is a hole
+  });
+
+  test('a counter-wound inner contour is a hole; a same-wound one is not', () => {
+    expect(net(specArea(spec([ring(0, 0, 30), ring(10, 10, 10, false)], 'nonzero')))).toBeCloseTo(800, 6);
+    expect(net(specArea(spec([ring(0, 0, 30), ring(10, 10, 10, true)], 'nonzero')))).toBeCloseTo(900, 6);
+    expect(net(specArea(spec([ring(0, 0, 30), ring(10, 10, 10, true)])))).toBeCloseTo(800, 6);
+  });
+
+  test('winding is counted, not guessed: a contour over part of a hole fills it there', () => {
+    // +1 outer, −1 hole, +1 square inside the hole: winding 1 in that square.
+    const subs = [ring(0, 0, 30), ring(10, 10, 10, false), ring(12, 12, 6)];
+    expect(net(specArea(spec(subs, 'nonzero')))).toBeCloseTo(900 - 100 + 36, 6);
+    expect(pointInRegion(specArea(spec(subs, 'nonzero')), 15, 15)).toBe(true);
+    expect(pointInRegion(specArea(spec(subs, 'nonzero')), 11, 11)).toBe(false);
+  });
+
+  test('Unite with a non-zero glyph keeps its overlap filled', () => {
+    const glyph = spec([ring(0, 0, 20), ring(10, 0, 20)], 'nonzero');
+    const box = sq(0, 30, 10, BLUE);
+    const out = pathfinder([glyph, box], 'union');
+    expect(out.failed).toBe(false);
+    const total = out.specs.reduce((t, s) => t + net(specArea(s)), 0);
+    expect(total).toBeCloseTo(600 + 100, 0);
+  });
+});

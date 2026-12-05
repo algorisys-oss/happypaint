@@ -20,7 +20,9 @@ import { drawTextSpecs, textOutlineLayout, textSpecBounds, type OutlineLayout, t
  *
  * Shapes, bottom to top: the background block, the outline (a plain stroke of
  * twice `outlineWidth` under the fill, as the renderer draws it), then one
- * filled shape per colour, then the underlines / strikethroughs.
+ * filled shape per glyph (v0.241.8; one per colour before) — traced text has
+ * no glyphs, so one per connected piece there, a letter and its holes —
+ * then the underlines / strikethroughs. The action groups them per object.
  */
 
 /** The part of a fontkit font Create Outlines uses. */
@@ -99,7 +101,7 @@ function rectShapes(L: OutlineLayout, map: (x: number, y: number) => Pt): PathSp
  */
 export async function exactOutlines(spec: TextSpec, L: OutlineLayout, resolve: ResolveFont): Promise<PathSpec[] | null> {
   const toDoc = objectMap(spec);
-  const byColour = new Map<string, Subpath[]>();
+  const glyphShapes: PathSpec[] = [];
   const all: Subpath[] = [];
   for (const piece of L.pieces) {
     const font = await resolve(piece);
@@ -125,7 +127,6 @@ export async function exactOutlines(spec: TextSpec, L: OutlineLayout, resolve: R
     const snap = !spec.rotation && !piece.angle ? Math.round(spec.y + piece.originY) - (spec.y + piece.originY) : 0;
     const originY = piece.originY + snap;
     let pen = 0;
-    const subs: Subpath[] = [];
     run.glyphs.forEach((g, i) => {
       const pos = run.positions[i];
       const gx = pen + pos.xOffset * s;
@@ -136,13 +137,14 @@ export async function exactOutlines(spec: TextSpec, L: OutlineLayout, resolve: R
         const ly = -(gy + fy * s);
         return toDoc(piece.originX + lx * ca - ly * sa, originY + lx * sa + ly * ca);
       };
-      subs.push(...commandsToSubpaths(g.path.commands, map));
+      // One shape per glyph (a space has no contours, so no shape).
+      const subs = commandsToSubpaths(g.path.commands, map);
+      if (subs.length) {
+        glyphShapes.push(filled(subs, piece.color, 'nonzero'));
+        all.push(...subs);
+      }
       pen += pos.xAdvance * s + perGlyph;
     });
-    const list = byColour.get(piece.color) ?? [];
-    list.push(...subs);
-    byColour.set(piece.color, list);
-    all.push(...subs);
   }
   const out = backgroundShape(L, toDoc);
   if (L.outline && all.length) {
@@ -152,7 +154,7 @@ export async function exactOutlines(spec: TextSpec, L: OutlineLayout, resolve: R
       stroke: { kind: 'plain', brushId: 'plain', size: L.outline.width * 2, join: 'round', cap: 'round', miterLimit: 2, color: c.rgb, opacity: c.a },
     });
   }
-  for (const [c, subs] of byColour) if (subs.length) out.push(filled(subs, c, 'nonzero'));
+  out.push(...glyphShapes);
   out.push(...rectShapes(L, toDoc));
   return out;
 }
@@ -218,9 +220,47 @@ export function tracedOutlines(spec: TextSpec, L: OutlineLayout): PathSpec[] {
       runs: spec.runs?.map((r) => ({ ...r, color: (r.color ?? spec.color) === c ? c : CLEAR })),
     };
     const subs = traceSpec(only, maxSize);
-    if (subs.length) out.push(filled(subs, c));
+    for (const part of connectedPieces(subs)) out.push(filled(part, c));
   }
   return out;
+}
+
+/**
+ * Traced contours as connected pieces, left to right: each outer contour
+ * with the holes directly inside it (an "o" is one piece, an "i" two). A
+ * contour inside an odd number of others is a hole; it joins the smallest
+ * outer one around it. An island inside a hole is an outer contour again.
+ */
+export function connectedPieces(subs: Subpath[]): Subpath[][] {
+  const rings = subs.map((s) => s.anchors.map((a) => ({ x: a.x, y: a.y })));
+  const area = (r: Pt[]) => {
+    let t = 0;
+    for (let i = 0; i < r.length; i++) t += r[i].x * r[(i + 1) % r.length].y - r[(i + 1) % r.length].x * r[i].y;
+    return Math.abs(t) / 2;
+  };
+  const inside = (p: Pt, r: Pt[]) => {
+    let c = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      if (r[i].y > p.y !== r[j].y > p.y && p.x < ((r[j].x - r[i].x) * (p.y - r[i].y)) / (r[j].y - r[i].y || 1e-12) + r[i].x) c = !c;
+    }
+    return c;
+  };
+  // Containers of each contour, tested at its first anchor (contours from
+  // the tracer never cross, so one point decides).
+  const parents = rings.map((r, i) => rings.map((_, j) => j).filter((j) => j !== i && rings[j].length >= 3 && r.length && inside(r[0], rings[j])));
+  const pieces = new Map<number, Subpath[]>();
+  rings.forEach((_, i) => {
+    if (parents[i].length % 2 === 0) pieces.set(i, [subs[i]]);
+  });
+  rings.forEach((_, i) => {
+    if (parents[i].length % 2 === 0) return;
+    // The innermost container: the outer contour it is a hole of.
+    const host = parents[i].filter((j) => pieces.has(j)).sort((a, b) => area(rings[a]) - area(rings[b]))[0];
+    if (host !== undefined) pieces.get(host)!.push(subs[i]);
+    else pieces.set(i, [subs[i]]);
+  });
+  const left = (i: number) => Math.min(...rings[i].map((p) => p.x));
+  return [...pieces.entries()].sort((a, b) => left(a[0]) - left(b[0])).map(([, s]) => s);
 }
 
 /** Alpha-weighted centre of what `draw` puts on a canvas over `b` at `k`×. */

@@ -33,6 +33,9 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.10](0.241.10.md) — Smart guides for rotation and text
+- [0.241.9](0.241.9.md) — Edit a symbol in place
+- [0.241.8](0.241.8.md) — Outlines letter by letter
 - [0.241.7](0.241.7.md) — Sharp zoom with more filters
 - [0.241.6](0.241.6.md) — Sharp zoom with fill layers and generators
 - [0.241.5](0.241.5.md) — Sharper layer styles when zoomed in

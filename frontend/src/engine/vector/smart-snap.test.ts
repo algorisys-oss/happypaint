@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { buildSnapTargets, nearestAnchor, snapMove, snapPoint, snapValue } from './smart-snap';
+import { buildSnapTargets, nearestAnchor, snapMove, snapPoint, snapValue, snapRotation, straightEdges } from './smart-snap';
 
 // A 100×50 box at (200, 100): x 200 / 250 / 300, y 100 / 125 / 150.
 const other = { x: 200, y: 100, width: 100, height: 50 };
@@ -95,7 +95,11 @@ describe('scale', () => {
       snapMove(t, { x: i * 1.7, y: i * 1.3, width: 30, height: 30 }, 6);
       snapPoint(t, { x: i * 2.1, y: i * 0.9 }, 6);
     }
-    expect(performance.now() - t0).toBeLessThan(200);
+    // Measured alone: build ~3 ms, the 1 000 move + point queries 70–95 ms
+    // (equal spacing included). Inside a full `bun run test` it reached
+    // 288 ms under load (2026-12-05), so the limit leaves room for that and
+    // still catches a per-query scan of every shape.
+    expect(performance.now() - t0).toBeLessThan(600);
     expect(nearestAnchor(t, { x: 1, y: 1 }, 6)).toEqual({ x: 0, y: 0 });
   });
 });
@@ -126,5 +130,41 @@ describe('equal spacing', () => {
     expect(snapMove(t, { x: 172, y: 10, width: 50, height: 30 }, 6).hint.gaps).toBeUndefined();
     const t2 = buildSnapTargets({ boxes: [L, R] });
     expect(snapMove(t2, { x: 150, y: 10, width: 50, height: 30 }, 6).dx).toBe(0);
+  });
+});
+
+describe('rotation snapping (v0.241.10)', () => {
+  const rect = (x: number, y: number, w: number, h: number) => ({
+    subpaths: [{ closed: true, anchors: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] }],
+  });
+  const line = (ax: number, ay: number, bx: number, by: number) => ({ subpaths: [{ closed: false, anchors: [{ x: ax, y: ay }, { x: bx, y: by }] }] });
+  const deg = (r: number) => (r * 180) / Math.PI;
+
+  test('straight edges: a rectangle has four, folded to two directions; curves have none', () => {
+    const e = straightEdges([rect(0, 0, 40, 20)]);
+    expect(e.length).toBe(4);
+    expect(new Set(e.map((x) => Math.round(deg(x.angle)))).size).toBe(2);
+    const curve = { subpaths: [{ closed: false, anchors: [{ x: 0, y: 0, out: { x: 10, y: 20 } }, { x: 40, y: 0, in: { x: 30, y: 20 } }] }] };
+    expect(straightEdges([curve]).length).toBe(0);
+    // Handles lying on the segment keep it straight.
+    const flat = { subpaths: [{ closed: false, anchors: [{ x: 0, y: 0, out: { x: 10, y: 0 } }, { x: 40, y: 0, in: { x: 30, y: 0 } }] }] };
+    expect(straightEdges([flat]).length).toBe(1);
+  });
+
+  test('a turn near a target edge snaps parallel to it, and names it', () => {
+    const own = straightEdges([rect(0, 0, 40, 20)]);
+    const target = straightEdges([line(0, 0, 100, 100 * Math.tan((30 * Math.PI) / 180))]); // a 30° edge
+    const r = snapRotation(own, target, (28.5 * Math.PI) / 180, (3 * Math.PI) / 180);
+    expect(r).not.toBeNull();
+    expect(deg(r!.angle)).toBeCloseTo(30, 6);
+    expect(r!.target).toBe(target[0]);
+  });
+
+  test('either of the shape’s directions can line up; far turns are left alone', () => {
+    const own = straightEdges([rect(0, 0, 40, 20)]);
+    const target = straightEdges([line(0, 0, 100, 100 * Math.tan((30 * Math.PI) / 180))]);
+    // 30° − 90° = −60°: the rectangle's vertical edges come parallel to the target.
+    expect(deg(snapRotation(own, target, (-61 * Math.PI) / 180, (3 * Math.PI) / 180)!.angle)).toBeCloseTo(-60, 6);
+    expect(snapRotation(own, target, (10 * Math.PI) / 180, (3 * Math.PI) / 180)).toBeNull();
   });
 });

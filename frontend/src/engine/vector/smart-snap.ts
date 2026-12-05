@@ -75,6 +75,8 @@ export interface SnapHint {
   /** Matched points (× marks); an anchor hit is the first, with `ring`. */
   points: Pt[];
   ring?: Pt;
+  /** Rotation (v0.241.10): the edge the turned shape came parallel to. */
+  segs?: { a: Pt; b: Pt }[];
 }
 
 export const NO_HINT: SnapHint = { lines: [], points: [] };
@@ -359,6 +361,81 @@ export function nearestAnchor(t: SnapTargets, p: Pt, tol: number): Pt | null {
           bestD = d;
           best = a;
         }
+      }
+    }
+  }
+  return best;
+}
+
+// ── Rotation (v0.241.10) ──
+
+/** A straight edge: its direction (radians, mod π) and its end points. */
+export interface Edge {
+  angle: number;
+  a: Pt;
+  b: Pt;
+}
+
+interface EdgeShape {
+  subpaths: { closed: boolean; anchors: { x: number; y: number; in?: Pt; out?: Pt }[] }[];
+}
+
+/** Direction of a → b, folded into [0, π). */
+const fold = (a: number): number => ((a % Math.PI) + Math.PI) % Math.PI;
+
+/**
+ * The straight edges of shapes (a segment whose handles both lie on it, or
+ * have none), longest first, at most `max`, shorter than `minLen` doc px
+ * skipped. Curves have no single direction, so they do not count.
+ */
+export function straightEdges(specs: readonly EdgeShape[], minLen = 4, max = 4000): Edge[] {
+  const out: Edge[] = [];
+  const onLine = (a: Pt, b: Pt, h: Pt | undefined): boolean => {
+    if (!h) return true;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const L = Math.hypot(dx, dy) || 1;
+    return Math.abs((h.x - a.x) * dy - (h.y - a.y) * dx) / L < 0.01;
+  };
+  for (const spec of specs) {
+    for (const sp of spec.subpaths) {
+      const n = sp.anchors.length;
+      const segs = sp.closed ? n : n - 1;
+      for (let i = 0; i < segs; i++) {
+        const p = sp.anchors[i];
+        const q = sp.anchors[(i + 1) % n];
+        const len = Math.hypot(q.x - p.x, q.y - p.y);
+        if (len < minLen || !onLine(p, q, p.out) || !onLine(p, q, q.in)) continue;
+        out.push({ angle: fold(Math.atan2(q.y - p.y, q.x - p.x)), a: { x: p.x, y: p.y }, b: { x: q.x, y: q.y } });
+      }
+    }
+  }
+  out.sort((e, f) => Math.hypot(f.b.x - f.a.x, f.b.y - f.a.y) - Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y));
+  return out.slice(0, max);
+}
+
+/**
+ * Snap a rotation so one of the turning shape's edges (`own`, as they are
+ * before the turn) comes parallel to a target edge (other shapes', and the
+ * document's axes). `angle` is the rotation the pointer asks for; the result
+ * is the nearest rotation within `tol` radians that lines an own edge up with
+ * a target, and that target (to highlight), or null.
+ */
+export function snapRotation(own: readonly Edge[], targets: readonly Edge[], angle: number, tol: number): { angle: number; target: Edge } | null {
+  let best: { angle: number; target: Edge } | null = null;
+  let bestD = tol;
+  // A shape's own edges repeat directions (a rectangle: two); one of each.
+  const dirs = [...new Map(own.slice(0, 64).map((e) => [Math.round(e.angle * 1e4), e.angle] as const)).values()];
+  for (const t of targets) {
+    for (const o of dirs) {
+      // Rotations that put o on t: t − o + kπ; the one nearest `angle`.
+      const base = t.angle - o;
+      const k = Math.round((angle - base) / Math.PI);
+      const cand = base + k * Math.PI;
+      const d = Math.abs(cand - angle);
+      if (d < bestD) {
+        bestD = d;
+        best = { angle: cand, target: t };
       }
     }
   }
