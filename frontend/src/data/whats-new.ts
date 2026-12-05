@@ -23,6 +23,12 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.13',
+    date: '2026-12-06',
+    title: 'Copy a diagnostic report',
+    items: ['If something goes wrong, Copy report on the error screen (or Copy diagnostic report in the command palette) copies the details we need to fix it — no drawing, nothing sent unless you paste it.'],
+  },
+  {
     version: '0.241.12',
     date: '2026-12-06',
     title: 'Pinned panels, settings search, steadier taps',

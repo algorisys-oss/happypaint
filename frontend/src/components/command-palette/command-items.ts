@@ -1,3 +1,4 @@
+import { buildReport, copyText } from '../../utils/diagnostics';
 import { importSvgFile } from '../../state/svg-import-action';
 import { vectorSelectionActions } from '../../state/vector-selection-store';
 import { createOutlinesHere } from '../../state/text-outlines-action';
@@ -651,6 +652,12 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   });
   add('help:whats-new', "What's new changelog", 'HELP', () => openWhatsNew(), {
     keywords: ['recent updates', 'release notes', 'version changes'],
+  });
+  // v0.241.13: version, device, GPU and recent problems, for a bug report.
+  add('help:copy-report', 'Copy diagnostic report', 'HELP', () => {
+    void copyText(buildReport()).then((ok) => flashNotice(ok ? 'Diagnostic report copied — paste it into your message' : 'Could not copy the report', 2600));
+  }, {
+    keywords: ['bug report', 'diagnostics', 'debug info', 'support', 'problem', 'crash'],
   });
   add('help:about', 'About HappyPaint', 'HELP', () => openAbout(), {
     keywords: ['version information', 'credits'],

@@ -1,3 +1,4 @@
+import { logHealth } from '../../utils/diagnostics';
 import { dabDiameterAt } from '../../engine/brush/brush-engine';
 import { requireFeature, requireLayerRoom } from '../../state/features';
 import type { Component } from 'solid-js';
@@ -999,6 +1000,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const budget = deviceMemoryBudget();
       if (bytes > budget && !overBudget) {
         overBudget = true;
+        logHealth('memory-over-budget', `${formatBytes(bytes)} needed, budget ${formatBytes(budget)}`);
         flashNotice(
           `This drawing now needs about ${formatBytes(bytes)} of graphics memory — more than this device is likely to have. If it slows down or the graphics reset, merge or delete layers, or use a smaller canvas.`,
           9000,
@@ -1012,6 +1014,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // Compact layer storage (Settings ▸ Documents): set before the engine is
     // built, because it packs the layers it restores as it loads them.
     sparseLayers.enabled = settingsState.compactLayers;
+    // Health log (v0.241.13): graphics resets explain many later failures.
+    canvas.addEventListener('webglcontextlost', () => logHealth('gl-context-lost'));
+    canvas.addEventListener('webglcontextrestored', () => logHealth('gl-context-restored'));
     const engine = new PaintEngine(canvas, {
       // Read ONCE, at construction — this engine belongs to this document for
       // its whole life, and every save addresses `engine.documentId`. See the
@@ -2663,6 +2668,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return true;
       } catch (err) {
         console.error('[save] conflict copy failed:', err);
+        logHealth('save-failed', `conflict copy: ${err instanceof Error ? err.message : String(err)}`);
         return false;
       }
     };
@@ -2783,6 +2789,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // leave the document unsaved until the next edit.
         console.error('[save] autosave failed:', err);
         const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        logHealth('save-failed', `autosave: ${msg}`);
         if (/quota/i.test(msg)) {
           flashNotice('Save failed — browser storage is full. Delete old documents or free disk space.');
         }
@@ -10064,6 +10071,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (hadPending && !replaying) await doSave();
         } catch (err) {
           console.error('[save] final save on teardown failed:', err);
+          logHealth('save-failed', `on close: ${err instanceof Error ? err.message : String(err)}`);
         } finally {
           engine.dispose();
         }

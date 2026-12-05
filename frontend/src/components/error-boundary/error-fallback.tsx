@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js';
 import { Show, createSignal } from 'solid-js';
 import { isGraphicsLost } from '../../engine/renderer/gl-utils';
+import { buildReport, copyText, logHealth } from '../../utils/diagnostics';
 
 /**
  * ErrorFallback — the recovery screen shown by the app-shell <ErrorBoundary>
@@ -10,6 +11,10 @@ import { isGraphicsLost } from '../../engine/renderer/gl-utils';
  */
 export const ErrorFallback: Component<{ err: unknown; reset: () => void }> = (props) => {
   const [details, setDetails] = createSignal(false);
+  const [copied, setCopied] = createSignal<'idle' | 'ok' | 'fail'>('idle');
+  // Into the health log, so a report made after the reload still has it.
+  logHealth(isGraphicsLost(props.err) ? 'graphics-unavailable' : 'error', props.err instanceof Error ? `${props.err.name}: ${props.err.message}` : String(props.err));
+  const copyReport = async () => setCopied((await copyText(buildReport(props.err))) ? 'ok' : 'fail');
   const message = () => (props.err instanceof Error ? props.err.message : String(props.err));
   const stack = () => (props.err instanceof Error ? props.err.stack ?? '' : '');
 
@@ -42,6 +47,11 @@ export const ErrorFallback: Component<{ err: unknown; reset: () => void }> = (pr
           </button>
           <button class="button" onClick={() => props.reset()}>
             Try again
+          </button>
+          {/* v0.241.13: version, device, GPU, the error and recent problems —
+              to paste into a bug report. Nothing is sent anywhere. */}
+          <button class="button" data-testid="copy-report" onClick={() => void copyReport()}>
+            {copied() === 'ok' ? 'Report copied' : copied() === 'fail' ? 'Could not copy — see details' : 'Copy report'}
           </button>
         </div>
         <button class="error-screen__toggle" onClick={() => setDetails((v) => !v)}>
