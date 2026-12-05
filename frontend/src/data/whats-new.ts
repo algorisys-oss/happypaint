@@ -23,6 +23,12 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.7',
+    date: '2026-12-05',
+    title: 'Sharp zoom with more filters',
+    items: ['Chromatic aberration, emboss, oil paint, wind, line art (XDoG) and the tilt-shift, iris and field blurs no longer turn off sharp zoom: they are drawn at screen resolution when you zoom in.'],
+  },
+  {
     version: '0.241.6',
     date: '2026-12-05',
     title: 'Sharp zoom with fill layers and generators',

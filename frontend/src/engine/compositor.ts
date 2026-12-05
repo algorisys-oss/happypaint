@@ -3,7 +3,7 @@ import { rasterizeVectorMask, transformVectorMask, vectorMaskActive, type Vector
 import type { AdjustCtx, AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
 import { ENGINE_DEFAULT_DPI } from './document';
-import { isFillKind, readsBackdrop } from './adjustments/adjustment-renderer';
+import { fieldBlurMax, isFillKind, readsBackdrop } from './adjustments/adjustment-renderer';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind } from './layer';
 import { colorFormatOf, createFramebuffer, createProgram, createTexture, isFloatColor } from './renderer/gl-utils';
@@ -156,6 +156,9 @@ const REGION_POSITIONAL_KINDS: ReadonlySet<string> = new Set([
   // v0.241.6: generated kinds — a picture of document positions alone
   // (genPx), read from nothing beneath, so no reach.
   'gradient-fill', 'pattern-fill', 'clouds', 'fog', 'smoke', 'nebula', 'starfield', 'lens-flare',
+  // v0.241.7: neighbour filters with a bounded reach — offsets in doc px
+  // (docPx / uvOf) or radii scaled to stage px; regionReach adds each reach.
+  'chromatic-aberration', 'emboss', 'oil-paint', 'wind', 'line-art', 'tilt-shift', 'iris-blur', 'field-blur',
 ]);
 
 const CLIP_ADJUST_FRAGMENT_SRC = `#version 300 es
@@ -1637,6 +1640,17 @@ export class Compositor {
         else if (n.adjustmentKind === 'mosaic') reach = Math.max(reach, cell);
         else if (n.adjustmentKind === 'halftone') reach = Math.max(reach, cell);
         else if (n.adjustmentKind === 'crystallize') reach = Math.max(reach, cell * 2.5);
+        // v0.241.7. Chromatic aberration shifts by 2 % × amount of the
+        // distance from the centre: at most that share of the long side.
+        else if (n.adjustmentKind === 'chromatic-aberration') reach = Math.max(reach, 0.02 * (p.amount ?? 0) * Math.max(doc.width, doc.height));
+        else if (n.adjustmentKind === 'emboss') reach = Math.max(reach, p.distance ?? 3);
+        else if (n.adjustmentKind === 'oil-paint') reach = Math.max(reach, p.radius ?? 8);
+        else if (n.adjustmentKind === 'wind') reach = Math.max(reach, p.distance ?? 40);
+        // Line art: the Sobel offset, or XDoG's wider blur (1.6 σ).
+        else if (n.adjustmentKind === 'line-art') reach = Math.max(reach, (p.lineMode === 'xdog' ? 1.6 : 1) * Math.max(0.8, p.radius ?? 3));
+        // Lens blurs: the deepest level, plus Light Bokeh's pre-blur (R / 8).
+        else if (n.adjustmentKind === 'tilt-shift' || n.adjustmentKind === 'iris-blur') reach = Math.max(reach, 1.125 * (p.radius ?? 0));
+        else if (n.adjustmentKind === 'field-blur') reach = Math.max(reach, 1.125 * fieldBlurMax(p));
       }
     };
     walk(doc.layers);
@@ -1671,6 +1685,11 @@ export class Compositor {
         // a pixel depends on that pixel alone. Kinds that use positions or
         // distances (blurs, noise, generators, distortions…) not yet.
         if (isAdjustmentLayer(n) && !REGION_POINTWISE_KINDS.has(n.adjustmentKind!) && !REGION_POSITIONAL_KINDS.has(n.adjustmentKind!)) return false;
+        // Sobel line art thresholds a gradient that is steepest at document
+        // pixel steps: at screen resolution its lines come out ~1 doc px
+        // thicker than export draws them (measured v0.241.7). XDoG, the
+        // default, blurs first and matches.
+        if (isAdjustmentLayer(n) && n.adjustmentKind === 'line-art' && n.adjustmentParams?.lineMode !== 'xdog') return false;
         // Layer styles (v0.241.4; masked layers v0.241.5): drawn at screen
         // resolution — see styledTex for which field they read.
         // Smart filters run at document size; any other filter kind: not yet.

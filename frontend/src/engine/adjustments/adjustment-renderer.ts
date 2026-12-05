@@ -1298,12 +1298,18 @@ void main() {
 // pass through runColor; un-premultiplies each channel-sample so the fringe is
 // clean over transparency.
 const CHROMATIC_SRC = `${HEAD}
+uniform vec2 u_size;
+${VIEW}${VIEW_UV}
 uniform float u_amount; // 0..1
 void main() {
-  vec2 shift = (v_uv - 0.5) * u_amount * 0.04; // up to ~4% of half-extent at corners
-  vec4 sr = texture(u_src, v_uv + shift);
+  // Doc px from the document's centre (v0.241.7: positions, not uv, so a
+  // region stage shifts the same doc distance): up to ~4 % of the
+  // half-extent at the corners.
+  vec2 p = docPx(v_uv);
+  vec2 shift = (p - u_docSize * 0.5) * u_amount * 0.04;
+  vec4 sr = texture(u_src, uvOf(p + shift));
   vec4 sg = texture(u_src, v_uv);
-  vec4 sb = texture(u_src, v_uv - shift);
+  vec4 sb = texture(u_src, uvOf(p - shift));
   vec3 cr = toWork(sr.a > 0.0 ? sr.rgb / sr.a : sr.rgb);
   vec3 cg = toWork(sg.a > 0.0 ? sg.rgb / sg.a : sg.rgb);
   vec3 cb = toWork(sb.a > 0.0 ? sb.rgb / sb.a : sb.rgb);
@@ -1662,17 +1668,18 @@ void main() {
 // to the art instead, which is the version a painter uses for a texture pass.
 const EMBOSS_SRC = `${HEAD}
 uniform vec2 u_size;
+${VIEW}${VIEW_UV}
 uniform vec2 u_dir;     // toward the light × height, doc px
 uniform float u_amount; // relief gain
 uniform float u_mono;   // 1 grey relief · 0 relief over the colour
 float heightAt(vec2 px) {
-  vec4 t = texture(u_src, px / u_size);
+  vec4 t = texture(u_src, uvOf(px));
   vec3 c = toWork(t.rgb + (1.0 - t.a)); // premultiplied over white
   return dot(c, vec3(0.299, 0.587, 0.114));
 }
 void main() {
   vec4 s = texture(u_src, v_uv);
-  vec2 px = v_uv * u_size;
+  vec2 px = docPx(v_uv);
   float rel = (heightAt(px - u_dir) - heightAt(px + u_dir)) * u_amount * 3.0;
   vec3 c = toWork(s.a > 0.0 ? s.rgb / s.a : s.rgb);
   vec3 o = clamp(u_mono > 0.5 ? vec3(0.5 + rel) : c + rel, 0.0, 1.0);
@@ -1687,12 +1694,13 @@ void main() {
 // stays at most 7×7 per quadrant whatever the radius.
 const OIL_PAINT_SRC = `${HEAD}
 uniform vec2 u_size;
+${VIEW}${VIEW_UV}
 uniform float u_radius; // doc px
 uniform float u_sharp;  // weighting exponent q
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 void main() {
   vec4 s = texture(u_src, v_uv);
-  vec2 px = v_uv * u_size;
+  vec2 px = docPx(v_uv);
   float st = max(1.0, u_radius / 6.0);
   int n = int(min(ceil(u_radius / st), 6.0));
   // Once the taps are strided, a fixed lattice prints as a faint grid; a
@@ -1708,7 +1716,7 @@ void main() {
       if (j > n) break;
       for (int i = 0; i <= 6; i++) {
         if (i > n) break;
-        vec4 t = texture(u_src, (px + sg * (vec2(float(i), float(j)) * st + jit)) / u_size);
+        vec4 t = texture(u_src, uvOf(px + sg * (vec2(float(i), float(j)) * st + jit)));
         m += t; m2 += t * t; cnt += 1.0;
       }
     }
@@ -1730,6 +1738,7 @@ void main() {
 // streaks stagger instead of ending in a straight wall.
 const WIND_SRC = `${HEAD}
 uniform vec2 u_size;
+${VIEW}${VIEW_UV}
 uniform vec2 u_dir;    // unit, the way the wind blows
 uniform float u_len;   // doc px
 uniform float u_amount;
@@ -1737,7 +1746,7 @@ const int TAPS = 48;
 float laneHash(float x) { return fract(sin(x * 91.3458) * 47453.5453); }
 void main() {
   vec4 s = texture(u_src, v_uv);
-  vec2 px = v_uv * u_size;
+  vec2 px = docPx(v_uv);
   float lane = floor(dot(px, vec2(-u_dir.y, u_dir.x)));
   float len = u_len * (0.35 + 0.65 * laneHash(lane));
   const vec3 W = vec3(0.299, 0.587, 0.114);
@@ -1745,7 +1754,7 @@ void main() {
   float bestL = dot(s.rgb, W);
   for (int i = 1; i <= TAPS; i++) {
     float t = float(i) / float(TAPS);
-    vec4 c = texture(u_src, (px - u_dir * (t * len)) / u_size) * (1.0 - t);
+    vec4 c = texture(u_src, uvOf(px - u_dir * (t * len))) * (1.0 - t);
     float l = dot(c.rgb, W);
     if (l > bestL) { best = c; bestL = l; }
   }
@@ -1761,6 +1770,7 @@ void main() {
 // levels is not exactly a Gaussian of the in-between radius, but it is smooth
 // and monotonic, which is what a depth-of-field falloff needs.
 const GALLERY_SRC = `${HEAD}
+${VIEW}
 uniform sampler2D u_l1; // blur R/4
 uniform sampler2D u_l2; // blur R/2
 uniform sampler2D u_l3; // blur R
@@ -1799,7 +1809,9 @@ float amountAt(vec2 px) {
 }
 void main() {
   vec4 s = texture(u_src, v_uv);
-  float r = clamp(amountAt(v_uv * u_size), 0.0, 1.0);
+  // Where the focus falls is a document position (v0.241.7: docPx on a
+  // region stage; u_size is the stage's there).
+  float r = clamp(amountAt(u_view.xy + v_uv * u_size / u_view.z), 0.0, 1.0);
   vec4 l1 = texture(u_l1, v_uv);
   vec4 l2 = texture(u_l2, v_uv);
   vec4 l3 = texture(u_l3, v_uv);
@@ -2338,8 +2350,8 @@ export class AdjustmentRenderer {
         this.runCurves(src, dstFbo, doc, params, params.curveMode ?? 'smooth', mask);
         break;
       case 'line-art':
-        if (params.lineMode === 'xdog') this.runXDoG(src, dstFbo, doc, params);
-        else this.runLineArt(src, dstFbo, doc, params);
+        if (params.lineMode === 'xdog') this.runXDoG(src, dstFbo, doc, params, k);
+        else this.runLineArt(src, dstFbo, doc, params, k);
         break;
       case 'clouds':
       case 'fog':
@@ -2353,7 +2365,7 @@ export class AdjustmentRenderer {
       case 'tilt-shift':
       case 'iris-blur':
       case 'field-blur':
-        this.runGallery(kind, params, src, dstFbo, doc, mask);
+        this.runGallery(kind, params, src, dstFbo, doc, mask, ctx);
         break;
       case 'spin-blur':
         this.runSpin(params, src, dstFbo, doc, mask);
@@ -2502,6 +2514,7 @@ export class AdjustmentRenderer {
       gl.uniform1f(u('u_outBlack'), params.outBlack ?? 0);
       gl.uniform1f(u('u_outWhite'), params.outWhite ?? 1);
     } else if (kind === 'chromatic-aberration') {
+      gl.uniform2f(u('u_size'), doc.width, doc.height);
       gl.uniform1f(u('u_amount'), params.amount ?? 0);
     } else if (kind === 'halftone') {
       gl.uniform2f(u('u_size'), doc.width, doc.height);
@@ -2667,6 +2680,8 @@ export class AdjustmentRenderer {
     dstFbo: WebGLFramebuffer,
     doc: Size,
     params: AdjustmentParams,
+    /** Stage px per doc px on a region stage (v0.241.7): the offset is in doc px. */
+    k = 1,
   ): void {
     const gl = this.gl;
     const program = this.programs['line-art'];
@@ -2674,7 +2689,7 @@ export class AdjustmentRenderer {
     this.bindTex(program, 'u_src', src, 0);
     const u = (name: string) => gl.getUniformLocation(program, name);
     gl.uniform2f(u('u_texel'), 1 / doc.width, 1 / doc.height);
-    gl.uniform1f(u('u_thickness'), params.radius ?? 1);
+    gl.uniform1f(u('u_thickness'), (params.radius ?? 1) * k);
     gl.uniform1f(u('u_threshold'), params.threshold ?? 0.12);
     gl.uniform1f(u('u_strength'), 1 + (params.amount ?? 0.5) * 4);
     gl.uniform1f(u('u_invert'), params.mono ? 1 : 0);
@@ -2688,6 +2703,8 @@ export class AdjustmentRenderer {
     dstFbo: WebGLFramebuffer,
     doc: Size,
     params: AdjustmentParams,
+    /** Stage px per doc px on a region stage (v0.241.7): σ is in doc px. */
+    scale = 1,
   ): void {
     const gl = this.gl;
     this.ensureScratch(doc);
@@ -2699,7 +2716,7 @@ export class AdjustmentRenderer {
     this.drawTo(this.lumFbo!, doc);
 
     // 2. two separable Gaussian blurs of the luminance (σ and k·σ).
-    const sigma = Math.max(0.8, params.radius ?? 2);
+    const sigma = Math.max(0.8, params.radius ?? 2) * scale;
     const k = 1.6;
     this.runBlur(this.lumTex!, this.scratchAFbo!, doc, [1 / doc.width, 0], sigma);
     this.runBlur(this.scratchA!, this.g1Fbo!, doc, [0, 1 / doc.height], sigma);
@@ -2858,11 +2875,17 @@ export class AdjustmentRenderer {
     dstFbo: WebGLFramebuffer,
     doc: Size,
     mask: WebGLTexture | null,
+    ctx?: AdjustCtx,
   ): void {
     const gl = this.gl;
     const R = kind === 'field-blur' ? fieldBlurMax(params) : Math.max(0, params.radius ?? 0);
     const hs = this.ensureGallery(doc);
-    const radii = [R / 4, R / 2, R];
+    // Region stage (v0.241.7): the blur levels are radii in doc px, read
+    // k× as far in stage px; the focus geometry is in the document's px.
+    const view = ctx?.view;
+    const k = view?.scale ?? 1;
+    const D = view && ctx?.docSize ? ctx.docSize : doc;
+    const radii = [R / 4, R / 2, R].map((r) => r * k);
     const bokeh = Math.max(0, Math.min(1, params.bokeh ?? 0));
     for (let i = 0; i < 3; i++) {
       if (bokeh > 0) {
@@ -2884,9 +2907,10 @@ export class AdjustmentRenderer {
     this.bindTex(program, 'u_l3', this.galTex[3], 4);
     const u = (name: string) => gl.getUniformLocation(program, name);
     const a = ((params.angle ?? 0) * Math.PI) / 180;
-    const minSide = Math.min(doc.width, doc.height);
+    const minSide = Math.min(D.width, D.height);
     gl.uniform2f(u('u_size'), doc.width, doc.height);
-    gl.uniform2f(u('u_center'), (params.centerX ?? 0.5) * doc.width, (params.centerY ?? 0.5) * doc.height);
+    gl.uniform3f(u('u_view'), view?.x ?? 0, view?.y ?? 0, k);
+    gl.uniform2f(u('u_center'), (params.centerX ?? 0.5) * D.width, (params.centerY ?? 0.5) * D.height);
     gl.uniform2f(u('u_u'), Math.cos(a), -Math.sin(a));
     gl.uniform2f(u('u_n'), Math.sin(a), Math.cos(a));
     gl.uniform1f(u('u_mode'), kind === 'tilt-shift' ? 0 : kind === 'iris-blur' ? 1 : 2);
@@ -2899,8 +2923,8 @@ export class AdjustmentRenderer {
     const pins = (params.pins ?? []).slice(0, MAX_BLUR_PINS);
     const flat = new Float32Array(MAX_BLUR_PINS * 3);
     pins.forEach((q, i) => {
-      flat[i * 3] = q.x * doc.width;
-      flat[i * 3 + 1] = q.y * doc.height;
+      flat[i * 3] = q.x * D.width;
+      flat[i * 3 + 1] = q.y * D.height;
       flat[i * 3 + 2] = Math.max(0, q.blur);
     });
     gl.uniform3fv(u('u_pins'), flat);
