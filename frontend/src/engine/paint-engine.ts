@@ -11381,9 +11381,11 @@ export class PaintEngine {
     }
     this.regionView = region;
     const settled = now - this.regionViewAt >= REGION_SETTLE_MS;
-    // Vector masks follow the same rule inside the compositor (v0.241.3).
+    // Vector masks (v0.241.3) and layer-style fields (v0.241.5) follow the
+    // same rule inside the compositor: rebuilt at screen resolution once the
+    // view rests, so one more render is due then.
     this.compositor.regionSettled = settled;
-    let waiting = !settled && flattenPaintLayers(this.doc.layers).some((l) => l.visible && vectorMaskActive(l.vectorMask));
+    let waiting = !settled && flattenPaintLayers(this.doc.layers).some((l) => l.visible && (vectorMaskActive(l.vectorMask) || hasActiveStyles(l.styles)));
     for (const layer of flattenPaintLayers(this.doc.layers)) {
       if (!layer.visible || !isCrispObjectLayer(layer)) continue;
       if (layer.regionDisplay?.key === key) continue;

@@ -15,7 +15,7 @@ import { P3_GLSL, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
 import type { GradientShape, ResolvedStop } from '../utils/gradient';
 import { GRADIENT_RAMP_GLSL, shapeUniform, uploadGradientLut } from './renderer/gradient-ramp';
-import { needsBackdrop, StyleRenderer } from './styles/style-renderer';
+import { needsBackdrop, StyleRenderer, type StageView } from './styles/style-renderer';
 import { aboveFlattenable, cacheSplit, rangeHolds } from './layer-cache';
 import { partialComposite, planStage, stageSize, treeReach, treeUsesViewRotation, type StageFrame } from './partial-composite';
 import type { Rect } from './history/history';
@@ -1210,6 +1210,7 @@ export class Compositor {
       // partial plan, no layer cache — both assume a whole-document stage).
       const stageTarget = { fbo: this.stageFramebuffer, matrix: this.docMatrix };
       this.regionComposite = true;
+      this.regionStrokeLayer = stroke?.layerId ?? null;
       this.tileRegion = {
         x: Math.max(0, Math.floor(regionDoc.x) - 2),
         y: Math.max(0, Math.floor(regionDoc.y) - 2),
@@ -1223,6 +1224,7 @@ export class Compositor {
         this.compositeDoc(stageTarget, renderDoc, stroke, false);
       } finally {
         this.regionComposite = false;
+        this.regionStrokeLayer = null;
         this.tileRegion = null;
         this.docMatrix = DOC_SPACE_MATRIX;
         gl.useProgram(this.program);
@@ -1589,6 +1591,8 @@ export class Compositor {
   private regionComposite = false;
   /** The region stage's size (stage px). */
   private regionStageSize: Size = { width: 1, height: 1 };
+  /** The layer a live stroke is on, during a region composite (styledTex). */
+  private regionStrokeLayer: string | null = null;
   /** The region stage's place in the document (doc px of stage px 0,0; scale). */
   private regionView: { x: number; y: number; scale: number } | null = null;
   private regionDocSize: Size = { width: 1, height: 1 };
@@ -1614,10 +1618,12 @@ export class Compositor {
     const walk = (nodes: LayerNode[]): void => {
       for (const n of nodes) {
         if (!n.visible) continue;
-        if (isGroup(n)) { walk(n.children); continue; }
-        // A layer's styles reach past its art: a shadow or glow from art
-        // just off screen still shows (v0.241.4).
+        // A layer's or group's styles reach past its art: a shadow or glow
+        // from art just off screen still shows (v0.241.4; groups v0.241.5).
+        // A stage field needs it too: the stage's edge must lie past the
+        // reach of every pixel on screen.
         if (hasActiveStyles(n.styles)) reach = Math.max(reach, effectReach(n.styles));
+        if (isGroup(n)) { walk(n.children); continue; }
         if (!isAdjustmentLayer(n)) continue;
         const cell = Math.max(2, n.adjustmentParams?.cellSize ?? (n.adjustmentKind === 'halftone' ? 6 : 16));
         const p = n.adjustmentParams ?? {};
@@ -1656,18 +1662,14 @@ export class Compositor {
     const ok = (nodes: LayerNode[]): boolean =>
       nodes.every((n) => {
         if (!n.visible) return true;
-        if (isGroup(n)) {
-          if (hasActiveStyles(n.styles)) return false;
-          return ok(n.children);
-        }
+        // A styled group (v0.241.5): its stage composite gets a stage field.
+        if (isGroup(n)) return ok(n.children);
         // Adjustment layers: the per-pixel kinds (v0.240.1) — what they do to
         // a pixel depends on that pixel alone. Kinds that use positions or
         // distances (blurs, noise, generators, distortions…) not yet.
         if (isAdjustmentLayer(n) && !REGION_POINTWISE_KINDS.has(n.adjustmentKind!) && !REGION_POSITIONAL_KINDS.has(n.adjustmentKind!)) return false;
-        // Layer styles (v0.241.4): drawn at screen resolution from the
-        // document-resolution field — except on a masked layer, whose field
-        // is built from the masked pixels (the mask pass is stage-sized here).
-        if (this.styledLayer(n) && this.hasAnyMask(n)) return false;
+        // Layer styles (v0.241.4; masked layers v0.241.5): drawn at screen
+        // resolution — see styledTex for which field they read.
         // Smart filters run at document size; any other filter kind: not yet.
         if (activeFilters(n).some((f) => !isSmartFilterKind(f.kind))) return false;
         return true;
@@ -1777,20 +1779,9 @@ export class Compositor {
    *  (filters + mask, no live stroke — a stroke reaches the field on lift). */
   private ensureStyleField(layer: Layer, doc: Size): void {
     const s = layer.styles!;
-    if (this.regionComposite) {
-      // A region stage: the field stays the document's, so a pan reuses it.
-      // Built from the layer's own document-resolution pixels (filters
-      // applied); a styled layer with a mask keeps the whole-document stage
-      // (regionEligible), so there is no mask to fold in.
-      const d = this.docPx;
-      if (this.styler.fieldFresh(layer.id, s, d.width, d.height)) return;
-      this.unscissored(() => {
-        const src = activeFilters(layer).length ? this.filteredTex(layer, d) : this.layerSource(layer);
-        this.styler.updateField(layer.id, s, src, d.width, d.height);
-      });
-      this.restoreQuadState();
-      return;
-    }
+    // A region stage: styledTex picks and builds the field, once it has the
+    // content (v0.241.5).
+    if (this.regionComposite) return;
     if (this.styler.fieldFresh(layer.id, s, doc.width, doc.height)) return;
     this.unscissored(() => {
       const src = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
@@ -1827,16 +1818,50 @@ export class Compositor {
    *  for an unstyled layer. The field must be current (ensureStyleField). */
   private styledTex(layer: Layer, content: WebGLTexture, doc: Size, backdrop: WebGLTexture | null = null): WebGLTexture {
     if (!this.styledLayer(layer)) return content;
-    // On a region stage: the stage, drawn from the document's field in
-    // document px (v0.241.4).
+    // On a region stage: the stage, drawn in document px (v0.241.4).
     const r = this.regionComposite ? this.regionView : null;
-    const out = r
-      ? this.styler.render(layer.id, layer.styles!, content, this.docPx.width, this.docPx.height, backdrop, {
-          x: r.x, y: r.y, scale: r.scale, stage: this.regionStageSize, contentStage: this.isStageTexture(content),
-        })
-      : this.styler.render(layer.id, layer.styles!, content, doc.width, doc.height, backdrop);
+    if (!r) {
+      const out = this.styler.render(layer.id, layer.styles!, content, doc.width, doc.height, backdrop);
+      this.restoreQuadState();
+      return out;
+    }
+    const view: StageView = { x: r.x, y: r.y, scale: r.scale, stage: this.regionStageSize };
+    const s = layer.styles!;
+    // Which field (v0.241.5): a stage field — screen-resolution edges, built
+    // from the content as drawn (mask applied) — when it is current for this
+    // view, or the view has settled (no live stroke on the layer: the field
+    // follows a stroke when it lands, as on the document stage), or always
+    // on a masked layer, whose document field would ignore the mask. Else
+    // (panning, zooming) the cached document field, which a pan can reuse.
+    let fieldStage = this.styler.stageFieldFresh(layer.id, s, view);
+    if (!fieldStage && (this.hasAnyMask(layer) || (this.regionSettled && this.regionStrokeLayer !== layer.id))) {
+      this.buildStageField(layer.id, s, content, view);
+      fieldStage = true;
+    }
+    if (!fieldStage) {
+      const d = this.docPx;
+      if (!this.styler.fieldFresh(layer.id, s, d.width, d.height)) {
+        this.unscissored(() => {
+          const src = activeFilters(layer).length ? this.filteredTex(layer, d) : this.layerSource(layer);
+          this.styler.updateField(layer.id, s, src, d.width, d.height);
+        });
+        this.restoreQuadState();
+      }
+    }
+    const out = this.styler.render(layer.id, s, content, this.docPx.width, this.docPx.height, backdrop, {
+      ...view, contentStage: this.isStageTexture(content), fieldStage,
+    });
     this.restoreQuadState();
     return out;
+  }
+
+  /** Build a layer's or group's stage field from `content` (v0.241.5). The
+   *  JFA reads its source texel for texel, so a document-sized content is
+   *  first drawn onto the stage (the mask pass with no mask). */
+  private buildStageField(id: string, styles: LayerStyles, content: WebGLTexture, view: StageView): void {
+    const src = this.isStageTexture(content) ? content : this.applyMaskTex(content, null, view.stage);
+    this.styler.updateStageField(id, styles, src, view, true);
+    this.restoreQuadState();
   }
 
   /** A group's composite with its styles drawn in (or as is, unstyled). The
@@ -1850,6 +1875,18 @@ export class Compositor {
   ): WebGLTexture {
     const s = group.styles;
     if (!hasActiveStyles(s) || !this.styler.available) return tex;
+    // On a region stage the group's composite is the stage: its field is a
+    // stage field (v0.241.5).
+    const r = this.regionComposite ? this.regionView : null;
+    if (r) {
+      const view: StageView = { x: r.x, y: r.y, scale: r.scale, stage: this.regionStageSize };
+      if (!this.styler.stageFieldFresh(group.id, s!, view)) this.buildStageField(group.id, s!, tex, view);
+      const out = this.styler.render(group.id, s!, tex, this.docPx.width, this.docPx.height, this.copyBackdrop(s, target, doc), {
+        ...view, contentStage: this.isStageTexture(tex), fieldStage: true,
+      });
+      this.restoreQuadState();
+      return out;
+    }
     this.styler.updateField(group.id, s!, tex, doc.width, doc.height);
     this.restoreQuadState();
     const out = this.styler.render(group.id, s!, tex, doc.width, doc.height, this.copyBackdrop(s, target, doc));

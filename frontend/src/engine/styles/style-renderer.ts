@@ -103,6 +103,9 @@ const DIST_SRC = `#version 300 es
 precision highp float;
 uniform highp sampler2D u_src;
 uniform float u_cap;
+// Field px per document px: 1 for a document field, the view's scale for a
+// stage field (v0.241.5) — the stored distance is always in document px.
+uniform float u_unit;
 out vec4 o;
 void main() {
   vec4 n = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0);
@@ -110,7 +113,7 @@ void main() {
   float s = inside
     ? -(n.b > ${(NONE / 2).toFixed(1)} ? u_cap : length(n.ba) - 0.5)
     : (n.r > ${(NONE / 2).toFixed(1)} ? u_cap : length(n.rg) - 0.5);
-  o = vec4(clamp(s, -u_cap, u_cap), 0.0, 0.0, 1.0);
+  o = vec4(clamp(s, -u_cap, u_cap) / u_unit, 0.0, 0.0, 1.0);
 }`;
 
 const STYLE_SRC = `#version 300 es
@@ -127,6 +130,8 @@ uniform float u_cap;
 uniform vec3 u_view;
 uniform vec2 u_stage;
 uniform int u_contentStage;
+// The field covers the stage (stage px), not the document (v0.241.5).
+uniform int u_fieldStage;
 // The content's uv at a document point.
 vec2 contentUv(vec2 docPx) {
   return u_contentStage == 1 ? (docPx - u_view.xy) * u_view.z / u_stage : docPx / u_size;
@@ -180,18 +185,30 @@ vec4 sampleRampRow(highp sampler2D lut, float t, int row) {
   return mix(texelFetch(lut, ivec2(i0, row), 0), texelFetch(lut, ivec2(i1, row), 0), x - float(i0));
 }
 float sdf(vec2 docPx) {
-  vec2 uv = docPx / u_size;
   // Off the canvas is outside the art.
+  vec2 duv = docPx / u_size;
+  if (duv.x < 0.0 || duv.y < 0.0 || duv.x > 1.0 || duv.y > 1.0) return u_cap;
+  // A stage field: off the stage is past the effects' reach (the stage is
+  // grown by it), so it counts as outside too. Its texels are stage px.
+  vec2 uv = u_fieldStage == 1 ? (docPx - u_view.xy) * u_view.z / u_stage : duv;
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return u_cap;
+  float unit = u_fieldStage == 1 ? 1.0 / u_view.z : 1.0;
   float f = texture(u_field, uv).r;
   // On the edge pixels the field only knows "½ px in or out"; the art's own
   // anti-aliased alpha says where inside that pixel the edge actually runs.
-  if (abs(f) < 1.0) f = clamp(0.5 - texture(u_content, contentUv(docPx)).a, -0.5, 0.5);
+  if (abs(f) < unit) f = clamp(0.5 - texture(u_content, contentUv(docPx)).a, -0.5, 0.5) * unit;
   return f;
 }
 // 1 up to f.x, fading to 0 at f.x + f.y (hard ½-px edge when f.y is ~0).
+// A hard edge at d = 0 (d in document px, positive inside the effect),
+// anti-aliased over one output pixel: one document px on the document
+// stage, one screen px over a stage field (v0.241.5) — whose distances are
+// exact to the screen pixel, so the edge can be that sharp.
+float edge(float d) {
+  return clamp(d * (u_fieldStage == 1 ? u_view.z : 1.0) + 0.5, 0.0, 1.0);
+}
 float fall(float x, vec2 f) {
-  if (f.y < 0.5) return clamp(f.x + 0.5 - x, 0.0, 1.0);
+  if (f.y < 0.5) return edge(f.x - x);
   return 1.0 - smoothstep(f.x, f.x + f.y, x);
 }
 // The contour presets, in CONTOUR_IDS order (twin of contourValue()).
@@ -306,7 +323,7 @@ void main() {
     // ring outside it (outer, emboss, pillow). Gated by the field like the
     // inner effects, so a stroke in progress isn't shaded from a stale shape.
     float inside = u_bvStyle == 1 ? 0.0 : a * known;
-    float ring = u_bvStyle == 0 ? 0.0 : (1.0 - a) * clamp(u_bvSize + 0.5 - s, 0.0, 1.0) * outside;
+    float ring = u_bvStyle == 0 ? 0.0 : (1.0 - a) * edge(u_bvSize - s) * outside;
     cover = (inside + ring) * u_bvOn;
   }
   for (int j = 0; j < u_stepN; j++) {
@@ -336,7 +353,7 @@ void main() {
         // Under the pixels so their anti-aliased edge lands on the stroke; the
         // ring stops a pixel inside so a faded Fill doesn't show it through.
         on = true; m = u_stMode[i]; col = u_stColor[i].rgb;
-        k = (clamp(u_stSize[i] + 0.5 - s, 0.0, 1.0) * clamp(s + 1.5, 0.0, 1.0)) * u_stColor[i].a;
+        k = (edge(u_stSize[i] - s) * clamp(s + 1.5, 0.0, 1.0)) * u_stColor[i].a;
       }
     } else if (step == 9) {
       if (u_poOn > 0.0) {
@@ -378,7 +395,7 @@ void main() {
       int i = 27 - step;
       if (i < u_stN && u_stPos[i] == 1) {
         on = true; m = u_stMode[i]; col = u_stColor[i].rgb;
-        k = clamp(u_stSize[i] + 0.5 + s, 0.0, 1.0) * a * known * u_stColor[i].a;
+        k = edge(u_stSize[i] + s) * a * known * u_stColor[i].a;
       }
     } else if (step == 29) {
       if (u_bvOn > 0.0) {
@@ -394,7 +411,7 @@ void main() {
       int i = 34 - step;
       if (i < u_stN && u_stPos[i] == 2) {
         on = true; m = u_stMode[i]; col = u_stColor[i].rgb;
-        k = clamp(u_stSize[i] * 0.5 + 0.5 - abs(s), 0.0, 1.0) * u_stColor[i].a;
+        k = edge(u_stSize[i] * 0.5 - abs(s)) * u_stColor[i].a;
       }
     }
     if (!on) continue;
@@ -453,7 +470,21 @@ interface FieldCache {
   height: number;
   reach: number;
   epoch: number;
+  /** A stage field (v0.241.5): the view it was built for. */
+  view?: string;
 }
+
+/** Where a region stage sits: stage px (0,0) is document point (x, y), and
+ *  `scale` stage px make one document px. */
+export interface StageView {
+  x: number;
+  y: number;
+  scale: number;
+  stage: { width: number; height: number };
+}
+
+const viewKey = (v: StageView) => `${v.x},${v.y},${v.scale},${v.stage.width}x${v.stage.height}`;
+const stageId = (layerId: string) => `${layerId}#stage`;
 
 const nextPow2 = (n: number) => 2 ** Math.ceil(Math.log2(Math.max(1, n)));
 
@@ -466,8 +497,9 @@ export class StyleRenderer {
   private distProgram: WebGLProgram | null = null;
   private styleProgram: WebGLProgram | null = null;
   private u: Record<string, WebGLUniformLocation | null> = {};
-  /** JFA ping-pong, shared by every layer (transient). */
-  private jfa: { tex: [WebGLTexture, WebGLTexture]; fbo: [WebGLFramebuffer, WebGLFramebuffer]; w: number; h: number } | null = null;
+  /** JFA ping-pong, shared by every layer (transient): one pair per size,
+   *  the two most recent (the document's and a region stage's, v0.241.5). */
+  private jfas: { tex: [WebGLTexture, WebGLTexture]; fbo: [WebGLFramebuffer, WebGLFramebuffer]; w: number; h: number }[] = [];
   private fields = new Map<string, FieldCache>();
   private epoch = 0;
   private out: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; w: number; h: number } | null = null;
@@ -512,7 +544,7 @@ export class StyleRenderer {
       'u_bvOn', 'u_bvStyle', 'u_bvContour', 'u_bvSize', 'u_bvSlope', 'u_bvStep', 'u_bvLight', 'u_bvHi', 'u_bvSh', 'u_bvTex',
       'u_hasBackdrop', 'u_linearBlend', 'u_mode',
       'u_poOn', 'u_poA', 'u_poB', 'u_poTile', 'u_saColor', 'u_saOff', 'u_saSize', 'u_saContour', 'u_saInvert',
-      'u_step', 'u_stepN', 'u_view', 'u_stage', 'u_contentStage',
+      'u_step', 'u_stepN', 'u_view', 'u_stage', 'u_contentStage', 'u_fieldStage',
     ]) {
       this.u[name] = gl.getUniformLocation(this.styleProgram, name);
     }
@@ -555,13 +587,38 @@ export class StyleRenderer {
     return !!f && f.epoch === this.epoch && f.width === w && f.height === h && f.reach >= reach;
   }
 
+  /** Is the layer's stage field current for this view? (v0.241.5) */
+  stageFieldFresh(layerId: string, styles: LayerStyles, view: StageView): boolean {
+    const reach = effectReach(styles);
+    if (reach === 0) return true;
+    const f = this.fields.get(stageId(layerId));
+    return !!f && f.epoch === this.epoch && f.view === viewKey(view) && f.reach >= reach;
+  }
+
   /** Build (or reuse) the layer's distance field from `source`'s alpha.
    *  `force` rebuilds even a fresh one (a bake reads different pixels). */
   updateField(layerId: string, styles: LayerStyles, source: WebGLTexture, w: number, h: number, force = false): void {
     const reach = effectReach(styles);
     if (!this.available || reach === 0 || (!force && this.fieldFresh(layerId, styles, w, h))) return;
+    this.buildField(layerId, reach, source, w, h, 1, undefined);
+  }
+
+  /**
+   * Build the layer's field over a region stage from `source`, a stage-sized
+   * texture (v0.241.5): at screen resolution, so edges are exact to the
+   * screen pixel instead of to the document pixel, and from whatever the
+   * stage content is (masked pixels, a group's composite). Distances are
+   * still stored in document px.
+   */
+  updateStageField(layerId: string, styles: LayerStyles, source: WebGLTexture, view: StageView, force = false): void {
+    const reach = effectReach(styles);
+    if (!this.available || reach === 0 || (!force && this.stageFieldFresh(layerId, styles, view))) return;
+    this.buildField(stageId(layerId), reach, source, view.stage.width, view.stage.height, view.scale, viewKey(view));
+  }
+
+  private buildField(id: string, reach: number, source: WebGLTexture, w: number, h: number, unit: number, view: string | undefined): void {
     const gl = this.gl;
-    let f = this.fields.get(layerId);
+    let f = this.fields.get(id);
     if (!f || f.width !== w || f.height !== h) {
       if (f) {
         gl.deleteFramebuffer(f.framebuffer);
@@ -569,7 +626,7 @@ export class StyleRenderer {
       }
       const texture = this.floatTexture(w, h, gl.R16F, gl.RED, gl.LINEAR);
       f = { texture, framebuffer: this.fbo(texture), width: w, height: h, reach: 0, epoch: -1 };
-      this.fields.set(layerId, f);
+      this.fields.set(id, f);
     }
     const j = this.ensureJfa(w, h);
     gl.bindVertexArray(this.vao);
@@ -587,7 +644,9 @@ export class StyleRenderer {
     gl.uniform1i(gl.getUniformLocation(this.jfaProgram!, 'u_src'), 0);
     const uStep = gl.getUniformLocation(this.jfaProgram!, 'u_step');
     const steps: number[] = [];
-    for (let s = nextPow2(Math.ceil((reach + 3) / 2)); s >= 1; s = s / 2) steps.push(s);
+    // Reach in field px: a stage field floods `unit` times as far.
+    const fieldReach = Math.ceil(reach * unit);
+    for (let s = nextPow2(Math.ceil((fieldReach + 3) / 2)); s >= 1; s = s / 2) steps.push(s);
     steps.push(1);
     let cur = 0;
     for (const s of steps) {
@@ -600,13 +659,15 @@ export class StyleRenderer {
     // Offsets → signed distance.
     gl.useProgram(this.distProgram);
     gl.uniform1i(gl.getUniformLocation(this.distProgram!, 'u_src'), 0);
-    gl.uniform1f(gl.getUniformLocation(this.distProgram!, 'u_cap'), reach + 4);
+    gl.uniform1f(gl.getUniformLocation(this.distProgram!, 'u_cap'), (reach + 4) * unit);
+    gl.uniform1f(gl.getUniformLocation(this.distProgram!, 'u_unit'), unit);
     gl.bindTexture(gl.TEXTURE_2D, j.tex[cur]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, f.framebuffer);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.enable(gl.BLEND);
     f.reach = reach;
     f.epoch = this.epoch;
+    f.view = view;
   }
 
   /**
@@ -634,7 +695,7 @@ export class StyleRenderer {
     w: number,
     h: number,
     backdrop: WebGLTexture | null = null,
-    view: { x: number; y: number; scale: number; stage: { width: number; height: number }; contentStage: boolean } | null = null,
+    view: (StageView & { contentStage: boolean; fieldStage?: boolean }) | null = null,
   ): WebGLTexture {
     const gl = this.gl;
     const ow = view ? view.stage.width : w;
@@ -651,7 +712,8 @@ export class StyleRenderer {
       return linear ? rgbToLinear(c) : c;
     };
     const reach = effectReach(styles);
-    const field = reach > 0 ? this.fields.get(layerId) : undefined;
+    const fieldStage = !!view?.fieldStage;
+    const field = reach > 0 ? this.fields.get(fieldStage ? stageId(layerId) : layerId) : undefined;
     const u = this.u;
     gl.bindVertexArray(this.vao);
     gl.useProgram(this.styleProgram);
@@ -662,6 +724,7 @@ export class StyleRenderer {
     gl.uniform3f(u.u_view, view?.x ?? 0, view?.y ?? 0, view?.scale ?? 0);
     gl.uniform2f(u.u_stage, ow, oh);
     gl.uniform1i(u.u_contentStage, view?.contentStage ? 1 : 0);
+    gl.uniform1i(u.u_fieldStage, fieldStage ? 1 : 0);
     gl.uniform1f(u.u_fill, styles.fillOpacity);
     gl.uniform1i(u.u_hasBackdrop, backdrop ? 1 : 0);
     gl.uniform1f(u.u_linearBlend, linear ? 1 : 0);
@@ -850,11 +913,13 @@ export class StyleRenderer {
 
   /** Drop a layer's field (it was built from pixels the display doesn't use). */
   forget(layerId: string): void {
-    const f = this.fields.get(layerId);
-    if (!f) return;
-    this.gl.deleteFramebuffer(f.framebuffer);
-    this.gl.deleteTexture(f.texture);
-    this.fields.delete(layerId);
+    for (const id of [layerId, stageId(layerId)]) {
+      const f = this.fields.get(id);
+      if (!f) continue;
+      this.gl.deleteFramebuffer(f.framebuffer);
+      this.gl.deleteTexture(f.texture);
+      this.fields.delete(id);
+    }
   }
 
   /** The output texture's framebuffer (for blitting a bake). */
@@ -876,13 +941,8 @@ export class StyleRenderer {
       gl.deleteTexture(f.texture);
     }
     this.fields.clear();
-    if (this.jfa) {
-      gl.deleteFramebuffer(this.jfa.fbo[0]);
-      gl.deleteFramebuffer(this.jfa.fbo[1]);
-      gl.deleteTexture(this.jfa.tex[0]);
-      gl.deleteTexture(this.jfa.tex[1]);
-      this.jfa = null;
-    }
+    for (const j of this.jfas) this.deleteJfa(j);
+    this.jfas = [];
     if (this.out) {
       gl.deleteFramebuffer(this.out.framebuffer);
       gl.deleteTexture(this.out.texture);
@@ -916,18 +976,27 @@ export class StyleRenderer {
   }
 
   private ensureJfa(w: number, h: number) {
-    if (this.jfa && this.jfa.w === w && this.jfa.h === h) return this.jfa;
-    const gl = this.gl;
-    if (this.jfa) {
-      gl.deleteFramebuffer(this.jfa.fbo[0]);
-      gl.deleteFramebuffer(this.jfa.fbo[1]);
-      gl.deleteTexture(this.jfa.tex[0]);
-      gl.deleteTexture(this.jfa.tex[1]);
+    const i = this.jfas.findIndex((j) => j.w === w && j.h === h);
+    if (i >= 0) {
+      const [j] = this.jfas.splice(i, 1);
+      this.jfas.unshift(j);
+      return j;
     }
+    const gl = this.gl;
+    while (this.jfas.length >= 2) this.deleteJfa(this.jfas.pop()!);
     const t0 = this.floatTexture(w, h, gl.RGBA16F, gl.RGBA, gl.NEAREST);
     const t1 = this.floatTexture(w, h, gl.RGBA16F, gl.RGBA, gl.NEAREST);
-    this.jfa = { tex: [t0, t1], fbo: [this.fbo(t0), this.fbo(t1)], w, h };
-    return this.jfa;
+    const j = { tex: [t0, t1] as [WebGLTexture, WebGLTexture], fbo: [this.fbo(t0), this.fbo(t1)] as [WebGLFramebuffer, WebGLFramebuffer], w, h };
+    this.jfas.unshift(j);
+    return j;
+  }
+
+  private deleteJfa(j: { tex: [WebGLTexture, WebGLTexture]; fbo: [WebGLFramebuffer, WebGLFramebuffer] }): void {
+    const gl = this.gl;
+    gl.deleteFramebuffer(j.fbo[0]);
+    gl.deleteFramebuffer(j.fbo[1]);
+    gl.deleteTexture(j.tex[0]);
+    gl.deleteTexture(j.tex[1]);
   }
 
   private ensureOut(w: number, h: number) {

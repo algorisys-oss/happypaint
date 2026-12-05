@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.5',
+    date: '2026-12-05',
+    title: 'Sharper layer styles when zoomed in',
+    items: [
+      'Zoomed in, a layer style’s edges (strokes, bevels, hard shadows and glows) are now as sharp as the screen, a moment after you stop zooming or panning.',
+      'Styled groups, and styled layers that also have a mask, keep the sharp rendering too.',
+    ],
+  },
+  {
     version: '0.241.4',
     date: '2026-12-05',
     title: 'Sharp zoom with layer styles',
