@@ -140,6 +140,7 @@ function normalizeTexts(node: { texts?: TextSpec[]; text?: TextSpec }): TextSpec
   return undefined;
 }
 import {
+  GraphicsLostError,
   applyColorSpace,
   colorFormatOf,
   configureColorFormat,
@@ -1003,6 +1004,9 @@ export class PaintEngine {
       preserveDrawingBuffer: false,
     });
     if (!gl) throw new Error('WebGL2 is not supported on this device/browser');
+    // Born lost (v0.241.11): the device has refused this page more graphics —
+    // say so, rather than fail on the first shader.
+    if (gl.isContextLost()) throw new GraphicsLostError('no graphics context for this drawing');
     this.gl = gl;
     // Dev-mode only: report draws the driver refuses instead of letting them
     // vanish (see gl-debug.ts — this is how v0.164.1's two bugs stayed hidden).
@@ -9959,12 +9963,47 @@ export class PaintEngine {
     const ux1 = Math.max(src.x + src.width, dst ? dst.x + dst.width : 0);
     const uy1 = Math.max(src.y + src.height, dst ? dst.y + dst.height : 0);
     const U: Rect = { x: ux0, y: uy0, width: ux1 - ux0, height: uy1 - uy0 };
-    const edits: { layer: Layer; before: Uint8Array | Float32Array; after: Uint8Array | Float32Array }[] = [];
+    const edits: { layer: Layer; before: Uint8Array | Float32Array; after: Uint8Array | Float32Array; mask?: boolean }[] = [];
     const paper = this.doc.layers[0];
+    // A layer mask moves with the board too (v0.241.11): the board's mask
+    // pixels replace the mask where it lands, and what it leaves goes back to
+    // white (fully visible). Any layer kind's mask — text and vector layers'
+    // content moves with the board in the canvas's own step.
+    const moveMask = (n: Layer) => {
+      if (!hasMask(n)) return;
+      const before = this.readLayerRegion(n, U, true);
+      const float = before instanceof Float32Array;
+      const one = float ? 1 : 255;
+      let any = false;
+      for (let y = src.y; y < src.y + src.height && !any; y++) {
+        for (let x = src.x; x < src.x + src.width; x++) {
+          if (before[((y - U.y) * U.width + (x - U.x)) * 4] < one) { any = true; break; }
+        }
+      }
+      if (!any) return; // all white there: nothing to carry
+      const after = before.slice();
+      if (!copy) {
+        for (let y = src.y; y < src.y + src.height; y++) after.fill(one, ((y - U.y) * U.width + (src.x - U.x)) * 4, ((y - U.y) * U.width + (src.x - U.x + src.width)) * 4);
+      }
+      for (let y = src.y; y < src.y + src.height; y++) {
+        const ty = y + dy;
+        if (ty < U.y || ty >= U.y + U.height || ty < 0 || ty >= H) continue;
+        for (let x = src.x; x < src.x + src.width; x++) {
+          const tx = x + dx;
+          if (tx < U.x || tx >= U.x + U.width || tx < 0 || tx >= W) continue;
+          const si = ((y - U.y) * U.width + (x - U.x)) * 4;
+          const di = ((ty - U.y) * U.width + (tx - U.x)) * 4;
+          for (let c = 0; c < 4; c++) after[di + c] = before[si + c];
+        }
+      }
+      edits.push({ layer: n, before, after, mask: true });
+    };
     const walk = (nodes: LayerNode[]) => {
       for (const n of nodes) {
         if (isGroup(n)) { walk(n.children); continue; }
-        if (n === paper || n.locked || isTextLayer(n) || isPathLayer(n) || isAdjustmentLayer(n)) continue;
+        if (n === paper || n.locked) continue;
+        moveMask(n);
+        if (isTextLayer(n) || isPathLayer(n) || isAdjustmentLayer(n)) continue;
         const before = this.readLayerRegion(n, U);
         const float = before instanceof Float32Array;
         const one = float ? 1 : 255;
@@ -10004,8 +10043,15 @@ export class PaintEngine {
     if (!edits.length) return;
     this.record('shiftPaintRegion', { rect: { ...rect }, dx, dy, copy, label });
     const apply = (which: 'before' | 'after') => {
+      const gl = this.gl;
       for (const e of edits) {
-        this.writeLayerRegion(e.layer, U, e[which]);
+        if (e.mask) {
+          // As the history's own mask writes do (history.ts).
+          const px = e[which];
+          gl.bindTexture(gl.TEXTURE_2D, e.layer.maskTexture!);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, U.x, U.y, U.width, U.height, gl.RGBA, px instanceof Float32Array ? gl.FLOAT : gl.UNSIGNED_BYTE, px);
+          gl.bindTexture(gl.TEXTURE_2D, null);
+        } else this.writeLayerRegion(e.layer, U, e[which]);
         this.contentChanged(e.layer.id, U);
       }
     };
@@ -11696,6 +11742,12 @@ export class PaintEngine {
       this.idleTimer = null;
       this.dropTailPreview();
       if (this.selectionTexture) this.gl.deleteTexture(this.selectionTexture);
+      // Hand the context back now (v0.241.11). WebKit (every iPad browser)
+      // keeps a context, and its GPU memory, until the canvas is garbage
+      // collected; a few drawings opened in a row piled them up until the
+      // device reset graphics and the next drawing failed to compile its
+      // shaders ("gl.createShader returned null").
+      this.gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
   }
 

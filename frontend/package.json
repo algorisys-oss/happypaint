@@ -1,6 +1,6 @@
 {
   "name": "happypaint-frontend",
-  "version": "0.241.10",
+  "version": "0.241.11",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "scripts": {

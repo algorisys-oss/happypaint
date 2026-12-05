@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.11',
+    date: '2026-12-05',
+    title: 'Artboards carry their masks; steadier iPad graphics',
+    items: [
+      'Moving or copying an artboard now takes the layer masks on it along with the paint, so masked artwork arrives looking the same.',
+      'iPad: closing a drawing now gives its graphics memory back at once, so opening the next one no longer fails; if the device does reset graphics, the app says so and how to recover.',
+    ],
+  },
+  {
     version: '0.241.10',
     date: '2026-12-05',
     title: 'Smart guides for rotation and text',

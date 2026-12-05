@@ -497,8 +497,8 @@ export class StyleRenderer {
   private distProgram: WebGLProgram | null = null;
   private styleProgram: WebGLProgram | null = null;
   private u: Record<string, WebGLUniformLocation | null> = {};
-  /** JFA ping-pong, shared by every layer (transient): one pair per size,
-   *  the two most recent (the document's and a region stage's, v0.241.5). */
+  /** JFA ping-pong, shared by every layer (transient): one pair, at the size
+   *  of the last field built (the document's or a region stage's). */
   private jfas: { tex: [WebGLTexture, WebGLTexture]; fbo: [WebGLFramebuffer, WebGLFramebuffer]; w: number; h: number }[] = [];
   private fields = new Map<string, FieldCache>();
   private epoch = 0;
@@ -983,7 +983,11 @@ export class StyleRenderer {
       return j;
     }
     const gl = this.gl;
-    while (this.jfas.length >= 2) this.deleteJfa(this.jfas.pop()!);
+    // One pair at a time (v0.241.11): a second, kept for the other size, was
+    // ~90 MB more on an iPad Pro screen — GPU memory iPadOS reclaims by
+    // resetting the context. Switching sizes reallocates, which is cheap
+    // next to the flood it serves.
+    while (this.jfas.length >= 1) this.deleteJfa(this.jfas.pop()!);
     const t0 = this.floatTexture(w, h, gl.RGBA16F, gl.RGBA, gl.NEAREST);
     const t1 = this.floatTexture(w, h, gl.RGBA16F, gl.RGBA, gl.NEAREST);
     const j = { tex: [t0, t1] as [WebGLTexture, WebGLTexture], fbo: [this.fbo(t0), this.fbo(t1)] as [WebGLFramebuffer, WebGLFramebuffer], w, h };

@@ -4,13 +4,37 @@
  * instead of silently returning null.
  */
 
+/**
+ * The GPU context is gone (v0.241.11): the device reclaimed graphics memory
+ * (iPadOS does this under pressure, in every iPad browser — they all run
+ * WebKit), or too many drawings held contexts. Every create call then returns
+ * null. The error screen explains it in plain words instead of showing
+ * "gl.createShader returned null".
+ */
+export class GraphicsLostError extends Error {
+  constructor(what: string) {
+    super(`Graphics unavailable: the device reset its WebGL graphics (${what})`);
+    this.name = 'GraphicsLostError';
+  }
+}
+
+/** Is `err` a lost-graphics failure (by class, or by its message from an older chunk)? */
+export function isGraphicsLost(err: unknown): boolean {
+  if (err instanceof GraphicsLostError) return true;
+  const m = err instanceof Error ? err.message : String(err);
+  return /Graphics unavailable|returned null|context lost/i.test(m);
+}
+
 export function createShader(
   gl: WebGL2RenderingContext,
   type: number,
   source: string,
 ): WebGLShader {
   const shader = gl.createShader(type);
-  if (!shader) throw new Error('gl.createShader returned null');
+  if (!shader) {
+    if (gl.isContextLost()) throw new GraphicsLostError('context lost while compiling');
+    throw new Error('gl.createShader returned null');
+  }
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -35,7 +59,10 @@ export function createProgram(
   const vs = createShader(gl, gl.VERTEX_SHADER, vertexSource);
   const fs = createShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
   const program = gl.createProgram();
-  if (!program) throw new Error('gl.createProgram returned null');
+  if (!program) {
+    if (gl.isContextLost()) throw new GraphicsLostError('context lost while linking');
+    throw new Error('gl.createProgram returned null');
+  }
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   if (attribLocations) {

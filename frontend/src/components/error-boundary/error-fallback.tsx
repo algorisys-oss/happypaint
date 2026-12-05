@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js';
 import { Show, createSignal } from 'solid-js';
+import { isGraphicsLost } from '../../engine/renderer/gl-utils';
 
 /**
  * ErrorFallback — the recovery screen shown by the app-shell <ErrorBoundary>
@@ -15,11 +16,26 @@ export const ErrorFallback: Component<{ err: unknown; reset: () => void }> = (pr
   return (
     <div class="error-screen" role="alert">
       <div class="error-screen__card">
-        <h1 class="error-screen__title">Something went wrong</h1>
-        <p class="error-screen__body">
-          The app hit an unexpected error. Your work is autosaved, so reloading should
-          bring your drawing back where you left it.
-        </p>
+        <Show
+          when={isGraphicsLost(props.err)}
+          fallback={
+            <>
+              <h1 class="error-screen__title">Something went wrong</h1>
+              <p class="error-screen__body">
+                The app hit an unexpected error. Your work is autosaved, so reloading should
+                bring your drawing back where you left it.
+              </p>
+            </>
+          }
+        >
+          {/* v0.241.11: the device reset WebGL (iPad under memory pressure). */}
+          <h1 class="error-screen__title">The graphics were reset</h1>
+          <p class="error-screen__body">
+            This device took back the graphics memory the app was using — it happens on
+            iPad and other tablets when memory runs low. Your work is autosaved. Close
+            other tabs or apps, then reload to open your drawing again.
+          </p>
+        </Show>
         <div class="error-screen__actions">
           <button class="button button--primary" onClick={() => location.reload()}>
             Reload app
