@@ -1,5 +1,5 @@
 import { blendIfIsOff, FULL_RANGE, type BlendIf } from './look-meta';
-import { rasterizeVectorMask, vectorMaskActive } from './vector-mask';
+import { rasterizeVectorMask, transformVectorMask, vectorMaskActive, type VectorMaskSpec } from './vector-mask';
 import type { AdjustCtx, AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
 import { ENGINE_DEFAULT_DPI } from './document';
@@ -20,7 +20,7 @@ import { aboveFlattenable, cacheSplit, rangeHolds } from './layer-cache';
 import { partialComposite, planStage, stageSize, treeReach, treeUsesViewRotation, type StageFrame } from './partial-composite';
 import type { Rect } from './history/history';
 import { BLEND_GLSL, BLEND_MODE_INDEX, DISSOLVE_INDEX } from './renderer/blend-glsl';
-import { hasActiveStyles, type LayerStyles } from './styles/layer-styles';
+import { effectReach, hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 
 /**
  * Compositor — draws the document's visible layers onto the display canvas
@@ -84,7 +84,8 @@ uniform float u_hasMask;
 uniform float u_hasVmask;
 uniform float u_density; // Photoshop mask density: 1 = the mask hides fully
 // Region stage (v0.229.0): x = on, y = the source is stage-sized, z = the
-// mask is stage-sized (a live mask preview); zw of u_regionSize = stage px.
+// mask is stage-sized (a live mask preview), w = the vector mask is
+// (v0.241.3); u_regionSize = stage px.
 uniform vec4 u_region;
 uniform vec2 u_regionSize;
 in vec2 v_uv;
@@ -94,7 +95,8 @@ void main() {
   vec2 muv = u_region.x > 0.5 && u_region.z > 0.5 ? st : v_uv;
   vec2 suv = u_region.x > 0.5 && u_region.y > 0.5 ? st : v_uv;
   float m = u_hasMask > 0.5 ? 1.0 - u_density * (1.0 - texture(u_mask, muv).r) : 1.0;
-  float v = u_hasVmask > 0.5 ? texture(u_vmask, v_uv).r : 1.0;
+  vec2 vuv = u_region.x > 0.5 && u_region.w > 0.5 ? st : v_uv;
+  float v = u_hasVmask > 0.5 ? texture(u_vmask, vuv).r : 1.0;
   outColor = texture(u_src, suv) * (m * v);
 }`;
 
@@ -165,8 +167,10 @@ uniform float u_density;
 uniform float u_opacity;
 // Region stage (v0.240.1): base and adjusted are stage-sized there, read at
 // the fragment's own pixel (x: base, y: adjusted; zw: the stage size); the
-// masks are the document's, read at document uv.
+// masks are the document's, read at document uv — except a vector mask
+// rasterized for the stage (u_vmaskStage, v0.241.3).
 uniform vec4 u_stage;
+uniform float u_vmaskStage;
 in vec2 v_uv;
 out vec4 outColor;
 void main() {
@@ -174,7 +178,7 @@ void main() {
   vec4 f = texture(u_base, u_stage.x > 0.5 ? suv : v_uv);
   vec4 a = texture(u_adj, u_stage.y > 0.5 ? suv : v_uv);
   float k = u_opacity * (u_hasMask > 0.5 ? 1.0 - u_density * (1.0 - texture(u_mask, v_uv).r) : 1.0)
-    * (u_hasVmask > 0.5 ? texture(u_vmask, v_uv).r : 1.0);
+    * (u_hasVmask > 0.5 ? texture(u_vmask, u_vmaskStage > 0.5 ? suv : v_uv).r : 1.0);
   vec3 fc = f.a > 0.0 ? f.rgb / f.a : vec3(0.0);
   vec3 ac = a.a > 0.0 ? a.rgb / a.a : fc;
   outColor = vec4(mix(fc, ac, k) * f.a, f.a);
@@ -938,6 +942,15 @@ export class Compositor {
   private knockoutStack: (WebGLTexture | null)[] = [null];
   /** Each layer's rasterized vector mask (R8), keyed by paths + render size. */
   private vectorMaskCache = new Map<string, { texture: WebGLTexture; key: string }>();
+  /** Vector masks rasterized for the current region stage, at screen
+   *  resolution (v0.241.3): one stage-sized R8 texture per layer. */
+  private vectorMaskStageCache = new Map<string, { texture: WebGLTexture; key: string; w: number; h: number }>();
+  /**
+   * Set by the engine each frame: the view has been still long enough to
+   * rasterize view-sized things (REGION_SETTLE_MS). While it moves, a vector
+   * mask on a region stage is read from its document-resolution raster.
+   */
+  regionSettled = true;
   /** A feathered copy of each mask that has a feather (PSD parity 3e). */
   private maskLookCache = new Map<string, { texture: WebGLTexture; framebuffer: WebGLFramebuffer; width: number; height: number; key: string; epoch: number }>();
 
@@ -1602,6 +1615,9 @@ export class Compositor {
       for (const n of nodes) {
         if (!n.visible) continue;
         if (isGroup(n)) { walk(n.children); continue; }
+        // A layer's styles reach past its art: a shadow or glow from art
+        // just off screen still shows (v0.241.4).
+        if (hasActiveStyles(n.styles)) reach = Math.max(reach, effectReach(n.styles));
         if (!isAdjustmentLayer(n)) continue;
         const cell = Math.max(2, n.adjustmentParams?.cellSize ?? (n.adjustmentKind === 'halftone' ? 6 : 16));
         const p = n.adjustmentParams ?? {};
@@ -1648,7 +1664,10 @@ export class Compositor {
         // a pixel depends on that pixel alone. Kinds that use positions or
         // distances (blurs, noise, generators, distortions…) not yet.
         if (isAdjustmentLayer(n) && !REGION_POINTWISE_KINDS.has(n.adjustmentKind!) && !REGION_POSITIONAL_KINDS.has(n.adjustmentKind!)) return false;
-        if (this.styledLayer(n)) return false;
+        // Layer styles (v0.241.4): drawn at screen resolution from the
+        // document-resolution field — except on a masked layer, whose field
+        // is built from the masked pixels (the mask pass is stage-sized here).
+        if (this.styledLayer(n) && this.hasAnyMask(n)) return false;
         // Smart filters run at document size; any other filter kind: not yet.
         if (activeFilters(n).some((f) => !isSmartFilterKind(f.kind))) return false;
         return true;
@@ -1660,6 +1679,7 @@ export class Compositor {
   private isStageTexture(t: WebGLTexture): boolean {
     if (t === this.stageTexture || this.regionTextures.has(t)) return true;
     if (t === this.reliefTexture) return true; // the relief / metallic pass renders at the stage's size
+    if (this.stylerInst && t === this.stylerInst.outTexture()) return true; // styles draw the stage (v0.241.4)
     if (this.groupScratch.some((g) => g.tex === t)) return true;
     return Object.values(this.scratch).some((l) => l.peek()?.texture === t);
   }
@@ -1757,6 +1777,20 @@ export class Compositor {
    *  (filters + mask, no live stroke — a stroke reaches the field on lift). */
   private ensureStyleField(layer: Layer, doc: Size): void {
     const s = layer.styles!;
+    if (this.regionComposite) {
+      // A region stage: the field stays the document's, so a pan reuses it.
+      // Built from the layer's own document-resolution pixels (filters
+      // applied); a styled layer with a mask keeps the whole-document stage
+      // (regionEligible), so there is no mask to fold in.
+      const d = this.docPx;
+      if (this.styler.fieldFresh(layer.id, s, d.width, d.height)) return;
+      this.unscissored(() => {
+        const src = activeFilters(layer).length ? this.filteredTex(layer, d) : this.layerSource(layer);
+        this.styler.updateField(layer.id, s, src, d.width, d.height);
+      });
+      this.restoreQuadState();
+      return;
+    }
     if (this.styler.fieldFresh(layer.id, s, doc.width, doc.height)) return;
     this.unscissored(() => {
       const src = this.applyMask(this.shadedLayerTex(layer, doc), layer, doc);
@@ -1793,7 +1827,14 @@ export class Compositor {
    *  for an unstyled layer. The field must be current (ensureStyleField). */
   private styledTex(layer: Layer, content: WebGLTexture, doc: Size, backdrop: WebGLTexture | null = null): WebGLTexture {
     if (!this.styledLayer(layer)) return content;
-    const out = this.styler.render(layer.id, layer.styles!, content, doc.width, doc.height, backdrop);
+    // On a region stage: the stage, drawn from the document's field in
+    // document px (v0.241.4).
+    const r = this.regionComposite ? this.regionView : null;
+    const out = r
+      ? this.styler.render(layer.id, layer.styles!, content, this.docPx.width, this.docPx.height, backdrop, {
+          x: r.x, y: r.y, scale: r.scale, stage: this.regionStageSize, contentStage: this.isStageTexture(content),
+        })
+      : this.styler.render(layer.id, layer.styles!, content, doc.width, doc.height, backdrop);
     this.restoreQuadState();
     return out;
   }
@@ -2052,9 +2093,15 @@ export class Compositor {
     const spec = layer.vectorMask;
     if (!vectorMaskActive(spec)) return null;
     const gl = this.gl;
-    // On a region stage: rasterized at the document's size, read at document
-    // positions (v0.240.0; rasterizing just the view at screen resolution,
-    // for a sharper edge zoomed in, is a later step).
+    // On a region stage, once the view has settled: just the view, at screen
+    // resolution (v0.241.3), so the mask's edge stays as sharp as the object
+    // layers around it. Read at the fragment's own stage pixel.
+    if (this.regionComposite && this.regionView) {
+      const stage = this.vectorMaskStageTex(layer.id, spec!);
+      if (stage) return stage;
+    }
+    // Otherwise (and while the view moves): the document's size, read at
+    // document positions.
     const doc = this.regionComposite ? this.docPx : renderSize;
     const key = `${doc.width}x${doc.height}|${this.currentSS}|${JSON.stringify(spec)}`;
     let c = this.vectorMaskCache.get(layer.id);
@@ -2081,6 +2128,50 @@ export class Compositor {
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.bindTexture(gl.TEXTURE_2D, null);
     c.key = key;
+    return c.texture;
+  }
+
+  /**
+   * The vector mask over the region stage: the paths moved into stage px
+   * (`stage = (doc − region.xy) · scale`) and rasterized at the stage's size.
+   * Cached per layer by region and paths; re-rasterized only once the view
+   * has settled (`regionSettled`) — null meanwhile, for the caller's
+   * document-resolution fallback.
+   */
+  private vectorMaskStageTex(layerId: string, spec: VectorMaskSpec): WebGLTexture | null {
+    const r = this.regionView!;
+    const { width: w, height: h } = this.regionStageSize;
+    const key = `${this.regionKey}|${w}x${h}|${JSON.stringify(spec)}`;
+    let c = this.vectorMaskStageCache.get(layerId);
+    if (c && c.key === key) return c.texture;
+    if (!this.regionSettled) return null;
+    const gl = this.gl;
+    let pixels: Uint8Array;
+    try {
+      const s = r.scale;
+      pixels = rasterizeVectorMask(transformVectorMask(spec, [s, 0, 0, s, -r.x * s, -r.y * s]), w, h, makeCanvas2d, 1);
+    } catch {
+      return null;
+    }
+    if (!c) {
+      const texture = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.registerRegionTexture(texture);
+      c = { texture, key: '', w: 0, h: 0 };
+      this.vectorMaskStageCache.set(layerId, c);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, c.texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, pixels);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    c.key = key;
+    c.w = w;
+    c.h = h;
     return c.texture;
   }
 
@@ -2137,7 +2228,7 @@ export class Compositor {
     gl.uniform1f(gl.getUniformLocation(this.maskMulProgram, 'u_hasMask'), maskTex ? 1 : 0);
     gl.uniform1f(gl.getUniformLocation(this.maskMulProgram, 'u_hasVmask'), vmask ? 1 : 0);
     const on = this.regionComposite;
-    gl.uniform4f(gl.getUniformLocation(this.maskMulProgram, 'u_region'), on ? 1 : 0, on && this.isStageTexture(tex) ? 1 : 0, on && maskTex && this.isStageTexture(maskTex) ? 1 : 0, 0);
+    gl.uniform4f(gl.getUniformLocation(this.maskMulProgram, 'u_region'), on ? 1 : 0, on && this.isStageTexture(tex) ? 1 : 0, on && maskTex && this.isStageTexture(maskTex) ? 1 : 0, on && vmask && this.isStageTexture(vmask) ? 1 : 0);
     gl.uniform2f(gl.getUniformLocation(this.maskMulProgram, 'u_regionSize'), this.regionStageSize.width, this.regionStageSize.height);
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, vmask);
@@ -3227,6 +3318,7 @@ export class Compositor {
             this.regionStageSize.height,
           );
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_hasVmask'), vmask ? 1 : 0);
+          gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_vmaskStage'), onStage && vmask && this.isStageTexture(vmask) ? 1 : 0);
           gl.activeTexture(gl.TEXTURE3);
           gl.bindTexture(gl.TEXTURE_2D, vmask);
           gl.uniform1f(gl.getUniformLocation(this.clipAdjustProgram, 'u_density'), layer.maskDensity ?? 1);
@@ -3675,6 +3767,8 @@ export class Compositor {
     this.maskLookCache.clear();
     for (const c of this.vectorMaskCache.values()) gl.deleteTexture(c.texture);
     this.vectorMaskCache.clear();
+    for (const c of this.vectorMaskStageCache.values()) gl.deleteTexture(c.texture);
+    this.vectorMaskStageCache.clear();
     this.stylerInst?.dispose();
     this.releaseLayerCache();
     for (const t of this.paperLookTextures.values()) gl.deleteTexture(t);

@@ -1,7 +1,7 @@
 import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
-import { cloneVectorMask, transformVectorMask, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
+import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
 import { patchCoverage, patchSwatch } from './brush/mixer-patch';
 import { animMetaOf } from './animation-meta';
@@ -11381,7 +11381,9 @@ export class PaintEngine {
     }
     this.regionView = region;
     const settled = now - this.regionViewAt >= REGION_SETTLE_MS;
-    let waiting = false;
+    // Vector masks follow the same rule inside the compositor (v0.241.3).
+    this.compositor.regionSettled = settled;
+    let waiting = !settled && flattenPaintLayers(this.doc.layers).some((l) => l.visible && vectorMaskActive(l.vectorMask));
     for (const layer of flattenPaintLayers(this.doc.layers)) {
       if (!layer.visible || !isCrispObjectLayer(layer)) continue;
       if (layer.regionDisplay?.key === key) continue;

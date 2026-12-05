@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.4](0.241.4.md) — Sharp zoom with layer styles
+- [0.241.3](0.241.3.md) — Sharp vector masks when zoomed in
 - [0.241.2](0.241.2.md) — Sharp zoom with blur adjustments
 - [0.241.1](0.241.1.md) — Glitch controls
 - [0.241.0](0.241.0.md) — Mirror canvas

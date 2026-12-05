@@ -121,6 +121,16 @@ uniform highp sampler2D u_lut;
 uniform vec2 u_size;
 uniform float u_fill;
 uniform float u_cap;
+// Region stage (v0.241.4): the output is the stage (u_stage px), the effects
+// still work in document px — p = u_view.xy + stage px / u_view.z. z = 0: the
+// whole document, as before. u_contentStage: the content is stage-sized too.
+uniform vec3 u_view;
+uniform vec2 u_stage;
+uniform int u_contentStage;
+// The content's uv at a document point.
+vec2 contentUv(vec2 docPx) {
+  return u_contentStage == 1 ? (docPx - u_view.xy) * u_view.z / u_stage : docPx / u_size;
+}
 // The kinds Photoshop lets you repeat (MULTI_KINDS) come as arrays of up to
 // MAX_INSTANCES, index 0 = first in the list = drawn on top.
 uniform int u_dsN; uniform vec4 u_dsColor[4]; uniform vec2 u_dsOff[4]; uniform vec2 u_dsFall[4]; uniform int u_dsMode[4];
@@ -176,7 +186,7 @@ float sdf(vec2 docPx) {
   float f = texture(u_field, uv).r;
   // On the edge pixels the field only knows "½ px in or out"; the art's own
   // anti-aliased alpha says where inside that pixel the edge actually runs.
-  if (abs(f) < 1.0) f = clamp(0.5 - texture(u_content, uv).a, -0.5, 0.5);
+  if (abs(f) < 1.0) f = clamp(0.5 - texture(u_content, contentUv(docPx)).a, -0.5, 0.5);
   return f;
 }
 // 1 up to f.x, fading to 0 at f.x + f.y (hard ½-px edge when f.y is ~0).
@@ -248,8 +258,8 @@ vec3 eff(int m, vec3 c, vec4 stack) {
 uniform int u_step[35];
 uniform int u_stepN;
 void main() {
-  vec2 p = v_uv * u_size;
-  vec4 c = texture(u_content, v_uv);
+  vec2 p = u_view.z > 0.0 ? u_view.xy + v_uv * u_stage / u_view.z : v_uv * u_size;
+  vec4 c = texture(u_content, u_contentStage == 1 ? v_uv : p / u_size);
   float a = c.a;
   float s = sdf(p);
   vec4 r = vec4(0.0);
@@ -502,7 +512,7 @@ export class StyleRenderer {
       'u_bvOn', 'u_bvStyle', 'u_bvContour', 'u_bvSize', 'u_bvSlope', 'u_bvStep', 'u_bvLight', 'u_bvHi', 'u_bvSh', 'u_bvTex',
       'u_hasBackdrop', 'u_linearBlend', 'u_mode',
       'u_poOn', 'u_poA', 'u_poB', 'u_poTile', 'u_saColor', 'u_saOff', 'u_saSize', 'u_saContour', 'u_saInvert',
-      'u_step', 'u_stepN',
+      'u_step', 'u_stepN', 'u_view', 'u_stage', 'u_contentStage',
     ]) {
       this.u[name] = gl.getUniformLocation(this.styleProgram, name);
     }
@@ -610,6 +620,13 @@ export class StyleRenderer {
    * a blend mode; without one (a bake, a clip family) every effect draws
    * Normal. Callers pass it only when `needsBackdrop` says so.
    */
+  /**
+   * `view` (region stage, v0.241.4): draw the stage — `view.stage` px, where
+   * stage px (0,0) is document point (x, y) and `scale` stage px make a
+   * document px — instead of the whole document; `w`/`h` stay the document's
+   * size, which every effect's geometry (and the field) is in. The backdrop
+   * is then stage-sized; the content is when `contentStage`.
+   */
   render(
     layerId: string,
     styles: LayerStyles,
@@ -617,9 +634,12 @@ export class StyleRenderer {
     w: number,
     h: number,
     backdrop: WebGLTexture | null = null,
+    view: { x: number; y: number; scale: number; stage: { width: number; height: number }; contentStage: boolean } | null = null,
   ): WebGLTexture {
     const gl = this.gl;
-    const out = this.ensureOut(w, h);
+    const ow = view ? view.stage.width : w;
+    const oh = view ? view.stage.height : h;
+    const out = this.ensureOut(ow, oh);
     // This pass binds its own textures on units 0-5. The compositor keeps
     // state on some of them (selection on 1, paper on 5) and must get them
     // back: a leftover binding there either reads the wrong texture or, if
@@ -636,9 +656,12 @@ export class StyleRenderer {
     gl.bindVertexArray(this.vao);
     gl.useProgram(this.styleProgram);
     gl.bindFramebuffer(gl.FRAMEBUFFER, out.framebuffer);
-    gl.viewport(0, 0, w, h);
+    gl.viewport(0, 0, ow, oh);
     gl.disable(gl.BLEND);
     gl.uniform2f(u.u_size, w, h);
+    gl.uniform3f(u.u_view, view?.x ?? 0, view?.y ?? 0, view?.scale ?? 0);
+    gl.uniform2f(u.u_stage, ow, oh);
+    gl.uniform1i(u.u_contentStage, view?.contentStage ? 1 : 0);
     gl.uniform1f(u.u_fill, styles.fillOpacity);
     gl.uniform1i(u.u_hasBackdrop, backdrop ? 1 : 0);
     gl.uniform1f(u.u_linearBlend, linear ? 1 : 0);
@@ -837,6 +860,11 @@ export class StyleRenderer {
   /** The output texture's framebuffer (for blitting a bake). */
   outFramebuffer(): WebGLFramebuffer | null {
     return this.out?.framebuffer ?? null;
+  }
+
+  /** The output texture (the compositor marks it stage-sized on a region stage). */
+  outTexture(): WebGLTexture | null {
+    return this.out?.texture ?? null;
   }
 
   dispose(): void {

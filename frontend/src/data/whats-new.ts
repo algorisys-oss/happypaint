@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.4',
+    date: '2026-12-05',
+    title: 'Sharp zoom with layer styles',
+    items: ['Layers with styles (stroke, drop shadow, glow, bevel, overlays…) no longer turn off sharp zoom: vector shapes and text stay crisp with their effects drawn at screen resolution.'],
+  },
+  {
+    version: '0.241.3',
+    date: '2026-12-05',
+    title: 'Sharp vector masks when zoomed in',
+    items: ['A vector mask’s edge now stays as sharp as the shapes and text around it at any zoom, sharpening a moment after you stop zooming or panning.'],
+  },
+  {
     version: '0.241.2',
     date: '2026-12-04',
     title: 'Sharp zoom with blur adjustments',
