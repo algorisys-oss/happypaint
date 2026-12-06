@@ -264,11 +264,11 @@ import { createAltKey, isAltPress, releaseWasLost } from '../../input/alt-key';
 import { createArtboardTool } from './artboard-tool';
 import { drawSmartHint } from './smart-guides-overlay';
 import { createOutlinesHere } from '../../state/text-outlines-action';
-import { artboardAt, fitCanvasToArtboards, MIN_ARTBOARD, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
+import { artboardAt, fitCanvasToArtboards, MIN_ARTBOARD, moveArtboard, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
 import { artboardList, registerArtboardActions, selectArtboard, selectedArtboardId, setArtboardList, artboardMovesArt } from '../../state/artboard-store';
 import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
-import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon } from '../../engine/text/text-renderer';
-import { docTextPath, nearestLength, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
+import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon, drawTextSpecs, pathTextGlyphs, textSpecContains } from '../../engine/text/text-renderer';
+import { docTextPath, nearestLength, pathCaret, pathOffsetAt, pointAtLength, textPathEndPoint, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
 import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleSmartGuides, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
@@ -425,6 +425,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   }
   const [textEdit, setTextEdit] = createSignal<TextEdit | null>(null);
   let textEditEl: HTMLDivElement | undefined;
+  /** Set while a press on type on a path moves the caret: the blur it causes is not a commit. */
+  let keepPathEditorFocus = false;
   /** Base style the editor's runs diff against (the object-level fields). */
   const editBaseStyle = (): RunBaseStyle => {
     const st = textState.style;
@@ -569,6 +571,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // editor (round-43 follow-up). It used to select ALL the text, so the
       // first key typed to fix a typo replaced the whole object. A new, empty
       // object has nothing to place it in.
+      // Type on a path: the editor is hidden, so the glyphs say where.
+      if (hit?.spec.onPath) {
+        const k = pathOffsetAtDoc(hit.spec, at);
+        if (k !== null) {
+          setEditorOffsets(k, k);
+          return;
+        }
+      }
       const caret = hit ? caretRangeAt(el, at) : null;
       const range = caret ?? document.createRange();
       if (!caret) {
@@ -578,6 +588,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       sel?.removeAllRanges();
       sel?.addRange(range);
     });
+  };
+
+  /** The character of type on a path at document point `p`, or null. */
+  const pathOffsetAtDoc = (spec: TextSpec, p: { x: number; y: number }): number | null => {
+    const L = spec.text.length ? pathTextGlyphs(spec) : null;
+    if (!L) return null;
+    const dx = p.x - spec.x;
+    const dy = p.y - spec.y;
+    const cos = Math.cos(spec.rotation);
+    const sin = Math.sin(spec.rotation);
+    return pathOffsetAt(L.placed, { x: dx * cos + dy * sin, y: -dx * sin + dy * cos });
   };
 
   /** A collapsed range at document point `at` inside the editor, or null. */
@@ -647,20 +668,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       setActiveText(null); // indices may shift on delete — drop the box
       return;
     }
-    const st = textState.style;
-    const spec: TextSpec = {
-      ...st,
-      text: value,
-      runs: parsed.runs,
-      color: currentHex(),
-      x: ed.x,
-      y: ed.y,
-      rotation: ed.baseSpec.rotation,
-      boxWidth: ed.baseSpec.boxWidth,
-      // Type on a path keeps its path. Its anchor is the path's origin, so
-      // x, y above (the editor's spot) stay right too.
-      onPath: ed.baseSpec.onPath,
-    };
+    const spec = editorSpecFrom(ed, parsed);
     await ensureFontReady(spec);
     if (editingExisting) {
       updateTextObject(ed.layerId!, ed.objIndex!, spec);
@@ -867,6 +875,73 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   let dryWetAction: () => void = () => {};
   let wetTiltAction: (x: number, y: number) => void = () => {};
 
+  /** The object the editor would commit, from its parsed content. */
+  const editorSpecFrom = (ed: TextEdit, parsed: { runs: TextSpec['runs']; text: string }): TextSpec => ({
+    ...textState.style,
+    text: parsed.text,
+    runs: parsed.runs,
+    color: currentHex(),
+    x: ed.x,
+    y: ed.y,
+    rotation: ed.baseSpec.rotation,
+    boxWidth: ed.baseSpec.boxWidth,
+    // Type on a path keeps its path. Its anchor is the path's origin, so
+    // x, y above (the editor's spot) stay right too.
+    onPath: ed.baseSpec.onPath,
+  });
+
+  // ── Editing type on a path in place (v0.241.14) ──
+  // The rich-text editor still takes the typing (keys, IME, B / I / U, the
+  // Text panel), but it is hidden: the overlay draws the text on its path as
+  // it will commit, with the caret and selection on the glyphs. Offsets are
+  // characters (code points) of the editor's text, which on a path has no
+  // line breaks, so the DOM's text nodes and the renderer's glyphs line up.
+  const [pathEditTick, setPathEditTick] = createSignal(0);
+  const bumpPathEdit = () => setPathEditTick((n) => n + 1);
+  const pathEditing = () => !!textEdit()?.baseSpec.onPath;
+  /** The live spec while editing type on a path, or null. */
+  const pathEditorSpec = (): TextSpec | null => {
+    const ed = textEdit();
+    if (!ed?.baseSpec.onPath || !textEditEl) return null;
+    return editorSpecFrom(ed, htmlToRuns(textEditEl, editBaseStyle()));
+  };
+  /** The editor's selection as character offsets (anchor, focus), or null. */
+  const editorOffsets = (): { anchor: number; focus: number } | null => {
+    const el = textEditEl;
+    const sel = window.getSelection();
+    if (!el || !sel || sel.rangeCount === 0 || !sel.anchorNode || !sel.focusNode) return null;
+    if (!el.contains(sel.anchorNode) || !el.contains(sel.focusNode)) return null;
+    const at = (node: Node, offset: number) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      r.setEnd(node, offset);
+      return Array.from(r.toString()).length;
+    };
+    return { anchor: at(sel.anchorNode, sel.anchorOffset), focus: at(sel.focusNode, sel.focusOffset) };
+  };
+  /** Select characters `anchor`..`focus` of the editor (collapsed when equal). */
+  const setEditorOffsets = (anchor: number, focus: number) => {
+    const el = textEditEl;
+    const sel = window.getSelection();
+    if (!el || !sel) return;
+    const locate = (k: number): [Node, number] => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let left = k;
+      let last: Text | null = null;
+      for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+        const cps = Array.from(n.data);
+        if (left <= cps.length) return [n, cps.slice(0, left).join('').length];
+        left -= cps.length;
+        last = n;
+      }
+      return last ? [last, last.data.length] : [el, el.childNodes.length];
+    };
+    const [an, ao] = locate(anchor);
+    const [fn, fo] = locate(focus);
+    sel.setBaseAndExtent(an, ao, fn, fo);
+    bumpPathEdit();
+  };
+
   const cancelTextEditor = () => {
     stopSizeRepeat();
     setTextEdit(null);
@@ -882,8 +957,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       void commitTextEditor();
     } else if (e.key === 'Enter') {
       // Keep lines as <br> (not <div> blocks) so the DOM→runs walk stays flat.
+      // Type on a path has one line: Enter adds nothing there.
       e.preventDefault();
-      document.execCommand('insertLineBreak');
+      if (!pathEditing()) document.execCommand('insertLineBreak');
     }
   };
 
@@ -2424,6 +2500,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // The same tree SVG export writes: filters and styles bake into pixels.
         const nodes = await engine.serializeLayersForFile({ bakeFilters: true, keepStyles: false });
         const { exportsAsPaths } = await import('../../storage/svg-export');
+        const { pdfTextParts } = await import('../../state/pdf-text');
+        const { hasActiveStyles } = await import('../../engine/styles/layer-styles');
         type PdfNode = import('../../utils/pdf-vector').PdfNode;
         type Raster = import('../../utils/pdf-vector').Raster;
         const decode = async (png: Blob, rect: { x: number; y: number; width: number; height: number }): Promise<Raster | null> => {
@@ -2447,6 +2525,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const base = { visible: n.visible, opacity: n.opacity, blendMode: n.blendMode, ...(mask ? { mask } : {}) };
           if (n.children) return { ...base, kind: 'group', children: await Promise.all(n.children.map(convert)) };
           if (n.paths && exportsAsPaths(n.paths)) return { ...base, kind: 'vector', specs: n.paths, ...(n.vectorTree ? { tree: n.vectorTree } : {}) };
+          // Text as live text (v0.241.17), when every object's font can be
+          // embedded and nothing was baked into its pixels (a smart filter,
+          // a layer style); otherwise as pixels, as before.
+          if (n.texts?.length) {
+            const meta = findLayerMeta(n.id);
+            if (!meta?.filters?.length && !hasActiveStyles(meta?.styles)) {
+              const parts = await pdfTextParts(n.texts);
+              if (parts) return { ...base, kind: 'text', parts };
+            }
+          }
           if (n.png && n.bbox) {
             const raster = await decode(n.png, n.bbox);
             if (raster) return { ...base, kind: 'image', raster };
@@ -3133,6 +3221,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           drawPenEdit(overlayCtx);
           drawShapeHandles(overlayCtx);
           drawTextTransformBox(overlayCtx);
+          drawPathTextEditor(overlayCtx);
           if (canvasResizeState.active) {
             drawCanvasResizeBox(overlayCtx, canvasResizeState.rect, viewportState, v, docSize());
           }
@@ -3932,6 +4021,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       | { kind: 'rotate'; center: Pt2; a0: number; base: TextSpec }
       | { kind: 'width'; origin: Pt2; ux: number; uy: number; pad: number; base: TextSpec }
       | { kind: 'start'; base: TextSpec }
+      | { kind: 'end'; base: TextSpec }
       | null = null;
     const MIN_BOX_WIDTH = 8; // doc px — keep the wrap column from collapsing to 0
     /** Screen px the text box stands off the glyphs, so its handles don't sit
@@ -3999,6 +4089,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         textHandleDrag = { kind: 'start', base };
         return true;
       }
+      // The end bracket: where the text stops. On a closed path it starts on
+      // the start marker (a full lap), which wins; the Text panel's End
+      // slider pulls it apart.
+      const endPt = base.onPath ? textPathEndPoint(base) : null;
+      if (endPt && near(endPt)) {
+        if (!engine.beginTextObjectEdit(sel.layerId, sel.objIndex)) return false;
+        textHandleDrag = { kind: 'end', base };
+        return true;
+      }
       if (near(textRotatePoint(quad))) {
         if (!engine.beginTextObjectEdit(sel.layerId, sel.objIndex)) return false;
         textHandleDrag = {
@@ -4056,6 +4155,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (path && path.poly.length > 0) {
           const start = Math.min(1, Math.max(0, nearestLength(path.poly, p) / path.poly.length));
           engine.previewTextObjectSpec({ ...base, onPath: { ...base.onPath!, start } });
+        }
+      } else if (d.kind === 'end') {
+        const path = docTextPath(base);
+        if (path && path.poly.length > 0) {
+          // Measured along the text's direction, as the start is. An open
+          // path's end can't pass the start; dragged to the path's end it
+          // goes back to "the end" (absent).
+          let end = Math.min(1, Math.max(0, nearestLength(path.poly, p) / path.poly.length));
+          if (!path.poly.closed) end = Math.max(end, base.onPath!.start ?? 0);
+          engine.previewTextObjectSpec({ ...base, onPath: { ...base.onPath!, end: end >= 0.999 ? undefined : end } });
         }
       } else if (d.kind === 'width') {
         // Project the pointer onto the local x-axis from the block origin → column width.
@@ -5376,6 +5485,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         [next[i], next[j]] = [next[j], next[i]];
         artTool.commit(next, 'Reorder artboards');
       },
+      moveTo: (id: string, index: number) => {
+        const next = moveArtboard(artboardList(), id, index);
+        if (next) artTool.commit(next, 'Reorder artboards');
+      },
       reveal: (id: string) => {
         const b = artboardList().find((x) => x.id === id);
         if (!b) return;
@@ -5542,6 +5655,32 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (nid) setVectorSelection(nid, specs.map((_, i) => i));
         }
         markDirty();
+      },
+      editSymbol: (id) => {
+        // A copy to edit through: on the active layer if it has one, else the
+        // first in the drawing; never on a locked layer or a locked or hidden
+        // copy, which the canvas would not let you pick either.
+        const active = documentState.activeLayerId;
+        const layers = allVectorLayers().sort((a, b) => Number(b.id === active) - Number(a.id === active));
+        for (const l of layers) {
+          if (findLayerMeta(l.id)?.locked) continue;
+          const index = l.paths.findIndex((p) => p.symbol?.id === id && !!p.symbol.instance && !p.locked && !p.hidden);
+          if (index < 0) continue;
+          const sym = l.paths[index].symbol!;
+          setActiveLayer(l.id);
+          setTool('vselect');
+          const b = pathSpecsBounds(l.paths.filter((p) => p.symbol?.instance === sym.instance));
+          if (b) {
+            const c = documentToScreen({ x: b.x + b.width / 2, y: b.y + b.height / 2 }, viewportState, viewSize(), docSize());
+            panBy(viewSize().width / 2 - c.x, viewSize().height / 2 - c.y);
+          }
+          enterSymbolIsolation(l.id, { id, instance: sym.instance }, sym.name);
+          setVectorSelection(l.id, [index]);
+          flashNotice(`Editing ${sym.name} — every copy updates when you leave (Esc)`, 2600);
+          markDirty();
+          return;
+        }
+        flashNotice('No copy to edit — Place one first', 2400);
       },
       renameSymbol: (id, name) => {
         const layers = allVectorLayers();
@@ -7061,7 +7200,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
       ctx.stroke();
       ctx.setLineDash([]);
-      // The start marker: a bar across the path, like Illustrator's bracket.
+      // The end marker (end bracket): a square, drawn under the round start
+      // marker where the two meet (a closed path's full lap).
+      const end = textPathEndPoint(spec);
+      if (end) {
+        const e = scr(end);
+        ctx.beginPath();
+        ctx.rect(e.x - 4.5, e.y - 4.5, 9, 9);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#2f7bf6';
+        ctx.stroke();
+      }
+      // The start marker: a round knob on the path.
       const s = scr(start);
       ctx.beginPath();
       ctx.arc(s.x, s.y, 5, 0, Math.PI * 2);
@@ -7070,6 +7222,107 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#2f7bf6';
       ctx.stroke();
+      ctx.restore();
+    };
+
+    /** A press-and-drag selecting along type on a path in the editor. */
+    let pathCaretDrag: { anchor: number } | null = null;
+    /** The selection a press or drag on type on a path last asked for. */
+    let pathSel = { anchor: 0, focus: 0 };
+    /**
+     * Put the editor's selection at `anchor`..`focus`. A press (`press`) on
+     * the canvas takes the focus from the editor once its handler returns,
+     * so the blur is told to leave the editor open, and the focus and the
+     * selection come back on the next tick.
+     */
+    const placePathCaret = (anchor: number, focus: number, press = false) => {
+      const el = textEditEl;
+      if (!el) return;
+      pathSel = { anchor, focus };
+      if (press) {
+        keepPathEditorFocus = true;
+        setTimeout(() => {
+          keepPathEditorFocus = false;
+          if (textEditEl !== el || !textEdit()) return;
+          if (document.activeElement !== el) el.focus();
+          setEditorOffsets(pathSel.anchor, pathSel.focus);
+          markDirty();
+        }, 0);
+      }
+      setEditorOffsets(anchor, focus);
+      markDirty();
+    };
+
+    /** The document → screen map of the view, as a canvas transform. */
+    const docToScreenTransform = (ctx: CanvasRenderingContext2D) => {
+      const v = viewSize();
+      const d = docSize();
+      const sc = viewportState.scale;
+      const fx = viewportState.flipX ? -1 : 1;
+      const fy = viewportState.flipY ? -1 : 1;
+      const cos = Math.cos(viewportState.rotation);
+      const sin = Math.sin(viewportState.rotation);
+      const a = cos * sc * fx;
+      const b = sin * sc * fx;
+      const c = -sin * sc * fy;
+      const dd = cos * sc * fy;
+      ctx.transform(a, b, c, dd, v.width / 2 + viewportState.offsetX - a * d.width / 2 - c * d.height / 2, v.height / 2 + viewportState.offsetY - b * d.width / 2 - dd * d.height / 2);
+    };
+
+    /**
+     * Type on a path being edited (v0.241.14): the text as it will commit,
+     * on its path, with the selection and caret on the glyphs. The editor
+     * itself is hidden (see `.text-editor--on-path`).
+     */
+    const drawPathTextEditor = (ctx: CanvasRenderingContext2D) => {
+      if (!pathEditing()) return;
+      const spec = pathEditorSpec();
+      if (!spec) return;
+      drawTextPathGuide(ctx, spec);
+      ctx.save();
+      docToScreenTransform(ctx);
+      if (spec.text.length) drawTextSpecs(ctx, [spec]);
+      ctx.translate(spec.x, spec.y);
+      if (spec.rotation) ctx.rotate(spec.rotation);
+      const L = spec.text.length ? pathTextGlyphs(spec) : null;
+      const off = editorOffsets();
+      const px = 1 / viewportState.scale;
+      if (L && off && off.anchor !== off.focus) {
+        const lo = Math.min(off.anchor, off.focus);
+        const hi = Math.max(off.anchor, off.focus);
+        ctx.fillStyle = 'rgba(47, 123, 246, 0.3)';
+        for (const g of L.placed) {
+          if (g.index < lo || g.index >= hi) continue;
+          const w = L.widths[g.index];
+          const size = L.sizes[g.index];
+          ctx.save();
+          ctx.translate(g.x, g.y);
+          ctx.rotate(g.angle);
+          ctx.fillRect(-w / 2, -size * 0.95, w, size * 1.25);
+          ctx.restore();
+        }
+      } else if (off || !spec.text.length) {
+        // The caret: a bar across the baseline at the glyph edge, or at the
+        // start of the path while there is no text yet.
+        let at = L && off ? pathCaret(L.placed, L.widths, off.focus) : null;
+        let size = at && L ? L.sizes[at.index] : spec.fontSizePx;
+        if (!at) {
+          const local = docTextPath({ ...spec, x: 0, y: 0, rotation: 0 });
+          if (local && local.poly.length > 0) {
+            const s0 = (spec.onPath!.start ?? 0) * local.poly.length;
+            const p = pointAtLength(local.poly, s0);
+            const q = pointAtLength(local.poly, s0 + 1);
+            at = { x: p.x, y: p.y, angle: Math.atan2(q.y - p.y, q.x - p.x), index: 0 };
+            size = spec.fontSizePx;
+          }
+        }
+        if (at) {
+          ctx.translate(at.x, at.y);
+          ctx.rotate(at.angle);
+          ctx.fillStyle = '#2f7bf6';
+          ctx.fillRect(-px, -size * 0.95, 2 * px, size * 1.25);
+        }
+      }
       ctx.restore();
     };
 
@@ -8013,6 +8266,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return;
         }
         const tool = toolState.tool;
+        // Editing type on a path in place: a press on the type places the
+        // caret there (Shift extends the selection); a drag selects.
+        if (tool === 'text' && pathEditing()) {
+          const spec = pathEditorSpec();
+          const at = toDocRaw(e.clientX, e.clientY);
+          const L = spec && spec.text.length ? pathTextGlyphs(spec) : null;
+          if (spec && L && textSpecContains(spec, at, HANDLE_HIT_PX / viewportState.scale)) {
+            const offset = pathOffsetAtDoc(spec, at) ?? 0;
+            const anchor = e.shiftKey ? (editorOffsets()?.anchor ?? offset) : offset;
+            pathCaretDrag = { anchor };
+            placePathCaret(anchor, offset, true);
+            return;
+          }
+        }
         // A text editor is open. With the Text tool, a click elsewhere on the
         // canvas commits the current text and immediately starts a new one at
         // that point (or edits a text layer there) — one gesture, not the old
@@ -8528,6 +8795,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
+        // Selecting along type on a path being edited.
+        if (pathCaretDrag) {
+          const spec = pathEditorSpec();
+          const k = spec ? pathOffsetAtDoc(spec, toDocRaw(e.clientX, e.clientY)) : null;
+          if (k !== null) placePathCaret(pathCaretDrag.anchor, k);
+          return;
+        }
         // Text transform handle (scale/rotate) takes priority over move.
         if (textHandleDrag) {
           dragTextHandle(toDocRaw(e.clientX, e.clientY));
@@ -8547,7 +8821,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           let sdy = dy;
           const b = textDragStart.box;
           if (b && smartOn(e)) {
-            snapTargets ??= buildSmartTargets(undefined, undefined, undefined, { layerId: textDragStart.id, index: textDragStart.index ?? -1 });
+            if (!snapTargets) {
+              // Linked type on a path takes its shape along: not a target either.
+              const src = engine.textEditBaseSpec?.onPath?.source;
+              const shapeAt = src ? (findLayerMeta(src.layer)?.paths?.findIndex((p) => p.id === src.shape) ?? -1) : -1;
+              snapTargets = buildSmartTargets(shapeAt >= 0 ? src!.layer : undefined, shapeAt >= 0 ? new Set([shapeAt]) : undefined, undefined, { layerId: textDragStart.id, index: textDragStart.index ?? -1 });
+            }
             const r = snapMove(snapTargets, { x: b.x + dx, y: b.y + dy, width: b.width, height: b.height }, smartTol());
             sdx += r.dx;
             sdy += r.dy;
@@ -8789,6 +9068,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
+        if (pathCaretDrag) {
+          pathCaretDrag = null;
+          return;
+        }
         // Text transform handle released → commit the scale/rotate (one undo).
         if (textHandleDrag) {
           textHandleDrag = null;
@@ -8961,6 +9244,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
+        pathCaretDrag = null;
         if (textDragStart) {
           textDragStart = null;
           engine.cancelTextMove();
@@ -9323,6 +9607,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       setPathMenuAt({ x: e.clientX, y: e.clientY });
     };
     canvas.addEventListener('contextmenu', onPathContextMenu);
+    // Type on a path edited in place: the overlay draws the caret, so it
+    // redraws when the selection or the text changes.
+    const onEditorSelection = () => {
+      if (pathEditing()) markDirty();
+    };
+    document.addEventListener('selectionchange', onEditorSelection);
+    createEffect(() => {
+      pathEditTick();
+      if (pathEditing()) markDirty();
+    });
 
     // ── Cursor position readout (status bar) ──
     const onHover = (e: PointerEvent) => {
@@ -10034,6 +10328,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       window.removeEventListener('pointercancel', onAuxUp);
       canvas.removeEventListener('auxclick', onAuxClick);
       canvas.removeEventListener('contextmenu', onPathContextMenu);
+      document.removeEventListener('selectionchange', onEditorSelection);
       canvas.removeEventListener('pointermove', onHover);
       canvas.removeEventListener('pointerleave', onHoverLeave);
       clearPointerReadout();
@@ -10244,17 +10539,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               ref={(el) => {
                 textEditEl = el;
                 // Seed content once (imperative — reactivity must not clobber edits).
+                // On a path a line break is a space (one line), so seed it that way.
+                const flat = (t: string) => (ed().baseSpec.onPath ? t.replace(/\n/g, ' ') : t);
                 el.innerHTML = ed().baseSpec.runs?.length
-                  ? runsToHtml(ed().baseSpec.runs!, {
+                  ? runsToHtml(ed().baseSpec.runs!.map((r) => ({ ...r, text: flat(r.text) })), {
                       bold: ed().baseSpec.bold,
                       italic: ed().baseSpec.italic,
                       color: ed().baseSpec.color,
                       fontSizePx: ed().baseSpec.fontSizePx,
                       fontFamily: ed().baseSpec.fontFamily,
                     })
-                  : plainToHtml(ed().baseSpec.text);
+                  : plainToHtml(flat(ed().baseSpec.text));
               }}
               class="text-editor text-editor--rich"
+              classList={{ 'text-editor--on-path': !!ed().baseSpec.onPath }}
+              data-testid="text-editor"
               contenteditable
               spellcheck={false}
               style={{
@@ -10283,7 +10582,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                   : undefined,
               }}
               onKeyDown={onTextKey}
+              onInput={bumpPathEdit}
               onBlur={(e) => {
+                // A press on the type itself (on a path) places the caret; the
+                // editor keeps going (see the canvas pointerdown).
+                if (keepPathEditorFocus) return;
                 // Don't commit when focus moves into the Text options panel —
                 // the user is changing font/size/etc. and keeps editing. The
                 // Done/Cancel bar is handled explicitly (and keeps focus), so

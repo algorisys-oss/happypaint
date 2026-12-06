@@ -7,6 +7,7 @@ import {
   cropSvgToArtboard,
   fitCanvasToArtboards,
   growCanvasFor,
+  moveArtboard,
   nextArtboardName,
   nextArtboardSpot,
   rectFromCorners,
@@ -84,5 +85,26 @@ describe('snapping boards to each other', () => {
     expect(r.rect).toEqual({ x: 200, y: 0, width: 100, height: 100 });
     // The west side was not dragged, so it does not move even if near a target.
     expect(snapArtboard({ x: 3, y: 0, width: 50, height: 50 }, [other], 6, 'e').rect.x).toBe(3);
+  });
+});
+
+describe('moveArtboard', () => {
+  const C: Artboard = { id: 'c', name: 'Artboard 3', x: 400, y: 0, width: 10, height: 10 };
+  const ids = (l: Artboard[] | null) => l?.map((b) => b.id).join('');
+  test('moves a board to an index, the others keep their order', () => {
+    expect(ids(moveArtboard([A, B, C], 'a', 2))).toBe('bca');
+    expect(ids(moveArtboard([A, B, C], 'c', 0))).toBe('cab');
+    expect(ids(moveArtboard([A, B, C], 'b', 0))).toBe('bac');
+  });
+  test('clamps the index; null when nothing would change or the board is unknown', () => {
+    expect(ids(moveArtboard([A, B, C], 'a', 9))).toBe('bca');
+    expect(ids(moveArtboard([A, B, C], 'c', -3))).toBe('cab');
+    expect(moveArtboard([A, B, C], 'b', 1)).toBeNull();
+    expect(moveArtboard([A, B, C], 'z', 0)).toBeNull();
+  });
+  test('does not change the input', () => {
+    const list = [A, B, C];
+    moveArtboard(list, 'a', 2);
+    expect(ids(list)).toBe('abc');
   });
 });

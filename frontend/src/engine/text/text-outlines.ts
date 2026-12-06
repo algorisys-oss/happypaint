@@ -95,6 +95,65 @@ function rectShapes(L: OutlineLayout, map: (x: number, y: number) => Pt): PathSp
   return [...by].map(([c, subs]) => filled(subs, c));
 }
 
+/** One glyph of a piece, placed: px in the piece's frame (baseline y = 0, y down). */
+export interface PlacedPieceGlyph<G> {
+  glyph: G;
+  x: number;
+  y: number;
+}
+
+/**
+ * A piece's glyphs from its font, placed as the canvas drew them: advances
+ * scaled `size / unitsPerEm`, the renderer's tracking added per character
+ * (a ligature carries its characters' share). Null when the font cannot have
+ * drawn it — a character it lacks (a fallback font drew it), or advances that
+ * do not add up to the width the canvas measured (a synthesized bold).
+ */
+export function pieceGlyphs<G extends { id: number }>(
+  piece: OutlinePiece,
+  font: { unitsPerEm: number; layout(text: string): { glyphs: G[]; positions: { xAdvance: number; xOffset: number; yOffset: number }[] } },
+): { scale: number; glyphs: PlacedPieceGlyph<G>[] } | null {
+  if (!(font.unitsPerEm > 0)) return null;
+  const run = font.layout(piece.text);
+  const s = piece.size / font.unitsPerEm;
+  const chars = Array.from(piece.text).length;
+  const count = run.glyphs.length;
+  if (!count) return { scale: s, glyphs: [] };
+  if (run.glyphs.some((g) => g.id === 0)) return null;
+  const perGlyph = (piece.letterSpacing * chars) / count;
+  let total = 0;
+  for (const p of run.positions) total += p.xAdvance * s + perGlyph;
+  if (Math.abs(total - piece.width) > Math.max(0.5, piece.width * 0.01)) return null;
+  const glyphs: PlacedPieceGlyph<G>[] = [];
+  let pen = 0;
+  run.glyphs.forEach((g, i) => {
+    const pos = run.positions[i];
+    glyphs.push({ glyph: g, x: pen + pos.xOffset * s, y: -pos.yOffset * s });
+    pen += pos.xAdvance * s + perGlyph;
+  });
+  return { scale: s, glyphs };
+}
+
+/**
+ * A piece's frame → document px: along its baseline (x) and down from it
+ * (y), turned by the piece's angle, then by the object's own place.
+ */
+export function pieceToDoc(spec: TextSpec, piece: OutlinePiece): (x: number, y: number) => Pt {
+  const toDoc = objectMap(spec);
+  const ca = Math.cos(piece.angle);
+  const sa = Math.sin(piece.angle);
+  // Chrome draws axis-aligned text with its baseline rounded to a whole
+  // pixel (measured: the drawn glyphs move a full pixel as the baseline
+  // crosses .5). Shapes and PDF text sit on that same baseline, so they
+  // cover what was drawn; rotated and path text are not snapped.
+  const snap = !spec.rotation && !piece.angle ? Math.round(spec.y + piece.originY) - (spec.y + piece.originY) : 0;
+  const originY = piece.originY + snap;
+  return (x, y) => {
+    const lx = piece.dx + x;
+    return toDoc(piece.originX + lx * ca - y * sa, originY + lx * sa + y * ca);
+  };
+}
+
 /**
  * Exact outlines from the fonts, or null when any piece's font is missing or
  * its advances disagree with what the canvas drew (then trace).
@@ -105,58 +164,47 @@ export async function exactOutlines(spec: TextSpec, L: OutlineLayout, resolve: R
   const all: Subpath[] = [];
   for (const piece of L.pieces) {
     const font = await resolve(piece);
-    if (!font || !(font.unitsPerEm > 0)) return null;
-    const run = font.layout(piece.text);
-    const s = piece.size / font.unitsPerEm;
-    const chars = Array.from(piece.text).length;
-    const glyphs = run.glyphs.length;
-    if (!glyphs) continue;
-    // A character the font lacks was drawn from a fallback font: trace.
-    if (run.glyphs.some((g) => g.id === 0)) return null;
-    // Tracking is per character; a ligature carries its characters' share.
-    const perGlyph = (piece.letterSpacing * chars) / glyphs;
-    let total = 0;
-    for (const p of run.positions) total += p.xAdvance * s + perGlyph;
-    if (Math.abs(total - piece.width) > Math.max(0.5, piece.width * 0.01)) return null;
-    const ca = Math.cos(piece.angle);
-    const sa = Math.sin(piece.angle);
-    // Chrome draws axis-aligned text with its baseline rounded to a whole
-    // pixel (measured: the drawn glyphs move a full pixel as the baseline
-    // crosses .5). The outlines sit on that same baseline, so they cover what
-    // was drawn; rotated and path text are not snapped.
-    const snap = !spec.rotation && !piece.angle ? Math.round(spec.y + piece.originY) - (spec.y + piece.originY) : 0;
-    const originY = piece.originY + snap;
-    let pen = 0;
-    run.glyphs.forEach((g, i) => {
-      const pos = run.positions[i];
-      const gx = pen + pos.xOffset * s;
-      const gy = pos.yOffset * s;
-      const map = (fx: number, fy: number): Pt => {
-        // Font units, y up → the piece's frame (baseline at 0, y down).
-        const lx = piece.dx + gx + fx * s;
-        const ly = -(gy + fy * s);
-        return toDoc(piece.originX + lx * ca - ly * sa, originY + lx * sa + ly * ca);
-      };
+    if (!font) return null;
+    const placed = pieceGlyphs(piece, font);
+    if (!placed) return null;
+    const s = placed.scale;
+    const frame = pieceToDoc(spec, piece);
+    for (const { glyph, x, y } of placed.glyphs) {
+      // Font units, y up → the piece's frame (baseline at 0, y down).
+      const map = (fx: number, fy: number): Pt => frame(x + fx * s, y - fy * s);
       // One shape per glyph (a space has no contours, so no shape).
-      const subs = commandsToSubpaths(g.path.commands, map);
+      const subs = commandsToSubpaths(glyph.path.commands, map);
       if (subs.length) {
         glyphShapes.push(filled(subs, piece.color, 'nonzero'));
         all.push(...subs);
       }
-      pen += pos.xAdvance * s + perGlyph;
-    });
+    }
   }
   const out = backgroundShape(L, toDoc);
-  if (L.outline && all.length) {
-    const c = cssToRgba(L.outline.color);
-    out.push({
-      subpaths: all.map((sp) => ({ ...sp, anchors: sp.anchors.map((a) => ({ ...a })) })),
-      stroke: { kind: 'plain', brushId: 'plain', size: L.outline.width * 2, join: 'round', cap: 'round', miterLimit: 2, color: c.rgb, opacity: c.a },
-    });
-  }
+  const stroke = outlineStroke(L, all);
+  if (stroke) out.push(stroke);
   out.push(...glyphShapes);
   out.push(...rectShapes(L, toDoc));
   return out;
+}
+
+/** The text's outline: every glyph contour, stroked at twice `outlineWidth`
+ *  (the renderer strokes under the fill, so half of it shows). */
+export function outlineStroke(L: OutlineLayout, glyphs: Subpath[]): PathSpec | null {
+  if (!L.outline || !glyphs.length) return null;
+  const c = cssToRgba(L.outline.color);
+  return {
+    subpaths: glyphs.map((sp) => ({ ...sp, anchors: sp.anchors.map((a) => ({ ...a })) })),
+    stroke: { kind: 'plain', brushId: 'plain', size: L.outline.width * 2, join: 'round', cap: 'round', miterLimit: 2, color: c.rgb, opacity: c.a },
+  };
+}
+
+/** The background block and the underline / strikethrough rectangles of a
+ *  layout, as filled shapes in document px (for PDF text, which draws the
+ *  glyphs as text and these as paths). */
+export function textDecorShapes(spec: TextSpec, L: OutlineLayout): { below: PathSpec[]; above: PathSpec[] } {
+  const toDoc = objectMap(spec);
+  return { below: backgroundShape(L, toDoc), above: rectShapes(L, toDoc) };
 }
 
 /** Pixels per em the tracer renders at, and the largest canvas it uses. */

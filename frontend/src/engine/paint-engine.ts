@@ -69,12 +69,13 @@ import {
   overflowBytes,
   overflowFromRegion,
   reframeOverflow,
+  shiftLayerRegion,
   unionRects,
   type LayerOverflow,
   type StoredOverflow,
 } from './layer-overflow';
 import { nodeContains } from './layer-tree';
-import { arrangeItems, clipInfo, groupItems, hasGroups, listGroups, makeClipGroup, mapScope, moveNode, patchGroup, reconcileTree, releaseClipGroups, treeOf, ungroupItems, type VectorNode } from './vector/vector-tree';
+import { arrangeItems, clipInfo, groupItems, hasGroups, listGroups, lockedShapeIds, makeClipGroup, mapScope, moveNode, patchGroup, reconcileTree, releaseClipGroups, treeOf, ungroupItems, type VectorNode } from './vector/vector-tree';
 import { clearObjectSpecs, cloneObjectSpecs, hasObjectSpecs, objectSpecsOf, scaleObjectSpecs, setObjectSpecs, translateObjectSpecs } from './object-specs';
 import { coverageToTipMask, TIP_SIZE } from './brush/tip-mask';
 import type { TextSpec } from './text/text-renderer';
@@ -129,6 +130,8 @@ type ClipMask = { canvas: HTMLCanvasElement; alpha: Uint8Array; texture: WebGLTe
 
 /** A vector layer's shapes and groups (an undo snapshot). */
 type PathState = { paths: PathSpec[] | undefined; tree: VectorNode[] | undefined };
+/** The shape a linked type-on-a-path move takes along (see `textDrag`). */
+type LinkedShapeMove = { layerId: string; index: number; base: PathSpec; before: PathState; moved: boolean };
 
 function clonePaths<T>(v: T): T {
   return JSON.parse(JSON.stringify(v)) as T;
@@ -921,6 +924,12 @@ export class PaintEngine {
     before: TextLayerState;
     /** The object's spec at the start of the drag (restored on cancel). */
     baseSpec: TextSpec;
+    /**
+     * Type on a path linked to a shape: the shape a move takes along
+     * (Illustrator moves the path with its type). Its layer's state at the
+     * start, for the one undo entry, and the shape as it was.
+     */
+    shape?: LinkedShapeMove;
   } | null = null;
   /** A text object hidden from its layer texture while its editor is open. */
   private editingText: { id: string; index: number } | null = null;
@@ -7158,8 +7167,27 @@ export class PaintEngine {
       index,
       before: this.textLayerState(layer),
       baseSpec: { ...spec },
+      shape: this.linkedShapeOf(spec),
     };
     return true;
+  }
+
+  /** The unlocked shape a linked text on a path follows, for a move to take along. */
+  private linkedShapeOf(spec: TextSpec): LinkedShapeMove | undefined {
+    const src = spec.onPath?.source;
+    if (!src) return undefined;
+    const layer = this.paintLayerById(src.layer);
+    if (!layer || !isPathLayer(layer) || layer.locked) return undefined;
+    const index = layer.paths!.findIndex((p) => p.id === src.shape);
+    const shape = layer.paths![index];
+    if (!shape || shape.locked || lockedShapeIds(layer.vectorTree).has(src.shape)) return undefined;
+    return {
+      layerId: layer.id,
+      index,
+      base: clonePaths(shape),
+      before: { paths: clonePaths(layer.paths!), tree: layer.vectorTree ? clonePaths(layer.vectorTree) : undefined },
+      moved: false,
+    };
   }
 
   /** Alias for {@link beginTextObjectEdit} (the move path's historical name). */
@@ -7212,6 +7240,13 @@ export class PaintEngine {
   updateTextMove(dx: number, dy: number): TextSpec | null {
     const drag = this.textDrag;
     if (!drag) return null;
+    // The linked shape moves first, so the text re-derives its path from the
+    // shape's new place as it renders.
+    const sh = drag.shape;
+    if (sh) {
+      sh.moved = dx !== 0 || dy !== 0;
+      this.previewPathObject(sh.layerId, sh.index, affinePathSpec(sh.base, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }));
+    }
     return this.previewTextObjectSpec({ ...drag.baseSpec, x: drag.baseSpec.x + dx, y: drag.baseSpec.y + dy });
   }
 
@@ -7225,11 +7260,18 @@ export class PaintEngine {
     // Record the net result as one replayable op (reuses the updateTextObject
     // replay path — equivalent to landing on the final spec).
     const spec = isTextLayer(layer) ? layer.texts![drag.index] : undefined;
+    const sh = drag.shape?.moved ? drag.shape : undefined;
+    const shapeLayer = sh ? this.paintLayerById(sh.layerId) : undefined;
+    if (sh && shapeLayer?.paths?.[sh.index]) this.record('updatePathObject', { id: sh.layerId, index: sh.index, spec: clonePaths(shapeLayer.paths[sh.index]) });
     if (spec) {
       this.record('updateTextObject', { id: drag.id, index: drag.index, spec: { ...spec } });
       layer.name = this.textLayerName(layer.texts!);
     }
-    this.pushTextLayerEntry(layer, drag.before, this.textLayerState(layer));
+    if (sh && shapeLayer) {
+      this.pushTextAndShapeEntry(layer, drag.before, shapeLayer, sh.before);
+    } else {
+      this.pushTextLayerEntry(layer, drag.before, this.textLayerState(layer));
+    }
     this.layersChanged();
     this.contentChanged();
   }
@@ -7249,8 +7291,32 @@ export class PaintEngine {
     const next = [...layer.texts!];
     next[drag.index] = { ...drag.baseSpec };
     layer.texts = next;
+    const sh = drag.shape;
+    if (sh?.moved) this.previewPathObject(sh.layerId, sh.index, sh.base);
     this.renderTextLayer(layer);
     this.contentChanged();
+  }
+
+  /**
+   * One undo entry for a move of linked type on a path and its shape: both
+   * layers' states before and after. The shape is restored first, so the
+   * text re-derives its path from where the shape is.
+   */
+  private pushTextAndShapeEntry(textLayer: Layer, textBefore: TextLayerState, shapeLayer: Layer, shapeBefore: PathState): void {
+    const textAfter = this.textLayerState(textLayer);
+    const shapeAfter: PathState = { paths: clonePaths(shapeLayer.paths!), tree: shapeLayer.vectorTree ? clonePaths(shapeLayer.vectorTree) : undefined };
+    const restore = (t: TextLayerState, p: PathState) => {
+      shapeLayer.paths = p.paths ? clonePaths(p.paths) : undefined;
+      shapeLayer.vectorTree = p.tree ? clonePaths(p.tree) : undefined;
+      this.renderPathLayer(shapeLayer);
+      textLayer.texts = t.texts ? cloneTexts(t.texts) : undefined;
+      textLayer.name = t.name;
+      this.renderTextLayer(textLayer);
+      this.layersChanged();
+      this.contentChanged();
+    };
+    const bytes = 512 + JSON.stringify([textBefore.texts, textAfter.texts, shapeBefore.paths, shapeAfter.paths]).length;
+    this.history.push({ bytes, undo: () => restore(textBefore, shapeBefore), redo: () => restore(textAfter, shapeAfter) }, 'Move text');
   }
 
   /** Alias for {@link cancelTextObjectEdit}. */
@@ -9940,7 +10006,9 @@ export class PaintEngine {
    * undo step; skipped layers (text, vector, adjustment, locked, or nothing
    * painted there) take no history. The bottom layer stays: it stands in for
    * the paper (as Canvas Size's new-area fill treats it), and moving it would
-   * cut a hole in the background where the board was.
+   * cut a hole in the background where the board was. Paint moves on and off
+   * the canvas (v0.241.15): a board reaching past the edge carries the
+   * layer's overflow there too, and paint it pushes past the edge is kept.
    */
   shiftPaintRegion(rect: Rect, dx: number, dy: number, copy = false, label = 'Move artboard'): void {
     if (this.contextLost || !this.pixelsReadable || (!dx && !dy)) return;
@@ -9955,8 +10023,9 @@ export class PaintEngine {
       const y1 = Math.min(H, Math.round(r.y + r.height));
       return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : null;
     };
-    const src = clip(rect);
-    if (!src) return;
+    // Masks are canvas-sized with nothing kept outside: they move within the
+    // canvas. Paint moves on and off it (shiftLayerRegion, v0.241.15).
+    const src = clip(rect) ?? { x: 0, y: 0, width: 0, height: 0 };
     const dst = clip({ x: src.x + dx, y: src.y + dy, width: src.width, height: src.height });
     const ux0 = Math.min(src.x, dst?.x ?? src.x);
     const uy0 = Math.min(src.y, dst?.y ?? src.y);
@@ -9964,13 +10033,14 @@ export class PaintEngine {
     const uy1 = Math.max(src.y + src.height, dst ? dst.y + dst.height : 0);
     const U: Rect = { x: ux0, y: uy0, width: ux1 - ux0, height: uy1 - uy0 };
     const edits: { layer: Layer; before: Uint8Array | Float32Array; after: Uint8Array | Float32Array; mask?: boolean }[] = [];
+    const paints: { layer: Layer; rect: Rect | null; before: Uint8Array | Float32Array | null; after: Uint8Array | Float32Array | null; ovBefore: LayerOverflow | null; ovAfter: LayerOverflow | null }[] = [];
     const paper = this.doc.layers[0];
     // A layer mask moves with the board too (v0.241.11): the board's mask
     // pixels replace the mask where it lands, and what it leaves goes back to
     // white (fully visible). Any layer kind's mask — text and vector layers'
     // content moves with the board in the canvas's own step.
     const moveMask = (n: Layer) => {
-      if (!hasMask(n)) return;
+      if (!hasMask(n) || src.width <= 0) return;
       const before = this.readLayerRegion(n, U, true);
       const float = before instanceof Float32Array;
       const one = float ? 1 : 255;
@@ -10004,43 +10074,13 @@ export class PaintEngine {
         if (n === paper || n.locked) continue;
         moveMask(n);
         if (isTextLayer(n) || isPathLayer(n) || isAdjustmentLayer(n)) continue;
-        const before = this.readLayerRegion(n, U);
-        const float = before instanceof Float32Array;
-        const one = float ? 1 : 255;
-        // Anything painted inside the source?
-        let any = false;
-        for (let y = src.y; y < src.y + src.height && !any; y++) {
-          for (let x = src.x; x < src.x + src.width; x++) {
-            if (before[((y - U.y) * U.width + (x - U.x)) * 4 + 3] > 0) { any = true; break; }
-          }
-        }
-        if (!any) continue;
-        const after = before.slice();
-        if (!copy) {
-          for (let y = src.y; y < src.y + src.height; y++) after.fill(0, ((y - U.y) * U.width + (src.x - U.x)) * 4, ((y - U.y) * U.width + (src.x - U.x + src.width)) * 4);
-        }
-        for (let y = src.y; y < src.y + src.height; y++) {
-          const ty = y + dy;
-          if (ty < U.y || ty >= U.y + U.height || ty < 0 || ty >= H) continue;
-          for (let x = src.x; x < src.x + src.width; x++) {
-            const tx = x + dx;
-            if (tx < U.x || tx >= U.x + U.width || tx < 0 || tx >= W) continue;
-            const si = ((y - U.y) * U.width + (x - U.x)) * 4;
-            const sa = before[si + 3];
-            if (sa <= 0) continue;
-            const di = ((ty - U.y) * U.width + (tx - U.x)) * 4;
-            const k = 1 - sa / one;
-            for (let c = 0; c < 4; c++) {
-              const v = before[si + c] + after[di + c] * k;
-              after[di + c] = float ? v : Math.min(255, Math.round(v));
-            }
-          }
-        }
-        edits.push({ layer: n, before, after });
+        const r = shiftLayerRegion({ src: rect, dx, dy, copy, W, H, read: (q) => this.readLayerRegion(n, q), overflow: n.overflow ?? null });
+        if (!r) continue;
+        paints.push({ layer: n, rect: r.canvas?.rect ?? null, before: r.canvas?.before ?? null, after: r.canvas?.pixels ?? null, ovBefore: n.overflow ?? null, ovAfter: r.overflow });
       }
     };
     walk(this.doc.layers);
-    if (!edits.length) return;
+    if (!edits.length && !paints.length) return;
     this.record('shiftPaintRegion', { rect: { ...rect }, dx, dy, copy, label });
     const apply = (which: 'before' | 'after') => {
       const gl = this.gl;
@@ -10054,10 +10094,18 @@ export class PaintEngine {
         } else this.writeLayerRegion(e.layer, U, e[which]);
         this.contentChanged(e.layer.id, U);
       }
+      for (const p of paints) {
+        const px = which === 'before' ? p.before : p.after;
+        if (p.rect && px) this.writeLayerRegion(p.layer, p.rect, px);
+        p.layer.overflow = which === 'before' ? p.ovBefore : p.ovAfter;
+        if (p.rect) this.contentChanged(p.layer.id, p.rect);
+        else this.contentChanged(p.layer.id);
+      }
     };
     apply('after');
     this.history.push({
-      bytes: edits.reduce((n, e) => n + e.before.byteLength + e.after.byteLength, 64),
+      bytes: edits.reduce((n, e) => n + e.before.byteLength + e.after.byteLength, 64)
+        + paints.reduce((n, p) => n + (p.before?.byteLength ?? 0) + (p.after?.byteLength ?? 0) + overflowBytes(p.ovBefore) + overflowBytes(p.ovAfter), 0),
       undo: () => apply('before'),
       redo: () => apply('after'),
     }, label);

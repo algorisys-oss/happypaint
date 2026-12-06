@@ -104,6 +104,21 @@ export function nextArtboardSpot(boards: readonly Artboard[], width: number, hei
   return { x: right.x + right.width + gap, y: right.y, width, height };
 }
 
+/**
+ * The list with board `id` moved to `index` (clamped), the others in their
+ * order: the export order the Layers panel's drag sets. Null when the board
+ * is unknown or already there.
+ */
+export function moveArtboard(boards: readonly Artboard[], id: string, index: number): Artboard[] | null {
+  const from = boards.findIndex((b) => b.id === id);
+  if (from < 0) return null;
+  const to = Math.max(0, Math.min(boards.length - 1, Math.round(index)));
+  if (to === from) return null;
+  const next = boards.filter((b) => b.id !== id);
+  next.splice(to, 0, boards[from]);
+  return next;
+}
+
 /** Every board moved by (dx, dy). */
 export function shiftArtboards(boards: readonly Artboard[], dx: number, dy: number): Artboard[] {
   return boards.map((b) => ({ ...b, x: b.x + dx, y: b.y + dy }));

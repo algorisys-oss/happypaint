@@ -5661,6 +5661,15 @@ select.toolbar__fill-select {
 .text-editor--rich:focus {
   outline: 1px dashed var(--accent);
 }
+/* Type on a path (v0.241.14): the editor takes the keys but stays out of
+   sight; the canvas overlay draws the text on its path with the caret. */
+.text-editor--on-path,
+.text-editor--on-path:focus {
+  opacity: 0;
+  outline: none;
+  pointer-events: none;
+  white-space: pre;
+}
 
 /* Selection-formatting controls in the Done/Cancel bar. */
 .text-editor-actions__fmt {
@@ -6212,6 +6221,43 @@ select.toolbar__fill-select {
   flex: 1;
   min-width: 0;
   font: inherit;
+}
+
+/* Artboards at the top of the Layers panel (v0.241.15). */
+.artboard-rows {
+  display: flex;
+  flex-direction: column;
+  padding: 0.1rem 0.5rem 0.3rem 0.25rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.78rem;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+.artboard-rows__head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.1rem;
+  background: none;
+  border: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.artboard-rows__count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.artboard-rows__index {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.artboard-rows__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .smart-filters {

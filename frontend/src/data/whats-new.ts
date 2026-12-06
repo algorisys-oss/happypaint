@@ -23,6 +23,49 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.18',
+    date: '2026-12-06',
+    title: 'Variable fonts in Create Outlines and PDF',
+    items: [
+      'Create Outlines and PDF export now handle variable fonts, including Google Fonts that serve every weight from one file. Bold text gets the font’s real bold shapes, at the optical size it was drawn at.',
+      'Adding a Google Fonts stylesheet in the Text panel works again.',
+    ],
+  },
+  {
+    version: '0.241.17',
+    date: '2026-12-06',
+    title: 'Real text in PDF exports',
+    items: [
+      'PDF export now writes your text as real text, with the fonts it uses embedded: sharp at any zoom, and you can search and copy it in any PDF reader. This works for fonts you added, Dancing Script, and installed fonts in Chrome.',
+      'PDFs are tagged sRGB, so colour-managed apps show your colours as you painted them.',
+    ],
+  },
+  {
+    version: '0.241.16',
+    date: '2026-12-06',
+    title: 'Edit a symbol from the Symbols panel',
+    items: ['The Symbols panel has an Edit button: it opens the symbol through one of its copies, right in the middle of the view. Press Esc and every copy updates.'],
+  },
+  {
+    version: '0.241.15',
+    date: '2026-12-06',
+    title: 'Artboards in the Layers panel',
+    items: [
+      'Your artboards are listed at the top of the Layers panel: click to jump to one, double-click to rename, drag to change the export order.',
+      'Moving an artboard that reaches past the canvas edge now takes all of its paint, including the part outside the canvas.',
+    ],
+  },
+  {
+    version: '0.241.14',
+    date: '2026-12-06',
+    title: 'Type on a path, finished',
+    items: [
+      'Edit text on a path right on the path: tap to place the caret, drag along the letters to select.',
+      'An end marker sets where the text stops, and Align to path hangs it below, stands it on, or centres it on the path.',
+      'Dragging linked text now moves its shape with it.',
+    ],
+  },
+  {
     version: '0.241.13',
     date: '2026-12-06',
     title: 'Copy a diagnostic report',

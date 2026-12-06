@@ -33,6 +33,11 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.18](0.241.18.md) — Variable fonts in Create Outlines and PDF; Google Fonts stylesheet add fixed
+- [0.241.17](0.241.17.md) — Real text in PDF exports; sRGB output intent
+- [0.241.16](0.241.16.md) — Edit a symbol from the Symbols panel
+- [0.241.15](0.241.15.md) — Artboards in the Layers panel
+- [0.241.14](0.241.14.md) — Type on a path, finished
 - [0.241.13](0.241.13.md) — Copy a diagnostic report
 - [0.241.12](0.241.12.md) — Pinned panels, settings search, steadier taps
 - [0.241.11](0.241.11.md) — Artboards carry their masks; steadier graphics on iPad

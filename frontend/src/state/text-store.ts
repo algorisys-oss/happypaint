@@ -164,7 +164,9 @@ function familyId(label: string): string {
 
 async function registerFont(f: CustomFont): Promise<void> {
   if (f.kind === 'css') {
-    if (!document.querySelector(`link[data-hp-font="${f.family}"]`)) {
+    // The family is stored quoted (`"Label"`): escape it, or the selector
+    // is invalid and adding any stylesheet font throws (v0.9.0 → v0.241.18).
+    if (!document.querySelector(`link[data-hp-font="${CSS.escape(f.family)}"]`)) {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
       link.href = f.src;

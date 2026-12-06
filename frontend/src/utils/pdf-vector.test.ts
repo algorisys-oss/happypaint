@@ -116,3 +116,44 @@ describe('buildVectorPdf', () => {
     expect(pdfNum(12.345678)).toBe('12.3457');
   });
 });
+
+describe('buildVectorPdf: live text', () => {
+  test('glyphs are shown from an embedded subset font, with ToUnicode, and the sRGB output intent is in the catalog', async () => {
+    const { readFileSync } = await import('fs');
+    const fontkit = await import('fontkit');
+    const font = fontkit.create(
+      new Uint8Array(readFileSync(new URL('../../node_modules/@fontsource/dancing-script/files/dancing-script-latin-400-normal.woff2', import.meta.url))),
+    ) as import('fontkit').FontkitFont;
+    const red: PathSpec = { subpaths: [rect(110, 60, 210, 110)], fill: { color: [1, 0, 0], opacity: 1 } };
+    const run = font.layout('Hi');
+    // 20 px em at doc (120, 80), (130, 80): page = (doc − rect) × 2, y up.
+    const glyphs = run.glyphs.map((glyph, i) => ({ glyph, m: { a: 20, b: 0, c: 0, d: -20, e: 120 + i * 10, f: 80 } }));
+    const pdf = await buildVectorPdf([
+      page([
+        {
+          kind: 'text',
+          visible: true,
+          opacity: 1,
+          parts: [{ below: [red], runs: [{ font, color: [0, 0, 1], opacity: 0.5, glyphs }], above: [] }],
+        },
+      ]),
+    ]);
+    const s = await text(pdf);
+    expect(s).toContain('/Subtype /Type0');
+    expect(s).toContain('/Encoding /Identity-H');
+    expect(s).toMatch(/\/BaseFont \/[A-Z]{6}\+DancingScript/);
+    expect(s).toContain('/Subtype /CIDFontType2');
+    expect(s).toContain('/CIDToGIDMap /Identity');
+    expect(s).toMatch(/\/FontFile2 \d+ 0 R/);
+    expect(s).toMatch(/<0001> <0048>/); // H
+    // Page: x (120 − 100) × 2 = 40, y 200 − (80 − 50) × 2 = 140; em 40 pt.
+    expect(s).toContain('40 0 0 40 40 140 Tm <0001> Tj');
+    expect(s).toContain('40 0 0 40 60 140 Tm <0002> Tj');
+    expect(s).toContain('0 0 1 rg\nBT\n/T1 1 Tf');
+    expect(s).toMatch(/\/ca 0\.5/);
+    // The background shape is drawn before the text.
+    expect(s.indexOf('1 0 0 rg')).toBeLessThan(s.indexOf('BT'));
+    expect(s).toMatch(/\/OutputIntents \[<< \/Type \/OutputIntent \/S \/GTS_PDFA1 .*\/DestOutputProfile \d+ 0 R >>\]/);
+    expect(s).toContain('/N 3 /Alternate /DeviceRGB');
+  });
+});

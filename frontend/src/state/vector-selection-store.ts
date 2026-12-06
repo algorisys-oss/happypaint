@@ -174,6 +174,8 @@ export interface VectorSelectionActions {
   breakSymbolLink(): void;
   /** A new instance of symbol `id`, centred in the view. */
   placeSymbol(id: string): void;
+  /** Edit a symbol through one of its copies (the Symbols panel's Edit, v0.241.16). */
+  editSymbol(id: string): void;
   /** Rename symbol `id`: its library entry and every instance (one undo step). */
   renameSymbol(id: string, name: string): void;
   /** Remove symbol `id` from the library (only once no instances are left). */
@@ -215,6 +217,7 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   redefineSymbol: 'vector-symbols',
   breakSymbolLink: 'vector-symbols',
   placeSymbol: 'vector-symbols',
+  editSymbol: 'vector-symbols',
   renameSymbol: 'vector-symbols',
   deleteSymbol: 'vector-symbols',
   typeOnPath: 'type-on-path',

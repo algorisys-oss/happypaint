@@ -3,6 +3,9 @@ import { segmentControls } from '../engine/stroke/bezier-path';
 import { linearStops, periodicStops } from '../engine/vector/gradient';
 import { clipLookup, DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT } from '../engine/vector/vector-paths';
 import { clipInfo, type VectorNode } from '../engine/vector/vector-tree';
+import type { FontkitFont, FontkitGlyph } from 'fontkit';
+import { glyphHex, PdfFontSubset, writePdfFont } from './pdf-font';
+import { srgbIccProfile } from './srgb-icc';
 
 /**
  * pdf-vector — a PDF 1.4 writer that keeps vector layers as real paths
@@ -16,9 +19,16 @@ import { clipInfo, type VectorNode } from '../engine/vector/vector-tree';
  *   them);
  * - raster layers (paint, text, brush strokes, anything else): RGB images
  *   with an alpha soft mask, at their bounds;
+ * - text layers whose fonts can be read: live text (v0.241.17) — each glyph
+ *   from an embedded subset of its font (pdf-font.ts), placed where the
+ *   canvas drew it, so it stays sharp, searchable and copyable; the
+ *   background block, outline and underlines as paths around it;
  * - opacity, blend modes and layer masks: a transparency group (form
  *   XObject) drawn through an ExtGState with `ca`/`CA`, `BM` and a
  *   luminosity `SMask`.
+ *
+ * The catalog carries an sRGB output intent (srgb-icc.ts), so a reader that
+ * manages colour reads our DeviceRGB as sRGB, which is what the canvas is.
  *
  * Every coordinate is written in page points (document px → pt, y up, the
  * page rect at the origin), never through `cm`, so a pattern's matrix is the
@@ -45,10 +55,31 @@ interface NodeBase {
   mask?: Raster;
 }
 
+/** A 2-D affine map: x' = a·x + c·y + e, y' = b·x + d·y + f. */
+export type Affine = { a: number; b: number; c: number; d: number; e: number; f: number };
+
+/** Glyphs of one font in one colour. */
+export interface PdfTextRun {
+  font: FontkitFont;
+  color: [number, number, number];
+  opacity: number;
+  /** Each glyph and its em square (font units / unitsPerEm, y up) → document px. */
+  glyphs: { glyph: FontkitGlyph; m: Affine }[];
+}
+
+/** One text object: `below` (background, outline), its glyphs, `above` (underlines). */
+export interface PdfTextPart {
+  below: PathSpec[];
+  runs: PdfTextRun[];
+  above: PathSpec[];
+}
+
 export type PdfNode =
   | (NodeBase & { kind: 'group'; children: PdfNode[] })
   | (NodeBase & { kind: 'vector'; specs: PathSpec[]; tree?: VectorNode[] })
   | (NodeBase & { kind: 'image'; raster: Raster })
+  /** Live text, one part per text object, bottom to top. */
+  | (NodeBase & { kind: 'text'; parts: PdfTextPart[] })
   | { kind: 'empty' };
 
 export interface VectorPdfPage {
@@ -146,13 +177,28 @@ class Content {
   readonly gs = new Map<string, number>();
   readonly patterns = new Map<string, number>();
   readonly xobjects = new Map<string, number>();
+  readonly fonts = new Map<string, number>();
   resources(): string {
     const dict = (m: Map<string, number>) => [...m].map(([k, v]) => `/${k} ${v} 0 R`).join(' ');
-    return `<< ${this.gs.size ? `/ExtGState << ${dict(this.gs)} >> ` : ''}${this.patterns.size ? `/Pattern << ${dict(this.patterns)} >> ` : ''}${this.xobjects.size ? `/XObject << ${dict(this.xobjects)} >> ` : ''}>>`;
+    return `<< ${this.gs.size ? `/ExtGState << ${dict(this.gs)} >> ` : ''}${this.patterns.size ? `/Pattern << ${dict(this.patterns)} >> ` : ''}${this.xobjects.size ? `/XObject << ${dict(this.xobjects)} >> ` : ''}${this.fonts.size ? `/Font << ${dict(this.fonts)} >> ` : ''}>>`;
   }
 }
 
-type Affine = { a: number; b: number; c: number; d: number; e: number; f: number };
+/** The fonts a document embeds: each a Type 0 font object and its subset. */
+class PdfFonts {
+  readonly list: { obj: number; sub: PdfFontSubset }[] = [];
+  private readonly byFont = new Map<FontkitFont, { obj: number; sub: PdfFontSubset; name: string }>();
+  constructor(private readonly pdf: PdfObjects) {}
+  get(font: FontkitFont): { obj: number; sub: PdfFontSubset; name: string } {
+    let hit = this.byFont.get(font);
+    if (!hit) {
+      hit = { obj: this.pdf.alloc(), sub: new PdfFontSubset(font), name: `T${this.byFont.size + 1}` };
+      this.byFont.set(font, hit);
+      this.list.push(hit);
+    }
+    return hit;
+  }
+}
 
 class PageWriter {
   /** Document px → page pt. */
@@ -161,6 +207,7 @@ class PageWriter {
   constructor(
     private readonly pdf: PdfObjects,
     private readonly page: VectorPdfPage,
+    private readonly fonts: PdfFonts,
   ) {
     const s = page.widthPt / page.rect.width;
     const t = page.heightPt / page.rect.height;
@@ -314,6 +361,33 @@ class PageWriter {
     }
   }
 
+  /** Live text: each glyph shown from its font, at its own text matrix. */
+  drawText(out: Content, runs: PdfTextRun[]): void {
+    const m = this.m;
+    for (const run of runs) {
+      if (!run.glyphs.length || run.opacity <= 0) continue;
+      const font = this.fonts.get(run.font);
+      out.fonts.set(font.name, font.obj);
+      out.ops.push('q');
+      if (run.opacity < 1) out.ops.push(`/${this.gsState(out, `/ca ${pdfNum(run.opacity)}`)} gs`);
+      out.ops.push(`${run.color.map((v) => pdfNum(Math.max(0, Math.min(1, v)))).join(' ')} rg`, 'BT', `/${font.name} 1 Tf`);
+      for (const { glyph, m: g } of run.glyphs) {
+        const id = font.sub.include(glyph);
+        // Text space (the em, y up) → page: our page map after the glyph's.
+        const T = [
+          m.a * g.a + m.c * g.b,
+          m.b * g.a + m.d * g.b,
+          m.a * g.c + m.c * g.d,
+          m.b * g.c + m.d * g.d,
+          m.a * g.e + m.c * g.f + m.e,
+          m.b * g.e + m.d * g.f + m.f,
+        ];
+        out.ops.push(`${T.map(pdfNum).join(' ')} Tm ${glyphHex([id])} Tj`);
+      }
+      out.ops.push('ET', 'Q');
+    }
+  }
+
   /** An RGB image XObject (alpha as its soft mask), placed at its bounds. */
   async drawRaster(out: Content, r: Raster): Promise<void> {
     const n = r.pxWidth * r.pxHeight;
@@ -384,7 +458,13 @@ class PageWriter {
           } else await this.drawSpec(c, s);
         }
       }
-      else await this.drawRaster(c, node.raster);
+      else if (node.kind === 'text') {
+        for (const part of node.parts) {
+          for (const s of part.below) await this.drawSpec(c, s);
+          this.drawText(c, part.runs);
+          for (const s of part.above) await this.drawSpec(c, s);
+        }
+      } else await this.drawRaster(c, node.raster);
     };
     const bm = PDF_BLEND[node.blendMode ?? ''];
     if (node.opacity >= 1 && !bm && !node.mask) return body(out);
@@ -419,8 +499,9 @@ export async function buildVectorPdf(pages: VectorPdfPage[], title = 'happypaint
   const pagesObj = pdf.alloc();
   const info = pdf.alloc();
   const kids: number[] = [];
+  const fonts = new PdfFonts(pdf);
   for (const page of pages) {
-    const w = new PageWriter(pdf, page);
+    const w = new PageWriter(pdf, page, fonts);
     const content = new Content();
     for (const n of page.nodes) await w.drawNode(content, n);
     const pageN = pdf.alloc();
@@ -432,7 +513,15 @@ export async function buildVectorPdf(pages: VectorPdfPage[], title = 'happypaint
     );
     kids.push(pageN);
   }
-  pdf.set(catalog, `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`);
+  // The fonts last: by now every glyph a page shows is in its subset.
+  for (const [i, f] of fonts.list.entries()) {
+    await writePdfFont({ alloc: () => pdf.alloc(), set: (n, b) => pdf.set(n, b), stream: (n, d, data) => pdf.stream(n, d, data) }, f.obj, f.sub, i);
+  }
+  // sRGB output intent: what our DeviceRGB means (the canvas is sRGB).
+  const icc = pdf.alloc();
+  await pdf.stream(icc, '/N 3 /Alternate /DeviceRGB', srgbIccProfile());
+  const intent = `<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /RegistryName (http://www.color.org) /Info (sRGB IEC61966-2.1) /DestOutputProfile ${icc} 0 R >>`;
+  pdf.set(catalog, `<< /Type /Catalog /Pages ${pagesObj} 0 R /OutputIntents [${intent}] >>`);
   pdf.set(pagesObj, `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`);
   const safe = title.replace(/[\\()]/g, (c) => `\\${c}`).replace(/[^\x20-\x7e]/g, '?');
   pdf.set(info, `<< /Title (${safe}) /Producer (happypaint) >>`);

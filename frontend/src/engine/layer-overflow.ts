@@ -266,3 +266,119 @@ export function fadeOverflow(ov: LayerOverflow | null, opacity: number): LayerOv
   for (let i = 0; i < out.length; i++) out[i] = ov.pixels[i] * opacity;
   return { rect: ov.rect, pixels: out };
 }
+
+/** What {@link shiftLayerRegion} needs: the move, the canvas, and the layer. */
+export interface ShiftRegionInput {
+  /** The region whose pixels move (document px; may reach past the canvas). */
+  src: Rect;
+  dx: number;
+  dy: number;
+  /** Keep the source (duplicate) instead of clearing it (move). */
+  copy: boolean;
+  /** Canvas size. */
+  W: number;
+  H: number;
+  /** The layer's canvas pixels in `r` (always inside the canvas). */
+  read: (r: Rect) => OverflowPixels;
+  /** The layer's off-canvas pixels. */
+  overflow: LayerOverflow | null;
+}
+
+/** The layer after {@link shiftLayerRegion}: what to write back, and its whole new overflow. */
+export interface ShiftRegionResult {
+  /** The canvas part of the moved area (before and after), or null when it misses the canvas. */
+  canvas: { rect: Rect; pixels: OverflowPixels; before: OverflowPixels } | null;
+  overflow: LayerOverflow | null;
+}
+
+/**
+ * Move (or copy) one layer's pixels inside `src` by (dx, dy), on and off the
+ * canvas alike (v0.241.15): an artboard that reaches past the canvas edge
+ * carries the paint stored outside it, and paint it moves past the edge is
+ * kept in the overflow rather than cut off. The region is assembled from
+ * the canvas pixels and the overflow, moved as one, and split back.
+ * Premultiplied source-over where it lands; with a move the source is
+ * cleared first. Null when nothing is painted inside `src`.
+ */
+export function shiftLayerRegion(input: ShiftRegionInput): ShiftRegionResult | null {
+  const { dx, dy, copy, W, H, read, overflow } = input;
+  const src: Rect = {
+    x: Math.round(input.src.x),
+    y: Math.round(input.src.y),
+    width: Math.round(input.src.x + input.src.width) - Math.round(input.src.x),
+    height: Math.round(input.src.y + input.src.height) - Math.round(input.src.y),
+  };
+  if (src.width <= 0 || src.height <= 0) return null;
+  const U = unionRects(src, { x: src.x + dx, y: src.y + dy, width: src.width, height: src.height })!;
+  const cx0 = Math.max(0, U.x);
+  const cy0 = Math.max(0, U.y);
+  const cx1 = Math.min(W, U.x + U.width);
+  const cy1 = Math.min(H, U.y + U.height);
+  const C: Rect | null = cx1 > cx0 && cy1 > cy0 ? { x: cx0, y: cy0, width: cx1 - cx0, height: cy1 - cy0 } : null;
+  const canvasBefore = C ? read(C) : null;
+  const float = canvasBefore ? canvasBefore instanceof Float32Array : overflow?.pixels instanceof Float32Array;
+  const one = float ? 1 : 255;
+  const make = (n: number): OverflowPixels => (float ? new Float32Array(n) : new Uint8Array(n));
+  const before = make(U.width * U.height * 4);
+  const blit = (r: Rect, px: OverflowPixels) => {
+    const x0 = Math.max(r.x, U.x);
+    const x1 = Math.min(r.x + r.width, U.x + U.width);
+    if (x1 <= x0) return;
+    for (let y = Math.max(r.y, U.y); y < Math.min(r.y + r.height, U.y + U.height); y++) {
+      const s = ((y - r.y) * r.width + (x0 - r.x)) * 4;
+      before.set(px.subarray(s, s + (x1 - x0) * 4), ((y - U.y) * U.width + (x0 - U.x)) * 4);
+    }
+  };
+  if (C && canvasBefore) blit(C, canvasBefore);
+  if (overflow) blit(overflow.rect, overflow.pixels);
+  const at = (x: number, y: number) => ((y - U.y) * U.width + (x - U.x)) * 4;
+  let any = false;
+  for (let y = src.y; y < src.y + src.height && !any; y++) {
+    for (let x = src.x; x < src.x + src.width; x++) {
+      if (before[at(x, y) + 3] > 0) {
+        any = true;
+        break;
+      }
+    }
+  }
+  if (!any) return null;
+  const after = before.slice() as OverflowPixels;
+  if (!copy) for (let y = src.y; y < src.y + src.height; y++) after.fill(0, at(src.x, y), at(src.x + src.width, y));
+  for (let y = src.y; y < src.y + src.height; y++) {
+    for (let x = src.x; x < src.x + src.width; x++) {
+      const si = at(x, y);
+      const sa = before[si + 3];
+      if (sa <= 0) continue;
+      const di = at(x + dx, y + dy);
+      const k = 1 - sa / one;
+      for (let c = 0; c < 4; c++) {
+        const v = before[si + c] + after[di + c] * k;
+        after[di + c] = float ? v : Math.min(255, Math.round(v));
+      }
+    }
+  }
+  let canvas: ShiftRegionResult['canvas'] = null;
+  if (C && canvasBefore) {
+    const px = make(C.width * C.height * 4);
+    for (let y = 0; y < C.height; y++) {
+      const s = at(C.x, C.y + y);
+      px.set(after.subarray(s, s + C.width * 4), y * C.width * 4);
+    }
+    canvas = { rect: C, pixels: px, before: canvasBefore };
+  }
+  // The overflow outside the moved area is untouched; inside it, the result.
+  let rest: LayerOverflow | null = null;
+  if (overflow) {
+    const r = overflow.rect;
+    const px = overflow.pixels.slice() as OverflowPixels;
+    const x0 = Math.max(r.x, U.x);
+    const x1 = Math.min(r.x + r.width, U.x + U.width);
+    if (x1 > x0) {
+      for (let y = Math.max(r.y, U.y); y < Math.min(r.y + r.height, U.y + U.height); y++) {
+        px.fill(0, ((y - r.y) * r.width + (x0 - r.x)) * 4, ((y - r.y) * r.width + (x1 - r.x)) * 4);
+      }
+    }
+    rest = overflowFromRegion(px, r, W, H);
+  }
+  return { canvas, overflow: mergeOverflows(rest, overflowFromRegion(after, U, W, H)) };
+}

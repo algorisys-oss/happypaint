@@ -34,6 +34,7 @@ import {
 import { setTextPanelOpen, toolState } from '../../state/tool-store';
 import { findLayerMeta, updateTextObject } from '../../state/document-store';
 import type { TextSpec } from '../../engine/text/text-renderer';
+import type { PathVAlign } from '../../engine/text/text-on-path';
 import { createFloatDrag } from '../../utils/float-drag';
 import {
   applyPanelDrop,
@@ -483,6 +484,40 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
                   Unlink
                 </button>
               </Show>
+            </div>
+          )}
+        </Show>
+        <Show when={pathText()}>
+          {(t) => (
+            <div class="text-panel__row" data-testid="text-path-row2" data-tip="Type on a path: where the text ends along the path (or drag the square end marker on the canvas), and which line of the type sits on the path">
+              <span class="text-panel__label">End</span>
+              <input
+                type="range"
+                min="0"
+                max="100"
+                aria-label="End along path"
+                data-testid="text-path-end"
+                value={Math.round((t().spec.onPath!.end ?? 1) * 100)}
+                onChange={(e) => {
+                  const v = Number(e.currentTarget.value) / 100;
+                  patchPath({ end: v >= 1 ? undefined : v });
+                }}
+              />
+              <select
+                aria-label="Align to path"
+                data-testid="text-path-valign"
+                title="Which line of the type sits on the path"
+                value={t().spec.onPath!.valign ?? 'baseline'}
+                onChange={(e) => {
+                  const v = e.currentTarget.value as PathVAlign;
+                  patchPath({ valign: v === 'baseline' ? undefined : v });
+                }}
+              >
+                <option value="baseline">Baseline</option>
+                <option value="ascender">Ascender</option>
+                <option value="descender">Descender</option>
+                <option value="center">Center</option>
+              </select>
             </div>
           )}
         </Show>

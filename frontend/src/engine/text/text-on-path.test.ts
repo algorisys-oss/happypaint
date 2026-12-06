@@ -10,7 +10,11 @@ import {
   placedBounds,
   pointAtLength,
   textPathStartPoint,
+  textPathEndPoint,
   toTextPath,
+  alignToPath,
+  pathCaret,
+  pathOffsetAt,
 } from './text-on-path';
 import type { Subpath } from '../stroke/bezier-path';
 
@@ -204,5 +208,96 @@ describe('linked to a shape', () => {
     const c = cloneTextPath(tp);
     expect(c.source).toEqual(tp.source);
     expect(c.source).not.toBe(tp.source);
+  });
+});
+
+describe('placeGlyphs with an end bracket', () => {
+  const poly = pathPolyline(line, 1);
+  it('drops glyphs past the end fraction on an open path', () => {
+    // Ten 10-wide glyphs on a 100-long line, end at 0.5: five fit.
+    const placed = placeGlyphs(Array(10).fill(10), poly, 0, 'left', 0.5);
+    expect(placed.map((g) => g.index)).toEqual([0, 1, 2, 3, 4]);
+  });
+  it('centres within start..end', () => {
+    const placed = placeGlyphs([10, 10], poly, 0.2, 'center', 0.6);
+    // Span 20..60, text 20 wide: begins at 30, centres at 35 and 45.
+    expect(placed[0].x).toBeCloseTo(35, 5);
+    expect(placed[1].x).toBeCloseTo(45, 5);
+  });
+  it('right-aligns to the end bracket', () => {
+    const placed = placeGlyphs([10], poly, 0, 'right', 0.5);
+    expect(placed[0].x).toBeCloseTo(45, 5);
+  });
+  it('an end before the start leaves no span on an open path', () => {
+    expect(placeGlyphs([10], poly, 0.6, 'left', 0.4)).toEqual([]);
+  });
+  it('wraps past the seam on a closed path', () => {
+    const c = pathPolyline(circle(100), 1);
+    const L = c.length;
+    // Start at 0.9, end at 0.1: a span of 0.2 L across the seam.
+    const w = (0.2 * L) / 4;
+    const placed = placeGlyphs(Array(8).fill(w), c, 0.9, 'left', 0.1);
+    expect(placed.length).toBe(4);
+  });
+  it('absent end keeps the old behaviour', () => {
+    expect(placeGlyphs(Array(10).fill(10), poly, 0, 'left', undefined).length).toBe(10);
+  });
+});
+
+describe('textPathEndPoint', () => {
+  it('is the path end by default and the end fraction when set', () => {
+    const frame = { x: 0, y: 0, rotation: 0, fontSizePx: 1, onPath: { path: line } };
+    expect(textPathEndPoint(frame)!.x).toBeCloseTo(100, 5);
+    expect(textPathEndPoint({ ...frame, onPath: { path: line, end: 0.25 } })!.x).toBeCloseTo(25, 5);
+  });
+});
+
+describe('alignToPath', () => {
+  const placed = [{ index: 0, x: 50, y: 0, angle: 0 }];
+  it('baseline leaves glyphs where they are', () => {
+    expect(alignToPath(placed, [8], [2], 'baseline')).toEqual(placed);
+    expect(alignToPath(placed, [8], [2], undefined)).toEqual(placed);
+  });
+  it('ascender hangs the text below the path (canvas y down)', () => {
+    expect(alignToPath(placed, [8], [2], 'ascender')[0].y).toBeCloseTo(8, 9);
+  });
+  it('descender lifts the text above the path', () => {
+    expect(alignToPath(placed, [8], [2], 'descender')[0].y).toBeCloseTo(-2, 9);
+  });
+  it('center puts the middle of ascender..descender on the path', () => {
+    expect(alignToPath(placed, [8], [2], 'center')[0].y).toBeCloseTo(3, 9);
+  });
+  it('shifts along the glyph normal on a turned glyph', () => {
+    const g = alignToPath([{ index: 0, x: 0, y: 0, angle: Math.PI / 2 }], [8], [2], 'ascender')[0];
+    // Direction +y, so "down" in the glyph frame is −x.
+    expect(g.x).toBeCloseTo(-8, 9);
+    expect(g.y).toBeCloseTo(0, 9);
+  });
+});
+
+describe('pathCaret / pathOffsetAt', () => {
+  const poly = pathPolyline(line, 1);
+  const widths = [10, 10, 10];
+  const placed = placeGlyphs(widths, poly, 0.1, 'left');
+  it('the caret sits at the left edge of the glyph at the offset', () => {
+    expect(pathCaret(placed, widths, 0)!.x).toBeCloseTo(10, 5);
+    expect(pathCaret(placed, widths, 1)!.x).toBeCloseTo(20, 5);
+  });
+  it('at the end, the right edge of the last glyph', () => {
+    expect(pathCaret(placed, widths, 3)!.x).toBeCloseTo(40, 5);
+  });
+  it('past hidden overflow, the last placed glyph', () => {
+    const cut = placeGlyphs(widths, poly, 0, 'left', 0.24); // two fit
+    expect(cut.length).toBe(2);
+    expect(pathCaret(cut, widths, 3)!.x).toBeCloseTo(20, 5);
+  });
+  it('null with nothing placed', () => {
+    expect(pathCaret([], widths, 0)).toBeNull();
+  });
+  it('offset from a point: nearest glyph, before or after its centre', () => {
+    expect(pathOffsetAt(placed, { x: 12, y: 3 })).toBe(0);
+    expect(pathOffsetAt(placed, { x: 18, y: -3 })).toBe(1);
+    expect(pathOffsetAt(placed, { x: 99, y: 0 })).toBe(3);
+    expect(pathOffsetAt([], { x: 0, y: 0 })).toBe(0);
   });
 });

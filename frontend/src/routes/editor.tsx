@@ -50,6 +50,7 @@ import StatusBar from '../components/status-bar/status-bar';
 import SideSliders from '../components/side-sliders/side-sliders';
 import Toolbar from '../components/toolbar/toolbar';
 import { EnginePixelsUnavailableError, type InitialNode } from '../engine/paint-engine';
+import { primeFontsForPdf } from '../state/pdf-text';
 import { compositeToCanvas, documentState, findLayerMeta, exportHappyPaint, exportPdfNodes, exportPsd, exportSvg, fillsReady, flushSaves, leaveDocument, setDocumentName, setOpenDocument, stayOnDocument } from '../state/document-store';
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
@@ -915,6 +916,7 @@ const Editor: Component = () => {
    * page keeps its physical size.
    */
   const exportBoards = async (format: ArtboardFormat, id?: string, scale = 1) => {
+    if (format === 'pdf') primeFontsForPdf(documentState.layers); // before any await: Chrome asks for fonts only in a gesture
     try {
       const boards = artboardList().filter((b) => !id || b.id === id);
       if (!boards.length) return flashNotice('No artboards to export');
@@ -1014,6 +1016,7 @@ const Editor: Component = () => {
   };
   /** The whole drawing as one vector PDF page (utils/pdf-vector.ts). */
   const savePdf = async () => {
+    primeFontsForPdf(documentState.layers); // before any await (see exportBoards)
     try {
       const nodes = await exportPdfNodes();
       if (!nodes) return;

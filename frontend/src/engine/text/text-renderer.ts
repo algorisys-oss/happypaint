@@ -1,5 +1,5 @@
 import type { Rect } from '../history/history';
-import { pathPolyline, placeGlyphs, placedBounds, type LocalBox, type PlacedGlyph, type TextPath } from './text-on-path';
+import { alignToPath, pathPolyline, placeGlyphs, placedBounds, type LocalBox, type PlacedGlyph, type TextPath } from './text-on-path';
 
 /**
  * text-renderer — rasterizes an editable TextSpec onto a 2D canvas so it can be
@@ -800,6 +800,9 @@ interface PathGlyph {
   run: TextStyleRun;
   width: number;
   size: number;
+  /** The run's font ascent and descent (px, positive), for Align to Path. */
+  asc: number;
+  desc: number;
 }
 
 interface PathTextLayout {
@@ -821,12 +824,16 @@ function pathGlyphs(ctx: CanvasRenderingContext2D, spec: TextSpec): PathGlyph[] 
     const chars = Array.from(run.text.replace(/\n/g, ' '));
     if (!chars.length) continue;
     applyRunFont(ctx, spec, run);
+    const size = runSize(spec, run);
+    const m = ctx.measureText('Hg');
+    const asc = Number.isFinite(m.fontBoundingBoxAscent) && m.fontBoundingBoxAscent > 0 ? m.fontBoundingBoxAscent : size * 0.8;
+    const desc = Number.isFinite(m.fontBoundingBoxDescent) && m.fontBoundingBoxDescent >= 0 ? m.fontBoundingBoxDescent : size * 0.2;
     let prev = 0;
     let prefix = '';
     for (const ch of chars) {
       prefix += ch;
       const w = ctx.measureText(prefix).width;
-      out.push({ ch, run, width: Math.max(0, w - prev), size: runSize(spec, run) });
+      out.push({ ch, run, width: Math.max(0, w - prev), size, asc, desc });
       prev = w;
     }
   }
@@ -839,9 +846,28 @@ function pathTextLayout(ctx: CanvasRenderingContext2D, spec: TextSpec): PathText
   const glyphs = pathGlyphs(ctx, spec);
   const poly = pathPolyline(tp.path, spec.fontSizePx, tp.flip);
   const widths = glyphs.map((g) => g.width);
-  const placed = placeGlyphs(widths, poly, tp.start ?? 0, spec.align);
+  const placed = alignToPath(
+    placeGlyphs(widths, poly, tp.start ?? 0, spec.align, tp.end),
+    glyphs.map((g) => g.asc),
+    glyphs.map((g) => g.desc),
+    tp.valign,
+  );
   const box = placedBounds(placed, widths, glyphs.map((g) => g.size), poly, spec.outlineWidth ?? 0);
   return { glyphs, placed, box };
+}
+
+/**
+ * Type on a path laid out, for the in-place editor's caret and selection
+ * (v0.241.14): one entry per character (line breaks count as one, as
+ * spaces), the placed ones, and each one's advance and size. LOCAL frame —
+ * map with the object's x, y and rotation. Null when it can't be measured.
+ */
+export function pathTextGlyphs(spec: TextSpec): { count: number; placed: PlacedGlyph[]; widths: number[]; sizes: number[] } | null {
+  if (!spec.onPath) return null;
+  const ctx = measuringCtx();
+  if (!ctx) return null;
+  const L = pathTextLayout(ctx, spec);
+  return { count: L.glyphs.length, placed: L.placed, widths: L.glyphs.map((g) => g.width), sizes: L.glyphs.map((g) => g.size) };
 }
 
 /** A local-frame box as a rotated document-space quad (TL, TR, BR, BL). */

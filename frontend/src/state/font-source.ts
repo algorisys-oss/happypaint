@@ -2,6 +2,7 @@ import type { FontkitFont } from 'fontkit';
 import dancing400 from '@fontsource/dancing-script/files/dancing-script-latin-400-normal.woff2?url';
 import dancing700 from '@fontsource/dancing-script/files/dancing-script-latin-700-normal.woff2?url';
 import { exactStyle, parseFontFaceCss, pickFaces } from '../engine/text/font-face-css';
+import { browserAxes, type FontAxes as Axes } from '../engine/text/font-axes';
 import type { GlyphFont, ResolveFont } from '../engine/text/text-outlines';
 import type { OutlinePiece } from '../engine/text/text-renderer';
 import { loadFontSrc } from '../storage/font-db';
@@ -126,8 +127,45 @@ async function fromLocal(name: string, bold: boolean, italic: boolean): Promise<
   }
 }
 
+// ── Variable fonts ──────────────────────────────────────────────────────────
+
+const instances = new WeakMap<FontkitFont, Map<string, FontkitFont>>();
+
+/** The font at the axes the browser uses for `piece` (the font itself when static). */
+export function instanceFor(font: FontkitFont, piece: Pick<OutlinePiece, 'bold' | 'italic' | 'size'>): FontkitFont {
+  let axes: Axes;
+  try {
+    axes = (font as unknown as { variationAxes?: Axes }).variationAxes ?? {};
+  } catch {
+    return font;
+  }
+  const want = browserAxes(axes, piece);
+  if (!want) return font;
+  const key = Object.entries(want)
+    .map(([k, v]) => `${k}=${Math.round(v * 100) / 100}`)
+    .join(',');
+  let byKey = instances.get(font);
+  if (!byKey) instances.set(font, (byKey = new Map()));
+  let hit = byKey.get(key);
+  if (!hit) {
+    try {
+      hit = (font as unknown as { getVariation(s: Record<string, number>): FontkitFont }).getVariation(want);
+    } catch {
+      hit = font; // no gvar / CFF2 data: the advance check decides
+    }
+    byKey.set(key, hit);
+  }
+  return hit;
+}
+
 /** The font the browser draws `piece` with, read from its file; or null. */
-export const resolveOutlineFont: ResolveFont = (piece: OutlinePiece) => {
+export const resolveOutlineFont: ResolveFont = async (piece: OutlinePiece) => {
+  const font = (await resolveFile(piece)) as FontkitFont | null;
+  return font ? instanceFor(font, piece) : null;
+};
+
+/** The font file (default instance) behind `piece`; or null. */
+const resolveFile: ResolveFont = (piece: OutlinePiece) => {
   // Stylesheet fonts come in subsets: text beyond Latin-1 may need another file.
   const key = `${piece.family}|${piece.bold}|${piece.italic}|${/[^\u0000-\u00ff]/.test(piece.text) ? 'ext' : 'latin'}`;
   const hit = cache.get(key);

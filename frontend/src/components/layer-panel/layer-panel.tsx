@@ -1,3 +1,4 @@
+import { ArtboardRows } from './artboard-rows';
 import { LockBadge } from '../licence-dialog/lock-badge';
 import { shapesOpen, toggleShapesOpen, VectorRows } from './vector-rows';
 import { createOutlines } from '../../state/text-outlines-action';
@@ -2023,6 +2024,7 @@ const LayerPanel: Component = () => {
       </Show>
 
       <div class="layer-panel__list" classList={{ 'is-dragging': dragId() !== null }}>
+        <ArtboardRows />
         <NodeRows nodes={reversedTop()} depth={0} />
         <Show when={isFiltering() && reversedTop().length === 0}>
           <p class="layer-panel__filter-empty">

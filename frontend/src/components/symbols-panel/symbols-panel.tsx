@@ -3,6 +3,7 @@ import { Portal } from 'solid-js/web';
 import X from 'lucide-solid/icons/x';
 import Stamp from 'lucide-solid/icons/stamp';
 import Pencil from 'lucide-solid/icons/pencil';
+import PenLine from 'lucide-solid/icons/pen-line';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import { pathSpecsBounds, type PathGradient, type PathSpec } from '../../engine/stroke/bezier-path';
 import { symbolEntries, type SymbolEntry } from '../../engine/vector/symbol-library';
@@ -136,6 +137,21 @@ const Body: Component<{
                   onClick={() => vectorSelectionActions()?.placeSymbol(e.id)}
                 >
                   <Stamp size={ICON} />
+                </button>
+                <button
+                  class="button button--icon"
+                  data-testid="symbol-edit"
+                  data-tip={e.instances ? 'Edit the symbol in place through one of its copies — every copy updates when you leave (Esc)' : 'Place a copy to edit the symbol'}
+                  aria-label={`Edit ${e.name}`}
+                  disabled={!e.instances}
+                  onClick={() => {
+                    // Out of the way: the copy comes to the middle of the
+                    // view, and Esc then leaves the symbol, not the panel.
+                    props.close();
+                    vectorSelectionActions()?.editSymbol(e.id);
+                  }}
+                >
+                  <PenLine size={ICON} />
                 </button>
                 <button
                   class="button button--icon"

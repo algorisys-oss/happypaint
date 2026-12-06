@@ -7,6 +7,7 @@ import {
   mergeOverflows,
   overflowFromRegion,
   reframeOverflow,
+  shiftLayerRegion,
   type LayerOverflow,
 } from './layer-overflow';
 
@@ -134,5 +135,84 @@ describe('fadeOverflow', () => {
   test('full opacity is the same object, zero is nothing', () => {
     expect(fadeOverflow(ov, 1)).toBe(ov);
     expect(fadeOverflow(ov, 0)).toBeNull();
+  });
+});
+
+describe('shiftLayerRegion (an artboard carries its paint, v0.241.15)', () => {
+  // A 10×10 canvas. Canvas pixels are passed for the canvas part of the
+  // region only; the overflow holds what lies outside.
+  const W = 10;
+  const H = 10;
+  const canvasAlpha = (r: { rect: { x: number; y: number; width: number; height: number }; pixels: Uint8Array | Float32Array } | null, x: number, y: number) => {
+    if (!r) return 0;
+    const { rect, pixels } = r;
+    if (x < rect.x || y < rect.y || x >= rect.x + rect.width || y >= rect.y + rect.height) return 0;
+    return pixels[((y - rect.y) * rect.width + (x - rect.x)) * 4 + 3];
+  };
+
+  test('paint moved past the edge goes into the overflow, not lost', () => {
+    // Board 2×1 at (7,0) with paint at (8,0); move +4: lands at (12,0), off canvas.
+    const src = { x: 7, y: 0, width: 2, height: 1 };
+    const read = (r: { x: number; y: number; width: number; height: number }) => {
+      const px = new Uint8Array(r.width * r.height * 4);
+      if (8 >= r.x && 8 < r.x + r.width && r.y <= 0 && r.y + r.height > 0) px.fill(255, (8 - r.x) * 4, (8 - r.x) * 4 + 4);
+      return px;
+    };
+    const out = shiftLayerRegion({ src, dx: 4, dy: 0, copy: false, W, H, read, overflow: null })!;
+    expect(out).not.toBeNull();
+    expect(canvasAlpha(out.canvas, 8, 0)).toBe(0);
+    expect(alphaAt(out.overflow!, 12, 0)).toBe(255);
+  });
+
+  test('paint in the overflow comes back onto the canvas with its board', () => {
+    // Board 2×1 at (-3,0) (off canvas); overflow paint at (-2,0); move +5 → (3,0).
+    const overflow: LayerOverflow = { rect: { x: -2, y: 0, width: 1, height: 1 }, pixels: new Uint8Array([255, 255, 255, 255]) };
+    const read = (r: { width: number; height: number }) => new Uint8Array(r.width * r.height * 4);
+    const out = shiftLayerRegion({ src: { x: -3, y: 0, width: 2, height: 1 }, dx: 5, dy: 0, copy: false, W, H, read, overflow })!;
+    expect(canvasAlpha(out.canvas, 3, 0)).toBe(255);
+    expect(out.overflow).toBeNull();
+  });
+
+  test('overflow outside the board stays where it is', () => {
+    const overflow: LayerOverflow = {
+      rect: { x: -5, y: 0, width: 4, height: 1 },
+      pixels: new Uint8Array([255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255]),
+    };
+    // The board covers only x = -2 (the second painted pixel); x = -5 stays.
+    const read = (r: { width: number; height: number }) => new Uint8Array(r.width * r.height * 4);
+    const out = shiftLayerRegion({ src: { x: -2, y: 0, width: 1, height: 1 }, dx: 0, dy: -3, copy: false, W, H, read, overflow })!;
+    expect(alphaAt(out.overflow!, -5, 0)).toBe(255);
+    expect(alphaAt(out.overflow!, -2, 0)).toBe(0);
+    expect(alphaAt(out.overflow!, -2, -3)).toBe(255);
+  });
+
+  test('a copy keeps the source', () => {
+    const overflow: LayerOverflow = { rect: { x: -2, y: 0, width: 1, height: 1 }, pixels: new Uint8Array([255, 255, 255, 255]) };
+    const read = (r: { width: number; height: number }) => new Uint8Array(r.width * r.height * 4);
+    const out = shiftLayerRegion({ src: { x: -2, y: 0, width: 1, height: 1 }, dx: 0, dy: 20, copy: true, W, H, read, overflow })!;
+    expect(alphaAt(out.overflow!, -2, 0)).toBe(255);
+    expect(alphaAt(out.overflow!, -2, 20)).toBe(255);
+  });
+
+  test('null when nothing is painted on the board', () => {
+    const read = (r: { width: number; height: number }) => new Uint8Array(r.width * r.height * 4);
+    expect(shiftLayerRegion({ src: { x: 0, y: 0, width: 3, height: 3 }, dx: 2, dy: 0, copy: false, W, H, read, overflow: null })).toBeNull();
+  });
+
+  test('inside the canvas it is a plain move: source cleared, landed source-over', () => {
+    // Half-alpha paint at (1,1) moves onto opaque paint at (3,1).
+    const read = (r: { x: number; y: number; width: number; height: number }) => {
+      const px = new Uint8Array(r.width * r.height * 4);
+      const put = (x: number, y: number, v: number) => {
+        if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) px.fill(v, ((y - r.y) * r.width + (x - r.x)) * 4, ((y - r.y) * r.width + (x - r.x)) * 4 + 4);
+      };
+      put(1, 1, 128);
+      put(3, 1, 255);
+      return px;
+    };
+    const out = shiftLayerRegion({ src: { x: 1, y: 1, width: 1, height: 1 }, dx: 2, dy: 0, copy: false, W, H, read, overflow: null })!;
+    expect(canvasAlpha(out.canvas, 1, 1)).toBe(0);
+    expect(canvasAlpha(out.canvas, 3, 1)).toBe(255);
+    expect(out.overflow).toBeNull();
   });
 });

@@ -27,6 +27,19 @@ export interface TextPath {
   /** Run the text the other way along the path, on its other side. */
   flip?: boolean;
   /**
+   * Where the text ends, a 0..1 fraction of the path length: Illustrator's
+   * end bracket (v0.241.14). Absent = the path's end (a full lap from the
+   * start on a closed path). On a closed path an end before the start wraps
+   * past the seam.
+   */
+  end?: number;
+  /**
+   * Which line of the text sits on the path (Illustrator's Align to Path,
+   * v0.241.14): the baseline (absent), the ascender (text hangs below), the
+   * descender (text stands above) or the centre between the two.
+   */
+  valign?: PathVAlign;
+  /**
    * The vector shape the path comes from (v0.228.6). While it is set, `path`
    * is derived: the engine re-derives it from the shape whenever either
    * layer renders, so editing, moving or undoing the shape moves the text.
@@ -34,6 +47,9 @@ export interface TextPath {
    */
   source?: TextPathSource;
 }
+
+/** Which line of type on a path sits on the path. */
+export type PathVAlign = 'baseline' | 'ascender' | 'descender' | 'center';
 
 /** Which shape a text on a path follows: its layer and its `PathSpec.id`. */
 export interface TextPathSource {
@@ -119,8 +135,10 @@ export interface PlacedGlyph {
  *
  * The text runs from `start` (a 0..1 fraction of the length) to the path's
  * end; `align` positions it within that span, as it does within a line.
- * On a closed path the span is one full lap from `start`. Glyphs that fall
- * past the end are dropped — overflow is hidden, as in Illustrator.
+ * On a closed path the span is one full lap from `start`, unless `end` (the
+ * end bracket, a 0..1 fraction) cuts it short; on a closed path an end before
+ * the start wraps past the seam. Glyphs that fall past the end are dropped —
+ * overflow is hidden, as in Illustrator.
  *
  * Each glyph turns to the chord across its own width, not the tangent at its
  * centre, so wide letters on a tight curve sit on the path rather than
@@ -131,13 +149,15 @@ export function placeGlyphs(
   poly: Polyline,
   start = 0,
   align: 'left' | 'center' | 'right' = 'left',
+  endFrac?: number,
 ): PlacedGlyph[] {
   const L = poly.length;
   if (L <= 0 || poly.pts.length < 2) return [];
   const total = widths.reduce((a, b) => a + b, 0);
   const s0 = Math.max(0, Math.min(1, start)) * L;
-  const end = poly.closed ? s0 + L : L;
+  const end = spanEnd(poly, s0, endFrac);
   const span = end - s0;
+  if (span <= 0) return [];
   const begin = align === 'center' ? s0 + (span - total) / 2 : align === 'right' ? end - total : s0;
   const out: PlacedGlyph[] = [];
   let acc = 0;
@@ -158,6 +178,84 @@ export function placeGlyphs(
     out.push({ index: i, x: c.x, y: c.y, angle: Math.atan2(b.y - a.y, b.x - a.x) });
   }
   return out;
+}
+
+/** Arc length where the text's span ends (see {@link placeGlyphs}). */
+function spanEnd(poly: Polyline, s0: number, endFrac: number | undefined): number {
+  const L = poly.length;
+  if (endFrac === undefined || !Number.isFinite(endFrac)) return poly.closed ? s0 + L : L;
+  let e = Math.max(0, Math.min(1, endFrac)) * L;
+  if (poly.closed && e <= s0 + 1e-9) e += L;
+  return e;
+}
+
+/**
+ * Move placed glyphs off the path so the chosen line of the type sits on it
+ * (Illustrator's Align to Path). `asc` / `desc` are each glyph's font
+ * ascent and descent (positive px). A glyph's frame has y pointing down from
+ * its baseline, so the shift is along the path normal turned that way.
+ */
+export function alignToPath(placed: PlacedGlyph[], asc: number[], desc: number[], valign: PathVAlign | undefined): PlacedGlyph[] {
+  if (!valign || valign === 'baseline') return placed;
+  return placed.map((g) => {
+    const a = asc[g.index] ?? 0;
+    const d = desc[g.index] ?? 0;
+    const dy = valign === 'ascender' ? a : valign === 'descender' ? -d : (a - d) / 2;
+    return { ...g, x: g.x - Math.sin(g.angle) * dy, y: g.y + Math.cos(g.angle) * dy };
+  });
+}
+
+/** A caret on a path: where it stands (on the glyphs' baseline) and its direction. */
+export interface PathCaret {
+  x: number;
+  y: number;
+  angle: number;
+  /** The glyph it stands against (for its size). */
+  index: number;
+}
+
+/**
+ * The caret before character `offset` of type on a path: the left edge of
+ * that glyph, or the right edge of the one before it at the end. Characters
+ * past the hidden overflow put it after the last glyph shown. Null when
+ * nothing is placed.
+ */
+export function pathCaret(placed: PlacedGlyph[], widths: number[], offset: number): PathCaret | null {
+  if (!placed.length) return null;
+  const edge = (g: PlacedGlyph, side: -1 | 1): PathCaret => {
+    const h = ((widths[g.index] ?? 0) / 2) * side;
+    return { x: g.x + Math.cos(g.angle) * h, y: g.y + Math.sin(g.angle) * h, angle: g.angle, index: g.index };
+  };
+  const at = placed.find((g) => g.index === offset);
+  if (at) return edge(at, -1);
+  const before = placed.find((g) => g.index === offset - 1);
+  if (before) return edge(before, 1);
+  const first = placed[0];
+  if (offset < first.index) return edge(first, -1);
+  // After the last placed glyph (overflow, or a gap of skipped glyphs).
+  let last = first;
+  for (const g of placed) if (g.index < offset && g.index > last.index) last = g;
+  return edge(last, 1);
+}
+
+/**
+ * The character offset a point on type on a path stands for: the nearest
+ * placed glyph, before it when the point is behind its centre (along the
+ * path), after it otherwise. 0 when nothing is placed.
+ */
+export function pathOffsetAt(placed: PlacedGlyph[], p: Pt): number {
+  let best: PlacedGlyph | null = null;
+  let bestD = Infinity;
+  for (const g of placed) {
+    const d = Math.hypot(p.x - g.x, p.y - g.y);
+    if (d < bestD) {
+      bestD = d;
+      best = g;
+    }
+  }
+  if (!best) return 0;
+  const along = (p.x - best.x) * Math.cos(best.angle) + (p.y - best.y) * Math.sin(best.angle);
+  return along < 0 ? best.index : best.index + 1;
 }
 
 /** A local-space box: [lo, hi] corners. */
@@ -285,6 +383,15 @@ export function textPathStartPoint(spec: PathTextFrame): Pt | null {
   const d = docTextPath(spec);
   if (!d || d.poly.length <= 0) return null;
   return pointAtLength(d.poly, (spec.onPath!.start ?? 0) * d.poly.length);
+}
+
+/** Document point of the end marker (the end bracket) of a text object on a path. */
+export function textPathEndPoint(spec: PathTextFrame): Pt | null {
+  const d = docTextPath(spec);
+  if (!d || d.poly.length <= 0) return null;
+  const tp = spec.onPath!;
+  const s0 = Math.max(0, Math.min(1, tp.start ?? 0)) * d.poly.length;
+  return pointAtLength(d.poly, spanEnd(d.poly, s0, tp.end));
 }
 
 /**

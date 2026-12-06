@@ -61,6 +61,8 @@ export interface ArtboardActions {
   duplicate(id: string): void;
   /** Move a board earlier (-1) or later (+1) in the list (the export order). */
   reorder(id: string, dir: -1 | 1): void;
+  /** Move a board to `index` in the list (the Layers panel's drag). */
+  moveTo(id: string, index: number): void;
   /** Select a board and bring it to the middle of the view. */
   reveal(id: string): void;
 }
