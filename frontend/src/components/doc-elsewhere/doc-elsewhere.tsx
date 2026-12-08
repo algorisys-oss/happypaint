@@ -49,7 +49,7 @@ const DocElsewhere: Component<{
       if (!stored) throw new Error('drawing is gone');
       const id = crypto.randomUUID();
       await putDocument(
-        { ...stored.meta, id, name: `${stored.meta.name} copy`, updatedAt: Date.now(), projectId: null },
+        { ...stored.meta, id, name: `${stored.meta.name} copy`, createdWith: stored.meta.createdWith ?? null, updatedAt: Date.now(), projectId: null },
         { ...stored.data, id },
       );
       props.onOpenDoc(id);

@@ -95,6 +95,9 @@ export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'
       artboards: decoded.meta.artboards,
       symbols: decoded.meta.symbols,
       ...(decoded.meta.psd ? { psd: decoded.meta.psd } : {}),
+      // The file's creating version; an import is not a creation, so unknown
+      // stays unknown (null) rather than being stamped with this version.
+      createdWith: decoded.meta.createdWith ?? null,
       updatedAt: Date.now(),
       thumbnail: decoded.thumbnail,
     },

@@ -174,7 +174,8 @@ const Gallery: Component = () => {
     if (!stored) return;
     const newId = crypto.randomUUID();
     await putDocument(
-      { ...stored.meta, id: newId, name: `${stored.meta.name} copy`, updatedAt: Date.now() },
+      // A copy is not a new creation: keep the original's version, or unknown.
+      { ...stored.meta, id: newId, name: `${stored.meta.name} copy`, createdWith: stored.meta.createdWith ?? null, updatedAt: Date.now() },
       { id: newId, layers: stored.data.layers },
     );
     refetch();

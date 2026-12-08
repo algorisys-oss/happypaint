@@ -22,12 +22,17 @@ import { crc32 } from './crc32';
 /**
  * happypaint-file — the native `.happypaint` document format.
  *
- * A custom binary container we own end-to-end, tuned for size and fast open:
+ * A custom binary container we own end-to-end, tuned for size and fast open.
+ * The normative description is docs/file-format-spec.md; generation 12 (the
+ * 1.0 layout) is:
  *
- *   [magic "HPNT"][u16 version][u16 flags][u32 manifestLen]
+ *   [magic "HPNT"][u16 version=12][u16 flags][u32 headerLen][u32 manifestLen]
+ *   [u32 headCrc — CRC-32 of header (this field zeroed) + manifest]
  *   [manifest JSON — deflate-raw compressed, `manifestLen` bytes]
  *   [chunk 0][chunk 1] …                  ← thumbnail + per-layer PNG blobs
- *   ["HPCK"][u32 crc32 of header + manifest]   ← only when FLAG_CHECKSUMS
+ *
+ * Generations ≤ 11 (read only) had a 12-byte header without headerLen/headCrc
+ * and, with FLAG_CHECKSUMS, an ["HPCK"][u32 crc32] trailer instead.
  *
  * The manifest holds the layer tree plus a TOC (each chunk's offset/length into
  * the chunk section), so a reader can pull the manifest + thumbnail without
@@ -59,16 +64,38 @@ const MAGIC = 'HPNT';
 // v11: impasto relief as 256² tiles (node.heightTiles, review F14) in place
 // of the full-canvas `height` PNG. A v10 reader would drop it silently, so a
 // file holding tiled relief says v11; without relief it says v10 or v9.
-const VERSION = 11;
-const VERSION_FLOAT = 10;
-const VERSION_BEFORE_FLOAT = 9;
+// v12 (generation 12, the 1.0 layout; docs/file-format-spec.md): the header
+// gains headerLen + headCrc and the trailer goes. From here `version` is the
+// CONTAINER GENERATION — it changes only with the byte layout. Every file is
+// written as 12; new drawing features are gated by the manifest's `requires`
+// list instead of a version bump (review R1).
+const VERSION = 12;
+/** Last generation with the 12-byte header and the HPCK trailer. */
+const VERSION_TRAILER = 11;
+const HEAD_BYTES_V12 = 20; // magic(4) version(2) flags(2) headerLen(4) manifestLen(4) headCrc(4)
+const HEAD_CRC_AT = 16;
+/** A header longer than this is damage, not a future field list. */
+const MAX_HEADER_BYTES = 65_536;
+/**
+ * Features this reader understands beyond the generation-12 baseline. A file
+ * whose `requires` names anything else is refused by name (spec §2). Empty at
+ * 1.0: everything 1.0 reads is the baseline and is never listed.
+ */
+const KNOWN_FEATURES: ReadonlySet<string> = new Set<string>();
+/**
+ * The decode constants this reader implements, written into every file so a
+ * later reader with different ones can tell (spec §4, review R6).
+ */
+const PIXEL_CONVENTIONS = { tileSize: 256, png: 'straight', float: 'premultiplied-linear', reliefRange: 16 } as const;
+const COLOR_SPACES: readonly string[] = ['srgb', 'display-p3'];
+const DEPTHS: readonly string[] = ['8-bit', '16-bit-float', '32-bit-float'];
 /** A stored `fmt` as a float tile format; anything else is a broken file. */
 function floatFmtOf(fmt: unknown): 'f16' | 'f32' | undefined {
   if (fmt === undefined) return undefined;
   if (fmt === 'f16' || fmt === 'f32') return fmt;
   throw new FileFormatError(`This file stores pixels in an unknown format (${String(fmt).slice(0, 20)}).`);
 }
-const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
+const HEADER_BYTES = 12; // generations ≤ 11: magic(4) + version(2) + flags(2) + manifestLen(4)
 
 /*
  * Header flags (v0.211.4). Two classes, like PNG's ancillary/critical chunks:
@@ -76,13 +103,11 @@ const HEADER_BYTES = 12; // magic(4) + version(2) + flags(2) + manifestLen(4)
  * - Bits 0–7 are OPTIONAL: a reader that doesn't know one ignores it, and loses
  *   nothing it needs to show the drawing.
  * - Bits 8–15 are REQUIRED: a reader refuses a file that sets one it doesn't
- *   know, rather than opening it and dropping data on the next save. Readers
- *   before v0.211.4 ignore every flag, so a writer that sets a required bit
- *   must also stamp the file v12 or later, which those readers refuse.
+ *   know. Reserved for container-level changes.
  *
- * A new feature an older reader would silently drop gets a required bit.
- * Additive manifest keys without one (overflow, guides, …) are the old way,
- * and the reason for this field.
+ * Drawing features an older reader would show wrongly or drop on save are NOT
+ * flags: they go in the manifest's `requires` list (spec §2), which has room
+ * for any number of them and names them in the refusal.
  */
 /** Optional: chunk refs carry `crc`, and the file ends with the HPCK trailer. */
 const FLAG_CHECKSUMS = 0x0001;
@@ -126,6 +151,8 @@ export interface HappyPaintMeta {
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
   /** PSD-born document: the original file shell (docs/psd-parity-spec.md). */
   psd?: StoredPsdDoc;
+  /** App version that first created the document (spec §4); absent = unknown. */
+  createdWith?: string;
   createdAt?: number;
   updatedAt: number;
 }
@@ -218,7 +245,13 @@ interface ManifestNode {
 }
 
 interface Manifest {
+  /** The app version that last wrote the file. */
   app: string;
+  /** Features beyond the generation-12 baseline that a reader must know
+   *  (spec §2). Absent = none. */
+  requires?: string[];
+  /** Lowest app version that reads every feature in `requires`. */
+  minApp?: string;
   doc: {
     id: string;
     name: string;
@@ -243,6 +276,10 @@ interface Manifest {
     symbols?: import('../engine/vector/symbol-library').SymbolDef[];
     /** PSD-born document: its original file shell as a chunk (additive). */
     psd?: { chunk: ManifestChunk; layersIn: StoredPsdDoc['layersIn']; layerCount?: number; layerTrailing?: number };
+    /** Decode conventions (spec §4; generation 12+). Absent = the 1.0 values. */
+    pixels?: { tileSize: number; png: string; float: string; reliefRange: number };
+    /** App version that first created the document; absent = unknown. */
+    createdWith?: string;
     createdAt: number;
     updatedAt: number;
   };
@@ -351,10 +388,6 @@ export async function encodeHappyPaint(
   // Content-hash dedup for tiled layers: identical tiles (flat fills, repeated
   // texture) are written once and referenced from every occurrence.
   const tileChunkByHash = new Map<string, ManifestChunk>();
-  /** Any float tile written ⇒ the file needs a v10 reader. */
-  let hasFloat = false;
-  /** Any tiled relief written ⇒ the file needs a v11 reader. */
-  let needsTiledRelief = false;
   const pushTile = (hash: string, b: Blob): ManifestChunk => {
     const hit = tileChunkByHash.get(hash);
     if (hit && hit.len === b.size) return hit;
@@ -388,7 +421,6 @@ export async function encodeHappyPaint(
     };
     if (n.tiles) {
       m.tiles = n.tiles.map((t) => {
-        if (t.fmt) hasFloat = true;
         return { key: t.key, hash: t.hash, chunk: pushTile(t.hash, t.png), ...(t.fmt ? { fmt: t.fmt } : {}) };
       });
     } else if (n.png && n.bbox) {
@@ -401,11 +433,9 @@ export async function encodeHappyPaint(
       m.mask = push(n.maskPng);
     }
     if (n.heightTiles) {
-      needsTiledRelief = true;
       // Prefixed: a relief tile's hash must never dedup against a colour tile's.
       m.heightTiles = n.heightTiles.map((t) => ({ key: t.key, hash: t.hash, chunk: pushTile(`h:${t.hash}`, t.png) }));
     } else if (n.heightPng) m.height = push(n.heightPng);
-    if (n.overflow?.fmt) hasFloat = true;
     if (n.overflow) m.overflow = { rect: n.overflow.rect, chunk: push(n.overflow.png), ...(n.overflow.fmt ? { fmt: n.overflow.fmt } : {}) };
     return m;
   };
@@ -419,6 +449,8 @@ export async function encodeHappyPaint(
       ...(meta.psd
         ? { psd: { chunk: push(meta.psd.shell), layersIn: meta.psd.layersIn, layerCount: meta.psd.layerCount, layerTrailing: meta.psd.layerTrailing } }
         : {}),
+      pixels: { ...PIXEL_CONVENTIONS },
+      ...(meta.createdWith ? { createdWith: meta.createdWith } : {}),
       createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
     },
     thumbnail: thumb,
@@ -431,65 +463,147 @@ export async function encodeHappyPaint(
 
   const manifestBytes = await deflate(new TextEncoder().encode(JSON.stringify(manifest)));
 
-  const header = new ArrayBuffer(HEADER_BYTES);
-  const dv = new DataView(header);
+  // Generation 12 header (spec §1). headCrc covers the header with its own
+  // field zeroed, then the manifest — at the FRONT, so a file cut short still
+  // has a verifiable manifest and can be salvaged (review R3).
+  const header = new Uint8Array(HEAD_BYTES_V12);
+  const dv = new DataView(header.buffer);
   for (let i = 0; i < 4; i++) dv.setUint8(i, MAGIC.charCodeAt(i));
-  dv.setUint16(4, needsTiledRelief ? VERSION : hasFloat ? VERSION_FLOAT : VERSION_BEFORE_FLOAT, true);
+  dv.setUint16(4, VERSION, true);
   dv.setUint16(6, FLAG_CHECKSUMS, true);
-  dv.setUint32(8, manifestBytes.byteLength, true);
+  dv.setUint32(8, HEAD_BYTES_V12, true);
+  dv.setUint32(12, manifestBytes.byteLength, true);
+  dv.setUint32(HEAD_CRC_AT, headCrc(header, manifestBytes), true);
 
-  // Older readers find chunks by offset from the manifest's end, so bytes past
-  // the last chunk are invisible to them.
-  const sealed = new Uint8Array(HEADER_BYTES + manifestBytes.byteLength);
-  sealed.set(new Uint8Array(header), 0);
-  sealed.set(manifestBytes, HEADER_BYTES);
-  const trailer = new DataView(new ArrayBuffer(TRAILER_BYTES));
-  for (let i = 0; i < 4; i++) trailer.setUint8(i, TRAILER_MAGIC.charCodeAt(i));
-  trailer.setUint32(4, crc32(sealed), true);
-
-  return new Blob([header, manifestBytes, ...chunks, trailer.buffer], { type: HAPPYPAINT_MIME });
+  return new Blob([header, manifestBytes, ...chunks], { type: HAPPYPAINT_MIME });
 }
 
-/** Decode a `.happypaint` Blob. Layer pixels are returned as lazily-sliced Blobs. */
-export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
+/**
+ * CRC-32 of a generation-12 header with its headCrc field zeroed, followed by
+ * the manifest bytes (spec §1). `header` is not modified.
+ */
+function headCrc(header: Uint8Array, manifestBytes: Uint8Array): number {
+  const sealed = new Uint8Array(header.byteLength + manifestBytes.byteLength);
+  sealed.set(header, 0);
+  sealed.fill(0, HEAD_CRC_AT, HEAD_CRC_AT + 4);
+  sealed.set(manifestBytes, header.byteLength);
+  return crc32(sealed);
+}
+
+/**
+ * The header of any generation: where the manifest is, where the chunk area
+ * ends, and whether the manifest checked out. Throws on a file it can't read.
+ */
+async function readHeader(file: Blob, what: string): Promise<{ flags: number; base: number; manifestBytes: Uint8Array; chunkEnd: number }> {
+  if (file.size < HEADER_BYTES) throw new Error('Not a .happypaint file');
   const dv = new DataView(await file.slice(0, HEADER_BYTES).arrayBuffer());
   const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
   if (magic !== MAGIC) throw new Error('Not a .happypaint file');
   const version = dv.getUint16(4, true);
-  if (version > VERSION) throw new Error(`Unsupported .happypaint version ${version}`);
+  if (version > VERSION) {
+    throw new FileFormatError(`This ${what} was made by a newer version of happypaint (file format ${version}). Update happypaint to open it.`);
+  }
   const flags = dv.getUint16(6, true);
+
+  if (version > VERSION_TRAILER) {
+    // Generation 12+: headerLen + headCrc, no trailer.
+    if (file.size < HEAD_BYTES_V12) throw new FileFormatError(`This ${what} is damaged or incomplete (its header is cut short).`);
+    const headerLen = dv.getUint32(8, true);
+    if (headerLen < HEAD_BYTES_V12 || headerLen > MAX_HEADER_BYTES) {
+      throw new FileFormatError(`This ${what} is damaged (its header is unreadable).`);
+    }
+    const manifestLen = new DataView(await file.slice(12, 16).arrayBuffer()).getUint32(0, true);
+    checkManifestSpan(headerLen, manifestLen, file.size, what);
+    const header = new Uint8Array(await file.slice(0, headerLen).arrayBuffer());
+    const base = headerLen + manifestLen;
+    const manifestBytes = new Uint8Array(await file.slice(headerLen, base).arrayBuffer());
+    const stored = new DataView(header.buffer).getUint32(HEAD_CRC_AT, true);
+    if (stored !== headCrc(header, manifestBytes)) {
+      throw new FileFormatError(`This ${what} is damaged (its layer list failed its checksum).`);
+    }
+    return { flags, base, manifestBytes, chunkEnd: file.size };
+  }
+
+  // Generations ≤ 11: 12-byte header; with FLAG_CHECKSUMS an HPCK trailer.
   const manifestLen = dv.getUint32(8, true);
+  const checksums = (flags & FLAG_CHECKSUMS) !== 0;
+  const t = checksums && file.size >= HEADER_BYTES + TRAILER_BYTES
+    ? new DataView(await file.slice(file.size - TRAILER_BYTES).arrayBuffer())
+    : null;
+  // No trailer where one should be: the file was cut short. Salvage it — the
+  // manifest at the front is parsed unverified and each chunk is still checked
+  // against its own CRC (spec §5). A trailer that is there but wrong is damage.
+  const hasTrailer = !!t && [0, 1, 2, 3].every((i) => t.getUint8(i) === TRAILER_MAGIC.charCodeAt(i));
+  const chunkEnd = hasTrailer ? file.size - TRAILER_BYTES : file.size;
+  checkManifestSpan(HEADER_BYTES, manifestLen, chunkEnd, what);
+  const base = HEADER_BYTES + manifestLen;
+  const manifestBytes = new Uint8Array(await file.slice(HEADER_BYTES, base).arrayBuffer());
+  if (hasTrailer) {
+    const sealed = new Uint8Array(base);
+    sealed.set(new Uint8Array(dv.buffer), 0);
+    sealed.set(manifestBytes, HEADER_BYTES);
+    if (t!.getUint32(4, true) !== crc32(sealed)) {
+      throw new FileFormatError(`This ${what} is damaged (its layer list failed its checksum).`);
+    }
+  }
+  return { flags, base, manifestBytes, chunkEnd };
+}
+
+/**
+ * The manifest rules a generation-12 reader enforces before trusting the
+ * drawing (spec §2, §4): features it doesn't know, conventions it doesn't
+ * implement, colour spaces and depths it can't show.
+ */
+function checkPolicy(raw: Record<string, unknown>, rawDoc: Record<string, unknown>, what: string): void {
+  if (raw.requires !== undefined) {
+    if (!Array.isArray(raw.requires) || !raw.requires.every((f) => typeof f === 'string')) {
+      throw new FileFormatError(`This ${what} is damaged (its feature list is unreadable).`);
+    }
+    const missing = (raw.requires as string[]).filter((f) => !KNOWN_FEATURES.has(f));
+    if (missing.length) {
+      const min = typeof raw.minApp === 'string' ? ` ${raw.minApp.slice(0, 20)} or later` : '';
+      throw new FileFormatError(
+        `This ${what} uses features this version of happypaint can't read (${missing.map((f) => f.slice(0, 40)).join(', ')}). Update happypaint${min} to open it.`,
+      );
+    }
+  }
+  const px = rawDoc.pixels as Record<string, unknown> | undefined;
+  if (px !== undefined) {
+    const same = !!px && typeof px === 'object' &&
+      (Object.keys(PIXEL_CONVENTIONS) as (keyof typeof PIXEL_CONVENTIONS)[]).every((k) => px[k] === undefined || px[k] === PIXEL_CONVENTIONS[k]);
+    if (!same) throw new FileFormatError(`This ${what} stores its pixels in a layout this version of happypaint can't read. Update happypaint to open it.`);
+  }
+  if (rawDoc.colorSpace !== undefined && !COLOR_SPACES.includes(rawDoc.colorSpace as string)) {
+    throw new FileFormatError(`This ${what} uses a colour space this version of happypaint can't show (${String(rawDoc.colorSpace).slice(0, 20)}). Update happypaint to open it.`);
+  }
+  if (rawDoc.depth !== undefined && !DEPTHS.includes(rawDoc.depth as string)) {
+    throw new FileFormatError(`This ${what} uses a colour depth this version of happypaint can't show (${String(rawDoc.depth).slice(0, 20)}). Update happypaint to open it.`);
+  }
+}
+
+/** Decode a `.happypaint` Blob. Layer pixels are returned as lazily-sliced Blobs. */
+export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   // Budgets before trust (review F10): see container-guard.ts.
   const what = '.happypaint file';
+  const { flags, base, manifestBytes, chunkEnd } = await readHeader(file, what);
   if (flags & REQUIRED_FLAGS & ~KNOWN_REQUIRED_FLAGS) {
     throw new FileFormatError(`This ${what} was made by a newer version of happypaint and uses features this version can't read. Update happypaint to open it.`);
   }
   const checksums = (flags & FLAG_CHECKSUMS) !== 0;
-  const trailerBytes = checksums ? TRAILER_BYTES : 0;
-  checkManifestSpan(HEADER_BYTES, manifestLen, file.size - trailerBytes, what);
-
-  const base = HEADER_BYTES + manifestLen;
-  const manifestBytes = new Uint8Array(await file.slice(HEADER_BYTES, base).arrayBuffer());
-  if (checksums) {
-    const t = new DataView(await file.slice(file.size - TRAILER_BYTES).arrayBuffer());
-    const magicOk = [0, 1, 2, 3].every((i) => t.getUint8(i) === TRAILER_MAGIC.charCodeAt(i));
-    const sealed = new Uint8Array(base);
-    sealed.set(new Uint8Array(dv.buffer), 0);
-    sealed.set(manifestBytes, HEADER_BYTES);
-    if (!magicOk || t.getUint32(4, true) !== crc32(sealed)) {
-      throw new FileFormatError(`This ${what} is damaged (its layer list failed its checksum).`);
-    }
-  }
   const raw = parseManifest(await inflateLimited(manifestBytes, MAX_MANIFEST_BYTES, what), what);
-  const chunkBytes = file.size - base - trailerBytes;
+  const chunkBytes = chunkEnd - base;
   const rawDoc = raw.doc as Record<string, unknown> | undefined;
   if (!rawDoc || typeof rawDoc !== 'object') throw new FileFormatError(`This ${what} is damaged (no document inside).`);
+  checkPolicy(raw, rawDoc, what);
   checkCanvas(rawDoc.width, rawDoc.height, what);
-  checkRef(raw.thumbnail, chunkBytes, what);
-  checkRef((rawDoc.psd as { chunk?: unknown } | undefined)?.chunk, chunkBytes, what);
-  checkNodes(raw.nodes, chunkBytes, what);
+  // Refs are checked for shape here; one that runs past the end of the file
+  // is DAMAGE, not a refusal — a cut-short file keeps everything before the
+  // cut (spec §5, review R3). damagedChunks() marks those.
+  checkRef(raw.thumbnail, Number.MAX_SAFE_INTEGER, what);
+  checkRef((rawDoc.psd as { chunk?: unknown } | undefined)?.chunk, Number.MAX_SAFE_INTEGER, what);
+  checkNodes(raw.nodes, Number.MAX_SAFE_INTEGER, what);
   const manifest = raw as unknown as Manifest;
-  const bad = checksums ? await corruptChunks(file, base, manifest) : new Set<string>();
+  const bad = await damagedChunks(file, base, chunkBytes, manifest, checksums);
   const isBad = (c: ManifestChunk | undefined) => !!c && bad.has(chunkKey(c));
 
   // A chunk that failed its checksum reads as an empty blob: the decoders fail
@@ -548,6 +662,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
         ? { psd: { shell: slice(d.psd.chunk, 'application/octet-stream')!, layersIn: d.psd.layersIn, layerCount: d.psd.layerCount, layerTrailing: d.psd.layerTrailing } }
         : {}),
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
+      ...(typeof d.createdWith === 'string' ? { createdWith: d.createdWith.slice(0, 40) } : {}),
       createdAt: d.createdAt, updatedAt: d.updatedAt,
     },
     width: d.width,
@@ -560,11 +675,13 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
 const chunkKey = (c: ManifestChunk) => `${c.offset}:${c.len}`;
 
 /**
- * Every chunk whose bytes don't match its stored CRC, as `offset:len` keys.
- * Reads each distinct chunk once (dedup shares them). A ref without a `crc`
- * is taken as is. Refs are already bounds-checked (checkNodes / checkRef).
+ * Every damaged chunk, as `offset:len` keys (spec §5): one that runs past the
+ * end of the chunk area (a cut-short file), or — when the file has checksums —
+ * whose bytes don't match its stored CRC. Reads each distinct chunk once
+ * (dedup shares them). A ref without a `crc` is taken as is. Refs have
+ * already passed the shape checks (checkNodes / checkRef).
  */
-async function corruptChunks(file: Blob, base: number, manifest: Manifest): Promise<Set<string>> {
+async function damagedChunks(file: Blob, base: number, chunkBytes: number, manifest: Manifest, checksums: boolean): Promise<Set<string>> {
   const refs: unknown[] = [manifest.thumbnail, manifest.doc.psd?.chunk];
   const stack: ManifestNode[] = [...manifest.nodes];
   while (stack.length) {
@@ -576,10 +693,15 @@ async function corruptChunks(file: Blob, base: number, manifest: Manifest): Prom
   const bad = new Set<string>();
   for (const r of refs) {
     const c = r as ManifestChunk | undefined;
-    if (!c || typeof c.crc !== 'number') continue;
+    if (!c) continue;
     const key = chunkKey(c);
     if (seen.has(key)) continue;
     seen.add(key);
+    if (c.offset + c.len > chunkBytes) {
+      bad.add(key);
+      continue;
+    }
+    if (!checksums || typeof c.crc !== 'number') continue;
     const bytes = new Uint8Array(await file.slice(base + c.offset, base + c.offset + c.len).arrayBuffer());
     if (crc32(bytes) !== c.crc) bad.add(key);
   }

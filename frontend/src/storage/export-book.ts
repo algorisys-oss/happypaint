@@ -52,6 +52,7 @@ export async function exportBook(
         artboards: meta.artboards,
         symbols: meta.symbols,
         psd: meta.psd ?? undefined,
+        createdWith: meta.createdWith ?? undefined,
         updatedAt: meta.updatedAt,
       },
       nodes,

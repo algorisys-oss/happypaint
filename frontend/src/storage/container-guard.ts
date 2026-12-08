@@ -89,11 +89,20 @@ export function checkRef(ref: unknown, chunkBytes: number, what: string): void {
   }
 }
 
-/** Canvas size: whole numbers, 1 … MAX_CANVAS_SIDE. */
+/**
+ * Canvas size: whole numbers, 1 … MAX_CANVAS_SIDE. A real size above the
+ * limit is not damage — a later version may raise the limit — so it says so
+ * (review R1) instead of calling the size impossible.
+ */
 export function checkCanvas(width: unknown, height: unknown, what: string): void {
-  const ok = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= MAX_CANVAS_SIDE;
-  if (!ok(width) || !ok(height)) {
-    throw new FileFormatError(`This ${what} has an impossible canvas size (${String(width)} × ${String(height)}).`);
+  const whole = (n: unknown) => Number.isInteger(n) && (n as number) >= 1;
+  if (!whole(width) || !whole(height)) {
+    throw new FileFormatError(`This ${what} has an impossible canvas size (${String(width).slice(0, 20)} × ${String(height).slice(0, 20)}).`);
+  }
+  if ((width as number) > MAX_CANVAS_SIDE || (height as number) > MAX_CANVAS_SIDE) {
+    throw new FileFormatError(
+      `This ${what} is ${width} × ${height} px, larger than this version of happypaint can open (up to ${MAX_CANVAS_SIDE.toLocaleString('en-US')} px a side).`,
+    );
   }
 }
 

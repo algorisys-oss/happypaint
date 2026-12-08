@@ -1,3 +1,4 @@
+import { APP_VERSION } from '../utils/app-version';
 import type { VectorMaskSpec } from '../engine/vector-mask';
 import type { BlendIf, Knockout } from '../engine/look-meta';
 import type { AdjustmentKind, AdjustmentParams } from '../engine/adjustments/adjustment-renderer';
@@ -245,6 +246,14 @@ export interface StoredDocMeta {
   artboards?: import('../engine/artboards').Artboard[];
   /** Symbol library (v0.228.7; engine/vector/symbol-library.ts); additive. */
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
+  /**
+   * The app version that first created the document (docs/file-format-spec.md
+   * §4). Stamped by `putDocument` on a document's FIRST write and carried
+   * forward after that, so no save path has to know about it. Absent = made
+   * before the field existed (unknown). An import passes the file's value, or
+   * `null` when the file doesn't say — an import is not a creation.
+   */
+  createdWith?: string | null;
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */
@@ -453,6 +462,9 @@ async function writeDocument(meta: StoredDocMeta, data: StoredDocData, expectRev
   meta = { ...meta, rev };
   if (meta.projectId === undefined && prev?.projectId) meta = { ...meta, projectId: prev.projectId };
   if (meta.psd === undefined && prev?.psd) meta = { ...meta, psd: prev.psd };
+  // createdWith: carried like `psd`; stamped only when nothing is stored yet.
+  if (meta.createdWith === undefined) meta = { ...meta, createdWith: prev ? prev.createdWith : APP_VERSION };
+  if (meta.createdWith == null) meta = { ...meta, createdWith: undefined };
   if (meta.projectId === null) meta = { ...meta, projectId: undefined };
   if (meta.psd === null) meta = { ...meta, psd: undefined };
   metaStore.put(meta);

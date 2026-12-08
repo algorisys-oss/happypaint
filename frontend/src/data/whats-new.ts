@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.22',
+    date: '2026-12-08',
+    title: 'The 1.0 file format',
+    items: [
+      'Drawings now save in the file format happypaint 1.0 will keep: future versions will open them, and a drawing that needs a newer happypaint says so instead of opening wrong.',
+      'A .happypaint file that was cut short (an interrupted download or copy) now opens with everything before the cut, and tells you which layers lost pixels, instead of refusing the whole drawing.',
+    ],
+  },
+  {
     version: '0.241.21',
     date: '2026-12-08',
     title: 'Steadier when the network changes',

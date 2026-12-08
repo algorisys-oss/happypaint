@@ -119,7 +119,7 @@ import {
 } from '../../engine/panel/panel-geometry';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon, resolveSelMode } from '../../engine/selection/selection';
-import { getDocumentPsd, putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
+import { getDocumentMeta, getDocumentPsd, putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
 import { saveLastUsed } from '../../state/last-used';
 import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from '../../state/press-profile-store';
 import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
@@ -2439,6 +2439,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           tc.getContext('2d')?.drawImage(composite, 0, 0, tc.width, tc.height);
           thumbnail = await new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
         }
+        const stored = await getDocumentMeta(engine.documentId);
         return encodeHappyPaint(
           {
             id: engine.documentId,
@@ -2455,7 +2456,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
-            psd: (await getDocumentPsd(engine.documentId)) ?? undefined,
+            psd: stored?.psd ?? undefined,
+            // Not stored yet ⇒ the drawing was made in this session, by this version.
+            createdWith: stored ? stored.createdWith ?? undefined : __APP_VERSION__,
             updatedAt: Date.now(),
           },
           nodes,

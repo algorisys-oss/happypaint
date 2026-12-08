@@ -27,6 +27,8 @@ export function recoveryCopyOf(src: Stored, id: string, now: number): Stored {
       updatedAt: now,
       // A book page's copy is not another page of the book.
       projectId: null,
+      // Nor a new creation: keep the original's version, or unknown.
+      createdWith: src.meta.createdWith ?? null,
       recoveryOf: { id: src.meta.id, savedAt: src.meta.updatedAt },
     },
     data: { ...src.data, id },

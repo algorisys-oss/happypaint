@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { FileLayerData } from '../engine/paint-engine';
 import { decodeHappyPaint, encodeHappyPaint, type HappyPaintMeta } from './happypaint-file';
 import { defaultEffect } from '../engine/styles/layer-styles';
+import { crc32 } from './crc32';
 
 /**
  * The native `.happypaint` container, round-tripped headlessly.
@@ -16,6 +17,63 @@ import { defaultEffect } from '../engine/styles/layer-styles';
  *
  * Run with `bun run test` (from `frontend/`).
  */
+
+/** headCrc of a generation-12 file's bytes (spec §1): header with the field
+ *  zeroed, then the manifest. */
+function headCrcOf(u: Uint8Array): number {
+  const dv = new DataView(u.buffer, u.byteOffset);
+  const headerLen = dv.getUint32(8, true);
+  const sealed = u.slice(0, headerLen + dv.getUint32(12, true));
+  sealed.fill(0, 16, 20);
+  return crc32(sealed);
+}
+
+const deflateJson = async (v: unknown) =>
+  new Uint8Array(await new Response(new Blob([new TextEncoder().encode(JSON.stringify(v))]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+
+/** A generation-12 file's manifest and chunk area. */
+async function openUp(b: Blob): Promise<{ manifest: Record<string, any>; chunks: Uint8Array }> {
+  const u = new Uint8Array(await b.arrayBuffer());
+  const dv = new DataView(u.buffer);
+  const headerLen = dv.getUint32(8, true);
+  const base = headerLen + dv.getUint32(12, true);
+  const json = await new Response(new Blob([u.slice(headerLen, base)]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  return { manifest: JSON.parse(json), chunks: u.slice(base) };
+}
+
+/** Seal a manifest + chunk area as a generation-`version` file (≥ 12 layout). */
+async function sealV12(manifest: unknown, chunks: Uint8Array, version = 12): Promise<Blob> {
+  const z = await deflateJson(manifest);
+  const u = new Uint8Array(20 + z.byteLength + chunks.byteLength);
+  const dv = new DataView(u.buffer);
+  'HPNT'.split('').forEach((c, i) => dv.setUint8(i, c.charCodeAt(0)));
+  dv.setUint16(4, version, true);
+  dv.setUint16(6, 0x0001, true);
+  dv.setUint32(8, 20, true);
+  dv.setUint32(12, z.byteLength, true);
+  u.set(z, 20);
+  u.set(chunks, 20 + z.byteLength);
+  dv.setUint32(16, headCrcOf(u), true);
+  return new Blob([u]);
+}
+
+/** A generation-11 file as v0.211.4 … v0.241.21 wrote it: 12-byte header,
+ *  checksummed chunks, HPCK trailer. */
+async function sealV11(manifest: unknown, chunks: Uint8Array): Promise<Uint8Array> {
+  const z = await deflateJson(manifest);
+  const u = new Uint8Array(12 + z.byteLength + chunks.byteLength + 8);
+  const dv = new DataView(u.buffer);
+  'HPNT'.split('').forEach((c, i) => dv.setUint8(i, c.charCodeAt(0)));
+  dv.setUint16(4, 11, true);
+  dv.setUint16(6, 0x0001, true);
+  dv.setUint32(8, z.byteLength, true);
+  u.set(z, 12);
+  u.set(chunks, 12 + z.byteLength);
+  const end = u.length - 8;
+  'HPCK'.split('').forEach((c, i) => dv.setUint8(end + i, c.charCodeAt(0)));
+  dv.setUint32(end + 4, crc32(u.subarray(0, 12 + z.byteLength)), true);
+  return u;
+}
 
 const meta = (): HappyPaintMeta => ({
   id: 'doc1',
@@ -486,11 +544,23 @@ describe('a damaged or hostile file fails cleanly (review F10)', () => {
   });
 
   test('an impossible canvas size', async () => {
-    await expect(decodeHappyPaint(await rebuild({ ...base, doc: { ...base.doc, width: 1e9 } }))).rejects.toThrow('impossible canvas size');
+    await expect(decodeHappyPaint(await rebuild({ ...base, doc: { ...base.doc, width: 0 } }))).rejects.toThrow('impossible canvas size');
+    await expect(decodeHappyPaint(await rebuild({ ...base, doc: { ...base.doc, width: 1.5 } }))).rejects.toThrow('impossible canvas size');
   });
 
-  test('a tile pointing outside the file', async () => {
+  test('a canvas above the limit says the limit, not "impossible" (review R1)', async () => {
+    await expect(decodeHappyPaint(await rebuild({ ...base, doc: { ...base.doc, width: 40_000 } }))).rejects.toThrow('larger than this version of happypaint can open');
+  });
+
+  test('a tile pointing past the end of the file is damage: blank, the layer kept (spec §5)', async () => {
     const nodes = [{ id: 'a', name: 'a', visible: true, opacity: 1, blendMode: 'normal', tiles: [{ key: 0, hash: 'h', chunk: { offset: 0, len: 999 } }] }];
+    const out = await decodeHappyPaint(await rebuild({ ...base, nodes }, new Uint8Array(10)));
+    expect(out.nodes[0].id).toBe('a');
+    expect(out.nodes[0].tiles![0].png.size).toBe(0);
+  });
+
+  test('a ref that is not a ref is still refused', async () => {
+    const nodes = [{ id: 'a', name: 'a', visible: true, opacity: 1, blendMode: 'normal', tiles: [{ key: 0, hash: 'h', chunk: { offset: -4, len: 2 } }] }];
     await expect(decodeHappyPaint(await rebuild({ ...base, nodes }, new Uint8Array(10)))).rejects.toThrow('outside the file');
   });
 
@@ -503,7 +573,7 @@ describe('a damaged or hostile file fails cleanly (review F10)', () => {
 describe('float drawings keep exact samples (review F07)', () => {
   const header = async (b: Blob) => new DataView(await b.slice(0, 12).arrayBuffer()).getUint16(4, true);
 
-  test('float tiles and off-canvas pixels round-trip with their format, as v10', async () => {
+  test('float tiles and off-canvas pixels round-trip with their format', async () => {
     const { encodeFloatTile, decodeFloatTile } = await import('./tile-float');
     const px = new Float32Array(16 * 4).map((_, i) => (i % 5) * 1.25 + 0.5001000165939331);
     const t = await encodeFloatTile(px, 4, 4, 'f32');
@@ -518,7 +588,7 @@ describe('float drawings keep exact samples (review F07)', () => {
       }),
     ];
     const blob = await encodeHappyPaint(meta(), nodes, null, '0.0.0-test');
-    expect(await header(blob)).toBe(10);
+    expect(await header(blob)).toBe(12);
     const out = await decodeHappyPaint(blob);
     const l = out.nodes[0];
     expect(l.tiles?.map((x) => x.fmt)).toEqual(['f32', undefined]);
@@ -527,15 +597,15 @@ describe('float drawings keep exact samples (review F07)', () => {
     expect(Array.from(back.pixels)).toEqual(Array.from(px));
   });
 
-  test('a file with no float tile is still written as v9, for older versions', async () => {
+  test('every file is written as generation 12, float or not (the version is the layout)', async () => {
     const blob = await encodeHappyPaint(meta(), [leaf('L', { tiles: [{ key: 0, hash: 'a', png: new Blob(['p']) }] })], null, '0.0.0-test');
-    expect(await header(blob)).toBe(9);
+    expect(await header(blob)).toBe(12);
   });
 });
 
 describe('tiled impasto relief (review F14)', () => {
   const header = async (b: Blob) => new DataView(await b.slice(0, 12).arrayBuffer()).getUint16(4, true);
-  test('relief tiles round-trip, never dedup against colour tiles, and need v11', async () => {
+  test('relief tiles round-trip and never dedup against colour tiles', async () => {
     const same = new Blob(['same-bytes'], { type: 'image/png' });
     const nodes = [
       leaf('L', {
@@ -544,7 +614,7 @@ describe('tiled impasto relief (review F14)', () => {
       }),
     ];
     const blob = await encodeHappyPaint(meta(), nodes, null, '0.0.0-test');
-    expect(await header(blob)).toBe(11);
+    expect(await header(blob)).toBe(12);
     const out = await decodeHappyPaint(blob);
     const l = out.nodes[0];
     expect(await l.heightTiles?.[0].png.text()).toBe('relief!!!!');
@@ -576,12 +646,15 @@ describe('header flags and chunk checksums', () => {
   ];
   const encode = (nodes: FileLayerData[], thumb: Blob | null = null) => encodeHappyPaint(meta(), nodes, thumb, '0.0.0-test');
 
-  test('a new file says it carries checksums and ends with the HPCK trailer', async () => {
+  test('a new file is generation 12: checksums, a 20-byte header, no trailer', async () => {
     const u = await bytesOf(await encode(twoTiles()));
+    const dv = new DataView(u.buffer);
+    expect(dv.getUint16(4, true)).toBe(12);
     expect(flagsOf(u) & 0x0001).toBe(1);
-    expect(String.fromCharCode(...u.slice(u.length - 8, u.length - 4))).toBe('HPCK');
-    // Still stamped with the lowest version that reads it: checksums need no bump.
-    expect(new DataView(u.buffer).getUint16(4, true)).toBe(9);
+    expect(dv.getUint32(8, true)).toBe(20);
+    expect(20 + dv.getUint32(12, true)).toBeLessThan(u.length);
+    // The last bytes are the last chunk, not an HPCK trailer.
+    expect(String.fromCharCode(...u.slice(u.length - 8, u.length - 4))).not.toBe('HPCK');
   });
 
   test('a corrupt tile costs only that tile: it comes back empty, the rest intact', async () => {
@@ -615,25 +688,33 @@ describe('header flags and chunk checksums', () => {
 
   test('a corrupt manifest is refused', async () => {
     const u = await bytesOf(await encode(twoTiles()));
-    u[12 + 2] ^= 0x01; // inside the deflated manifest
+    u[20 + 2] ^= 0x01; // inside the deflated manifest
     await expect(decodeHappyPaint(new Blob([u]))).rejects.toThrow('damaged');
   });
 
-  test('a file that says it has checksums but lost its trailer is refused', async () => {
+  test('a damaged header is refused too: headCrc covers it', async () => {
     const u = await bytesOf(await encode(twoTiles()));
-    await expect(decodeHappyPaint(new Blob([u.slice(0, u.length - 8)]))).rejects.toThrow('damaged');
+    u[6] ^= 0x80; // an optional flag bit nobody set
+    await expect(decodeHappyPaint(new Blob([u]))).rejects.toThrow('failed its checksum');
+  });
+
+  test('a file cut short opens with what came before the cut (spec §5)', async () => {
+    const u = await bytesOf(await encode(twoTiles()));
+    const cut = find(u, 'tile-two-bytes') + 4;
+    const out = await decodeHappyPaint(new Blob([u.slice(0, cut)]));
+    const tiles = out.nodes[0].tiles!;
+    expect(await tiles[0].png.text()).toBe('tile-one-bytes');
+    expect(tiles[1].png.size).toBe(0);
   });
 
   test('an unknown required flag is refused; an unknown optional flag is ignored', async () => {
     const u = await bytesOf(await encode(twoTiles()));
     const dv = new DataView(u.buffer);
-    // The trailer's CRC covers the header, so flip the bit and re-seal it as a
-    // newer writer would.
-    const { crc32 } = await import('./crc32');
-    const manifestLen = dv.getUint32(8, true);
+    // headCrc covers the header, so flip the bit and re-seal it as a newer
+    // writer would.
     const reseal = (flags: number) => {
       dv.setUint16(6, flags, true);
-      dv.setUint32(u.length - 4, crc32(u.subarray(0, 12 + manifestLen)), true);
+      dv.setUint32(16, headCrcOf(u), true);
       return new Blob([u]);
     };
     await expect(decodeHappyPaint(reseal(0x0001 | 0x0100))).rejects.toThrow('newer version');
@@ -653,6 +734,122 @@ describe('header flags and chunk checksums', () => {
     h.setUint32(8, z.byteLength, true);
     const out = await decodeHappyPaint(new Blob([h.buffer, z, enc.encode('hello')]));
     expect(await out.nodes[0].tiles![0].png.text()).toBe('hello');
+  });
+});
+
+describe('generation 12 rules (docs/file-format-spec.md)', () => {
+  const file = () => encodeHappyPaint(meta(), [leaf('a', { tiles: [{ key: 0, hash: 'h', png: new Blob(['tile-bytes'], { type: 'image/png' }) }] })], null, '0.0.0-test');
+
+  test('a newer generation is refused with "update", not a bare version number', async () => {
+    const { manifest, chunks } = await openUp(await file());
+    await expect(decodeHappyPaint(await sealV12(manifest, chunks, 13))).rejects.toThrow('made by a newer version of happypaint (file format 13). Update happypaint');
+  });
+
+  test('a feature this reader does not know is refused by name, with the version that reads it', async () => {
+    const { manifest, chunks } = await openUp(await file());
+    const err = await decodeHappyPaint(await sealV12({ ...manifest, requires: ['audio-tracks'], minApp: '1.3.0' }, chunks)).catch((e) => e as Error);
+    expect(err.name).toBe('FileFormatError');
+    expect(err.message).toContain('audio-tracks');
+    expect(err.message).toContain('Update happypaint 1.3.0 or later');
+  });
+
+  test('an empty requires list opens; a malformed one is damage', async () => {
+    const { manifest, chunks } = await openUp(await file());
+    expect((await decodeHappyPaint(await sealV12({ ...manifest, requires: [] }, chunks))).nodes[0].id).toBe('a');
+    await expect(decodeHappyPaint(await sealV12({ ...manifest, requires: 'x' }, chunks))).rejects.toThrow('feature list is unreadable');
+  });
+
+  test('a writer records its pixel conventions and does not list baseline features', async () => {
+    const { manifest } = await openUp(await file());
+    expect(manifest.doc.pixels).toEqual({ tileSize: 256, png: 'straight', float: 'premultiplied-linear', reliefRange: 16 });
+    expect(manifest.requires).toBeUndefined();
+    expect(manifest.minApp).toBeUndefined();
+  });
+
+  test('a file with different conventions is refused, not misread', async () => {
+    const { manifest, chunks } = await openUp(await file());
+    for (const pixels of [{ tileSize: 512 }, { png: 'premultiplied' }, { float: 'straight' }, { reliefRange: 32 }]) {
+      const m = { ...manifest, doc: { ...manifest.doc, pixels: { ...manifest.doc.pixels, ...pixels } } };
+      await expect(decodeHappyPaint(await sealV12(m, chunks))).rejects.toThrow("layout this version of happypaint can't read");
+    }
+  });
+
+  test('an unknown colour space or depth is refused instead of shown as sRGB', async () => {
+    const { manifest, chunks } = await openUp(await file());
+    await expect(decodeHappyPaint(await sealV12({ ...manifest, doc: { ...manifest.doc, colorSpace: 'rec2020' } }, chunks))).rejects.toThrow('colour space');
+    await expect(decodeHappyPaint(await sealV12({ ...manifest, doc: { ...manifest.doc, depth: '64-bit-float' } }, chunks))).rejects.toThrow('colour depth');
+    const p3 = await decodeHappyPaint(await sealV12({ ...manifest, doc: { ...manifest.doc, colorSpace: 'display-p3', depth: '16-bit-float' } }, chunks));
+    expect(p3.meta.colorSpace).toBe('display-p3');
+  });
+
+  test('createdWith survives the file; a document that never had one gains none', async () => {
+    const withIt = await decodeHappyPaint(await encodeHappyPaint({ ...meta(), createdWith: '0.241.22' }, [leaf('a')], null, '0.300.0'));
+    expect(withIt.meta.createdWith).toBe('0.241.22');
+    const { manifest } = await openUp(await encodeHappyPaint(meta(), [leaf('a')], null, 't'));
+    expect('createdWith' in manifest.doc).toBe(false);
+  });
+
+  test('a header length out of range is damage', async () => {
+    const u = new Uint8Array(await (await file()).arrayBuffer());
+    new DataView(u.buffer).setUint32(8, 10, true);
+    await expect(decodeHappyPaint(new Blob([u]))).rejects.toThrow('header is unreadable');
+  });
+
+  test('a longer header (a later field) is skipped to headerLen', async () => {
+    const { manifest, chunks } = await openUp(await file());
+    const z = await deflateJson(manifest);
+    const u = new Uint8Array(28 + z.byteLength + chunks.byteLength);
+    const dv = new DataView(u.buffer);
+    'HPNT'.split('').forEach((c, i) => dv.setUint8(i, c.charCodeAt(0)));
+    dv.setUint16(4, 12, true);
+    dv.setUint16(6, 0x0001, true);
+    dv.setUint32(8, 28, true);
+    dv.setUint32(12, z.byteLength, true);
+    u.set([1, 2, 3, 4, 5, 6, 7, 8], 20);
+    u.set(z, 28);
+    u.set(chunks, 28 + z.byteLength);
+    dv.setUint32(16, headCrcOf(u), true);
+    const out = await decodeHappyPaint(new Blob([u]));
+    expect(await out.nodes[0].tiles![0].png.text()).toBe('tile-bytes');
+  });
+});
+
+describe('generation 11 files (v0.211.4 … v0.241.21) still open', () => {
+  const tiles = (len1: number, len2: number) => [{
+    id: 'L', name: 'L', visible: true, opacity: 1, blendMode: 'normal',
+    tiles: [
+      { key: 0, hash: 'a', chunk: { offset: 0, len: len1, crc: crc32(new TextEncoder().encode('tile-one-bytes')) } },
+      { key: 1, hash: 'b', chunk: { offset: len1, len: len2, crc: crc32(new TextEncoder().encode('tile-two-bytes')) } },
+    ],
+  }];
+  const chunks = new TextEncoder().encode('tile-one-bytestile-two-bytes');
+  const manifest = { app: '0.241.21', doc: { id: 'd', name: 'x', width: 64, height: 48 }, nodes: tiles(14, 14) };
+
+  test('a whole generation-11 file opens', async () => {
+    const out = await decodeHappyPaint(new Blob([await sealV11(manifest, chunks)]));
+    expect(await out.nodes[0].tiles![1].png.text()).toBe('tile-two-bytes');
+  });
+
+  test('its trailer still guards the manifest', async () => {
+    const u = await sealV11(manifest, chunks);
+    u[12 + 2] ^= 0x01;
+    await expect(decodeHappyPaint(new Blob([u]))).rejects.toThrow('damaged');
+  });
+
+  test('one cut short (trailer gone) is salvaged: before the cut opens, after it is blank', async () => {
+    const u = await sealV11(manifest, chunks);
+    const cut = u.length - 8 - 6; // the trailer and the end of tile two
+    const out = await decodeHappyPaint(new Blob([u.slice(0, cut)]));
+    const t = out.nodes[0].tiles!;
+    expect(await t[0].png.text()).toBe('tile-one-bytes');
+    expect(t[1].png.size).toBe(0);
+  });
+
+  test('re-saving it writes generation 12', async () => {
+    const out = await decodeHappyPaint(new Blob([await sealV11(manifest, chunks)]));
+    const again = await encodeHappyPaint(out.meta, out.nodes.map((n) => ({ ...n, tiles: n.tiles!.map((t) => ({ ...t, hash: t.hash! })) })), null, 't');
+    expect(new DataView(await again.slice(0, 6).arrayBuffer()).getUint16(4, true)).toBe(12);
+    expect(await (await decodeHappyPaint(again)).nodes[0].tiles![0].png.text()).toBe('tile-one-bytes');
   });
 });
 
