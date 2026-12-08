@@ -3,6 +3,10 @@ import solid from 'vite-plugin-solid';
 import { VitePWA } from 'vite-plugin-pwa';
 import pkg from './package.json';
 
+// Node's `process` without pulling in @types/node (see `input` below): the
+// config only reads one env flag, HP_BROWSER_SUITE.
+declare const process: { env: Record<string, string | undefined> };
+
 export default defineConfig(({ mode }) => ({
   plugins: [
     solid(),
@@ -170,5 +174,16 @@ export default defineConfig(({ mode }) => ({
   },
   server: {
     port: 5173,
+    // The browser suite (`scripts/run-browser-tests.mjs`) sets this. Its pages
+    // must never reload under a test: when the network changes (an interface
+    // comes or goes, e.g. a crash-looping Docker container), Vite's client
+    // loses its websocket and reloads the page on reconnect, and the test is
+    // left waiting on a page that went back to the gallery. Tests import
+    // modules directly and never use hot updates, so they lose nothing.
+    // `hmr: false` alone is not enough in Vite 6: the client still opens the
+    // websocket and still reloads on reconnect. `ws: false` removes it; the
+    // client then logs one "failed to connect" console error and stops
+    // (checked 2026-12-08: one page load in 15 s, no page error).
+    ...(process.env.HP_BROWSER_SUITE ? { hmr: false, ws: false } : {}),
   },
 }));

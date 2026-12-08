@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.21',
+    date: '2026-12-08',
+    title: 'Steadier when the network changes',
+    items: [
+      'If a page fails to load because your connection changed (switching Wi-Fi, a VPN) or the app updated while open, the tab now recovers by itself every time, not just the first time.',
+    ],
+  },
+  {
     version: '0.241.20',
     date: '2026-12-08',
     title: 'Scrollbars when zoomed out',
