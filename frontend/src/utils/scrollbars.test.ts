@@ -27,8 +27,24 @@ describe('docScreenExtent', () => {
 });
 
 describe('axisBar', () => {
-  test('hidden when the document fits on that axis', () => {
-    expect(axisBar(1000, 100, 900, 1000).visible).toBe(false);
+  // Round 47 (Sumedh): below fit the bars vanished, then flickered back when
+  // a pan pushed an edge off-screen — and unmounted mid-drag once the thumb
+  // pulled the canvas back in. A bar now shows whenever the range (document
+  // plus its margin) is longer than the view, wherever the document sits.
+  test('zoomed out below fit: the margin is still room to scroll, so the bar shows', () => {
+    const b = axisBar(1000, 150, 850, 1000); // 70% of the view, centred
+    expect(b.visible).toBe(true);
+    near(b.range, 700 + 2 * SCROLL_MARGIN * 1000);
+  });
+
+  test('zoomed out below fit: small pans never hide the bar', () => {
+    for (let dx = -200; dx <= 200; dx += 7) {
+      expect(axisBar(1000, 150 + dx, 850 + dx, 1000).visible).toBe(true);
+    }
+  });
+
+  test('a speck of a document, centred: nothing to scroll, no bar', () => {
+    expect(axisBar(1000, 450, 550, 1000).visible).toBe(false);
   });
 
   test('a document twice the view, centred: half-size thumb (ignoring margins), centred', () => {
@@ -76,7 +92,7 @@ describe('thumbDragToPan', () => {
   });
 
   test('no travel (nothing to scroll): no pan', () => {
-    const b = axisBar(1000, 100, 900, 1000);
+    const b = axisBar(1000, 450, 550, 1000);
     expect(thumbDragToPan(b, 50)).toBe(0);
   });
 });

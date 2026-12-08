@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.20',
+    date: '2026-12-08',
+    title: 'Scrollbars when zoomed out',
+    items: [
+      'The canvas scrollbars now stay visible when you zoom out below the window, and no longer flicker or vanish while you drag them.',
+    ],
+  },
+  {
     version: '0.241.19',
     date: '2026-12-08',
     title: 'Animation: hidden frames and + Track',

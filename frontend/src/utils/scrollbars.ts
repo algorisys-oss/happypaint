@@ -11,7 +11,11 @@
  *   brought well into the view), and always the view itself, so panning far
  *   out never pushes the thumb off its track.
  * - Thumb: the view's share of the range; where the view sits in the range.
- * - A bar hides when the whole document already fits on its axis.
+ * - A bar shows whenever that range is longer than the view — including below
+ *   fit, where the margin is still room to scroll. So above ~20% of the view
+ *   a bar never comes and goes with the pan (round 47: below fit the bars
+ *   hid, then flickered back when an edge crossed the view, and unmounted
+ *   mid-drag). Only a speck of a document, centred, has nothing to scroll.
  */
 
 import { documentToScreen, type Size, type ViewportState } from './coords';
@@ -54,9 +58,6 @@ export interface AxisBar {
  * extent on that axis (the view spans [0, view]); `track` is the bar's length.
  */
 export function axisBar(view: number, a: number, b: number, track: number): AxisBar {
-  // The whole document is on screen along this axis: nothing to scroll (the
-  // margin must not invent a range just to show an empty bar).
-  if (a >= 0 && b <= view) return { visible: false, range: view, view, track, thumbStart: 0, thumbSize: track };
   const m = SCROLL_MARGIN * view;
   const lo = Math.min(a - m, 0);
   const hi = Math.max(b + m, view);

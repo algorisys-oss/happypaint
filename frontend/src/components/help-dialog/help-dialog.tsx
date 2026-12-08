@@ -74,7 +74,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['Wheel', 'Pan'],
       ['Space + drag', 'Pan with any tool (hold Space) — release to go back to painting'],
-      ['Scrollbars (canvas edges, desktop)', 'Shown when zoomed in past the window: drag a thumb to pan, click the track to jump most of a screen. Work at any rotation · View menu → Scrollbars turns them off'],
+      ['Scrollbars (canvas edges, desktop)', 'Shown zoomed in or out (hidden only for a tiny canvas): drag a thumb to pan, click the track to jump most of a screen. Work at any rotation · View menu → Scrollbars turns them off'],
       ['Middle-mouse drag', 'Pan with any tool'],
       ['Ctrl + wheel / pinch', 'Zoom at cursor'],
       ['Shift + wheel', 'Rotate canvas'],
