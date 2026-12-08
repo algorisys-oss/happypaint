@@ -10,6 +10,7 @@ import {
   moveLayer,
   moveNodeTo,
   setActiveLayer,
+  setLayerProps,
   setNodeAnimMeta,
 } from './document-store';
 import type { StoredAnimation } from '../storage/document-db';
@@ -155,7 +156,10 @@ export function activeTrack(): Track | null {
 }
 
 /**
- * Frames: top-level nodes bottom-first, roles excluded. In tracks mode this is
+ * Frames: top-level nodes bottom-first, roles and HIDDEN nodes excluded — a
+ * hidden frame leaves the timeline (playback, export, onion, slot count) the
+ * way Procreate's Animation Assist drops it, instead of playing as a blank
+ * slot (round 46). In tracks mode this is
  * the ACTIVE TRACK's sheets instead — the strip shows the row you're working
  * on, which keeps every Tier-1 control meaningful until the grid lands (P2).
  */
@@ -168,7 +172,7 @@ export function frames(): FrameInfo[] {
   const out: FrameInfo[] = [];
   let slot = 0;
   for (const n of documentState.layers) {
-    if (n.animRole) continue;
+    if (n.animRole || !n.visible) continue;
     const hold = Math.max(1, Math.round(n.holdFrames ?? 1));
     out.push({ id: n.id, hold, firstSlot: slot });
     slot += hold;
@@ -405,8 +409,35 @@ export function convertToTracks(): string | null {
   const trackId = documentState.activeLayerId;
   if (!trackId) return 'Could not create the track';
   setNodeAnimMeta(trackId, { animTrack: true });
+  setLayerProps(trackId, { name: nextTrackName() });
   setSlot(state.slot);
   return null;
+}
+
+/**
+ * "Track N" for a new track, N one past the highest already used — a group
+ * made by Convert / + Track used to keep its "Group N" name (round 46). Never
+ * reuses a number, so a new row on top always reads as the newest.
+ */
+function nextTrackName(): string {
+  let max = 0;
+  for (const n of documentState.layers) {
+    const m = /^Track (\d+)$/.exec(n.name);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `Track ${max + 1}`;
+}
+
+/**
+ * The flipbook's "+ Track": turn the frames into a track and add an empty one
+ * above it, ready to draw on — the rough-under-clean setup in one tap. Round
+ * 46 (Sumedh) asked for multiple animation layers because Convert to tracks…
+ * sat out of sight in a frame's ⋮ menu. Returns null on success.
+ */
+export function startTracks(): string | null {
+  const why = convertToTracks();
+  if (why) return why;
+  return addTrack();
 }
 
 /**
@@ -430,6 +461,7 @@ export function addTrack(): string | null {
   const trackId = documentState.activeLayerId;
   if (!trackId || trackId === sheetId) return 'Could not add the track';
   setNodeAnimMeta(trackId, { animTrack: true });
+  setLayerProps(trackId, { name: nextTrackName() });
   setActiveLayer(sheetId);
   return null;
 }

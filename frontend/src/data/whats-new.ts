@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.19',
+    date: '2026-12-08',
+    title: 'Animation: hidden frames and + Track',
+    items: [
+      'Hiding a frame’s layer now takes it out of the animation. Playback, onion skins and export skip it, so there is no blank frame. Show it again and it returns to its place.',
+      '+ Track sits beside the frames. One tap turns your frames into a track and adds an empty track above, for a clean pass over a rough one.',
+      'New tracks are named Track 1, Track 2 and so on, not Group 1, Group 2.',
+    ],
+  },
+  {
     version: '0.241.18',
     date: '2026-12-06',
     title: 'Variable fonts in Create Outlines and PDF',

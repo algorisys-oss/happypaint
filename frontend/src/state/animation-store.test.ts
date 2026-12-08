@@ -26,6 +26,7 @@ import {
   setSelectMode,
   tapFrame,
   convertToTracks,
+  startTracks,
   inTracksMode,
   moveSheet,
   lastFrame,
@@ -33,6 +34,7 @@ import {
   pegFor,
   playRange,
   previewForColumn,
+  roleIds,
   resetAllPegs,
   resetPeg,
   registerFrameRenderer,
@@ -173,6 +175,11 @@ function fakeEngine(): void {
       current.splice(at, 1);
       emit(current[Math.min(at, current.length - 1)]?.id ?? null);
     },
+    setLayerProps: (id: string, props: { name?: string }) => {
+      const node = current.find((n) => n.id === id);
+      if (node && props.name !== undefined) node.name = props.name;
+      emit(documentState.activeLayerId);
+    },
     groupLayer: (id: string) => {
       const at = indexOfTop(id);
       if (at < 0) return;
@@ -273,6 +280,30 @@ describe('frame indexing', () => {
     setLayers([layer('a', { holdFrames: 3 }), layer('b')], 'a');
     expect(totalSlots()).toBe(4);
     expect(frames()[1].firstSlot).toBe(3);
+  });
+
+  // Round 46 (Sumedh): a hidden frame played as a blank slot. Hiding a frame
+  // takes it out of the timeline, as Procreate's Animation Assist does.
+  test('a hidden frame is skipped, not played as a blank', () => {
+    setLayers([layer('a'), layer('b', { visible: false, holdFrames: 2 }), layer('c')], 'a');
+    expect(frames().map((f) => f.id)).toEqual(['a', 'c']);
+    expect(totalSlots()).toBe(2);
+    expect(previewForColumn(1).soloIds).toEqual(['c']);
+  });
+
+  test('a hidden background role stays a role, not a frame', () => {
+    setLayers([layer('bg', { animRole: 'background', visible: false }), layer('a')], 'a');
+    expect(frames().map((f) => f.id)).toEqual(['a']);
+    expect(roleIds()).toEqual(['bg']);
+  });
+
+  test('a hidden sheet in tracks mode keeps its columns (a gap, not a skip)', () => {
+    setLayers(
+      [group('line', [layer('l1'), layer('l2', { visible: false }), layer('l3')], { animTrack: true })],
+      'l1',
+    );
+    expect(totalSlots()).toBe(3);
+    expect(previewForColumn(2).sheets).toEqual({ line: 'l3' });
   });
 });
 
@@ -616,6 +647,13 @@ describe('onion skins', () => {
     expect(g[1].opacity).toBeCloseTo(0.2);
   });
 
+  test('a hidden frame is no onion neighbour', () => {
+    setLayers([layer('a'), layer('b', { visible: false }), layer('c'), layer('d')], 'a');
+    setSlot(1); // frame c
+    setAnimSettings({ onionBefore: 1, onionAfter: 1 });
+    expect(onionGhosts().map((x) => x.id)).toEqual(['a', 'd']);
+  });
+
   test('previous frames tint one colour, next frames the other', () => {
     setAnimSettings({ onionBefore: 1, onionAfter: 1, onionColorBefore: '#ff0000', onionColorAfter: '#00ff00' });
     const [before, after] = onionGhosts();
@@ -773,6 +811,39 @@ describe('tracks mode', () => {
     expect(t.kind).toBe('sheets');
     expect(t.sheets).toHaveLength(1);
     expect(['colour', 'line']).not.toContain(t.id);
+  });
+
+  test('+ Track from a flipbook makes the frames one track and opens a new one above', () => {
+    setLayers([layer('a'), layer('b')], 'a');
+    expect(startTracks()).toBeNull();
+    expect(inTracksMode()).toBe(true);
+    const ts = tracksOf(documentState.layers);
+    expect(ts).toHaveLength(2);
+    expect(ts[0].sheets.map((x) => x.id)).toEqual(['a', 'b']);
+    // You're on the new, empty top track, ready to draw the clean pass.
+    expect(activeTrack()!.id).toBe(ts[1].id);
+    expect(ts[1].sheets).toHaveLength(1);
+  });
+
+  test('tracks are named Track 1, Track 2… not Group N', () => {
+    setLayers([layer('a'), layer('b')], 'a');
+    expect(startTracks()).toBeNull();
+    expect(addTrack()).toBeNull();
+    const names = tracksOf(documentState.layers).map((t) => documentState.layers.find((n) => n.id === t.id)!.name);
+    expect(names).toEqual(['Track 1', 'Track 2', 'Track 3']);
+  });
+
+  test('a new track counts on from the highest number, never reusing one', () => {
+    // Track 1 was deleted; the next track is 3, not a second "1" below a 2.
+    setLayers([group('t', [layer('a')], { animTrack: true, name: 'Track 2' })], 'a');
+    expect(addTrack()).toBeNull();
+    expect(documentState.layers[documentState.layers.length - 1].name).toBe('Track 3');
+  });
+
+  test('+ Track says why when the flipbook cannot convert', () => {
+    setLayers([layer('a')], 'a');
+    expect(startTracks()).toBe('Needs at least two frames');
+    expect(inTracksMode()).toBe(false);
   });
 
   test('a sheet can be moved along its row, opening a gap behind it', () => {
@@ -977,6 +1048,13 @@ describe('export frame source', () => {
     const at3 = src.frameForSlot(3) as unknown as { soloIds: string[]; sheets: Record<string, string> };
     expect(at3.soloIds.sort()).toEqual(['bg', 'colour', 'line']);
     expect(at3.sheets).toEqual({ colour: 'c1', line: 'l2' });
+  });
+
+  test('a hidden frame is left out of the export', () => {
+    setLayers([layer('a'), layer('b', { visible: false, holdFrames: 2 }), layer('c')], 'a');
+    const src = buildFrameSource(100, 50);
+    expect(src.totalSlots).toBe(2);
+    expect(soloOf(src.frameForSlot(1))).toBe('c');
   });
 
   test('range-only falls back to everything when no range is marked', () => {

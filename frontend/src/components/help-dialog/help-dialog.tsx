@@ -463,6 +463,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['N', 'Add an empty frame right after the current one'],
       ['O', 'Onion skins on/off'],
       ['Draw while playing', 'You always paint on the frame you’re looking at, playback included (rain, sparks, speed lines)'],
+      ['Hide a frame’s layer', 'Takes that frame out of playback, onion skins and export — no blank frame'],
+      ['+ Track (beside the frames)', 'Turn the frames into a track and add an empty one above — rough under clean'],
       ['Frame ⋮ → Convert to tracks…', 'Turn the frames into one track, so other tracks can sit beside it'],
       ['Track grid', 'Rows are tracks, columns are frames of time — a cell spans its hold, a blank is a gap'],
       ['Tap a cell', 'Picks that drawing and that moment · tap a row name to switch track, same column'],

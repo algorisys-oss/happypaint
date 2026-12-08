@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.19](0.241.19.md) — Animation: hidden frames skipped in playback and export; + Track on the flipbook bar; tracks named Track N
 - [0.241.18](0.241.18.md) — Variable fonts in Create Outlines and PDF; Google Fonts stylesheet add fixed
 - [0.241.17](0.241.17.md) — Real text in PDF exports; sRGB output intent
 - [0.241.16](0.241.16.md) — Edit a symbol from the Symbols panel

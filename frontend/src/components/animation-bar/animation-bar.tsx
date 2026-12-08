@@ -33,6 +33,7 @@ import {
   invertFrameSelection,
   isFrameSelected,
   convertToTracks,
+  startTracks,
   hasPegs,
   inTracksMode,
   isOnionNeighbourMuted,
@@ -495,6 +496,15 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
         >
           <Plus size={14} />
         </button>
+        <Show when={!inTracksMode()}>
+          <button
+            class="anim-bar__add-track"
+            data-tip="Make these frames one track and add an empty track above, e.g. a clean pass over a rough one"
+            onClick={() => flashNotice(startTracks() ?? 'Track added — draw on the new row')}
+          >
+            + Track
+          </button>
+        </Show>
       </div>
 
       <Show when={selectMode()}>

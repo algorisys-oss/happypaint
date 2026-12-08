@@ -332,6 +332,27 @@
   flex-shrink: 0;
 }
 
+/* "+ Track" — the flipbook's way into tracks (round 46); styled like the
+   track grid's own "+ Track" so it reads as the same action. */
+.anim-bar__add-track {
+  flex-shrink: 0;
+  align-self: center;
+  font: inherit;
+  font-size: 0.68rem;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.anim-bar__add-track:hover {
+  color: var(--fg);
+  border-style: solid;
+}
+
 .anim-bar__frame-menu-btn {
   position: absolute;
   right: -6px;
