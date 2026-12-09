@@ -269,6 +269,8 @@ export function paperLook(pattern: GrainPattern): { size: number; data: Uint8Arr
 // use (the renderer caches the GL texture by id). The custom-grains store
 // persists them and re-registers on load.
 const customGrains = new Map<string, GrainPattern>();
+/** Each custom grain's bytes as registered (base64), for drawings that carry it (R5). */
+const customGrainBase64 = new Map<string, string>();
 
 /** Base64 of a SIZE² grayscale grain's raw bytes. */
 export function grainToBase64(data: Uint8Array): string {
@@ -290,6 +292,7 @@ function base64ToGrain(base64: string): { size: number; data: Uint8Array } {
 /** Register a custom grain by id (decoded lazily, then memoised). */
 export function registerGrain(id: string, base64: string, name: string): void {
   let cached: { size: number; data: Uint8Array } | null = null;
+  customGrainBase64.set(id, base64);
   customGrains.set(id, { id, name, generate: () => (cached ??= base64ToGrain(base64)) });
 }
 
@@ -317,6 +320,17 @@ export function imageToGrain(src: CanvasImageSource, w: number, h: number): Uint
     data[i] = Math.round(0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]);
   }
   return data;
+}
+
+/** True for a grain the app provides (brush or paper), not an imported one. */
+export function isBuiltinGrain(id: string): boolean {
+  return BRUSH_GRAINS.some((g) => g.id === id) || PAPER_GRAINS.some((g) => g.id === id);
+}
+
+/** A registered custom grain's name and bytes (base64), or null when it is not here. */
+export function customGrainData(id: string): { name: string; data: string } | null {
+  const data = customGrainBase64.get(id);
+  return data ? { name: customGrains.get(id)?.name ?? id, data } : null;
 }
 
 export function getGrain(id: string): GrainPattern | null {

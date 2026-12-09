@@ -55,8 +55,13 @@ export type StrokeJoin = 'miter' | 'round' | 'bevel';
 export interface PathStrokeStyle {
   /** Absent ⇒ 'brush' (older paths). */
   kind?: 'brush' | 'plain';
-  /** Brush preset id (the textured nib/grain comes from the preset). */
+  /** Brush preset id (the textured nib/grain comes from the preset). Since
+   *  v0.241.26 a label: `brush` decides how it draws (path-brush.ts). */
   brushId: string;
+  /** Brush strokes: the brush the path was drawn with, copied when it was
+   *  made (v0.241.26, path-brush.ts). Absent on paths saved before, which are
+   *  frozen when opened to the brush they were drawn with (getPreset). */
+  brush?: import('../brush/brush-presets').BrushSettings;
   /** Stroke size in document px (a plain stroke's width). */
   size: number;
   /** Plain only. Absent ⇒ 'round' (what a round brush nib looks like). */

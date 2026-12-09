@@ -6,6 +6,7 @@ import { createEffect, createSignal, For, on, onCleanup, onMount, Show, untrack 
 import { unwrap } from 'solid-js/store';
 import { registerThumbnailer } from '../../state/navigator-store';
 import { withoutTaper } from '../../engine/brush/brush-presets';
+import { brushAssetsToStored } from '../../storage/brush-assets';
 import { fillForNewPath, loadVectorStyle, recolorSpec, registerStyleEditor, restyleSpec, strokeForNewPath, styleFromSpec, vectorStyle } from '../../state/vector-style-store';
 import { shapeToSubpath } from '../../engine/vector/shape-paths';
 import { drawVectorSpecs, type VectorContext } from '../../engine/vector/vector-paths';
@@ -1211,6 +1212,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     engine.setSavedSelections(props.savedSelections);
     engine.loadArtboards(props.artboards);
     engine.loadSymbols(props.symbols);
+    // Paths saved before v0.241.26 keep their brush from now on (R5); saved
+    // once the save machinery is up (below).
+    const frozenPaths = engine.freezePathBrushes();
     registerSymbolLibrarySetter((next, label) => engine.setSymbolLibrary(next, label));
     onCleanup(() => registerSymbolLibrarySetter(null));
     restoringSavedSelections = false;
@@ -2459,6 +2463,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
+            brushAssets: brushAssetsToStored(engine.brushAssetsForSave(ownMeta.paper?.grainId)),
             psd: stored?.psd ?? undefined,
             // Not stored yet ⇒ the drawing was made in this session, by this version.
             createdWith: stored ? stored.createdWith ?? undefined : __APP_VERSION__,
@@ -2854,6 +2859,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
+            brushAssets: brushAssetsToStored(engine.brushAssetsForSave(ownMeta.paper?.grainId)),
             workspace: captureWorkspace(),
           },
           data: { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },
@@ -2993,6 +2999,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         armSaveTimer(minutes * 60_000);
       }
     };
+    // Old paths frozen to their brush on opening (above): store that, unless
+    // saving is manual — then it goes with the next save, and opening a
+    // drawing does not mark it unsaved.
+    if (frozenPaths > 0 && settingsState.autosave !== 'manual') scheduleSave();
 
     createEffect(
       on(
@@ -4592,7 +4602,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         subpaths: [shapeToSubpath(shape)],
         stroke: strokeForNewPath(
           vectorStyle,
-          { brushId: brushState.presetId, size: eb.size, opacity: eb.opacity, seed: Math.floor(Math.random() * 0x7fffffff) },
+          { brushId: brushState.presetId, size: eb.size, opacity: eb.opacity, seed: Math.floor(Math.random() * 0x7fffffff), settings: eb },
           rgb,
         ),
         ...(fill ? { fill } : {}),
@@ -6584,7 +6594,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
                   // the Pen's vector style (state/vector-style-store.ts).
                   stroke: strokeForNewPath(
                     vectorStyle,
-                    { brushId: brushState.presetId, size: eb.size, opacity: eb.opacity, seed: Math.floor(Math.random() * 0x7fffffff) },
+                    { brushId: brushState.presetId, size: eb.size, opacity: eb.opacity, seed: Math.floor(Math.random() * 0x7fffffff), settings: eb },
                     rgb,
                   ),
                   ...(fillOn

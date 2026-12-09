@@ -417,6 +417,8 @@ export const BRUSH_TIPS: BrushTip[] = [
  * the resulting GL texture by id.
  */
 const customTips = new Map<string, BrushTip>();
+/** Each custom tip's bytes as registered (base64), for drawings that carry it (R5). */
+const customTipBase64 = new Map<string, string>();
 
 /** Base64 of a square coverage mask's raw bytes (≈22 KB for 128²). */
 export function tipMaskToBase64(data: Uint8Array): string {
@@ -439,12 +441,28 @@ function base64ToTipMask(base64: string): TipMask {
 /** Register a captured image tip by id (decoded lazily, then memoised). */
 export function registerImageTip(id: string, base64: string): void {
   let cached: TipMask | null = null;
+  customTipBase64.set(id, base64);
   customTips.set(id, {
     id,
     name: id,
     kind: 'image',
     generate: () => (cached ??= base64ToTipMask(base64)),
   });
+}
+
+/** True for a tip the app provides (not a captured or imported one). */
+export function isBuiltinTip(id: string): boolean {
+  return BRUSH_TIPS.some((t) => t.id === id);
+}
+
+/** A registered custom tip's bytes (base64), or null when it is not here. */
+export function customTipData(id: string): string | null {
+  return customTipBase64.get(id) ?? null;
+}
+
+/** Whether a tip by this id is registered — built in or custom. */
+export function hasTip(id: string): boolean {
+  return isBuiltinTip(id) || customTips.has(id);
 }
 
 export function getTip(id: string): BrushTip {

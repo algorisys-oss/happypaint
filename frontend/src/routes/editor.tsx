@@ -125,6 +125,7 @@ import { separateThroughLut } from '../engine/color/press-profile';
 import { ExportPreview } from '../components/export-preview/export-preview';
 import { noteRouteProgress } from '../utils/route-progress';
 import { mapPool } from '../utils/map-pool';
+import { registerStoredBrushAssets } from '../storage/brush-assets';
 
 /** Layers decoded in parallel when a drawing opens (see mapPool). */
 const LAYER_DECODE_CONCURRENCY = 2;
@@ -325,6 +326,8 @@ async function applyLoadedDoc(
   // recorded size, open it big enough to hold them instead of dropping them.
   // The next save records the real size. See storage/stored-extent.ts.
   let stored = storedAsSaved;
+  // The custom tips and grains it carries, before anything draws (R5).
+  await registerStoredBrushAssets(stored.meta.brushAssets);
   const reach = await storedTileExtent(stored.data.layers).catch(() => ({ width: 0, height: 0 }));
   noteRouteProgress();
   if (reach.width > stored.meta.width || reach.height > stored.meta.height) {

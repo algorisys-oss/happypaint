@@ -51,6 +51,7 @@ export async function exportBook(
         savedSelections: meta.savedSelections,
         artboards: meta.artboards,
         symbols: meta.symbols,
+        brushAssets: meta.brushAssets,
         psd: meta.psd ?? undefined,
         createdWith: meta.createdWith ?? undefined,
         updatedAt: meta.updatedAt,

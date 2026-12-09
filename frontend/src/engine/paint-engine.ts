@@ -12,7 +12,9 @@ import { BrushEngine } from './brush/brush-engine';
 import type { SymmetryTransform } from './brush/brush-engine';
 import { applyTransform } from './brush/symmetry';
 import type { BrushSettings } from './brush/brush-presets';
-import { getPreset, withoutTaper } from './brush/brush-presets';
+import { BRUSH_PRESETS, getPreset, withoutTaper } from './brush/brush-presets';
+import { customAssetIds, freezeStroke, snapshotBrush, strokeBrush, type BrushResolver } from './stroke/path-brush';
+import { customTipData, isBuiltinTip } from './brush/brush-tips';
 import { tipAngleRadOf, tipRoundnessOf } from './brush/tip-form';
 import { pigmentOpacity } from './brush/paint-medium';
 import { SmudgeRenderer } from './brush/smudge-renderer';
@@ -47,7 +49,7 @@ import { createDeferredSnapshot, type DeferredSnapshot } from './history/deferre
 import { atlasFor, colorSurface, hasMask, maskSurface, resetAtlas, sparseLayers } from './layer-surface';
 import { debugHooks } from './debug-hooks';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
-import { getGrain, grainTile, paperLook } from './brush/brush-grain';
+import { customGrainData, getGrain, grainTile, isBuiltinGrain, paperLook } from './brush/brush-grain';
 import type { BlendMode, Layer, LayerColor, LayerGroup, LayerNode, SmartFilter } from './layer';
 import { createGroup, createLayer, destroyLayer, isAdjustmentLayer, isGroup, isPathLayer, isSmartFilterKind, isTextLayer } from './layer';
 import {
@@ -5905,7 +5907,9 @@ export class PaintEngine {
     // freehand, but a path must trace its polyline exactly (the EMA otherwise
     // falls short of a far endpoint). Disable both for faithful vector raster.
     const brush: BrushSettings = {
-      ...getPreset(s.brushId),
+      // The path's own copy of its brush; paths saved before have none and
+      // resolve their id (R5, stroke/path-brush.ts).
+      ...strokeBrush(s, this.resolveBrush, BRUSH_PRESETS[0]),
       size: s.size,
       opacity: 1,
       smoothing: 0,
@@ -8595,7 +8599,7 @@ export class PaintEngine {
       if (borders.length > 0) {
         this.createPathLayer({
           subpaths: borders,
-          stroke: { brushId: 'manga-millipen', size: border, color: hexToRgb01(borderColor), opacity: 1 },
+          stroke: { brushId: 'manga-millipen', size: border, color: hexToRgb01(borderColor), opacity: 1, ...millipenCopy() },
         });
       }
       this.record('createPanelGrid', { rows: r, cols: c, gutter, margin });
@@ -8651,7 +8655,7 @@ export class PaintEngine {
     }
     const spec: PathSpec = {
       subpaths,
-      stroke: { brushId: 'manga-millipen', size, color: hexToRgb01(color), opacity: 1 },
+      stroke: { brushId: 'manga-millipen', size, color: hexToRgb01(color), opacity: 1, ...millipenCopy() },
     };
     if (existing) {
       existing.paths = [spec];
@@ -11962,6 +11966,63 @@ export class PaintEngine {
   }
 
   /**
+   * How a path stroke without its own brush copy finds one (R5): exactly as
+   * before v0.241.26 — the built-in presets, else the first one, which is
+   * what such a path was always drawn with (a library brush's id included).
+   */
+  private readonly resolveBrush: BrushResolver = getPreset;
+
+  /** Every path spec in the drawing: path layers and symbol masters. */
+  private allPathSpecs(): PathSpec[] {
+    const out: PathSpec[] = [];
+    for (const layer of flattenPaintLayers(this.doc.layers)) if (layer.paths) out.push(...layer.paths);
+    for (const def of this.symbolLib) out.push(...def.master);
+    return out;
+  }
+
+  /**
+   * Freeze every path saved before paths kept their brush (R5,
+   * stroke/path-brush.ts) to the brush it was drawn with; returns how many
+   * changed, so the caller can save them. No undo step and no redraw: a
+   * frozen path draws exactly as it did (the same lookup, now kept).
+   */
+  freezePathBrushes(): number {
+    let n = 0;
+    const resolve = this.resolveBrush;
+    const freeze = (specs: PathSpec[]): PathSpec[] =>
+      specs.map((spec) => {
+        const f = freezeStroke(spec, resolve);
+        if (!f) return spec;
+        n++;
+        return f;
+      });
+    for (const layer of flattenPaintLayers(this.doc.layers)) if (layer.paths?.length) layer.paths = freeze(layer.paths);
+    this.symbolLib = this.symbolLib.map((def) => ({ ...def, master: freeze(def.master) }));
+    return n;
+  }
+
+  /**
+   * The custom brush tips and grains the drawing must carry so it redraws
+   * the same where they are not installed (R5): those its paths' brushes
+   * use, plus the paper's grain. As base64 of their raw bytes; an id not
+   * registered here (nothing to copy) is left out.
+   */
+  brushAssetsForSave(paperGrainId?: string): { kind: 'tip' | 'grain'; id: string; name?: string; data: string }[] {
+    const { tips, grains } = customAssetIds(this.allPathSpecs(), isBuiltinTip, isBuiltinGrain);
+    if (paperGrainId && !isBuiltinGrain(paperGrainId)) grains.add(paperGrainId);
+    const out: { kind: 'tip' | 'grain'; id: string; name?: string; data: string }[] = [];
+    for (const id of [...tips].sort()) {
+      const data = customTipData(id);
+      if (data) out.push({ kind: 'tip', id, data });
+    }
+    for (const id of [...grains].sort()) {
+      const g = customGrainData(id);
+      if (g) out.push({ kind: 'grain', id, name: g.name, data: g.data });
+    }
+    return out;
+  }
+
+  /**
    * Layers whose Photoshop record is still stored in full (imported before
    * v0.241.24), for compacting in the background (storage/psd/compact-old.ts).
    * `plain`: a raster layer, so its pixels came from decoding that record.
@@ -12242,6 +12303,11 @@ function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number)
 /** A transform that leaves every pixel where it was. */
 function isIdentityTransform(t: DocTransform): boolean {
   return t.dx === 0 && t.dy === 0 && t.scale === 1 && t.rotation === 0 && (t.scaleY === undefined || t.scaleY === 1);
+}
+
+/** Panel borders keep a copy of the Millipen they are drawn with (R5). */
+function millipenCopy(): { brush: BrushSettings } {
+  return { brush: snapshotBrush(getPreset('manga-millipen')) };
 }
 
 /**

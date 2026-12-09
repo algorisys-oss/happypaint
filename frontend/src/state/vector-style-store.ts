@@ -1,6 +1,8 @@
 import { createStore } from 'solid-js/store';
 import type { PathSpec, PathStrokeStyle, StrokeCap, StrokeJoin } from '../engine/stroke/bezier-path';
 import { dashFor, type DashPreset } from '../engine/vector/vector-paths';
+import type { BrushSettings } from '../engine/brush/brush-presets';
+import { snapshotBrush } from '../engine/stroke/path-brush';
 
 /**
  * vector-style-store — how the Pen draws a new Shape path (the first step of
@@ -104,11 +106,14 @@ export function loadVectorStyle(patch: Partial<VectorStyle>): void {
  */
 export function strokeForNewPath(
   style: VectorStyle,
-  brush: { brushId: string; size: number; opacity: number; seed: number },
+  brush: { brushId: string; size: number; opacity: number; seed: number; settings?: BrushSettings },
   color: [number, number, number],
 ): PathStrokeStyle {
   if (style.stroke === 'brush') {
-    return { brushId: brush.brushId, size: brush.size, color, opacity: brush.opacity, seed: brush.seed };
+    // A copy of the brush as it is now (R5, engine/stroke/path-brush.ts): the
+    // path redraws with it whatever happens to the library or the presets.
+    const own = brush.settings ? { brush: snapshotBrush(brush.settings) } : {};
+    return { brushId: brush.brushId, size: brush.size, color, opacity: brush.opacity, seed: brush.seed, ...own };
   }
   const dash = dashFor(style.dash, style.width);
   return {

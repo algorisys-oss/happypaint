@@ -27,6 +27,7 @@ import { isSmartFilterKind } from '../../engine/layer';
 import { compositeToCanvas, createPathLayer, documentState } from '../../state/document-store';
 import { focusLines, speedLines } from '../../engine/stroke/speed-lines';
 import { brushState, effectiveBrush } from '../../state/brush-store';
+import { snapshotBrush } from '../../engine/stroke/path-brush';
 import { currentHex } from '../../state/color-store';
 import { hexToRgb01 } from '../../engine/color/color';
 import './adjustments.css';
@@ -1108,7 +1109,8 @@ function makeEffectLines(kind: 'focus' | 'speed'): void {
   if (!(w > 0) || !(h > 0)) return;
   const eb = effectiveBrush();
   const rgb = hexToRgb01(currentHex());
-  const stroke = { brushId: brushState.presetId, size: eb.size, color: rgb, opacity: 1 };
+  // A copy of the brush, so the lines redraw with it (R5, path-brush.ts).
+  const stroke = { brushId: brushState.presetId, size: eb.size, color: rgb, opacity: 1, brush: snapshotBrush(eb) };
   const seed = (Math.random() * 0xffffffff) >>> 0;
   const subpaths =
     kind === 'focus'

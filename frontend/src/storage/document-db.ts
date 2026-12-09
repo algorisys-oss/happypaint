@@ -246,6 +246,9 @@ export interface StoredDocMeta {
   artboards?: import('../engine/artboards').Artboard[];
   /** Symbol library (v0.228.7; engine/vector/symbol-library.ts); additive. */
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
+  /** Custom brush tips and grains the drawing's paths (and paper) use, so it
+   *  redraws the same where they are not installed (R5, v0.241.26). */
+  brushAssets?: StoredBrushAsset[];
   /**
    * The app version that first created the document (docs/file-format-spec.md
    * §4). Stamped by `putDocument` on a document's FIRST write and carried
@@ -299,6 +302,19 @@ export interface StoredDocReference {
   zoom: number;
   pos: { x: number; y: number };
   size: { w: number; h: number };
+}
+
+/**
+ * A custom brush tip or grain carried by a drawing (R5, v0.241.26;
+ * engine/stroke/path-brush.ts): its registry id and raw bytes — a tip is a
+ * square 8-bit coverage mask, a grain a square 8-bit height map.
+ */
+export interface StoredBrushAsset {
+  kind: 'tip' | 'grain';
+  id: string;
+  /** Grains: the name the picker shows. */
+  name?: string;
+  data: Blob;
 }
 
 /** A PSD-born document's original file shell (storage/psd/import.ts). */

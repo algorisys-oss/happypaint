@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.26',
+    date: '2026-12-10',
+    title: 'Paths keep their brush',
+    items: [
+      'A Pen path or shape you draw with one of your own brushes now uses that brush, and keeps it when you edit it. Before, it was drawn with the first built-in brush. Paths you drew before keep the look they have.',
+      'Each path keeps a copy of the brush it was drawn with, your tweaks included, so changing or deleting the brush later does not change the drawing.',
+      'A drawing carries the brush tips and grains its paths use, so it looks the same on another device or for someone without your brushes.',
+    ],
+  },
+  {
     version: '0.241.25',
     date: '2026-12-09',
     title: 'Older Photoshop drawings shrink too',

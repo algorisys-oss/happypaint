@@ -779,6 +779,35 @@ describe('generation 12 rules (docs/file-format-spec.md)', () => {
     expect(back.meta.psd?.compact).toBe(true);
   });
 
+  test('the custom brush tips and grains a drawing carries come back byte for byte (R5, v0.241.26)', async () => {
+    const tip = new Uint8Array(16 * 16).map((_, i) => (i * 7) & 0xff);
+    const grain = new Uint8Array(8 * 8).map((_, i) => 255 - i);
+    const blob = await encodeHappyPaint(
+      { ...meta(), brushAssets: [{ kind: 'tip', id: 'custom:b1', data: new Blob([tip]) }, { kind: 'grain', id: 'grain-x', name: 'Rough', data: new Blob([grain]) }] },
+      [leaf('a')], null, '0.0.0-test',
+    );
+    const { manifest } = await openUp(blob);
+    expect(manifest.doc.assets.map((a: { kind: string; id: string }) => [a.kind, a.id])).toEqual([['tip', 'custom:b1'], ['grain', 'grain-x']]);
+    expect(manifest.requires).toBeUndefined(); // additive: an older reader ignores them
+    const back = (await decodeHappyPaint(blob)).meta.brushAssets!;
+    expect(back.map((a) => [a.kind, a.id, a.name])).toEqual([['tip', 'custom:b1', undefined], ['grain', 'grain-x', 'Rough']]);
+    expect(new Uint8Array(await back[0].data.arrayBuffer())).toEqual(tip);
+    expect(new Uint8Array(await back[1].data.arrayBuffer())).toEqual(grain);
+  });
+
+  test('a damaged or malformed asset is dropped; the drawing still opens', async () => {
+    const blob = await encodeHappyPaint(
+      { ...meta(), brushAssets: [{ kind: 'tip', id: 'custom:b1', data: new Blob([new Uint8Array(16)]) }, { kind: 'grain', id: 'g', data: new Blob([new Uint8Array(16)]) }] },
+      [leaf('a')], null, '0.0.0-test',
+    );
+    const { manifest, chunks } = await openUp(blob);
+    const assets = manifest.doc.assets;
+    const damaged = { ...manifest, doc: { ...manifest.doc, assets: [{ ...assets[0], chunk: { ...assets[0].chunk, crc: (assets[0].chunk.crc + 1) >>> 0 } }, assets[1], { kind: 'font', id: 'f', chunk: assets[1].chunk }, { kind: 'tip', id: 42, chunk: assets[1].chunk }] } };
+    const back = await decodeHappyPaint(await sealV12(damaged, chunks));
+    expect(back.nodes[0].id).toBe('a');
+    expect(back.meta.brushAssets!.map((a) => a.id)).toEqual(['g']);
+  });
+
   test('PSD data kept in full lists nothing', async () => {
     const blob = await encodeHappyPaint(meta(), [leaf('full', { psd: { raw: new Blob(['r']) } })], null, '0.0.0-test');
     expect((await openUp(blob)).manifest.requires).toBeUndefined();

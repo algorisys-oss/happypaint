@@ -162,6 +162,8 @@ export interface HappyPaintMeta {
   artboards?: import('../engine/artboards').Artboard[];
   /** Symbol library (v0.228.7); additive JSON, no version bump. */
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
+  /** Custom brush tips and grains the drawing uses (R5, v0.241.26). */
+  brushAssets?: import('./document-db').StoredBrushAsset[];
   /** PSD-born document: the original file shell (docs/psd-parity-spec.md). */
   psd?: StoredPsdDoc;
   /** App version that first created the document (spec §4); absent = unknown. */
@@ -292,6 +294,9 @@ interface Manifest {
     artboards?: import('../engine/artboards').Artboard[];
     /** Symbol library (v0.228.7); additive JSON. */
     symbols?: import('../engine/vector/symbol-library').SymbolDef[];
+    /** Custom brush tips and grains, one chunk each (R5, v0.241.26; additive:
+     *  an older reader ignores them and its paths redraw as they did there). */
+    assets?: { kind: 'tip' | 'grain'; id: string; name?: string; chunk: ManifestChunk }[];
     /** PSD-born document: its original file shell as a chunk (additive). */
     psd?: { chunk: ManifestChunk; layersIn: StoredPsdDoc['layersIn']; layerCount?: number; layerTrailing?: number; compact?: true };
     /** Decode conventions (spec §4; generation 12+). Absent = the 1.0 values. */
@@ -467,6 +472,9 @@ export async function encodeHappyPaint(
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
       dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols,
+      ...(meta.brushAssets?.length
+        ? { assets: meta.brushAssets.map((a) => ({ kind: a.kind, id: a.id, ...(a.name ? { name: a.name } : {}), chunk: push(a.data) })) }
+        : {}),
       ...(meta.psd
         ? { psd: { chunk: push(meta.psd.shell), layersIn: meta.psd.layersIn, layerCount: meta.psd.layerCount, layerTrailing: meta.psd.layerTrailing, ...(meta.psd.compact ? { compact: true as const } : {}) } }
         : {}),
@@ -638,6 +646,17 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   const slice = (c: ManifestChunk | undefined, type: string): Blob | null =>
     !c ? null : isBad(c) ? new Blob([], { type }) : file.slice(base + c.offset, base + c.offset + c.len, type);
 
+  /** The drawing's custom brush tips and grains; a malformed or damaged one is
+   *  dropped (its paths then redraw as they would where it is not installed). */
+  const readAssets = (list: unknown[]): import('./document-db').StoredBrushAsset[] =>
+    list.flatMap((a) => {
+      const x = a as { kind?: unknown; id?: unknown; name?: unknown; chunk?: ManifestChunk };
+      if ((x.kind !== 'tip' && x.kind !== 'grain') || typeof x.id !== 'string' || !x.id || x.id.length > 200 || !x.chunk || isBad(x.chunk)) return [];
+      const data = slice(x.chunk, 'application/octet-stream');
+      if (!data) return [];
+      return [{ kind: x.kind, id: x.id, ...(typeof x.name === 'string' ? { name: x.name.slice(0, 200) } : {}), data }];
+    });
+
   const psdFromManifest = (n: ManifestNode): { psd?: PsdLayerRaw } => {
     // A damaged PSD record is dropped: PSD export falls back to mapping the layer.
     const raw = n.psd && !isBad(n.psd.chunk) && slice(n.psd.chunk, 'application/octet-stream');
@@ -686,6 +705,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
       dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined,
+      ...(Array.isArray(d.assets) ? { brushAssets: readAssets(d.assets) } : {}),
       ...(d.psd && !isBad(d.psd.chunk)
         ? { psd: { shell: slice(d.psd.chunk, 'application/octet-stream')!, layersIn: d.psd.layersIn, layerCount: d.psd.layerCount, layerTrailing: d.psd.layerTrailing, ...(d.psd.compact === true ? { compact: true as const } : {}) } }
         : {}),
@@ -711,7 +731,11 @@ const chunkKey = (c: ManifestChunk) => `${c.offset}:${c.len}`;
  * already passed the shape checks (checkNodes / checkRef).
  */
 async function damagedChunks(file: Blob, base: number, chunkBytes: number, manifest: Manifest, checksums: boolean): Promise<Set<string>> {
-  const refs: unknown[] = [manifest.thumbnail, manifest.doc.psd?.chunk];
+  const refs: unknown[] = [
+    manifest.thumbnail,
+    manifest.doc.psd?.chunk,
+    ...(Array.isArray(manifest.doc.assets) ? manifest.doc.assets.map((a) => (a as { chunk?: unknown } | null)?.chunk) : []),
+  ];
   const stack: ManifestNode[] = [...manifest.nodes];
   while (stack.length) {
     const n = stack.pop()!;
