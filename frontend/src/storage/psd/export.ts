@@ -12,9 +12,10 @@ import { stylesToPsd } from '../psd-effects';
 import { mappedSigOf } from '../../engine/psd-meta';
 import { agLayerOf, readResources, writeBlock, writeResource } from './blocks';
 import { Writer } from './bytes';
-import { Compression, encodeRle } from './compression';
+import { Compression } from './compression';
 import { colorChannels, encodeChannels, encodeMaskChannel, mergedPlanes } from './channels';
 import { recordsFromBlob } from './layer-raw';
+import { refillSlim, rleImage, rleMerged, rleRecord } from './slim';
 import { ColorMode, type ImageResource, type LayerRecord, type PsdFile, type TaggedBlock } from './model';
 import { readPsdFile } from './read';
 import { writePsdFile } from './write';
@@ -208,6 +209,28 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
   const toRgb = file.header.mode === ColorMode.Indexed || file.header.mode === ColorMode.Bitmap;
   const enc: PsdFile = toRgb ? { ...file, header: { ...file.header, mode: ColorMode.RGB, depth: 8 } } : file;
   const psb = file.header.version === 2 || W > 30000 || H > 30000;
+  // The depth the kept records were stored at (the header may change below).
+  const srcDepth = file.header.depth;
+  /** A slim record's colour + alpha, rebuilt from the layer's pixels over its bounds (slim.ts). */
+  const slimChannels = async (rec: LayerRecord, n: FileLayerData) => {
+    const w = rec.right - rec.left;
+    const h = rec.bottom - rec.top;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    if (n.png && n.bbox) {
+      const img = await input.decodePng(n.png);
+      for (let y = 0; y < img.height; y++) {
+        const sy = n.bbox.y + y - rec.top;
+        if (sy < 0 || sy >= h) continue;
+        for (let x = 0; x < img.width; x++) {
+          const sx = n.bbox.x + x - rec.left;
+          if (sx < 0 || sx >= w) continue;
+          const si = (y * img.width + x) * 4;
+          rgba.set(img.data.subarray(si, si + 4), (sy * w + sx) * 4);
+        }
+      }
+    }
+    return encodeChannels(enc, rgba, w, h);
+  };
 
   const records: LayerRecord[] = [];
   // Still exactly the file that was opened? Then its merged image, thumbnail
@@ -234,7 +257,7 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
     if (!raw || !n.psdPixelsUnchanged || !n.psdMaskUnchanged || mappedChanged) pristine = false;
     let rec: LayerRecord;
     if (raw && n.psdPixelsUnchanged) {
-      rec = raw;
+      rec = n.psd?.slim ? refillSlim(raw, await slimChannels(raw, n)) : raw;
     } else {
       rec = raw ?? emptyRecord();
       // Its old content no longer matches its pixels.
@@ -315,7 +338,7 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
     if (patchProps(rec, n, ctx, false)) pristine = false;
     if (mappedChanged) writeMapped(rec, n, ctx);
     dropDuplicateId(rec);
-    records.push(rec);
+    records.push(await rleRecord(rec, srcDepth, psb));
   };
 
   const emitGroup = async (n: FileLayerData) => {
@@ -333,7 +356,7 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
       folder.name = pascalName(n.name);
       setBlock(folder, 'luni', writeBlock('luni', { name: n.name }, ctx));
     }
-    records.push(end);
+    records.push(await rleRecord(end, srcDepth, psb));
     for (const c of n.children ?? []) await emit(c);
     if (patchProps(folder, n, ctx, true)) pristine = false;
     // The section divider carries the group's open state and blend mode.
@@ -353,7 +376,7 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
       writeMapped(folder, n, ctx);
     }
     dropDuplicateId(folder);
-    records.push(folder);
+    records.push(await rleRecord(folder, srcDepth, psb));
   };
 
   const emit = (n: FileLayerData): Promise<void> => (n.children ? emitGroup(n) : emitLayer(n));
@@ -365,6 +388,8 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
   if (pristine || (mergedOnly && records.length === 0 && original.width === W && original.height === H)) {
     // Untouched: the original merged image, header and count; only the
     // resources the artist can change (resolution, guides) are refreshed.
+    // A merged image stored compactly goes back to RLE (slim.ts).
+    file.merged = (await rleMerged(file)).merged;
     const info = records.length
       ? { count: originalCount, layers: records, trailing: new Uint8Array(input.psd?.layerTrailing ?? 0) }
       : null;
@@ -415,18 +440,7 @@ export async function exportPsd(input: PsdExportInput): Promise<Blob> {
   const rowBytes = W * (depth / 8);
   if (depth === 8) {
     // RLE: one table for every channel, then every channel's rows.
-    const tables: Uint8Array[] = [];
-    const datas: Uint8Array[] = [];
-    for (const p of out) {
-      const enc = encodeRle(p, H, rowBytes, psb);
-      const t = H * (psb ? 4 : 2);
-      tables.push(enc.subarray(0, t));
-      datas.push(enc.subarray(t));
-    }
-    const w = new Writer();
-    tables.forEach((t) => w.bytes(t));
-    datas.forEach((d) => w.bytes(d));
-    file.merged = { compression: Compression.Rle, data: w.result() };
+    file.merged = { compression: Compression.Rle, data: rleImage(out, H, rowBytes, psb) };
   } else {
     const w = new Writer();
     out.forEach((p) => w.bytes(p));

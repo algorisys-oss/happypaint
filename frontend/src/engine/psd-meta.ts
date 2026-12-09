@@ -24,6 +24,17 @@ export interface PsdLayerRaw {
   maskSig?: string;
   /** What our mappers made of its styles / adjustment / fill at import. */
   mappedSig?: string;
+  /**
+   * Stored compactly (v0.241.24, storage/psd/slim.ts): 8-bit channels may be
+   * ZIP with prediction, which export turns back into RLE. Files that carry
+   * one list `psd-compact` in `requires`.
+   */
+  compact?: true;
+  /**
+   * The record's colour + alpha data was dropped because the layer's own
+   * pixels hold it exactly; export rebuilds it from them (slim.ts).
+   */
+  slim?: true;
 }
 
 export interface PsdNodeMeta {

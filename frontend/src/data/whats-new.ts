@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.24',
+    date: '2026-12-09',
+    title: 'Smaller drawings from Photoshop files',
+    items: [
+      'A PSD you open now takes far less space: a 127 MB PSD that used to become a 160 MB drawing is now 71 MB. Nothing is lost — layers you don’t paint on still go back to Photoshop with the same pixels, text, smart objects and effects.',
+      'Image ▸ Remove Photoshop data… frees the rest for a drawing that won’t go back to Photoshop, and Settings ▸ Documents ▸ Keep Photoshop data turns it off for every PSD you open.',
+    ],
+  },
+  {
     version: '0.241.23',
     date: '2026-12-09',
     title: 'Drawings are safe from older versions',

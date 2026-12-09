@@ -11939,6 +11939,38 @@ export class PaintEngine {
     return this.readLayerRegion({ framebuffer } as Layer, { x: 0, y: 0, width: w, height: h });
   }
 
+  /** Bytes of Photoshop data the layers and groups carry (psd-meta.ts). */
+  psdDataBytes(): number {
+    let bytes = 0;
+    this.forEachPsdNode((n) => (bytes += n.psd!.raw.size));
+    return bytes;
+  }
+
+  /**
+   * Drop every layer's and group's Photoshop data (Image ▸ Remove Photoshop
+   * data, v0.241.24); returns the bytes freed. Pixels and everything else stay;
+   * PSD export then writes these layers as a new file would. The next save
+   * stores the nodes without it (each save re-reads `psd` from the layers).
+   */
+  dropPsdData(): number {
+    let bytes = 0;
+    this.forEachPsdNode((n) => {
+      bytes += n.psd!.raw.size;
+      delete n.psd;
+    });
+    return bytes;
+  }
+
+  private forEachPsdNode(fn: (n: LayerNode) => void): void {
+    const walk = (nodes: LayerNode[]) => {
+      for (const n of nodes) {
+        if (n.psd) fn(n);
+        if (isGroup(n)) walk(n.children);
+      }
+    };
+    walk(this.doc.layers);
+  }
+
   /** A layer's (or its mask's) pixels as saved, hashed — see psd-meta.ts. */
   private psdSig(layer: Layer, mask = false): string {
     const raw = this.readLayerRegion(layer, this.fullRect(), mask);

@@ -13,6 +13,7 @@ import type { StoredOverflow } from '../engine/layer-overflow';
 import { animMetaOf } from '../engine/animation-meta';
 import { labelMetaOf } from '../engine/label-meta';
 import type { PsdLayerRaw } from '../engine/psd-meta';
+import { parseVersion } from '../utils/app-version';
 import { panelMetaOf, type PanelSpec } from '../engine/panel/panel-meta';
 import { DEFAULT_DPI, type StoredAnimation, type StoredGuides, type StoredPsdDoc } from './document-db';
 import { FLOAT_TILE_MIME } from './tile-float';
@@ -78,16 +79,28 @@ const HEAD_CRC_AT = 16;
 const MAX_HEADER_BYTES = 65_536;
 /**
  * Features this reader understands beyond the generation-12 baseline. A file
- * whose `requires` names anything else is refused by name (spec §2). Empty at
- * 1.0: everything 1.0 reads is the baseline and is never listed.
+ * whose `requires` names anything else is refused by name (spec §2), and a
+ * writer lists one only when the file uses it. Each maps to the first app
+ * version that reads it (the file's `minApp`).
+ * - `psd-compact` (v0.241.24): PSD records and shell stored compactly
+ *   (storage/psd/slim.ts) — a record may lack its colour data (`slim`) or hold
+ *   8-bit channels as ZIP. An older reader would export a broken PSD from it.
  */
-const KNOWN_FEATURES: ReadonlySet<string> = new Set<string>();
+const FEATURE_MIN_APP: Readonly<Record<string, string>> = { 'psd-compact': '0.241.24' };
+const KNOWN_FEATURES: ReadonlySet<string> = new Set<string>(Object.keys(FEATURE_MIN_APP));
 /**
  * The decode constants this reader implements, written into every file so a
  * later reader with different ones can tell (spec §4, review R6).
  */
 const PIXEL_CONVENTIONS = { tileSize: 256, png: 'straight', float: 'premultiplied-linear', reliefRange: 16 } as const;
 const COLOR_SPACES: readonly string[] = ['srgb', 'display-p3'];
+
+/** Order `major.minor.patch` strings numerically (unparsable first). */
+function compareVersions(a: string, b: string): number {
+  const x = parseVersion(a) ?? [-1, -1, -1];
+  const y = parseVersion(b) ?? [-1, -1, -1];
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+}
 const DEPTHS: readonly string[] = ['8-bit', '16-bit-float', '32-bit-float'];
 /** A stored `fmt` as a float tile format; anything else is a broken file. */
 function floatFmtOf(fmt: unknown): 'f16' | 'f32' | undefined {
@@ -172,6 +185,9 @@ interface ManifestPsd {
   pixelSig?: string;
   maskSig?: string;
   mappedSig?: string;
+  /** Stored compactly / colour data dropped (engine/psd-meta.ts); needs `psd-compact`. */
+  compact?: true;
+  slim?: true;
 }
 
 interface ManifestNode {
@@ -277,7 +293,7 @@ interface Manifest {
     /** Symbol library (v0.228.7); additive JSON. */
     symbols?: import('../engine/vector/symbol-library').SymbolDef[];
     /** PSD-born document: its original file shell as a chunk (additive). */
-    psd?: { chunk: ManifestChunk; layersIn: StoredPsdDoc['layersIn']; layerCount?: number; layerTrailing?: number };
+    psd?: { chunk: ManifestChunk; layersIn: StoredPsdDoc['layersIn']; layerCount?: number; layerTrailing?: number; compact?: true };
     /** Decode conventions (spec §4; generation 12+). Absent = the 1.0 values. */
     pixels?: { tileSize: number; png: string; float: string; reliefRange: number };
     /** App version that first created the document; absent = unknown. */
@@ -399,10 +415,13 @@ export async function encodeHappyPaint(
   };
 
   const thumb = thumbnail ? push(thumbnail) : undefined;
-  const psdToManifest = (n: FileLayerData): { psd?: ManifestPsd } =>
-    n.psd
-      ? { psd: { chunk: push(n.psd.raw), pixelSig: n.psd.pixelSig, maskSig: n.psd.maskSig, mappedSig: n.psd.mappedSig } }
+  const requires = new Set<string>();
+  const psdToManifest = (n: FileLayerData): { psd?: ManifestPsd } => {
+    if (n.psd?.compact) requires.add('psd-compact');
+    return n.psd
+      ? { psd: { chunk: push(n.psd.raw), pixelSig: n.psd.pixelSig, maskSig: n.psd.maskSig, mappedSig: n.psd.mappedSig, ...(n.psd.compact ? { compact: true as const } : {}), ...(n.psd.slim ? { slim: true as const } : {}) } }
       : {};
+  };
 
   const toManifestNode = (n: FileLayerData): ManifestNode => {
     if (n.children) {
@@ -449,7 +468,7 @@ export async function encodeHappyPaint(
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
       dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols,
       ...(meta.psd
-        ? { psd: { chunk: push(meta.psd.shell), layersIn: meta.psd.layersIn, layerCount: meta.psd.layerCount, layerTrailing: meta.psd.layerTrailing } }
+        ? { psd: { chunk: push(meta.psd.shell), layersIn: meta.psd.layersIn, layerCount: meta.psd.layerCount, layerTrailing: meta.psd.layerTrailing, ...(meta.psd.compact ? { compact: true as const } : {}) } }
         : {}),
       pixels: { ...PIXEL_CONVENTIONS },
       ...(meta.createdWith ? { createdWith: meta.createdWith } : {}),
@@ -458,6 +477,11 @@ export async function encodeHappyPaint(
     thumbnail: thumb,
     nodes: nodes.map(toManifestNode),
   };
+  if (meta.psd?.compact) requires.add('psd-compact');
+  if (requires.size) {
+    manifest.requires = [...requires].sort();
+    manifest.minApp = manifest.requires.map((f) => FEATURE_MIN_APP[f]).sort(compareVersions).at(-1);
+  }
 
   // A deduplicated chunk has one ref object shared by every user, so each is
   // checksummed once.
@@ -617,7 +641,9 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   const psdFromManifest = (n: ManifestNode): { psd?: PsdLayerRaw } => {
     // A damaged PSD record is dropped: PSD export falls back to mapping the layer.
     const raw = n.psd && !isBad(n.psd.chunk) && slice(n.psd.chunk, 'application/octet-stream');
-    return n.psd && raw ? { psd: { raw, pixelSig: n.psd.pixelSig, maskSig: n.psd.maskSig, mappedSig: n.psd.mappedSig } } : {};
+    return n.psd && raw
+      ? { psd: { raw, pixelSig: n.psd.pixelSig, maskSig: n.psd.maskSig, mappedSig: n.psd.mappedSig, ...(n.psd.compact === true ? { compact: true as const } : {}), ...(n.psd.slim === true ? { slim: true as const } : {}) } }
+      : {};
   };
   const toDecoded = (n: ManifestNode): DecodedNode => {
     if (n.children) {
@@ -661,7 +687,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: d.id, name: d.name, width: d.width, height: d.height,
       dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined,
       ...(d.psd && !isBad(d.psd.chunk)
-        ? { psd: { shell: slice(d.psd.chunk, 'application/octet-stream')!, layersIn: d.psd.layersIn, layerCount: d.psd.layerCount, layerTrailing: d.psd.layerTrailing } }
+        ? { psd: { shell: slice(d.psd.chunk, 'application/octet-stream')!, layersIn: d.psd.layersIn, layerCount: d.psd.layerCount, layerTrailing: d.psd.layerTrailing, ...(d.psd.compact === true ? { compact: true as const } : {}) } }
         : {}),
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
       ...(typeof d.createdWith === 'string' ? { createdWith: d.createdWith.slice(0, 40) } : {}),

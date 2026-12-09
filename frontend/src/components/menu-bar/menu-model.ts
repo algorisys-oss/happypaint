@@ -94,6 +94,7 @@ import { isLicenceOpen, openLicence } from '../licence-dialog/licence-dialog';
 import { openWhatsNew } from '../whats-new-dialog/whats-new-dialog';
 import { startTour } from '../onboarding-tour/onboarding-tour';
 import { viewportState } from '../../state/viewport-store';
+import { removePhotoshopData } from '../../state/psd-data-action';
 import {
   addGradientFillLayer,
   addPatternFillLayer,
@@ -397,6 +398,8 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       SEP,
       item('Merge visible to a new layer', () => void stampVisible(), { shortcut: key('ctrl+shift+alt+e') }),
       item('Flatten image', () => void flattenImage()),
+      SEP,
+      item('Remove Photoshop data…', () => void removePhotoshopData()),
     ],
   };
 

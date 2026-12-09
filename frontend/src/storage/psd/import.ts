@@ -9,13 +9,14 @@ import { agLayerOf, readResources } from './blocks';
 import { toBlendMode } from 'ag-psd/dist-es/helpers';
 import { colorChannels, decodeLayer, decodeMask, decodeMerged } from './channels';
 import { encodeRecords } from './layer-raw';
+import { canSlim, compactMerged, compactRecord, slimRecord, type Zip } from './slim';
 import { ColorMode, type LayerRecord, type PsdFile } from './model';
 import { readPsdFile } from './read';
 import { writePsdFile } from './write';
 import { guidesFromPsd } from '../psd-file';
 import { packTile, TILE_SIZE } from '../../engine/history/tile-grid';
 import { mapPool } from '../../utils/map-pool';
-import { encodePngPooled } from '../../utils/png-pool';
+import { deflatePooled, encodePngPooled } from '../../utils/png-pool';
 
 /**
  * import — a PSD / PSB as our stored layer tree (docs/psd-parity-spec.md,
@@ -36,11 +37,20 @@ export interface PsdImport {
   bitDepth: number;
   layers: StoredNode[];
   guides?: { id: string; x: number; y: number; angle: number }[];
-  /** The original file around its layers, for export. */
-  psd: StoredPsdDoc;
+  /** The original file around its layers, for export (absent with keep 'none'). */
+  psd?: StoredPsdDoc;
   /** Things the artist should know, for one notice after opening. */
   notices: string[];
 }
+
+/**
+ * How much of the PSD's own data a drawing keeps (v0.241.24):
+ * - `compact` (default): all of it, stored losslessly smaller (slim.ts);
+ * - `full`: all of it as the file had it (drawings imported before v0.241.24);
+ * - `none`: none — the drawing is plain happypaint, and PSD export writes it
+ *   as a new file (Settings ▸ "Keep Photoshop data", off).
+ */
+export type PsdKeep = 'compact' | 'full' | 'none';
 
 export type ToPng = (rgba: Uint8ClampedArray, width: number, height: number) => Promise<Blob>;
 
@@ -147,6 +157,9 @@ export async function importPsd(
   toPng: ToPng = canvasPng,
   /** Called as each layer is done (a big file takes seconds). */
   onProgress?: (done: number, total: number) => void,
+  keep: PsdKeep = 'compact',
+  /** Deflate for compacting: the worker pool (in place where there are no workers). */
+  zip: Zip = deflatePooled,
 ): Promise<PsdImport> {
   const file = readPsdFile(buffer);
   const { width: w, height: h, mode, depth, version } = file.header;
@@ -166,6 +179,25 @@ export async function importPsd(
   const block = file.globalBlocks.find((b) => b.layerInfo && b.layerInfo.layers.length);
   const records: LayerRecord[] = file.layerInfo?.layers.length ? file.layerInfo.layers : (block?.layerInfo?.layers ?? []);
   const layersIn: StoredPsdDoc['layersIn'] = file.layerInfo?.layers.length ? 'main' : ((block?.key as StoredPsdDoc['layersIn']) ?? 'main');
+  // The merged image is the biggest single deflate: it runs alongside the
+  // layers rather than after them. (Awaited at the end; the catch only keeps a
+  // failure from being reported twice if the import stops before that.)
+  const mergedCompaction = keep === 'compact' ? compactMerged(file, zip) : null;
+  mergedCompaction?.catch(() => {});
+  /** Layer records still compacting (see layerNode). */
+  const pendingRecords: Promise<void>[] = [];
+
+  /** A layer's record as `keep` stores it. `rgba` = its decoded pixels, when it has them. */
+  const keptRecord = async (rec: LayerRecord, rgba: Uint8ClampedArray | null): Promise<StoredNode['psd']> => {
+    if (keep === 'full' || depth !== 8) return { raw: new Blob([encodeRecords([rec], psb) as Uint8Array<ArrayBuffer>]) };
+    const slim = canSlim(file, rec, rgba);
+    const kept = slim ? slimRecord(rec) : await compactRecord(rec, psb, zip);
+    return {
+      raw: new Blob([encodeRecords([kept], psb) as Uint8Array<ArrayBuffer>]),
+      compact: true,
+      ...(slim ? { slim: true as const } : {}),
+    };
+  };
 
   const layerNode = async (rec: LayerRecord, ag: AgLayer): Promise<StoredNode> => {
     const styles = psdToStyles(ag.effects, ag.fillOpacity, ctx, light);
@@ -205,12 +237,14 @@ export async function importPsd(
         : ag.adjustment
           ? adjustmentFromPsd(ag.adjustment)
           : null;
+    let pixels: Uint8ClampedArray | null = null;
     if (live) {
       node.adjustmentKind = live.kind;
       node.adjustmentParams = live.params;
     } else {
       if (ag.adjustment) shownAsPixels.add('some adjustment layers');
       const img = await decodeLayer(file, rec);
+      pixels = img?.data ?? null;
       if (img) node.tiles = await layerTiles(img.data, img.width, img.height, rec.left, rec.top, w, h, toPng);
     }
     const mask = await decodeMask(file, rec);
@@ -234,7 +268,16 @@ export async function importPsd(
       const bif = readBlendIf(rec.blendRanges);
       if (bif) node.blendIf = bif;
     }
-    node.psd = { raw: new Blob([encodeRecords([rec], psb) as Uint8Array<ArrayBuffer>]) };
+    // Compacting deflates in workers: started here, awaited at the end, so the
+    // next layers decode and tile meanwhile. (The slim check runs now, before
+    // the first await, while `pixels` is this layer's.)
+    if (keep !== 'none') {
+      const done = keptRecord(rec, pixels).then((p) => {
+        node.psd = p;
+      });
+      done.catch(() => {}); // reported once, by the Promise.all below
+      pendingRecords.push(done);
+    }
     return node;
   };
 
@@ -264,13 +307,14 @@ export async function importPsd(
         ...(ag.layerColor && ag.layerColor !== 'none' ? { colorLabel: ag.layerColor } : {}),
         ...(type === SECTION_CLOSED ? { collapsed: true } : {}),
         ...(ag.protected?.composite ? { locked: true } : {}),
-        psd: { raw: new Blob([encodeRecords(frame.end ? [frame.end, rec] : [rec], psb) as Uint8Array<ArrayBuffer>]) },
+        ...(keep !== 'none' ? { psd: { raw: new Blob([encodeRecords(frame.end ? [frame.end, rec] : [rec], psb) as Uint8Array<ArrayBuffer>]) } } : {}),
       };
       stack[stack.length - 1].children.push(group);
       continue;
     }
     stack[stack.length - 1].children.push(await layerNode(rec, ag));
   }
+  await Promise.all(pendingRecords);
   // Unbalanced markers: fold any open frame into its parent rather than lose it.
   while (stack.length > 1) {
     const frame = stack.pop()!;
@@ -292,19 +336,27 @@ export async function importPsd(
         png: await toPng(merged.data, w, h),
         // An empty record = "this is the file's merged image": exported
         // untouched, the file stays flattened and keeps its own pixels.
-        psd: { raw: new Blob([]) },
+        ...(keep !== 'none' ? { psd: { raw: new Blob([]) } } : {}),
       });
     }
   }
 
-  if (mode !== ColorMode.RGB) {
+  if (keep === 'none') {
+    // Nothing goes back to Photoshop as it came, so the notices below that
+    // promise it would be wrong; one line says what happens instead.
+    if (mode !== ColorMode.RGB || depth > 8 || shownAsPixels.size) {
+      notices.add(
+        'Photoshop data isn’t kept (Settings ▸ Keep Photoshop data is off). This drawing opens as plain happypaint layers; exporting it as PSD writes them as a new 8-bit RGB file.',
+      );
+    }
+  } else if (mode !== ColorMode.RGB) {
     const label = ({ [ColorMode.CMYK]: 'CMYK', [ColorMode.Lab]: 'Lab', [ColorMode.Grayscale]: 'Grayscale', [ColorMode.Indexed]: 'Indexed colour', [ColorMode.Duotone]: 'Duotone', [ColorMode.Bitmap]: 'Bitmap', [ColorMode.Multichannel]: 'Multichannel' } as Record<number, string>)[mode] ?? 'non-RGB';
     notices.add(
       `This is ${/^[AEIOU]/.test(label) ? 'an' : 'a'} ${label} file. HappyPaint shows and paints it in RGB; exporting as PSD writes ${label === 'Indexed colour' || label === 'Bitmap' ? 'RGB' : label} again, and layers you haven't painted on keep their original values.`,
     );
   }
-  if (depth > 8) notices.add(`This is a ${depth}-bit file. Layers you haven't painted on keep their full ${depth}-bit values when you export it as PSD.`);
-  if (shownAsPixels.size) {
+  if (keep !== 'none' && depth > 8) notices.add(`This is a ${depth}-bit file. Layers you haven't painted on keep their full ${depth}-bit values when you export it as PSD.`);
+  if (keep !== 'none' && shownAsPixels.size) {
     notices.add(
       `Some layers (${[...shownAsPixels].join(', ')}) show as Photoshop rendered them and can't be edited here yet. They go back to Photoshop unchanged — unless you paint on one, which turns that layer into pixels.`,
     );
@@ -323,13 +375,24 @@ export async function importPsd(
     bitDepth: depth,
     layers,
     ...(guides.length ? { guides } : {}),
-    psd: {
-      shell: new Blob([shellOf(file, layersIn) as Uint8Array<ArrayBuffer>]),
-      layersIn,
-      layerCount: (file.layerInfo ?? block?.layerInfo)?.count ?? 0,
-      layerTrailing: (file.layerInfo ?? block?.layerInfo)?.trailing?.byteLength ?? 0,
-    },
+    ...(keep !== 'none' ? { psd: await keptShell(file, layersIn, block, mergedCompaction) } : {}),
     notices: [...notices],
+  };
+}
+
+async function keptShell(
+  file: PsdFile,
+  layersIn: StoredPsdDoc['layersIn'],
+  block: PsdFile['globalBlocks'][number] | undefined,
+  compacted: Promise<PsdFile> | null,
+): Promise<StoredPsdDoc> {
+  const shell = compacted ? await compacted : file;
+  return {
+    shell: new Blob([shellOf(shell, layersIn) as Uint8Array<ArrayBuffer>]),
+    layersIn,
+    layerCount: (file.layerInfo ?? block?.layerInfo)?.count ?? 0,
+    layerTrailing: (file.layerInfo ?? block?.layerInfo)?.trailing?.byteLength ?? 0,
+    ...(shell !== file ? { compact: true as const } : {}),
   };
 }
 

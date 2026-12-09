@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.24](0.241.24.md) — PSD data stored compactly and losslessly; Remove Photoshop data; Keep Photoshop data setting
 - [0.241.23](0.241.23.md) — An older version never saves over a newer one's drawing (`writtenBy`, R2)
 - [0.241.22](0.241.22.md) — The 1.0 file format: generation-12 header, `requires` list, cut-short files salvaged
 - [0.241.21](0.241.21.md) — A tab recovers from a failed page load more than once; browser suite hardened against network churn

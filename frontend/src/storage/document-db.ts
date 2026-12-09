@@ -312,6 +312,8 @@ export interface StoredPsdDoc {
   layerCount?: number;
   /** Padding bytes after the layer section's channel data, as the file had them. */
   layerTrailing?: number;
+  /** The shell's merged image may be ZIP with prediction (storage/psd/slim.ts). */
+  compact?: true;
 }
 
 export interface StoredDocData {
@@ -548,6 +550,30 @@ export async function updateDocumentPaper(
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB paper write failed'));
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB paper write aborted'));
   });
+}
+
+/**
+ * Drop a PSD-born document's original file shell (Image ▸ Remove Photoshop
+ * data); resolves to the bytes freed. Meta only: the layers' records go with
+ * the next full save, which no longer carries the shell forward.
+ */
+export async function clearDocumentPsd(id: string): Promise<number> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const store = tx.objectStore(META);
+  const meta = await requestAsPromise(store.get(id) as IDBRequest<StoredDocMeta | undefined>);
+  const freed = meta?.psd?.shell.size ?? 0;
+  if (meta?.psd) {
+    const rest = { ...meta };
+    delete rest.psd;
+    store.put(rest);
+  }
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB psd clear failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB psd clear aborted'));
+  });
+  return freed;
 }
 
 /** Update just a document's DPI (print-resolution metadata; pixels untouched). */

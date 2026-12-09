@@ -27,6 +27,7 @@ import {
   setKeybinding,
   setAutosave,
   setCompactLayers,
+  setKeepPsdData,
   setDocumentTabs,
   setSideSliders,
   setUiScale,
@@ -249,6 +250,29 @@ const SettingsDialog: Component = () => {
                   onChange={(e) => setCompactLayers(e.currentTarget.checked)}
                 />
                 <span>{settingsState.compactLayers ? 'On' : 'Off'}</span>
+              </label>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Keep Photoshop data
+              <span class="settings__sublabel">
+                When you open a PSD, keep Photoshop’s own data for each layer (text, smart
+                objects, effects, 16-bit values), stored compactly, so layers you don’t paint
+                on go back to Photoshop exactly as they came. Turn off if you won’t take the
+                drawing back to Photoshop: it opens as plain layers and takes less space, and
+                exporting it as PSD writes a new file. Applies to PSDs you open from now on;
+                Image ▸ Remove Photoshop data does it for one drawing.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.keepPsdData}
+                  onChange={(e) => setKeepPsdData(e.currentTarget.checked)}
+                />
+                <span>{settingsState.keepPsdData ? 'On' : 'Off'}</span>
               </label>
             </div>
           </div>

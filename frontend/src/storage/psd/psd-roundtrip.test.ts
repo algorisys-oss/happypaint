@@ -130,7 +130,7 @@ describe('import → export', () => {
 
   test('an untouched document exports as the very same file', async () => {
     const bytes = sample();
-    const imp = await importPsd(bytes, 'sample', toPng);
+    const imp = await importPsd(bytes, 'sample', toPng, undefined, 'full');
     const out = await exportPsd({
       width: imp.width, height: imp.height, dpi: imp.dpi,
       nodes: imp.layers.map((n) => asFile(n)), composite: null, psd: imp.psd, decodePng,
@@ -140,7 +140,7 @@ describe('import → export', () => {
 
   test('a renamed, re-blended layer keeps its pixels and changes only what changed', async () => {
     const bytes = sample();
-    const imp = await importPsd(bytes, 'sample', toPng);
+    const imp = await importPsd(bytes, 'sample', toPng, undefined, 'full');
     const nodes = imp.layers.map((n) => asFile(n));
     const red = nodes[1].children![0];
     red.name = 'Crimson';
@@ -206,7 +206,7 @@ describe('Color Lookup (phase 3d)', () => {
 
   test('comes in live with its table, and an untouched file exports byte-identical (profile and all)', async () => {
     const bytes = withLookup();
-    const imp = await importPsd(bytes, 'lut', toPng);
+    const imp = await importPsd(bytes, 'lut', toPng, undefined, 'full');
     const node = imp.layers[1];
     expect(node.adjustmentKind).toBe('color-lookup');
     expect(node.adjustmentParams?.lut?.text).toBe(swapCube());
@@ -254,7 +254,7 @@ describe('mask density / feather and Blend If (phase 3e)', () => {
 
   test('they come in as the layer’s look, and an untouched file exports byte-identical', async () => {
     const bytes = looked();
-    const imp = await importPsd(bytes, 'look', toPng);
+    const imp = await importPsd(bytes, 'look', toPng, undefined, 'full');
     const n = imp.layers[1];
     expect(n.maskDensity).toBeCloseTo(0.6, 2);
     expect(n.maskFeather).toBe(4);
@@ -268,7 +268,7 @@ describe('mask density / feather and Blend If (phase 3e)', () => {
 
   test('an edit is written back; the pixels, the mask and the rest of the record stay', async () => {
     const bytes = looked();
-    const imp = await importPsd(bytes, 'look', toPng);
+    const imp = await importPsd(bytes, 'look', toPng, undefined, 'full');
     const nodes = imp.layers.map((x) => asFile(x));
     nodes[1].maskDensity = 0.25;
     nodes[1].maskFeather = undefined;
@@ -306,7 +306,7 @@ describe('vector masks (phase 3e)', () => {
 
   test('comes in live as paths; an untouched file exports byte-identical', async () => {
     const bytes = masked();
-    const imp = await importPsd(bytes, 'vm', toPng);
+    const imp = await importPsd(bytes, 'vm', toPng, undefined, 'full');
     const vm = imp.layers[1].vectorMask!;
     expect(vm.paths).toHaveLength(1);
     expect(vm.paths[0].knots.map((k) => [Math.round(k[2]), Math.round(k[3])])).toEqual([[8, 4], [28, 28], [4, 28]]);
@@ -359,7 +359,7 @@ describe('knockout (phase 3e)', () => {
 
   test('the knko byte comes in (1 = shallow); untouched, the file is byte-identical', async () => {
     const bytes = knocked();
-    const imp = await importPsd(bytes, 'ko', toPng);
+    const imp = await importPsd(bytes, 'ko', toPng, undefined, 'full');
     expect(imp.layers.map((l) => l.knockout)).toEqual([undefined, 'shallow']);
     const out = await exportPsd({
       width: imp.width, height: imp.height, dpi: imp.dpi,

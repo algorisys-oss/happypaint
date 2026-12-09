@@ -31,6 +31,7 @@ import { hasUnseenWhatsNew, openWhatsNew } from '../components/whats-new-dialog/
 import { openAbout } from '../components/about-dialog/about-dialog';
 import { openLicence } from '../components/licence-dialog/licence-dialog';
 import { askConfirm, askText } from '../components/ask-dialog/ask';
+import { settingsState } from '../state/settings-store';
 
 const CloudStorageDialog = lazy(() => import('../components/cloud-storage-dialog/cloud-storage-dialog'));
 const CameraCapture = lazy(() => import('../components/camera-capture/camera-capture'));
@@ -192,7 +193,7 @@ const Gallery: Component = () => {
     setPsdProgress({ done: 0, total: 0 });
     let psd: Awaited<ReturnType<typeof readPsd>>;
     try {
-      psd = await readPsd(buffer, name, undefined, (done, total) => setPsdProgress({ done, total }));
+      psd = await readPsd(buffer, name, undefined, (done, total) => setPsdProgress({ done, total }), settingsState.keepPsdData ? 'compact' : 'none');
     } finally {
       setPsdProgress(null);
     }

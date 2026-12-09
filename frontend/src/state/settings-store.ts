@@ -138,6 +138,9 @@ interface SettingsState {
   /** Keep layers nobody is editing as compact tiles (v0.215.6+); off returns
    *  to one full-size texture per layer. Default on. */
   compactLayers: boolean;
+  /** PSD import keeps Photoshop's own data (v0.241.24), stored compactly, so
+   *  untouched layers export back exactly. Off: plain happypaint layers. Default on. */
+  keepPsdData: boolean;
   /** Interface size, as a fraction (1 = 100%). Acts in the desktop app only
    *  (`utils/ui-scale.ts`); a browser's own zoom does the same in a tab. */
   uiScale: number;
@@ -252,6 +255,7 @@ function load(): SettingsState {
           sideSlidersFloat: coerceFloat(parsed.sideSlidersFloat),
           autosave: coerceAutosave(parsed.autosave),
           compactLayers: compactLayersFrom(parsed),
+          keepPsdData: parsed.keepPsdData !== false,
           uiScale: clampUiScale(parsed.uiScale ?? 1),
         };
       }
@@ -281,6 +285,7 @@ function load(): SettingsState {
     sideSlidersFloat: { ...DEFAULT_FLOAT },
     autosave: DEFAULT_AUTOSAVE,
     compactLayers: true,
+    keepPsdData: true,
     uiScale: 1,
   };
 }
@@ -365,6 +370,12 @@ export function compactLayersFrom(parsed: unknown): boolean {
 /** Compact layer storage on or off (the engine follows via paint-canvas). */
 export function setCompactLayers(on: boolean): void {
   setState('compactLayers', on);
+  persist();
+}
+
+/** Keep Photoshop data on PSD import, or open PSDs as plain layers. */
+export function setKeepPsdData(on: boolean): void {
+  setState('keepPsdData', on);
   persist();
 }
 

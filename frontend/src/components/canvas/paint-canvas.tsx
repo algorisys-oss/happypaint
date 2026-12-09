@@ -119,7 +119,7 @@ import {
 } from '../../engine/panel/panel-geometry';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon, resolveSelMode } from '../../engine/selection/selection';
-import { getDocumentMeta, getDocumentPsd, putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
+import { clearDocumentPsd, getDocumentMeta, getDocumentPsd, putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
 import { saveLastUsed } from '../../state/last-used';
 import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from '../../state/press-profile-store';
 import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
@@ -2545,6 +2545,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           return { kind: 'empty' };
         };
         return Promise.all(nodes.map(convert));
+      },
+      psdDataBytes: async () => engine.psdDataBytes() + ((await getDocumentPsd(engine.documentId))?.shell.size ?? 0),
+      removePsdData: async () => {
+        // The layers first, then the stored shell, then a save at once (any
+        // auto-save setting): the save stores the nodes without their records.
+        // Waited for, so "removed" is said once it is so on disk. A save
+        // already running may have read the layers before the drop, and a
+        // request made during it only re-arms the debounce — so let it finish,
+        // then save. Any save that starts after the drop stores no records.
+        // A failed save is retried as usual; the engine holds none either way.
+        const freed = engine.dropPsdData() + (await clearDocumentPsd(engine.documentId));
+        await saveQueue.settled();
+        await doSave().catch(() => {});
+        return freed;
       },
       exportPsd: async () => {
         if (restoringPixels) throw new EnginePixelsUnavailableError('exportPsd'); // see exportHappyPaint

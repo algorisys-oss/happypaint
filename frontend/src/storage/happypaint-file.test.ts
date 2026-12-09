@@ -759,6 +759,31 @@ describe('generation 12 rules (docs/file-format-spec.md)', () => {
     await expect(decodeHappyPaint(await sealV12({ ...manifest, requires: 'x' }, chunks))).rejects.toThrow('feature list is unreadable');
   });
 
+  test('compact PSD data is listed as psd-compact (v0.241.24) and comes back marked', async () => {
+    const raw = new Blob(['record'], { type: 'application/octet-stream' });
+    const nodes = [
+      leaf('slim', { psd: { raw, compact: true, slim: true, pixelSig: 'w1:x' } }),
+      leaf('full', { psd: { raw } }),
+    ];
+    const blob = await encodeHappyPaint(
+      { ...meta(), psd: { shell: new Blob(['shell']), layersIn: 'main', compact: true } },
+      nodes, null, '0.0.0-test',
+    );
+    const { manifest } = await openUp(blob);
+    expect(manifest.requires).toEqual(['psd-compact']);
+    expect(manifest.minApp).toBe('0.241.24');
+    const back = await decodeHappyPaint(blob);
+    expect(back.nodes[0].psd).toMatchObject({ compact: true, slim: true, pixelSig: 'w1:x' });
+    expect(back.nodes[1].psd?.compact).toBeUndefined();
+    expect(back.nodes[1].psd?.slim).toBeUndefined();
+    expect(back.meta.psd?.compact).toBe(true);
+  });
+
+  test('PSD data kept in full lists nothing', async () => {
+    const blob = await encodeHappyPaint(meta(), [leaf('full', { psd: { raw: new Blob(['r']) } })], null, '0.0.0-test');
+    expect((await openUp(blob)).manifest.requires).toBeUndefined();
+  });
+
   test('a writer records its pixel conventions and does not list baseline features', async () => {
     const { manifest } = await openUp(await file());
     expect(manifest.doc.pixels).toEqual({ tileSize: 256, png: 'straight', float: 'premultiplied-linear', reliefRange: 16 });

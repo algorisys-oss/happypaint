@@ -129,6 +129,10 @@ export interface DocumentHandler {
   stayOnDocument(): void;
   /** Encode the live document to a .psd Blob (layers, groups, blend modes, masks). */
   exportPsd(): Promise<Blob | null>;
+  /** Bytes of Photoshop data the open drawing keeps (layer records + file shell). */
+  psdDataBytes(): Promise<number>;
+  /** Remove it (Image ▸ Remove Photoshop data) and save; resolves to the bytes freed. */
+  removePsdData(): Promise<number>;
   /** The drawing as SVG: vector layers as paths, the rest as pixels. */
   exportSvg(): Promise<Blob | null>;
   /** The layer tree for a vector PDF (utils/pdf-vector.ts): vector layers as
@@ -458,6 +462,8 @@ export const stayOnDocument = (): void => handler?.stayOnDocument();
 export const exportPsd = (): Promise<Blob | null> =>
   handler?.exportPsd() ?? Promise.resolve(null);
 export const exportSvg = (): Promise<Blob | null> => handler?.exportSvg() ?? Promise.resolve(null);
+export const psdDataBytes = (): Promise<number> => handler?.psdDataBytes() ?? Promise.resolve(0);
+export const removePsdData = (): Promise<number> => handler?.removePsdData() ?? Promise.resolve(0);
 export const exportPdfNodes = () => handler?.exportPdfNodes() ?? Promise.resolve(null);
 export const resizeCanvas = (
   width: number, height: number, dx: number, dy: number,
