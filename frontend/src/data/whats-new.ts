@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.25',
+    date: '2026-12-09',
+    title: 'Older Photoshop drawings shrink too',
+    items: [
+      'A drawing you opened from a PSD before 0.241.24 now takes less space on its own: a few seconds after you open it, Photoshop’s data is stored compactly in the background. Nothing is lost, and it still goes back to Photoshop with the same pixels.',
+    ],
+  },
+  {
     version: '0.241.24',
     date: '2026-12-09',
     title: 'Smaller drawings from Photoshop files',

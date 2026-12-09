@@ -576,6 +576,28 @@ export async function clearDocumentPsd(id: string): Promise<number> {
   return freed;
 }
 
+/**
+ * Replace a PSD-born document's shell with its compacted form (v0.241.25,
+ * storage/psd/compact-old.ts) — only while the stored one is still the one
+ * that was compacted (same size, not compact yet); resolves to whether it
+ * was replaced. Saves carry the stored shell forward, so a meta patch is all
+ * it takes.
+ */
+export async function replaceDocumentPsdShell(id: string, wasSize: number, shell: Blob): Promise<boolean> {
+  const db = await openDb();
+  const tx = db.transaction(META, 'readwrite');
+  const store = tx.objectStore(META);
+  const meta = await requestAsPromise(store.get(id) as IDBRequest<StoredDocMeta | undefined>);
+  const ok = !!meta?.psd && !meta.psd.compact && meta.psd.shell.size === wasSize;
+  if (ok) store.put({ ...meta, psd: { ...meta.psd!, shell, compact: true } });
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB psd shell write failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB psd shell write aborted'));
+  });
+  return ok;
+}
+
 /** Update just a document's DPI (print-resolution metadata; pixels untouched). */
 export async function updateDocumentDpi(id: string, dpi: number): Promise<void> {
   const db = await openDb();

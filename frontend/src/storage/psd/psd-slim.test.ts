@@ -233,3 +233,81 @@ describe('Keep Photoshop data off', () => {
     expect(layersOf(out).length).toBe(4);
   });
 });
+
+/**
+ * Drawings imported before v0.241.24 kept every record in full; the editor
+ * compacts them in the background (compact-old.ts), in-process here.
+ */
+describe('compacting a drawing imported before v0.241.24', () => {
+  /** compactOldPsdData over a 'full' import, applying results to its nodes. */
+  async function compactFull(opts: { edit?: (imp: Awaited<ReturnType<typeof importPsd>>) => void; stopAfter?: number } = {}) {
+    const { compactOldPsdData } = await import('./compact-old');
+    const { createCompactor } = await import('./compact-job');
+    const imp = await importPsd(sample(), 's', toPng, undefined, 'full');
+    const compactor = createCompactor();
+    let jobs = 0;
+    const result = await compactOldPsdData({
+      shell: imp.psd!,
+      targets: imp.layers.map((n) => ({ id: n.id, raw: n.psd!.raw, plain: !n.adjustmentKind })),
+      replaceRecord: (id, was, raw, slim) => {
+        const n = imp.layers.find((l) => l.id === id);
+        if (!n?.psd || n.psd.raw !== was) return false;
+        n.psd = { ...n.psd, raw, compact: true, ...(slim ? { slim: true as const } : {}) };
+        return true;
+      },
+      replaceShell: async (wasSize, shell) => {
+        if (imp.psd!.shell.size !== wasSize) return false;
+        imp.psd = { ...imp.psd!, shell, compact: true };
+        return true;
+      },
+      stillCurrent: () => opts.stopAfter === undefined || jobs <= opts.stopAfter,
+      exec: async (job) => {
+        jobs++;
+        if (jobs === 2) opts.edit?.(imp); // between the shell and the first record
+        return compactor.run(job);
+      },
+    });
+    return { imp, result };
+  }
+
+  test('it ends up as small as a new import stores it', async () => {
+    const { imp, result } = await compactFull();
+    const fresh = await importPsd(sample(), 's', toPng);
+    const slim = (l: StoredNode[]) => l.map((n) => [n.name, !!n.psd?.slim]);
+    expect(slim(imp.layers)).toEqual(slim(fresh.layers));
+    // A record compacting doesn't shrink (small channels) is left as it was,
+    // unmarked: marking it would make older versions refuse the drawing for
+    // nothing. A new import marks every record.
+    expect(imp.layers.filter((n) => n.psd?.compact).map((n) => n.name)).toEqual(['Opaque', 'Masked']);
+    expect(result.records).toBe(2);
+    expect(result.shell).toBe(true);
+    expect(imp.psd!.compact).toBe(true);
+    const bytes = (await Promise.all(imp.layers.map(rawSize))).reduce((s, x) => s + x, 0);
+    const freshBytes = (await Promise.all(fresh.layers.map(rawSize))).reduce((s, x) => s + x, 0);
+    expect(bytes).toBe(freshBytes);
+    expect(result.saved).toBeGreaterThan(0);
+  });
+
+  test('and it still goes back to Photoshop with the same layers, pixels and merged image', async () => {
+    const before = readPsdFile(sample());
+    const { imp } = await compactFull();
+    const after = await exportOf(imp);
+    await expectSameLayers(before, after);
+    expect(await mergedPlanes(after)).toEqual(await mergedPlanes(before));
+  });
+
+  test('a layer whose record changed meanwhile keeps the new one', async () => {
+    const other = new Blob([new Uint8Array([1, 2, 3])]);
+    const { imp, result } = await compactFull({ edit: (i) => (i.layers.find((n) => n.name === 'Opaque')!.psd!.raw = other) });
+    const opaque = imp.layers.find((n) => n.name === 'Opaque')!;
+    expect(opaque.psd!.raw).toBe(other);
+    expect(opaque.psd!.compact).toBeUndefined();
+    expect(result.records).toBe(1); // Masked; the other two gain nothing
+  });
+
+  test('leaving the drawing stops it', async () => {
+    const { imp, result } = await compactFull({ stopAfter: 2 }); // the shell and one record
+    expect(result.records).toBe(1);
+    expect(imp.layers.filter((n) => n.psd?.compact).length).toBe(1);
+  });
+});

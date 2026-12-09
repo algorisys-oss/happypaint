@@ -119,7 +119,7 @@ import {
 } from '../../engine/panel/panel-geometry';
 import type { SelMode, SelPoint } from '../../engine/selection/selection';
 import { ellipsePolygon, rectPolygon, resolveSelMode } from '../../engine/selection/selection';
-import { clearDocumentPsd, getDocumentMeta, getDocumentPsd, putDocument, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
+import { clearDocumentPsd, getDocumentMeta, getDocumentPsd, putDocument, replaceDocumentPsdShell, updateDocumentPaper, updateDocumentWorkspace, updateDocumentDpi } from '../../storage/document-db';
 import { saveLastUsed } from '../../state/last-used';
 import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from '../../state/press-profile-store';
 import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
@@ -328,6 +328,9 @@ import CanvasScrollbars from './canvas-scrollbars';
 import { randomSeed } from '../../engine/util/rng';
 import { apiEnabled, createPaintingApi, installPaintingApi } from '../../api/painting-api';
 import { routeBrush } from '../../engine/brush/brush-route';
+
+/** How long after opening a drawing its stored PSD data is compacted (older imports). */
+const PSD_COMPACT_DELAY_MS = 8000;
 
 /** Said when a bake or export is asked for before an imported fill pattern
  *  has decoded (it would bake as nothing). */
@@ -2922,6 +2925,38 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // the auto-save setting — it was already requested once.
     const saveQueue = createSaveQueue({ save: runSave, rearm: () => retrySoon() });
     const doSave = () => saveQueue.request();
+
+    // A drawing imported from PSD before v0.241.24 kept Photoshop's data in
+    // full; compact it in the background once the editor has settled
+    // (storage/psd/compact-old.ts, v0.241.25). Lossless, one worker, and every
+    // result is dropped if the drawing changed under it.
+    let psdCompactGone = false;
+    const psdCompactTimer = setTimeout(() => {
+      void (async () => {
+        const docId = engine.documentId;
+        const targets = engine.psdCompactTargets();
+        const shell = await getDocumentPsd(docId);
+        if (!shell || (shell.compact && targets.length === 0)) return;
+        const { compactOldPsdData } = await import('../../storage/psd/compact-old');
+        const live = () => !psdCompactGone && !restoringPixels && !replayActive && engine.documentId === docId;
+        const done = await compactOldPsdData({
+          shell,
+          targets,
+          replaceRecord: (id, was, raw, slim) => live() && engine.replacePsdRecord(id, was, raw, slim),
+          replaceShell: (wasSize, next) => replaceDocumentPsdShell(docId, wasSize, next),
+          stillCurrent: live,
+        });
+        // The swapped records reach storage with the next save; ask for it.
+        if (done.records > 0 && live()) {
+          await saveQueue.settled();
+          await doSave().catch(() => {});
+        }
+      })().catch((err) => console.warn('[psd] compacting stored Photoshop data failed', err));
+    }, PSD_COMPACT_DELAY_MS);
+    onCleanup(() => {
+      psdCompactGone = true;
+      clearTimeout(psdCompactTimer);
+    });
 
     const armSaveTimer = (ms: number) => {
       saveTimer = setTimeout(() => {

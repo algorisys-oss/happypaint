@@ -11961,6 +11961,33 @@ export class PaintEngine {
     return bytes;
   }
 
+  /**
+   * Layers whose Photoshop record is still stored in full (imported before
+   * v0.241.24), for compacting in the background (storage/psd/compact-old.ts).
+   * `plain`: a raster layer, so its pixels came from decoding that record.
+   * Groups are left out: their records carry no pixels.
+   */
+  psdCompactTargets(): { id: string; raw: Blob; plain: boolean }[] {
+    const out: { id: string; raw: Blob; plain: boolean }[] = [];
+    this.forEachPsdNode((n) => {
+      if (isGroup(n) || n.psd!.compact || n.psd!.raw.size === 0) return;
+      out.push({ id: n.id, raw: n.psd!.raw, plain: !n.adjustmentKind && !isTextLayer(n) && !isPathLayer(n) });
+    });
+    return out;
+  }
+
+  /**
+   * Swap in a layer's compacted record — only if the layer is still here with
+   * the very record that was compacted (an edit, an undo or Remove Photoshop
+   * data in between wins). The signatures stay: they describe the pixels.
+   */
+  replacePsdRecord(id: string, was: Blob, raw: Blob, slim: boolean): boolean {
+    const node = this.findNode(id)?.node;
+    if (!node?.psd || node.psd.raw !== was) return false;
+    node.psd = { ...node.psd, raw, compact: true, ...(slim ? { slim: true as const } : {}) };
+    return true;
+  }
+
   private forEachPsdNode(fn: (n: LayerNode) => void): void {
     const walk = (nodes: LayerNode[]) => {
       for (const n of nodes) {
