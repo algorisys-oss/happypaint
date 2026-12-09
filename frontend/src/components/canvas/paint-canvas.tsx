@@ -124,7 +124,7 @@ import { saveLastUsed } from '../../state/last-used';
 import { activePressProfile, restorePressProfile, warmBuiltinPressProfile } from '../../state/press-profile-store';
 import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
 import type { StoredDocData, StoredDocMeta, StoredWorkspace } from '../../storage/document-db';
-import { DocumentConflictError, keepConflictCopy } from '../../storage/doc-revision';
+import { DocumentConflictError, NewerWriterError, keepConflictCopy } from '../../storage/doc-revision';
 import { formatBytes, GpuMemoryError } from '../../engine/memory-budget';
 import { deviceMemoryBudget } from '../../utils/device-memory';
 import { referenceForSave } from '../../state/reference-store';
@@ -395,7 +395,7 @@ interface PaintCanvasProps {
    * Another tab saved this drawing since it was loaded here, so this tab's
    * version was kept as a new gallery drawing (`copy`) and saving here stopped.
    */
-  onSaveConflict?: (copy: { id: string; name: string }, deleted: boolean) => void;
+  onSaveConflict?: (copy: { id: string; name: string }, deleted: boolean, newer?: string) => void;
   /** Saved working state to restore on open (viewport, active layer). */
   workspace?: StoredWorkspace;
 }
@@ -2735,7 +2735,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      * the copy could not be written — then nothing changes and the next save
      * tries again.
      */
-    const keepConflictVersion = async (version: { meta: StoredDocMeta; data: StoredDocData }, deleted: boolean): Promise<boolean> => {
+    const keepConflictVersion = async (version: { meta: StoredDocMeta; data: StoredDocData }, deleted: boolean, newer?: string): Promise<boolean> => {
       try {
         const copy = await keepConflictCopy(version, {
           put: putDocument,
@@ -2752,10 +2752,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         wsTimer = null;
         setSaveStatus('saved');
         flashNotice(
-          `“${ownName}” was ${deleted ? 'deleted' : 'saved'} from another tab meanwhile. Your version is kept in the gallery as “${copy.name}”.`,
+          newer
+            ? `“${ownName}” was saved meanwhile by a newer happypaint (v${newer}). Your version is kept in the gallery as “${copy.name}”.`
+            : `“${ownName}” was ${deleted ? 'deleted' : 'saved'} from another tab meanwhile. Your version is kept in the gallery as “${copy.name}”.`,
           8000,
         );
-        props.onSaveConflict?.(copy, deleted);
+        props.onSaveConflict?.(copy, deleted, newer);
         return true;
       } catch (err) {
         console.error('[save] conflict copy failed:', err);
@@ -2867,7 +2869,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // keep this version as its own drawing and stop saving here.
         if (err instanceof DocumentConflictError && toWrite) {
           console.warn('[save] refused:', err.message);
-          if (await keepConflictVersion(toWrite, err.storedRev === null)) {
+          if (await keepConflictVersion(toWrite, err.storedRev === null, err instanceof NewerWriterError ? err.writtenBy : undefined)) {
             wrote = true;
             return;
           }

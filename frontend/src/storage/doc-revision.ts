@@ -1,4 +1,5 @@
 import type { StoredDocData, StoredDocMeta } from './document-db';
+import { isNewerVersion } from '../utils/app-version';
 
 /**
  * doc-revision — a stored drawing's write counter, and what happens when two
@@ -30,6 +31,28 @@ export class DocumentConflictError extends Error {
     );
     this.name = 'DocumentConflictError';
   }
+}
+
+/**
+ * A write refused because a NEWER happypaint saved this drawing (R2,
+ * docs/file-format-spec.md §2.3). This app would drop whatever that version
+ * added, so it keeps its own version as a copy instead — the same path as a
+ * conflict with another tab, which it is: the newer save came from one.
+ */
+export class NewerWriterError extends DocumentConflictError {
+  constructor(id: string, storedRev: number, expectedRev: number, readonly writtenBy: string, readonly running: string) {
+    super(id, storedRev, expectedRev);
+    this.message = `document ${id} was saved by happypaint ${writtenBy}; this is ${running}`;
+    this.name = 'NewerWriterError';
+  }
+}
+
+/**
+ * True when a stored drawing was last written by a newer app than `running`,
+ * so `running` must not write it: it would silently drop the newer fields.
+ */
+export function writtenByNewer(prev: { writtenBy?: string } | undefined, running: string): boolean {
+  return !!prev && isNewerVersion(prev.writtenBy, running);
 }
 
 /**

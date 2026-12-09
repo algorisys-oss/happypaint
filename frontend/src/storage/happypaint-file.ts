@@ -153,6 +153,8 @@ export interface HappyPaintMeta {
   psd?: StoredPsdDoc;
   /** App version that first created the document (spec §4); absent = unknown. */
   createdWith?: string;
+  /** App version that wrote the file (manifest `app`); read by an import (R2). */
+  writtenBy?: string;
   createdAt?: number;
   updatedAt: number;
 }
@@ -663,6 +665,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
         : {}),
       colorSpace: d.colorSpace === 'display-p3' ? 'display-p3' : 'srgb',
       ...(typeof d.createdWith === 'string' ? { createdWith: d.createdWith.slice(0, 40) } : {}),
+      ...(typeof manifest.app === 'string' ? { writtenBy: manifest.app.slice(0, 40) } : {}),
       createdAt: d.createdAt, updatedAt: d.updatedAt,
     },
     width: d.width,

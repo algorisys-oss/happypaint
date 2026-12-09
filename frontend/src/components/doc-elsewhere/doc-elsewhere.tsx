@@ -2,6 +2,8 @@ import { A } from '@solidjs/router';
 import { createSignal, Match, Show, Switch, type Component } from 'solid-js';
 import { docOwnership } from '../../storage/doc-ownership';
 import { getDocument, putDocument } from '../../storage/document-db';
+import { APP_VERSION } from '../../utils/app-version';
+import { checkForUpdatesNow, updateCheckMessage } from '../pwa-update/check-updates';
 
 /**
  * What the editor shows instead of a drawing this tab may not edit (review
@@ -12,14 +14,20 @@ import { getDocument, putDocument } from '../../storage/document-db';
 export interface ElsewhereInfo {
   id: string;
   name: string;
-  why: 'elsewhere' | 'moved' | 'conflict';
+  why: 'elsewhere' | 'moved' | 'conflict' | 'newer';
   /** For `conflict`: the gallery drawing that holds this tab's version. */
   copy?: { id: string; name: string };
   /** For `conflict`: the drawing was deleted elsewhere, not saved. */
   deleted?: boolean;
+  /**
+   * For `newer` (and a `conflict` it caused): the newer app version that saved
+   * the drawing (R2). This version would drop what that one added, so it
+   * doesn't open the drawing; updating, or a copy, are the ways on.
+   */
+  newer?: string;
 }
 
-type Phase = 'idle' | 'asking' | 'refused' | 'timeout' | 'copying' | 'copy-failed';
+type Phase = 'idle' | 'asking' | 'refused' | 'timeout' | 'copying' | 'copy-failed' | 'checking';
 
 const DocElsewhere: Component<{
   info: ElsewhereInfo;
@@ -41,6 +49,14 @@ const DocElsewhere: Component<{
     setPhase('asking');
     if (await docOwnership().takeOver(props.info.id)) props.onOpenHere();
     else setPhase('timeout');
+  };
+  const [updateNote, setUpdateNote] = createSignal<string | null>(null);
+  const update = async () => {
+    setPhase('checking');
+    setUpdateNote('Checking for updates…');
+    const r = await checkForUpdatesNow();
+    setUpdateNote(updateCheckMessage(r) ?? 'Update found — follow the update card to install it.');
+    setPhase('idle');
   };
   const openCopy = async () => {
     setPhase('copying');
@@ -65,7 +81,8 @@ const DocElsewhere: Component<{
         <Switch>
           <Match when={props.info.why === 'conflict'}>
             <h2 id="doc-elsewhere-title">
-              {title()} was {props.info.deleted ? 'deleted' : 'saved'} from another tab meanwhile
+              {title()} was {props.info.deleted ? 'deleted' : props.info.newer ? `saved by a newer happypaint (v${props.info.newer})` : 'saved'}{' '}
+              {props.info.newer ? 'meanwhile' : 'from another tab meanwhile'}
             </h2>
             <p>
               Nothing was overwritten. Your version from this tab is in the gallery as “{props.info.copy?.name}”.
@@ -83,6 +100,39 @@ const DocElsewhere: Component<{
                   Open the saved drawing
                 </button>
               </Show>
+              <A href="/" class="button">
+                Back to gallery
+              </A>
+            </div>
+          </Match>
+          <Match when={props.info.why === 'newer'}>
+            <h2 id="doc-elsewhere-title">{title()} was saved by a newer happypaint</h2>
+            <p>
+              It was last saved by version {props.info.newer}; this is version {APP_VERSION}. Opening it here could
+              lose the parts this version doesn't know about, so it stays closed. Update happypaint to open it.
+            </p>
+            <Show when={updateNote()}>{(note) => <p class="doc-elsewhere__note">{note()}</p>}</Show>
+            <Show when={phase() === 'copy-failed'}>
+              <p class="doc-elsewhere__note">Couldn't make a copy. Try again in a moment.</p>
+            </Show>
+            <div class="doc-elsewhere__actions">
+              <button
+                type="button"
+                class="button button--primary"
+                disabled={phase() === 'checking' || phase() === 'copying'}
+                onClick={() => void update()}
+              >
+                {phase() === 'checking' ? 'Checking…' : 'Update happypaint'}
+              </button>
+              <button
+                type="button"
+                class="button"
+                disabled={phase() === 'checking' || phase() === 'copying'}
+                onClick={() => void openCopy()}
+                title="A new drawing to edit in this version. The original stays as it is; the copy may lose what the newer version added."
+              >
+                Open a copy anyway
+              </button>
               <A href="/" class="button">
                 Back to gallery
               </A>

@@ -10,9 +10,11 @@ import { labelMetaOf } from '../engine/label-meta';
 import { psdMetaOf } from '../engine/psd-meta';
 import { panelMetaOf } from '../engine/panel/panel-meta';
 import type { StoredNode } from './document-db';
-import { getDocument, putDocument, saveProject, setDocumentProject } from './document-db';
+import { deleteDocument, getDocument, putDocument, saveProject, setDocumentProject } from './document-db';
 import { decodeBook } from './happypaint-book';
 import { decodeHappyPaint } from './happypaint-file';
+import { FileFormatError } from './container-guard';
+import { APP_VERSION, isNewerVersion } from '../utils/app-version';
 import type { DecodedNode } from './happypaint-file';
 import { blobToBitmap } from './decode-image';
 
@@ -69,11 +71,25 @@ export async function decodedToStored(
 }
 
 /**
+ * A file saved by a newer happypaint is not imported (R2): decoding it here
+ * already dropped whatever that version added, and the drawing would carry
+ * on without it. Updating first keeps it whole.
+ */
+export function refuseNewerFile(writtenBy: string | undefined, running: string = APP_VERSION): void {
+  if (isNewerVersion(writtenBy, running)) {
+    throw new FileFormatError(
+      `This file was saved by a newer version of happypaint (v${writtenBy}); this is v${running}. Update happypaint to open it.`,
+    );
+  }
+}
+
+/**
  * Decode a `.happypaint` Blob and persist it under a fresh id (so re-importing
  * never clobbers an existing document). Returns the new document id.
  */
 export async function importHappyPaintBlob(blob: Blob, fallbackName = 'Imported'): Promise<string> {
   const decoded = await decodeHappyPaint(blob);
+  refuseNewerFile(decoded.meta.writtenBy);
   const id = crypto.randomUUID();
   const layers = await decodedToStored(decoded.nodes, decoded.width, decoded.height);
   await putDocument(
@@ -122,8 +138,15 @@ export async function importBookBlob(
 ): Promise<{ projectId: string; firstPageId: string }> {
   const { manifest, pages } = await decodeBook(blob);
   const ids: string[] = [];
-  for (let i = 0; i < pages.length; i++) {
-    ids.push(await importHappyPaintBlob(pages[i], manifest.pages[i]?.name || `Page ${i + 1}`));
+  try {
+    for (let i = 0; i < pages.length; i++) {
+      ids.push(await importHappyPaintBlob(pages[i], manifest.pages[i]?.name || `Page ${i + 1}`));
+    }
+  } catch (err) {
+    // A page that won't import (a newer version's, a damaged one) leaves no
+    // half a book behind in the gallery.
+    for (const id of ids) await deleteDocument(id).catch(() => {});
+    throw err;
   }
   const projectId = crypto.randomUUID();
   // The page spec follows page one: every page in a book shares it, and reading

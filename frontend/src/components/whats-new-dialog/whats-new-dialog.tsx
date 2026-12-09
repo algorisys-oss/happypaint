@@ -6,8 +6,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw';
 import { WHATS_NEW } from '../../data/whats-new';
 import { pushEscape } from '../../utils/escape-stack';
 import { flashNotice } from '../../state/ui-store';
-import { checkForAppUpdate } from '../pwa-update/pwa-update';
-import { checkForDesktopUpdate } from '../desktop-update/desktop-update';
+import { checkForUpdatesNow, updateCheckMessage } from '../pwa-update/check-updates';
 import { desktopUpdatesAvailable } from '../desktop-update/desktop-update-state';
 import './whats-new-dialog.css';
 
@@ -82,20 +81,11 @@ const WhatsNewDialog: Component = () => {
   const checkUpdates = async () => {
     setChecking(true);
     flashNotice('Checking for updates…');
-    if (desktopUpdatesAvailable()) {
-      // Desktop app: the updater shows its own card when it finds a version.
-      const result = await checkForDesktopUpdate();
-      if (result === 'available') closeWhatsNew();
-      else if (result === 'current') flashNotice('You’re on the latest version');
-      else if (result === 'failed') flashNotice('Couldn’t check for updates. Are you online?');
-      else flashNotice('Updates unavailable here');
-      setChecking(false);
-      return;
-    }
-    const result = await checkForAppUpdate();
-    if (result === 'updating') flashNotice('Update found — reloading…');
-    else if (result === 'current') flashNotice('You’re on the latest version');
-    else flashNotice('Updates unavailable here');
+    const result = await checkForUpdatesNow();
+    // Desktop: the updater shows its own card when it finds a version.
+    if (result === 'found' && desktopUpdatesAvailable()) closeWhatsNew();
+    const msg = updateCheckMessage(result);
+    if (msg) flashNotice(msg);
     setChecking(false);
   };
 

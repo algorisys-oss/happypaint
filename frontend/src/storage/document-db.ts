@@ -9,7 +9,7 @@ import type { StoredSavedSelection } from '../engine/selection/saved-selection';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import type { TextSpec } from '../engine/text/text-renderer';
 import type { PathSpec } from '../engine/stroke/bezier-path';
-import { DocumentConflictError, nextRevision } from './doc-revision';
+import { DocumentConflictError, NewerWriterError, nextRevision, writtenByNewer } from './doc-revision';
 import type { PanelSpec } from '../engine/panel/panel-meta';
 import type { StoredOverflow } from '../engine/layer-overflow';
 import { createWriteBarrier } from './write-barrier';
@@ -254,6 +254,14 @@ export interface StoredDocMeta {
    * `null` when the file doesn't say — an import is not a creation.
    */
   createdWith?: string | null;
+  /**
+   * The app version that last wrote the drawing in full (R2,
+   * docs/file-format-spec.md §2.3). Stamped by `putDocument` on EVERY write; an
+   * older app refuses to write over a newer stamp (`NewerWriterError`) and the
+   * editor won't open it, since its next save would drop what the newer
+   * version added. Absent = written before v0.241.23 (never blocks).
+   */
+  writtenBy?: string;
   updatedAt: number;
   thumbnail: Blob | null;
   /** Working state to restore on open (absent on docs saved before v0.131). */
@@ -454,12 +462,17 @@ async function writeDocument(meta: StoredDocMeta, data: StoredDocData, expectRev
   // The same rule carries a PSD-born document's original file shell (`psd`):
   // owned by the PSD import, so autosave never has to know about it.
   const prev = await requestAsPromise(metaStore.get(meta.id) as IDBRequest<StoredDocMeta | undefined>);
+  // A newer app saved this drawing: writing would drop what it added (R2).
+  if (writtenByNewer(prev, APP_VERSION)) {
+    tx.abort();
+    throw new NewerWriterError(meta.id, prev!.rev ?? 0, expectRev ?? 0, prev!.writtenBy!, APP_VERSION);
+  }
   const rev = nextRevision(prev, expectRev);
   if (rev === null) {
     tx.abort();
     throw new DocumentConflictError(meta.id, prev ? (prev.rev ?? 0) : null, expectRev ?? 0);
   }
-  meta = { ...meta, rev };
+  meta = { ...meta, rev, writtenBy: APP_VERSION };
   if (meta.projectId === undefined && prev?.projectId) meta = { ...meta, projectId: prev.projectId };
   if (meta.psd === undefined && prev?.psd) meta = { ...meta, psd: prev.psd };
   // createdWith: carried like `psd`; stamped only when nothing is stored yet.

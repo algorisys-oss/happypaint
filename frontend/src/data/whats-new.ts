@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.23',
+    date: '2026-12-09',
+    title: 'Drawings are safe from older versions',
+    items: [
+      'An older copy of happypaint (a tab left open since before an update, a desktop app that hasn’t updated yet) can no longer save over a drawing a newer version saved, and quietly lose what that version added. It offers to update instead, or to open a copy.',
+      'A .happypaint file saved by a newer version asks you to update happypaint before it opens.',
+    ],
+  },
+  {
     version: '0.241.22',
     date: '2026-12-08',
     title: 'The 1.0 file format',

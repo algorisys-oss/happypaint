@@ -101,6 +101,7 @@ import { runAction } from '../state/action-runner';
 import type { ColorDepth, ColorSpace } from '../engine/renderer/gl-utils';
 import { DEFAULT_COLOR_DEPTH, DEFAULT_COLOR_SPACE } from '../engine/renderer/gl-utils';
 import { DEFAULT_DPI, getDocument, getDocumentMeta, listDocuments, putDocument } from '../storage/document-db';
+import { APP_VERSION, isNewerVersion } from '../utils/app-version';
 import { docOwnership } from '../storage/doc-ownership';
 import DocElsewhere, { type ElsewhereInfo } from '../components/doc-elsewhere/doc-elsewhere';
 import { keepRecoveryCopy } from '../storage/recovery-copy';
@@ -236,6 +237,14 @@ async function loadForRoute(id: string): Promise<LoadedDoc | null> {
   }
   // Saved and closed: another tab may have it now.
   if (leaving) docOwnership().release(leavingId);
+  // Saved last by a newer happypaint (R2): this version would drop what that
+  // one added on its first save, so it doesn't open the drawing at all.
+  if (stored && isNewerVersion(stored.meta.writtenBy, APP_VERSION)) {
+    docOwnership().release(id);
+    setElsewhere({ id, name: stored.meta.name, why: 'newer', newer: stored.meta.writtenBy });
+    shown = null;
+    return null;
+  }
   // Set only here, after the awaits: the router runs this loader inside a
   // transition, and a write made in its synchronous start is committed when
   // the transition ends, over this one. Also replaces a conflict notice the
@@ -1392,7 +1401,7 @@ const Editor: Component = () => {
                   }}
                   onRequestReloadLayers={() => reloadStoredLayers(doc().id)}
                   storedRev={doc().rev}
-                  onSaveConflict={(copy, deleted) => setElsewhere({ id: doc().id, name: doc().name, why: 'conflict', copy, deleted })}
+                  onSaveConflict={(copy, deleted, newer) => setElsewhere({ id: doc().id, name: doc().name, why: 'conflict', copy, deleted, newer })}
                 />
                 </Show>
                 <BrushHud />
