@@ -19,6 +19,7 @@ import { pruneDocumentTabs, tabs, tabsEnabled } from '../state/tabs-store';
 import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { importBookBlob, importHappyPaintBlob } from '../storage/import-document';
+import { offerSavedPicture } from '../components/saved-picture-dialog/saved-picture-dialog';
 import { isCloudStorageAvailable } from '../storage/cloud';
 import { PSD_EXT } from '../storage/psd-file';
 import { isNetpbmName, netpbmToPngBlob, NETPBM_EXTS } from '../storage/netpbm';
@@ -254,6 +255,8 @@ const Gallery: Component = () => {
       const id = await importHappyPaintBlob(file); // fresh id — never clobbers
       navigate(`/editor/${id}`);
     } catch (e) {
+      // A drawing this version can't open may still hold its picture (R4).
+      if (await offerSavedPicture(file, file.name, e)) return;
       alert(`Couldn't open file: ${(e as Error).message}`);
     }
   };
@@ -264,6 +267,7 @@ const Gallery: Component = () => {
       const id = await importHappyPaintBlob(blob, name);
       navigate(`/editor/${id}`);
     } catch (e) {
+      if (await offerSavedPicture(blob, name, e)) return;
       alert(`Couldn't open file: ${(e as Error).message}`);
     }
   };

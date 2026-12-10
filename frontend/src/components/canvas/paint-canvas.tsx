@@ -284,6 +284,7 @@ import {
 import { createSaveQueue } from '../../state/save-queue';
 import { isTextEntryTarget } from '../../utils/text-entry';
 import { actionForEvent, autosaveMinutes, docBrushSize, settingsState } from '../../state/settings-store';
+import { pictureFromEngine } from '../../storage/drawing-picture';
 import { sparseLayers } from '../../engine/layer-surface';
 import { registerActionRunner } from '../../state/action-runner';
 import { type ActionId, browserZoomAction } from '../../input/keybindings';
@@ -2480,6 +2481,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           thumbnail = await new Promise<Blob | null>((r) => tc.toBlob(r, 'image/jpeg', 0.8));
         }
         const stored = await getDocumentMeta(engine.documentId);
+        // The full-size picture (review R4): what File ▸ Export PNG makes —
+        // paper tooth and relief included, DPI and colour profile embedded —
+        // so the file stays viewable without our renderer. Settings ▸
+        // Documents ▸ Save a full-size picture turns it off.
+        const picture = settingsState.savePicture ? await pictureFromEngine(engine, ownMeta.dpi, ownMeta.colorSpace) : null;
         return encodeHappyPaint(
           {
             id: engine.documentId,
@@ -2505,6 +2511,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           nodes,
           thumbnail,
           __APP_VERSION__,
+          picture,
         );
       },
       exportSvg: async () => {

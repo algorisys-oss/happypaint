@@ -315,6 +315,12 @@ interface Manifest {
     updatedAt: number;
   };
   thumbnail?: ManifestChunk;
+  /**
+   * The drawing as one full-size PNG, as File ▸ Export PNG makes it (review
+   * R4, v0.241.28): so other tools, and a happypaint that can't open the
+   * layers, can still show it. Optional; an older reader ignores it.
+   */
+  composite?: { chunk: ManifestChunk; type: 'image/png'; width: number; height: number };
   nodes: ManifestNode[];
 }
 
@@ -389,6 +395,8 @@ export interface DecodedDocument {
   width: number;
   height: number;
   thumbnail: Blob | null;
+  /** The full-size picture (R4); null when the file has none or it is damaged. */
+  composite: Blob | null;
   nodes: DecodedNode[];
 }
 
@@ -404,6 +412,8 @@ export async function encodeHappyPaint(
   nodes: FileLayerData[],
   thumbnail: Blob | null,
   appVersion: string,
+  /** The full-size picture (R4): a PNG of the whole canvas, or null for none. */
+  composite: Blob | null = null,
 ): Promise<Blob> {
   const chunks: Blob[] = [];
   /** `refs[i]` describes `chunks[i]`; its `crc` is filled in once the tree is built. */
@@ -428,6 +438,9 @@ export async function encodeHappyPaint(
   };
 
   const thumb = thumbnail ? push(thumbnail) : undefined;
+  // Right after the thumbnail, near the front: a file cut short keeps its
+  // picture longest, and a viewer reads it without passing the layers.
+  const picture = composite ? push(composite) : undefined;
   const requires = new Set<string>();
   const psdToManifest = (n: FileLayerData): { psd?: ManifestPsd } => {
     if (n.psd?.compact) requires.add('psd-compact');
@@ -493,6 +506,7 @@ export async function encodeHappyPaint(
       createdAt: meta.createdAt ?? meta.updatedAt, updatedAt: meta.updatedAt,
     },
     thumbnail: thumb,
+    ...(picture ? { composite: { chunk: picture, type: 'image/png' as const, width: meta.width, height: meta.height } } : {}),
     nodes: nodes.map(toManifestNode),
   };
   if (meta.psd?.compact) requires.add('psd-compact');
@@ -644,6 +658,8 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   // is DAMAGE, not a refusal — a cut-short file keeps everything before the
   // cut (spec §5, review R3). damagedChunks() marks those.
   checkRef(raw.thumbnail, Number.MAX_SAFE_INTEGER, what);
+  // The picture is optional: a malformed entry is dropped, never a refusal.
+  if (!compositeRef(raw)) delete raw.composite;
   checkRef((rawDoc.psd as { chunk?: unknown } | undefined)?.chunk, Number.MAX_SAFE_INTEGER, what);
   checkNodes(raw.nodes, Number.MAX_SAFE_INTEGER, what);
   const manifest = raw as unknown as Manifest;
@@ -737,11 +753,82 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     width: d.width,
     height: d.height,
     thumbnail: isBad(manifest.thumbnail) ? null : slice(manifest.thumbnail, 'image/jpeg'),
+    composite: !manifest.composite || isBad(manifest.composite.chunk) ? null : slice(manifest.composite.chunk, 'image/png'),
     nodes: manifest.nodes.map(toDecoded),
   };
 }
 
 const chunkKey = (c: ManifestChunk) => `${c.offset}:${c.len}`;
+
+/**
+ * The manifest's `composite` entry if it is well formed (a PNG, a chunk ref,
+ * a size within the canvas limits), else null.
+ */
+function compositeRef(raw: Record<string, unknown>): ManifestChunk | null {
+  const c = raw.composite as Record<string, unknown> | undefined;
+  if (!c || typeof c !== 'object' || c.type !== 'image/png') return null;
+  const ref = c.chunk as Record<string, unknown> | undefined;
+  if (!ref || typeof ref !== 'object' || !Number.isSafeInteger(ref.offset) || !Number.isSafeInteger(ref.len)) return null;
+  if ((ref.offset as number) < 0 || (ref.len as number) <= 0) return null;
+  if (ref.crc !== undefined && !Number.isInteger(ref.crc)) return null;
+  const okSide = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1 << 20;
+  if (!okSide(c.width) || !okSide(c.height)) return null;
+  return ref as unknown as ManifestChunk;
+}
+
+const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+
+/** A drawing's full-size picture, read on its own (see readSavedPicture). */
+export interface SavedPicture {
+  png: Blob;
+  width: number;
+  height: number;
+  /** The drawing's name, when the manifest has one. */
+  name?: string;
+}
+
+/**
+ * The full-size picture a `.happypaint` file was saved with (R4), read without
+ * decoding the drawing — for the files `decodeHappyPaint` refuses or can't
+ * read: one from a newer happypaint (newer generation, unknown `requires`,
+ * other pixel conventions or colour space), or one whose manifest failed its
+ * checksum. Spec §6: every later generation keeps the generation-12 header
+ * layout and the manifest's `composite` entry, so this keeps working.
+ *
+ * Trusts nothing it can check: the manifest must inflate within budget and
+ * parse, the chunk must lie inside the file, match its CRC when it has one,
+ * and start with the PNG signature. Null when any of that fails.
+ */
+export async function readSavedPicture(file: Blob): Promise<SavedPicture | null> {
+  try {
+    if (file.size < HEADER_BYTES) return null;
+    const dv = new DataView(await file.slice(0, HEADER_BYTES).arrayBuffer());
+    if (String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3)) !== MAGIC) return null;
+    // Generations ≤ 11 never had a picture.
+    if (dv.getUint16(4, true) <= VERSION_TRAILER || file.size < HEAD_BYTES_V12) return null;
+    const headerLen = dv.getUint32(8, true);
+    const manifestLen = new DataView(await file.slice(12, 16).arrayBuffer()).getUint32(0, true);
+    if (headerLen < HEAD_BYTES_V12 || headerLen > MAX_HEADER_BYTES) return null;
+    if (manifestLen < 1 || manifestLen > MAX_MANIFEST_BYTES || headerLen + manifestLen > file.size) return null;
+    const base = headerLen + manifestLen;
+    const raw = parseManifest(
+      await inflateLimited(new Uint8Array(await file.slice(headerLen, base).arrayBuffer()), MAX_MANIFEST_BYTES, '.happypaint file'),
+      '.happypaint file',
+    );
+    const ref = compositeRef(raw);
+    if (!ref || base + ref.offset + ref.len > file.size) return null;
+    const png = file.slice(base + ref.offset, base + ref.offset + ref.len, 'image/png');
+    const bytes = new Uint8Array(await png.arrayBuffer());
+    if (typeof ref.crc === 'number' && crc32(bytes) !== ref.crc) return null;
+    if (!PNG_SIGNATURE.every((b, i) => bytes[i] === b)) return null;
+    const c = raw.composite as { width: number; height: number };
+    const doc = raw.doc as Record<string, unknown> | undefined;
+    const name = doc && typeof doc.name === 'string' && doc.name.trim() ? doc.name.slice(0, 200) : undefined;
+    return { png, width: c.width, height: c.height, ...(name ? { name } : {}) };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Every damaged chunk, as `offset:len` keys (spec §5): one that runs past the
@@ -753,6 +840,7 @@ const chunkKey = (c: ManifestChunk) => `${c.offset}:${c.len}`;
 async function damagedChunks(file: Blob, base: number, chunkBytes: number, manifest: Manifest, checksums: boolean): Promise<Set<string>> {
   const refs: unknown[] = [
     manifest.thumbnail,
+    manifest.composite?.chunk,
     manifest.doc.psd?.chunk,
     ...(Array.isArray(manifest.doc.assets) ? manifest.doc.assets.map((a) => (a as { chunk?: unknown } | null)?.chunk) : []),
   ];

@@ -213,6 +213,23 @@ export function renameFonts<T extends { fontFamily?: string; runs?: { fontFamily
   }));
 }
 
+type WithTexts = { texts?: import('../engine/text/text-renderer').TextSpec[]; children?: unknown[] };
+
+/** Every text object in decoded layers (groups walked). */
+export function layerTexts(nodes: readonly WithTexts[]): import('../engine/text/text-renderer').TextSpec[] {
+  return nodes.flatMap((n) => [...(n.texts ?? []), ...layerTexts((n.children ?? []) as WithTexts[])]);
+}
+
+/** Apply font renames (a drawing's font that clashes with one here) to decoded layers. */
+export function renameLayerFonts<T extends WithTexts>(nodes: T[], renames: Map<string, string>): T[] {
+  if (renames.size === 0) return nodes;
+  return nodes.map((n) => ({
+    ...n,
+    ...(n.texts ? { texts: renameFonts(n.texts, renames) } : {}),
+    ...(n.children ? { children: renameLayerFonts(n.children as T[], renames) } : {}),
+  }));
+}
+
 // ── The per-drawing switch (Document properties) ─────────────────────────────
 
 const [embedOn, setEmbedOn] = createSignal(true);

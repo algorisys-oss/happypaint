@@ -332,6 +332,10 @@ export interface PaintEngineOptions {
   fontMissing?: (family: string) => boolean;
   /** Told when an edit or transform was refused for a missing font. */
   onMissingFont?: (family: string, layerId: string) => void;
+  /** A hidden engine that renders a stored drawing and is disposed (a book
+   *  page's picture, storage/drawing-picture.ts): it doesn't become the
+   *  debug hooks' live engine, which stays the editor's. */
+  offscreen?: boolean;
   /** Background layer fill for a fresh document: RGBA 0..1, or null for no
    *  Background layer (transparent). Undefined = white. Ignored when
    *  initialLayers restores an existing document. */
@@ -1009,7 +1013,7 @@ export class PaintEngine {
       },
     };
     this.documentId = options.documentId ?? '';
-    debugHooks.liveEngine = this;
+    if (!options.offscreen) debugHooks.liveEngine = this;
     this.docDpi = options.dpi ?? ENGINE_DEFAULT_DPI;
 
     const gl = canvas.getContext('webgl2', {

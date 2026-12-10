@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.28',
+    date: '2026-12-10',
+    title: 'Every saved drawing carries its picture',
+    items: [
+      'Each .happypaint file now also holds the finished drawing as one full-size PNG — exactly what Export PNG makes — so other apps can show it and the art stays viewable even where the layers can’t be read.',
+      'A drawing that can’t be opened (it needs a newer happypaint, or the file is damaged) now shows its saved picture, with Export as PNG, instead of only an error.',
+      'Books carry a picture of every page, and a drawing saved by a newer happypaint shows its thumbnail instead of only a message.',
+      'Settings ▸ Documents ▸ Save a full-size picture turns it off if you prefer smaller files.',
+    ],
+  },
+  {
     version: '0.241.27',
     date: '2026-12-10',
     title: 'Text looks the same everywhere',

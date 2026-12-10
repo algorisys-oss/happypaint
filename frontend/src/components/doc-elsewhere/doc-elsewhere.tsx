@@ -1,7 +1,7 @@
 import { A } from '@solidjs/router';
-import { createSignal, Match, Show, Switch, type Component } from 'solid-js';
+import { createResource, createSignal, Match, onCleanup, Show, Switch, type Component } from 'solid-js';
 import { docOwnership } from '../../storage/doc-ownership';
-import { getDocument, putDocument } from '../../storage/document-db';
+import { getDocument, getDocumentMeta, putDocument } from '../../storage/document-db';
 import { APP_VERSION } from '../../utils/app-version';
 import { checkForUpdatesNow, updateCheckMessage } from '../pwa-update/check-updates';
 
@@ -37,6 +37,22 @@ const DocElsewhere: Component<{
   onOpenDoc: (id: string) => void;
 }> = (props) => {
   const [phase, setPhase] = createSignal<Phase>('idle');
+  /**
+   * For `newer`: the drawing's gallery thumbnail, which the newer version made
+   * at its last save — current, and the one picture of it this version can
+   * show without rendering what it doesn't know (R4 follow-up).
+   */
+  const [thumb] = createResource(
+    () => (props.info.why === 'newer' ? props.info.id : null),
+    async (id) => {
+      const blob = (await getDocumentMeta(id).catch(() => null))?.thumbnail;
+      return blob ? URL.createObjectURL(blob) : null;
+    },
+  );
+  onCleanup(() => {
+    const url = thumb();
+    if (url) URL.revokeObjectURL(url);
+  });
   const title = () => `“${props.info.name || 'Untitled'}”`;
 
   const editHere = async () => {
@@ -111,6 +127,11 @@ const DocElsewhere: Component<{
               It was last saved by version {props.info.newer}; this is version {APP_VERSION}. Opening it here could
               lose the parts this version doesn't know about, so it stays closed. Update happypaint to open it.
             </p>
+            <Show when={thumb()}>
+              {(url) => (
+                <img class="doc-elsewhere__thumb" src={url()} alt={`${title()} as it was last saved`} data-testid="newer-thumbnail" />
+              )}
+            </Show>
             <Show when={updateNote()}>{(note) => <p class="doc-elsewhere__note">{note()}</p>}</Show>
             <Show when={phase() === 'copy-failed'}>
               <p class="doc-elsewhere__note">Couldn't make a copy. Try again in a moment.</p>

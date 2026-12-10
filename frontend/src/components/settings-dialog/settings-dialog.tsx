@@ -28,6 +28,7 @@ import {
   setAutosave,
   setCompactLayers,
   setKeepPsdData,
+  setSavePicture,
   setDocumentTabs,
   setSideSliders,
   setUiScale,
@@ -273,6 +274,27 @@ const SettingsDialog: Component = () => {
                   onChange={(e) => setKeepPsdData(e.currentTarget.checked)}
                 />
                 <span>{settingsState.keepPsdData ? 'On' : 'Off'}</span>
+              </label>
+            </div>
+          </div>
+          <div class="settings__row">
+            <span class="settings__label">
+              Save a full-size picture
+              <span class="settings__sublabel">
+                Each .happypaint file you save also holds the finished drawing as one PNG, as
+                Export PNG makes it, so it can still be seen where happypaint can’t open it.
+                It roughly doubles the size of a one-layer drawing. Turn off for smaller
+                files; the next Save follows the setting.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  checked={settingsState.savePicture}
+                  onChange={(e) => setSavePicture(e.currentTarget.checked)}
+                />
+                <span>{settingsState.savePicture ? 'On' : 'Off'}</span>
               </label>
             </div>
           </div>

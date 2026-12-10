@@ -141,6 +141,9 @@ interface SettingsState {
   /** PSD import keeps Photoshop's own data (v0.241.24), stored compactly, so
    *  untouched layers export back exactly. Off: plain happypaint layers. Default on. */
   keepPsdData: boolean;
+  /** Save a full-size picture of the drawing inside each .happypaint file
+   *  (review R4, v0.241.28), as Export PNG makes it. Default on. */
+  savePicture: boolean;
   /** Interface size, as a fraction (1 = 100%). Acts in the desktop app only
    *  (`utils/ui-scale.ts`); a browser's own zoom does the same in a tab. */
   uiScale: number;
@@ -256,6 +259,7 @@ function load(): SettingsState {
           autosave: coerceAutosave(parsed.autosave),
           compactLayers: compactLayersFrom(parsed),
           keepPsdData: parsed.keepPsdData !== false,
+          savePicture: parsed.savePicture !== false,
           uiScale: clampUiScale(parsed.uiScale ?? 1),
         };
       }
@@ -286,6 +290,7 @@ function load(): SettingsState {
     autosave: DEFAULT_AUTOSAVE,
     compactLayers: true,
     keepPsdData: true,
+    savePicture: true,
     uiScale: 1,
   };
 }
@@ -376,6 +381,12 @@ export function setCompactLayers(on: boolean): void {
 /** Keep Photoshop data on PSD import, or open PSDs as plain layers. */
 export function setKeepPsdData(on: boolean): void {
   setState('keepPsdData', on);
+  persist();
+}
+
+/** Save a full-size picture inside .happypaint files, or not (R4). */
+export function setSavePicture(on: boolean): void {
+  setState('savePicture', on);
   persist();
 }
 

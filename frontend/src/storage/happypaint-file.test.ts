@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FileLayerData } from '../engine/paint-engine';
-import { decodeHappyPaint, encodeHappyPaint, type HappyPaintMeta } from './happypaint-file';
+import { decodeHappyPaint, encodeHappyPaint, readSavedPicture, type HappyPaintMeta } from './happypaint-file';
 import { defaultEffect } from '../engine/styles/layer-styles';
 import { crc32 } from './crc32';
 
@@ -953,5 +953,91 @@ describe('the vector tree survives the file', () => {
     const { nodes } = await roundTrip([leaf('v', { paths, vectorTree: tree }), leaf('w', { paths: [paths[0]] })]);
     expect(nodes[0].vectorTree).toEqual(tree);
     expect('vectorTree' in nodes[1] && nodes[1].vectorTree !== undefined).toBe(false);
+  });
+});
+
+/**
+ * The full-size picture (review R4, spec §4 "Picture"): optional, written
+ * beside the layers, ignored by readers that don't know it, and readable on
+ * its own when the drawing itself can't be opened — which is the whole point,
+ * so the "can't open" cases are tested against the same file that refuses.
+ */
+describe('the saved picture (R4)', () => {
+  /** Bytes with a PNG signature; the format never decodes the picture. */
+  const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4, 5, 6, 7, 8]);
+  const png = () => new Blob([pngBytes], { type: 'image/png' });
+  const tile = { key: 0, hash: 'h', png: new Blob(['tile-bytes'], { type: 'image/png' }) };
+  const withPicture = () => encodeHappyPaint(meta(), [leaf('a', { tiles: [tile] })], null, '0.0.0-test', png());
+
+  test('written as a PNG chunk with the canvas size, and read back', async () => {
+    const blob = await withPicture();
+    const { manifest } = await openUp(blob);
+    expect(manifest.composite).toMatchObject({ type: 'image/png', width: 64, height: 48, chunk: { len: pngBytes.length } });
+    expect(typeof manifest.composite.chunk.crc).toBe('number');
+    expect(manifest.requires).toBeUndefined(); // additive: older readers ignore it
+    const doc = await decodeHappyPaint(blob);
+    expect(new Uint8Array(await doc.composite!.arrayBuffer())).toEqual(pngBytes);
+    expect(doc.nodes[0].tiles?.length).toBe(1);
+  });
+
+  test('absent when none is given: the file is what it was before', async () => {
+    const blob = await encodeHappyPaint(meta(), [leaf('a', { tiles: [tile] })], null, '0.0.0-test');
+    expect((await openUp(blob)).manifest.composite).toBeUndefined();
+    expect((await decodeHappyPaint(blob)).composite).toBeNull();
+    expect(await readSavedPicture(blob)).toBeNull();
+  });
+
+  test('a damaged picture is dropped; the drawing still opens', async () => {
+    const { manifest, chunks } = await openUp(await withPicture());
+    const off = manifest.composite.chunk.offset;
+    const bent = chunks.slice();
+    bent[off + 9] ^= 0xff;
+    const doc = await decodeHappyPaint(await sealV12(manifest, bent));
+    expect(doc.composite).toBeNull();
+    expect(doc.nodes[0].id).toBe('a');
+    expect(await readSavedPicture(await sealV12(manifest, bent))).toBeNull();
+  });
+
+  test('a malformed entry is ignored, never a refusal', async () => {
+    const { manifest, chunks } = await openUp(await withPicture());
+    for (const bad of [{ ...manifest.composite, type: 'image/webp' }, { ...manifest.composite, width: 0 }, { ...manifest.composite, chunk: { offset: -1, len: 4 } }, 'x']) {
+      const blob = await sealV12({ ...manifest, composite: bad }, chunks);
+      expect((await decodeHappyPaint(blob)).composite).toBeNull();
+      expect(await readSavedPicture(blob)).toBeNull();
+    }
+  });
+
+  test('read on its own from a file this version refuses: newer generation, unknown feature, newer pixel layout', async () => {
+    const { manifest, chunks } = await openUp(await withPicture());
+    const refused = [
+      await sealV12(manifest, chunks, 13),
+      await sealV12({ ...manifest, requires: ['audio-tracks'], minApp: '1.3.0' }, chunks),
+      await sealV12({ ...manifest, doc: { ...manifest.doc, pixels: { ...manifest.doc.pixels, tileSize: 512 } } }, chunks),
+    ];
+    for (const blob of refused) {
+      await expect(decodeHappyPaint(blob)).rejects.toThrow('Update happypaint');
+      const pic = await readSavedPicture(blob);
+      expect(pic).toMatchObject({ width: 64, height: 48, name: 'Walk cycle' });
+      expect(new Uint8Array(await pic!.png.arrayBuffer())).toEqual(pngBytes);
+    }
+  });
+
+  test('read on its own from a file whose layer list failed its checksum', async () => {
+    const u = new Uint8Array(await (await withPicture()).arrayBuffer());
+    new DataView(u.buffer).setUint32(16, headCrcOf(u) ^ 1, true);
+    await expect(decodeHappyPaint(new Blob([u]))).rejects.toThrow('damaged');
+    expect((await readSavedPicture(new Blob([u])))?.width).toBe(64);
+  });
+
+  test('not a picture: wrong signature, past the end, older generations, other files', async () => {
+    const { manifest, chunks } = await openUp(await withPicture());
+    const noSig = chunks.slice();
+    noSig[manifest.composite.chunk.offset] = 0;
+    delete manifest.composite.chunk.crc;
+    expect(await readSavedPicture(await sealV12(manifest, noSig))).toBeNull();
+    expect(await readSavedPicture(await sealV12({ ...manifest, composite: { ...manifest.composite, chunk: { offset: chunks.length, len: 8 } } }, chunks))).toBeNull();
+    expect(await readSavedPicture(new Blob([await sealV11(manifest, chunks)]))).toBeNull();
+    expect(await readSavedPicture(new Blob(['not a drawing at all']))).toBeNull();
+    expect(await readSavedPicture(new Blob([]))).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { getDocument, getProject, type StoredProject } from './document-db';
+import { getDocument, getProject, type StoredDocData, type StoredDocMeta, type StoredProject } from './document-db';
 import { encodeHappyPaint } from './happypaint-file';
 import { encodeBook, pageFileName } from './happypaint-book';
 import { storedNodeToFile } from './stored-to-file';
@@ -19,6 +19,12 @@ import { storedNodeToFile } from './stored-to-file';
 export async function exportBook(
   projectId: string,
   appVersion: string,
+  /**
+   * Each page's full-size picture (R4), or omitted for none. Pages are not in
+   * an engine here, so the caller renders them (storage/drawing-picture.ts
+   * `renderStoredPicture`); kept out of this module so it stays engine-free.
+   */
+  picture?: (page: { meta: StoredDocMeta; data: StoredDocData }, index: number, of: number) => Promise<Blob | null>,
 ): Promise<{ blob: Blob; name: string; pages: number; missing: number } | null> {
   const project = await getProject(projectId);
   if (!project) return null;
@@ -61,6 +67,7 @@ export async function exportBook(
       nodes,
       meta.thumbnail,
       appVersion,
+      picture ? await picture(stored, i, project.pageIds.length) : null,
     );
     // The index is the position IN THE FILE, so skipping a missing page leaves
     // no gap in the numbering of what was actually written.

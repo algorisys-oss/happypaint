@@ -55,11 +55,13 @@ import { compositeToCanvas, documentState, findLayerMeta, exportHappyPaint, expo
 import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
+import { renderStoredPicture } from '../storage/drawing-picture';
 import { saveFile, saveFileAs } from '../storage/save-file';
 import { beginTabSwitch, openDocumentTab, rememberTabName } from '../state/tabs-store';
 import { closeProject, openProject, projectState } from '../state/project-store';
 import PageBar from '../components/page-bar/page-bar';
 import { importHappyPaintBlob } from '../storage/import-document';
+import { offerSavedPicture } from '../components/saved-picture-dialog/saved-picture-dialog';
 import { isCloudStorageAvailable } from '../storage/cloud';
 import { PSD_EXT, PSD_MIME } from '../storage/psd-file';
 import { encodePpm } from '../storage/netpbm';
@@ -126,22 +128,7 @@ import { ExportPreview } from '../components/export-preview/export-preview';
 import { noteRouteProgress } from '../utils/route-progress';
 import { mapPool } from '../utils/map-pool';
 import { registerStoredBrushAssets } from '../storage/brush-assets';
-import { loadTextFonts, registerDrawingFonts, renameFonts } from '../state/drawing-fonts';
-
-/** Every text object in decoded layers (groups walked). */
-function layerTexts(nodes: readonly { texts?: import('../engine/text/text-renderer').TextSpec[]; children?: unknown[] }[]): import('../engine/text/text-renderer').TextSpec[] {
-  return nodes.flatMap((n) => [...(n.texts ?? []), ...layerTexts((n.children ?? []) as typeof nodes)]);
-}
-
-/** Apply font renames (a drawing's font that clashes with one here) to decoded layers. */
-function renameLayerFonts<T extends { texts?: import('../engine/text/text-renderer').TextSpec[]; children?: unknown[] }>(nodes: T[], renames: Map<string, string>): T[] {
-  if (renames.size === 0) return nodes;
-  return nodes.map((n) => ({
-    ...n,
-    ...(n.texts ? { texts: renameFonts(n.texts, renames) } : {}),
-    ...(n.children ? { children: renameLayerFonts(n.children as T[], renames) } : {}),
-  }));
-}
+import { layerTexts, loadTextFonts, registerDrawingFonts, renameLayerFonts } from '../state/drawing-fonts';
 
 /** Layers decoded in parallel when a drawing opens (see mapPool). */
 const LAYER_DECODE_CONCURRENCY = 2;
@@ -871,7 +858,17 @@ const Editor: Component = () => {
         flashNotice("Couldn't save the open page, so the book wasn't exported — try again in a moment.", 6000);
         return;
       }
-      const out = await exportBook(projectId, __APP_VERSION__);
+      // Each page's full-size picture (R4), rendered one page at a time.
+      const out = await exportBook(
+        projectId,
+        __APP_VERSION__,
+        settingsState.savePicture
+          ? (page, i, of) => {
+              flashNotice(`Saving the book — page ${i + 1} of ${of}…`, 4000);
+              return renderStoredPicture(page);
+            }
+          : undefined,
+      );
       if (!out) return;
       const safe = (projectState.name || 'book').replace(/[\\/:*?"<>|]/g, '_');
       await saveBlobNamed(out.blob, `${safe}${BOOK_EXT}`, 'HappyPaint book', 'application/zip');
@@ -1791,8 +1788,14 @@ const Editor: Component = () => {
                   }
                 }}
                 onOpenBlob={async (blob, name) => {
-                  const id = await importHappyPaintBlob(blob, name);
-                  navigate(`/editor/${id}`);
+                  try {
+                    const id = await importHappyPaintBlob(blob, name);
+                    navigate(`/editor/${id}`);
+                  } catch (err) {
+                    // A drawing this version can't open may still hold its picture (R4).
+                    if (await offerSavedPicture(blob, name, err)) return;
+                    throw err;
+                  }
                 }}
               />
             </Show>

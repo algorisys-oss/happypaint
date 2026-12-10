@@ -1,0 +1,71 @@
+/* The saved picture of a drawing that can't be opened (R4) — built on the
+   shared .dialog-backdrop/.dialog shell in global.css. */
+
+.dialog--saved-picture {
+  width: min(720px, 94vw);
+  max-height: 92vh;
+  gap: 0.75rem;
+}
+
+.saved-picture__head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.saved-picture__head-icon {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.saved-picture__head .dialog__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saved-picture__close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.saved-picture__close:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.saved-picture__reason {
+  margin: 0;
+  color: var(--fg);
+}
+.saved-picture__note {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 0.9em;
+}
+
+/* A checkerboard shows where the drawing is transparent. */
+.saved-picture__frame {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  border-radius: 6px;
+  background: repeating-conic-gradient(#d0d0d0 0% 25%, #f4f4f4 0% 50%) 0 0 / 16px 16px;
+}
+.saved-picture__frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+}

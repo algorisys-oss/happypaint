@@ -15,6 +15,7 @@ import { initLicence } from './state/licence-store';
 import { settingsState } from './state/settings-store';
 import { applyUiScale } from './utils/ui-scale';
 import AskDialog from './components/ask-dialog/ask-dialog';
+import SavedPictureDialog from './components/saved-picture-dialog/saved-picture-dialog';
 import { ErrorFallback } from './components/error-boundary/error-fallback';
 import { CUSTOM_TITLE_BAR, DesktopTitleBar } from './components/window-controls/window-controls';
 
@@ -151,6 +152,8 @@ const App: ParentComponent = (props) => {
       {/* In-app confirm/prompt (askConfirm / askText) — replaces the native
           boxes, which the browser can silently block. Self-gated. */}
       <AskDialog />
+      {/* The saved picture of a drawing that can't be opened (R4). Self-gated. */}
+      <SavedPictureDialog />
       <PwaUpdate />
     </div>
   );
