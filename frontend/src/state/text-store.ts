@@ -2,11 +2,12 @@ import { createStore } from 'solid-js/store';
 import type { BalloonSpec, TextAlign, TextSpec } from '../engine/text/text-renderer';
 import { DEFAULT_TEXT } from '../engine/text/text-renderer';
 import { deleteFontSrc, loadFontSrc, putFontSrc } from '../storage/font-db';
+import { BUNDLED_FACES } from '../data/bundled-fonts.gen';
 
 /**
  * Text store — the active text styling (used for new text and as the editor's
- * defaults) plus the user's custom fonts. Built-in fonts are system/web-safe
- * stacks (zero bundle weight); custom fonts are loaded from uploaded files or a
+ * defaults) plus the user's custom fonts. Built-in fonts are bundled
+ * (v0.241.27; the older system stacks remain as SYSTEM_FONTS); custom fonts are loaded from uploaded files or a
  * URL via the CSS Font Loading API and persisted so they survive reloads:
  * metadata in localStorage (synchronous at startup), font bytes in IndexedDB
  * (`storage/font-db.ts` — localStorage's ~5 MB quota silently dropped large
@@ -38,18 +39,47 @@ interface CustomFont extends FontOption {
   src: string;
 }
 
-/** Built-in system / web-safe families. */
+/**
+ * The app's own fonts (v0.241.27, R5): bundled open-licence fonts under our
+ * own family names (data/bundled-fonts.gen.ts), so text set in them looks the
+ * same on every computer. Dancing Script was bundled before (index.tsx).
+ */
 export const BUILTIN_FONTS: FontOption[] = [
-  { label: 'Sans', family: 'system-ui, sans-serif' },
-  { label: 'Serif', family: 'Georgia, "Times New Roman", serif' },
-  { label: 'Mono', family: '"SFMono-Regular", Menlo, Consolas, monospace' },
-  { label: 'Rounded', family: '"Segoe UI", "Helvetica Neue", Arial, sans-serif' },
-  { label: 'Condensed', family: '"Arial Narrow", "Roboto Condensed", sans-serif' },
-  { label: 'Slab', family: '"Rockwell", "Roboto Slab", Georgia, serif' },
-  // Dancing Script is bundled (@fontsource, imported in index.tsx) so this
-  // renders a real script everywhere, not the OS-dependent `cursive` fallback.
+  { label: 'Sans', family: '"happypaint Sans", system-ui, sans-serif' },
+  { label: 'Serif', family: '"happypaint Serif", Georgia, serif' },
+  { label: 'Mono', family: '"happypaint Mono", monospace' },
+  { label: 'Condensed', family: '"happypaint Condensed", sans-serif' },
+  { label: 'Slab', family: '"happypaint Slab", Georgia, serif' },
+  { label: 'Rounded', family: '"happypaint Rounded", sans-serif' },
   { label: 'Cursive', family: '"Dancing Script", "Brush Script MT", cursive' },
 ];
+
+/**
+ * The built-in stacks before v0.241.27: whatever this computer has. Text set
+ * in them keeps them (an update never changes how a drawing looks); they stay
+ * in the picker as system fonts. Never change these strings: they are how
+ * saved text names its font.
+ */
+export const SYSTEM_FONTS: FontOption[] = [
+  { label: 'System sans', family: 'system-ui, sans-serif' },
+  { label: 'System serif', family: 'Georgia, "Times New Roman", serif' },
+  { label: 'System mono', family: '"SFMono-Regular", Menlo, Consolas, monospace' },
+  { label: 'System rounded', family: '"Segoe UI", "Helvetica Neue", Arial, sans-serif' },
+  { label: 'System condensed', family: '"Arial Narrow", "Roboto Condensed", sans-serif' },
+  { label: 'System slab', family: '"Rockwell", "Roboto Slab", Georgia, serif' },
+];
+
+// The bundled faces, registered unloaded: the browser fetches a face only when
+// text needs it (its weight, style and characters).
+if (typeof document !== 'undefined' && typeof FontFace !== 'undefined') {
+  for (const f of BUNDLED_FACES) {
+    try {
+      document.fonts.add(new FontFace(f.family, `url("${f.src}") format("woff2")`, { weight: f.weight, style: f.style, unicodeRange: f.unicodeRange, display: 'block' }));
+    } catch {
+      /* a face the browser refuses: text falls back down its stack */
+    }
+  }
+}
 
 const FONTS_KEY = 'happypaint-custom-fonts';
 const STYLE_KEY = 'happypaint-text-style';
@@ -108,9 +138,26 @@ const [state, setState] = createStore<{ style: TextStyle; customFonts: CustomFon
 
 export const textState = state;
 
-/** All fonts (built-in + custom) for the picker. */
-export function allFonts(): FontOption[] {
-  return [...BUILTIN_FONTS, ...state.customFonts.map((f) => ({ label: f.label, family: f.family }))];
+/** Fonts registered from open drawings (state/drawing-fonts.ts sets this). */
+let drawingFonts: () => FontOption[] = () => [];
+export function setDrawingFontsSource(fn: () => FontOption[]): void {
+  drawingFonts = fn;
+}
+
+/**
+ * All fonts for the picker: the app's, the library's, those that came with
+ * an open drawing, then the system stacks. `current` (the text's own font)
+ * is listed even when it is none of these, so the picker shows it.
+ */
+export function allFonts(current?: string): FontOption[] {
+  const list = [
+    ...BUILTIN_FONTS,
+    ...state.customFonts.map((f) => ({ label: f.label, family: f.family })),
+    ...drawingFonts().map((f) => ({ label: `${f.label} (in this drawing)`, family: f.family })),
+    ...SYSTEM_FONTS,
+  ];
+  if (current && !list.some((f) => f.family === current)) list.push({ label: current.replace(/"/g, '').split(',')[0], family: current });
+  return list;
 }
 
 export function setTextStyle(patch: Partial<TextStyle>): void {
@@ -152,6 +199,12 @@ export function resetTextStyle(): void {
   saveJson(STYLE_KEY, DEFAULT_STYLE);
 }
 
+/** The first family of a CSS font-family list, unquoted. */
+export function firstFamily(stack: string): string {
+  const m = stack.trim().match(/^\s*(?:"([^"]*)"|'([^']*)'|([^,]*))/);
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
+}
+
 /** Sanitize a label into a CSS-safe family id (no spaces/quotes needed). */
 function familyId(label: string): string {
   const base = label.replace(/\.[a-z0-9]+$/i, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -160,6 +213,42 @@ function familyId(label: string): string {
   const taken = new Set(state.customFonts.map((f) => f.family));
   while (taken.has(id)) id = `${base}-${++n}`;
   return id;
+}
+
+/**
+ * The bytes of each library font registered from a file or URL, kept so a
+ * drawing can carry the fonts its text uses (R5, state/drawing-fonts.ts).
+ * `sha256` arrives a moment after the blob (hashing is async).
+ */
+const libraryBytes = new Map<string, { blob: Blob; sha256?: string }>();
+
+/** A library font's family, label, kind and — for a stylesheet font — its URL. */
+export function libraryFont(family: string): { label: string; kind: CustomFont['kind']; url?: string } | null {
+  const f = state.customFonts.find((x) => x.family === family);
+  return f ? { label: f.label, kind: f.kind, ...(f.kind === 'css' ? { url: f.src } : {}) } : null;
+}
+
+/** A library font's bytes and fingerprint, when it was added from a file or URL. */
+export function libraryFontBytes(family: string): { blob: Blob; sha256?: string } | null {
+  return libraryBytes.get(family) ?? null;
+}
+
+async function keepBytes(family: string, src: string): Promise<void> {
+  try {
+    const blob = await (await fetch(src)).blob();
+    const entry: { blob: Blob; sha256?: string } = { blob };
+    libraryBytes.set(family, entry);
+    entry.sha256 = await sha256Hex(blob);
+  } catch {
+    /* no bytes to carry: the drawing records the font's name only */
+  }
+}
+
+/** SHA-256 of a blob as hex; undefined where Web Crypto is unavailable. */
+export async function sha256Hex(blob: Blob): Promise<string | undefined> {
+  if (!globalThis.crypto?.subtle) return undefined;
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+  return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 async function registerFont(f: CustomFont): Promise<void> {
@@ -177,15 +266,22 @@ async function registerFont(f: CustomFont): Promise<void> {
   }
   const src = f.src === SRC_IN_DB ? await loadFontSrc(f.family) : f.src;
   if (!src) return; // bytes gone (site data cleared) — rasterize falls back
-  const face = new FontFace(f.family, `url("${src}")`);
+  if (src.startsWith('data:')) await keepBytes(f.family, src);
+  // Registered under the first name of its family list: a font added for a
+  // drawing's missing font keeps that text's exact family string (R5).
+  const face = new FontFace(firstFamily(f.family), `url("${src}")`);
   document.fonts.add(face);
   await face.load().catch(() => {
     /* leave it added; rasterize falls back to the next stack entry */
   });
 }
 
-/** Add a custom font from an uploaded file (.ttf/.otf/.woff/.woff2). */
-export async function addFontFromFile(file: File): Promise<FontOption | null> {
+/**
+ * Add a custom font from an uploaded file (.ttf/.otf/.woff/.woff2). `family`
+ * (a missing font's exact family string, from the Layers panel) makes the
+ * file answer for that text instead of taking a name from the file.
+ */
+export async function addFontFromFile(file: File, family?: string): Promise<FontOption | null> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result as string);
@@ -193,8 +289,8 @@ export async function addFontFromFile(file: File): Promise<FontOption | null> {
     r.readAsDataURL(file);
   }).catch(() => null);
   if (!dataUrl) return null;
-  const label = file.name.replace(/\.[a-z0-9]+$/i, '');
-  const font: CustomFont = { kind: 'file', label, family: familyId(label), src: dataUrl };
+  const label = family ? firstFamily(family) || file.name : file.name.replace(/\.[a-z0-9]+$/i, '');
+  const font: CustomFont = { kind: 'file', label, family: family ?? familyId(label), src: dataUrl };
   await registerFont(font);
   await persistFont(font);
   return { label: font.label, family: font.family };
@@ -271,7 +367,8 @@ export async function ensureFontReady(spec: TextSpec): Promise<void> {
 // shapes as they're met: a still-remote 'url' font is downloaded and stored
 // (it used to re-fetch every session — offline it silently fell back); inline
 // data: bytes move from localStorage into the font DB via persistFont.
-void Promise.all(
+/** Resolves once the library's fonts are registered (and their bytes kept). */
+export const fontsRegistered: Promise<void> = Promise.all(
   state.customFonts.map(async (f) => {
     if (f.kind === 'url' && f.src !== SRC_IN_DB && !f.src.startsWith('data:')) {
       const data = await fetchAsDataUrl(f.src);
@@ -286,4 +383,7 @@ void Promise.all(
     }
     await registerFont(f);
   }),
+).then(
+  () => undefined,
+  () => undefined,
 );

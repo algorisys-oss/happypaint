@@ -802,10 +802,40 @@ describe('generation 12 rules (docs/file-format-spec.md)', () => {
     );
     const { manifest, chunks } = await openUp(blob);
     const assets = manifest.doc.assets;
-    const damaged = { ...manifest, doc: { ...manifest.doc, assets: [{ ...assets[0], chunk: { ...assets[0].chunk, crc: (assets[0].chunk.crc + 1) >>> 0 } }, assets[1], { kind: 'font', id: 'f', chunk: assets[1].chunk }, { kind: 'tip', id: 42, chunk: assets[1].chunk }] } };
+    const damaged = { ...manifest, doc: { ...manifest.doc, assets: [{ ...assets[0], chunk: { ...assets[0].chunk, crc: (assets[0].chunk.crc + 1) >>> 0 } }, assets[1], { kind: 'pattern', id: 'f', chunk: assets[1].chunk }, { kind: 'tip', id: 42, chunk: assets[1].chunk }] } };
     const back = await decodeHappyPaint(await sealV12(damaged, chunks));
     expect(back.nodes[0].id).toBe('a');
     expect(back.meta.brushAssets!.map((a) => a.id)).toEqual(['g']);
+  });
+
+  test('fonts travel as assets with their fingerprint; links and the off switch come back (R5 fonts, v0.241.27)', async () => {
+    const font = new Uint8Array([0, 1, 0, 0, 9, 9, 9]);
+    const sha = 'ab'.repeat(32);
+    const blob = await encodeHappyPaint(
+      {
+        ...meta(),
+        brushAssets: [{ kind: 'font', id: 'My-Font', name: 'My Font', sha256: sha, data: new Blob([font]) }],
+        fontLinks: [{ family: '"Lobster"', label: 'Lobster', url: 'https://fonts.googleapis.com/css2?family=Lobster' }],
+        embedFonts: false,
+      },
+      [leaf('a')], null, '0.0.0-test',
+    );
+    const { manifest } = await openUp(blob);
+    expect(manifest.requires).toBeUndefined(); // additive
+    const back = (await decodeHappyPaint(blob)).meta;
+    expect(back.brushAssets!.map((a) => [a.kind, a.id, a.name, a.sha256])).toEqual([['font', 'My-Font', 'My Font', sha]]);
+    expect(new Uint8Array(await back.brushAssets![0].data.arrayBuffer())).toEqual(font);
+    expect(back.fontLinks).toEqual([{ family: '"Lobster"', label: 'Lobster', url: 'https://fonts.googleapis.com/css2?family=Lobster' }]);
+    expect(back.embedFonts).toBe(false);
+  });
+
+  test('a malformed font fingerprint or link is dropped', async () => {
+    const blob = await encodeHappyPaint({ ...meta(), brushAssets: [{ kind: 'font', id: 'F', data: new Blob([new Uint8Array(4)]) }] }, [leaf('a')], null, '0.0.0-test');
+    const { manifest, chunks } = await openUp(blob);
+    const m = { ...manifest, doc: { ...manifest.doc, assets: [{ ...manifest.doc.assets[0], sha256: 'not-hex' }], fontLinks: [{ family: 1, url: 'x' }, { family: 'A', url: 'https://fonts.googleapis.com/a' }] } };
+    const back = (await decodeHappyPaint(await sealV12(m, chunks))).meta;
+    expect(back.brushAssets![0].sha256).toBeUndefined();
+    expect(back.fontLinks).toEqual([{ family: 'A', label: 'A', url: 'https://fonts.googleapis.com/a' }]);
   });
 
   test('PSD data kept in full lists nothing', async () => {

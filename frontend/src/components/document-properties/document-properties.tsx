@@ -16,6 +16,7 @@ import { flashNotice } from '../../state/ui-store';
 import type { LayerMeta } from '../../state/document-store';
 import { getDocumentSize } from '../../storage/document-db';
 import { pushEscape } from '../../utils/escape-stack';
+import { embedFontsOn, setEmbedFonts } from '../../state/drawing-fonts';
 
 /**
  * DocumentProperties — a read-only summary of the open document: name, pixel
@@ -195,6 +196,15 @@ const DocumentProperties: Component<{
                   DPI
                 </span>
               </Show>
+            </dd>
+          </div>
+          <div class="docprops__row">
+            <dt class="docprops__label">Fonts</dt>
+            <dd class="docprops__value">
+              <label class="docprops__check" data-tip="Store the fonts you added yourself inside this drawing, so its text looks the same on any device. The app's own fonts never need it.">
+                <input type="checkbox" checked={embedFontsOn()} onChange={(e) => setEmbedFonts(e.currentTarget.checked)} />
+                Keep added fonts in this drawing
+              </label>
             </dd>
           </div>
           <div class="docprops__row">

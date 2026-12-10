@@ -326,6 +326,12 @@ export interface PaintEngineOptions {
   colorSpace?: ColorSpace;
   /** Restore a saved document; omitted/empty = fresh default layers. */
   initialLayers?: InitialNode[];
+  /** Whether a text font (its CSS family string) is missing here (R5 fonts,
+   *  state/drawing-fonts.ts). A text layer using one keeps its stored pixels:
+   *  it is never redrawn, edited or transformed. Omitted ⇒ never missing. */
+  fontMissing?: (family: string) => boolean;
+  /** Told when an edit or transform was refused for a missing font. */
+  onMissingFont?: (family: string, layerId: string) => void;
   /** Background layer fill for a fresh document: RGBA 0..1, or null for no
    *  Background layer (transparent). Undefined = white. Ignored when
    *  initialLayers restores an existing document. */
@@ -500,6 +506,8 @@ export interface LayerMeta {
   children?: LayerMeta[];
   /** Present & non-empty ⇒ a text (vector/object) layer; the editable objects. */
   texts?: TextSpec[];
+  /** A text layer whose font is missing here: that font's family string (R5). */
+  missingFont?: string;
   /** Present & non-empty ⇒ a vector path (object) layer; the editable paths. */
   paths?: PathSpec[];
   vectorTree?: VectorNode[];
@@ -2429,6 +2437,9 @@ export class PaintEngine {
       .filter(movable);
     const layers = picked.length ? picked : [this.activeLayer()].filter(movable);
     if (!layers.length) return;
+    // A text layer whose font is missing is not moved: its text would be
+    // redrawn in a fallback font (R5). Convert it to a paint layer first.
+    if (layers.some((l) => this.refuseMissingFont(l))) return;
 
     // `ignoreSelection` moves whole layers with a marquee still live — the
     // Align panel needs the selection as its TARGET rect, so consuming it the
@@ -4668,6 +4679,7 @@ export class PaintEngine {
       ...(isGroup(n) ? {} : lookMetaOf(n)),
       collapsed: isGroup(n) ? n.collapsed : undefined,
       texts: isGroup(n) ? undefined : n.texts,
+      missingFont: isGroup(n) ? undefined : this.missingFontIn(n) ?? undefined,
       paths: isGroup(n) ? undefined : n.paths,
       vectorTree: isGroup(n) ? undefined : n.vectorTree,
       adjustmentKind: isGroup(n) ? undefined : n.adjustmentKind,
@@ -5518,6 +5530,8 @@ export class PaintEngine {
 
   /** Re-rasterize all of a text layer's objects into its texture. */
   private renderTextLayer(layer: Layer): void {
+    // A missing font keeps the stored pixels (R5): never redraw in a fallback.
+    if (this.missingFontIn(layer)) return;
     // Text on a path linked to a shape follows it (v0.228.6): re-derive first.
     if (layer.texts?.some((t) => t.onPath?.source)) this.syncLinkedTexts(layer);
     // While an object is being edited, omit it from the layer texture so the
@@ -5537,6 +5551,7 @@ export class PaintEngine {
    * leaves the text on its last path. Returns true when anything changed.
    */
   private syncLinkedTexts(layer: Layer): boolean {
+    if (this.missingFontIn(layer)) return false; // stays where its pixels are (R5)
     let changed = false;
     for (const t of layer.texts ?? []) {
       const src = t.onPath?.source;
@@ -5626,6 +5641,7 @@ export class PaintEngine {
 
   /** Mutate a text layer's objects, re-render, and push one undo entry. */
   private mutateTextLayer(layer: Layer, mutate: () => void): void {
+    if (this.refuseMissingFont(layer)) return;
     const before = this.textLayerState(layer);
     mutate();
     this.renderTextLayer(layer);
@@ -5712,6 +5728,7 @@ export class PaintEngine {
    */
   createTextLayer(spec: TextSpec, layerId?: string): string | null {
     if (this.contextLost || this.activeStroke) return null;
+    { const l = layerId ? this.paintLayerById(layerId) : null; if (l && isTextLayer(l) && this.refuseMissingFont(l)) return null; }
     const texts = [{ ...spec }];
     const { canvas } = rasterizeTexts(texts, this.doc.width, this.doc.height);
     let newId: string | null = null;
@@ -7161,6 +7178,7 @@ export class PaintEngine {
    * false) if the layer/object isn't an editable, unlocked target.
    */
   beginTextObjectEdit(id: string, index: number): boolean {
+    { const l = this.paintLayerById(id); if (l && this.refuseMissingFont(l)) return false; }
     if (this.contextLost || this.activeStroke) return false;
     const layer = this.paintLayerById(id);
     if (!layer || !isTextLayer(layer) || layer.locked) return false;
@@ -7196,6 +7214,7 @@ export class PaintEngine {
 
   /** Alias for {@link beginTextObjectEdit} (the move path's historical name). */
   beginTextMove(id: string, index: number): boolean {
+    { const l = this.paintLayerById(id); if (l && this.refuseMissingFont(l)) return false; }
     return this.beginTextObjectEdit(id, index);
   }
 
@@ -11438,7 +11457,7 @@ export class PaintEngine {
     const scale = viewport.scale * dpr;
     if (scale <= 1.25) return null;
     if (this.transformState || this.liquifyState || this.adjustState || this.colorDrop || this.smudgeState || this.wetSession) return null;
-    if (partialComposite.regionStage !== 'force' && !flattenPaintLayers(this.doc.layers).some((l) => l.visible && isCrispObjectLayer(l))) return null;
+    if (partialComposite.regionStage !== 'force' && !flattenPaintLayers(this.doc.layers).some((l) => l.visible && this.isCrisp(l))) return null;
     if (!this.compositor.regionEligible(this.doc, stroke)) return null;
     const seen = this.visibleDocRect(viewport, viewSize);
     if (!seen) return null;
@@ -11485,7 +11504,7 @@ export class PaintEngine {
     this.compositor.regionSettled = settled;
     let waiting = !settled && flattenPaintLayers(this.doc.layers).some((l) => l.visible && (vectorMaskActive(l.vectorMask) || hasActiveStyles(l.styles)));
     for (const layer of flattenPaintLayers(this.doc.layers)) {
-      if (!layer.visible || !isCrispObjectLayer(layer)) continue;
+      if (!layer.visible || !this.isCrisp(layer)) continue;
       if (layer.regionDisplay?.key === key) continue;
       const b = this.objectBounds(layer);
       const meets = !!b && b.x < region.x + region.width && b.x + b.width > region.x && b.y < region.y + region.height && b.y + b.height > region.y;
@@ -11679,7 +11698,7 @@ export class PaintEngine {
       return f < 1 && treeAllowsLod(this.doc.layers) ? f : 1;
     }
     if (scale <= 1.25) return 1;
-    if (!flattenPaintLayers(this.doc.layers).some((l) => l.visible && isCrispObjectLayer(l))) return 1;
+    if (!flattenPaintLayers(this.doc.layers).some((l) => l.visible && this.isCrisp(l))) return 1;
     const area = this.doc.width * this.doc.height;
     const budget = 512 * 1024 * 1024; // ~6 doc-buffers worth at the chosen ss
     let ss = Math.min(3, Math.ceil(scale - 1e-3));
@@ -11719,7 +11738,7 @@ export class PaintEngine {
       }
     };
     for (const layer of flattenPaintLayers(this.doc.layers)) {
-      if (ss <= 1 || !isCrispObjectLayer(layer)) {
+      if (ss <= 1 || !this.isCrisp(layer)) {
         drop(layer);
         continue;
       }
@@ -11971,6 +11990,64 @@ export class PaintEngine {
    * what such a path was always drawn with (a library brush's id included).
    */
   private readonly resolveBrush: BrushResolver = getPreset;
+
+  /** The first font a text layer uses that is missing here, or null (R5). */
+  private missingFontIn(layer: Layer): string | null {
+    const missing = this.options.fontMissing;
+    if (!missing || !layer.texts) return null;
+    for (const t of layer.texts) {
+      if (missing(t.fontFamily)) return t.fontFamily;
+      for (const r of t.runs ?? []) if (r.fontFamily && missing(r.fontFamily)) return r.fontFamily;
+    }
+    return null;
+  }
+
+  /**
+   * Fonts arrived or went (the app calls this when the browser finishes
+   * loading fonts): re-check missing fonts for the Layers panel, and let the
+   * crisp zoom display redraw text whose font is now here. The stored pixels
+   * stay until the text is edited.
+   */
+  fontsChanged(): void {
+    for (const layer of flattenPaintLayers(this.doc.layers)) {
+      if (!layer.texts) continue;
+      layer.displayScale = undefined;
+      if (layer.regionDisplay) layer.regionDisplay.key = '';
+    }
+    this.layersChanged();
+    this.options.onNeedsRender?.();
+  }
+
+  /** The font a text layer is missing here (it shows its stored pixels), or null. */
+  missingFontOf(id: string): string | null {
+    const layer = this.paintLayerById(id);
+    return layer ? this.missingFontIn(layer) : null;
+  }
+
+  /** Refuse an edit of a text layer whose font is missing; tells the app. */
+  private refuseMissingFont(layer: Layer): boolean {
+    const family = this.missingFontIn(layer);
+    if (!family) return false;
+    this.options.onMissingFont?.(family, layer.id);
+    return true;
+  }
+
+  /** Drawn crisp from its objects at zoom — unless its font is missing (R5). */
+  private isCrisp(layer: Layer): boolean {
+    return isCrispObjectLayer(layer) && !this.missingFontIn(layer);
+  }
+
+  /** Every font family the drawing's text uses (objects and runs), for saving its fonts (R5). */
+  usedFontFamilies(): string[] {
+    const out = new Set<string>();
+    for (const layer of flattenPaintLayers(this.doc.layers)) {
+      for (const t of layer.texts ?? []) {
+        out.add(t.fontFamily);
+        for (const r of t.runs ?? []) if (r.fontFamily) out.add(r.fontFamily);
+      }
+    }
+    return [...out];
+  }
 
   /** Every path spec in the drawing: path layers and symbol masters. */
   private allPathSpecs(): PathSpec[] {

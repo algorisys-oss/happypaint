@@ -221,7 +221,7 @@ export const TextPanelBody: Component<{ docked?: boolean }> = (props) => {
             value={s().fontFamily}
             onChange={(e) => setFontFamily(e.currentTarget.value)}
           >
-            <For each={allFonts()}>{(f) => <option value={f.family}>{f.label}</option>}</For>
+            <For each={allFonts(s().fontFamily)}>{(f) => <option value={f.family}>{f.label}</option>}</For>
           </select>
         </label>
 

@@ -162,8 +162,12 @@ export interface HappyPaintMeta {
   artboards?: import('../engine/artboards').Artboard[];
   /** Symbol library (v0.228.7); additive JSON, no version bump. */
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
-  /** Custom brush tips and grains the drawing uses (R5, v0.241.26). */
-  brushAssets?: import('./document-db').StoredBrushAsset[];
+  /** Custom brush tips and grains (R5, v0.241.26) and fonts (v0.241.27) the drawing uses. */
+  brushAssets?: import('./document-db').StoredAsset[];
+  /** Stylesheet fonts its text uses (v0.241.27). */
+  fontLinks?: import('./document-db').StoredFontLink[];
+  /** false: it carries no fonts (v0.241.27). */
+  embedFonts?: false;
   /** PSD-born document: the original file shell (docs/psd-parity-spec.md). */
   psd?: StoredPsdDoc;
   /** App version that first created the document (spec §4); absent = unknown. */
@@ -296,7 +300,11 @@ interface Manifest {
     symbols?: import('../engine/vector/symbol-library').SymbolDef[];
     /** Custom brush tips and grains, one chunk each (R5, v0.241.26; additive:
      *  an older reader ignores them and its paths redraw as they did there). */
-    assets?: { kind: 'tip' | 'grain'; id: string; name?: string; chunk: ManifestChunk }[];
+    assets?: { kind: 'tip' | 'grain' | 'font'; id: string; name?: string; sha256?: string; chunk: ManifestChunk }[];
+    /** Stylesheet fonts by URL (v0.241.27; additive). */
+    fontLinks?: import('./document-db').StoredFontLink[];
+    /** false: the drawing carries no fonts (v0.241.27; additive). */
+    embedFonts?: false;
     /** PSD-born document: its original file shell as a chunk (additive). */
     psd?: { chunk: ManifestChunk; layersIn: StoredPsdDoc['layersIn']; layerCount?: number; layerTrailing?: number; compact?: true };
     /** Decode conventions (spec §4; generation 12+). Absent = the 1.0 values. */
@@ -473,8 +481,10 @@ export async function encodeHappyPaint(
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
       dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols,
       ...(meta.brushAssets?.length
-        ? { assets: meta.brushAssets.map((a) => ({ kind: a.kind, id: a.id, ...(a.name ? { name: a.name } : {}), chunk: push(a.data) })) }
+        ? { assets: meta.brushAssets.map((a) => ({ kind: a.kind, id: a.id, ...(a.name ? { name: a.name } : {}), ...(a.sha256 ? { sha256: a.sha256 } : {}), chunk: push(a.data) })) }
         : {}),
+      ...(meta.fontLinks?.length ? { fontLinks: meta.fontLinks } : {}),
+      ...(meta.embedFonts === false ? { embedFonts: false as const } : {}),
       ...(meta.psd
         ? { psd: { chunk: push(meta.psd.shell), layersIn: meta.psd.layersIn, layerCount: meta.psd.layerCount, layerTrailing: meta.psd.layerTrailing, ...(meta.psd.compact ? { compact: true as const } : {}) } }
         : {}),
@@ -648,13 +658,21 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
 
   /** The drawing's custom brush tips and grains; a malformed or damaged one is
    *  dropped (its paths then redraw as they would where it is not installed). */
-  const readAssets = (list: unknown[]): import('./document-db').StoredBrushAsset[] =>
+  const readAssets = (list: unknown[]): import('./document-db').StoredAsset[] =>
     list.flatMap((a) => {
-      const x = a as { kind?: unknown; id?: unknown; name?: unknown; chunk?: ManifestChunk };
-      if ((x.kind !== 'tip' && x.kind !== 'grain') || typeof x.id !== 'string' || !x.id || x.id.length > 200 || !x.chunk || isBad(x.chunk)) return [];
+      const x = a as { kind?: unknown; id?: unknown; name?: unknown; sha256?: unknown; chunk?: ManifestChunk };
+      if ((x.kind !== 'tip' && x.kind !== 'grain' && x.kind !== 'font') || typeof x.id !== 'string' || !x.id || x.id.length > 200 || !x.chunk || isBad(x.chunk)) return [];
       const data = slice(x.chunk, 'application/octet-stream');
       if (!data) return [];
-      return [{ kind: x.kind, id: x.id, ...(typeof x.name === 'string' ? { name: x.name.slice(0, 200) } : {}), data }];
+      const sha = typeof x.sha256 === 'string' && /^[0-9a-f]{64}$/.test(x.sha256) ? { sha256: x.sha256 } : {};
+      return [{ kind: x.kind, id: x.id, ...(typeof x.name === 'string' ? { name: x.name.slice(0, 200) } : {}), ...sha, data }];
+    });
+  const readFontLinks = (list: unknown[]): import('./document-db').StoredFontLink[] =>
+    list.flatMap((l) => {
+      const x = l as { family?: unknown; label?: unknown; url?: unknown };
+      return typeof x.family === 'string' && typeof x.url === 'string' && x.family.length <= 200 && x.url.length <= 2000
+        ? [{ family: x.family, label: typeof x.label === 'string' ? x.label.slice(0, 200) : x.family, url: x.url }]
+        : [];
     });
 
   const psdFromManifest = (n: ManifestNode): { psd?: PsdLayerRaw } => {
@@ -706,6 +724,8 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       id: d.id, name: d.name, width: d.width, height: d.height,
       dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined,
       ...(Array.isArray(d.assets) ? { brushAssets: readAssets(d.assets) } : {}),
+      ...(Array.isArray(d.fontLinks) ? { fontLinks: readFontLinks(d.fontLinks) } : {}),
+      ...(d.embedFonts === false ? { embedFonts: false as const } : {}),
       ...(d.psd && !isBad(d.psd.chunk)
         ? { psd: { shell: slice(d.psd.chunk, 'application/octet-stream')!, layersIn: d.psd.layersIn, layerCount: d.psd.layerCount, layerTrailing: d.psd.layerTrailing, ...(d.psd.compact === true ? { compact: true as const } : {}) } }
         : {}),

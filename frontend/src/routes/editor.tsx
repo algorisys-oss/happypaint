@@ -126,6 +126,22 @@ import { ExportPreview } from '../components/export-preview/export-preview';
 import { noteRouteProgress } from '../utils/route-progress';
 import { mapPool } from '../utils/map-pool';
 import { registerStoredBrushAssets } from '../storage/brush-assets';
+import { loadTextFonts, registerDrawingFonts, renameFonts } from '../state/drawing-fonts';
+
+/** Every text object in decoded layers (groups walked). */
+function layerTexts(nodes: readonly { texts?: import('../engine/text/text-renderer').TextSpec[]; children?: unknown[] }[]): import('../engine/text/text-renderer').TextSpec[] {
+  return nodes.flatMap((n) => [...(n.texts ?? []), ...layerTexts((n.children ?? []) as typeof nodes)]);
+}
+
+/** Apply font renames (a drawing's font that clashes with one here) to decoded layers. */
+function renameLayerFonts<T extends { texts?: import('../engine/text/text-renderer').TextSpec[]; children?: unknown[] }>(nodes: T[], renames: Map<string, string>): T[] {
+  if (renames.size === 0) return nodes;
+  return nodes.map((n) => ({
+    ...n,
+    ...(n.texts ? { texts: renameFonts(n.texts, renames) } : {}),
+    ...(n.children ? { children: renameLayerFonts(n.children as T[], renames) } : {}),
+  }));
+}
 
 /** Layers decoded in parallel when a drawing opens (see mapPool). */
 const LAYER_DECODE_CONCURRENCY = 2;
@@ -162,6 +178,8 @@ interface LoadedDoc {
   colorSpace: ColorSpace;
   paper?: { grainId: string; scale?: number; strength: number };
   wetModel?: number;
+  /** Whether it carries its fonts (R5; stored false = off). */
+  embedFonts?: boolean;
   /** New-doc background (hex or 'transparent'); used only on first open. */
   background?: string;
   /** Animation Assist settings (absent = never used). */
@@ -326,8 +344,9 @@ async function applyLoadedDoc(
   // recorded size, open it big enough to hold them instead of dropping them.
   // The next save records the real size. See storage/stored-extent.ts.
   let stored = storedAsSaved;
-  // The custom tips and grains it carries, before anything draws (R5).
+  // The custom tips, grains and fonts it carries, before anything draws (R5).
   await registerStoredBrushAssets(stored.meta.brushAssets);
+  const fontRenames = await registerDrawingFonts(stored.meta.brushAssets, stored.meta.fontLinks);
   const reach = await storedTileExtent(stored.data.layers).catch(() => ({ width: 0, height: 0 }));
   noteRouteProgress();
   if (reach.width > stored.meta.width || reach.height > stored.meta.height) {
@@ -362,7 +381,9 @@ async function applyLoadedDoc(
   // after setTool/applyBrush, which both touch the live size.
   restoreToolMemory(ws?.sizeByTool, ws?.opacityByTool, ws?.brushByTool);
 
-  const layers = await decodeStoredLayers(storedAsSaved, stored.meta.width, stored.meta.height);
+  const layers = renameLayerFonts(await decodeStoredLayers(storedAsSaved, stored.meta.width, stored.meta.height), fontRenames);
+  // Its text's faces, loaded before anything redraws it (bundled faces load on demand).
+  await loadTextFonts(layerTexts(layers));
   return {
     id: stored.meta.id,
     name: stored.meta.name,
@@ -380,6 +401,7 @@ async function applyLoadedDoc(
     savedSelections: stored.meta.savedSelections,
     artboards: stored.meta.artboards,
     symbols: stored.meta.symbols,
+    embedFonts: stored.meta.embedFonts !== false,
     layers,
     workspace: stored.meta.workspace,
     projectId: stored.meta.projectId ?? undefined,
@@ -1397,6 +1419,7 @@ const Editor: Component = () => {
                   savedSelections={doc().savedSelections}
                   artboards={doc().artboards}
                   symbols={doc().symbols}
+                  embedFonts={doc().embedFonts}
                   workspace={doc().workspace}
                   onDocResized={(w, h) => {
                     const id = loaded()?.id;

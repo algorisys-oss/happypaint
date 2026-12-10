@@ -88,6 +88,8 @@ describe('object-spec carriers', () => {
       texts: /setObjectSpecs\(copy,/,
       paths: /setObjectSpecs\(copy,/,
       vectorTree: /setObjectSpecs\(copy,/,
+      // Derived from the texts (and this device's fonts), so it follows them.
+      missingFont: /setObjectSpecs\(copy,/,
       adjustmentKind: /copy\.adjustmentKind =/,
       adjustmentParams: /copy\.adjustmentParams =/,
       filters: /copy\.filters =/,
@@ -179,6 +181,7 @@ describe('serializeLayer persists every field that defines a layer', () => {
   /** Published fields that deliberately are NOT stored, each with its reason. */
   const exempt: Record<string, string> = {
     hasMask: 'derived from maskTexture; persisted as the presence of maskTiles/maskPng',
+    missingFont: 'derived on open from the texts\' fonts and what this device has (R5); never stored',
     maskActive: 'transient editing state (which of layer/mask you are painting), reset on open',
     animTrack: 'groups only — this is the layer branch; the group branch spreads animMetaOf',
     children: 'groups only, by definition',

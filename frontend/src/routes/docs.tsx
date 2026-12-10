@@ -1579,6 +1579,30 @@ const Docs: Component = () => {
             direct link to a font file in the URL field; there the name is just a
             friendly label — the file is downloaded and stored the same way.)
           </p>
+          <p>
+            <strong>Fonts go with the drawing.</strong> The fonts in the list
+            (Sans, Serif, Mono, Condensed, Slab, Rounded, Cursive) come with the app, so
+            text set in them looks the same on every device. A font you added
+            yourself is stored inside each drawing that uses it, so the drawing
+            opens with it anywhere — on another computer, after a reinstall, or
+            sent to a friend; there it shows in the Font list as{' '}
+            <em>(in this drawing)</em> without being added to their fonts. A
+            Google Font travels as its link and loads from Google when opened.
+            To leave the fonts out (smaller files, or a font whose licence does
+            not allow passing it on), untick <em>Document properties ▸ Fonts ▸
+            Keep added fonts in this drawing</em>.
+          </p>
+          <p>
+            <strong>A missing font.</strong> If a drawing’s text uses a font
+            this device does not have, the text keeps exactly the look it was
+            saved with, but it cannot be edited or moved — that would redraw it
+            in a different font. Its layer shows a small warning sign: click it
+            for <em>Add font “…”…</em> (pick the font file, whatever it is
+            called — it is used for that text) or <em>Convert to paint
+            layer</em>. The older built-in fonts —
+            listed as <em>System sans</em>, <em>System serif</em> and so on — use
+            whatever the device has, as before; text set in them keeps them.
+          </p>
         </section>
 
         <section id="shapes">

@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.27',
+    date: '2026-12-10',
+    title: 'Text looks the same everywhere',
+    items: [
+      'Sans, Serif, Mono, Condensed, Slab and Rounded are now real fonts that come with the app (Inter, Source Serif, JetBrains Mono, Roboto Condensed, Roboto Slab, Nunito), so text set in them looks the same on every device. Text you set before keeps its fonts, listed as System fonts.',
+      'A font you added yourself is kept inside the drawings that use it: they open with it on another computer or for a friend. Turn this off in Document properties ▸ Fonts.',
+      'If a drawing’s font is missing, its text keeps exactly the look it was saved with. Its layer shows a warning: click it to add the font, and the text can be edited again.',
+    ],
+  },
+  {
     version: '0.241.26',
     date: '2026-12-10',
     title: 'Paths keep their brush',

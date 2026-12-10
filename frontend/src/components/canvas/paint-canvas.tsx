@@ -7,6 +7,7 @@ import { unwrap } from 'solid-js/store';
 import { registerThumbnailer } from '../../state/navigator-store';
 import { withoutTaper } from '../../engine/brush/brush-presets';
 import { brushAssetsToStored } from '../../storage/brush-assets';
+import { bindEmbedFonts, firstFamily, fontMissing, fontsForSave } from '../../state/drawing-fonts';
 import { fillForNewPath, loadVectorStyle, recolorSpec, registerStyleEditor, restyleSpec, strokeForNewPath, styleFromSpec, vectorStyle } from '../../state/vector-style-store';
 import { shapeToSubpath } from '../../engine/vector/shape-paths';
 import { drawVectorSpecs, type VectorContext } from '../../engine/vector/vector-paths';
@@ -384,6 +385,8 @@ interface PaintCanvasProps {
   artboards?: import('../../engine/artboards').Artboard[];
   /** The document's symbol library (v0.228.7), restored after the engine starts. */
   symbols?: import('../../engine/vector/symbol-library').SymbolDef[];
+  /** Whether the drawing carries its fonts (R5; false = off). */
+  embedFonts?: boolean;
   /** Fired after a canvas resize so the editor can reflow its size props. */
   onDocResized?: (width: number, height: number) => void;
   /**
@@ -1110,6 +1113,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       paper: props.paper,
       wetModel: props.wetModel,
       initialLayers: props.initialLayers,
+      // A text layer whose font is missing keeps its stored pixels (R5).
+      fontMissing,
+      onMissingFont: (family) =>
+        flashNotice(
+          `This text uses the font “${firstFamily(family)}”, which isn’t on this device, so it can’t be edited or moved without changing its look. Add the font (Text panel ▸ Add font), or convert the layer to a paint layer.`,
+          7000,
+        ),
       background:
         props.background === 'transparent'
           ? null
@@ -2140,7 +2150,30 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       colorSpace: props.colorSpace,
       paper: props.paper,
       wetModel: props.wetModel,
+      embedFonts: props.embedFonts !== false,
     };
+    // Document properties ▸ Fonts: carry the fonts or not (R5). Saved with the
+    // next save; the switch speaks for this canvas only while it is mounted.
+    /** What a save stores beside the layers: brush tips and grains (R5), and fonts unless switched off. */
+    const drawingAssetsForSave = () => {
+      const brush = brushAssetsToStored(engine.brushAssetsForSave(ownMeta.paper?.grainId)) ?? [];
+      const fonts = fontsForSave(engine.usedFontFamilies(), ownMeta.embedFonts);
+      const all = [...brush, ...(fonts.assets ?? [])];
+      return {
+        brushAssets: all.length ? all : undefined,
+        fontLinks: fonts.links,
+        embedFonts: ownMeta.embedFonts ? undefined : (false as const),
+      };
+    };
+    bindEmbedFonts(ownMeta.embedFonts, (on) => {
+      ownMeta.embedFonts = on;
+      markDirty();
+    });
+    onCleanup(() => bindEmbedFonts(true, null));
+    // A font that arrives (added, or a slow web font) clears its warnings.
+    const onFontsLoaded = () => engine.fontsChanged();
+    document.fonts.addEventListener('loadingdone', onFontsLoaded);
+    onCleanup(() => document.fonts.removeEventListener('loadingdone', onFontsLoaded));
     // Debounced paper persistence — see setDocumentPaper. Flushed on unmount so
     // a change made just before leaving the editor still lands.
     let paperPersistTimer: number | null = null;
@@ -2463,7 +2496,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
-            brushAssets: brushAssetsToStored(engine.brushAssetsForSave(ownMeta.paper?.grainId)),
+            ...drawingAssetsForSave(),
             psd: stored?.psd ?? undefined,
             // Not stored yet ⇒ the drawing was made in this session, by this version.
             createdWith: stored ? stored.createdWith ?? undefined : __APP_VERSION__,
@@ -2859,7 +2892,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
-            brushAssets: brushAssetsToStored(engine.brushAssetsForSave(ownMeta.paper?.grainId)),
+            ...drawingAssetsForSave(),
             workspace: captureWorkspace(),
           },
           data: { id: engine.documentId, layers, reference: referenceForSave() ?? undefined },

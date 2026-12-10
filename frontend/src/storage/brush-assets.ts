@@ -6,7 +6,7 @@
  */
 import { getGrain, registerGrain } from '../engine/brush/brush-grain';
 import { hasTip, registerImageTip, tipMaskToBase64 } from '../engine/brush/brush-tips';
-import type { StoredBrushAsset } from './document-db';
+import type { StoredAsset as StoredBrushAsset } from './document-db';
 
 type EngineAsset = { kind: 'tip' | 'grain'; id: string; name?: string; data: string };
 
@@ -41,6 +41,7 @@ export function brushAssetsToStored(list: EngineAsset[]): StoredBrushAsset[] | u
  */
 export async function registerStoredBrushAssets(list: StoredBrushAsset[] | undefined): Promise<void> {
   for (const a of list ?? []) {
+    if (a.kind !== 'tip' && a.kind !== 'grain') continue; // fonts: state/drawing-fonts.ts
     try {
       if (a.kind === 'tip' ? hasTip(a.id) : getGrain(a.id)) continue;
       const bytes = new Uint8Array(await a.data.arrayBuffer());

@@ -1023,6 +1023,12 @@ body {
   background: var(--accent);
   border-color: var(--accent);
 }
+.docprops__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
 .docprops__lock {
   display: flex;
   align-items: center;
@@ -5180,6 +5186,23 @@ select.toolbar__fill-select {
   text-align: center;
   box-shadow: 0 0 0 1px var(--bg, #000);
   pointer-events: none;
+}
+
+.layer-row__font-warn {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 3px;
+  background: var(--warning, #d97706);
+  color: #fff;
+  box-shadow: 0 0 0 1px var(--bg, #000);
+  cursor: pointer;
 }
 
 .layer-panel__detail {

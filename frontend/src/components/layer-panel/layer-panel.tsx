@@ -32,6 +32,8 @@ import LockOpen from 'lucide-solid/icons/lock-open';
 import Merge from 'lucide-solid/icons/merge';
 import ChevronDown from 'lucide-solid/icons/chevron-down';
 import MoreHorizontal from 'lucide-solid/icons/ellipsis';
+import TriangleAlert from 'lucide-solid/icons/triangle-alert';
+import { addFontFromFile, firstFamily } from '../../state/text-store';
 import Pencil from 'lucide-solid/icons/pencil';
 import Layers from 'lucide-solid/icons/layers';
 import Plus from 'lucide-solid/icons/plus';
@@ -265,6 +267,23 @@ type DropTarget = {
 const rowEls = new Map<string, HTMLElement>();
 const [dragId, setDragId] = createSignal<string | null>(null);
 const [dropTarget, setDropTarget] = createSignal<DropTarget | null>(null);
+
+/**
+ * Pick a font file for a drawing's missing font (R5): it is added under that
+ * text's exact family, so the text finds it.
+ */
+function pickFontFor(family: string): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.ttf,.otf,.woff,.woff2,font/*';
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    const added = await addFontFromFile(f, family);
+    flashNotice(added ? `Added “${firstFamily(family)}”. The text can be edited now.` : 'That file could not be read as a font.');
+  };
+  input.click();
+}
 
 function openMenuAt(node: LayerMeta, x: number, y: number): void {
   // Store the desired top-left; the menu clamps to the viewport after mount.
@@ -959,6 +978,23 @@ const Row: Component<{ node: LayerMeta; depth: number }> = (props) => {
                 T
               </span>
             </Show>
+            <Show when={node().missingFont}>
+              <button
+                type="button"
+                class="layer-row__font-warn"
+                data-testid="missing-font-badge"
+                aria-label={`Missing font: ${firstFamily(node().missingFont!)}`}
+                title={`Missing font: ${firstFamily(node().missingFont!)}. The text keeps its saved look; add the font to edit it.`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const r = e.currentTarget.getBoundingClientRect();
+                  openMenuAt(node(), r.left, r.bottom + 4);
+                  setActiveLayer(node().id);
+                }}
+              >
+                <TriangleAlert size={11} />
+              </button>
+            </Show>
             <Show when={node().paths}>
               <span class="layer-row__text-badge" title="Vector layer (editable shapes)">
                 <Spline size={11} />
@@ -1410,6 +1446,13 @@ const LayerMenu: Component = () => {
                       icon={<Blend size={ICON} />}
                       label="Intersect with selection"
                       onSelect={() => selectLayerOpaque(node().id, 'intersect')}
+                    />
+                  </Show>
+                  <Show when={node().missingFont}>
+                    <MenuItem
+                      icon={<TriangleAlert size={ICON} />}
+                      label={`Add font “${firstFamily(node().missingFont!)}”…`}
+                      onSelect={() => pickFontFor(node().missingFont!)}
                     />
                   </Show>
                   <Show when={node().texts?.length}>

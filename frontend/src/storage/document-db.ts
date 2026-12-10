@@ -247,8 +247,13 @@ export interface StoredDocMeta {
   /** Symbol library (v0.228.7; engine/vector/symbol-library.ts); additive. */
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
   /** Custom brush tips and grains the drawing's paths (and paper) use, so it
-   *  redraws the same where they are not installed (R5, v0.241.26). */
-  brushAssets?: StoredBrushAsset[];
+   *  redraws the same where they are not installed (R5, v0.241.26); since
+   *  v0.241.27 also the imported fonts its text uses (kind `font`). */
+  brushAssets?: StoredAsset[];
+  /** Stylesheet fonts its text uses, loaded from their URL on opening (v0.241.27). */
+  fontLinks?: StoredFontLink[];
+  /** false: the drawing carries no fonts (v0.241.27; absent = it does). */
+  embedFonts?: false;
   /**
    * The app version that first created the document (docs/file-format-spec.md
    * §4). Stamped by `putDocument` on a document's FIRST write and carried
@@ -309,12 +314,24 @@ export interface StoredDocReference {
  * engine/stroke/path-brush.ts): its registry id and raw bytes — a tip is a
  * square 8-bit coverage mask, a grain a square 8-bit height map.
  */
-export interface StoredBrushAsset {
-  kind: 'tip' | 'grain';
+export interface StoredAsset {
+  kind: 'tip' | 'grain' | 'font';
+  /** The registry id; for a font, its CSS family as the text names it. */
   id: string;
-  /** Grains: the name the picker shows. */
+  /** Grains and fonts: the name the picker shows. */
   name?: string;
+  /** Fonts: SHA-256 of the bytes (hex), to tell two fonts of one name apart. */
+  sha256?: string;
   data: Blob;
+}
+/** @deprecated The v0.241.26 name. */
+export type StoredBrushAsset = StoredAsset;
+
+/** A stylesheet font (Google Fonts) a drawing's text uses (v0.241.27). */
+export interface StoredFontLink {
+  family: string;
+  label: string;
+  url: string;
 }
 
 /** A PSD-born document's original file shell (storage/psd/import.ts). */

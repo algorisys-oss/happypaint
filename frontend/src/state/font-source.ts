@@ -6,6 +6,8 @@ import { browserAxes, type FontAxes as Axes } from '../engine/text/font-axes';
 import type { GlyphFont, ResolveFont } from '../engine/text/text-outlines';
 import type { OutlinePiece } from '../engine/text/text-renderer';
 import { loadFontSrc } from '../storage/font-db';
+import { BUNDLED_FACES } from '../data/bundled-fonts.gen';
+import { sessionFontBlob } from './drawing-fonts';
 import { textState } from './text-store';
 
 /**
@@ -16,7 +18,9 @@ import { textState } from './text-store';
  * - a custom font added from a file or URL: its bytes in IndexedDB;
  * - a custom Google Fonts stylesheet: the `@font-face` file for the weight
  *   and style (font-face-css.ts);
- * - the bundled Dancing Script;
+ * - the bundled Dancing Script, and the bundled "happypaint …" fonts
+ *   (v0.241.27: the face whose weight, style and character range fit);
+ * - a font that came with the open drawing (state/drawing-fonts.ts);
  * - an installed font: Chrome's Local Font Access (a permission prompt).
  *
  * Null whenever the browser would not draw exactly that face (a family that
@@ -113,6 +117,29 @@ async function fromCustom(name: string, bold: boolean, italic: boolean, text: st
   return bytes ? parse(bytes) : null;
 }
 
+/** Whether every character of `text` falls in a CSS unicode-range list. */
+function covers(range: string, text: string): boolean {
+  const spans = range.split(',').map((r) => {
+    const m = r.trim().match(/^U\+([0-9A-F?]+)(?:-([0-9A-F]+))?$/i);
+    if (!m) return [0, -1];
+    if (m[1].includes('?')) return [parseInt(m[1].replace(/\?/g, '0'), 16), parseInt(m[1].replace(/\?/g, 'F'), 16)];
+    return [parseInt(m[1], 16), parseInt(m[2] ?? m[1], 16)];
+  });
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if (c < 0x20 || ch === '\n') continue;
+    if (!spans.some(([a, b]) => c >= a && c <= b)) return false;
+  }
+  return true;
+}
+
+async function fromBundled(name: string, bold: boolean, italic: boolean, text: string): Promise<GlyphFont | null> {
+  const face = BUNDLED_FACES.find((f) => f.family === name && f.weight === (bold ? '700' : '400') && f.style === (italic ? 'italic' : 'normal') && covers(f.unicodeRange, text));
+  if (!face) return null; // a synthesized style, or text across subsets: trace instead
+  const bytes = await fetchBytes(face.src);
+  return bytes ? parse(bytes) : null;
+}
+
 async function fromLocal(name: string, bold: boolean, italic: boolean): Promise<GlyphFont | null | undefined> {
   const all = await primeLocalFonts();
   const family = all.filter((f) => f.family.toLowerCase() === name.toLowerCase());
@@ -175,6 +202,12 @@ const resolveFile: ResolveFont = (piece: OutlinePiece) => {
       if (GENERIC.test(name)) return null; // which font that is, only the browser knows
       const custom = await fromCustom(name, piece.bold, piece.italic, piece.text);
       if (custom !== undefined) return custom;
+      if (BUNDLED_FACES.some((f) => f.family === name)) return fromBundled(name, piece.bold, piece.italic, piece.text);
+      const carried = sessionFontBlob(name);
+      if (carried) {
+        if (piece.bold || piece.italic) return null; // one regular face: the browser synthesizes
+        return parse(await carried.arrayBuffer());
+      }
       if (name.toLowerCase() === 'dancing script') {
         if (piece.italic) return null;
         const bytes = await fetchBytes(piece.bold ? dancing700 : dancing400);
