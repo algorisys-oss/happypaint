@@ -25,6 +25,11 @@ describe('stored size counts every blob (review F25)', () => {
     expect(storedBlobBytes(meta, data)).toBe(7 + 11 + 3 + 5 + 13 + 17 + 19 + 23 + 29);
   });
 
+  test('off-canvas tiles count (R7)', () => {
+    const data = { layers: [{ id: 'L', overflow: { rect: {}, tiles: [{ x: -1, y: 0, png: b(31) }, { x: -2, y: 0, png: b(37) }] } }] } as unknown as StoredDocData;
+    expect(storedBlobBytes({ thumbnail: null } as StoredDocMeta, data)).toBe(31 + 37);
+  });
+
   test('a blob shared by deduplicated tiles counts once', () => {
     const shared = b(100);
     const data = { layers: [{ id: 'L', tiles: [{ key: 0, png: shared }, { key: 1, png: shared }] }] } as unknown as StoredDocData;

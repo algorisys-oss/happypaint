@@ -29,18 +29,101 @@ export interface LayerOverflow {
   pixels: OverflowPixels;
 }
 
+/** Side of an off-canvas tile: the layer tile size (storage/tile-pixels). */
+export const OVERFLOW_TILE = 256;
+
 /**
- * The saved form (IndexedDB and `.happypaint`): the trimmed rect plus one PNG
- * (straight alpha, sRGB — the layer-tile encoding). An additive key, so the
- * file version didn't move: an older app opens the file and simply drops the
- * off-canvas pixels, which is what it always did.
+ * One stored off-canvas tile (R7, v0.241.29). `x`, `y` are SIGNED tile
+ * indices on the document grid: the tile covers document pixels
+ * `[x·256, x·256+256) × [y·256, y·256+256)`, so a tile left of or above the
+ * canvas has a negative index. Always a full 256² tile; pixels outside the
+ * overflow's `rect` (and inside the canvas) are transparent.
+ */
+export interface StoredOverflowTile {
+  x: number;
+  y: number;
+  png: Blob;
+}
+
+/**
+ * The saved form (IndexedDB and `.happypaint`): the trimmed rect plus the
+ * pixels, straight alpha sRGB (the layer-tile encoding), or exact float
+ * samples when `fmt` is set (review F07).
+ *
+ * - `tiles` (R7, v0.241.29, what every save writes): the non-empty 256²
+ *   tiles of the document grid the rect touches. No step needs a canvas
+ *   bigger than one tile, so a large move no longer hits the browser's
+ *   canvas-area limit. A file holding them lists `overflow-tiles` in
+ *   `requires`: an older reader would drop them on its next save.
+ * - `png` (round 22 – v0.241.28, read only): one image of the whole rect.
  */
 export interface StoredOverflow {
   rect: Rect;
-  png: Blob;
-  /** Present ⇒ `png` holds exact float samples (storage/tile-float.ts) of a
-   *  16/32-bit drawing, not a PNG (review F07, v0.207.0). */
+  tiles?: StoredOverflowTile[];
+  /** Legacy single image of the whole rect (still read; never written). */
+  png?: Blob;
+  /** Present ⇒ the pixels are exact float samples (storage/tile-float.ts) of
+   *  a 16/32-bit drawing, not PNG (review F07, v0.207.0). */
   fmt?: 'f16' | 'f32';
+}
+
+/** Raw pixels of one off-canvas tile (layer format, premultiplied). */
+export interface OverflowTilePixels {
+  x: number;
+  y: number;
+  pixels: OverflowPixels;
+}
+
+/**
+ * Split an overflow into the 256² tiles of the document grid it touches,
+ * skipping fully transparent ones. Each tile is a full `256×256` block in
+ * the overflow's format; what lies outside `rect` is zero.
+ */
+export function overflowToTiles(ov: LayerOverflow): OverflowTilePixels[] {
+  const T = OVERFLOW_TILE;
+  const { rect, pixels } = ov;
+  const float = pixels instanceof Float32Array;
+  const out: OverflowTilePixels[] = [];
+  const tx0 = Math.floor(rect.x / T), tx1 = Math.floor((rect.x + rect.width - 1) / T);
+  const ty0 = Math.floor(rect.y / T), ty1 = Math.floor((rect.y + rect.height - 1) / T);
+  for (let ty = ty0; ty <= ty1; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      const x0 = Math.max(rect.x, tx * T), x1 = Math.min(rect.x + rect.width, tx * T + T);
+      const y0 = Math.max(rect.y, ty * T), y1 = Math.min(rect.y + rect.height, ty * T + T);
+      const tile = (float ? new Float32Array(T * T * 4) : new Uint8Array(T * T * 4)) as OverflowPixels;
+      let any = false;
+      for (let y = y0; y < y1; y++) {
+        const src = ((y - rect.y) * rect.width + (x0 - rect.x)) * 4;
+        const row = pixels.subarray(src, src + (x1 - x0) * 4);
+        if (!any) for (let i = 3; i < row.length; i += 4) if (row[i] !== 0) { any = true; break; }
+        tile.set(row, ((y - ty * T) * T + (x0 - tx * T)) * 4);
+      }
+      if (any) out.push({ x: tx, y: ty, pixels: tile });
+    }
+  }
+  return out;
+}
+
+/**
+ * Assemble stored tiles back into the pixels of `rect` (the inverse of
+ * {@link overflowToTiles}). A tile that is missing, the wrong size or the
+ * wrong format leaves its area transparent. The caller re-trims against the
+ * canvas (overflowFromRegion), so the no-overlap invariant still holds.
+ */
+export function tilesToOverflowPixels(rect: Rect, tiles: readonly OverflowTilePixels[], float: boolean): OverflowPixels {
+  const T = OVERFLOW_TILE;
+  const out = (float ? new Float32Array(rect.width * rect.height * 4) : new Uint8Array(rect.width * rect.height * 4)) as OverflowPixels;
+  for (const t of tiles) {
+    if (t.pixels.length !== T * T * 4 || (t.pixels instanceof Float32Array) !== float) continue;
+    const x0 = Math.max(rect.x, t.x * T), x1 = Math.min(rect.x + rect.width, t.x * T + T);
+    const y0 = Math.max(rect.y, t.y * T), y1 = Math.min(rect.y + rect.height, t.y * T + T);
+    if (x0 >= x1 || y0 >= y1) continue;
+    for (let y = y0; y < y1; y++) {
+      const src = ((y - t.y * T) * T + (x0 - t.x * T)) * 4;
+      out.set(t.pixels.subarray(src, src + (x1 - x0) * 4), ((y - rect.y) * rect.width + (x0 - rect.x)) * 4);
+    }
+  }
+  return out;
 }
 
 /** Bytes an overflow holds (for history budgeting). */

@@ -70,11 +70,16 @@ import {
   mergeOverflows,
   overflowBytes,
   overflowFromRegion,
+  overflowToTiles,
+  OVERFLOW_TILE,
   reframeOverflow,
   shiftLayerRegion,
+  tilesToOverflowPixels,
   unionRects,
   type LayerOverflow,
+  type OverflowPixels,
   type StoredOverflow,
+  type StoredOverflowTile,
 } from './layer-overflow';
 import { nodeContains } from './layer-tree';
 import { arrangeItems, clipInfo, groupItems, hasGroups, listGroups, lockedShapeIds, makeClipGroup, mapScope, moveNode, patchGroup, reconcileTree, releaseClipGroups, treeOf, ungroupItems, type VectorNode } from './vector/vector-tree';
@@ -263,9 +268,18 @@ export interface InitialNode {
   /** Impasto relief height field, decoded to its R channel (length w·h); rebuilt
    *  into the HeightRenderer so thick-paint lighting survives reload. */
   heightField?: Float32Array;
-  /** Off-canvas pixels (round 22): decoded PNG + its doc rect; `png` primes
-   *  the save cache so an untouched overflow is never re-encoded. */
-  overflow?: { rect: Rect; bitmap?: ImageBitmap; pixels?: Float32Array | Uint16Array; png?: Blob; fmt?: FloatTileFormat };
+  /** Off-canvas pixels (round 22): the doc rect plus either one decoded image
+   *  of it (`bitmap` / float `pixels`, files up to v0.241.28) or its decoded
+   *  256² tiles (R7). `stored` (the tiled form) primes the save cache so an
+   *  untouched overflow is never re-encoded. */
+  overflow?: {
+    rect: Rect;
+    bitmap?: ImageBitmap;
+    pixels?: Float32Array | Uint16Array;
+    tiles?: Array<{ x: number; y: number; bitmap?: ImageBitmap; pixels?: Float32Array | Uint16Array }>;
+    stored?: StoredOverflowTile[];
+    fmt?: FloatTileFormat;
+  };
   /** Present ⇒ rebuild as a text (vector/object) layer. */
   texts?: TextSpec[];
   /** @deprecated legacy single-text field; readers lift it into `texts`. */
@@ -9555,6 +9569,14 @@ export class PaintEngine {
     return layer ? this.readLayerRegion(layer, rect, mask) : null;
   }
 
+  /** A layer's off-canvas pixels (tests): its document rect and a copy of
+   *  the premultiplied rows in the layer format, or null when it has none. */
+  debugOverflow(id: string): { rect: Rect; pixels: Uint8Array | Float32Array } | null {
+    const layer = this.paintLayerById(id);
+    const ov = layer ? this.overflowOf(layer) : null;
+    return ov ? { rect: { ...ov.rect }, pixels: ov.pixels.slice() } : null;
+  }
+
   /** Make a tiled layer dense again (what any texture access does). */
   densifyLayer(id: string, mask = false): void {
     const layer = this.paintLayerById(id);
@@ -9905,23 +9927,29 @@ export class PaintEngine {
     };
   }
 
-  /** Encode a layer's off-canvas pixels, once per (immutable) overflow: PNG
-   *  for an 8-bit drawing, exact float samples for a float one (review F07). */
-  private overflowPngCache = new WeakMap<LayerOverflow, { png: Blob; fmt?: FloatTileFormat }>();
+  /** Encode a layer's off-canvas pixels, once per (immutable) overflow, as
+   *  256² tiles with signed grid indices (R7): PNG for an 8-bit drawing,
+   *  exact float samples for a float one (review F07). No canvas bigger than
+   *  one tile is made, whatever the overflow's size. */
+  private overflowTileCache = new WeakMap<LayerOverflow, { tiles: StoredOverflowTile[]; fmt?: FloatTileFormat }>();
   private async overflowToStored(layer: Layer): Promise<StoredOverflow | undefined> {
     const ov = this.overflowOf(layer);
     if (!ov) return undefined;
-    let enc = this.overflowPngCache.get(ov);
+    let enc = this.overflowTileCache.get(ov);
     if (!enc) {
-      if (ov.pixels instanceof Float32Array) {
-        const fmt = this.floatTileFormat();
-        enc = { png: await encodeFloatTile(ov.pixels, ov.rect.width, ov.rect.height, fmt), fmt };
-      } else {
-        enc = { png: await canvasToBlob(pixelsToCanvas(ov.pixels, ov.rect.width, ov.rect.height), 'image/png') };
+      const T = OVERFLOW_TILE;
+      const fmt = ov.pixels instanceof Float32Array ? this.floatTileFormat() : undefined;
+      const tiles: StoredOverflowTile[] = [];
+      for (const t of overflowToTiles(ov)) {
+        const png = t.pixels instanceof Float32Array
+          ? await encodeFloatTile(t.pixels, T, T, fmt!)
+          : await canvasToBlob(pixelsToCanvas(t.pixels, T, T), 'image/png');
+        tiles.push({ x: t.x, y: t.y, png });
       }
-      this.overflowPngCache.set(ov, enc);
+      enc = fmt ? { tiles, fmt } : { tiles };
+      this.overflowTileCache.set(ov, enc);
     }
-    return enc.fmt ? { rect: { ...ov.rect }, png: enc.png, fmt: enc.fmt } : { rect: { ...ov.rect }, png: enc.png };
+    return { rect: { ...ov.rect }, tiles: enc.tiles.map((t) => ({ ...t })), ...(enc.fmt ? { fmt: enc.fmt } : {}) };
   }
 
   /**
@@ -10425,30 +10453,67 @@ export class PaintEngine {
   }
 
   /** Replace the default layers with the saved tree (constructor path). */
-  /** Rebuild an overflow from its saved PNG: upload exactly as layer pixels are
-   *  (premultiply, linearize for float docs), read back in the layer format,
-   *  and re-trim against this canvas so the no-overlap invariant holds even
-   *  for a hand-edited file. */
+  /** Rebuild an overflow from what was saved: one image of the whole rect
+   *  (files up to v0.241.28) or its 256² tiles (R7). Each image is uploaded
+   *  exactly as layer pixels are (premultiply, linearize for float docs) and
+   *  read back in the layer format; the result is re-trimmed against this
+   *  canvas so the no-overlap invariant holds even for a hand-edited file. */
   private decodeOverflow(saved: NonNullable<InitialNode['overflow']>): LayerOverflow | null {
     const gl = this.gl;
-    const { rect, bitmap } = saved;
-    if (saved.pixels) {
-      // Exact float samples (review F07): already in the layer format on a
-      // float device; an 8-bit one gets the nearest premultiplied sRGB bytes.
-      if (rect.width <= 0 || rect.height <= 0 || saved.pixels.length !== rect.width * rect.height * 4) return null;
-      const px = isFloatColor(gl) ? halvesToFloat(saved.pixels) : floatToPremul8(saved.pixels, linearToSrgb);
-      const ov = overflowFromRegion(px, rect, this.doc.width, this.doc.height);
-      const r = ov?.rect;
-      if (ov && saved.png && isFloatColor(gl) && r && r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height) {
-        this.overflowPngCache.set(ov, { png: saved.png, fmt: saved.fmt });
+    const { rect } = saved;
+    if (!(rect.width > 0 && rect.height > 0)) return null;
+    const float = isFloatColor(gl);
+    let px: OverflowPixels | null;
+    let region: Rect = rect;
+    if (saved.tiles) {
+      // Bounded by the GPU side, as every overflow is (clampRenderRect).
+      const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+      if (rect.width > maxTex || rect.height > maxTex) return null;
+      const T = OVERFLOW_TILE;
+      const pieces: Array<{ x: number; y: number; pixels: OverflowPixels }> = [];
+      for (const t of saved.tiles) {
+        const p = this.decodeOverflowImage(T, T, t);
+        t.bitmap?.close?.(); // uploaded and read back: free it now, not at GC
+        if (p) pieces.push({ x: t.x, y: t.y, pixels: p });
       }
-      return ov;
+      // Only the part of `rect` the tiles cover can hold pixels: a file that
+      // claims a vast rect around one tile allocates no more than that tile.
+      const cover = pieces.reduce<Rect | null>((u, t) => unionRects(u, { x: t.x * T, y: t.y * T, width: T, height: T }), null);
+      const x0 = Math.max(rect.x, cover?.x ?? 0), y0 = Math.max(rect.y, cover?.y ?? 0);
+      const x1 = cover ? Math.min(rect.x + rect.width, cover.x + cover.width) : x0;
+      const y1 = cover ? Math.min(rect.y + rect.height, cover.y + cover.height) : y0;
+      if (x1 <= x0 || y1 <= y0) return null;
+      region = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+      px = tilesToOverflowPixels(region, pieces, float);
+    } else {
+      px = this.decodeOverflowImage(rect.width, rect.height, saved);
     }
-    if (!bitmap) return null;
-    if (rect.width <= 0 || rect.height <= 0 || bitmap.width !== rect.width || bitmap.height !== rect.height) return null;
+    if (!px) return null;
+    const ov = overflowFromRegion(px, region, this.doc.width, this.doc.height);
+    const r = ov?.rect;
+    // Prime the save cache only when saving would write back exactly these
+    // tiles: same rect after re-trim, and the stored format is this device's.
+    if (ov && saved.stored && Boolean(saved.fmt) === float && r && r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height) {
+      this.overflowTileCache.set(ov, saved.fmt ? { tiles: saved.stored, fmt: saved.fmt } : { tiles: saved.stored });
+    }
+    return ov;
+  }
+
+  /** One saved overflow image (`w×h`) in the layer format, or null. Exact
+   *  float samples (review F07) are already in the layer format on a float
+   *  device; an 8-bit one gets the nearest premultiplied sRGB bytes. A PNG
+   *  goes through the GPU like a layer upload. */
+  private decodeOverflowImage(w: number, h: number, src: { bitmap?: ImageBitmap; pixels?: Float32Array | Uint16Array }): OverflowPixels | null {
+    const gl = this.gl;
+    if (src.pixels) {
+      if (src.pixels.length !== w * h * 4) return null;
+      return isFloatColor(gl) ? halvesToFloat(src.pixels) : floatToPremul8(src.pixels, linearToSrgb);
+    }
+    const bitmap = src.bitmap;
+    if (!bitmap || bitmap.width !== w || bitmap.height !== h) return null;
     const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-    if (rect.width > maxTex || rect.height > maxTex) return null;
-    const tex = createTexture(gl, rect.width, rect.height);
+    if (w > maxTex || h > maxTex) return null;
+    const tex = createTexture(gl, w, h);
     const fbo = createFramebuffer(gl, tex);
     try {
       gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -10456,13 +10521,8 @@ export class PaintEngine {
       gl.texImage2D(gl.TEXTURE_2D, 0, colorFormatOf(gl).internalFormat, gl.RGBA, colorFormatOf(gl).type, bitmap);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.bindTexture(gl.TEXTURE_2D, null);
-      this.compositor.linearizeUpload(fbo, rect.width, rect.height);
-      const ov = overflowFromRegion(this.readFramebuffer(fbo, rect.width, rect.height), rect, this.doc.width, this.doc.height);
-      const r = ov?.rect;
-      if (ov && saved.png && r && r.x === rect.x && r.y === rect.y && r.width === rect.width && r.height === rect.height) {
-        this.overflowPngCache.set(ov, { png: saved.png });
-      }
-      return ov;
+      this.compositor.linearizeUpload(fbo, w, h);
+      return this.readFramebuffer(fbo, w, h);
     } finally {
       gl.deleteFramebuffer(fbo);
       gl.deleteTexture(tex);

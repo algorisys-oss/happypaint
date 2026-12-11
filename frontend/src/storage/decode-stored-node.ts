@@ -11,6 +11,7 @@ import { tilesToBitmap, tilesToTileBitmaps, tileUpload } from './tile-pixels';
 import { decodeFloatTile } from './tile-float';
 import { forEachPooled } from './tile-decode';
 import { composeHeightTiles } from './height-tiles';
+import { OVERFLOW_TILE, type StoredOverflow } from '../engine/layer-overflow';
 
 /**
  * decode-stored-node — turn one stored (IndexedDB) layer-tree node back into
@@ -149,26 +150,7 @@ async function decodeLeaf(
     if (!heightField) damaged('relief');
   }
   // Off-canvas pixels (round 22). A bad chunk loses only them, not the layer.
-  const ov = n.overflow;
-  const overflow = !ov
-    ? undefined
-    : ov.fmt
-      ? // Exact float samples (review F07).
-        await decoders.decodeFloatTile(ov.png)
-          .then((t) => {
-            if (t.width !== ov.rect.width || t.height !== ov.rect.height) throw new Error('overflow size mismatch');
-            return { rect: ov.rect, pixels: t.pixels, png: ov.png, fmt: ov.fmt };
-          })
-          .catch(() => {
-            damaged('off-canvas');
-            return undefined;
-          })
-      : await decoders.blobToBitmap(ov.png)
-          .then((bitmap) => ({ rect: ov.rect, bitmap, png: ov.png }))
-          .catch(() => {
-            damaged('off-canvas');
-            return undefined;
-          });
+  const overflow = n.overflow ? await decodeOverflow(n.overflow, decoders, () => damaged('off-canvas')) : undefined;
   // Tiled form (v0.134.4+): compose the stored tiles into one bitmap and
   // prime the engine's save cache so the first autosave re-encodes nothing.
   if (n.tiles) {
@@ -223,4 +205,56 @@ async function decodeFloatTiles(
     () => onFailed(),
   );
   return out.sort((a, b) => a.key - b.key);
+}
+
+/**
+ * Decode stored off-canvas pixels. The tiled form (R7) decodes tile by tile;
+ * a bad tile is blank and reported, the others come back. The single-image
+ * form (files up to v0.241.28) is all or nothing. `stored` is handed on only
+ * when every tile decoded, so the engine never re-saves a blanked tile's
+ * original bytes as if they were still its pixels.
+ */
+async function decodeOverflow(
+  ov: StoredOverflow,
+  decoders: NodeDecoders,
+  damaged: () => void,
+): Promise<NonNullable<InitialNode['overflow']> | undefined> {
+  const T = OVERFLOW_TILE;
+  if (ov.tiles) {
+    const tiles: NonNullable<NonNullable<InitialNode['overflow']>['tiles']> = [];
+    let bad = false;
+    const fmt = ov.fmt;
+    await forEachPooled(
+      ov.tiles,
+      async (t) => {
+        if (fmt) {
+          const d = await decoders.decodeFloatTile(t.png);
+          if (d.width !== T || d.height !== T) throw new Error('overflow tile size mismatch');
+          return { x: t.x, y: t.y, pixels: d.pixels };
+        }
+        const bitmap = await decoders.blobToBitmap(t.png);
+        if (bitmap.width !== T || bitmap.height !== T) throw new Error('overflow tile size mismatch');
+        return { x: t.x, y: t.y, bitmap };
+      },
+      (_t, tile) => tiles.push(tile),
+      () => (bad = true),
+    );
+    if (bad) damaged();
+    if (!tiles.length) return undefined;
+    return { rect: ov.rect, tiles, ...(bad ? {} : { stored: ov.tiles }), ...(ov.fmt ? { fmt: ov.fmt } : {}) };
+  }
+  if (!ov.png) return undefined;
+  const png = ov.png;
+  try {
+    if (ov.fmt) {
+      // Exact float samples (review F07).
+      const t = await decoders.decodeFloatTile(png);
+      if (t.width !== ov.rect.width || t.height !== ov.rect.height) throw new Error('overflow size mismatch');
+      return { rect: ov.rect, pixels: t.pixels, fmt: ov.fmt };
+    }
+    return { rect: ov.rect, bitmap: await decoders.blobToBitmap(png) };
+  } catch {
+    damaged();
+    return undefined;
+  }
 }

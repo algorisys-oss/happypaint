@@ -466,6 +466,65 @@ describe('off-canvas pixels survive the file', () => {
   test('a layer with nothing off-canvas gains no key', async () => {
     const out = await roundTrip([leaf('a')]);
     expect(out.nodes[0].overflow).toBeUndefined();
+    expect((await openUp(await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'))).manifest.requires).toBeUndefined();
+  });
+});
+
+/**
+ * R7 (v0.241.29): off-canvas pixels as 256² tiles at SIGNED grid indices, so
+ * no step needs one canvas of the whole off-canvas area (a large move used to
+ * exceed the browser's canvas-area limit on save). An older reader would open
+ * the drawing without them and lose them on its next save, so a file holding
+ * them lists `overflow-tiles` in `requires` (spec §2).
+ */
+describe('off-canvas tiles (R7)', () => {
+  const t = (x: number, y: number, body: string) => ({ x, y, png: new Blob([body], { type: 'image/png' }) });
+  const rect = { x: -300, y: -20, width: 290, height: 600 };
+
+  test('tiles at negative indices round-trip byte for byte, and the file requires overflow-tiles', async () => {
+    const nodes = [leaf('a', { overflow: { rect, tiles: [t(-2, -1, 'A'), t(-1, -1, 'B'), t(-2, 0, 'C'), t(-1, 1, 'D')] } })];
+    const blob = await encodeHappyPaint(meta(), nodes, null, '0.0.0-test');
+    const { manifest } = await openUp(blob);
+    expect(manifest.requires).toEqual(['overflow-tiles']);
+    expect(manifest.minApp).toBe('0.241.29');
+    expect(manifest.nodes[0].overflow.chunk).toBeUndefined(); // no whole-rect image
+    const ov = (await decodeHappyPaint(blob)).nodes[0].overflow!;
+    expect(ov.rect).toEqual(rect);
+    expect(ov.png).toBeUndefined();
+    expect(await Promise.all(ov.tiles!.map(async (x) => [x.x, x.y, await x.png.text()]))).toEqual([[-2, -1, 'A'], [-1, -1, 'B'], [-2, 0, 'C'], [-1, 1, 'D']]);
+  });
+
+  test('float tiles keep their format', async () => {
+    const out = await roundTrip([leaf('a', { overflow: { rect, tiles: [t(-1, 0, 'F')], fmt: 'f32' } })]);
+    expect(out.nodes[0].overflow?.fmt).toBe('f32');
+    expect(out.nodes[0].overflow?.tiles?.[0].png.type).toBe('application/x-happypaint-float-tile');
+  });
+
+  test('the single-image form is still written as it is (a book page stored before R7) and needs no feature', async () => {
+    const png = new Blob(['whole'], { type: 'image/png' });
+    const blob = await encodeHappyPaint(meta(), [leaf('a', { overflow: { rect, png } })], null, '0.0.0-test');
+    expect((await openUp(blob)).manifest.requires).toBeUndefined();
+    expect(await (await decodeHappyPaint(blob)).nodes[0].overflow!.png!.text()).toBe('whole');
+  });
+
+  test('a tile with a malformed index is dropped; the rest of the drawing opens', async () => {
+    const blob = await encodeHappyPaint(meta(), [leaf('a', { overflow: { rect, tiles: [t(-2, 0, 'keep'), t(-1, 0, 'drop'), t(-1, 1, 'far')] } })], null, '0.0.0-test');
+    const { manifest, chunks } = await openUp(blob);
+    const tiles = manifest.nodes[0].overflow.tiles;
+    tiles[1].x = 0.5;
+    tiles[2].y = 1e9;
+    const ov = (await decodeHappyPaint(await sealV12(manifest, chunks))).nodes[0].overflow!;
+    expect(await Promise.all(ov.tiles!.map((x) => x.png.text()))).toEqual(['keep']);
+  });
+
+  test('a damaged tile chunk reads as empty, like any other tile (spec §5); its neighbour is intact', async () => {
+    const blob = await encodeHappyPaint(meta(), [leaf('a', { overflow: { rect, tiles: [t(-2, 0, 'past'), t(-1, 0, 'crc'), t(-1, 1, 'good')] } })], null, '0.0.0-test');
+    const { manifest, chunks } = await openUp(blob);
+    const tiles = manifest.nodes[0].overflow.tiles;
+    tiles[0].chunk = { ...tiles[0].chunk, offset: 1e6 };
+    tiles[1].chunk = { ...tiles[1].chunk, crc: (tiles[1].chunk.crc ^ 1) >>> 0 };
+    const ov = (await decodeHappyPaint(await sealV12(manifest, chunks))).nodes[0].overflow!;
+    expect(await Promise.all(ov.tiles!.map((x) => x.png.text()))).toEqual(['', '', 'good']);
   });
 });
 

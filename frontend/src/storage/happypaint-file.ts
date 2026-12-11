@@ -85,8 +85,11 @@ const MAX_HEADER_BYTES = 65_536;
  * - `psd-compact` (v0.241.24): PSD records and shell stored compactly
  *   (storage/psd/slim.ts) — a record may lack its colour data (`slim`) or hold
  *   8-bit channels as ZIP. An older reader would export a broken PSD from it.
+ * - `overflow-tiles` (v0.241.29, review R7): off-canvas pixels as 256² tiles
+ *   at signed grid indices (`node.overflow.tiles`). An older reader would
+ *   open the drawing without them and lose them on its next save.
  */
-const FEATURE_MIN_APP: Readonly<Record<string, string>> = { 'psd-compact': '0.241.24' };
+const FEATURE_MIN_APP: Readonly<Record<string, string>> = { 'psd-compact': '0.241.24', 'overflow-tiles': '0.241.29' };
 const KNOWN_FEATURES: ReadonlySet<string> = new Set<string>(Object.keys(FEATURE_MIN_APP));
 /**
  * The decode constants this reader implements, written into every file so a
@@ -94,6 +97,10 @@ const KNOWN_FEATURES: ReadonlySet<string> = new Set<string>(Object.keys(FEATURE_
  */
 const PIXEL_CONVENTIONS = { tileSize: 256, png: 'straight', float: 'premultiplied-linear', reliefRange: 16 } as const;
 const COLOR_SPACES: readonly string[] = ['srgb', 'display-p3'];
+/** Largest |tile index| an off-canvas tile may have: past it the tile would
+ *  lie millions of pixels from the canvas, beyond any overflow the engine
+ *  makes (clampRenderRect bounds it by the GPU side). */
+const MAX_OVERFLOW_TILE_INDEX = 4096;
 
 /** Order `major.minor.patch` strings numerically (unparsable first). */
 function compareVersions(a: string, b: string): number {
@@ -235,7 +242,15 @@ interface ManifestNode {
   heightTiles?: Array<{ key: number; hash?: string; chunk: ManifestChunk }>;
   /** Off-canvas pixels (round 22): trimmed rect + PNG chunk. Additive — the
    *  version stays 9; an older reader ignores the key and drops them. */
-  overflow?: { rect: { x: number; y: number; width: number; height: number }; chunk: ManifestChunk; fmt?: 'f16' | 'f32' };
+  /** Off-canvas pixels: `tiles` (R7, v0.241.29; feature `overflow-tiles`)
+   *  are 256² tiles at signed grid indices; `chunk` (round 22 – v0.241.28) is
+   *  one image of the whole rect. A writer sets exactly one of them. */
+  overflow?: {
+    rect: { x: number; y: number; width: number; height: number };
+    chunk?: ManifestChunk;
+    tiles?: Array<{ x: number; y: number; chunk: ManifestChunk }>;
+    fmt?: 'f16' | 'f32';
+  };
   /** Present ⇒ text (vector/object) layer (v4+). */
   texts?: TextSpec[];
   /** @deprecated v3 single-text field; read via back-compat into `texts`. */
@@ -483,7 +498,18 @@ export async function encodeHappyPaint(
       // Prefixed: a relief tile's hash must never dedup against a colour tile's.
       m.heightTiles = n.heightTiles.map((t) => ({ key: t.key, hash: t.hash, chunk: pushTile(`h:${t.hash}`, t.png) }));
     } else if (n.heightPng) m.height = push(n.heightPng);
-    if (n.overflow) m.overflow = { rect: n.overflow.rect, chunk: push(n.overflow.png), ...(n.overflow.fmt ? { fmt: n.overflow.fmt } : {}) };
+    if (n.overflow?.tiles) {
+      requires.add('overflow-tiles');
+      m.overflow = {
+        rect: n.overflow.rect,
+        tiles: n.overflow.tiles.map((t) => ({ x: t.x, y: t.y, chunk: push(t.png) })),
+        ...(n.overflow.fmt ? { fmt: n.overflow.fmt } : {}),
+      };
+    } else if (n.overflow?.png) {
+      // Still in the single-image form (stored before v0.241.29 and written
+      // from storage without an engine, e.g. a book page): kept as it is.
+      m.overflow = { rect: n.overflow.rect, chunk: push(n.overflow.png), ...(n.overflow.fmt ? { fmt: n.overflow.fmt } : {}) };
+    }
     return m;
   };
 
@@ -698,6 +724,25 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       ? { psd: { raw, pixelSig: n.psd.pixelSig, maskSig: n.psd.maskSig, mappedSig: n.psd.mappedSig, ...(n.psd.compact === true ? { compact: true as const } : {}), ...(n.psd.slim === true ? { slim: true as const } : {}) } }
       : {};
   };
+  /** Off-canvas pixels in either stored form. A tile entry with a malformed
+   *  index is dropped (its area reads as transparent); a damaged chunk reads
+   *  as an empty blob, which the decoder reports per tile. */
+  const overflowFromManifest = (ov: ManifestNode['overflow']): StoredOverflow | undefined => {
+    if (!ov) return undefined;
+    const fmt = floatFmtOf(ov.fmt);
+    const type = fmt ? FLOAT_TILE_MIME : 'image/png';
+    const extra = fmt ? { fmt } : {};
+    if (Array.isArray(ov.tiles)) {
+      const index = (v: unknown) => Number.isInteger(v) && Math.abs(v as number) <= MAX_OVERFLOW_TILE_INDEX;
+      const tiles = ov.tiles.flatMap((t) => {
+        const png = index(t?.x) && index(t?.y) ? slice(t.chunk, type) : null;
+        return png ? [{ x: t.x, y: t.y, png }] : [];
+      });
+      return { rect: ov.rect, tiles, ...extra };
+    }
+    const png = slice(ov.chunk, type);
+    return png ? { rect: ov.rect, png, ...extra } : undefined;
+  };
   const toDecoded = (n: ManifestNode): DecodedNode => {
     if (n.children) {
       return {
@@ -715,8 +760,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
     const maskPng = slice(n.mask, 'image/png');
     const heightPng = slice(n.height, 'image/png');
     const heightTiles = n.heightTiles?.map((t) => ({ key: t.key, hash: t.hash, png: slice(t.chunk, 'image/png')! }));
-    const overflowFmt = floatFmtOf(n.overflow?.fmt);
-    const overflowPng = n.overflow ? slice(n.overflow.chunk, overflowFmt ? FLOAT_TILE_MIME : 'image/png') : null;
+    const overflow = overflowFromManifest(n.overflow);
     // Back-compat: v3 files carry a single `text`; lift it into `texts`.
     const texts = n.texts ?? (n.text ? [n.text] : undefined);
     return {
@@ -726,9 +770,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
       ...animMetaOf(n), ...labelMetaOf(n), ...lookMetaOf(n), ...psdFromManifest(n),
       bbox: n.bbox, png: png ?? undefined, tiles, maskTiles, maskPng: maskPng ?? undefined,
       heightPng: heightPng ?? undefined, heightTiles, texts, paths: n.paths, vectorTree: n.vectorTree,
-      overflow: n.overflow && overflowPng
-        ? { rect: n.overflow.rect, png: overflowPng, ...(overflowFmt ? { fmt: overflowFmt } : {}) }
-        : undefined,
+      overflow,
       adjustmentKind: n.adjustmentKind, adjustmentParams: n.adjustmentParams, filters: n.filters, styles: n.styles,
       maskEnabled: n.maskEnabled,
     };

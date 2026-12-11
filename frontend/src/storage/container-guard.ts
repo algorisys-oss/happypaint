@@ -109,8 +109,15 @@ export function checkCanvas(width: unknown, height: unknown, what: string): void
 /** The chunk references a manifest node may carry (both formats). */
 export function nodeRefs(n: Record<string, unknown>): unknown[] {
   const refs: unknown[] = [n.chunk, n.mask, n.height];
-  const ov = n.overflow as { chunk?: unknown } | undefined;
-  if (ov) refs.push(ov.chunk);
+  const ov = n.overflow as { chunk?: unknown; tiles?: unknown } | undefined;
+  if (ov) {
+    refs.push(ov.chunk);
+    // Off-canvas tiles (R7): checked like the other tile lists below.
+    if (ov.tiles !== undefined) {
+      if (!Array.isArray(ov.tiles)) refs.push(false);
+      else for (const t of ov.tiles) refs.push((t as { chunk?: unknown } | null)?.chunk ?? false);
+    }
+  }
   const psd = n.psd as { chunk?: unknown } | undefined;
   if (psd) refs.push(psd.chunk);
   for (const list of [n.tiles, n.maskTiles, n.heightTiles]) {

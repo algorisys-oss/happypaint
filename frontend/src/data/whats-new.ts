@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.29',
+    date: '2026-12-11',
+    title: 'Art past the canvas edge saves in small pieces',
+    items: [
+      'The part of a layer you have moved past the edge of the canvas is now saved in 256-pixel tiles instead of one big image, so moving art far off the canvas can no longer make a save fail on devices with tight image limits, such as iPads.',
+      'Drawings saved before still open as they were, and switch to tiles the next time they are saved.',
+      'A file that has art past the edge needs this version or later to open; older versions name the reason and show the saved picture.',
+    ],
+  },
+  {
     version: '0.241.28',
     date: '2026-12-10',
     title: 'Every saved drawing carries its picture',

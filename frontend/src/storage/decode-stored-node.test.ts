@@ -254,3 +254,48 @@ describe('decodeStoredNode: per-tile opening (v0.215.11)', () => {
     }
   });
 });
+
+/** R7: off-canvas tiles decode one by one; a bad one costs only its area. */
+describe('decodeStoredNode: off-canvas tiles (R7)', () => {
+  const rect = { x: -512, y: 0, width: 400, height: 300 };
+  const ot = (x: number, y: number, body: string) => ({ x, y, png: new Blob([body]) });
+  const sized = (): NodeDecoders => {
+    const d = fakeDecoders();
+    // 256² bitmaps unless the tile says otherwise.
+    d.blobToBitmap = async (blob) => {
+      const text = await blob.text();
+      if (text === 'bad') throw new Error('corrupt');
+      const side = text === 'small' ? 64 : 256;
+      return { tag: text, width: side, height: side } as unknown as ImageBitmap;
+    };
+    return d;
+  };
+
+  test('every tile comes back with its index, and the stored tiles prime the save cache', async () => {
+    const stored = [ot(-2, 0, 'a'), ot(-1, 1, 'b')];
+    const out = await decodeStoredNode(base({ tiles: [], overflow: { rect, tiles: stored } }), 8, 8, sized());
+    expect(out?.overflow?.tiles?.map((t) => [t.x, t.y, (t.bitmap as unknown as { tag: string }).tag]).sort()).toEqual([[-1, 1, 'b'], [-2, 0, 'a']]);
+    expect(out?.overflow?.stored).toBe(stored);
+    expect(out?.overflow?.bitmap).toBeUndefined();
+  });
+
+  test('a tile that will not decode, or is the wrong size, is reported; the others come back, without priming', async () => {
+    const damage: string[] = [];
+    const out = await decodeStoredNode(base({ tiles: [], overflow: { rect, tiles: [ot(-2, 0, 'bad'), ot(-2, 1, 'small'), ot(-1, 0, 'ok')] } }), 8, 8, sized(), (x) => damage.push(x.part));
+    expect(out?.overflow?.tiles?.map((t) => [t.x, t.y])).toEqual([[-1, 0]]);
+    expect(out?.overflow?.stored).toBeUndefined();
+    expect(damage).toEqual(['off-canvas']);
+  });
+
+  test('float tiles come back as samples and keep their format', async () => {
+    const out = await decodeStoredNode(base({ tiles: [], overflow: { rect, tiles: [ot(-1, 0, '256x256')], fmt: 'f32' } }), 8, 8, fakeDecoders());
+    expect(out?.overflow?.tiles?.[0].pixels?.length).toBe(256 * 256 * 4);
+    expect(out?.overflow?.fmt).toBe('f32');
+  });
+
+  test('the single-image form (files up to v0.241.28) still opens', async () => {
+    const out = await decodeStoredNode(base({ tiles: [], overflow: { rect, png: new Blob(['whole']) } }), 8, 8, fakeDecoders());
+    expect((out?.overflow?.bitmap as unknown as { tag: string }).tag).toBe('blob:whole');
+    expect(out?.overflow?.tiles).toBeUndefined();
+  });
+});

@@ -28,6 +28,7 @@ export function storedBlobBytes(meta: Pick<StoredDocMeta, 'thumbnail' | 'psd'>, 
       add(n.heightPng);
       addTiles(n.heightTiles);
       add(n.overflow?.png);
+      addTiles(n.overflow?.tiles);
       add(n.psd?.raw);
       if (n.children) walk(n.children);
     }

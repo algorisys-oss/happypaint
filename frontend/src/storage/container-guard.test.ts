@@ -51,6 +51,10 @@ describe('container-guard (review F10)', () => {
     const ok = [{ id: 'g', children: [{ id: 'a', tiles: [{ key: 0, chunk: { offset: 0, len: 4 } }], overflow: { rect: {}, chunk: { offset: 4, len: 4 } } }] }];
     expect(() => checkNodes(ok, 8, 'file')).not.toThrow();
     expect(() => checkNodes([{ id: 'a', tiles: [{ key: 0, chunk: { offset: 6, len: 4 } }] }], 8, 'file')).toThrow(FileFormatError);
+    // Off-canvas tiles (R7): each chunk checked like a layer tile; a non-list is damage.
+    expect(() => checkNodes([{ id: 'a', overflow: { rect: {}, tiles: [{ x: -1, y: 0, chunk: { offset: 0, len: 4 } }] } }], 8, 'file')).not.toThrow();
+    expect(() => checkNodes([{ id: 'a', overflow: { rect: {}, tiles: [{ x: -1, y: 0, chunk: { offset: 6, len: 4 } }] } }], 8, 'file')).toThrow(FileFormatError);
+    expect(() => checkNodes([{ id: 'a', overflow: { rect: {}, tiles: 'x' } }], 8, 'file')).toThrow(FileFormatError);
     expect(() => checkNodes([{ name: 'no id' }], 8, 'file')).toThrow(FileFormatError);
     expect(() => checkNodes([{ id: 'g', children: 'x' }], 8, 'file')).toThrow(FileFormatError);
     expect(() => checkNodes({}, 8, 'file')).toThrow(FileFormatError);

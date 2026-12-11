@@ -6,8 +6,10 @@ import {
   fadeOverflow,
   mergeOverflows,
   overflowFromRegion,
+  overflowToTiles,
   reframeOverflow,
   shiftLayerRegion,
+  tilesToOverflowPixels,
   type LayerOverflow,
 } from './layer-overflow';
 
@@ -214,5 +216,60 @@ describe('shiftLayerRegion (an artboard carries its paint, v0.241.15)', () => {
     expect(canvasAlpha(out.canvas, 1, 1)).toBe(0);
     expect(canvasAlpha(out.canvas, 3, 1)).toBe(255);
     expect(out.overflow).toBeNull();
+  });
+});
+
+/**
+ * R7: an overflow is stored as the 256² tiles of the document grid it
+ * touches, at signed indices, so saving never needs one canvas of the whole
+ * off-canvas area.
+ */
+describe('overflow tiles (R7)', () => {
+  // 600×300 at (-700, -40): columns span tiles -3..-1, rows tiles -1..1.
+  const rect = { x: -700, y: -40, width: 600, height: 300 };
+  const make = (float: boolean): LayerOverflow => {
+    const n = rect.width * rect.height * 4;
+    const pixels = float ? new Float32Array(n) : new Uint8Array(n);
+    // A diagonal of distinct values, plus a block in one corner tile only.
+    for (let i = 0; i < Math.min(rect.width, rect.height); i++) {
+      const o = (i * rect.width + i) * 4;
+      pixels.set(float ? [i / 300, 0.5, 0.25, 1] : [i & 255, 7, 9, 255], o);
+    }
+    return { rect, pixels };
+  };
+
+  for (const float of [false, true]) {
+    test(`${float ? 'float' : '8-bit'}: split and joined back, every pixel is identical`, () => {
+      const ov = make(float);
+      const tiles = overflowToTiles(ov);
+      expect(tiles.every((t) => t.pixels.length === 256 * 256 * 4 && (t.pixels instanceof Float32Array) === float)).toBe(true);
+      const back = tilesToOverflowPixels(rect, tiles, float);
+      expect(back instanceof Float32Array).toBe(float);
+      expect(Buffer.from(back.buffer).equals(Buffer.from(ov.pixels.buffer))).toBe(true);
+    });
+  }
+
+  test('tiles sit on the document grid at signed indices; empty ones are skipped', () => {
+    const tiles = overflowToTiles(make(false));
+    // The diagonal runs (x,y) = (-700+i, -40+i), i < 300: tiles (-3,-1), (-3,0), (-2,0), (-2,1).
+    expect(tiles.map((t) => [t.x, t.y])).toEqual([[-3, -1], [-3, 0], [-2, 0], [-2, 1]]);
+    // Pixel (-700, -40) is tile (-3,-1) at local (68, 216).
+    const t0 = tiles[0].pixels;
+    expect(t0[(216 * 256 + 68) * 4 + 3]).toBe(255);
+  });
+
+  test('a missing or malformed tile leaves its area transparent, the rest intact', () => {
+    const ov = make(false);
+    const tiles = overflowToTiles(ov);
+    const bad = { ...tiles[1], pixels: new Uint8Array(16) };
+    const back = tilesToOverflowPixels(rect, [tiles[0], bad, tiles[2], tiles[3]], false);
+    const alpha = (x: number, y: number) => back[((y - rect.y) * rect.width + (x - rect.x)) * 4 + 3];
+    expect(alpha(-700, -40)).toBe(255); // tile (-3,-1)
+    expect(alpha(-700 + 50, -40 + 50)).toBe(0); // tile (-3,0): the bad one
+    expect(alpha(-700 + 200, -40 + 200)).toBe(255); // tile (-2,0)
+  });
+
+  test('an all-transparent overflow yields no tiles', () => {
+    expect(overflowToTiles({ rect, pixels: new Uint8Array(rect.width * rect.height * 4) })).toEqual([]);
   });
 });
