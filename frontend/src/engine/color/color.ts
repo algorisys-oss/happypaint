@@ -20,6 +20,41 @@ export function linearToSrgb(c: number): number {
   return x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
 }
 
+/** Linear value at which the sRGB byte steps from b to b+1 (b = 0..254). */
+let srgbByteSteps: Float64Array | null = null;
+/** The byte at the start of each of SRGB_BUCKETS equal slices of 0..1. */
+let srgbByteStart: Uint8Array | null = null;
+const SRGB_BUCKETS = 4096;
+
+/**
+ * `linearToSrgb(c) * 255` rounded to a byte, without a Math.pow per call
+ * (2026-12-11): a slice table gives the byte at most one or two steps short,
+ * and the exact step points finish it. A 640×480 save thumbnail of a float
+ * drawing spent ~60 ms in Math.pow.
+ */
+export function linearToSrgbByte(c: number): number {
+  if (!(c > 0)) return 0; // also NaN
+  if (c >= 1) return 255;
+  let steps = srgbByteSteps;
+  let start = srgbByteStart;
+  if (!steps || !start) {
+    steps = new Float64Array(255);
+    for (let b = 0; b < 255; b++) steps[b] = srgbToLinear((b + 0.5) / 255);
+    start = new Uint8Array(SRGB_BUCKETS);
+    let b = 0;
+    for (let k = 0; k < SRGB_BUCKETS; k++) {
+      const x = k / SRGB_BUCKETS;
+      while (b < 255 && x >= steps[b]) b++;
+      start[k] = b;
+    }
+    srgbByteSteps = steps;
+    srgbByteStart = start;
+  }
+  let b = start[(c * SRGB_BUCKETS) | 0];
+  while (b < 255 && c >= steps[b]) b++;
+  return b;
+}
+
 /** Linearize the rgb of a 0..1 sRGB triple (alpha is light-independent). */
 export function rgbToLinear(c: Rgb): Rgb {
   return [srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2])];

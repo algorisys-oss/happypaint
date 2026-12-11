@@ -9,12 +9,15 @@
  * large region).
  *
  * So the snapshot is a GPU-to-GPU copy: `copyRegion` blits the region into a
- * texture of its own, which costs the CPU nothing. The readback into main
- * memory (`takeCopy`) happens later, when the editor is idle, after a fence
- * says the GPU is done, or at once if the step is undone first.
+ * texture of its own, which costs the CPU nothing. The copy is then read into
+ * a pixel buffer at once (renderer/pixel-pack.ts) and freed; the buffer is
+ * copied into main memory later, when the editor is idle and a fence says the
+ * GPU is done, or at once if the step is undone first. (Until 2026-12-11 the
+ * copy itself was read with a plain readPixels when settling, which waited
+ * for every stroke painted since: ~125 ms during a save.)
  */
 import type { Rect } from './history';
-import { createFramebuffer, createTexture, isFloatColor } from '../renderer/gl-utils';
+import { createFramebuffer, createTexture } from '../renderer/gl-utils';
 
 export interface RegionCopy {
   texture: WebGLTexture;
@@ -39,30 +42,7 @@ export function copyRegion(gl: WebGL2RenderingContext, framebuffer: WebGLFramebu
   return { texture, framebuffer: fbo, rect };
 }
 
-/** The copy's pixels in main memory (waits for the GPU if it has not finished). */
-export function takeCopy(gl: WebGL2RenderingContext, c: RegionCopy): Uint8Array | Float32Array {
-  const float = isFloatColor(gl);
-  const n = c.rect.width * c.rect.height * 4;
-  const out = float ? new Float32Array(n) : new Uint8Array(n);
-  const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, c.framebuffer);
-  gl.readPixels(0, 0, c.rect.width, c.rect.height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, out);
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
-  return out;
-}
-
 export function freeCopy(gl: WebGL2RenderingContext, c: RegionCopy): void {
   gl.deleteFramebuffer(c.framebuffer);
   gl.deleteTexture(c.texture);
-}
-
-/** Bytes a copy holds on the GPU. */
-export function copyBytes(gl: WebGL2RenderingContext, c: RegionCopy): number {
-  return c.rect.width * c.rect.height * (isFloatColor(gl) ? 16 : 4);
-}
-
-/** Has the GPU passed this fence? Never waits. */
-export function fenceDone(gl: WebGL2RenderingContext, fence: WebGLSync): boolean {
-  const s = gl.clientWaitSync(fence, 0, 0);
-  return s === gl.ALREADY_SIGNALED || s === gl.CONDITION_SATISFIED;
 }

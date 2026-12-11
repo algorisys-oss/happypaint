@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.30',
+    date: '2026-12-11',
+    title: 'Saving no longer stutters while you paint',
+    items: [
+      'On large 16-bit drawings, an autosave made while you painted could freeze the canvas for a fraction of a second. Saving, undo and layer compaction no longer wait on the graphics card, so painting stays smooth while your work is saved.',
+      'Your drawings, undo and gallery thumbnails come out exactly as before.',
+    ],
+  },
+  {
     version: '0.241.29',
     date: '2026-12-11',
     title: 'Art past the canvas edge saves in small pieces',

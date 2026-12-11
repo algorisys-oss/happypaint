@@ -37,16 +37,17 @@ import { Compositor, docTransformMatrix, quadHomography, regionKeyOf, regionStag
 import type { PaintDocument } from './document';
 import { createDocument, destroyDocument, ENGINE_DEFAULT_DPI, flattenPaintLayers } from './document';
 import type { Rgb } from './color/color';
-import { hexToRgb01, linearToSrgb, rgbBytesToHex, rgbToLinear } from './color/color';
+import { hexToRgb01, linearToSrgb, linearToSrgbByte, rgbBytesToHex, rgbToLinear } from './color/color';
 import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
 import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
 import { assertAllocated, canvasTextureBytes, FIXED_CANVAS_TARGETS } from './memory-budget';
 import { LazyTarget } from './renderer/lazy-target';
-import { copyBytes, copyRegion, fenceDone, freeCopy, takeCopy } from './history/async-readback';
+import { copyRegion, freeCopy, type RegionCopy } from './history/async-readback';
+import { fenceReads, fencePassed, fetchReadNow, freeRead, issueRead, readBytes, waitForCalmGpu, type PendingRead } from './renderer/pixel-pack';
 import { createDeferredSnapshot, type DeferredSnapshot } from './history/deferred-snapshot';
-import { atlasFor, colorSurface, hasMask, maskSurface, resetAtlas, sparseLayers } from './layer-surface';
+import { atlasFor, colorSurface, hasMask, maskSurface, resetAtlas, sparseLayers, type LayerSurface, type PendingPack } from './layer-surface';
 import { debugHooks } from './debug-hooks';
 import { encodeFloatTile, floatFormatFor, floatToPremul8, halvesToFloat, type FloatTileFormat } from '../storage/tile-float';
 import { customGrainData, getGrain, grainTile, isBuiltinGrain, paperLook } from './brush/brush-grain';
@@ -100,6 +101,10 @@ const WARP_N = 4;
  *  enough that a pause between strokes keeps the layer cache, short enough
  *  that a feature used once does not pin a document-sized texture. */
 const IDLE_RELEASE_MS = 10_000;
+/** Longest a save strip waits for a calm GPU before reading anyway. */
+const SAVE_CALM_MAX_MS = 3000;
+/** Longest an idle tick waits for a calm GPU to settle undo / finish packs. */
+const IDLE_CALM_MAX_MS = 1000;
 /** Layer surfaces packed into tiles per idle check (packIdleLayers). */
 const PACKS_PER_TICK = 4;
 /** Stroke snapshots allowed to wait for idle before the oldest settle at once. */
@@ -1086,6 +1091,7 @@ export class PaintEngine {
     this.handleContextLost = (e) => {
       e.preventDefault(); // signal that we will restore
       this.contextLost = true;
+      this.pendingPacks.clear(); // their GL objects went with the context
       this.activeStroke = null;
       this.brushEngine.end();
       // Wet paint dies with the GPU context — the suspended pigment is gone.
@@ -1422,23 +1428,52 @@ export class PaintEngine {
     const befores = rects.map((r) => copyRegion(gl, fbo, r));
     flatten();
     const afters = rects.map((r) => copyRegion(gl, fbo, r));
-    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
+    // Queue the copies' readback into pixel buffers now, behind one fence
+    // (2026-12-11): a later plain readPixels of a copy waited for every
+    // stroke painted since (~125 ms during a save, while painting). Settling
+    // then only copies finished buffers out (pixel-pack.ts).
+    const float = isFloatColor(gl);
+    const whole = (c: RegionCopy): Rect => ({ x: 0, y: 0, width: c.rect.width, height: c.rect.height });
+    const beforeReads = befores.map((c) => issueRead(gl, c.framebuffer, whole(c), float));
+    const afterReads = afters.map((c) => issueRead(gl, c.framebuffer, whole(c), float));
+    for (const c of [...befores, ...afters]) freeCopy(gl, c);
+    const fence = fenceReads(gl);
     const reader = this.historyReader(layer, maskTarget);
+    // Settling copies one buffer out per call (prefetch), then builds the
+    // entry on the next: one big stroke's two copies plus its delta were a
+    // single ~120 ms task.
+    const reads = [...beforeReads, ...afterReads];
+    const fetched: (Uint8Array | Float32Array | null)[] = reads.map(() => null);
+    const fetchOne = (i: number): Uint8Array | Float32Array => {
+      const px = fetched[i] ?? fetchReadNow(gl, reads[i]);
+      if (!fetched[i] && this.contextLost) throw new EnginePixelsUnavailableError('stroke snapshot'); // a lost context reads zeros
+      fetched[i] = px;
+      return px;
+    };
     const snapshot = createDeferredSnapshot({
-      ready: () => !fence || fenceDone(gl, fence),
-      take: (): TileSnapshot[] => rects.map((r, i) => ({ rect: r, before: takeCopy(gl, befores[i]), after: takeCopy(gl, afters[i]) })),
+      ready: () => fencePassed(gl, fence),
+      prefetch: () => {
+        const i = fetched.indexOf(null);
+        if (i >= 0) fetchOne(i);
+        return fetched.indexOf(null) < 0;
+      },
+      take: (): TileSnapshot[] => rects.map((r, i) => ({ rect: r, before: fetchOne(i), after: fetchOne(rects.length + i) })),
       build: (tiles) => createTileSnapshotEntry(gl, layer, tiles, reader, () => this.contentChanged(), maskTarget),
       release: () => {
+        fetched.fill(null);
         if (this.contextLost) return; // the lost context took them
-        for (const c of befores) freeCopy(gl, c);
-        for (const c of afters) freeCopy(gl, c);
+        for (const r of reads) freeRead(gl, r);
         if (fence) gl.deleteSync(fence);
       },
     });
     this.pendingSnapshots.push(snapshot);
-    this.pendingSnapshotBytes.set(snapshot, [...befores, ...afters].reduce((n, c) => n + copyBytes(gl, c), 0));
+    this.pendingSnapshotBytes.set(snapshot, [...beforeReads, ...afterReads].reduce((n, r) => n + readBytes(r), 0));
     this.settleSnapshots(false);
+    // Start settling in the pause after this stroke, not on the next idle tick
+    // (every 2.5 s): strokes a few hundred ms apart otherwise fill the queue
+    // to its cap, and the oldest then settles at once at a stroke's end
+    // (~250 ms measured). The settle waits while a stroke is in progress.
+    void this.settleWhenCalm();
     let entry: HistoryEntry = snapshot;
     if (carveId) entry = this.withHeightRegionHistory(entry, carveId, rect, heightBefore);
     else if (laid) entry = this.withHeightRegionHistory(entry, layerId, laid.rect, laid.before);
@@ -9337,7 +9372,7 @@ export class PaintEngine {
     if (performance.now() - this.saveSliceStart < 8) return;
     // Hidden (or leaving): no yields — a hidden tab's timers run ~1/s, and a
     // hidden tab may be killed any moment (review N2).
-    if (saveMustRush(this.saveUrgent, typeof document === 'undefined' ? undefined : document.visibilityState)) return;
+    if (this.saveRushing()) return;
     await yieldToMain();
     this.saveSliceStart = performance.now();
   }
@@ -9382,50 +9417,55 @@ export class PaintEngine {
     }
     const readW = Math.max(0, Math.min(w, tx1 * TILE_SIZE) - tx0 * TILE_SIZE);
     // One strip of tile rows per readback, yielding between strips: the
-    // readback is a pipeline stall and the hashing is plain JS, and a whole
-    // big layer of either in one go froze drawing for seconds.
+    // hashing is plain JS, and a whole big layer in one go froze drawing for
+    // seconds. The readback itself is queued (2026-12-11): a plain
+    // readPixels waited for every stroke in flight, ~100 ms per strip.
+    const strips: Rect[] = [];
     for (let ty = ty0; ty < ty1 && readW > 0; ty++) {
-      const strip = {
-        x: tx0 * TILE_SIZE,
-        y: ty * TILE_SIZE,
-        width: readW,
-        height: Math.min(TILE_SIZE, h - ty * TILE_SIZE),
-      };
-      this.assertStillInDocument(layer);
-      const pixels = this.readLayerRegion(layer, strip, mask);
-      for (let tx = tx0; tx < tx1; tx++) {
-        const key = packTile(tx, ty);
-        const rect = {
-          x: (tx - tx0) * TILE_SIZE,
-          y: 0,
-          width: Math.min(TILE_SIZE, w - tx * TILE_SIZE),
-          height: strip.height,
-        };
-        const px = extractRegion(pixels, strip.width, rect);
-        if (!mask && tileIsTransparent(px)) {
-          cache.delete(key);
-          this.lastTileSaveStats.blank++;
+      strips.push({ x: tx0 * TILE_SIZE, y: ty * TILE_SIZE, width: readW, height: Math.min(TILE_SIZE, h - ty * TILE_SIZE) });
+    }
+    const reads = this.saveStripReader(layer, mask, strips);
+    try {
+      for (let si = 0; si < strips.length; si++) {
+        const strip = strips[si];
+        const ty = ty0 + si;
+        const pixels = await reads.next(si);
+        for (let tx = tx0; tx < tx1; tx++) {
+          const key = packTile(tx, ty);
+          const rect = {
+            x: (tx - tx0) * TILE_SIZE,
+            y: 0,
+            width: Math.min(TILE_SIZE, w - tx * TILE_SIZE),
+            height: strip.height,
+          };
+          const px = extractRegion(pixels, strip.width, rect);
+          if (!mask && tileIsTransparent(px)) {
+            cache.delete(key);
+            this.lastTileSaveStats.blank++;
+            await this.saveYield();
+            continue;
+          }
+          const hash = tileHash(px);
+          const hit = cache.get(key);
+          if (hit && hit.hash === hash) {
+            this.lastTileSaveStats.reused++;
+            await this.saveYield();
+            continue;
+          }
+          // A float drawing keeps its exact samples (review F07); masks are
+          // coverage, and 8 bits hold it.
+          const fmt = !mask && px instanceof Float32Array ? this.floatTileFormat() : null;
+          const png = fmt
+            ? await encodeFloatTile(px as Float32Array, rect.width, rect.height, fmt)
+            : await canvasToBlob(pixelsToCanvas(px, rect.width, rect.height, mask), 'image/png');
+          cache.set(key, fmt ? { key, hash, png, fmt } : { key, hash, png });
+          this.lastTileSaveStats.encoded++;
           await this.saveYield();
-          continue;
         }
-        const hash = tileHash(px);
-        const hit = cache.get(key);
-        if (hit && hit.hash === hash) {
-          this.lastTileSaveStats.reused++;
-          await this.saveYield();
-          continue;
-        }
-        // A float drawing keeps its exact samples (review F07); masks are
-        // coverage, and 8 bits hold it.
-        const fmt = !mask && px instanceof Float32Array ? this.floatTileFormat() : null;
-        const png = fmt
-          ? await encodeFloatTile(px as Float32Array, rect.width, rect.height, fmt)
-          : await canvasToBlob(pixelsToCanvas(px, rect.width, rect.height, mask), 'image/png');
-        cache.set(key, fmt ? { key, hash, png, fmt } : { key, hash, png });
-        this.lastTileSaveStats.encoded++;
         await this.saveYield();
       }
-      await this.saveYield();
+    } finally {
+      reads.dispose();
     }
     // A full read visited every tile (dropping the ones now blank), so from
     // here the cache is this layer's whole tile set.
@@ -9472,9 +9512,10 @@ export class PaintEngine {
 
   /**
    * Settle pending stroke snapshots whose copies the GPU has finished: read
-   * them back and build their undo data (CPU work: pixel deltas), one per idle
-   * tick and never mid-interaction, so a stroke in progress never pays for the
-   * previous one, unless more than
+   * them back and build their undo data (CPU work: pixel deltas), one piece
+   * per idle call (settleWhenCalm, started at each stroke's end) and never
+   * mid-interaction, so a stroke in progress never pays for the previous
+   * one, unless more than
    * MAX_PENDING_SNAPSHOTS are waiting: then the oldest settle at once, so GPU
    * buffers cannot pile up. True while any remain.
    */
@@ -9516,21 +9557,100 @@ export class PaintEngine {
    * True while more layers remain to pack (the idle check keeps running).
    */
   private packIdleLayers(now: number): boolean {
-    if (!sparseLayers.enabled || this.interactionActive || this.wetSession || this.contextLost) return false;
+    if (this.contextLost) {
+      this.pendingPacks.clear(); // their objects went with the context
+      return false;
+    }
+    if (!sparseLayers.enabled || this.interactionActive || this.wetSession) return this.pendingPacks.size > 0;
+    // Packs are begun here and finished by settleWhenCalm (2026-12-11).
+    this.dropStalePacks();
+    const layers = flattenPaintLayers(this.doc.layers);
     if (now - this.allTouched < IDLE_RELEASE_MS) return true;
     let budget = PACKS_PER_TICK;
     let more = false;
-    for (const layer of flattenPaintLayers(this.doc.layers)) {
+    for (const layer of layers) {
       if (layer.id === this.activeLayerId) continue;
       if (now - (this.layerTouched.get(layer.id) ?? 0) < IDLE_RELEASE_MS) { more = true; continue; }
       for (const surface of [colorSurface(layer), maskSurface(layer)]) {
-        if (!surface || surface.isTiled || !surface.present) continue;
+        if (!surface || surface.isTiled || !surface.present || this.pendingPacks.has(surface)) continue;
         if (budget === 0) return true;
-        surface.pack();
+        const pack = surface.beginPack();
+        if (pack) this.pendingPacks.set(surface, { pack, layerId: layer.id, begunAt: now });
         budget--;
       }
     }
-    return more;
+    return more || this.pendingPacks.size > 0;
+  }
+
+  /** Idle packs waiting for their occupancy read (packIdleLayers). */
+  private pendingPacks = new Map<LayerSurface, { pack: PendingPack; layerId: string; begunAt: number }>();
+
+  /** Cancel begun packs whose layer changed since (their occupancy read
+   *  describes the old pixels), went away, or became the active layer. */
+  private dropStalePacks(): void {
+    if (!this.pendingPacks.size) return;
+    const live = new Set(flattenPaintLayers(this.doc.layers).map((l) => l.id));
+    for (const [surface, p] of this.pendingPacks) {
+      const stale = !live.has(p.layerId) || p.layerId === this.activeLayerId
+        || (this.layerTouched.get(p.layerId) ?? 0) >= p.begunAt || this.allTouched >= p.begunAt;
+      if (!stale) continue;
+      surface.cancelPack(p.pack);
+      this.pendingPacks.delete(surface);
+    }
+  }
+
+  /** Finish the begun packs whose occupancy read is done. Each is a round
+   *  trip (a few bytes): call it only on a calm GPU (settleWhenCalm). */
+  private finishReadyPacks(): void {
+    if (!sparseLayers.enabled || this.interactionActive || this.wetSession || this.contextLost) return;
+    this.dropStalePacks();
+    for (const [surface, p] of this.pendingPacks) {
+      if (!surface.packReady(p.pack)) continue;
+      surface.finishPack(p.pack);
+      this.pendingPacks.delete(surface);
+    }
+  }
+
+  private calmWorkRunning = false;
+
+  /**
+   * The idle work that copies pixels out of the GPU — settling a stroke's
+   * undo snapshot, finishing begun packs — once the GPU is calm (2026-12-11).
+   * Made as soon as their reads were done, those copy-outs still waited for
+   * every stroke in flight: 64–125 ms on a 4K 16-bit drawing.
+   */
+  private async settleWhenCalm(): Promise<void> {
+    if (this.calmWorkRunning) return;
+    this.calmWorkRunning = true;
+    try {
+      await waitForCalmGpu(this.gl, {
+        busy: () => this.interactionActive,
+        gone: () => this.contextLost || this.isDisposed,
+        maxMs: IDLE_CALM_MAX_MS,
+      });
+      // Calm or not, settle now (unless a stroke began): a GPU that never
+      // looks calm (a loaded machine's fences take longer than CALM_FENCE_MS
+      // even when idle) must not let snapshots pile up to the cap, where the
+      // oldest settle at once at the end of a stroke.
+      if (this.contextLost || this.isDisposed || this.interactionActive) return;
+      this.settleSnapshots(true);
+      this.finishReadyPacks();
+      // A snapshot settles in pieces, one per task (deferred-snapshot.ts):
+      // keep going a frame apart until the queue is empty or a stroke begins.
+      // Give up after IDLE_CALM_MAX_MS with no snapshot finished (its reads
+      // not done yet); the idle tick tries again.
+      let deadline = performance.now() + IDLE_CALM_MAX_MS;
+      while (this.pendingSnapshots.length && performance.now() < deadline) {
+        await new Promise((res) => setTimeout(res, 16));
+        if (this.contextLost || this.isDisposed || this.interactionActive) return;
+        const before = this.pendingSnapshots.length;
+        this.settleSnapshots(true);
+        if (this.pendingSnapshots.length < before) deadline = performance.now() + IDLE_CALM_MAX_MS;
+      }
+    } finally {
+      this.calmWorkRunning = false;
+    }
+    if (this.pendingSnapshots.length || this.pendingPacks.size) this.scheduleIdleRelease();
   }
 
   /**
@@ -9615,7 +9735,9 @@ export class PaintEngine {
       if (this.contextLost || this.isDisposed) return;
       const now = performance.now();
       const packing = this.packIdleLayers(now);
-      const snapshots = this.settleSnapshots(true);
+      // Over the cap, the oldest snapshots settle now; the rest wait for calm.
+      const snapshots = this.settleSnapshots(false);
+      if (this.pendingSnapshots.length || this.pendingPacks.size) void this.settleWhenCalm();
       let pending = this.compositor.releaseIdle(now, IDLE_RELEASE_MS) || packing || snapshots;
       this.scratchTarget.releaseIfIdle(now, IDLE_RELEASE_MS);
       if (this.tailPreview && !this.activeStroke && now - this.tailPreviewUsed > IDLE_RELEASE_MS) this.dropTailPreview();
@@ -9881,6 +10003,89 @@ export class PaintEngine {
     const out: FileLayerData[] = [];
     for (const node of this.doc.layers) out.push(await walk(node));
     return out;
+  }
+
+  /** A brush or smudge stroke is drawing right now (pen down). Not modal
+   *  sessions like Transform: a save waits out a stroke, not a session. */
+  private get paintingNow(): boolean {
+    return this.activeStroke !== null || this.smudgeState !== null;
+  }
+
+  /** The save must finish now, not smoothly (hidden or leaving page). */
+  private saveRushing(): boolean {
+    return saveMustRush(this.saveUrgent, typeof document === 'undefined' ? undefined : document.visibilityState);
+  }
+
+  /**
+   * Read a layer's save strips in order without blocking on the GPU
+   * (2026-12-11). Each strip of a dense surface is blitted to a private copy
+   * and queued into a pixel buffer; the next strip is queued while the caller
+   * hashes the current one, and `next` copies it out once the GPU is calm.
+   * A tiled surface (atlas reads) or a rushing save reads at once, as before.
+   */
+  private saveStripReader(layer: Layer, mask: boolean, strips: readonly Rect[]): {
+    next(i: number): Promise<Uint8Array | Float32Array>;
+    dispose(): void;
+  } {
+    const gl = this.gl;
+    type Slot = { pixels: Uint8Array | Float32Array } | { read: PendingRead };
+    const slots = new Map<number, Slot>();
+    const issue = (i: number): void => {
+      if (i >= strips.length || slots.has(i)) return;
+      this.assertStillInDocument(layer);
+      const surface = mask ? maskSurface(layer) : colorSurface(layer);
+      if (surface?.isTiled || this.saveRushing()) {
+        slots.set(i, { pixels: this.readLayerRegion(layer, strips[i], mask) });
+        return;
+      }
+      const copy = copyRegion(gl, mask ? layer.maskFramebuffer! : layer.framebuffer, strips[i]);
+      const r = strips[i];
+      const read = issueRead(gl, copy.framebuffer, { x: 0, y: 0, width: r.width, height: r.height }, isFloatColor(gl));
+      freeCopy(gl, copy);
+      gl.flush(); // start the copy now; waitForCalmGpu fences after it
+      slots.set(i, { read });
+    };
+    const free = (slot: Slot): void => {
+      if (!('read' in slot) || this.contextLost) return;
+      freeRead(gl, slot.read);
+    };
+    const gone = () => (this.contextLost || this.isDisposed ? new EnginePixelsUnavailableError('serializeLayers') : null);
+    return {
+      next: async (i) => {
+        issue(i);
+        issue(i + 1); // queued while this one is waited for and hashed
+        const slot = slots.get(i)!;
+        if ('pixels' in slot) {
+          slots.delete(i);
+          return slot.pixels;
+        }
+        // Fetch only once the GPU has caught up (pixel-pack.ts): the copy-out
+        // is a round trip that otherwise waits for every stroke in flight.
+        if (!this.saveRushing()) {
+          await waitForCalmGpu(gl, {
+            busy: () => this.paintingNow,
+            gone: () => gone() !== null || this.saveRushing(),
+            maxMs: SAVE_CALM_MAX_MS,
+          });
+        }
+        try {
+          const err = gone();
+          if (err) throw err;
+          const pixels = fetchReadNow(gl, slot.read); // at once: see waitForCalmGpu
+          // A context lost during the call reads zeros: never save those.
+          const lost = gone();
+          if (lost) throw lost;
+          return pixels;
+        } finally {
+          slots.delete(i);
+          free(slot);
+        }
+      },
+      dispose: () => {
+        for (const slot of slots.values()) free(slot);
+        slots.clear();
+      },
+    };
   }
 
   /**
@@ -11853,6 +12058,8 @@ export class PaintEngine {
         this.freeLiquifyTargets(this.liquifyState);
         this.liquifyState = null;
       }
+      for (const [surface, p] of this.pendingPacks) surface.cancelPack(p.pack);
+      this.pendingPacks.clear();
       destroyDocument(this.gl, this.doc);
       // Layers freed their tiles above; drop the (now empty) pages and program.
       atlasFor(this.gl).dispose();
@@ -12345,10 +12552,11 @@ function thumbnailPixels(pixels: Uint8Array | Float32Array, float: boolean): Uin
     if (float && a > 0) {
       // Scene-linear documents store linear light; ImageData is sRGB. Before
       // v0.197.0 the thumbnail skipped this, so every float-document
-      // thumbnail was darker than the canvas in the midtones.
-      out[i] = linearToSrgb(pixels[i] / a) * 255;
-      out[i + 1] = linearToSrgb(pixels[i + 1] / a) * 255;
-      out[i + 2] = linearToSrgb(pixels[i + 2] / a) * 255;
+      // thumbnail was darker than the canvas in the midtones. The table
+      // version gives the same bytes, without three Math.pow per pixel.
+      out[i] = linearToSrgbByte(pixels[i] / a);
+      out[i + 1] = linearToSrgbByte(pixels[i + 1] / a);
+      out[i + 2] = linearToSrgbByte(pixels[i + 2] / a);
     } else {
       out[i] = pixels[i] * k;
       out[i + 1] = pixels[i + 1] * k;

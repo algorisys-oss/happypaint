@@ -25,12 +25,21 @@ function fakeGl(status = 0x8cd5) {
 }
 
 describe('createFramebuffer completeness check', () => {
-  test('checks once per format and size, not once per framebuffer', () => {
+  test('checks once per format, whatever the size (stroke-end copies vary)', () => {
     const { gl, checks } = fakeGl();
     for (let i = 0; i < 5; i++) createFramebuffer(gl, createTexture(gl, 2048, 2048));
     expect(checks()).toBe(1);
     createFramebuffer(gl, createTexture(gl, 64, 64));
-    expect(checks()).toBe(2);
+    createFramebuffer(gl, createTexture(gl, 317, 9));
+    expect(checks()).toBe(1);
+  });
+
+  test('an empty texture is always checked (it can never be complete)', () => {
+    const { gl, checks } = fakeGl();
+    createFramebuffer(gl, createTexture(gl, 64, 64));
+    createFramebuffer(gl, createTexture(gl, 0, 64));
+    createFramebuffer(gl, createTexture(gl, 64, 0));
+    expect(checks()).toBe(3);
   });
 
   test('a texture not made by createTexture is always checked', () => {

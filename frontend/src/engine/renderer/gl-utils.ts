@@ -197,8 +197,9 @@ export function applyColorSpace(gl: WebGL2RenderingContext, requested: ColorSpac
 }
 
 /**
- * Framebuffer completeness depends only on the attachment's format and size,
- * so it is checked once per (format, size) per context. checkFramebufferStatus
+ * Framebuffer completeness depends only on the attachment's format (and that
+ * it is not empty), so it is checked once per format per context (per
+ * (format, size) until 2026-12-11). checkFramebufferStatus
  * makes the CPU wait for the GPU: once per layer it cost 3.3 s opening a
  * 50-layer drawing and ~130 ms per Add layer on a busy 2048² canvas
  * (2026-10-10). createTexture records what it made; createFramebuffer skips
@@ -243,7 +244,12 @@ export function createFramebuffer(
   if (!framebuffer) throw new Error('gl.createFramebuffer returned null');
   gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-  const key = textureKeys.get(texture);
+  // One colour texture is complete iff its format is colour-renderable and it
+  // is not empty, so one check per FORMAT is enough (2026-12-11). Keyed by
+  // size before, every stroke-end undo copy (a new size each time) asked the
+  // driver, a round trip that waited ~74 ms for the strokes in flight.
+  const sized = textureKeys.get(texture);
+  const key = sized && !/:0x|x0$/.test(sized) ? sized.slice(0, sized.indexOf(':')) : undefined;
   let seen = completeKeys.get(gl);
   if (key && seen?.has(key)) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

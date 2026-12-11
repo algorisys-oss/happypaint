@@ -19,9 +19,19 @@
 import { packTile, TILE_SIZE } from './history/tile-grid';
 import type { Rect } from './history/history';
 import { createFramebuffer, createTexture, isFloatColor, textureSize } from './renderer/gl-utils';
-import { restoreGl, saveGl, TileAtlas, type Slot } from './tile-atlas';
+import { occupancyTiles, restoreGl, saveGl, TileAtlas, type OccupancyRead, type Slot } from './tile-atlas';
+import { fenceReads, fencePassed, fetchReadNow, freeRead } from './renderer/pixel-pack';
 
 export type Rgba4 = readonly [number, number, number, number];
+
+/** A pack begun by `LayerSurface.beginPack`, waiting for its occupancy read. */
+export interface PendingPack {
+  occupancy: OccupancyRead;
+  fence: WebGLSync | null;
+  /** The dense texture it describes; the pack is void if the surface swaps it. */
+  texture: WebGLTexture;
+  size: { width: number; height: number };
+}
 export const TRANSPARENT: Rgba4 = [0, 0, 0, 0];
 export const WHITE: Rgba4 = [1, 1, 1, 1];
 
@@ -120,9 +130,54 @@ export class LayerSurface {
     if (this.tiled || !this.tex || !this.fbo) return false;
     const size = textureSize(this.tex);
     if (!size) return false;
+    return this.packTiles(atlasFor(this.gl).occupied(this.tex, size.width, size.height, this.fill), size);
+  }
+
+  /**
+   * Start packing without waiting for the GPU (idle packing, 2026-12-11):
+   * queue the occupancy pass and its readback. Null when `pack` would do
+   * nothing. Later, once `packReady`, `finishPack` it — or `cancelPack`.
+   */
+  beginPack(): PendingPack | null {
+    if (this.tiled || !this.tex || !this.fbo) return null;
+    const size = textureSize(this.tex);
+    if (!size) return null;
+    const occupancy = atlasFor(this.gl).issueOccupancy(this.tex, size.width, size.height, this.fill);
+    return { occupancy, fence: fenceReads(this.gl), texture: this.tex, size };
+  }
+
+  /** Has the GPU finished a begun pack's occupancy read? Never waits. */
+  packReady(p: PendingPack): boolean {
+    return fencePassed(this.gl, p.fence);
+  }
+
+  /**
+   * Finish a begun pack. The occupancy describes the texture as it was when
+   * the pack began, so the caller must cancel instead if the pixels changed
+   * since. False (nothing changes) if the surface got another texture or was
+   * packed meanwhile. Frees the pending read either way.
+   */
+  finishPack(p: PendingPack): boolean {
+    try {
+      if (this.tiled || this.tex !== p.texture || !this.fbo) return false;
+      const q = p.occupancy;
+      return this.packTiles(occupancyTiles(fetchReadNow(this.gl, q.read), q.cols, q.rows), p.size);
+    } finally {
+      this.cancelPack(p);
+    }
+  }
+
+  /** Drop a begun pack's GPU objects. */
+  cancelPack(p: PendingPack): void {
+    freeRead(this.gl, p.occupancy.read);
+    if (p.fence) this.gl.deleteSync(p.fence);
+  }
+
+  /** Move the listed tiles of the dense texture into the atlas and drop it. */
+  private packTiles(tiles: [number, number][], size: { width: number; height: number }): boolean {
+    if (!this.tex || !this.fbo) return false;
     const gl = this.gl;
     const atlas = atlasFor(gl);
-    const tiles = atlas.occupied(this.tex, size.width, size.height, this.fill);
     const saved = saveGl(gl);
     gl.disable(gl.SCISSOR_TEST);
     const slots = new Map<number, Slot>();

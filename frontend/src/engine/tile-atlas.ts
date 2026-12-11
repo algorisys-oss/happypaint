@@ -14,6 +14,23 @@
  */
 import { createFramebuffer, createProgram, createTexture } from './renderer/gl-utils';
 import { TILE_SIZE } from './history/tile-grid';
+import { fetchReadNow, freeRead, issueRead, type PendingRead } from './renderer/pixel-pack';
+
+/** A queued occupancy readback (one RGBA8 texel per tile). */
+export interface OccupancyRead {
+  read: PendingRead;
+  cols: number;
+  rows: number;
+}
+
+/** The occupied tiles, [tx, ty], from an occupancy readback's bytes. */
+export function occupancyTiles(out: Uint8Array | Float32Array, cols: number, rows: number): [number, number][] {
+  const tiles: [number, number][] = [];
+  for (let ty = 0; ty < rows; ty++) {
+    for (let tx = 0; tx < cols; tx++) if (out[(ty * cols + tx) * 4] > 127) tiles.push([tx, ty]);
+  }
+  return tiles;
+}
 
 export interface Slot {
   page: number;
@@ -170,8 +187,23 @@ export class TileAtlas {
    * Which 256² tiles of `texture` (w × h) hold anything but `fill`
    * (premultiplied RGBA, 0–1)? A list of [tx, ty]. One GPU pass into a
    * cols × rows target, one byte per tile read back. Saves/restores GL state.
+   * Waits for the GPU: idle packing uses `issueOccupancy` instead.
    */
   occupied(texture: WebGLTexture, w: number, h: number, fill: readonly [number, number, number, number]): [number, number][] {
+    const q = this.issueOccupancy(texture, w, h, fill);
+    try {
+      return occupancyTiles(fetchReadNow(this.gl, q.read), q.cols, q.rows);
+    } finally {
+      freeRead(this.gl, q.read);
+    }
+  }
+
+  /**
+   * Queue the occupancy pass and its readback into a pixel buffer; never
+   * waits (2026-12-11: the plain readPixels of 15 × 9 bytes waited ~70 ms
+   * for the strokes in flight). Fence it, then `occupancyTiles` the result.
+   */
+  issueOccupancy(texture: WebGLTexture, w: number, h: number, fill: readonly [number, number, number, number]): OccupancyRead {
     const gl = this.gl;
     const cols = Math.ceil(w / TILE_SIZE);
     const rows = Math.ceil(h / TILE_SIZE);
@@ -200,19 +232,14 @@ export class TileAtlas {
     gl.uniform4f(gl.getUniformLocation(this.occupancyProgram, 'u_fill'), fill[0], fill[1], fill[2], fill[3]);
     gl.uniform2i(gl.getUniformLocation(this.occupancyProgram, 'u_size'), w, h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    const out = new Uint8Array(cols * rows * 4);
-    gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, out);
+    const read = issueRead(gl, fbo, { x: 0, y: 0, width: cols, height: rows }, false);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(fbo);
     gl.deleteTexture(target);
     gl.bindTexture(gl.TEXTURE_2D, tex0);
     gl.activeTexture(unit);
     restoreGl(gl, saved);
-    const tiles: [number, number][] = [];
-    for (let ty = 0; ty < rows; ty++) {
-      for (let tx = 0; tx < cols; tx++) if (out[(ty * cols + tx) * 4] > 127) tiles.push([tx, ty]);
-    }
-    return tiles;
+    return { read, cols, rows };
   }
 
   /** Free everything (engine dispose). After a lost context call `forget`. */
