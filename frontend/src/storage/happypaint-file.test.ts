@@ -1100,3 +1100,27 @@ describe('the saved picture (R4)', () => {
     expect(await readSavedPicture(new Blob([]))).toBeNull();
   });
 });
+
+describe('a file that names no depth (R10 corpus)', () => {
+  const noDepth = (): HappyPaintMeta => {
+    const m = meta();
+    delete m.depth;
+    return m;
+  };
+  test('opens as 8-bit when written before the depth selector (v0.47.0): those versions painted only in 8 bits', async () => {
+    for (const app of ['0.4.0', '0.10.3', '0.46.9']) {
+      const d = await decodeHappyPaint(await encodeHappyPaint(noDepth(), [], null, app));
+      expect(d.meta.depth).toBe('8-bit');
+    }
+  });
+  test('keeps the default when a later version wrote it, or the writer is unknown', async () => {
+    for (const app of ['0.47.0', '0.241.32', 'dev', '0.0.0-test']) {
+      const d = await decodeHappyPaint(await encodeHappyPaint(noDepth(), [], null, app));
+      expect(d.meta.depth).toBeUndefined();
+    }
+  });
+  test('a named depth always wins', async () => {
+    const d = await decodeHappyPaint(await encodeHappyPaint({ ...noDepth(), depth: '32-bit-float' }, [], null, '0.10.3'));
+    expect(d.meta.depth).toBe('32-bit-float');
+  });
+});

@@ -1829,8 +1829,10 @@ export class Compositor {
   private unscissored<T>(fn: () => T): T {
     const gl = this.gl;
     if (!gl.isEnabled(gl.SCISSOR_TEST)) return fn();
-    // Our own partial frame's box when it is the one in force; otherwise
-    // (someone else scissored) ask, as before.
+    // Our own partial frame's box when it is the one in force. Otherwise ask
+    // (a round trip): only reachable if a wet, settle or liquify pass threw
+    // between its enable and disable of the scissor test, since those spans
+    // make GL calls only and never reach the compositor (checked 2026-12-12).
     const own = this.partialBox;
     const box = own ? [own.x, own.y, own.width, own.height] : (gl.getParameter(gl.SCISSOR_BOX) as Int32Array);
     const region = this.tileRegion;

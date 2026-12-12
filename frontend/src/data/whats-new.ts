@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.33',
+    date: '2026-12-12',
+    title: 'Books open every time',
+    items: [
+      'New book and opening a book file now work after you have had a drawing open. Before, you could be left on the gallery with nothing happening.',
+      'Drawings saved in the first weeks of happypaint look exactly as they did when saved.',
+      'Every past version of the file format is now checked before each release, so old drawings keep opening the same way.',
+    ],
+  },
+  {
     version: '0.241.32',
     date: '2026-12-12',
     title: 'No pause when autosave starts',

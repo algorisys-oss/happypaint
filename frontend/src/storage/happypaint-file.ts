@@ -109,6 +109,17 @@ function compareVersions(a: string, b: string): number {
   return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
 }
 const DEPTHS: readonly string[] = ['8-bit', '16-bit-float', '32-bit-float'];
+/** First version with the depth selector; before it every layer was RGBA8. */
+const DEPTH_SELECTOR_APP = '0.47.0';
+/**
+ * The depth of a file that names none. Versions before the selector painted
+ * in 8 bits only, so their files open as 8-bit: opened at today's default
+ * (16-bit float) they composited differently (R10 corpus, 2026-12-12). A file
+ * from a later version without the key keeps the default it opened with.
+ */
+function depthBeforeSelector(app: unknown): ColorDepth | undefined {
+  return typeof app === 'string' && parseVersion(app) && compareVersions(app, DEPTH_SELECTOR_APP) < 0 ? '8-bit' : undefined;
+}
 /** A stored `fmt` as a float tile format; anything else is a broken file. */
 function floatFmtOf(fmt: unknown): 'f16' | 'f32' | undefined {
   if (fmt === undefined) return undefined;
@@ -780,7 +791,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth, paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined,
       ...(Array.isArray(d.assets) ? { brushAssets: readAssets(d.assets) } : {}),
       ...(Array.isArray(d.fontLinks) ? { fontLinks: readFontLinks(d.fontLinks) } : {}),
       ...(d.embedFonts === false ? { embedFonts: false as const } : {}),

@@ -124,7 +124,10 @@ const Gallery: Component = () => {
         background: spec.background,
       });
       resetTextStyle();
-      refetchProjects();
+      // No refetchProjects() before leaving: the router's transition to the
+      // editor would wait on that fetch, which the gallery's unmount then
+      // abandons, so the transition never ended and the gallery stayed on
+      // screen (2026-12-12). The gallery reads its lists afresh on return.
       navigate(`/editor/${firstPageId}`);
       return;
     }
@@ -247,9 +250,12 @@ const Gallery: Component = () => {
           file,
           file.name.replace(/\.happypaint-book$/i, '') || 'Imported book',
         );
-        refetchProjects();
+        // Refetch only when staying here (see create() above).
         if (firstPageId) navigate(`/editor/${firstPageId}`);
-        else alert("That book has no pages.");
+        else {
+          refetchProjects();
+          alert("That book has no pages.");
+        }
         return;
       }
       const id = await importHappyPaintBlob(file); // fresh id — never clobbers
