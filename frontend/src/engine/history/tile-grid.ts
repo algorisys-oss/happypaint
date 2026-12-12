@@ -122,12 +122,6 @@ export function tileIsTransparent(px: Uint8Array | Float32Array): boolean {
 }
 
 /**
- * Content hash of a tile's pixels for the save cache / file dedup: two
- * FNV-1a 32-bit passes with different offset bases over the raw bytes,
- * formatted as one hex string (~64-bit collision space — a collision would
- * silently persist a stale tile, so one 32-bit hash is not enough).
- */
-/**
  * A fast content hash over 32-bit words (FNV-1a style, two lanes): a quarter
  * of `tileHash`'s steps, for whole-layer fingerprints (engine/psd-meta.ts).
  * `bytes.byteLength` must be a multiple of 4 (RGBA always is).
@@ -144,15 +138,64 @@ export function wordHash(bytes: Uint8Array | Uint8ClampedArray | Float32Array): 
   return `${a.toString(16)}-${b.toString(16)}`;
 }
 
+/**
+ * Content hash of a tile's pixels for the save cache / file dedup: two
+ * FNV-1a 32-bit passes with different offset bases over the raw bytes,
+ * formatted as one hex string (~64-bit collision space — a collision would
+ * silently persist a stale tile, so one 32-bit hash is not enough). Stored in
+ * files and browser storage: never change what it returns.
+ */
 export function tileHash(px: Uint8Array | Float32Array): string {
+  const h = tileHasher(px);
+  h.update(h.length);
+  return h.digest();
+}
+
+/** Bytes per slice of `tileHashSliced`. */
+export const TILE_HASH_SLICE_BYTES = 64 * 1024;
+
+/**
+ * `tileHash` in slices, awaiting `pause` between them (2026-12-11). The
+ * same value; a save passes its yield so one tile never holds the main
+ * thread long. A float tile is 1 MB, and the first tiles hashed in a session
+ * run before the loop is optimized: 52 ms each, measured.
+ */
+export async function tileHashSliced(
+  px: Uint8Array | Float32Array,
+  pause: () => Promise<void>,
+  sliceBytes = TILE_HASH_SLICE_BYTES,
+): Promise<string> {
+  const h = tileHasher(px);
+  for (let at = 0; at < h.length; ) {
+    at = Math.min(h.length, at + sliceBytes);
+    h.update(at);
+    if (at < h.length) await pause();
+  }
+  return h.digest();
+}
+
+/** The running state of `tileHash` over one tile's bytes. */
+function tileHasher(px: Uint8Array | Float32Array) {
   const bytes = px instanceof Float32Array ? new Uint8Array(px.buffer, px.byteOffset, px.byteLength) : px;
   let a = 0x811c9dc5;
   let b = 0xcbf29ce4;
-  for (let i = 0; i < bytes.length; i++) {
-    a = Math.imul(a ^ bytes[i], 0x01000193) >>> 0;
-    b = Math.imul(b ^ bytes[i], 0x01000197) >>> 0;
-  }
-  return `${a.toString(16)}-${b.toString(16)}`;
+  let done = 0;
+  return {
+    length: bytes.length,
+    /** Hash on up to byte `end` (exclusive). */
+    update(end: number): void {
+      let x = a;
+      let y = b;
+      for (let i = done; i < end; i++) {
+        x = Math.imul(x ^ bytes[i], 0x01000193) >>> 0;
+        y = Math.imul(y ^ bytes[i], 0x01000197) >>> 0;
+      }
+      a = x;
+      b = y;
+      done = Math.max(done, end);
+    },
+    digest: (): string => `${a.toString(16)}-${b.toString(16)}`,
+  };
 }
 
 /** A tile key → its document-space rect, clamped to the doc; null if entirely

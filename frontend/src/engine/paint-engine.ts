@@ -41,7 +41,7 @@ import { hexToRgb01, linearToSrgb, linearToSrgbByte, rgbBytesToHex, rgbToLinear 
 import { blendCoverageFill } from './color/fill-blend';
 import type { HistoryEntry, Rect, TileSnapshot } from './history/history';
 import { createLayerRegionEntry, createTileSnapshotEntry, History } from './history/history';
-import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
+import { diffRegionTiles, packTile, TILE_SIZE, tileHash, tileHashSliced, tileIsTransparent, tileKeyToRect, wordHash } from './history/tile-grid';
 import { assertAllocated, canvasTextureBytes, FIXED_CANVAS_TARGETS } from './memory-budget';
 import { LazyTarget } from './renderer/lazy-target';
 import { copyRegion, freeCopy, type RegionCopy } from './history/async-readback';
@@ -9445,7 +9445,8 @@ export class PaintEngine {
             await this.saveYield();
             continue;
           }
-          const hash = tileHash(px);
+          // In slices: one 1 MB float tile hashed cold took 52 ms (2026-12-11).
+          const hash = await tileHashSliced(px, () => this.saveYield());
           const hit = cache.get(key);
           if (hit && hit.hash === hash) {
             this.lastTileSaveStats.reused++;
@@ -9842,7 +9843,7 @@ export class PaintEngine {
             cache.delete(key);
             continue;
           }
-          const hash = tileHash(tile);
+          const hash = await tileHashSliced(tile, () => this.saveYield());
           if (cache.get(key)?.hash === hash) continue;
           const png = await encodeHeightPng(tile, tw, th);
           if (png) cache.set(key, { key, hash, png });

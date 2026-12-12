@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.31',
+    date: '2026-12-12',
+    title: 'Smooth from the first save',
+    items: [
+      'On large 16-bit drawings, the first autosave after opening could still make the canvas hitch for a moment while you painted. That is gone.',
+      'Saved drawings are exactly the same as before.',
+    ],
+  },
+  {
     version: '0.241.30',
     date: '2026-12-11',
     title: 'Saving no longer stutters while you paint',
