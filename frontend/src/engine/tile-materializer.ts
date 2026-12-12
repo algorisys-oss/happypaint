@@ -25,9 +25,13 @@
  *    per layer; idle ones are freed with the other working targets.
  *
  * Scissor is off while materializing (the bookkeeping needs whole tiles); GL
- * state is saved and restored.
+ * state is saved and restored. A tile is reset to the default by a blit from
+ * a 256² tile of that colour, not a scissored clear (2026-12-12): moving the
+ * scissor box meant reading it first to put it back, and that read is a
+ * round trip to the GPU process — up to 52 ms while painting.
  */
 import { TILE_SIZE, packTile } from './history/tile-grid';
+import { createFramebuffer, createTexture } from './renderer/gl-utils';
 import { LazyTarget, type TargetPair } from './renderer/lazy-target';
 import { restoreGl, saveGl } from './tile-atlas';
 import { atlasFor, type LayerSurface, type Rgba4 } from './layer-surface';
@@ -73,6 +77,9 @@ interface Entry {
 export class TileMaterializer {
   private entries: Entry[] = [];
   private scopes: Entry[][] = [];
+  /** One TILE_SIZE² tile per default colour (transparent, mask white), to
+   *  blit over tiles another surface left behind. */
+  private fillTiles = new Map<string, { texture: WebGLTexture; framebuffer: WebGLFramebuffer }>();
   /** Materializations this session (tests, diagnostics). */
   count = 0;
 
@@ -141,23 +148,27 @@ export class TileMaterializer {
     const atlas = atlasFor(gl);
     const saved = saveGl(gl);
     this.count++;
+    gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, pair.framebuffer);
-    gl.clearColor(e.fill[0], e.fill[1], e.fill[2], e.fill[3]);
     if (fresh) {
       // Fresh (or reallocated) buffer: one full clear, then only tiles.
-      gl.disable(gl.SCISSOR_TEST);
+      gl.clearColor(e.fill[0], e.fill[1], e.fill[2], e.fill[3]);
       gl.clear(gl.COLOR_BUFFER_BIT);
       e.dirty.clear();
       e.pair = pair;
     }
-    gl.enable(gl.SCISSOR_TEST);
+    let fillTile: WebGLFramebuffer | null = null;
     for (const key of keys) {
       if (slots.has(key) || !e.dirty.has(key)) continue; // copied below, or already default
-      gl.scissor((key >>> 16) * TILE_SIZE, (key & 0xffff) * TILE_SIZE, TILE_SIZE, TILE_SIZE);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      fillTile ??= this.fillTile(e.fill);
+      const x = (key >>> 16) * TILE_SIZE, y = (key & 0xffff) * TILE_SIZE;
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fillTile);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, pair.framebuffer);
+      // Whole tile even at the canvas edge, as the scissored clear was: the
+      // part past the edge is outside the buffer and dropped.
+      gl.blitFramebuffer(0, 0, TILE_SIZE, TILE_SIZE, x, y, x + TILE_SIZE, y + TILE_SIZE, gl.COLOR_BUFFER_BIT, gl.NEAREST);
       e.dirty.delete(key);
     }
-    gl.disable(gl.SCISSOR_TEST);
     for (const key of keys) {
       const slot = slots.get(key);
       if (slot) {
@@ -175,6 +186,35 @@ export class TileMaterializer {
     restoreGl(gl, saved);
   }
 
+  /** The framebuffer of a TILE_SIZE² tile cleared to `fill`, made once. */
+  private fillTile(fill: Rgba4): WebGLFramebuffer {
+    const k = fill.join(',');
+    let t = this.fillTiles.get(k);
+    if (!t) {
+      const gl = this.gl;
+      const tex0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+      const draw0 = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+      const texture = createTexture(gl, TILE_SIZE, TILE_SIZE);
+      const framebuffer = createFramebuffer(gl, texture);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
+      gl.clearColor(fill[0], fill[1], fill[2], fill[3]); // scissor is off here
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw0);
+      gl.bindTexture(gl.TEXTURE_2D, tex0);
+      t = { texture, framebuffer };
+      this.fillTiles.set(k, t);
+    }
+    return t.framebuffer;
+  }
+
+  private freeFillTiles(): void {
+    for (const t of this.fillTiles.values()) {
+      this.gl.deleteFramebuffer(t.framebuffer);
+      this.gl.deleteTexture(t.texture);
+    }
+    this.fillTiles.clear();
+  }
+
   /** Free buffers unused for `idleMs`; true while any is still allocated. */
   releaseIdle(now: number, idleMs: number): boolean {
     for (const e of this.entries) {
@@ -185,7 +225,9 @@ export class TileMaterializer {
         e.valid.clear();
       }
     }
-    return this.entries.some((e) => e.target.allocated);
+    const any = this.entries.some((e) => e.target.allocated);
+    if (!any) this.freeFillTiles();
+    return any;
   }
 
   get bytes(): number {
@@ -193,6 +235,7 @@ export class TileMaterializer {
   }
 
   dispose(): void {
+    this.freeFillTiles();
     for (const e of this.entries) e.target.release();
     this.entries = [];
     this.scopes = [];

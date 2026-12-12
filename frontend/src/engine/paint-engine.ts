@@ -10019,10 +10019,11 @@ export class PaintEngine {
 
   /**
    * Read a layer's save strips in order without blocking on the GPU
-   * (2026-12-11). Each strip of a dense surface is blitted to a private copy
+   * (2026-12-11). Each strip is blitted to a private copy (from the layer's
+   * texture, or from its atlas tiles when the layer is packed: 2026-12-12)
    * and queued into a pixel buffer; the next strip is queued while the caller
    * hashes the current one, and `next` copies it out once the GPU is calm.
-   * A tiled surface (atlas reads) or a rushing save reads at once, as before.
+   * A rushing save reads at once, as before.
    */
   private saveStripReader(layer: Layer, mask: boolean, strips: readonly Rect[]): {
     next(i: number): Promise<Uint8Array | Float32Array>;
@@ -10034,12 +10035,16 @@ export class PaintEngine {
     const issue = (i: number): void => {
       if (i >= strips.length || slots.has(i)) return;
       this.assertStillInDocument(layer);
-      const surface = mask ? maskSurface(layer) : colorSurface(layer);
-      if (surface?.isTiled || this.saveRushing()) {
+      if (this.saveRushing()) {
         slots.set(i, { pixels: this.readLayerRegion(layer, strips[i], mask) });
         return;
       }
-      const copy = copyRegion(gl, mask ? layer.maskFramebuffer! : layer.framebuffer, strips[i]);
+      // A packed (tiled) layer is copied out of the atlas the same way: its
+      // per-tile readPixels held the page 140–190 ms a strip (2026-12-12).
+      const surface = mask ? maskSurface(layer) : colorSurface(layer);
+      const copy = surface?.isTiled
+        ? surface.copyRegion(strips[i])
+        : copyRegion(gl, mask ? layer.maskFramebuffer! : layer.framebuffer, strips[i]);
       const r = strips[i];
       const read = issueRead(gl, copy.framebuffer, { x: 0, y: 0, width: r.width, height: r.height }, isFloatColor(gl));
       freeCopy(gl, copy);

@@ -44,7 +44,14 @@ interface Page {
   used: Set<number>;
 }
 
-/** GL state the atlas operations change, saved and restored around them. */
+/**
+ * GL state the atlas operations change, saved and restored around them.
+ * Not the scissor box: reading it is a round trip to the GPU process, which
+ * waits behind queued work (up to 52 ms while painting, 2026-12-12). None of
+ * these operations moves it (they turn the test off), so the box a partial
+ * composite set (v0.215.6) is never disturbed. Keep it so: reset a sub-rect
+ * by blitting, as tile-materializer does, not by a scissored clear.
+ */
 export interface SavedGl {
   read: WebGLFramebuffer | null;
   draw: WebGLFramebuffer | null;
@@ -52,11 +59,6 @@ export interface SavedGl {
   vao: WebGLVertexArrayObject | null;
   viewport: Int32Array;
   scissor: boolean;
-  /** The scissor box too: a partial composite (partial-composite.ts) runs
-   *  under one, and an operation that moves it must put it back, not just
-   *  re-enable the test (v0.215.6: a materialize inside a partial frame left
-   *  the box on its last cleared tile, clipping the rest of the frame). */
-  scissorBox: Int32Array;
   blend: boolean;
 }
 
@@ -68,7 +70,6 @@ export function saveGl(gl: WebGL2RenderingContext): SavedGl {
     vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
     viewport: gl.getParameter(gl.VIEWPORT),
     scissor: gl.isEnabled(gl.SCISSOR_TEST),
-    scissorBox: gl.getParameter(gl.SCISSOR_BOX),
     blend: gl.isEnabled(gl.BLEND),
   };
 }
@@ -79,7 +80,6 @@ export function restoreGl(gl: WebGL2RenderingContext, s: SavedGl): void {
   gl.useProgram(s.program);
   gl.bindVertexArray(s.vao);
   gl.viewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3]);
-  gl.scissor(s.scissorBox[0], s.scissorBox[1], s.scissorBox[2], s.scissorBox[3]);
   if (s.scissor) gl.enable(gl.SCISSOR_TEST);
   else gl.disable(gl.SCISSOR_TEST);
   if (s.blend) gl.enable(gl.BLEND);

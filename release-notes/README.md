@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.32](0.241.32.md) — autosave no longer pauses the canvas when it starts on a large 16-bit drawing
 - [0.241.31](0.241.31.md) — the first save after opening a large 16-bit drawing no longer hitches
 - [0.241.30](0.241.30.md) — saving no longer stutters while you paint on large 16-bit drawings
 - [0.241.29](0.241.29.md) — art moved far past the canvas edge saves in tiles, so a large move can no longer fail to save

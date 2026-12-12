@@ -245,6 +245,58 @@ export class LayerSurface {
   }
 
   /**
+   * Copy `rect` of a tiled surface into a new texture of its size, on the GPU
+   * only: cleared to `fill`, then each tile blitted in, as `densify` does for
+   * the whole surface. The save reads this copy through a pixel buffer
+   * (2026-12-12): `readRegion` waits for the GPU once per tile, and on a 4K
+   * float drawing a strip of packed tiles held the page 140–190 ms.
+   * The caller frees it (`freeCopy`).
+   */
+  copyRegion(rect: Rect): { texture: WebGLTexture; framebuffer: WebGLFramebuffer; rect: Rect } {
+    const t = this.tiled;
+    if (!t) throw new Error('layer-surface: copyRegion is for tiled surfaces');
+    const gl = this.gl;
+    const atlas = atlasFor(gl);
+    // Only what a clear and a blit touch. Not saveGl: its SCISSOR_BOX query
+    // is a round trip to the GPU process, which waits behind queued strokes
+    // (measured 2026-12-12: ~2 ms idle, the 42–50 ms of a save's first strip
+    // under load). Blits and clears ignore viewport, program and VAO.
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    const tex0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+    const texture = createTexture(gl, rect.width, rect.height);
+    const framebuffer = createFramebuffer(gl, texture);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.clearColor(this.fill[0], this.fill[1], this.fill[2], this.fill[3]);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const tx0 = Math.floor(rect.x / TILE_SIZE), ty0 = Math.floor(rect.y / TILE_SIZE);
+    const tx1 = Math.floor((rect.x + rect.width - 1) / TILE_SIZE), ty1 = Math.floor((rect.y + rect.height - 1) / TILE_SIZE);
+    for (let ty = ty0; ty <= ty1; ty++) {
+      for (let tx = tx0; tx <= tx1; tx++) {
+        const slot = t.slots.get(packTile(tx, ty));
+        if (!slot) continue;
+        const x0 = Math.max(rect.x, tx * TILE_SIZE), y0 = Math.max(rect.y, ty * TILE_SIZE);
+        const x1 = Math.min(rect.x + rect.width, tx * TILE_SIZE + TILE_SIZE, t.width);
+        const y1 = Math.min(rect.y + rect.height, ty * TILE_SIZE + TILE_SIZE, t.height);
+        if (x1 <= x0 || y1 <= y0) continue;
+        const o = atlas.origin(slot);
+        const sx = o.x + (x0 - tx * TILE_SIZE), sy = o.y + (y0 - ty * TILE_SIZE);
+        const dx = x0 - rect.x, dy = y0 - rect.y;
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, atlas.framebufferOf(slot));
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
+        gl.blitFramebuffer(sx, sy, sx + (x1 - x0), sy + (y1 - y0), dx, dy, dx + (x1 - x0), dy + (y1 - y0), gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tex0);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+    if (scissor) gl.enable(gl.SCISSOR_TEST);
+    return { texture, framebuffer, rect };
+  }
+
+  /**
    * Read `rect` straight from the tiles (no densify). Float32 (0–1) on float
    * colour, else bytes, as `readPixels` from a dense surface would return.
    */

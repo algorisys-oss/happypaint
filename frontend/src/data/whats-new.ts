@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.32',
+    date: '2026-12-12',
+    title: 'No pause when autosave starts',
+    items: [
+      'On large 16-bit drawings, autosave could freeze the canvas for about a sixth of a second when it started, if a layer had sat untouched for a while. It no longer does.',
+      'The first stroke on such a layer no longer waits for a save in progress.',
+      'Painting and zooming over layers you are not editing no longer hitch now and then.',
+      'Saved drawings are exactly the same as before.',
+    ],
+  },
+  {
     version: '0.241.31',
     date: '2026-12-12',
     title: 'Smooth from the first save',

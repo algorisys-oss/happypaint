@@ -1260,6 +1260,7 @@ export class Compositor {
           // stage outside it keeps the last frame's (still correct) picture.
           gl.enable(gl.SCISSOR_TEST);
           gl.scissor(scissorBox.x, scissorBox.y, scissorBox.width, scissorBox.height);
+          this.partialBox = scissorBox;
           this.partialFrame = true;
           this.partialAborted = false;
           // Tiled layers then need only the tiles under the box.
@@ -1272,6 +1273,7 @@ export class Compositor {
           this.compositeDoc(drawTarget, renderDoc, stroke, true);
         } finally {
           if (box) gl.disable(gl.SCISSOR_TEST);
+          this.partialBox = null;
           this.partialFrame = false;
           this.tileRegion = null;
         }
@@ -1471,6 +1473,10 @@ export class Compositor {
   private partialFrame = false;
   /** ...and gave up because a layer cache needed rebuilding (compositeCached). */
   private partialAborted = false;
+  /** The scissor box this partial frame set, so `unscissored` can put it
+   *  back without asking the GPU process for it (a round trip that waits
+   *  behind queued work: up to 52 ms while painting, 2026-12-12). */
+  private partialBox: { x: number; y: number; width: number; height: number } | null = null;
   /** While a partial frame draws: the document pixels its passes read
    *  (the scissor box, in document pixels, plus a sampling margin). Tiled
    *  layers are materialized only there. Null: whole layers. */
@@ -1823,7 +1829,10 @@ export class Compositor {
   private unscissored<T>(fn: () => T): T {
     const gl = this.gl;
     if (!gl.isEnabled(gl.SCISSOR_TEST)) return fn();
-    const box = gl.getParameter(gl.SCISSOR_BOX) as Int32Array;
+    // Our own partial frame's box when it is the one in force; otherwise
+    // (someone else scissored) ask, as before.
+    const own = this.partialBox;
+    const box = own ? [own.x, own.y, own.width, own.height] : (gl.getParameter(gl.SCISSOR_BOX) as Int32Array);
     const region = this.tileRegion;
     gl.disable(gl.SCISSOR_TEST);
     this.tileRegion = null; // a whole-layer cache needs whole layers
