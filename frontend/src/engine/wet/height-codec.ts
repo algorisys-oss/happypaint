@@ -19,6 +19,23 @@
 export const HEIGHT_STORE_MAX = 16;
 
 /**
+ * A height as its stored 16-bit value, rounded to nearest (v0.241.34). Saves
+ * read heights off the RGBA16F texture, and a stored value reopens as the
+ * nearest half; truncating here lost a step on each reopen-and-save whenever
+ * that half was a hair lower (1 → 2^-12 → 0.99998 → 0: the faintest relief
+ * vanished). Rounded, every half in range packs to a value that reopens to
+ * the same half (height-codec.test.ts checks all of them).
+ */
+export function packHeight(v: number): number {
+  return Math.round(Math.max(0, Math.min(1, v / HEIGHT_STORE_MAX)) * 65535);
+}
+
+/** A stored 16-bit value as a height. */
+export function unpackHeight(n: number): number {
+  return (n / 65535) * HEIGHT_STORE_MAX;
+}
+
+/**
  * Pack an R-channel height array (length w·h) into a PNG Blob, or null when the
  * field is entirely flat (nothing to persist — the layer reloads without relief).
  */
@@ -33,8 +50,7 @@ export async function encodeHeightPng(
   for (let i = 0; i < w * h; i++) {
     const v = height[i];
     if (v > 0) any = true;
-    const q = Math.max(0, Math.min(1, v / HEIGHT_STORE_MAX)) * 65535;
-    const n = q | 0;
+    const n = packHeight(v);
     rgba[i * 4] = n >> 8; // high byte
     rgba[i * 4 + 1] = n & 0xff; // low byte
     rgba[i * 4 + 2] = 0;
@@ -75,7 +91,7 @@ export async function decodeHeightField(
     const out = new Float32Array(w * h);
     for (let i = 0; i < w * h; i++) {
       const packed = (data[i * 4] << 8) | data[i * 4 + 1];
-      out[i] = (packed / 65535) * HEIGHT_STORE_MAX;
+      out[i] = unpackHeight(packed);
     }
     return out;
   } catch {

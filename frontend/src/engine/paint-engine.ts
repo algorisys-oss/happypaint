@@ -9318,10 +9318,6 @@ export class PaintEngine {
    *  size string so a canvas resize invalidates everything. */
   private tileSaveCache = new Map<string, Map<number, TilePng>>();
   private tileSaveDims = '';
-  /** Encoded impasto height PNG per layer, keyed by the HeightRenderer version
-   *  it was made from — skips a full-canvas readback + PNG when relief is
-   *  unchanged between saves. */
-  private heightSaveCache = new Map<string, { version: number; png: Blob | null }>();
   /** Stats of the most recent tiled serialize (verification/diagnostics).
    *  `skipped`: layers left unread because nothing on them changed. */
   lastTileSaveStats = { encoded: 0, reused: 0, blank: 0, skipped: 0 };
@@ -9753,26 +9749,6 @@ export class PaintEngine {
     return floatFormatFor(this.activeColorDepth) ?? 'f32';
   }
 
-  /**
-   * Encode a layer's impasto relief height field as a full-canvas PNG (its R
-   * channel packed 16-bit), or undefined when the layer carries no relief.
-   * Cached by the HeightRenderer's per-layer version so an unchanged field is
-   * never re-read/re-encoded on the next autosave.
-   */
-  private async layerHeightPng(layer: Layer): Promise<Blob | undefined> {
-    const version = this.heightRenderer.version(layer.id);
-    if (version === 0) {
-      this.heightSaveCache.delete(layer.id);
-      return undefined;
-    }
-    const hit = this.heightSaveCache.get(layer.id);
-    if (hit && hit.version === version) return hit.png ?? undefined;
-    const field = this.heightRenderer.readField(layer.id);
-    const png = field ? await encodeHeightPng(field, this.doc.width, this.doc.height) : null;
-    this.heightSaveCache.set(layer.id, { version, png });
-    return png ?? undefined;
-  }
-
   /** The relief version the cached relief tiles were read at, per layer. */
   private heightTilesVersion = new Map<string, number>();
 
@@ -9869,7 +9845,6 @@ export class PaintEngine {
         this.tileCacheComplete.delete(id);
       }
     }
-    for (const id of this.heightSaveCache.keys()) if (!live.has(id)) this.heightSaveCache.delete(id);
     for (const id of this.heightTilesVersion.keys()) if (!live.has(id)) this.heightTilesVersion.delete(id);
   }
 
@@ -10204,7 +10179,9 @@ export class PaintEngine {
       return {
         ...base,
         tiles: await this.layerTiles(node),
-        heightPng: await this.layerHeightPng(node),
+        // Tiled like browser storage (v0.241.34): a canvas-sized relief PNG
+        // was re-read whole after any change and is past iPad image limits.
+        heightTiles: await this.layerHeightTiles(node),
         overflow: await this.overflowToStored(node),
       };
     };

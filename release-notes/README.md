@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.34](0.241.34.md) — impasto relief survives reopen-and-save; File ▸ Save stores relief as tiles
 - [0.241.33](0.241.33.md) — New book and opening a book work after a drawing; pre-0.47 drawings open as 8-bit; every file generation under test
 - [0.241.32](0.241.32.md) — autosave no longer pauses the canvas when it starts on a large 16-bit drawing
 - [0.241.31](0.241.31.md) — the first save after opening a large 16-bit drawing no longer hitches

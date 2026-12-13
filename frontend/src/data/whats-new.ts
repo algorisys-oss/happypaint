@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.34',
+    date: '2026-12-13',
+    title: 'Impasto that lasts',
+    items: [
+      'Impasto relief comes back exactly as you saved it. Before, each save after reopening lowered it a tiny step, and the faintest relief disappeared.',
+      'Saving a drawing with impasto is lighter: the relief is stored in tiles, and only the parts you changed are written again.',
+    ],
+  },
+  {
     version: '0.241.33',
     date: '2026-12-12',
     title: 'Books open every time',
