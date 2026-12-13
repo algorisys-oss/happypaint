@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.36',
+    date: '2026-12-13',
+    title: 'Recovering after an update lands where you were going',
+    items: [
+      'If the app was updated while it was open and a page could not load, it reloads straight into the drawing (or page) you opened, instead of back on the gallery.',
+    ],
+  },
+  {
     version: '0.241.35',
     date: '2026-12-13',
     title: 'One pen stroke, one Undo',

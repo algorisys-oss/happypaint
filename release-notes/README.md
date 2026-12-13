@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.241.36](0.241.36.md) — after a failed page load, the reload opens the drawing you were going to, not the gallery
 - [0.241.35](0.241.35.md) — one pen stroke is one undo step (a pen gradient could not be undone in one step)
 - [0.241.34](0.241.34.md) — impasto relief survives reopen-and-save; File ▸ Save stores relief as tiles
 - [0.241.33](0.241.33.md) — New book and opening a book work after a drawing; pre-0.47 drawings open as 8-bit; every file generation under test

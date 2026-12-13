@@ -1,6 +1,7 @@
 import type { ParentComponent } from 'solid-js';
 import { createEffect, ErrorBoundary, onCleanup, Show, Suspense } from 'solid-js';
-import { useIsRouting, useLocation } from '@solidjs/router';
+import { useBeforeLeave, useIsRouting, useLocation } from '@solidjs/router';
+import { clearNavigationNote, noteNavigation } from './utils/route-chunk';
 import { flashNotice } from './state/ui-store';
 import { noteRouteProgress, routeStalled } from './utils/route-progress';
 import PwaUpdate from './components/pwa-update/pwa-update';
@@ -86,6 +87,20 @@ const App: ParentComponent = (props) => {
   if (settingsState.uiScale !== 1) void applyUiScale(settingsState.uiScale);
   const isRouting = useIsRouting();
   const location = useLocation();
+  // Where an in-app navigation is heading, so a route chunk that fails to load
+  // reloads THERE (the router writes the address only after the chunk loads):
+  // `utils/route-chunk.ts`. Every leave listener runs, even when another one
+  // (the editor's save-first) holds the navigation back. A number is a
+  // history step (Back): the address bar already shows it. The note is
+  // dropped once a navigation lands, so it is only ever the one in progress.
+  useBeforeLeave((e) => {
+    if (typeof e.to === 'string') noteNavigation(e.to, !!e.options?.replace);
+    else clearNavigationNote();
+  });
+  createEffect(() => {
+    void location.pathname;
+    clearNavigationNote();
+  });
   createEffect(() => {
     if (!isRouting()) {
       try {

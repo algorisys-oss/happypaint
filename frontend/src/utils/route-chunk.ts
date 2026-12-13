@@ -18,6 +18,17 @@
  * load (not on "a route landed") keeps the loop guard: a reload that lands on
  * the same broken chunk fails before anything loads, finds the flag still
  * set, and shows the error screen instead.
+ *
+ * The reload lands where the user was GOING (2026-12-13). `navigate()` writes
+ * the new address only after the route's chunk has loaded (@solidjs/router
+ * `navigateEnd`), so a failed chunk used to reload the page being LEFT — the
+ * gallery, with the new drawing in it. `noteNavigation` (fed by a leave
+ * listener in `app.tsx`) records the target, and the tab moves there before
+ * reloading unless the address bar already shows it (a typed address). The
+ * note is cleared when a navigation lands and on Back/Forward, so it is only
+ * ever the navigation in progress. A navigation the editor holds back to save
+ * first is retried with `force`, which skips leave listeners: the note from
+ * its first pass still applies.
  */
 
 export const CHUNK_RELOAD_KEY = 'happypaint-chunk-reload';
@@ -28,13 +39,48 @@ export interface ChunkEnv {
   storage: FlagStore;
   reload: () => void;
   log: (...args: unknown[]) => void;
+  /** The address bar's hash (`#/editor/x`). */
+  hash?: () => string;
+  /** Put `hash` in the address bar without a navigation. */
+  goTo?: (hash: string, replace: boolean) => void;
 }
 
 const browserEnv = (): ChunkEnv => ({
   storage: sessionStorage,
   reload: () => window.location.reload(),
   log: (...args) => console.error(...args),
+  hash: () => window.location.hash,
+  goTo: (hash, replace) => {
+    if (replace) history.replaceState(history.state, '', hash);
+    else history.pushState(null, '', hash);
+  },
 });
+
+/** The navigation in progress. */
+let heading: { to: string; replace: boolean } | null = null;
+
+/** Record an in-app navigation's target (router path, e.g. `/editor/x`). */
+export function noteNavigation(to: string, replace = false): void {
+  heading = { to, replace };
+}
+
+export function clearNavigationNote(): void {
+  heading = null;
+}
+
+/** Move to the noted target if the address bar has not got there itself. */
+function moveToTarget(env: ChunkEnv): void {
+  const h = heading;
+  heading = null;
+  if (!h || !env.hash || !env.goTo) return;
+  const target = `#${h.to}`;
+  if (env.hash() === target) return;
+  try {
+    env.goTo(target, h.replace);
+  } catch {
+    /* history unavailable: reload where we are */
+  }
+}
 
 export function routeChunk<T>(load: () => Promise<T>, env: ChunkEnv = browserEnv()): () => Promise<T> {
   return () =>
@@ -56,7 +102,10 @@ export function routeChunk<T>(load: () => Promise<T>, env: ChunkEnv = browserEnv
           /* storage unavailable — fall through and reload anyway */
         }
         env.log('[route] chunk failed to load', err);
-        if (!reloaded) env.reload();
+        if (!reloaded) {
+          moveToTarget(env);
+          env.reload();
+        }
         throw err; // ErrorBoundary shows the recoverable screen if we don't reload
       },
     );

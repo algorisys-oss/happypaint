@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CHUNK_RELOAD_KEY, routeChunk } from './route-chunk';
+import { CHUNK_RELOAD_KEY, clearNavigationNote, noteNavigation, routeChunk } from './route-chunk';
 
 /**
  * Route chunk recovery: a route chunk that fails to load reloads the tab once,
@@ -21,10 +21,18 @@ function memoryStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
 const ok = () => Promise.resolve('module');
 const fail = () => Promise.reject(new Error('Failed to fetch dynamically imported module'));
 
-function harness() {
+function harness(hash = '#/') {
   const storage = memoryStorage();
   let reloads = 0;
-  const env = { storage, reload: () => void reloads++, log: () => {} };
+  const events: string[] = [];
+  const at = { hash };
+  const env = {
+    storage,
+    reload: () => { reloads++; events.push(`reload ${at.hash}`); },
+    log: () => {},
+    hash: () => at.hash,
+    goTo: (h: string, replace: boolean) => { at.hash = h; events.push(`${replace ? 'replace' : 'push'} ${h}`); },
+  };
   const load = async (loader: () => Promise<string>) => {
     try {
       await routeChunk(loader, env)();
@@ -33,7 +41,7 @@ function harness() {
       return 'threw';
     }
   };
-  return { storage, load, reloads: () => reloads };
+  return { storage, load, reloads: () => reloads, events, at };
 }
 
 describe('routeChunk', () => {
@@ -69,5 +77,81 @@ describe('routeChunk', () => {
     await routeChunk(fail, { storage: broken, reload: () => void reloads++, log: () => {} })().catch(() => {});
     expect(reloads).toBe(1);
     expect(await routeChunk(ok, { storage: broken, reload: () => {}, log: () => {} })()).toBe('module');
+  });
+});
+
+/**
+ * The reload lands where the user was GOING (todo follow-up, 2026-12-13).
+ * `navigate()` writes the new address only once the route's chunk has loaded
+ * (@solidjs/router `navigateEnd`), so a failed chunk used to reload the page
+ * being left — the gallery, with the new drawing in it.
+ */
+describe('routeChunk: reload to the destination', () => {
+  test('an in-app navigation whose chunk fails reloads at the destination', async () => {
+    clearNavigationNote();
+    const h = harness('#/');
+    noteNavigation('/editor/abc', false);
+    expect(await h.load(fail)).toBe('threw');
+    expect(h.events).toEqual(['push #/editor/abc', 'reload #/editor/abc']);
+  });
+
+  test('a replace navigation replaces, so Back is unchanged', async () => {
+    clearNavigationNote();
+    const h = harness('#/editor/old');
+    noteNavigation('/editor/new', true);
+    await h.load(fail);
+    expect(h.events).toEqual(['replace #/editor/new', 'reload #/editor/new']);
+  });
+
+  test('a typed address (already in the address bar) reloads as is', async () => {
+    clearNavigationNote();
+    const h = harness('#/editor/abc');
+    noteNavigation('/editor/abc', false);
+    await h.load(fail);
+    expect(h.events).toEqual(['reload #/editor/abc']);
+  });
+
+  test('a held-back then retried navigation (bar shows neither end) still lands', async () => {
+    clearNavigationNote();
+    const h = harness('#/editor/abc'); // the save-first leave put the old address back
+    noteNavigation('/docs', false);
+    await h.load(fail);
+    expect(h.events).toEqual(['push #/docs', 'reload #/docs']);
+  });
+
+  test('a cleared note (navigation landed, or Back) reloads as is', async () => {
+    const h = harness('#/');
+    noteNavigation('/editor/abc', false);
+    clearNavigationNote();
+    await h.load(fail);
+    expect(h.events).toEqual(['reload #/']);
+  });
+
+  test('no navigation noted (first load): a plain reload', async () => {
+    clearNavigationNote();
+    const h = harness('#/editor/abc');
+    await h.load(fail);
+    expect(h.events).toEqual(['reload #/editor/abc']);
+  });
+
+  test('a note is used once', async () => {
+    clearNavigationNote();
+    const h = harness('#/');
+    noteNavigation('/editor/abc', false);
+    await h.load(fail);
+    await h.load(ok); // the reloaded tab is fine
+    h.at.hash = '#/'; // the user goes back to the gallery by a typed address
+    await h.load(fail);
+    expect(h.events).toEqual(['push #/editor/abc', 'reload #/editor/abc', 'reload #/']);
+  });
+
+  test('the loop guard still holds: no second reload, no address change', async () => {
+    clearNavigationNote();
+    const h = harness('#/');
+    noteNavigation('/editor/abc', false);
+    await h.load(fail);
+    noteNavigation('/docs', false);
+    await h.load(fail); // same broken build
+    expect(h.events).toEqual(['push #/editor/abc', 'reload #/editor/abc']);
   });
 });
