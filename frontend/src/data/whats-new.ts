@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.35',
+    date: '2026-12-13',
+    title: 'One pen stroke, one Undo',
+    items: [
+      'Undo removes a gradient drawn with a pen in one step. Before, the first Undo left the canvas filled with one colour.',
+      'Brush and Eraser strokes made with a pen are one undo step each again, and the History panel lists each stroke once.',
+    ],
+  },
+  {
     version: '0.241.34',
     date: '2026-12-13',
     title: 'Impasto that lasts',

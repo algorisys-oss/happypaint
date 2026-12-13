@@ -138,6 +138,12 @@ export function createPointerRouter(
   // every ~16ms), so the timeout can be short: a genuine lift stops the hover and
   // commits within RECONNECT_MS, before the next stroke starts.
   const RECONNECT_MS = 110; // commit this long after the hover stream stops (a real lift)
+  // A pointerdown this soon and this close after a move healed its press is
+  // that press arriving late, not a new stroke (see beginDirect).
+  const HEALED_DOWN_MS = 250;
+  const HEALED_DOWN_DIST2 = 32 * 32; // CSS px²
+  /** The press a tip-down move just healed into a stroke, until its pointerdown. */
+  let healed: { id: number; t: number; x: number; y: number } | null = null;
   const RECONNECT_MAX_MS = 500; // absolute cap from the lift — still rides the H64's ~400ms dips
   const RECONNECT_DIST2 = 24 * 24; // CSS px², squared distance from the (sliding) anchor
   const MAX_DIP_POINTS = 256; // defensive cap on a single dip's buffered path
@@ -290,6 +296,26 @@ export function createPointerRouter(
         return;
       }
       flushPendingEnd();
+    }
+    // The pointerdown of a press already healed from its first move: Chromium
+    // sends a pen press as a tip-down move, then the pointerdown ~30 ms later.
+    // Same contact, same stroke — ending it as stale split every pen stroke
+    // into two undo entries (a Gradient's first one a full-canvas fill).
+    const h = healed;
+    healed = null;
+    if (
+      h && directPointerId === e.pointerId && h.id === e.pointerId &&
+      e.timeStamp - h.t <= HEALED_DOWN_MS &&
+      (e.clientX - h.x) ** 2 + (e.clientY - h.y) ** 2 <= HEALED_DOWN_DIST2
+    ) {
+      debug?.log(`  pen ${e.pointerId} late pointerdown of a healed press → continue`);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Pointer already retired — the stroke goes on without capture.
+      }
+      paint.extend(e);
+      return;
     }
     if (directPointerId !== null) {
       debug?.log(`  stale stroke ${directPointerId} → commit`);
@@ -502,6 +528,7 @@ export function createPointerRouter(
         debug?.log(`move pen ${e.pointerId} tip-down, no stroke → begin (healed)`);
         recognizer.penOverride();
         beginDirect(e);
+        healed = { id: e.pointerId, t: e.timeStamp, x: e.clientX, y: e.clientY };
         return;
       }
     }

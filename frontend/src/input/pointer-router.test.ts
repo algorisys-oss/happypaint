@@ -83,6 +83,37 @@ describe('pointer-router: missed-pointerdown self-heal', () => {
     canvas.dispatchEvent(pointer('pointermove'));
     expect(calls).toEqual(['begin']);
   });
+
+  // Chromium delivers a pen press as a tip-down move first and the pointerdown
+  // ~30 ms later. The move heals into a stroke; the late pointerdown used to
+  // end it as "stale" and begin again, so every pen stroke made two undo
+  // entries — for the Gradient, a full-canvas one-colour fill that stayed
+  // after one Undo (v0.241.35).
+  test('the late pointerdown of a healed press continues the same stroke', () => {
+    canvas.dispatchEvent(pointer('pointermove', { timeStamp: 1000 }));
+    canvas.dispatchEvent(pointer('pointerdown', { timeStamp: 1030, clientX: 12 }));
+    canvas.dispatchEvent(pointer('pointermove', { timeStamp: 1046, clientX: 40 }));
+    canvas.dispatchEvent(pointer('pointerup', { timeStamp: 1100, clientX: 40, buttons: 0, pressure: 0 }));
+    expect(calls.filter((c) => c === 'begin' || c === 'end')).toEqual(['begin', 'end']);
+  });
+
+  test('a pointerdown long after a healed stroke began is a new stroke (its lift was missed)', () => {
+    canvas.dispatchEvent(pointer('pointermove', { timeStamp: 1000 }));
+    canvas.dispatchEvent(pointer('pointerdown', { timeStamp: 2000 }));
+    expect(calls).toEqual(['begin', 'end', 'begin']);
+  });
+
+  test('a pointerdown far from where a healed stroke began is a new stroke', () => {
+    canvas.dispatchEvent(pointer('pointermove', { timeStamp: 1000 }));
+    canvas.dispatchEvent(pointer('pointerdown', { timeStamp: 1030, clientX: 300 }));
+    expect(calls).toEqual(['begin', 'end', 'begin']);
+  });
+
+  test('a second pointerdown on a stroke begun by a pointerdown is still a new stroke', () => {
+    canvas.dispatchEvent(pointer('pointerdown', { timeStamp: 1000 }));
+    canvas.dispatchEvent(pointer('pointerdown', { timeStamp: 1030 }));
+    expect(calls).toEqual(['begin', 'end', 'begin']);
+  });
 });
 
 describe('pointer-router: pen end-grace dip recovery (opted in)', () => {
