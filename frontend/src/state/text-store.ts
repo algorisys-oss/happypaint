@@ -251,6 +251,17 @@ export async function sha256Hex(blob: Blob): Promise<string | undefined> {
   return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** How long adding a stylesheet font waits for the sheet (offline, a hung
+ *  request): the font is used once it arrives either way. */
+const SHEET_WAIT_MS = 4000;
+/** Stylesheet loads in progress or done, by family. */
+const sheetLoads = new Map<string, Promise<void>>();
+const sheetLoaded = (link: HTMLLinkElement): Promise<void> =>
+  new Promise((resolve) => {
+    link.addEventListener('load', () => resolve(), { once: true });
+    link.addEventListener('error', () => resolve(), { once: true });
+  });
+
 async function registerFont(f: CustomFont): Promise<void> {
   if (f.kind === 'css') {
     // The family is stored quoted (`"Label"`): escape it, or the selector
@@ -260,8 +271,14 @@ async function registerFont(f: CustomFont): Promise<void> {
       link.rel = 'stylesheet';
       link.href = f.src;
       link.dataset.hpFont = f.family;
+      sheetLoads.set(f.family, sheetLoaded(link));
       document.head.appendChild(link);
     }
+    // Wait for the stylesheet: until it has loaded its @font-face does not
+    // exist, so `document.fonts.load` finds nothing to wait for and text is
+    // drawn in the fallback font (and outlined by tracing): 2026-12-13.
+    const loading = sheetLoads.get(f.family);
+    if (loading) await Promise.race([loading, new Promise((r) => setTimeout(r, SHEET_WAIT_MS))]);
     return;
   }
   const src = f.src === SRC_IN_DB ? await loadFontSrc(f.family) : f.src;

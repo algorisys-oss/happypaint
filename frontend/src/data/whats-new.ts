@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.241.37',
+    date: '2026-12-13',
+    title: 'Web fonts are ready when you use them',
+    items: [
+      'A font added from a web address (such as a Google Fonts link) is ready before you type with it. Text typed straight away could show in a stand-in font, and Create Outlines then traced it instead of using the font’s own shapes.',
+    ],
+  },
+  {
     version: '0.241.36',
     date: '2026-12-13',
     title: 'Recovering after an update lands where you were going',
