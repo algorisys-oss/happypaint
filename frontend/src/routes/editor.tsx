@@ -27,7 +27,7 @@ import ReferenceWindow from '../components/reference-window/reference-window';
 import PalettePanel from '../components/palette-panel/palette-panel';
 import CopyPasteMenu from '../components/copy-paste-menu/copy-paste-menu';
 import { PathMenu, StrokePathDialog } from '../components/path-ops/path-ops';
-import { OffsetPathDialog, ShapeOpsMenu } from '../components/vector-style/shape-ops';
+import { OffsetPathDialog, PathAmountDialog, ShapeOpsMenu } from '../components/vector-style/shape-ops';
 import SymbolsPanel from '../components/symbols-panel/symbols-panel';
 import AnimationBar from '../components/animation-bar/animation-bar';
 import { animationState, seedAnimation } from '../state/animation-store';
@@ -1483,6 +1483,7 @@ const Editor: Component = () => {
                 <ShapeOpsMenu />
                 <SymbolsPanel />
                 <OffsetPathDialog />
+                <PathAmountDialog />
                 {/* Animation Assist transport (P1; the P2 timeline grows here). */}
                 <Show when={animationState.enabled}>
                   <AnimationBar docWidth={docW()} docHeight={docH()} />

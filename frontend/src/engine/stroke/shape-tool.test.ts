@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { dragShape, SHAPE_KINDS, clampSides } from './shape-tool';
+import { dragShape, SHAPE_KINDS, clampSides, clampInner, MIN_INNER, MAX_INNER } from './shape-tool';
 import { moveHandle, samplePath, shapeContains, shapeHandles, translateShape } from './quick-shape';
 
 /**
@@ -366,5 +366,45 @@ describe('moving a shape', () => {
       expect(h.x).toBeCloseTo(before[i].x + 50, 6);
       expect(h.y).toBeCloseTo(before[i].y + 50, 6);
     });
+  });
+});
+
+describe('star (v0.242.0)', () => {
+  const STAR = { ...OPTS, sides: 5, inner: 0.4 };
+
+  test('a 5-point star has 10 vertices alternating outer and inner radius', () => {
+    const s = dragShape('star', A, { x: 200, y: 100 }, STAR)!;
+    if (s.kind !== 'polygon') throw new Error('expected a polygon');
+    expect(s.pts).toHaveLength(10);
+    s.pts.forEach((p, i) => {
+      const r = Math.hypot(p.x - A.x, p.y - A.y);
+      expect(r).toBeCloseTo(i % 2 === 0 ? 100 : 40, 6);
+    });
+  });
+
+  test('the first point sits under the cursor and inner points bisect the tips', () => {
+    const s = dragShape('star', A, { x: 100, y: 20 }, STAR)!;
+    if (s.kind !== 'polygon') throw new Error('expected a polygon');
+    expect(s.pts[0].x).toBeCloseTo(100, 6);
+    expect(s.pts[0].y).toBeCloseTo(20, 6);
+    const a0 = Math.atan2(s.pts[0].y - A.y, s.pts[0].x - A.x);
+    const a1 = Math.atan2(s.pts[1].y - A.y, s.pts[1].x - A.x);
+    expect(a1 - a0).toBeCloseTo(Math.PI / 5, 6);
+  });
+
+  test('junk inner ratios are clamped into a drawable star', () => {
+    expect(clampInner(Number.NaN)).toBe(0.5);
+    expect(clampInner(0)).toBe(MIN_INNER);
+    expect(clampInner(5)).toBe(MAX_INNER);
+    const s = dragShape('star', A, { x: 200, y: 100 }, { ...STAR, inner: Number.NaN })!;
+    if (s.kind !== 'polygon') throw new Error('expected a polygon');
+    expect(Math.hypot(s.pts[1].x - A.x, s.pts[1].y - A.y)).toBeCloseTo(50, 6);
+  });
+
+  test('a star without an inner ratio uses the default half radius', () => {
+    const s = dragShape('star', A, { x: 200, y: 100 }, OPTS)!;
+    if (s.kind !== 'polygon') throw new Error('expected a polygon');
+    expect(s.pts).toHaveLength(12);
+    expect(Math.hypot(s.pts[1].x - A.x, s.pts[1].y - A.y)).toBeCloseTo(50, 6);
   });
 });

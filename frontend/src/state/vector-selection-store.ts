@@ -166,6 +166,12 @@ export interface VectorSelectionActions {
   offsetPath(d: number): void;
   /** Outline Stroke: each selected shape's stroke becomes a filled shape. */
   outlineStroke(): void;
+  /** Simplify: fewer anchors within `tolerance` doc px (v0.242.0). */
+  simplify(tolerance: number): void;
+  /** Round Corners: every corner becomes an arc of `radius` doc px (v0.242.0). */
+  roundCorners(radius: number): void;
+  /** Join: close one open path, or join two at their nearest ends (v0.242.0). */
+  join(): void;
   /** Make the selection one instance of a new symbol. */
   newSymbol(): void;
   /** Rebuild every other instance of the selected instance's symbol from it. */
@@ -213,6 +219,8 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   toggleShapeBuilder: 'vector-pathfinder',
   offsetPath: 'vector-path-ops',
   outlineStroke: 'vector-path-ops',
+  simplify: 'vector-path-ops',
+  roundCorners: 'vector-path-ops',
   newSymbol: 'vector-symbols',
   redefineSymbol: 'vector-symbols',
   breakSymbolLink: 'vector-symbols',

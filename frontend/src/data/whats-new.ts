@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.242.0',
+    date: '2026-12-14',
+    title: 'Star, Simplify, Round Corners and Join for vector shapes',
+    items: [
+      'Shape tool: a Star, with the number of points and how deep its valleys go (Inner %). Works on paint and vector layers.',
+      'Select Shape ▸ Path ▾ ▸ Simplify…: a traced or imported shape with hundreds of points becomes a handful you can edit, with the same outline and its corners kept sharp.',
+      'Path ▾ ▸ Round Corners…: every corner of the selected shapes becomes a smooth arc of the radius you choose.',
+      'Path ▾ ▸ Join (Ctrl/⌘+Alt+J): close an open path, or connect two open paths into one at their nearest ends.',
+    ],
+  },
+  {
     version: '0.241.37',
     date: '2026-12-13',
     title: 'Web fonts are ready when you use them',

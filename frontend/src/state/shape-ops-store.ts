@@ -38,3 +38,41 @@ export function setOffsetDistance(d: number): void {
     /* non-fatal */
   }
 }
+
+/**
+ * Simplify… and Round Corners… (v0.242.0) share one small dialog: a single
+ * amount in document px, remembered per command.
+ */
+export type AmountCommand = 'simplify' | 'round';
+const AMOUNT_KEY: Record<AmountCommand, string> = {
+  simplify: 'happypaint:simplify-precision',
+  round: 'happypaint:round-radius',
+};
+export const AMOUNT_DEFAULT: Record<AmountCommand, number> = { simplify: 1, round: 10 };
+export const AMOUNT_RANGE: Record<AmountCommand, [number, number]> = { simplify: [0.05, 50], round: [0.1, 5000] };
+
+function loadAmount(cmd: AmountCommand): number {
+  try {
+    const raw = localStorage.getItem(AMOUNT_KEY[cmd]);
+    const v = Number(raw);
+    const [lo, hi] = AMOUNT_RANGE[cmd];
+    return raw !== null && Number.isFinite(v) && v >= lo && v <= hi ? v : AMOUNT_DEFAULT[cmd];
+  } catch {
+    return AMOUNT_DEFAULT[cmd];
+  }
+}
+
+const [amountCmd, setAmountCmd] = createSignal<AmountCommand | null>(null);
+export const amountDialog = amountCmd;
+export const setAmountDialog = setAmountCmd;
+
+export function amountFor(cmd: AmountCommand): number {
+  return loadAmount(cmd);
+}
+export function rememberAmount(cmd: AmountCommand, v: number): void {
+  try {
+    localStorage.setItem(AMOUNT_KEY[cmd], String(v));
+  } catch {
+    /* non-fatal */
+  }
+}

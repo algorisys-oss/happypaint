@@ -42,8 +42,8 @@ export const FEATURES = {
   'vector-gradients': { label: 'Shape gradients', tier: 'licence' },
   /** Pathfinder and Shape Builder. */
   'vector-pathfinder': { label: 'Pathfinder and Shape Builder', tier: 'licence' },
-  /** Offset Path and Outline Stroke. */
-  'vector-path-ops': { label: 'Offset Path and Outline Stroke', tier: 'licence' },
+  /** Offset Path, Outline Stroke, Simplify and Round Corners. */
+  'vector-path-ops': { label: 'Offset Path, Outline Stroke, Simplify and Round Corners', tier: 'licence' },
   /** Symbols: New, Place, Redefine. */
   'vector-symbols': { label: 'Symbols', tier: 'licence' },
   /** Create Outlines: text as editable vector shapes (v0.231.0). */

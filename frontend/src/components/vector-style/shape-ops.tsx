@@ -14,11 +14,19 @@ import UngroupIcon from 'lucide-solid/icons/ungroup';
 import Combine from 'lucide-solid/icons/combine';
 import Crop from 'lucide-solid/icons/crop';
 import Split from 'lucide-solid/icons/split';
+import Spline from 'lucide-solid/icons/spline';
+import SquareRoundCorner from 'lucide-solid/icons/square-round-corner';
+import LinkIcon from 'lucide-solid/icons/link';
 import { documentState } from '../../state/document-store';
 import type { LayerMeta } from '../../engine/paint-engine';
 import { symbolEntries } from '../../engine/vector/symbol-library';
 import { setSymbolsPanelOpen, symbolLibrary } from '../../state/symbol-store';
 import {
+  AMOUNT_RANGE,
+  amountDialog,
+  amountFor,
+  rememberAmount,
+  setAmountDialog,
   offsetDialogOpen,
   offsetDistance,
   setOffsetDialogOpen,
@@ -97,6 +105,15 @@ export const ShapeOpsMenu: Component = () => {
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-outline" onClick={run(() => vectorSelectionActions()?.outlineStroke())}>
               <PenLine size={ICON} /> Outline Stroke <LockBadge feature="vector-path-ops" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-simplify" onClick={run(() => setAmountDialog('simplify'))}>
+              <Spline size={ICON} /> Simplify… <LockBadge feature="vector-path-ops" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-round" onClick={run(() => setAmountDialog('round'))}>
+              <SquareRoundCorner size={ICON} /> Round Corners… <LockBadge feature="vector-path-ops" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-join" onClick={run(() => vectorSelectionActions()?.join())}>
+              <LinkIcon size={ICON} /> Join <span class="layer-menu__hint">{keyFor('vector-join')}</span>
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-type-on-path" onClick={run(() => vectorSelectionActions()?.typeOnPath())}>
               <TypeIcon size={ICON} /> Type on Path <LockBadge feature="type-on-path" inline />
@@ -181,6 +198,88 @@ export const OffsetPathDialog: Component = () => {
           </div>
         </div>
       </div>
+    </Show>
+  );
+};
+
+const AMOUNT_TEXT = {
+  simplify: {
+    title: 'Simplify',
+    label: 'Precision (px) — how far the outline may move',
+    hint: 'Fewer points, the same outline to within this distance. Corners stay sharp; a shape that cannot get simpler is left as it is.',
+  },
+  round: {
+    title: 'Round Corners',
+    label: 'Radius (px)',
+    hint: 'Every corner of the selected shapes becomes an arc of this radius. Where a side is too short, its two corners meet in the middle.',
+  },
+} as const;
+
+/** Simplify… / Round Corners…: one amount in px, remembered (v0.242.0). */
+export const PathAmountDialog: Component = () => {
+  const [text, setText] = createSignal('');
+  createEffect(() => {
+    const cmd = amountDialog();
+    if (!cmd) return;
+    setText(String(amountFor(cmd)));
+    onCleanup(pushEscape(() => setAmountDialog(null)));
+  });
+  const value = () => Number(text());
+  const valid = () => {
+    const cmd = amountDialog();
+    if (!cmd || text().trim() === '' || !Number.isFinite(value())) return false;
+    const [lo, hi] = AMOUNT_RANGE[cmd];
+    return value() >= lo && value() <= hi;
+  };
+  const ok = () => {
+    const cmd = amountDialog();
+    if (!cmd || !valid()) return;
+    rememberAmount(cmd, value());
+    setAmountDialog(null);
+    if (cmd === 'simplify') vectorSelectionActions()?.simplify(value());
+    else vectorSelectionActions()?.roundCorners(value());
+  };
+  return (
+    <Show when={amountDialog()}>
+      {(cmd) => (
+        <div class="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setAmountDialog(null)}>
+          <div
+            class="dialog dialog--compact"
+            role="dialog"
+            aria-label={AMOUNT_TEXT[cmd()].title}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'BUTTON') {
+                e.preventDefault();
+                ok();
+              }
+            }}
+          >
+            <h2 class="dialog__title">{AMOUNT_TEXT[cmd()].title}</h2>
+            <label class="dialog__field">
+              {AMOUNT_TEXT[cmd()].label}
+              <input
+                type="number"
+                step={cmd() === 'simplify' ? '0.25' : '1'}
+                min={AMOUNT_RANGE[cmd()][0]}
+                max={AMOUNT_RANGE[cmd()][1]}
+                data-testid="path-amount"
+                value={text()}
+                ref={(i) => queueMicrotask(() => i.select())}
+                onInput={(e) => setText(e.currentTarget.value)}
+              />
+            </label>
+            <p class="dialog__hint">{AMOUNT_TEXT[cmd()].hint}</p>
+            <div class="dialog__actions">
+              <button class="button" onClick={() => setAmountDialog(null)}>
+                Cancel
+              </button>
+              <button class="button button--primary" data-testid="path-amount-ok" disabled={!valid()} onClick={ok}>
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </Show>
   );
 };

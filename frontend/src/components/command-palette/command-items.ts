@@ -92,6 +92,7 @@ import {
 } from '../layer-panel/layer-panel';
 import { ADJUSTMENT_LABELS, ADJUSTMENT_SECTIONS, startAdjustment } from '../../state/adjustments-store';
 import type { EditorMenuContext } from '../menu-bar/menu-model';
+import { setAmountDialog } from '../../state/shape-ops-store';
 
 export type CommandCategory =
   | 'TOOLS'
@@ -422,6 +423,9 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:release-clip', 'Release clipping mask', 'LAYERS', shapes((a) => a.releaseClip()), { shortcut: keyFor('vector-release-clip'), keywords: ['unclip'] });
   add('shape:compound', 'Make compound path', 'LAYERS', shapes((a) => a.makeCompound()), { shortcut: keyFor('vector-compound'), keywords: ['combine paths', 'holes', 'donut'] });
   add('shape:release-compound', 'Release compound path', 'LAYERS', shapes((a) => a.releaseCompound()), { shortcut: keyFor('vector-release-compound'), keywords: ['split paths'] });
+  add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });
+  add('shape:simplify', 'Simplify shapes…', 'LAYERS', shapes(() => setAmountDialog('simplify')), { keywords: ['reduce points', 'fewer anchors', 'smooth path'] });
+  add('shape:round-corners', 'Round corners…', 'LAYERS', shapes(() => setAmountDialog('round')), { keywords: ['fillet', 'rounded corners', 'corner radius'] });
   add('layer:create-outlines', 'Create outlines (text → vector shapes)', 'LAYERS', () => void createOutlinesHere(), {
     shortcut: keyFor('create-outlines'),
     keywords: ['outline text', 'convert text to shapes', 'text to paths', 'text to vector'],

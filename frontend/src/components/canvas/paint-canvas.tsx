@@ -24,6 +24,9 @@ import { clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolati
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
 import { offsetSpec, outlineStrokeSpecs } from '../../engine/vector/offset';
+import { anchorCount, simplifySpec } from '../../engine/vector/simplify';
+import { roundSpecCorners } from '../../engine/vector/round-corners';
+import { closeSpec, joinSpecs } from '../../engine/vector/join';
 import { convertNode, deleteNode, dragNode, insertNode } from '../../engine/vector/node-edit';
 import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
@@ -4453,6 +4456,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         constrain: shapeDrag.constrain,
         fromCenter: shapeDrag.fromCenter,
         sides: toolState.shapeSides,
+        inner: toolState.shapeInner,
       });
       shapeDrag.shape = shape;
       // Below the minimum drag there is no shape yet — drop the preview stroke
@@ -4688,6 +4692,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         constrain: vecShapeDrag.constrain,
         fromCenter: vecShapeDrag.fromCenter,
         sides: toolState.shapeSides,
+        inner: toolState.shapeInner,
       });
       markDirty();
     };
@@ -5695,6 +5700,66 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         endNodeEdit();
         endGradientEdit();
         if (setPathObjects(v.id, out)) setVectorSelection(v.id, added);
+        markDirty();
+      },
+      simplify: (tolerance) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select shapes to simplify', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        // Computed once up front: the notice reports the saving, and a shape
+        // that cannot get simpler pushes no undo step.
+        const done = new Map<number, PathSpec>();
+        let before = 0;
+        let after = 0;
+        for (const i of sel) {
+          const spec = unwrap(v.paths[i]);
+          const s = simplifySpec(spec, tolerance);
+          before += anchorCount(spec);
+          after += anchorCount(s);
+          if (s !== spec) done.set(i, s);
+        }
+        if (!done.size) return void flashNotice('Already as simple as it gets at this precision', 2600);
+        endNodeEdit();
+        endGradientEdit();
+        // Only the shapes that changed, as one undo step.
+        beginPathEdit(v.id);
+        previewPathObjects(v.id, new Map([...done].map(([i, s]) => [i, structuredClone(s)])));
+        commitPathEdit(v.id, [...done.keys()]);
+        flashNotice(`Simplified: ${before} → ${after} points`, 2400);
+        markDirty();
+      },
+      roundCorners: (radius) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select shapes to round', 2000);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        const done = new Map<number, PathSpec>();
+        for (const i of sel) {
+          const spec = unwrap(v.paths[i]);
+          const s = roundSpecCorners(spec, radius);
+          if (s !== spec) done.set(i, s);
+        }
+        if (!done.size) return void flashNotice('No corners to round', 2000);
+        endNodeEdit();
+        endGradientEdit();
+        beginPathEdit(v.id);
+        previewPathObjects(v.id, new Map([...done].map(([i, s]) => [i, structuredClone(s)])));
+        commitPathEdit(v.id, [...done.keys()]);
+        markDirty();
+      },
+      join: () => {
+        const v = activeVector();
+        const sel = [...selectedNow()].sort((a, b) => a - b);
+        if (!v || !sel.length || sel.length > 2) return void flashNotice('Select one open path to close, or two to join', 2400);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        const specs = sel.map((i) => structuredClone(unwrap(v.paths[i])) as PathSpec);
+        const r = specs.length === 1 ? closeSpec(specs[0]) : joinSpecs(specs[0], specs[1]);
+        if (!r.ok) return void flashNotice(r.reason, 2400);
+        endNodeEdit();
+        endGradientEdit();
+        const added = replacePathObjects(v.id, sel, [r.spec], 'front');
+        if (added) setVectorSelection(v.id, added);
         markDirty();
       },
       newSymbol: () => {
@@ -9893,6 +9958,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'vector-compound':
           if (toolState.tool === 'vselect') vectorSelectionActions()?.makeCompound();
+          break;
+        case 'vector-join':
+          if (toolState.tool === 'vselect') vectorSelectionActions()?.join();
+          else flashNotice('Select open paths with Select Shape (A) to join them', 2400);
           break;
         case 'vector-release-compound':
           if (toolState.tool === 'vselect') vectorSelectionActions()?.releaseCompound();

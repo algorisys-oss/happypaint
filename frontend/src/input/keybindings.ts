@@ -53,6 +53,7 @@ export type ActionId =
   | 'vector-group'
   | 'vector-ungroup'
   | 'vector-compound'
+  | 'vector-join'
   | 'vector-clip'
   | 'vector-release-clip'
   | 'vector-release-compound'
@@ -172,6 +173,9 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'vector-clip', label: 'Make clipping mask', category: 'Tools', defaults: ['ctrl+7'] },
   { id: 'vector-release-clip', label: 'Release clipping mask', category: 'Tools', defaults: ['ctrl+alt+7'] },
   { id: 'vector-compound', label: 'Make compound path', category: 'Tools', defaults: ['ctrl+8'] },
+  // Illustrator's Ctrl/⌘+J is Copy to new layer here (Photoshop's key), so
+  // Join takes Ctrl/⌘+Alt+J (free; Illustrator's Average, not built yet).
+  { id: 'vector-join', label: 'Join paths (close one, or join two)', category: 'Tools', defaults: ['ctrl+alt+j'] },
   { id: 'vector-release-compound', label: 'Release compound path', category: 'Tools', defaults: ['ctrl+alt+shift+8'] },
   { id: 'create-outlines', label: 'Create outlines (text → vector shapes)', category: 'Tools', defaults: ['ctrl+shift+o'] },
   { id: 'toggle-smart-guides', label: 'Smart guides (snap shapes to each other)', category: 'View', defaults: ['ctrl+u'] },

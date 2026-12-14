@@ -1,7 +1,7 @@
 import { featureEnabled, requireFeature, type FeatureId } from './features';
 import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
-import { clampSides } from '../engine/stroke/shape-tool';
+import { clampInner, clampSides, DEFAULT_INNER } from '../engine/stroke/shape-tool';
 import type { ShapeKind } from '../engine/stroke/shape-tool';
 import type { SelMode } from '../engine/selection/selection';
 import { recordUiAction } from './recording-store';
@@ -159,6 +159,8 @@ const [state, setState] = createStore<{
   shapeKind: ShapeKind;
   /** Shape tool: vertex count for the regular polygon (3..12). */
   shapeSides: number;
+  /** Shape tool: star inner radius / outer radius (0.1..0.95, v0.242.0). */
+  shapeInner: number;
   /** Shape tool: fill the shape with the current colour, under the outline.
    *  Open shapes (a line) have nothing to fill, so it only affects the rest. */
   shapeFill: boolean;
@@ -218,6 +220,7 @@ const [state, setState] = createStore<{
   // panel borders, straight inking) and the one the tool is discovered through.
   shapeKind: 'line',
   shapeSides: 6,
+  shapeInner: DEFAULT_INNER,
   shapeFill: false,
 });
 
@@ -437,6 +440,11 @@ export function setShapeKind(kind: ShapeKind): void {
 /** Set the regular polygon's vertex count (clamped to 3..12). */
 export function setShapeSides(n: number): void {
   setState('shapeSides', clampSides(n));
+}
+
+/** Set the star's inner radius as a fraction of its outer radius. */
+export function setShapeInner(n: number): void {
+  setState('shapeInner', clampInner(n));
 }
 
 /** Toggle filling the drawn shape with the current colour. */

@@ -78,6 +78,7 @@ import Slash from 'lucide-solid/icons/slash';
 import Circle from 'lucide-solid/icons/circle';
 import Square from 'lucide-solid/icons/square';
 import Hexagon from 'lucide-solid/icons/hexagon';
+import StarIcon from 'lucide-solid/icons/star';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
 import CopyPlus from 'lucide-solid/icons/copy-plus';
 import CopyMinus from 'lucide-solid/icons/copy-minus';
@@ -244,6 +245,7 @@ import {
   setTextPanelOpen,
   setShapeKind,
   setShapeSides,
+  setShapeInner,
   setTool,
   toggleShapeFill,
   toggleFillShapeMode,
@@ -260,7 +262,7 @@ import {
   setEyedropperSample,
 } from '../../state/tool-store';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
-import { MAX_SIDES, MIN_SIDES } from '../../engine/stroke/shape-tool';
+import { MAX_INNER, MAX_SIDES, MIN_INNER, MIN_SIDES } from '../../engine/stroke/shape-tool';
 import {
   combosFor,
   settingsState,
@@ -2297,10 +2299,25 @@ const Toolbar: Component<{
                     >
                       <Hexagon size={ICON_SIZE} />
                     </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'star' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'star'}
+                      data-tip="Star — drag out from the centre to a tip; the drag angle spins it, Shift snaps that to 15°"
+                      aria-label="Star"
+                      data-testid="shape-kind-star"
+                      onClick={() => setShapeKind('star')}
+                    >
+                      <StarIcon size={ICON_SIZE} />
+                    </button>
                   </div>
-                  <Show when={toolState.shapeKind === 'polygon'}>
-                    <label class="toolbar__control" data-tip="How many sides the polygon has (3–12)">
-                      Sides
+                  <Show when={toolState.shapeKind === 'polygon' || toolState.shapeKind === 'star'}>
+                    <label
+                      class="toolbar__control"
+                      data-tip={toolState.shapeKind === 'star' ? 'How many points the star has (3–12)' : 'How many sides the polygon has (3–12)'}
+                    >
+                      {toolState.shapeKind === 'star' ? 'Points' : 'Sides'}
                       <input
                         class="toolbar__value toolbar__value--edit"
                         type="number"
@@ -2308,8 +2325,24 @@ const Toolbar: Component<{
                         max={MAX_SIDES}
                         step="1"
                         value={toolState.shapeSides}
-                        aria-label="Polygon sides"
+                        aria-label={toolState.shapeKind === 'star' ? 'Star points' : 'Polygon sides'}
                         onInput={(e) => setShapeSides(Number(e.currentTarget.value))}
+                      />
+                    </label>
+                  </Show>
+                  <Show when={toolState.shapeKind === 'star'}>
+                    <label class="toolbar__control" data-tip="Inner radius — how deep the star's valleys are, as a percent of its tips (10–95)">
+                      Inner %
+                      <input
+                        class="toolbar__value toolbar__value--edit"
+                        type="number"
+                        min={Math.round(MIN_INNER * 100)}
+                        max={Math.round(MAX_INNER * 100)}
+                        step="5"
+                        value={Math.round(toolState.shapeInner * 100)}
+                        aria-label="Star inner radius percent"
+                        data-testid="shape-star-inner"
+                        onInput={(e) => setShapeInner(Number(e.currentTarget.value) / 100)}
                       />
                     </label>
                   </Show>
@@ -2479,7 +2512,7 @@ const Toolbar: Component<{
                     <button
                       class="button"
                       data-testid="vselect-path-menu"
-                      data-tip="Path operations for the selected shapes — Offset Path…, Outline Stroke"
+                      data-tip="Path operations for the selected shapes — Simplify…, Round Corners…, Join, Offset Path…, Outline Stroke"
                       aria-haspopup="menu"
                       onClick={(e) => {
                         const r = e.currentTarget.getBoundingClientRect();

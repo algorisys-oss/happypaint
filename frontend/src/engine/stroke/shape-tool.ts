@@ -18,12 +18,17 @@
 import type { Pt, QuickShape } from './quick-shape';
 import { ANGLE_STEP, snap45 } from './quick-shape';
 
-export type ShapeKind = 'line' | 'ellipse' | 'rect' | 'polygon';
+export type ShapeKind = 'line' | 'ellipse' | 'rect' | 'polygon' | 'star';
 
-export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'ellipse', 'rect', 'polygon'];
+export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'ellipse', 'rect', 'polygon', 'star'];
 
 export const MIN_SIDES = 3;
 export const MAX_SIDES = 12;
+
+/** Star inner radius as a fraction of the outer one (v0.242.0). */
+export const MIN_INNER = 0.1;
+export const MAX_INNER = 0.95;
+export const DEFAULT_INNER = 0.5;
 
 /** Below this the drag is a tap, not a shape — a stray click leaves nothing. */
 const MIN_DRAG = 2; // doc px
@@ -34,8 +39,17 @@ export interface ShapeDragOpts {
   /** Alt — the press point is the centre rather than a bounding-box corner.
    *  Ignored for polygons, which are always drawn centre-out. */
   fromCenter: boolean;
-  /** Vertex count for `polygon`. Ignored by the other kinds. */
+  /** Vertex count for `polygon`, point count for `star`. Ignored by the rest. */
   sides: number;
+  /** `star` only: inner radius / outer radius. Absent ⇒ 0.5. */
+  inner?: number;
+}
+
+/** A usable star inner ratio from any input — junk falls back to 0.5. */
+export function clampInner(n: number): number {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return DEFAULT_INNER;
+  return Math.max(MIN_INNER, Math.min(MAX_INNER, v));
 }
 
 /** A usable vertex count from any input — junk falls back to a triangle. */
@@ -63,7 +77,7 @@ export function dragShape(kind: ShapeKind, a: Pt, b: Pt, opts: ShapeDragOpts): Q
     return { kind: 'line', a: from, b: opts.constrain ? snap45(from, b) : b };
   }
 
-  if (kind === 'polygon') {
+  if (kind === 'polygon' || kind === 'star') {
     // Always centre-out: the radius is the drag length and the drag angle spins
     // the polygon, so the first vertex sits under the cursor. That is the only
     // way to place a *rotated* regular polygon in one gesture (Photoshop's
@@ -73,6 +87,17 @@ export function dragShape(kind: ShapeKind, a: Pt, b: Pt, opts: ShapeDragOpts): Q
     if (opts.constrain) rot = Math.round(rot / ANGLE_STEP) * ANGLE_STEP;
     const n = clampSides(opts.sides);
     const pts: Pt[] = [];
+    if (kind === 'star') {
+      // A star is a polygon of 2n vertices alternating the outer and inner
+      // radius, so all the polygon editing and the brush re-stroke apply as is.
+      const ri = r * clampInner(opts.inner ?? DEFAULT_INNER);
+      for (let i = 0; i < 2 * n; i++) {
+        const t = rot + (i * Math.PI) / n;
+        const rr = i % 2 === 0 ? r : ri;
+        pts.push({ x: a.x + rr * Math.cos(t), y: a.y + rr * Math.sin(t) });
+      }
+      return { kind: 'polygon', pts };
+    }
     for (let i = 0; i < n; i++) {
       const t = rot + (i * 2 * Math.PI) / n;
       pts.push({ x: a.x + r * Math.cos(t), y: a.y + r * Math.sin(t) });
