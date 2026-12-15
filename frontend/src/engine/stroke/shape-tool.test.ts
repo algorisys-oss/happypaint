@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { dragShape, SHAPE_KINDS, clampSides, clampInner, MIN_INNER, MAX_INNER } from './shape-tool';
+import { dragShape, DRAG_SHAPE_KINDS, clampSides, clampInner, MIN_INNER, MAX_INNER } from './shape-tool';
 import { moveHandle, samplePath, shapeContains, shapeHandles, translateShape } from './quick-shape';
 
 /**
@@ -15,13 +15,13 @@ const OPTS = { constrain: false, fromCenter: false, sides: 6 };
 
 describe('degenerate drags', () => {
   test('a tap (no travel) makes no shape — a stray click must not leave a dot', () => {
-    for (const kind of SHAPE_KINDS) {
+    for (const kind of DRAG_SHAPE_KINDS) {
       expect(dragShape(kind, A, { x: 100.5, y: 100.5 }, OPTS)).toBeNull();
     }
   });
 
   test('a drag just past the threshold does make a shape', () => {
-    for (const kind of SHAPE_KINDS) {
+    for (const kind of DRAG_SHAPE_KINDS) {
       expect(dragShape(kind, A, { x: 140, y: 130 }, OPTS)).not.toBeNull();
     }
   });
@@ -179,7 +179,7 @@ describe('clampSides', () => {
 
 describe('every kind feeds the existing re-stroke path', () => {
   test('samplePath returns a usable polyline for each', () => {
-    for (const kind of SHAPE_KINDS) {
+    for (const kind of DRAG_SHAPE_KINDS) {
       const s = dragShape(kind, A, { x: 260, y: 210 }, OPTS)!;
       const path = samplePath(s, 2);
       expect(path.length).toBeGreaterThan(1);
@@ -406,5 +406,11 @@ describe('star (v0.242.0)', () => {
     if (s.kind !== 'polygon') throw new Error('expected a polygon');
     expect(s.pts).toHaveLength(12);
     expect(Math.hypot(s.pts[1].x - A.x, s.pts[1].y - A.y)).toBeCloseTo(50, 6);
+  });
+});
+
+describe('pencil', () => {
+  test('has no drag geometry: the canvas fits the freehand path instead', () => {
+    expect(dragShape('pencil', { x: 0, y: 0 }, { x: 100, y: 80 }, { constrain: false, fromCenter: false })).toBeNull();
   });
 });

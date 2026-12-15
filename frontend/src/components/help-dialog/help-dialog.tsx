@@ -45,6 +45,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['L', 'Lasso select'],
       ['W', 'Magic wand — tap a colour to select it'],
       ['U', 'Shape — drag to draw a line, ellipse, rectangle, regular polygon or star (Points and Inner % in the options bar)'],
+      ['Shift+N', 'Pencil (Shape tool, vector layer) — draw freehand; on release it becomes a smooth editable path. Sharp turns stay corners; end near the start to close it; Smooth sets how closely it follows you'],
       ['A', 'Select shape — pick, move, restyle and delete shapes on a vector layer'],
       ['Shift+C', 'Artboard — draw, move, duplicate and resize artboards; export each as its own file or one PDF (vector layers as real paths, text as real text)'],
       ['Panel (toolbar, no key)', 'Manga frames — drag to draw one, drag across one to cut it in two'],

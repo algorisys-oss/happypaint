@@ -29,6 +29,7 @@ import { roundSpecCorners } from '../../engine/vector/round-corners';
 import { closeSpec, joinSpecs } from '../../engine/vector/join';
 import { anchorsInRect, averageAnchors, convertNode, deleteAnchors, deleteNode, dragNode, insertNode, joinAnchors, moveAnchors, nextAnchorSelection, type AnchorRef } from '../../engine/vector/node-edit';
 import { cutSpecAt, knifeSpec, locateOnSpec, thinPolyline } from '../../engine/vector/cut';
+import { fitFreehand } from '../../engine/vector/pencil';
 import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
@@ -272,7 +273,7 @@ import { drawSmartHint } from './smart-guides-overlay';
 import { createOutlinesHere } from '../../state/text-outlines-action';
 import { artboardAt, fitCanvasToArtboards, MIN_ARTBOARD, moveArtboard, newArtboardId, nextArtboardName, nextArtboardSpot, type Artboard } from '../../engine/artboards';
 import { artboardList, registerArtboardActions, selectArtboard, selectedArtboardId, setArtboardList, artboardMovesArt } from '../../state/artboard-store';
-import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setTextPanelOpen, setTool, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
+import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, setMixerPatch, setMixerSampleArmed, setShapeKind, setTextPanelOpen, setTool, toolAvailable, type Tool, toggleFillShapeMode, toolState, washFillOptions } from '../../state/tool-store';
 import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon, drawTextSpecs, pathTextGlyphs, textSpecContains } from '../../engine/text/text-renderer';
 import { docTextPath, nearestLength, pathCaret, pathOffsetAt, pointAtLength, textPathEndPoint, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
@@ -4636,15 +4637,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       constrain: boolean;
       fromCenter: boolean;
       shape: QuickShape | null;
+      /** The Pencil (v0.244.0): the pointer's path so far, document px. */
+      pts?: Pt[];
     } | null = null;
     /** The path object a vector shape commits as: the Pen's vector style
      *  (Brush or Plain stroke), the Shape tool's Fill toggle. */
-    const vectorShapeSpec = (shape: QuickShape): PathSpec => {
+    const vectorShapeSpec = (shape: QuickShape): PathSpec => vectorPathSpec(shapeToSubpath(shape), shape.kind !== 'line');
+    /** One subpath as a new vector object in the current style; `fillable`
+     *  says whether the Fill toggle applies (not to a line or an open pencil
+     *  stroke). */
+    const vectorPathSpec = (subpath: Subpath, fillable: boolean): PathSpec => {
       const eb = effectiveBrush();
       const rgb = hexToRgb01(currentHex());
-      const fill = fillForNewPath(vectorStyle, toolState.shapeFill && shape.kind !== 'line', rgb, hexToRgb01(backgroundHex()), eb.opacity);
+      const fill = fillForNewPath(vectorStyle, toolState.shapeFill && fillable, rgb, hexToRgb01(backgroundHex()), eb.opacity);
       return {
-        subpaths: [shapeToSubpath(shape)],
+        subpaths: [subpath],
         stroke: strokeForNewPath(
           vectorStyle,
           { brushId: brushState.presetId, size: eb.size, opacity: eb.opacity, seed: Math.floor(Math.random() * 0x7fffffff), settings: eb },
@@ -4656,6 +4663,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const startVectorShapeDrag = (e: PointerEvent, layerId: string) => {
       if (!requireFeature('vector-shapes')) return;
       let origin = toDocRaw(e.clientX, e.clientY);
+      if (toolState.shapeKind === 'pencil') {
+        // Freehand: no snapping; every point the pointer passes is kept.
+        vecShapeDrag = { layerId, origin, last: { ...origin }, constrain: false, fromCenter: false, shape: null, pts: [origin] };
+        markDirty();
+        return;
+      }
       if (smartOn(e)) {
         // Smart guides include the grid when grid snapping is on.
         snapTargets = buildSmartTargets();
@@ -4672,6 +4685,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const moveVectorShapeDrag = (e: PointerEvent) => {
       if (!vecShapeDrag) return;
+      const pts = vecShapeDrag.pts;
+      if (pts) {
+        // Every coalesced sample: a fast stroke keeps its shape.
+        const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+        for (const ce of evs.length ? evs : [e]) {
+          const p = toDocRaw(ce.clientX, ce.clientY);
+          const q = pts[pts.length - 1];
+          if (Math.hypot(p.x - q.x, p.y - q.y) * viewportState.scale >= 0.5) pts.push(p);
+        }
+        vecShapeDrag.last = pts[pts.length - 1];
+        markDirty();
+        return;
+      }
       let cur = toDocRaw(e.clientX, e.clientY);
       if (smartOn(e)) {
         snapTargets ??= buildSmartTargets();
@@ -4701,6 +4727,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const d = vecShapeDrag;
       vecShapeDrag = null;
       endSmart();
+      if (d?.pts) {
+        // Fit the stroke to within the Pencil's smoothing (screen px → doc);
+        // ends within 10 screen px close it.
+        const scale = viewportState.scale;
+        const sp = fitFreehand(d.pts, toolState.pencilSmooth / scale, { closeDist: 10 / scale });
+        if (sp) {
+          addPathObject(d.layerId, vectorPathSpec(sp, sp.closed));
+          pushRecent(currentHex());
+        }
+        markDirty();
+        return;
+      }
       if (d?.shape) {
         addPathObject(d.layerId, vectorShapeSpec(d.shape));
         pushRecent(currentHex());
@@ -4711,8 +4749,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      *  stroke previews as a plain line of the brush's size (only the brush
      *  engine can draw the real one, on lift). */
     const drawVectorShapeDraft = (ctx: CanvasRenderingContext2D) => {
-      if (!vecShapeDrag?.shape) return;
-      const spec = vectorShapeSpec(vecShapeDrag.shape);
+      const pts = vecShapeDrag?.pts;
+      if (!vecShapeDrag?.shape && !(pts && pts.length > 1)) return;
+      // The Pencil previews the raw stroke (the fit happens on release).
+      const spec = pts
+        ? vectorPathSpec({ closed: false, anchors: pts.map((p) => ({ x: p.x, y: p.y, kind: 'corner' as const })) }, false)
+        : vectorShapeSpec(vecShapeDrag!.shape!);
       if (spec.stroke && spec.stroke.kind !== 'plain') spec.stroke = { ...spec.stroke, kind: 'plain', cap: 'round', join: 'round' };
       const v = viewSize();
       const doc = docSize();
@@ -6511,6 +6553,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     const startShapeDrag = (e: PointerEvent) => {
+      if (toolState.shapeKind === 'pencil') {
+        // The Pencil makes editable paths; a paint layer has the Brush.
+        flashNotice('The Pencil draws editable paths on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here', 3600);
+        return;
+      }
       const hex = currentHex();
       // Bake the brush at press, exactly like a freehand stroke: nudging a
       // slider mid-drag must not change what commits.
@@ -10111,6 +10158,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           break;
         case 'tool-shape':
           setTool('shape');
+          break;
+        case 'tool-pencil':
+          setTool('shape');
+          setShapeKind('pencil');
           break;
         case 'tool-vselect':
           setTool('vselect');

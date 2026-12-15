@@ -1,7 +1,7 @@
 import { featureEnabled, requireFeature, type FeatureId } from './features';
 import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
-import { clampInner, clampSides, DEFAULT_INNER } from '../engine/stroke/shape-tool';
+import { clampInner, clampPencilSmooth, clampSides, DEFAULT_INNER, DEFAULT_PENCIL_SMOOTH } from '../engine/stroke/shape-tool';
 import type { ShapeKind } from '../engine/stroke/shape-tool';
 import type { SelMode } from '../engine/selection/selection';
 import { recordUiAction } from './recording-store';
@@ -161,6 +161,9 @@ const [state, setState] = createStore<{
   shapeSides: number;
   /** Shape tool: star inner radius / outer radius (0.1..0.95, v0.242.0). */
   shapeInner: number;
+  /** Shape tool's Pencil: how far (screen px) the fitted path may stray from
+   *  the drawn one (0.5..20, v0.244.0). */
+  pencilSmooth: number;
   /** Shape tool: fill the shape with the current colour, under the outline.
    *  Open shapes (a line) have nothing to fill, so it only affects the rest. */
   shapeFill: boolean;
@@ -221,6 +224,7 @@ const [state, setState] = createStore<{
   shapeKind: 'line',
   shapeSides: 6,
   shapeInner: DEFAULT_INNER,
+  pencilSmooth: DEFAULT_PENCIL_SMOOTH,
   shapeFill: false,
 });
 
@@ -445,6 +449,11 @@ export function setShapeSides(n: number): void {
 /** Set the star's inner radius as a fraction of its outer radius. */
 export function setShapeInner(n: number): void {
   setState('shapeInner', clampInner(n));
+}
+
+/** Set the Pencil's smoothing (screen px the path may stray), clamped. */
+export function setPencilSmooth(n: number): void {
+  setState('pencilSmooth', clampPencilSmooth(n));
 }
 
 /** Toggle filling the drawn shape with the current colour. */

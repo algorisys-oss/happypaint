@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.244.0](0.244.0.md) — vector parity phase 3: the Pencil (freehand → editable path)
 - [0.243.0](0.243.0.md) — vector parity phase 2: Cut (Scissors / Knife), point selection, Average, Join on end points
 - [0.242.0](0.242.0.md) — vector parity phase 1: Star shape, Simplify…, Round Corners…, Join
 - [0.241.37](0.241.37.md) — a font added by web address is loaded before text uses it (text could draw in a stand-in font and outline by tracing)

@@ -143,7 +143,16 @@ function reparameterize(pts: Pt[], first: number, c: Cubic, u: Float64Array): Fl
  * tangent leaving pts[0], `t2` the unit tangent leaving pts[last] backwards
  * (pointing into the run). Absent tangents are taken from the polyline.
  */
-export function fitCubics(pts: Pt[], tolerance: number, t1?: Pt, t2?: Pt): Cubic[] {
+export function fitCubics(
+  pts: Pt[],
+  tolerance: number,
+  t1?: Pt,
+  t2?: Pt,
+  /** The unit tangent through pts[i] where the fit splits (pointing forward).
+   *  Absent: from the two neighbours, which suits clean input (Simplify); a
+   *  hand-drawn stroke wants a wider estimate (the Pencil, v0.244.0). */
+  splitTangent?: (i: number) => Pt,
+): Cubic[] {
   const n = pts.length;
   if (n < 2) return [];
   const tol2 = Math.max(1e-6, tolerance) ** 2;
@@ -177,7 +186,7 @@ export function fitCubics(pts: Pt[], tolerance: number, t1?: Pt, t2?: Pt): Cubic
     }
     // Split at the worst point, sharing a tangent so the join is smooth.
     const split = Math.max(first + 1, Math.min(last - 1, at));
-    let tc = unit(sub(pts[split - 1], pts[split + 1]));
+    let tc = splitTangent ? scale(splitTangent(split), -1) : unit(sub(pts[split - 1], pts[split + 1]));
     if (len(tc) === 0) tc = unit(sub(pts[split - 1], pts[split]));
     stack.push([split, last, scale(tc, -1), tb]);
     stack.push([first, split, ta, tc]);

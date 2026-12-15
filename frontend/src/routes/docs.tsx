@@ -1618,7 +1618,7 @@ const Docs: Component = () => {
           <p>
             Pick <strong>Line</strong>, <strong>Ellipse</strong>,{' '}
             <strong>Rectangle</strong>, <strong>Polygon</strong> or <strong>Star</strong> in the toolbar
-            and drag on the canvas. The shape previews live from the first pixel
+            and drag on the canvas (the <strong>Pencil</strong>, the last button, draws freehand paths on a vector layer — see below). The shape previews live from the first pixel
             and is stroked with your <strong>current brush, colour and size</strong>,
             so a textured nib stays textured — this is a real brush stroke, not a
             flat vector line.
@@ -1629,6 +1629,7 @@ const Docs: Component = () => {
               { k: 'Ellipse / Rectangle', v: 'Drags out a bounding box, corner to corner. Shift gives a perfect circle or square; Alt draws from the centre instead of a corner.' },
               { k: 'Polygon', v: 'A regular polygon of 3–12 sides — set the count in the toolbar. It draws from the centre out: the drag length is the radius and the drag angle spins it, so you can place a rotated hexagon in one gesture. Shift snaps that angle to 15° steps.' },
               { k: 'Star', v: 'A star of 3–12 points (Points in the toolbar) whose valleys sit at Inner % of the tip radius (10–95; 50 is a classic star, 80 a soft badge, 20 a spiky burst). Like the polygon it draws from the centre out: the drag reaches a tip, the drag angle spins it, Shift snaps that angle to 15°. Afterwards each tip and valley is a point you can drag.' },
+              { k: 'Pencil (Shift+N)', v: 'Vector layers only. Draw freehand; when you let go the stroke becomes a smooth path of a few points you can edit, like a Pen path — Illustrator’s and Inkscape’s Pencil. Sharp turns in what you drew stay corners. If you end within about 10 screen pixels of where you started, the path closes (and Fill applies). Smooth, beside the buttons, is how far in screen pixels the path may stray from your stroke: 0.5 follows every wobble, 2.5 (the default) is a steady hand, 8 or more gives long, clean curves with few points. While you draw you see the raw stroke; the fitted path replaces it on release. One undo step. On a paint layer it draws nothing and says so — use the Brush there.' },
               { k: 'Fill', v: 'The bucket toggle fills the shape with the current colour, at the brush’s opacity, underneath the outline. A line encloses nothing, so it ignores the setting. Fill and outline undo together, in one step.' },
               { k: 'Rotating', v: 'Rectangles drag out square-on: turn one with the rotate knob before you commit. Polygons can be spun by the drag angle as you draw and re-angled from the knob afterwards.' },
               { k: 'On a tablet', v: 'Hold a second finger down while dragging instead of Shift — same constrain, no keyboard.' },

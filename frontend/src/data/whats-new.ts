@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.244.0',
+    date: '2026-12-15',
+    title: 'Pencil: draw freehand, get an editable path',
+    items: [
+      'Shape tool ▸ Pencil (Shift+N) on a vector layer: draw freely, and when you let go your stroke becomes a smooth path of a few points you can reshape.',
+      'Sharp turns stay sharp; finish near where you started to close the shape (and fill it).',
+      'Smooth, beside the button, sets how closely the path follows your hand.',
+    ],
+  },
+  {
     version: '0.243.0',
     date: '2026-12-15',
     title: 'Cut shapes, and edit several points at once',

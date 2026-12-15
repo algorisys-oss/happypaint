@@ -30,7 +30,7 @@ import {
   toggleTheme,
   toggleToolbarOrientation,
 } from '../../state/ui-store';
-import { setTool, setTextPanelOpen, toggleTextPanel } from '../../state/tool-store';
+import { setShapeKind, setTool, setTextPanelOpen, toggleTextPanel } from '../../state/tool-store';
 import {
   toggleGuidesEditing,
   toggleMeasuring,
@@ -213,6 +213,13 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('tool:shape', 'Shape Tool', 'TOOLS', () => setTool('shape'), {
     shortcut: keyFor('tool-shape'),
     keywords: ['line', 'rectangle', 'circle', 'ellipse', 'polygon', 'square'],
+  });
+  add('tool:pencil', 'Pencil (freehand path)', 'TOOLS', () => {
+    setTool('shape');
+    setShapeKind('pencil');
+  }, {
+    shortcut: keyFor('tool-pencil'),
+    keywords: ['freehand', 'draw path', 'smooth path', 'illustrator pencil', 'inkscape pencil'],
   });
   add('tool:vselect', 'Select Shape Tool', 'TOOLS', () => setTool('vselect'), {
     shortcut: keyFor('tool-vselect'),

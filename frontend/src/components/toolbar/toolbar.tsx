@@ -79,6 +79,7 @@ import Circle from 'lucide-solid/icons/circle';
 import Square from 'lucide-solid/icons/square';
 import Hexagon from 'lucide-solid/icons/hexagon';
 import StarIcon from 'lucide-solid/icons/star';
+import PencilIcon from 'lucide-solid/icons/pencil';
 import SquareDashed from 'lucide-solid/icons/square-dashed';
 import CopyPlus from 'lucide-solid/icons/copy-plus';
 import CopyMinus from 'lucide-solid/icons/copy-minus';
@@ -246,6 +247,7 @@ import {
   setShapeKind,
   setShapeSides,
   setShapeInner,
+  setPencilSmooth,
   setTool,
   toggleShapeFill,
   toggleFillShapeMode,
@@ -262,7 +264,7 @@ import {
   setEyedropperSample,
 } from '../../state/tool-store';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
-import { MAX_INNER, MAX_SIDES, MIN_INNER, MIN_SIDES } from '../../engine/stroke/shape-tool';
+import { MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
 import {
   combosFor,
   settingsState,
@@ -2313,7 +2315,34 @@ const Toolbar: Component<{
                     >
                       <StarIcon size={ICON_SIZE} />
                     </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'pencil' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'pencil'}
+                      data-tip="Pencil (Shift+N) — draw freehand on a vector layer; on release it becomes a smooth editable path (sharp turns stay corners; end near the start to close it)"
+                      aria-label="Pencil"
+                      data-testid="shape-kind-pencil"
+                      onClick={() => setShapeKind('pencil')}
+                    >
+                      <PencilIcon size={ICON_SIZE} />
+                    </button>
                   </div>
+                  <Show when={toolState.shapeKind === 'pencil'}>
+                    <label class="toolbar__control" data-tip="Smoothing — how far (screen px) the path may stray from what you drew: higher is smoother, with fewer points">
+                      Smooth
+                      <input
+                        class="toolbar__value toolbar__value--edit"
+                        type="number"
+                        min={MIN_PENCIL_SMOOTH}
+                        max={MAX_PENCIL_SMOOTH}
+                        step="0.5"
+                        value={toolState.pencilSmooth}
+                        data-testid="pencil-smooth"
+                        onChange={(e) => setPencilSmooth(Number(e.currentTarget.value))}
+                      />
+                    </label>
+                  </Show>
                   <Show when={toolState.shapeKind === 'polygon' || toolState.shapeKind === 'star'}>
                     <label
                       class="toolbar__control"

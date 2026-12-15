@@ -18,9 +18,24 @@
 import type { Pt, QuickShape } from './quick-shape';
 import { ANGLE_STEP, snap45 } from './quick-shape';
 
-export type ShapeKind = 'line' | 'ellipse' | 'rect' | 'polygon' | 'star';
+/** `pencil` (v0.244.0) is freehand: no drag geometry here — the canvas
+ *  collects the pointer's path and fits it (`engine/vector/pencil.ts`). */
+export type ShapeKind = 'line' | 'ellipse' | 'rect' | 'polygon' | 'star' | 'pencil';
 
-export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'ellipse', 'rect', 'polygon', 'star'];
+export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'ellipse', 'rect', 'polygon', 'star', 'pencil'];
+/** The kinds `dragShape` makes from a drag (all but the freehand Pencil). */
+export const DRAG_SHAPE_KINDS: readonly ShapeKind[] = SHAPE_KINDS.filter((k) => k !== 'pencil');
+
+/** Pencil smoothing: how far (screen px) the fitted path may stray from the
+ *  drawn one. Higher is smoother, with fewer points. */
+export const MIN_PENCIL_SMOOTH = 0.5;
+export const MAX_PENCIL_SMOOTH = 20;
+export const DEFAULT_PENCIL_SMOOTH = 2.5;
+export function clampPencilSmooth(n: number): number {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return DEFAULT_PENCIL_SMOOTH;
+  return Math.max(MIN_PENCIL_SMOOTH, Math.min(MAX_PENCIL_SMOOTH, v));
+}
 
 export const MIN_SIDES = 3;
 export const MAX_SIDES = 12;
@@ -66,6 +81,7 @@ export function clampSides(n: number): number {
  * tool active is a no-op instead of a one-pixel mark.
  */
 export function dragShape(kind: ShapeKind, a: Pt, b: Pt, opts: ShapeDragOpts): QuickShape | null {
+  if (kind === 'pencil') return null; // freehand: fitted by the canvas, not here
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   if (Math.hypot(dx, dy) < MIN_DRAG) return null;

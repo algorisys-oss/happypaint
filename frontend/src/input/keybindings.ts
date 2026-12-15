@@ -29,6 +29,7 @@ export type ActionId =
   | 'tool-text'
   | 'tool-pen'
   | 'tool-shape'
+  | 'tool-pencil'
   | 'tool-vselect'
   | 'tool-artboard'
   | 'tool-select-rect'
@@ -116,6 +117,7 @@ export const KEY_ACTIONS: KeyAction[] = [
   { id: 'tool-pen', label: 'Pen (vector path)', category: 'Tools', defaults: ['p'] },
   // 'u' is Photoshop's shape-tool key, and it was free.
   { id: 'tool-shape', label: 'Shape (line / ellipse / rect / polygon)', category: 'Tools', defaults: ['u'] },
+  { id: 'tool-pencil', label: 'Pencil — freehand into an editable path (Shape tool, vector layers)', category: 'Tools', defaults: ['shift+n'] },
   // 'a' is Illustrator's Direct Selection key, and it was free.
   { id: 'tool-vselect', label: 'Select shape (vector layers)', category: 'Tools', defaults: ['a'] },
   // Illustrator's Shift+O is Animation's mark-out here; Shift+C sits by Photoshop's crop key.
