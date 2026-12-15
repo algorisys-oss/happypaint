@@ -1,4 +1,5 @@
 import { createSignal } from 'solid-js';
+import { vectorSelectionActions } from './vector-selection-store';
 
 /**
  * shape-ops-store — Select Shape's Path ▾ menu (Offset Path…, Outline
@@ -75,4 +76,17 @@ export function rememberAmount(cmd: AmountCommand, v: number): void {
   } catch {
     /* non-fatal */
   }
+}
+
+/** Recolour Artwork (v0.246.0): the colours of the shapes being recoloured
+ *  while the dialog is open; null when closed. */
+const [recolorList, setRecolorList] = createSignal<import('../engine/vector/recolor-artwork').ArtColor[] | null>(null);
+export const recolorRows = recolorList;
+export const setRecolorRows = setRecolorList;
+
+/** Open Recolour Artwork on the selection (or the whole active layer); the
+ *  canvas refuses with a note when there is nothing to recolour. */
+export function openRecolorArtwork(): void {
+  const rows = vectorSelectionActions()?.recolorBegin();
+  if (rows?.length) setRecolorRows(rows);
 }

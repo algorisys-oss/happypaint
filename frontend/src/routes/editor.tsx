@@ -30,6 +30,7 @@ import { PathMenu, StrokePathDialog } from '../components/path-ops/path-ops';
 import { OffsetPathDialog, PathAmountDialog, ShapeOpsMenu } from '../components/vector-style/shape-ops';
 import SymbolsPanel from '../components/symbols-panel/symbols-panel';
 import SwatchesPanel from '../components/swatches-panel/swatches-panel';
+import { RecolorArtworkDialog } from '../components/vector-style/recolor-artwork-dialog';
 import AnimationBar from '../components/animation-bar/animation-bar';
 import { animationState, seedAnimation } from '../state/animation-store';
 import { loadReference } from '../state/reference-store';
@@ -1490,6 +1491,7 @@ const Editor: Component = () => {
                 <SwatchesPanel />
                 <OffsetPathDialog />
                 <PathAmountDialog />
+                <RecolorArtworkDialog />
                 {/* Animation Assist transport (P1; the P2 timeline grows here). */}
                 <Show when={animationState.enabled}>
                   <AnimationBar docWidth={docW()} docHeight={docH()} />

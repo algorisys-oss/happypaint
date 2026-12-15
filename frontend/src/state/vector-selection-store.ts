@@ -247,6 +247,14 @@ export interface VectorSelectionActions {
   deleteSwatch(id: string): void;
   /** Select the active layer's shapes that use swatch `id`. */
   selectSwatchUsers(id: string): void;
+  /** Recolour Artwork (v0.246.0): start on the selection (or, with none, every
+   *  shape on the active layer) and return its colours; null if there is
+   *  nothing to recolour. Then preview, then end (commit or cancel). */
+  recolorBegin(): import('../engine/vector/recolor-artwork').ArtColor[] | null;
+  /** Show the shapes with colours remapped (key → new colour). */
+  recolorPreview(map: ReadonlyMap<string, [number, number, number]>): void;
+  /** OK (one undo step) or Cancel (the shapes as they were). */
+  recolorEnd(commit: boolean): void;
   /** Type on a path: a new text object that follows the selected shape's outline. */
   typeOnPath(): void;
   /** Move shapes by index (the Align panel), one undo step; false if none moved. */
@@ -296,6 +304,7 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   renameSwatch: 'vector-swatches',
   deleteSwatch: 'vector-swatches',
   selectSwatchUsers: 'vector-swatches',
+  recolorBegin: 'vector-swatches',
   typeOnPath: 'type-on-path',
   toggleGradient: 'vector-gradients',
 };

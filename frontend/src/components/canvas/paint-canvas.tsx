@@ -16,6 +16,7 @@ import { expandToInstances, instanceMaster, instanceParts, makeSymbol, placeInst
 import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntries, upsertSymbol } from '../../engine/vector/symbol-library';
 import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
 import { setGlobalSwatchesView } from '../../state/swatch-store';
+import { collectColors, remapColors } from '../../engine/vector/recolor-artwork';
 import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName, recolorLinked, sameColor, type GlobalSwatch } from '../../engine/vector/global-swatches';
 import { objectsInRect } from '../../engine/vector/object-ops';
 import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItems, unitGroupOf, type VectorNode } from '../../engine/vector/vector-tree';
@@ -5844,6 +5845,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     registerArtboardActions(artboardActionsImpl);
     onCleanup(() => registerArtboardActions(null));
 
+    /** An open Recolour Artwork: the shapes as they were, by index. */
+    let recolorSession: { layerId: string; indices: number[]; base: PathSpec[]; changed: boolean } | null = null;
     registerVectorSelectionActions({
       recolor: () => {
         const fg = hexToRgb01(currentHex());
@@ -6215,6 +6218,42 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           });
           if (symChanged) engine.setSymbolLibrary(nextSyms, 'Delete Swatch');
         });
+        markDirty();
+      },
+      // ── Recolour Artwork (v0.246.0; engine/vector/recolor-artwork.ts) ──
+      recolorBegin: () => {
+        if (recolorSession) cancelPathEdit(recolorSession.layerId);
+        recolorSession = null;
+        const v = activeVector();
+        const refuse = (msg: string, ms: number) => {
+          flashNotice(msg, ms);
+          return null;
+        };
+        if (!v) return refuse('Recolour Artwork works on a vector layer — pick one', 2400);
+        if (findLayerMeta(v.id)?.locked) return refuse('Layer is locked', 1800);
+        const sel = selectedNow();
+        const indices = sel.length ? sel : v.paths.map((_, i) => i);
+        const base = indices.map((i) => structuredClone(unwrap(v.paths[i])));
+        const rows = collectColors(base);
+        if (!rows.length) return refuse(sel.length ? 'The selection has no colours to change' : 'No shapes with colour on this layer', 2400);
+        beginPathEdit(v.id);
+        recolorSession = { layerId: v.id, indices, base, changed: false };
+        return rows;
+      },
+      recolorPreview: (map) => {
+        const r = recolorSession;
+        if (!r) return;
+        const next = remapColors(r.base, map);
+        r.changed = next.some((s, k) => s !== r.base[k]);
+        previewPathObjects(r.layerId, new Map(r.indices.map((i, k) => [i, next[k]])));
+        markDirty();
+      },
+      recolorEnd: (commit) => {
+        const r = recolorSession;
+        recolorSession = null;
+        if (!r) return;
+        if (commit && r.changed) commitPathEdit(r.layerId, r.indices);
+        else cancelPathEdit(r.layerId);
         markDirty();
       },
       selectSwatchUsers: (id) => {

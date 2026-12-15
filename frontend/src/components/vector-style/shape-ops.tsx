@@ -1,3 +1,4 @@
+import Palette from 'lucide-solid/icons/palette';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
 import { globalSwatches, setSwatchesPanelOpen } from '../../state/swatch-store';
 import { LockBadge } from '../licence-dialog/lock-badge';
@@ -23,7 +24,7 @@ import { documentState } from '../../state/document-store';
 import type { LayerMeta } from '../../engine/paint-engine';
 import { symbolEntries } from '../../engine/vector/symbol-library';
 import { setSymbolsPanelOpen, symbolLibrary } from '../../state/symbol-store';
-import {
+import { openRecolorArtwork,
   AMOUNT_RANGE,
   amountDialog,
   amountFor,
@@ -123,6 +124,9 @@ export const ShapeOpsMenu: Component = () => {
             <div class="layer-menu__sep" role="separator" />
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-swatches-panel" onClick={run(() => setSwatchesPanelOpen(true))}>
               <SwatchBook size={ICON} /> Global Swatches… <span class="layer-menu__hint">{globalSwatches().length}</span> <LockBadge feature="vector-swatches" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-recolor" onClick={run(() => openRecolorArtwork())}>
+              <Palette size={ICON} /> Recolour Artwork… <LockBadge feature="vector-swatches" inline />
             </button>
             <div class="layer-menu__sep" role="separator" />
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-new-symbol" onClick={run(() => vectorSelectionActions()?.newSymbol())}>

@@ -46,8 +46,8 @@ export const FEATURES = {
   'vector-path-ops': { label: 'Offset Path, Outline Stroke, Simplify, Round Corners and Cut (Scissors, Knife)', tier: 'licence' },
   /** Symbols: New, Place, Redefine. */
   'vector-symbols': { label: 'Symbols', tier: 'licence' },
-  /** Global swatches: named colours shapes link to (v0.245.0). */
-  'vector-swatches': { label: 'Global swatches', tier: 'licence' },
+  /** Global swatches: named colours shapes link to (v0.245.0); Recolour Artwork (v0.246.0). */
+  'vector-swatches': { label: 'Global swatches and Recolour Artwork', tier: 'licence' },
   /** Create Outlines: text as editable vector shapes (v0.231.0). */
   'text-outlines': { label: 'Create outlines', tier: 'licence' },
   /** Making type on a path from a shape. */

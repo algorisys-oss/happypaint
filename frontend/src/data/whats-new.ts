@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.246.0',
+    date: '2026-12-16',
+    title: 'Recolour Artwork',
+    items: [
+      'Select Shape ▸ Path ▾ ▸ Recolour Artwork…: every colour in your shapes in one list — change any of them, and see it on the canvas as you pick.',
+      'Hue, Saturation and Lightness sliders move all the colours at once: try a whole new colour scheme in seconds.',
+      'OK is one undo step; Cancel puts everything back.',
+    ],
+  },
+  {
     version: '0.245.0',
     date: '2026-12-15',
     title: 'Global swatches: change a colour everywhere at once',

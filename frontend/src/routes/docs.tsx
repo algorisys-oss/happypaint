@@ -1853,6 +1853,21 @@ const Docs: Component = () => {
             ]}
           />
 
+          <h3>Recolour Artwork</h3>
+          <p>
+            Select Shape (A) ▸ Path ▾ ▸ Recolour Artwork… (or the command palette) lists every colour in the selected shapes —
+            fills, strokes and each gradient stop — once, most used first. Opened from the command palette with nothing selected, it takes every shape on the active vector layer.
+            Like Illustrator’s Recolor Artwork, it is the quick way to try a drawing in another colour scheme.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'One colour', v: 'Click the box after the arrow and choose a new colour: every fill, stroke and gradient stop in the old colour takes it. The canvas shows it as you pick. The round arrow puts that row back.' },
+              { k: 'All at once', v: 'Hue turns every colour around the colour wheel (±180°). Saturation goes toward grey (−100) or full colour (+100); Lightness toward black (−100) or white (+100), in proportion, so nothing clips. They apply on top of the colours you picked; while one is moved, a round dot on each row shows the colour it will end up as.' },
+              { k: 'OK, Cancel', v: 'OK keeps it as one undo step. Cancel, Esc or a click outside puts every shape back as it was. Reset clears the picks and the sliders.' },
+              { k: 'Global swatches', v: 'A fill or stroke linked to a global swatch that changes colour here is unlinked (it keeps its new colour). To change a swatch everywhere, edit it in Global Swatches instead.' },
+            ]}
+          />
+
           <h3>Copy, paste, delete</h3>
           <PropTable
             rows={[

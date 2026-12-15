@@ -1,0 +1,58 @@
+/* Recolour Artwork (v0.246.0). */
+.recolor {
+  width: min(360px, 92vw);
+}
+.recolor__list {
+  list-style: none;
+  margin: 0 0 0.6rem;
+  padding: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.recolor__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid var(--border);
+}
+.recolor__chip {
+  width: 28px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  flex: none;
+}
+.recolor__arrow {
+  color: var(--text-muted);
+}
+.recolor__pick {
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.recolor__uses {
+  flex: 1;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.recolor__slider {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr 2.5rem;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.2rem 0;
+  font-size: 0.85rem;
+}
+.recolor__slider output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.recolor__chip--final {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
