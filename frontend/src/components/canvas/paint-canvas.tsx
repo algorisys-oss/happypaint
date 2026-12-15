@@ -15,6 +15,8 @@ import { hitTestSpecs, nextSelection, nodeAt, type NodeHit } from '../../engine/
 import { expandToInstances, instanceMaster, instanceParts, makeSymbol, placeInstance, redefineSymbol, reinstance, soleInstance, unlinked } from '../../engine/vector/symbols';
 import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntries, upsertSymbol } from '../../engine/vector/symbol-library';
 import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
+import { setGlobalSwatchesView } from '../../state/swatch-store';
+import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName, recolorLinked, sameColor, type GlobalSwatch } from '../../engine/vector/global-swatches';
 import { objectsInRect } from '../../engine/vector/object-ops';
 import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItems, unitGroupOf, type VectorNode } from '../../engine/vector/vector-tree';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
@@ -391,6 +393,8 @@ interface PaintCanvasProps {
   artboards?: import('../../engine/artboards').Artboard[];
   /** The document's symbol library (v0.228.7), restored after the engine starts. */
   symbols?: import('../../engine/vector/symbol-library').SymbolDef[];
+  /** The document's global swatches (v0.245.0), restored after the engine starts. */
+  swatches?: import('../../engine/vector/global-swatches').GlobalSwatch[];
   /** Whether the drawing carries its fonts (R5; false = off). */
   embedFonts?: boolean;
   /** Fired after a canvas resize so the editor can reflow its size props. */
@@ -1188,6 +1192,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         if (!restoringSavedSelections) scheduleSave();
       },
+      onSwatchesChanged: (lib) => {
+        setGlobalSwatchesView(lib);
+        markDirty();
+        if (!restoringSavedSelections) scheduleSave();
+      },
       onArtboardsChanged: (boards) => {
         setArtboardList(boards);
         markDirty();
@@ -1228,6 +1237,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     engine.setSavedSelections(props.savedSelections);
     engine.loadArtboards(props.artboards);
     engine.loadSymbols(props.symbols);
+    engine.loadSwatches(props.swatches);
     // Paths saved before v0.241.26 keep their brush from now on (R5); saved
     // once the save machinery is up (below).
     const frozenPaths = engine.freezePathBrushes();
@@ -2507,6 +2517,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
+            swatches: engine.swatchesForSave(),
             ...drawingAssetsForSave(),
             psd: stored?.psd ?? undefined,
             // Not stored yet ⇒ the drawing was made in this session, by this version.
@@ -2904,6 +2915,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             savedSelections: engine.savedSelectionsForSave(),
             artboards: engine.artboardsForSave(),
             symbols: engine.symbolsForSave(),
+            swatches: engine.swatchesForSave(),
             ...drawingAssetsForSave(),
             workspace: captureWorkspace(),
           },
@@ -6117,6 +6129,104 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const next = deleteSymbol(symbolEntries(engine.symbolLibrary(), layers).map(({ instances: _n, ...d }) => d), layers, id);
         if (!next) return void flashNotice('Delete or Break Link on its copies first — a symbol in use stays in the library', 2800);
         engine.setSymbolLibrary(next, 'Delete Symbol');
+        markDirty();
+      },
+      // ── Global swatches (v0.245.0; engine/vector/global-swatches.ts) ──
+      newSwatch: (opts) => {
+        const lib = engine.globalSwatches();
+        const color = hexToRgb01(opts?.hex ?? currentHex());
+        const sw: GlobalSwatch = { id: newSwatchId(), name: opts?.name?.trim() || nextSwatchName(lib), color };
+        const v = activeVector();
+        const sel = selectedNow();
+        const link = opts?.link && v && sel.length && !findLayerMeta(v.id)?.locked ? opts.link : null;
+        batchHistory(() => {
+          engine.setGlobalSwatches([...lib, sw], 'New Swatch');
+          if (link) editVSelection((spec) => applySwatchTo(spec, link, sw));
+        });
+        markDirty();
+        return sw.id;
+      },
+      applySwatch: (id, part) => {
+        const sw = engine.globalSwatches().find((x) => x.id === id);
+        if (!sw) return;
+        const v = activeVector();
+        if (!v || !selectedNow().length) return void flashNotice('Select shapes with Select Shape (A) to paint them with a swatch', 2400);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 1800);
+        if (part === 'stroke' && !selectedNow().some((i) => v.paths[i]?.stroke)) return void flashNotice('The selection has no stroke — pick Fill, or give it a stroke first', 2600);
+        editVSelection((spec) => applySwatchTo(spec, part, sw));
+      },
+      editSwatch: (id, hex) => {
+        const lib = engine.globalSwatches();
+        const at = lib.findIndex((x) => x.id === id);
+        if (at < 0) return;
+        const from = lib[at].color;
+        const to = hexToRgb01(hex);
+        if (sameColor(from, to)) return;
+        const next = lib.map((x, i) => (i === at ? { ...x, color: to } : x));
+        let lockedLeft = 0;
+        batchHistory(() => {
+          engine.setGlobalSwatches(next, 'Edit Swatch');
+          for (const l of allVectorLayers()) {
+            const paths = recolorLinked(l.paths, id, from, to);
+            if (!paths) continue;
+            if (findLayerMeta(l.id)?.locked) lockedLeft++;
+            else setPathObjects(l.id, paths);
+          }
+          // Symbol masters too, so a symbol's copies and master agree.
+          const syms = engine.symbolLibrary();
+          let symChanged = false;
+          const nextSyms = syms.map((d) => {
+            const m = recolorLinked(d.master, id, from, to);
+            if (!m) return d;
+            symChanged = true;
+            return { ...d, master: m };
+          });
+          if (symChanged) engine.setSymbolLibrary(nextSyms, 'Edit Swatch');
+        });
+        if (lockedLeft) flashNotice(`Shapes on ${lockedLeft} locked layer${lockedLeft === 1 ? '' : 's'} kept their colour and are no longer linked`, 3200);
+        markDirty();
+      },
+      renameSwatch: (id, name) => {
+        const lib = engine.globalSwatches();
+        const clean = name.trim().slice(0, 60);
+        if (!clean || !lib.some((x) => x.id === id)) return;
+        engine.setGlobalSwatches(lib.map((x) => (x.id === id ? { ...x, name: clean } : x)), 'Rename Swatch');
+        markDirty();
+      },
+      deleteSwatch: (id) => {
+        const lib = engine.globalSwatches();
+        const sw = lib.find((x) => x.id === id);
+        if (!sw) return;
+        batchHistory(() => {
+          engine.setGlobalSwatches(lib.filter((x) => x.id !== id), 'Delete Swatch');
+          // Linked shapes keep their colour; only the link goes. A locked
+          // layer keeps a link to nothing, which is ignored (no swatch).
+          for (const l of allVectorLayers()) {
+            const paths = recolorLinked(l.paths, id, sw.color, null);
+            if (paths && !findLayerMeta(l.id)?.locked) setPathObjects(l.id, paths);
+          }
+          const syms = engine.symbolLibrary();
+          let symChanged = false;
+          const nextSyms = syms.map((d) => {
+            const m = recolorLinked(d.master, id, sw.color, null);
+            if (!m) return d;
+            symChanged = true;
+            return { ...d, master: m };
+          });
+          if (symChanged) engine.setSymbolLibrary(nextSyms, 'Delete Swatch');
+        });
+        markDirty();
+      },
+      selectSwatchUsers: (id) => {
+        const lib = engine.globalSwatches();
+        const v = activeVector();
+        if (!v) return void flashNotice('Pick a vector layer to select its shapes', 2000);
+        const hits = v.paths.flatMap((spec, i) =>
+          linkedSwatch(spec, 'fill', lib)?.id === id || linkedSwatch(spec, 'stroke', lib)?.id === id ? [i] : [],
+        );
+        if (!hits.length) return void flashNotice('No shape on this layer uses that swatch', 2000);
+        if (toolState.tool !== 'vselect') setTool('vselect');
+        setVectorSelection(v.id, hits);
         markDirty();
       },
       typeOnPath: async () => {

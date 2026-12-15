@@ -371,6 +371,26 @@ describe('happypaint file round trip', () => {
     expect(none.meta.symbols).toBeUndefined();
   });
 
+  test('global swatches and linked shapes survive a save (v0.245.0)', async () => {
+    const swatches = [{ id: 'SW1', name: 'Brand red', color: [1, 0, 0] as [number, number, number] }];
+    const sq = { closed: true, anchors: [{ x: 0, y: 0, kind: 'corner' as const }, { x: 4, y: 0, kind: 'corner' as const }, { x: 4, y: 4, kind: 'corner' as const }] };
+    const linked = {
+      id: 'p',
+      subpaths: [sq],
+      fill: { color: [1, 0, 0] as [number, number, number], opacity: 1, swatch: 'SW1' },
+      stroke: { kind: 'plain' as const, brushId: 'x', size: 2, color: [1, 0, 0] as [number, number, number], opacity: 1, swatch: 'SW1' },
+    };
+    const out = await decodeHappyPaint(
+      await encodeHappyPaint({ ...meta(), swatches }, [leaf('v', { paths: [linked] })], null, '0.0.0-test'),
+    );
+    expect(out.meta.swatches).toEqual(swatches);
+    const v = out.nodes[0] as FileLayerData;
+    expect(v.paths?.[0].fill).toEqual(linked.fill);
+    expect(v.paths?.[0].stroke?.swatch).toBe('SW1');
+    const none = await decodeHappyPaint(await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'));
+    expect(none.meta.swatches).toBeUndefined();
+  });
+
   test('a document with no guides carries no guides key', async () => {
     const out = await decodeHappyPaint(
       await encodeHappyPaint(meta(), [leaf('a')], null, '0.0.0-test'),

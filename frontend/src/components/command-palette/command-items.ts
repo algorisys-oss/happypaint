@@ -31,6 +31,7 @@ import {
   toggleToolbarOrientation,
 } from '../../state/ui-store';
 import { setShapeKind, setTool, setTextPanelOpen, toggleTextPanel } from '../../state/tool-store';
+import { setSwatchesPanelOpen } from '../../state/swatch-store';
 import {
   toggleGuidesEditing,
   toggleMeasuring,
@@ -431,6 +432,7 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:compound', 'Make compound path', 'LAYERS', shapes((a) => a.makeCompound()), { shortcut: keyFor('vector-compound'), keywords: ['combine paths', 'holes', 'donut'] });
   add('shape:release-compound', 'Release compound path', 'LAYERS', shapes((a) => a.releaseCompound()), { shortcut: keyFor('vector-release-compound'), keywords: ['split paths'] });
   add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });
+  add('shape:swatches', 'Global Swatches…', 'LAYERS', () => setSwatchesPanelOpen(true), { keywords: ['global swatch', 'swatches', 'linked colour', 'brand colours', 'illustrator', 'inkscape'] });
   add('shape:cut', 'Cut paths (Scissors / Knife)', 'LAYERS', shapes((a) => a.toggleCut()), { shortcut: keyFor('vector-cut'), keywords: ['scissors', 'knife', 'split path', 'slice shape', 'cut shape'] });
   add('shape:average-h', 'Average points horizontally', 'LAYERS', shapes((a) => a.average('horizontal')), { keywords: ['align points', 'level points', 'average anchors'] });
   add('shape:average-v', 'Average points vertically', 'LAYERS', shapes((a) => a.average('vertical')), { keywords: ['align points', 'average anchors'] });

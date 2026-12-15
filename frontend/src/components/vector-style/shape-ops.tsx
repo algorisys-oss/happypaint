@@ -1,3 +1,5 @@
+import SwatchBook from 'lucide-solid/icons/swatch-book';
+import { globalSwatches, setSwatchesPanelOpen } from '../../state/swatch-store';
 import { LockBadge } from '../licence-dialog/lock-badge';
 import { keyFor } from '../menu-bar/menu-model';
 import { type Component, createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
@@ -117,6 +119,10 @@ export const ShapeOpsMenu: Component = () => {
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-type-on-path" onClick={run(() => vectorSelectionActions()?.typeOnPath())}>
               <TypeIcon size={ICON} /> Type on Path <LockBadge feature="type-on-path" inline />
+            </button>
+            <div class="layer-menu__sep" role="separator" />
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-swatches-panel" onClick={run(() => setSwatchesPanelOpen(true))}>
+              <SwatchBook size={ICON} /> Global Swatches… <span class="layer-menu__hint">{globalSwatches().length}</span> <LockBadge feature="vector-swatches" inline />
             </button>
             <div class="layer-menu__sep" role="separator" />
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-new-symbol" onClick={run(() => vectorSelectionActions()?.newSymbol())}>

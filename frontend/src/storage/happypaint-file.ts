@@ -180,6 +180,8 @@ export interface HappyPaintMeta {
   artboards?: import('../engine/artboards').Artboard[];
   /** Symbol library (v0.228.7); additive JSON, no version bump. */
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
+  /** Global swatches (v0.245.0); additive JSON, no version bump. */
+  swatches?: import('../engine/vector/global-swatches').GlobalSwatch[];
   /** Custom brush tips and grains (R5, v0.241.26) and fonts (v0.241.27) the drawing uses. */
   brushAssets?: import('./document-db').StoredAsset[];
   /** Stylesheet fonts its text uses (v0.241.27). */
@@ -324,6 +326,8 @@ interface Manifest {
     artboards?: import('../engine/artboards').Artboard[];
     /** Symbol library (v0.228.7); additive JSON. */
     symbols?: import('../engine/vector/symbol-library').SymbolDef[];
+    /** Global swatches (v0.245.0); additive JSON. */
+    swatches?: import('../engine/vector/global-swatches').GlobalSwatch[];
     /** Custom brush tips and grains, one chunk each (R5, v0.241.26; additive:
      *  an older reader ignores them and its paths redraw as they did there). */
     assets?: { kind: 'tip' | 'grain' | 'font'; id: string; name?: string; sha256?: string; chunk: ManifestChunk }[];
@@ -529,7 +533,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols, swatches: meta.swatches,
       ...(meta.brushAssets?.length
         ? { assets: meta.brushAssets.map((a) => ({ kind: a.kind, id: a.id, ...(a.name ? { name: a.name } : {}), ...(a.sha256 ? { sha256: a.sha256 } : {}), chunk: push(a.data) })) }
         : {}),
@@ -791,7 +795,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined, swatches: Array.isArray(d.swatches) ? d.swatches : undefined,
       ...(Array.isArray(d.assets) ? { brushAssets: readAssets(d.assets) } : {}),
       ...(Array.isArray(d.fontLinks) ? { fontLinks: readFontLinks(d.fontLinks) } : {}),
       ...(d.embedFonts === false ? { embedFonts: false as const } : {}),

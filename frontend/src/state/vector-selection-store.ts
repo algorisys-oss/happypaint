@@ -232,6 +232,21 @@ export interface VectorSelectionActions {
   renameSymbol(id: string, name: string): void;
   /** Remove symbol `id` from the library (only once no instances are left). */
   deleteSymbol(id: string): void;
+  /** A new global swatch in `hex` (default: the foreground colour), named
+   *  `name` (default "Swatch N"); linked to the selection's fill or stroke
+   *  when `link` (v0.245.0). Returns its id. */
+  newSwatch(opts?: { hex?: string; name?: string; link?: 'fill' | 'stroke' }): string | null;
+  /** Paint the selection's fill or stroke with swatch `id` and link it. */
+  applySwatch(id: string, part: 'fill' | 'stroke'): void;
+  /** Change swatch `id`'s colour: every shape linked to it follows, in one
+   *  undo step (shapes on locked layers keep theirs and lose the link). */
+  editSwatch(id: string, hex: string): void;
+  /** Rename swatch `id`. */
+  renameSwatch(id: string, name: string): void;
+  /** Delete swatch `id`: linked shapes keep their colour, unlinked. */
+  deleteSwatch(id: string): void;
+  /** Select the active layer's shapes that use swatch `id`. */
+  selectSwatchUsers(id: string): void;
   /** Type on a path: a new text object that follows the selected shape's outline. */
   typeOnPath(): void;
   /** Move shapes by index (the Align panel), one undo step; false if none moved. */
@@ -275,6 +290,12 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   editSymbol: 'vector-symbols',
   renameSymbol: 'vector-symbols',
   deleteSymbol: 'vector-symbols',
+  newSwatch: 'vector-swatches',
+  applySwatch: 'vector-swatches',
+  editSwatch: 'vector-swatches',
+  renameSwatch: 'vector-swatches',
+  deleteSwatch: 'vector-swatches',
+  selectSwatchUsers: 'vector-swatches',
   typeOnPath: 'type-on-path',
   toggleGradient: 'vector-gradients',
 };

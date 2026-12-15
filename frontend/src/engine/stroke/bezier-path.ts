@@ -84,6 +84,9 @@ export interface PathStrokeStyle {
    * older paths, which then use a fixed default: stable from here on.
    */
   seed?: number;
+  /** Linked to this global swatch (v0.245.0, engine/vector/global-swatches.ts).
+   *  `color` still holds the colour: rendering never reads the link. */
+  swatch?: string;
 }
 
 /** How a closed path is filled: a solid colour, or a gradient. Absent ⇒ no fill. */
@@ -94,6 +97,9 @@ export interface PathFillStyle {
   /** The whole fill's opacity (a gradient's stops carry their own too). */
   opacity: number;
   gradient?: PathGradient;
+  /** Linked to this global swatch (v0.245.0, engine/vector/global-swatches.ts).
+   *  `color` still holds the colour: rendering never reads the link. */
+  swatch?: string;
 }
 
 /** One colour of a gradient, at `offset` 0..1 along it. */

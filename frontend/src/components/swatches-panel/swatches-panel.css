@@ -1,0 +1,54 @@
+/* Global swatches (v0.245.0): shares the Symbols panel's frame and rows. */
+.swatches-panel {
+  top: 150px;
+}
+.swatches-panel__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0 0.1rem 0.4rem;
+}
+.swatches-panel__target {
+  display: flex;
+  gap: 2px;
+}
+.swatches-panel__chip {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  /* The global-swatch mark (Illustrator's white corner). */
+  background-clip: padding-box;
+  position: relative;
+}
+.swatches-panel__chip::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  border-style: solid;
+  border-width: 0 0 8px 8px;
+  border-color: transparent transparent #ffffff transparent;
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.5));
+}
+.swatches-panel__edit {
+  display: flex;
+  align-items: center;
+}
+.swatches-panel__edit input[type='color'] {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+/* The chosen target, as the toolbar marks an active button. */
+.swatches-panel .button.is-active {
+  border-color: var(--accent);
+  color: var(--accent);
+}

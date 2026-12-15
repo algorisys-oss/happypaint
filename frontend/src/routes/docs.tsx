@@ -1836,6 +1836,23 @@ const Docs: Component = () => {
             ]}
           />
 
+          <h3>Global swatches</h3>
+          <p>
+            A global swatch is a named colour that shapes stay linked to, as in Illustrator: change the swatch and every shape
+            painted with it changes too — a brand colour, a skin tone, a sky — on every vector layer, in one undo step.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Open', v: 'Select Shape (A) ▸ Path ▾ ▸ Global Swatches…, or the command palette (“Global Swatches”). The panel lists the drawing’s swatches, each with a white corner, its name and how many fills and strokes use it.' },
+              { k: 'Make one', v: 'New makes a swatch in the foreground colour, named Swatch 1, Swatch 2… If shapes are selected, their fill (or stroke — the Fill / Stroke switch at the top) is painted with it and linked at the same time.' },
+              { k: 'Paint with one', v: 'Select shapes, pick Fill or Stroke at the top of the panel, and click a swatch’s colour square. A shape without a fill gets one; Stroke leaves a shape with no stroke alone. A gradient fill becomes the solid swatch colour.' },
+              { k: 'Change one', v: 'Click the small colour box on its row and choose a colour: every linked fill and stroke follows, on every vector layer and in symbol masters, as one undo step. Shapes on a locked layer keep their colour and stop following it (a note says so).' },
+              { k: 'Unlink', v: 'Giving a shape another colour unlinks that part: Recolour with the foreground, a gradient, or any other colour change. The colour stays; it just no longer follows the swatch.' },
+              { k: 'Select, rename, delete', v: 'The pointer button selects this layer’s shapes that use the swatch. The pencil (or a double-click on the name) renames it. The bin deletes it: shapes keep the colour they have and are unlinked.' },
+              { k: 'Saved', v: 'Swatches and links are saved with the drawing and in .happypaint files. Each shape still stores its own colour, so a drawing looks the same in any version; an older version just doesn’t know about the links. These are the drawing’s own swatches, apart from the colour palettes in the colour panel, which belong to the app.' },
+            ]}
+          />
+
           <h3>Copy, paste, delete</h3>
           <PropTable
             rows={[

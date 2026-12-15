@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.245.0',
+    date: '2026-12-15',
+    title: 'Global swatches: change a colour everywhere at once',
+    items: [
+      'Select Shape ▸ Path ▾ ▸ Global Swatches…: make named colours, and paint shapes’ fills or strokes with them.',
+      'Change a swatch and every shape using it changes too, on every layer, in one undo step.',
+      'Saved with the drawing; your drawings look the same in any version.',
+    ],
+  },
+  {
     version: '0.244.0',
     date: '2026-12-15',
     title: 'Pencil: draw freehand, get an editable path',

@@ -29,6 +29,7 @@ import CopyPasteMenu from '../components/copy-paste-menu/copy-paste-menu';
 import { PathMenu, StrokePathDialog } from '../components/path-ops/path-ops';
 import { OffsetPathDialog, PathAmountDialog, ShapeOpsMenu } from '../components/vector-style/shape-ops';
 import SymbolsPanel from '../components/symbols-panel/symbols-panel';
+import SwatchesPanel from '../components/swatches-panel/swatches-panel';
 import AnimationBar from '../components/animation-bar/animation-bar';
 import { animationState, seedAnimation } from '../state/animation-store';
 import { loadReference } from '../state/reference-store';
@@ -179,6 +180,8 @@ interface LoadedDoc {
   artboards?: import('../engine/artboards').Artboard[];
   /** Symbol library (v0.228.7). */
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
+  /** Global swatches (v0.245.0). */
+  swatches?: import('../engine/vector/global-swatches').GlobalSwatch[];
   layers: InitialNode[];
   /** Saved working state ("pick up where you left off"); absent on old docs. */
   workspace?: StoredWorkspace;
@@ -388,6 +391,7 @@ async function applyLoadedDoc(
     savedSelections: stored.meta.savedSelections,
     artboards: stored.meta.artboards,
     symbols: stored.meta.symbols,
+    swatches: stored.meta.swatches,
     embedFonts: stored.meta.embedFonts !== false,
     layers,
     workspace: stored.meta.workspace,
@@ -1416,6 +1420,7 @@ const Editor: Component = () => {
                   savedSelections={doc().savedSelections}
                   artboards={doc().artboards}
                   symbols={doc().symbols}
+                  swatches={doc().swatches}
                   embedFonts={doc().embedFonts}
                   workspace={doc().workspace}
                   onDocResized={(w, h) => {
@@ -1482,6 +1487,7 @@ const Editor: Component = () => {
                 <StrokePathDialog />
                 <ShapeOpsMenu />
                 <SymbolsPanel />
+                <SwatchesPanel />
                 <OffsetPathDialog />
                 <PathAmountDialog />
                 {/* Animation Assist transport (P1; the P2 timeline grows here). */}

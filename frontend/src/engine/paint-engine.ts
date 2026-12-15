@@ -1,5 +1,6 @@
 import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
+import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -394,6 +395,8 @@ export interface PaintEngineOptions {
   onSavedSelectionsChanged?: (list: { id: string; name: string }[]) => void;
   /** Called when the document's symbol library changes (v0.228.7). */
   onSymbolsChanged?: (lib: SymbolDef[]) => void;
+  /** The drawing's global swatches changed (v0.245.0). */
+  onSwatchesChanged?: (lib: GlobalSwatch[]) => void;
   /** Called when the document's artboards change (v0.228.0). */
   onArtboardsChanged?: (boards: Artboard[]) => void;
   /**
@@ -4444,6 +4447,7 @@ export class PaintEngine {
         break;
       case 'setArtboards': this.setArtboards(a.boards as Artboard[]); break;
       case 'setSymbolLibrary': this.setSymbolLibrary(a.lib as SymbolDef[]); break;
+      case 'setGlobalSwatches': this.setGlobalSwatches(a.lib as GlobalSwatch[]); break;
       case 'shiftPaintRegion': this.shiftPaintRegion(a.rect as Rect, a.dx as number, a.dy as number, a.copy as boolean, a.label as string); break;
       case 'airbrush': this.brushEngine.spray(a.n as number); break;
       case 'endStroke': this.endStroke(); break;
@@ -10421,6 +10425,53 @@ export class PaintEngine {
   /** The library in its stored form; undefined when empty. */
   symbolsForSave(): SymbolDef[] | undefined {
     return this.symbolLib.length ? this.symbolLibrary() : undefined;
+  }
+
+  // ── Global swatches (v0.245.0; engine/vector/global-swatches.ts) ──
+  // Named colours shapes link to. Document data like the symbol library;
+  // linked shapes keep their own colour, so this list never affects render.
+  private swatchLib: GlobalSwatch[] = [];
+
+  /** The global swatches (copies). */
+  globalSwatches(): GlobalSwatch[] {
+    return this.swatchLib.map((s) => ({ ...s, color: [...s.color] as GlobalSwatch['color'] }));
+  }
+
+  private swatchesChanged(): void {
+    this.options.onSwatchesChanged?.(this.globalSwatches());
+  }
+
+  /** Replace the list as one undo step (recorded for replay). Recolouring
+   *  the linked shapes is the caller's, in the same `batchHistory`. */
+  setGlobalSwatches(next: readonly GlobalSwatch[], label = 'Swatches'): void {
+    const before = this.swatchLib;
+    const after = sanitizeSwatches(next);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    this.record('setGlobalSwatches', { lib: after });
+    this.swatchLib = after;
+    this.history.push({
+      bytes: JSON.stringify(after).length + JSON.stringify(before).length,
+      undo: () => {
+        this.swatchLib = before;
+        this.swatchesChanged();
+      },
+      redo: () => {
+        this.swatchLib = after;
+        this.swatchesChanged();
+      },
+    }, label);
+    this.swatchesChanged();
+  }
+
+  /** Restore a document's swatches (no undo step). */
+  loadSwatches(stored: unknown): void {
+    this.swatchLib = sanitizeSwatches(stored);
+    this.swatchesChanged();
+  }
+
+  /** The swatches in their stored form; undefined when there are none. */
+  swatchesForSave(): GlobalSwatch[] | undefined {
+    return this.swatchLib.length ? this.globalSwatches() : undefined;
   }
 
   // ── Saved selections (v0.194.0; Photoshop's Select › Save / Load Selection) ──

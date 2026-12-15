@@ -202,7 +202,11 @@ export function recolorSpec(
   fill: [number, number, number] | null | undefined,
 ): PathSpec {
   const out: PathSpec = { ...spec };
-  if (stroke && spec.stroke) out.stroke = { ...spec.stroke, color: [...stroke] as [number, number, number] };
+  // A new colour ends a global-swatch link (the fill is rebuilt without one).
+  if (stroke && spec.stroke) {
+    const { swatch: _unlinked, ...rest } = spec.stroke;
+    out.stroke = { ...rest, color: [...stroke] as [number, number, number] };
+  }
   if (fill === null) delete out.fill;
   else if (fill) out.fill = { color: [...fill] as [number, number, number], opacity: spec.fill?.opacity ?? spec.stroke?.opacity ?? 1 };
   return out;

@@ -246,6 +246,8 @@ export interface StoredDocMeta {
   artboards?: import('../engine/artboards').Artboard[];
   /** Symbol library (v0.228.7; engine/vector/symbol-library.ts); additive. */
   symbols?: import('../engine/vector/symbol-library').SymbolDef[];
+  /** Global swatches (v0.245.0; engine/vector/global-swatches.ts); additive. */
+  swatches?: import('../engine/vector/global-swatches').GlobalSwatch[];
   /** Custom brush tips and grains the drawing's paths (and paper) use, so it
    *  redraws the same where they are not installed (R5, v0.241.26); since
    *  v0.241.27 also the imported fonts its text uses (kind `font`). */
