@@ -23,6 +23,18 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.243.0',
+    date: '2026-12-15',
+    title: 'Cut shapes, and edit several points at once',
+    items: [
+      'Select Shape ▸ C (or the scissors button): click a path’s outline to cut it there, or drag across shapes to cut them into pieces. Alt+drag cuts in a straight line.',
+      'Editing points: click, Shift+click or drag a box to select several points, then move them together or press Delete.',
+      'Average… lines up the selected points (level, upright or on one spot), and Ctrl/⌘+Alt+J joins two selected end points.',
+      'Pathfinder, Divide and Shape Builder keep curves closer to the original (a cut circle used to sag up to 2.7 px).',
+      'Adding a point on a straight side (Alt+click) now puts it exactly where you click.',
+    ],
+  },
+  {
     version: '0.242.0',
     date: '2026-12-14',
     title: 'Star, Simplify, Round Corners and Join for vector shapes',

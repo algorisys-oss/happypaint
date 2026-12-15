@@ -424,6 +424,10 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:compound', 'Make compound path', 'LAYERS', shapes((a) => a.makeCompound()), { shortcut: keyFor('vector-compound'), keywords: ['combine paths', 'holes', 'donut'] });
   add('shape:release-compound', 'Release compound path', 'LAYERS', shapes((a) => a.releaseCompound()), { shortcut: keyFor('vector-release-compound'), keywords: ['split paths'] });
   add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });
+  add('shape:cut', 'Cut paths (Scissors / Knife)', 'LAYERS', shapes((a) => a.toggleCut()), { shortcut: keyFor('vector-cut'), keywords: ['scissors', 'knife', 'split path', 'slice shape', 'cut shape'] });
+  add('shape:average-h', 'Average points horizontally', 'LAYERS', shapes((a) => a.average('horizontal')), { keywords: ['align points', 'level points', 'average anchors'] });
+  add('shape:average-v', 'Average points vertically', 'LAYERS', shapes((a) => a.average('vertical')), { keywords: ['align points', 'average anchors'] });
+  add('shape:average-both', 'Average points to one spot', 'LAYERS', shapes((a) => a.average('both')), { keywords: ['stack points', 'merge points', 'average anchors'] });
   add('shape:simplify', 'Simplify shapes…', 'LAYERS', shapes(() => setAmountDialog('simplify')), { keywords: ['reduce points', 'fewer anchors', 'smooth path'] });
   add('shape:round-corners', 'Round corners…', 'LAYERS', shapes(() => setAmountDialog('round')), { keywords: ['fillet', 'rounded corners', 'corner radius'] });
   add('layer:create-outlines', 'Create outlines (text → vector shapes)', 'LAYERS', () => void createOutlinesHere(), {

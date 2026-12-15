@@ -1,5 +1,6 @@
 import { requireFeature, type FeatureId } from './features';
 import { createSignal } from 'solid-js';
+import type { AnchorRef } from '../engine/vector/node-edit';
 
 /**
  * vector-selection-store — which objects of a vector layer the Select Shape
@@ -64,7 +65,10 @@ export function setVectorSelection(layerId: string, indices: readonly number[]):
   setSelection(sorted.length ? { layerId, indices: sorted } : null);
   // Point editing is for one object: any other selection ends it.
   const n = nodes();
-  if (n && (n.layerId !== layerId || sorted.length !== 1 || sorted[0] !== n.index)) setNodes(null);
+  if (n && (n.layerId !== layerId || sorted.length !== 1 || sorted[0] !== n.index)) {
+    setNodes(null);
+    setAnchors([]);
+  }
   const g = grad();
   if (g && (g.layerId !== layerId || sorted.length !== 1 || sorted[0] !== g.index)) setGrad(null);
   const b = builder();
@@ -74,6 +78,7 @@ export function setVectorSelection(layerId: string, indices: readonly number[]):
 export function clearVectorSelection(): void {
   if (selection()) setSelection(null);
   if (nodes()) setNodes(null);
+  if (anchors().length) setAnchors([]);
   if (grad()) setGrad(null);
   if (builder()) setBuilder(null);
 }
@@ -94,12 +99,46 @@ export function startNodeEdit(layerId: string, index: number): void {
   setSelection({ layerId, indices: [index] });
   setGrad(null);
   setBuilder(null);
+  setCut(null);
+  setAnchors([]);
   setNodes({ layerId, index });
 }
 
 /** Back to whole-object selection; the object stays selected. */
 export function endNodeEdit(): void {
   if (nodes()) setNodes(null);
+  if (anchors().length) setAnchors([]);
+}
+
+/**
+ * The anchors picked while editing points (v0.243.0): click, Shift+click or a
+ * box drag. They move together, Delete removes them, Average lines them up,
+ * Join connects two end points. Indexes into the edited object's subpaths;
+ * cleared whenever point editing starts or ends.
+ */
+const [anchors, setAnchors] = createSignal<AnchorRef[]>([]);
+export const selectedAnchors = anchors;
+export function setSelectedAnchors(refs: readonly AnchorRef[]): void {
+  setAnchors(refs.slice());
+}
+
+/**
+ * Cut mode (v0.243.0; key C, Illustrator's Scissors and Knife in one): on for
+ * the vector layer being cut. A click on an outline cuts the path there; a
+ * drag across closed shapes cuts them into pieces. Point editing, gradient
+ * aiming and Shape Builder end when it starts, and it ends when they start.
+ */
+const [cut, setCut] = createSignal<string | null>(null);
+export const cutModeLayer = cut;
+export function startCutMode(layerId: string): void {
+  setNodes(null);
+  setAnchors([]);
+  setGrad(null);
+  setBuilder(null);
+  setCut(layerId);
+}
+export function endCutMode(): void {
+  if (cut()) setCut(null);
 }
 
 /**
@@ -113,6 +152,7 @@ export const gradientEditTarget = grad;
 export function startGradientEdit(layerId: string, index: number): void {
   setSelection({ layerId, indices: [index] });
   setNodes(null);
+  setCut(null);
   setBuilder(null);
   setGrad({ layerId, index });
 }
@@ -131,6 +171,7 @@ export const shapeBuilderLayer = builder;
 
 export function startShapeBuilder(layerId: string): void {
   setNodes(null);
+  setCut(null);
   setGrad(null);
   setBuilder(layerId);
 }
@@ -170,8 +211,13 @@ export interface VectorSelectionActions {
   simplify(tolerance: number): void;
   /** Round Corners: every corner becomes an arc of `radius` doc px (v0.242.0). */
   roundCorners(radius: number): void;
-  /** Join: close one open path, or join two at their nearest ends (v0.242.0). */
+  /** Join: close one open path, or join two at their nearest ends (v0.242.0);
+   *  while editing points, the two selected end points (v0.243.0). */
   join(): void;
+  /** Cut mode (Scissors + Knife) on or off for the active layer (v0.243.0). */
+  toggleCut(): void;
+  /** Average the selected points while editing points (v0.243.0). */
+  average(axis: 'horizontal' | 'vertical' | 'both'): void;
   /** Make the selection one instance of a new symbol. */
   newSymbol(): void;
   /** Rebuild every other instance of the selected instance's symbol from it. */
@@ -221,6 +267,7 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   outlineStroke: 'vector-path-ops',
   simplify: 'vector-path-ops',
   roundCorners: 'vector-path-ops',
+  toggleCut: 'vector-path-ops',
   newSymbol: 'vector-symbols',
   redefineSymbol: 'vector-symbols',
   breakSymbolLink: 'vector-symbols',

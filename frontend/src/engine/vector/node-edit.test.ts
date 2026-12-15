@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { PathSpec } from '../stroke/bezier-path';
 import { nodeAt } from './hit-test';
-import { convertNode, deleteNode, dragNode, insertNode } from './node-edit';
+import { anchorsInRect, averageAnchors, convertNode, deleteAnchors, deleteNode, dragNode, insertNode, joinAnchors, moveAnchors, nextAnchorSelection } from './node-edit';
 
 /**
  * Point editing of one vector object (Select Shape). What these pin: handle
@@ -82,5 +82,74 @@ describe('delete, convert, insert', () => {
     const added = s.subpaths[0].anchors.find((a) => a.x === 0 && Math.abs(a.y - 50) < 5);
     expect(added).toBeTruthy();
     expect(insertNode(square(), { x: 50, y: 50 }, 5)).toBeNull();
+  });
+});
+
+describe('several points (v0.243.0)', () => {
+  const pt = (x: number, y: number) => ({ x, y, kind: 'corner' as const });
+  const open = (...xs: [number, number][]) => ({ closed: false, anchors: xs.map(([x, y]) => pt(x, y)) });
+  const twoLines = (): PathSpec => ({ ...square(), subpaths: [open([0, 0], [50, 0]), open([60, 10], [100, 10])] });
+
+  test('anchorsInRect: the anchors in the box, whichever corners are given', () => {
+    expect(anchorsInRect(square(), { x: 120, y: -10 }, { x: 50, y: 110 })).toEqual([{ subIdx: 0, anchorIdx: 1 }, { subIdx: 0, anchorIdx: 2 }]);
+  });
+  test('nextAnchorSelection: replace, or Shift-toggle', () => {
+    const a = { subIdx: 0, anchorIdx: 0 };
+    const b = { subIdx: 0, anchorIdx: 1 };
+    expect(nextAnchorSelection([a], [b], false)).toEqual([b]);
+    expect(nextAnchorSelection([a], [b], true)).toEqual([a, b]);
+    expect(nextAnchorSelection([a, b], [a], true)).toEqual([b]);
+  });
+  test('moveAnchors moves only the picked ones, handles with them', () => {
+    const base = square();
+    const m = moveAnchors(base, [{ subIdx: 0, anchorIdx: 1 }, { subIdx: 0, anchorIdx: 2 }], 5, -5);
+    expect(m.subpaths[0].anchors.map((a) => [a.x, a.y])).toEqual([[0, 0], [105, -5], [105, 95], [0, 100]]);
+    expect(m.subpaths[0].anchors[1].outX).toBe(20);
+    expect(base.subpaths[0].anchors[1].x).toBe(100);
+  });
+  test('deleteAnchors keeps the outline going; drops a subpath under two points; null when all gone', () => {
+    const d = deleteAnchors(square(), [{ subIdx: 0, anchorIdx: 1 }])!;
+    expect(d.subpaths[0].anchors.map((a) => [a.x, a.y])).toEqual([[0, 0], [100, 100], [0, 100]]);
+    const t = deleteAnchors(twoLines(), [{ subIdx: 1, anchorIdx: 0 }])!;
+    expect(t.subpaths).toHaveLength(1);
+    expect(deleteAnchors(twoLines(), [0, 1].flatMap((s) => [0, 1].map((a) => ({ subIdx: s, anchorIdx: a }))))).toBeNull();
+  });
+  test('averageAnchors: horizontal lines up y, vertical x, both stacks', () => {
+    const refs = [{ subIdx: 0, anchorIdx: 0 }, { subIdx: 0, anchorIdx: 2 }];
+    const at = (s: PathSpec) => [0, 2].map((i) => [s.subpaths[0].anchors[i].x, s.subpaths[0].anchors[i].y]);
+    expect(at(averageAnchors(square(), refs, 'horizontal'))).toEqual([[0, 50], [100, 50]]);
+    expect(at(averageAnchors(square(), refs, 'vertical'))).toEqual([[50, 0], [50, 100]]);
+    expect(at(averageAnchors(square(), refs, 'both'))).toEqual([[50, 50], [50, 50]]);
+    expect(averageAnchors(square(), refs.slice(0, 1), 'both')).toEqual(square());
+  });
+  test('joinAnchors: two subpaths end to end, reversing as needed', () => {
+    // b's end (100,10) to a's start (0,0): a reversed, b reversed → one path.
+    const r = joinAnchors(twoLines(), { subIdx: 1, anchorIdx: 0 }, { subIdx: 0, anchorIdx: 1 });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.spec.subpaths).toHaveLength(1);
+    expect(r.spec.subpaths[0].anchors.map((a) => [a.x, a.y])).toEqual([[100, 10], [60, 10], [50, 0], [0, 0]]);
+  });
+  test('joinAnchors: touching ends merge; both ends of one path close it', () => {
+    const touching: PathSpec = { ...square(), subpaths: [open([0, 0], [50, 0]), open([50.2, 0], [100, 30])] };
+    const r = joinAnchors(touching, { subIdx: 0, anchorIdx: 1 }, { subIdx: 1, anchorIdx: 0 });
+    expect(r.ok && r.spec.subpaths[0].anchors.length).toBe(3);
+    const c = joinAnchors({ ...square(), subpaths: [open([0, 0], [50, 0], [50, 50])] }, { subIdx: 0, anchorIdx: 0 }, { subIdx: 0, anchorIdx: 2 });
+    expect(c.ok && c.spec.subpaths[0].closed).toBe(true);
+  });
+  test('joinAnchors refuses a middle point or a closed path', () => {
+    expect(joinAnchors(square(), { subIdx: 0, anchorIdx: 0 }, { subIdx: 0, anchorIdx: 1 }).ok).toBe(false);
+    const three: PathSpec = { ...square(), subpaths: [open([0, 0], [50, 0], [80, 0]), open([0, 9], [9, 9])] };
+    expect(joinAnchors(three, { subIdx: 0, anchorIdx: 1 }, { subIdx: 1, anchorIdx: 0 }).ok).toBe(false);
+  });
+});
+
+describe('insertNode on a straight segment (v0.243.0)', () => {
+  test('the point lands where the click is', () => {
+    const sq = square();
+    // The bottom edge (100,100) → (0,100) is straight; click a third along.
+    const out = insertNode(sq, { x: 70, y: 100.5 }, 4)!;
+    const added = out.subpaths[0].anchors.find((a) => a.y === 100 && a.x > 1 && a.x < 99)!;
+    expect(added.x).toBeCloseTo(70, 3);
   });
 });

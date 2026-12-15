@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { PathSpec } from '../stroke/bezier-path';
+import { segmentControls, type PathSpec } from '../stroke/bezier-path';
 import { shapeToSubpath } from './shape-paths';
 import { buildShapes, pathfinder, pointInRegion, shapeFaces, specArea, subpathRing } from './pathfinder';
 import { refitClosedRing } from './curve-refit';
@@ -108,6 +108,34 @@ describe('rings', () => {
   test('an open path closes straight; a line encloses nothing', () => {
     expect(subpathRing({ closed: false, anchors: [{ x: 0, y: 0, kind: 'corner' }, { x: 10, y: 0, kind: 'corner' }, { x: 10, y: 10, kind: 'corner' }] })?.length).toBe(3);
     expect(subpathRing({ closed: false, anchors: [{ x: 0, y: 0, kind: 'corner' }, { x: 10, y: 0, kind: 'corner' }] })).toBeNull();
+  });
+  test('refit: a circle cut by Intersect keeps to the arc (v0.243.0; was 2.7 px off)', () => {
+    const r = 50;
+    const k = 0.5522847498 * r;
+    const circle = { stroke: { color: [0, 0, 0, 1], width: 1 }, subpaths: [{ closed: true, anchors: [
+      { x: r, y: 0, inX: 0, inY: -k, outX: 0, outY: k, kind: 'smooth' },
+      { x: 0, y: r, inX: k, inY: 0, outX: -k, outY: 0, kind: 'smooth' },
+      { x: -r, y: 0, inX: 0, inY: k, outX: 0, outY: -k, kind: 'smooth' },
+      { x: 0, y: -r, inX: -k, inY: 0, outX: k, outY: 0, kind: 'smooth' },
+    ] }] } as unknown as PathSpec;
+    const half = { stroke: { color: [0, 0, 0, 1], width: 1 }, fill: { color: [1, 0, 0, 1] }, subpaths: [{ closed: true, anchors: [
+      { x: 0, y: -80, kind: 'corner' }, { x: 100, y: -80, kind: 'corner' }, { x: 100, y: 80, kind: 'corner' }, { x: 0, y: 80, kind: 'corner' },
+    ] }] } as unknown as PathSpec;
+    const out = pathfinder([circle, half], 'intersect').specs[0];
+    const A = out.subpaths[0].anchors;
+    let worst = 0;
+    for (let i = 0; i < A.length; i++) {
+      const [p0, p1, p2, p3] = segmentControls(A[i], A[(i + 1) % A.length]);
+      for (let s = 0; s <= 16; s++) {
+        const t = s / 16;
+        const mt = 1 - t;
+        const x = mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x;
+        const y = mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y;
+        worst = Math.max(worst, Math.min(Math.abs(Math.hypot(x, y) - r), Math.abs(x)));
+      }
+    }
+    expect(worst).toBeLessThan(0.3);
+    expect(A.length).toBeLessThanOrEqual(5);
   });
   test('refit: a square stays the bare polygon', () => {
     const r = refitClosedRing([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]);

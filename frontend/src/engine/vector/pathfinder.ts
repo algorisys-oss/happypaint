@@ -201,7 +201,7 @@ export function nonZeroArea(rings: Ring[]): MultiPoly {
   return filled.length === 1 ? filled[0] : clipMultiPolys('union', filled).result;
 }
 
-function area(mp: MultiPoly): number {
+export function area(mp: MultiPoly): number {
   let total = 0;
   for (const poly of mp) {
     for (const ring of poly) {
@@ -233,7 +233,7 @@ export function multiPolyToSubpaths(mp: MultiPoly): Subpath[] {
 }
 
 /** A style donor's stroke and fill on new geometry (deep copies). */
-function styled(donor: PathSpec, subpaths: Subpath[]): PathSpec {
+export function styled(donor: PathSpec, subpaths: Subpath[]): PathSpec {
   // A result is a new shape: not part of the donor's symbol instance, and
   // nothing links to it yet (no id).
   // Its contours are clean polygons with holes, so even-odd (the default)

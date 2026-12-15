@@ -20,14 +20,15 @@ import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItem
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
 import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
 import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
-import { clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolation, isolationScope, symbolEditScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
+import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCutMode, clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolation, isolationScope, symbolEditScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
 import { offsetSpec, outlineStrokeSpecs } from '../../engine/vector/offset';
 import { anchorCount, simplifySpec } from '../../engine/vector/simplify';
 import { roundSpecCorners } from '../../engine/vector/round-corners';
 import { closeSpec, joinSpecs } from '../../engine/vector/join';
-import { convertNode, deleteNode, dragNode, insertNode } from '../../engine/vector/node-edit';
+import { anchorsInRect, averageAnchors, convertNode, deleteAnchors, deleteNode, dragNode, insertNode, joinAnchors, moveAnchors, nextAnchorSelection, type AnchorRef } from '../../engine/vector/node-edit';
+import { cutSpecAt, knifeSpec, locateOnSpec, thinPolyline } from '../../engine/vector/cut';
 import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
@@ -4862,7 +4863,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ];
     };
     /** Dragging one point of the object being point-edited. */
-    let vselNodeDrag: { layerId: string; index: number; hit: NodeHit; base: PathSpec; preview: PathSpec | null } | null = null;
+    /** A point being dragged while editing points; `refs` when several
+     *  selected anchors move together (v0.243.0). */
+    let vselNodeDrag: { layerId: string; index: number; hit: NodeHit; base: PathSpec; preview: PathSpec | null; refs?: AnchorRef[] } | null = null;
+    /** A box being dragged round anchors while editing points (v0.243.0). */
+    let vselAnchorBox: { layerId: string; index: number; from: Pt; to: Pt; base: AnchorRef[]; shift: boolean; moved: boolean } | null = null;
+    /** Cut mode's drag (v0.243.0): the points of the drag (document px), and
+     *  whether it went far enough to be a Knife cut rather than a Scissors click. */
+    let vselCut: { layerId: string; pts: Pt[]; down: Pt; far: boolean; straight: boolean } | null = null;
+    /** The selected anchors that exist in `spec` (an undo can remove some). */
+    const liveAnchors = (spec: PathSpec): AnchorRef[] =>
+      selectedAnchors().filter((r) => !!spec.subpaths[r.subIdx]?.anchors[r.anchorIdx]);
+    /** Cut mode's layer when it is on for the active one, or null. */
+    const activeCut = (): { id: string; paths: PathSpec[]; tree?: VectorNode[] } | null => {
+      if (toolState.tool !== 'vselect') return null;
+      const v = activeVector();
+      return v && cutModeLayer() === v.id ? v : null;
+    };
     /** The last plain click (no Shift, no drag), to spot a double-click on a
      *  shape (point editing). */
     let vselLastTap: { t: number; at: Pt; hit: number } | null = null;
@@ -5042,6 +5059,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       const at = toDocRaw(e.clientX, e.clientY);
       const locked = !!findLayerMeta(v.id)?.locked;
+      // Cut mode (v0.243.0): every press starts a cut — a click is Scissors,
+      // a drag is the Knife (Alt: a straight cut). Release does the cutting.
+      if (activeCut()) {
+        if (locked) return void flashNotice('Layer is locked', 2000);
+        vselCut = { layerId: v.id, pts: [at], down: { x: e.clientX, y: e.clientY }, far: false, straight: e.altKey };
+        markDirty();
+        return;
+      }
       // Shape Builder: every press collects pieces; release merges or deletes them.
       const sb = activeBuilder();
       if (sb && !locked) {
@@ -5075,8 +5100,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const node = nodeAt(spec, at, r);
         if (node && node.target === 'anchor' && (e.metaKey || e.ctrlKey || toolState.penEditMode === 'delete')) {
           const next = deleteNode(spec, node.subIdx, node.anchorIdx);
-          if (next !== spec) updatePathObject(nt.id, nt.index, next);
-          else flashNotice('A path keeps at least two points', 2400);
+          if (next !== spec) {
+            updatePathObject(nt.id, nt.index, next);
+            setSelectedAnchors([]); // the indexes moved
+          } else flashNotice('A path keeps at least two points', 2400);
           markDirty();
           return;
         }
@@ -5085,9 +5112,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
+        // Points select (v0.243.0): Shift+click adds or drops one; a plain
+        // press on an unselected point selects just it. Dragging a selected
+        // point moves every selected one.
+        if (node && node.target === 'anchor' && e.shiftKey) {
+          setSelectedAnchors(nextAnchorSelection(liveAnchors(spec), [{ subIdx: node.subIdx, anchorIdx: node.anchorIdx }], true));
+          markDirty();
+          return;
+        }
         if (node) {
+          let refs: AnchorRef[] | undefined;
+          if (node.target === 'anchor') {
+            const cur = liveAnchors(spec);
+            const mine = cur.some((q) => q.subIdx === node.subIdx && q.anchorIdx === node.anchorIdx);
+            if (!mine) setSelectedAnchors([{ subIdx: node.subIdx, anchorIdx: node.anchorIdx }]);
+            else if (cur.length > 1) refs = cur;
+          }
           beginPathEdit(nt.id);
-          vselNodeDrag = { layerId: nt.id, index: nt.index, hit: node, base: spec, preview: null };
+          vselNodeDrag = { layerId: nt.id, index: nt.index, hit: node, base: spec, preview: null, refs };
           markDirty();
           return;
         }
@@ -5095,9 +5137,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const added = insertNode(spec, at, r);
           if (added) {
             updatePathObject(nt.id, nt.index, added);
+            setSelectedAnchors([]); // the indexes moved
             markDirty();
             return;
           }
+        }
+        // Off every shape: a drag boxes points; a click (no drag) ends point
+        // editing on release, as a click on nothing always has. A press on
+        // another shape still selects it (below).
+        if (hitTestSpecs(v.paths, at, 6 / viewportState.scale) < 0) {
+          vselAnchorBox = { layerId: nt.id, index: nt.index, from: at, to: at, base: liveAnchors(spec), shift: e.shiftKey, moved: false };
+          markDirty();
+          return;
         }
       }
       // A few screen pixels of slack, so a hairline is still easy to click.
@@ -5198,6 +5249,50 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (vselCut) {
+        const c = vselCut;
+        const p = toDocRaw(e.clientX, e.clientY);
+        if (!c.far && Math.hypot(e.clientX - c.down.x, e.clientY - c.down.y) > 4) c.far = true;
+        if (e.altKey) c.straight = true;
+        const last = c.pts[c.pts.length - 1];
+        // Half a screen pixel between kept points: the drag stays light.
+        if (Math.hypot(p.x - last.x, p.y - last.y) * viewportState.scale >= 0.5) c.pts.push(p);
+        markDirty();
+        return;
+      }
+      if (vselAnchorBox) {
+        const b = vselAnchorBox;
+        b.to = toDocRaw(e.clientX, e.clientY);
+        if (!b.moved && Math.hypot(b.to.x - b.from.x, b.to.y - b.from.y) * viewportState.scale > 3) b.moved = true;
+        const nt = activeNodeTarget();
+        if (b.moved && nt && nt.id === b.layerId && nt.index === b.index) {
+          const inBox = anchorsInRect(nt.spec, b.from, b.to);
+          setSelectedAnchors(b.shift ? nextAnchorSelection(b.base, inBox.filter((r) => !b.base.some((q) => q.subIdx === r.subIdx && q.anchorIdx === r.anchorIdx)), true) : inBox);
+        }
+        markDirty();
+        return;
+      }
+      if (vselNodeDrag?.refs) {
+        // Several selected points move together, by the grabbed one's move
+        // (which snaps like a single point does).
+        const d = vselNodeDrag;
+        const refs = d.refs!;
+        let np = toDocRaw(e.clientX, e.clientY);
+        if (smartOn(e)) {
+          snapTargets ??= buildSmartTargets(d.layerId, new Set([d.index]), { index: d.index, sub: d.hit.subIdx, anchor: d.hit.anchorIdx });
+          const r = snapPoint(snapTargets, np, smartTol());
+          np = r.p;
+          smartHint = r.hint;
+        } else smartHint = NO_HINT;
+        const a0 = d.base.subpaths[d.hit.subIdx].anchors[d.hit.anchorIdx];
+        let dx = np.x - a0.x;
+        let dy = np.y - a0.y;
+        if (e.shiftKey || touchConstrain) ({ x: dx, y: dy } = constrainHandleVec(dx, dy));
+        d.preview = moveAnchors(d.base, refs, dx, dy);
+        previewPathObject(d.layerId, d.index, d.preview);
+        markDirty();
+        return;
+      }
       if (vselNodeDrag) {
         const d = vselNodeDrag;
         let np = toDocRaw(e.clientX, e.clientY);
@@ -5285,7 +5380,82 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       previewPathObjects(vselMove.layerId, vselLive);
       markDirty();
     };
+    /** Cut mode's release: Scissors for a click, the Knife for a drag. */
+    const endCut = (c: NonNullable<typeof vselCut>): void => {
+      const v = activeVector();
+      if (!v || v.id !== c.layerId || findLayerMeta(v.id)?.locked) return;
+      // What can be cut: the selection if there is one, else every shape that
+      // can be picked (not in a locked or hidden group, not locked or hidden).
+      const off = unpickable(v);
+      const sel = selectedNow();
+      const pool = (sel.length ? sel : v.paths.map((_, i) => i)).filter((i) => !off.has(v.paths[i]?.id ?? ''));
+      const plain = (i: number) => JSON.parse(JSON.stringify(v.paths[i])) as PathSpec;
+      if (!c.far) {
+        // Scissors: the frontmost outline under the click.
+        const tol = 6 / viewportState.scale;
+        for (let k = pool.length - 1; k >= 0; k--) {
+          const i = pool[k];
+          const spec = plain(i);
+          const loc = locateOnSpec(spec, c.pts[0], tol);
+          if (!loc) continue;
+          const pieces = cutSpecAt(spec, loc);
+          if (!pieces) return void flashNotice('That is the end of the path — cut it between its ends', 2400);
+          const added = replacePathObjects(v.id, [i], pieces, 'front');
+          // With nothing selected the next cut still reaches every shape;
+          // with a selection, the pieces carry it on.
+          if (added && sel.length) setVectorSelection(v.id, added);
+          else clearVectorSelection();
+          return;
+        }
+        flashNotice('Click on a path’s outline to cut it there · drag across closed shapes to cut them', 2800);
+        return;
+      }
+      // Knife: every closed shape the drag crosses all the way.
+      const last = c.pts[c.pts.length - 1];
+      const line = c.straight ? [c.pts[0], last] : thinPolyline(c.pts, 0.5 / viewportState.scale);
+      const cuts: { i: number; pieces: PathSpec[] }[] = [];
+      for (const i of pool) {
+        const pieces = knifeSpec(plain(i), line);
+        if (pieces) cuts.push({ i, pieces });
+      }
+      if (!cuts.length) return void flashNotice('Drag all the way across a closed shape to cut it', 2400);
+      // Back to front, so the indexes still to replace stay put.
+      batchHistory(() => {
+        for (const { i, pieces } of [...cuts].reverse()) replacePathObjects(v.id, [i], pieces, 'front');
+      });
+      // Each shape's pieces sit where it was; earlier cuts shift later ones.
+      const picked: number[] = [];
+      let shift = 0;
+      for (const { i, pieces } of cuts) {
+        for (let k = 0; k < pieces.length; k++) picked.push(i + shift + k);
+        shift += pieces.length - 1;
+      }
+      // As for Scissors: a selection carries on to the pieces; none stays none.
+      if (sel.length) setVectorSelection(v.id, picked);
+      else clearVectorSelection();
+      const n = cuts.reduce((t, x) => t + x.pieces.length, 0);
+      flashNotice(cuts.length === 1 ? `Cut into ${n} pieces` : `Cut ${cuts.length} shapes into ${n} pieces`, 1800);
+    };
     const endVSelect = () => {
+      if (vselCut) {
+        const c = vselCut;
+        vselCut = null;
+        endCut(c);
+        markDirty();
+        return;
+      }
+      if (vselAnchorBox) {
+        const b = vselAnchorBox;
+        vselAnchorBox = null;
+        // A click on nothing ends point editing, and drops the selection
+        // unless Shift is held — what it did before points could be boxed.
+        if (!b.moved) {
+          endNodeEdit();
+          if (!b.shift) clearVectorSelection();
+        }
+        markDirty();
+        return;
+      }
       // A drag is not a click: neither half of a double-click.
       const dragged = !!(vselMove?.moved || vselXform?.moved || vselMarquee);
       if (dragged) vselLastTap = null;
@@ -5359,7 +5529,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         vselNodeDrag = null;
         endSmart();
         if (d.preview) commitPathEdit(d.layerId, d.index);
-        else cancelPathEdit(d.layerId); // a click on a point: nothing to undo
+        else {
+          cancelPathEdit(d.layerId); // a click on a point: nothing to undo
+          // A click (no drag) on one of several selected points selects just it.
+          if (d.refs) setSelectedAnchors([{ subIdx: d.hit.subIdx, anchorIdx: d.hit.anchorIdx }]);
+        }
         markDirty();
         return;
       }
@@ -5749,6 +5923,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
       },
       join: () => {
+        // Editing points with points picked (v0.243.0): join those two ends.
+        const nt = activeNodeTarget();
+        const picked = nt ? liveAnchors(nt.spec) : [];
+        if (nt && picked.length) {
+          if (picked.length !== 2) return void flashNotice('Select two end points (Shift+click) to join them', 2400);
+          if (findLayerMeta(nt.id)?.locked) return void flashNotice('Layer is locked', 2000);
+          const r = joinAnchors(structuredClone(unwrap(nt.spec)) as PathSpec, picked[0], picked[1]);
+          if (!r.ok) return void flashNotice(r.reason, 2400);
+          updatePathObject(nt.id, nt.index, r.spec);
+          setSelectedAnchors([]);
+          markDirty();
+          return;
+        }
         const v = activeVector();
         const sel = [...selectedNow()].sort((a, b) => a - b);
         if (!v || !sel.length || sel.length > 2) return void flashNotice('Select one open path to close, or two to join', 2400);
@@ -5760,6 +5947,28 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         endGradientEdit();
         const added = replacePathObjects(v.id, sel, [r.spec], 'front');
         if (added) setVectorSelection(v.id, added);
+        markDirty();
+      },
+      toggleCut: () => {
+        if (cutModeLayer()) {
+          endCutMode();
+          markDirty();
+          return;
+        }
+        const v = activeVector();
+        if (!v) return void flashNotice('Cut works on a vector layer — pick one in Layers', 2400);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        if (toolState.tool !== 'vselect') setTool('vselect');
+        startCutMode(v.id);
+        flashNotice('Cut: click an outline to cut the path there · drag across closed shapes to cut them (Alt: straight) · Esc to finish', 3600);
+        markDirty();
+      },
+      average: (axis) => {
+        const nt = activeNodeTarget();
+        const picked = nt ? liveAnchors(nt.spec) : [];
+        if (!nt || picked.length < 2) return void flashNotice('Edit a shape’s points and select two or more of them (Shift+click, or drag a box) to average them', 3000);
+        if (findLayerMeta(nt.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        updatePathObject(nt.id, nt.index, averageAnchors(structuredClone(unwrap(nt.spec)) as PathSpec, picked, axis));
         markDirty();
       },
       newSymbol: () => {
@@ -6092,6 +6301,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (sel && (sel.layerId !== id || tool !== 'vselect')) clearVectorSelection();
           const iso = untrack(vectorIsolation);
           if (iso && (iso.layerId !== id || tool !== 'vselect')) exitIsolation();
+          const cl = untrack(cutModeLayer);
+          if (cl && (cl !== id || tool !== 'vselect')) endCutMode();
         },
         { defer: true },
       ),
@@ -6187,10 +6398,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     const drawVSelection = (ctx: CanvasRenderingContext2D) => {
       if (toolState.tool !== 'vselect') return;
-      if (vselMarquee) {
+      if (vselCut && vselCut.far) {
+        // The cut so far: a red line (straight with Alt), drawn over everything.
+        const c = vselCut;
+        const pts = (c.straight ? [c.pts[0], c.pts[c.pts.length - 1]] : c.pts).map((p) => documentToScreen(p, viewportState, viewSize(), docSize()));
+        ctx.save();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(235,60,60,0.95)';
+        ctx.beginPath();
+        pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.stroke();
+        ctx.restore();
+      }
+      const rect = vselMarquee ?? (vselAnchorBox?.moved ? vselAnchorBox : null);
+      if (rect) {
         // A rectangle in document space: four mapped corners, so it turns with
         // a rotated canvas.
-        const { from: f, to: t } = vselMarquee;
+        const { from: f, to: t } = rect;
         const quad = [
           { x: f.x, y: f.y },
           { x: t.x, y: f.y },
@@ -6228,7 +6452,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Mid-drag the store is a move behind: draw what the engine shows.
         const spec = vselNodeDrag?.preview ?? nt.spec;
         drawPathOutline(ctx, spec);
-        drawAnchors(ctx, spec);
+        drawAnchors(ctx, spec, new Set(liveAnchors(spec).map((r) => `${r.subIdx}:${r.anchorIdx}`)));
         return;
       }
       // Alt-drag: the originals stay put; show where they are.
@@ -6254,8 +6478,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.stroke();
       }
       ctx.restore();
-      // The selection's box, its eight handles and the rotate knob.
-      const box = vselMarquee ? null : vselBox();
+      // The selection's box, its eight handles and the rotate knob (not in
+      // Cut mode, where a press cuts rather than scales).
+      const box = vselMarquee || activeCut() ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
       const hp = handlePoints(box, VSEL_KNOB_PX / viewportState.scale);
@@ -7145,11 +7370,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     /** Anchors (white square = corner, blue = smooth) and handles of `spec`,
      *  on the overlay in screen space (Pen editing, Select Shape points). */
-    const drawAnchors = (ctx: CanvasRenderingContext2D, spec: PathSpec) => {
+    /** A path's anchors and handles; `selected` ("sub:anchor" keys) are
+     *  drawn larger with an orange ring (point editing's selection, v0.243.0). */
+    const drawAnchors = (ctx: CanvasRenderingContext2D, spec: PathSpec, selected?: ReadonlySet<string>) => {
       const v = viewSize();
       const doc = docSize();
       ctx.save();
-      for (const sub of spec.subpaths) {
+      spec.subpaths.forEach((sub, si) => {
         for (const a of sub.anchors) {
           const s = documentToScreen(a, viewportState, v, doc);
           const handle = (hx?: number, hy?: number) => {
@@ -7169,18 +7396,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           handle(a.inX, a.inY);
           handle(a.outX, a.outY);
         }
-        for (const a of sub.anchors) {
+        sub.anchors.forEach((a, ai) => {
           const s = documentToScreen(a, viewportState, v, doc);
-          const r = 3.5;
+          const on = !!selected?.has(`${si}:${ai}`);
+          const r = on ? 4.5 : 3.5;
           ctx.fillStyle = a.kind === 'smooth' ? 'rgba(80,160,255,1)' : 'rgba(255,255,255,0.95)';
-          ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = on ? 'rgba(255,140,30,1)' : 'rgba(0,0,0,0.55)';
+          ctx.lineWidth = on ? 2 : 1;
           ctx.beginPath();
           ctx.rect(s.x - r, s.y - r, 2 * r, 2 * r);
           ctx.fill();
           ctx.stroke();
-        }
-      }
+        });
+      });
       ctx.restore();
     };
     /** Shape Builder's pieces: thin outlines, the one under the pointer
@@ -8556,7 +8784,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             !(tool === 'move' && xform && overTransformHandle(toDocRaw(e.clientX, e.clientY))) &&
             // Alt on a Select Shape handle is "scale from the centre"; while
             // a shape's points are edited, Alt converts and adds points.
-            !(tool === 'vselect' && (overVselHandle(toDocRaw(e.clientX, e.clientY)) || activeNodeTarget() || activeGradTarget() || activeBuilder() || overVselShape(toDocRaw(e.clientX, e.clientY)))) &&
+            // In Cut mode Alt makes the cut straight.
+            !(tool === 'vselect' && (overVselHandle(toDocRaw(e.clientX, e.clientY)) || activeNodeTarget() || activeGradTarget() || activeBuilder() || activeCut() || overVselShape(toDocRaw(e.clientX, e.clientY)))) &&
             // Alt+drag on an artboard duplicates it (Illustrator).
             !(tool === 'artboard' && artboardAt(artboardList(), toDocRaw(e.clientX, e.clientY)))) ||
           tool === 'eyedropper'
@@ -8927,7 +9156,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
-        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselGradDrag || sbDrag) {
+        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           moveVSelect(e);
           return;
         }
@@ -9275,7 +9504,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
-        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselGradDrag || sbDrag) {
+        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           endVSelect();
           return;
         }
@@ -9428,8 +9657,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (artTool.active()) artTool.cancel();
         // A gesture took over mid-drag on the selection: put the shapes back.
-        if (vselMove || vselXform || vselMarquee || vselNodeDrag || vselGradDrag || sbDrag) {
+        if (vselMove || vselXform || vselMarquee || vselNodeDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           sbDrag = null;
+          vselCut = null;
+          vselAnchorBox = null;
           const id = vselMove?.layerId ?? vselXform?.layerId ?? vselNodeDrag?.layerId ?? vselGradDrag?.layerId;
           vselGradDrag = null;
           vselMove = null;
@@ -9959,6 +10190,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         case 'vector-compound':
           if (toolState.tool === 'vselect') vectorSelectionActions()?.makeCompound();
           break;
+        case 'vector-cut':
+          vectorSelectionActions()?.toggleCut();
+          break;
         case 'vector-join':
           if (toolState.tool === 'vselect') vectorSelectionActions()?.join();
           else flashNotice('Select open paths with Select Shape (A) to join them', 2400);
@@ -10309,6 +10543,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && toolState.tool === 'vselect' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
+        // Editing points with points picked (v0.243.0): delete those points.
+        const nt = activeNodeTarget();
+        const picked = nt ? liveAnchors(nt.spec) : [];
+        if (nt && picked.length) {
+          if (findLayerMeta(nt.id)?.locked) return void flashNotice('Layer is locked', 2000);
+          const next = deleteAnchors(structuredClone(unwrap(nt.spec)) as PathSpec, picked);
+          setSelectedAnchors([]);
+          if (next) updatePathObject(nt.id, nt.index, next);
+          else deleteVSelection(); // every point gone: the shape goes
+          markDirty();
+          return;
+        }
         deleteVSelection();
         return;
       }
@@ -10317,6 +10563,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (e.key === 'Enter' && toolState.tool === 'vselect' && !activeNodeTarget() && selectedNow().length === 1) {
         e.preventDefault();
         vectorSelectionActions()?.toggleNodes();
+        return;
+      }
+      if (e.key === 'Escape' && toolState.tool === 'vselect' && activeCut()) {
+        endCutMode();
+        markDirty();
         return;
       }
       if (e.key === 'Escape' && toolState.tool === 'vselect' && activeBuilder()) {

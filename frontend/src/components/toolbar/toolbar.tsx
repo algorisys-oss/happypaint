@@ -3,7 +3,7 @@ import BringToFront from 'lucide-solid/icons/bring-to-front';
 import SendToBack from 'lucide-solid/icons/send-to-back';
 import MoveUp from 'lucide-solid/icons/move-up';
 import MoveDown from 'lucide-solid/icons/move-down';
-import { gradientEditTarget, liveVectorSelection, nodeEditTarget, shapeBuilderLayer, vectorSelectionActions } from '../../state/vector-selection-store';
+import { cutModeLayer, gradientEditTarget, liveVectorSelection, nodeEditTarget, selectedAnchors, shapeBuilderLayer, vectorSelectionActions } from '../../state/vector-selection-store';
 import ShapesIcon from 'lucide-solid/icons/shapes';
 import { fillKindOf, type FillKind } from '../../engine/vector/gradient';
 import SplinePointer from 'lucide-solid/icons/spline-pointer';
@@ -384,6 +384,8 @@ const vselFillKind = (): FillKind => {
 };
 /** Is Shape Builder on for the active layer's selection? */
 const buildingShapes = (): boolean => shapeBuilderLayer() === documentState.activeLayerId && vselCount() >= 2;
+/** Cut mode (Scissors + Knife) is on for the active layer (v0.243.0). */
+const cutting = (): boolean => !!documentState.activeLayerId && cutModeLayer() === documentState.activeLayerId;
 /** Is a shape's gradient being aimed (Select Shape) on the active layer? */
 const aimingGradient = (): boolean => {
   const t = gradientEditTarget();
@@ -2387,6 +2389,8 @@ const Toolbar: Component<{
                   <span class="toolbar__label vector-target" classList={{ 'vector-target--vector': activeIsVector() }} data-testid="vselect-count">
                     {!activeIsVector()
                       ? 'Pick a vector layer'
+                      : cutting()
+                        ? 'Cut: click an outline · drag across shapes (Alt: straight) · Esc to finish'
                       : editingPoints()
                         ? 'Editing points'
                         : aimingGradient()
@@ -2425,7 +2429,40 @@ const Toolbar: Component<{
                         <option value="delete">Edit: Delete pt</option>
                         <option value="convert">Edit: Corner⇄Smooth</option>
                       </select>
+                      <Show when={selectedAnchors().length >= 2}>
+                        <select
+                          class="brush-panel__select"
+                          value=""
+                          title="Average — move the selected points to their mean position: level (one height), upright (one column), or onto one spot"
+                          aria-label="Average points"
+                          data-testid="vselect-average"
+                          onChange={(e) => {
+                            const axis = e.currentTarget.value as 'horizontal' | 'vertical' | 'both';
+                            e.currentTarget.value = '';
+                            if (axis) vectorSelectionActions()?.average(axis);
+                          }}
+                        >
+                          <option value="">Average…</option>
+                          <option value="horizontal">Level (horizontal)</option>
+                          <option value="vertical">Upright (vertical)</option>
+                          <option value="both">One spot (both)</option>
+                        </select>
+                      </Show>
                     </Show>
+                  </Show>
+                  <Show when={activeIsVector()}>
+                    <button
+                      class="button button--icon has-lock"
+                      classList={{ 'is-active': cutting() }}
+                      data-testid="vselect-cut"
+                      data-tip="Cut (C) — click a path's outline to cut it there (Scissors); drag across closed shapes to cut them into pieces (Knife; Alt+drag cuts straight). Works on the selection, or on every shape when nothing is selected. Esc to finish"
+                      aria-label="Cut paths"
+                      aria-pressed={cutting()}
+                      onClick={() => vectorSelectionActions()?.toggleCut()}
+                    >
+                      <Scissors size={ICON_SIZE} />
+                      <LockBadge feature="vector-path-ops" />
+                    </button>
                   </Show>
                   <Show when={vselCount() > 0}>
                     <button

@@ -1742,6 +1742,9 @@ const Docs: Component = () => {
               { k: 'Alt+click', v: 'On a point: switch it between corner and smooth. On the outline: add a point there, without changing the curve.' },
               { k: 'Ctrl/⌘+click a point', v: 'Delete it (a path keeps at least two points).' },
               { k: 'On a tablet', v: 'The Edit picker beside the button (Move, Add pt, Delete pt, Corner⇄Smooth) does the same with a plain tap.' },
+              { k: 'Select points', v: 'Click a point to select it, Shift+click to add or drop one, or drag a box around several (start on empty canvas). Selected points have an orange ring. Drag any selected point and they all move together; a click on one of them, without dragging, selects just it. Delete removes the selected points and keeps the outline going round them; a shape left with no points goes.' },
+              { k: 'Average…', v: 'With two or more points selected, the Average… menu moves them to their average position: Level (one height), Upright (one column), or One spot (all on the same point). Their handles move with them. Illustrator’s Object ▸ Path ▸ Average.' },
+              { k: 'Join end points', v: 'Select two end points of open paths in the shape (click, then Shift+click) and press Ctrl/⌘+Alt+J (or Path ▾ ▸ Join): the two ends of one path close it; ends of two paths connect into one, turning one around if needed. Ends that touch become a single point.' },
               { k: 'Finish', v: 'Esc, or a click away from the shape. Dragging the outline away from the points still moves the shape. Each change is one undo step.' },
             ]}
           />
@@ -1773,6 +1776,21 @@ const Docs: Component = () => {
               { k: 'Separate', v: 'Click one piece (no drag) to make it its own shape.' },
               { k: 'Delete', v: 'Alt+drag across pieces, or Alt+click one, to remove them.' },
               { k: 'Keep going', v: 'It stays on, working on the result, until Esc, the button again, or fewer than two shapes are left. Each drag is one undo step. Up to 8 shapes at a time.' },
+            ]}
+          />
+
+          <h3>Cut: Scissors and Knife</h3>
+          <p>
+            Press <kbd>C</kbd>, or the scissors button in the options bar, to
+            cut shapes. The mode stays on for as many cuts as you like, until{' '}
+            <kbd>Esc</kbd> or the button again. It cuts the selected shapes, or
+            every shape on the layer when nothing is selected.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Click an outline (Scissors)', v: 'Cuts the path exactly where you click — in the middle of a curve too, without moving it. A closed shape opens there (its start and end are the cut point); an open path becomes two paths. The pieces keep the look of the original.' },
+              { k: 'Drag across (Knife)', v: 'Drag a line across closed or filled shapes: each one the line crosses all the way is cut into separate shapes along it, each with the original’s fill and stroke. A drag that stops inside a shape leaves that shape alone. Hold Alt while dragging to cut in a straight line from where you pressed.' },
+              { k: 'Undo', v: 'Each click or drag is one undo step, however many shapes it cut.' },
             ]}
           />
 
@@ -2062,7 +2080,7 @@ const Docs: Component = () => {
             rows={[
               { k: 'Activate', v: 'Enter the email address you bought HappyPaint with and the licence key from your receipt (HP-XXXX-XXXX-XXXX-XXXX). Paste the key any way you like: spaces, dashes and lower case are tidied up for you. Activation needs the internet.' },
               { k: 'Working offline', v: 'Once activated, the licence keeps working without the internet. Whenever the device is online, HappyPaint confirms the licence in the background, about once a day. If it cannot reach the licence server for 30 days in a row, premium features pause until it can; your drawings are never affected.' },
-              { k: 'What needs a licence', v: 'The vector tools: new vector layers, Select Shape (and with it point editing, shape gradients, Pathfinder and Shape Builder, Offset Path and Outline Stroke, symbols, type on a path), vector shapes from the Shape tool, the Artboard tool and SVG import as vector shapes. A locked control shows a small lock; using it says what it needs, with a button to enter a licence.' },
+              { k: 'What needs a licence', v: 'The vector tools: new vector layers, Select Shape (and with it point editing, shape gradients, Pathfinder and Shape Builder, Offset Path, Outline Stroke, Simplify, Round Corners and Cut, symbols, type on a path), vector shapes from the Shape tool, the Artboard tool and SVG import as vector shapes. A locked control shows a small lock; using it says what it needs, with a button to enter a licence.' },
               { k: 'Free for everyone', v: 'Everything else: painting, every brush, layers (up to 10 in a drawing), text, the Pen tool, the Shape tool on paint layers, adjustments, and opening, saving and exporting — PNG, JPEG, TIFF, PSD, SVG and artboards. A drawing made with a licence opens, saves and exports without one, vector layers, artboards and all, and a drawing with more than 10 layers opens and saves as it is; only adding more layers is held back.' },
               { k: 'Check now', v: 'Confirms the licence with the server straight away, for example after a long time offline.' },
               { k: 'Remove from this device', v: 'Forgets the licence on this device (asks first) and frees its seat on the licence server, so you can activate the same key on another device. Each key has a set number of devices (seats); activating again on a device that already has the key does not use another. If the server cannot be reached when you remove it, the seat stays in use: write to support@algorisys.com to free it.' },

@@ -46,7 +46,7 @@ const copy = (a: PathAnchor): PathAnchor => ({ ...a });
 const near = (a: PathAnchor, b: PathAnchor) => Math.hypot(a.x - b.x, a.y - b.y) <= JOIN_SNAP;
 
 /** `a` then `b` as one anchor: a's in-handle, b's out-handle. */
-function mergeAnchors(a: PathAnchor, b: PathAnchor): PathAnchor {
+export function mergeAnchors(a: PathAnchor, b: PathAnchor): PathAnchor {
   const m: PathAnchor = { x: a.x, y: a.y, kind: 'corner' };
   if (a.inX !== undefined) {
     m.inX = a.inX;
@@ -61,7 +61,7 @@ function mergeAnchors(a: PathAnchor, b: PathAnchor): PathAnchor {
 
 /** The shape outside any symbol instance: its geometry is new. The id (a
  *  type-on-path link) stays, so text on the front path keeps following it. */
-function unlinkSymbol(spec: PathSpec): PathSpec {
+export function unlinkSymbol(spec: PathSpec): PathSpec {
   const { symbol: _link, ...rest } = spec;
   void _link;
   return rest;

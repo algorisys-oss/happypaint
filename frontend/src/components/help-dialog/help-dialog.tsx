@@ -295,6 +295,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Drag a point / handle', 'Reshape · Alt+drag a handle breaks a smooth point · Shift snaps a handle to 45°'],
       ['Alt+click a point · the outline', 'Corner ⇄ smooth · add a point there'],
       ['Ctrl/⌘+click a point', 'Delete it (tablet: the Edit picker does these with a tap)'],
+      ['Click · Shift+click · drag a box (editing points)', 'Select points (selected ones have an orange ring) · drag one to move them all · Delete removes them · Average… levels them, lines them up, or stacks them · Ctrl/⌘+Alt+J joins two selected end points'],
+      ['C · Cut button', 'Cut mode: click a path’s outline to cut it there (Scissors) · drag across closed shapes to cut them into pieces (Knife) · Alt+drag cuts in a straight line · works on the selected shapes, or on all when none are · Esc to finish'],
       ['Fill picker', 'None · Solid · Linear · Radial — a new gradient runs foreground → background across the shape'],
       ['Colours… (gradient fill)', 'Edit the shape’s gradient in the Colour panel: add stops (click the bar), drag stops and midpoints, presets, Reverse, Linear / Radial'],
       ['Aim gradient button', 'Drag on the canvas from start to end, or drag its ends (circle = start, square = end) · Shift snaps to 45° · Esc or a click to finish'],

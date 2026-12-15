@@ -21,6 +21,7 @@
  */
 
 import type { PathAnchor } from '../stroke/bezier-path';
+import { fitCubics } from './simplify';
 
 export type Pt = { x: number; y: number };
 
@@ -173,10 +174,14 @@ export function refitClosedRing(points: Pt[], options: RefitOptions = {}): PathA
     return smoothAnchors(thinClosed(points, maxTurnPerAnchorDeg), true);
   }
 
-  // Walk corner to corner. Each run keeps its two corner endpoints and is thinned in
-  // between; the corners themselves become anchors with one-sided handles, so the curve
-  // leaves them in the right direction without rounding the corner off.
-  const anchors: PathAnchor[] = [];
+  // Walk corner to corner. A run with no turn is a straight edge: its two
+  // corners, no handles (or the straight cut the knife just made would bow).
+  // A curved run is fitted with Schneider's least squares (`fitCubics`,
+  // v0.243.0) from tangents that match the arc at both ends. The old fit
+  // pointed each corner's handle along the chord to the next kept point, so
+  // a knifed circle's arcs sagged 2.7 px at r = 50 (Pathfinder, Divide and
+  // Shape Builder too); this keeps them within REFIT_TOL of the outline.
+  const runs: { anchors: PathAnchor[]; endIn: Pt | null }[] = [];
   for (let c = 0; c < cornerIdx.length; c++) {
     const start = cornerIdx[c];
     const end = cornerIdx[(c + 1) % cornerIdx.length];
@@ -187,25 +192,68 @@ export function refitClosedRing(points: Pt[], options: RefitOptions = {}): PathA
       if (((i % n) + n) % n === ((end % n) + n) % n) break;
       if (run.length > n) break; // guard: only one corner, wrapped the whole way
     }
-
-    const thinned = thinRun(run, maxTurnPerAnchorDeg);
-    const runAnchors = smoothAnchors(thinned, false);
-    // The run's endpoints ARE corners, so drop the handle that would round them off and
-    // mark them corner. The last one is the next run's first, so it is emitted there.
-    runAnchors[0].kind = 'corner';
-    delete runAnchors[0].inX; delete runAnchors[0].inY;
-    const last = runAnchors[runAnchors.length - 1];
-    last.kind = 'corner';
-    delete last.outX; delete last.outY;
-    // A two-point run is a straight edge between corners: no handles at all, or the
-    // straight cut the knife just made would bow.
-    if (runAnchors.length === 2) {
-      delete runAnchors[0].outX; delete runAnchors[0].outY;
-      delete last.inX; delete last.inY;
+    runs.push(fitRun(run, maxTurnPerAnchorDeg));
+  }
+  const anchors: PathAnchor[] = [];
+  for (let c = 0; c < runs.length; c++) {
+    const prev = runs[(c - 1 + runs.length) % runs.length];
+    const first = runs[c].anchors[0];
+    if (prev.endIn) {
+      first.inX = prev.endIn.x;
+      first.inY = prev.endIn.y;
     }
-    anchors.push(...runAnchors.slice(0, -1));
+    anchors.push(...runs[c].anchors);
   }
   return anchors;
+}
+
+/** How far a refitted curve may stray from the flattened ring, in px. */
+const REFIT_TOL = 0.2;
+
+/**
+ * The unit tangent at `p0` of the smooth curve the polyline p0 → p1 → p2
+ * samples: the first chord turned back by half the turn at p1 (on a circle the
+ * chord bisects the arc, so the tangent leads it by exactly that much).
+ */
+function endTangent(p0: Pt, p1: Pt, p2: Pt): Pt {
+  const a = sub(p1, p0);
+  const b = sub(p2, p1);
+  const la = len(a);
+  if (la < 1e-12) return { x: 0, y: 0 };
+  const lb = len(b);
+  const phi = lb < 1e-12 ? 0 : Math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y);
+  const c = Math.cos(-phi / 2);
+  const s = Math.sin(-phi / 2);
+  return { x: (a.x * c - a.y * s) / la, y: (a.x * s + a.y * c) / la };
+}
+
+/**
+ * One corner-to-corner run as anchors: the first (a corner, out-handle only)
+ * and the interior ones, without the closing corner; `endIn` is the
+ * in-handle the closing corner takes (null for a straight edge).
+ */
+function fitRun(run: Pt[], maxTurn: number): { anchors: PathAnchor[]; endIn: Pt | null } {
+  const m = run.length;
+  const thinned = thinRun(run, maxTurn);
+  if (thinned.length === 2 || m < 3) return { anchors: [{ x: run[0].x, y: run[0].y, kind: 'corner' }], endIn: null };
+  const t1 = endTangent(run[0], run[1], run[2]);
+  const t2 = endTangent(run[m - 1], run[m - 2], run[m - 3]);
+  const cubics = fitCubics(run, REFIT_TOL, t1, t2);
+  const anchors: PathAnchor[] = [];
+  for (let k = 0; k < cubics.length; k++) {
+    const [p0, p1] = cubics[k];
+    const a: PathAnchor = { x: p0.x, y: p0.y, kind: k === 0 ? 'corner' : 'smooth' };
+    if (k > 0) {
+      const q2 = cubics[k - 1][2];
+      a.inX = q2.x - p0.x;
+      a.inY = q2.y - p0.y;
+    }
+    a.outX = p1.x - p0.x;
+    a.outY = p1.y - p0.y;
+    anchors.push(a);
+  }
+  const last = cubics[cubics.length - 1];
+  return { anchors, endIn: { x: last[2].x - last[3].x, y: last[2].y - last[3].y } };
 }
 
 /**

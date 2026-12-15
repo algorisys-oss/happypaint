@@ -402,7 +402,26 @@ export function closestSegment(
       if (!best || d < best.dist) best = { seg: s, t, dist: d };
     }
   }
-  return best && best.dist <= tol ? best : null;
+  if (!best || best.dist > tol) return null;
+  // Refine inside the best sample's cell (golden section): the samples alone
+  // put an inserted point up to 1/48 of a segment from the click (v0.243.0).
+  const [p0, p1, p2, p3] = segmentControls(A[best.seg], A[(best.seg + 1) % n]);
+  const distAt = (t: number) => {
+    const p = cubicAt(p0, p1, p2, p3, t);
+    return Math.hypot(p.x - x, p.y - y);
+  };
+  const g = (Math.sqrt(5) - 1) / 2;
+  let lo = Math.max(0, best.t - 1 / N);
+  let hi = Math.min(1, best.t + 1 / N);
+  for (let i = 0; i < 30 && hi - lo > 1e-9; i++) {
+    const c = hi - g * (hi - lo);
+    const d = lo + g * (hi - lo);
+    if (distAt(c) < distAt(d)) hi = d;
+    else lo = c;
+  }
+  const t = (lo + hi) / 2;
+  const dist = distAt(t);
+  return dist < best.dist ? { seg: best.seg, t, dist } : best;
 }
 
 /** Insert an anchor on segment `seg` at parameter `t`, preserving the curve via
@@ -419,7 +438,12 @@ export function insertAnchorAtSegment(sub: Subpath, seg: number, t: number): Sub
   });
   let na: PathAnchor;
   if (!segmentIsCurved(a, b)) {
-    const m = lerp(a.x, a.y, b.x, b.y);
+    // `t` is a parameter of the segment's cubic (closestSegment's), and a
+    // straight segment's cubic has its handles collapsed onto the ends, so
+    // it is at 3t² − 2t³ of the way along, not t (v0.243.0: an Alt+click
+    // a third of the way along added the point a quarter further on).
+    const u = t * t * (3 - 2 * t);
+    const m = { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
     na = { x: m.x, y: m.y, kind: 'corner' };
   } else {
     const [p0, p1, p2, p3] = segmentControls(a, b);
