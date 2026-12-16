@@ -1,3 +1,4 @@
+import { geometryOf } from './live-corners';
 import { linearStops, periodicStops } from './gradient';
 import {
   segmentControls,
@@ -247,7 +248,7 @@ export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], 
       ctx.save();
       for (const c of chain) {
         ctx.beginPath();
-        traceSubpaths(ctx, c.subpaths.filter((sp) => sp.closed && sp.anchors.length >= 3));
+        traceSubpaths(ctx, geometryOf(c).filter((sp) => sp.closed && sp.anchors.length >= 3));
         ctx.clip(c.fillRule ?? 'evenodd');
       }
       drawVectorSpecs(ctx, [spec], parts);
@@ -255,7 +256,7 @@ export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], 
       continue;
     }
     if (parts === 'all' && spec.fill && spec.fill.opacity > 0) {
-      const closed = spec.subpaths.filter((s) => s.closed && s.anchors.length >= 3);
+      const closed = geometryOf(spec).filter((s) => s.closed && s.anchors.length >= 3);
       if (closed.length) {
         ctx.beginPath();
         traceSubpaths(ctx, closed);
@@ -270,7 +271,7 @@ export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], 
     const s = spec.stroke;
     if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0) {
       ctx.beginPath();
-      traceSubpaths(ctx, spec.subpaths);
+      traceSubpaths(ctx, geometryOf(spec));
       applyStrokeStyle(ctx, s, parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(s.color, s.opacity));
       ctx.stroke();
     }

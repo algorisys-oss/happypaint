@@ -1,3 +1,4 @@
+import { geometryOf } from './live-corners';
 import type { PathSpec, Pt } from '../stroke/bezier-path';
 import { clipMultiPolys, multiPolyToSubpaths, specArea, subpathPoints, type MultiPoly, type Ring } from './pathfinder';
 
@@ -220,7 +221,7 @@ export function offsetSpec(spec: PathSpec, d: number): { spec: PathSpec | null; 
   if (!area.length) {
     // An open path: only outward, as the shape running d round it.
     if (d < 0) return { spec: null, failed: false };
-    result = sweep(spec.subpaths.map(subpathPoints), d, 'round');
+    result = sweep(geometryOf(spec).map(subpathPoints), d, 'round');
   } else {
     const band = sweep(outlineOf(area), Math.abs(d), 'round');
     if (!band) return { spec: null, failed: true };
@@ -252,7 +253,7 @@ export function outlineStrokeSpecs(spec: PathSpec): { specs: PathSpec[]; failed:
   const s = spec.stroke;
   if (!s || !(s.size > 0)) return { specs: [], failed: false };
   const plain = s.kind === 'plain';
-  const solid = spec.subpaths.map(subpathPoints);
+  const solid = geometryOf(spec).map(subpathPoints);
   const valid = plain && s.dash && s.dash.length && s.dash.every((d) => Number.isFinite(d) && d >= 0) && s.dash.some((d) => d > 0);
   const lines = valid ? dashLines(solid, s.dash!) : solid;
   const cap = plain ? (s.cap ?? 'round') : 'round';

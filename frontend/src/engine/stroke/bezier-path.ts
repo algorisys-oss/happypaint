@@ -1,4 +1,7 @@
 import type { SymbolLink } from '../vector/symbols';
+// Live corners (v0.247.0): bounds and area contours use the rounded outline.
+// A cycle (live-corners → round-corners → here) used only at call time.
+import { geometryOf } from '../vector/live-corners';
 /**
  * bezier-path — pure cubic-bezier path geometry for the Pen / Path tool
  * (vector "object" layer kind #2, after Text). Phase 1: framework-agnostic
@@ -20,6 +23,7 @@ export interface Pt {
 }
 
 /** One editable anchor (cf. yappy `PathAnchor`, types.ts:45-53). */
+
 export interface PathAnchor {
   x: number;
   y: number;
@@ -30,6 +34,10 @@ export interface PathAnchor {
   outX?: number;
   outY?: number;
   kind: 'corner' | 'smooth';
+  /** Live corner (v0.247.0, engine/vector/live-corners.ts): this corner is
+   *  drawn rounded with this radius (document px). The point itself stays
+   *  sharp; absent = a sharp corner. */
+  radius?: number;
 }
 
 /** One subpath — an ordered anchor list + a closed flag (islands/holes). */
@@ -481,7 +489,7 @@ export function pathSpecsBounds(specs: PathSpec[]): { x: number; y: number; widt
   let maxY = -Infinity;
   for (const spec of specs) {
     const pad = spec.stroke ? spec.stroke.size / 2 : 0;
-    for (const sub of spec.subpaths) {
+    for (const sub of geometryOf(spec)) {
       for (const p of flattenSubpath(sub, 4)) {
         minX = Math.min(minX, p.x - pad);
         minY = Math.min(minY, p.y - pad);
@@ -522,6 +530,8 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     anchors: sub.anchors.map((a) => {
       const p = lin(a.x, a.y);
       const out: PathAnchor = { x: p.x + m.e, y: p.y + m.f, kind: a.kind };
+      // A live corner scales with the shape, as the stroke width does.
+      if (a.radius !== undefined) out.radius = a.radius * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
       if (a.inX !== undefined || a.inY !== undefined) {
         const h = lin(a.inX ?? 0, a.inY ?? 0);
         out.inX = h.x;
@@ -595,7 +605,7 @@ export function composeAffine(m: Affine, t: Affine): Affine {
 export function pathAreaContours(specs: PathSpec[]): Pt[][] {
   const out: Pt[][] = [];
   for (const spec of specs) {
-    for (const sub of spec.subpaths) {
+    for (const sub of geometryOf(spec)) {
       if (sub.anchors.length < 2) continue;
       const poly = flattenSubpath({ ...sub, closed: true }, 2);
       if (poly.length >= 3) out.push(poly);

@@ -1,3 +1,4 @@
+import { bakeCorners } from './live-corners';
 import { cubicAt, segmentControls, type PathAnchor, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
 import { unlinkSymbol } from './join';
 import { clipMultiPolys, multiPolyToSubpaths, specArea, styled, type MultiPoly, type Ring } from './pathfinder';
@@ -41,6 +42,7 @@ const PHI = (Math.sqrt(5) - 1) / 2;
  * under the pointer rather than on the nearest 1/24th of a segment.
  */
 export function locateOnSpec(spec: PathSpec, p: Pt, tol: number): PathLocation | null {
+  spec = bakeCorners(spec); // cut the outline as drawn (live corners, v0.247.0)
   let best: PathLocation | null = null;
   spec.subpaths.forEach((sp, s) => {
     const A = sp.anchors;
@@ -164,6 +166,7 @@ function splitAt(anchors: readonly PathAnchor[], seg: number, t: number): { A: P
  * keeps the id.
  */
 export function cutSpecAt(spec: PathSpec, loc: Pick<PathLocation, 'sub' | 'seg' | 't'>): PathSpec[] | null {
+  spec = bakeCorners(spec); // cut the outline as drawn (live corners, v0.247.0)
   const sp = spec.subpaths[loc.sub];
   if (!sp || sp.anchors.length < 2) return null;
   const { A, k } = splitAt(sp.anchors, loc.seg, loc.t);
@@ -306,6 +309,7 @@ export function knifeable(spec: PathSpec): boolean {
  * object with the shape's style.
  */
 export function knifeSpec(spec: PathSpec, cut: readonly Pt[]): PathSpec[] | null {
+  spec = bakeCorners(spec); // cut the outline as drawn (live corners, v0.247.0)
   if (cut.length < 2 || !knifeable(spec)) return null;
   const areaMp = specArea(spec);
   if (!areaMp.length || !boxesMeet(areaMp, cut)) return null;

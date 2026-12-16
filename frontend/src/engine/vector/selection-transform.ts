@@ -1,3 +1,4 @@
+import { geometryOf } from './live-corners';
 import { flattenSubpath, type Affine, type PathSpec, type Pt } from '../stroke/bezier-path';
 
 /**
@@ -25,7 +26,7 @@ export function geometryBox(specs: readonly PathSpec[]): Box | null {
   let x1 = -Infinity;
   let y1 = -Infinity;
   for (const s of specs) {
-    for (const sub of s.subpaths) {
+    for (const sub of geometryOf(s)) {
       for (const p of flattenSubpath(sub, 2)) {
         if (p.x < x0) x0 = p.x;
         if (p.y < y0) y0 = p.y;

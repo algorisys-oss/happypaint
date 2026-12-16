@@ -255,6 +255,11 @@ export interface VectorSelectionActions {
   recolorPreview(map: ReadonlyMap<string, [number, number, number]>): void;
   /** OK (one undo step) or Cancel (the shapes as they were). */
   recolorEnd(commit: boolean): void;
+  /** Live corners (v0.247.0): the radius of the corners the Corner field
+   *  acts on (null value = mixed), or null when there are none. */
+  cornerRadius(): { value: number | null; count: number } | null;
+  /** Set those corners' radius (doc px; 0 = sharp), one undo step. */
+  setCornerRadius(radius: number): void;
   /** Type on a path: a new text object that follows the selected shape's outline. */
   typeOnPath(): void;
   /** Move shapes by index (the Align panel), one undo step; false if none moved. */
@@ -291,6 +296,7 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   simplify: 'vector-path-ops',
   roundCorners: 'vector-path-ops',
   toggleCut: 'vector-path-ops',
+  setCornerRadius: 'vector-path-ops',
   newSymbol: 'vector-symbols',
   redefineSymbol: 'vector-symbols',
   breakSymbolLink: 'vector-symbols',

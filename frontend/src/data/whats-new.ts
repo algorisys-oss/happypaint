@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.247.0',
+    date: '2026-12-16',
+    title: 'Live corners',
+    items: [
+      'Round a shape’s corners with the Corner field in Select Shape’s options — and change it again, or set 0, any time.',
+      'Editing points? Drag the little dot inside a corner to round just that one.',
+      'The points stay where they were, so moving a rounded corner keeps it round.',
+    ],
+  },
+  {
     version: '0.246.0',
     date: '2026-12-16',
     title: 'Recolour Artwork',

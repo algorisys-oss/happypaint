@@ -1,3 +1,4 @@
+import { bakeCorners } from './live-corners';
 import type { PathAnchor, PathSpec, Pt, Subpath } from '../stroke/bezier-path';
 import { cubicAt, segmentControls, segmentIsCurved, segmentLength } from '../stroke/bezier-path';
 
@@ -349,6 +350,7 @@ export function simplifySubpath(sp: Subpath, tolerance: number): Subpath {
 
 /** Simplify a shape: every subpath, style untouched. Same object if nothing changed. */
 export function simplifySpec(spec: PathSpec, tolerance: number): PathSpec {
+  spec = bakeCorners(spec); // live corners become real points first (v0.247.0)
   let changed = false;
   const subpaths = spec.subpaths.map((sp) => {
     const s = simplifySubpath(sp, tolerance);

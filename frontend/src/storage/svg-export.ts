@@ -1,3 +1,4 @@
+import { geometryOf } from '../engine/vector/live-corners';
 import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
 import { clipLookup } from '../engine/vector/vector-paths';
@@ -120,10 +121,12 @@ export function gradientElement(id: string, g: PathGradient): string {
  * id; without it a gradient fill goes out as its first colour.
  */
 export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) => string): string {
-  const d = subpathsToSvgD(spec.subpaths);
+  // Live corners go out as the rounded outline (SVG has no per-corner radius).
+  const geom = geometryOf(spec);
+  const d = subpathsToSvgD(geom);
   if (!d) return '';
   const a: string[] = [`d="${d}"`];
-  const closed = spec.subpaths.some((s) => s.closed && s.anchors.length >= 3);
+  const closed = geom.some((s) => s.closed && s.anchors.length >= 3);
   if (spec.fill && spec.fill.opacity > 0 && closed) {
     const g = spec.fill.gradient;
     a.push(g && defineGradient ? `fill="url(#${defineGradient(g)})"` : `fill="${hexColor(spec.fill.color)}"`, `fill-rule="${spec.fillRule ?? 'evenodd'}"`);

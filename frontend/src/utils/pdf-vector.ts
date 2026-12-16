@@ -1,3 +1,4 @@
+import { geometryOf } from '../engine/vector/live-corners';
 import type { GradientStop, PathGradient, PathSpec } from '../engine/stroke/bezier-path';
 import { segmentControls } from '../engine/stroke/bezier-path';
 import { linearStops, periodicStops } from '../engine/vector/gradient';
@@ -235,7 +236,7 @@ class PageWriter {
 
   pathOps(spec: PathSpec, closedOnly: boolean): string {
     const ops: string[] = [];
-    for (const sub of spec.subpaths) {
+    for (const sub of geometryOf(spec)) {
       const a = sub.anchors;
       if (!a.length || (closedOnly && (!sub.closed || a.length < 3))) continue;
       ops.push(`${this.pt(a[0].x, a[0].y)} m`);

@@ -1,6 +1,7 @@
 import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
 import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
+import { geometryOf } from './vector/live-corners';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -5943,7 +5944,7 @@ export class PaintEngine {
     chain.forEach((c, k) => {
       ctx.globalCompositeOperation = k === 0 ? 'source-over' : 'destination-in';
       ctx.beginPath();
-      traceSubpaths(ctx as unknown as VectorContext, c.subpaths.filter((sp) => sp.closed && sp.anchors.length >= 3));
+      traceSubpaths(ctx as unknown as VectorContext, geometryOf(c).filter((sp) => sp.closed && sp.anchors.length >= 3));
       ctx.fillStyle = '#ffffff';
       ctx.fill(c.fillRule ?? 'evenodd');
     });
@@ -6020,7 +6021,7 @@ export class PaintEngine {
      */
     const batched = s.opacity >= 1 && spec.subpaths.length > 1;
     if (batched) this.clearStrokeBuffer();
-    for (const sub of spec.subpaths) {
+    for (const sub of geometryOf(spec)) {
       const poly = flattenSubpath(sub, 2);
       if (poly.length < 2) continue;
       if (!batched) this.clearStrokeBuffer();
@@ -6053,7 +6054,7 @@ export class PaintEngine {
     const { width: w, height: h } = this.doc;
     // Flatten every closed subpath to a polyline contour (open subpaths can't fill).
     const contours: { x: number; y: number }[][] = [];
-    for (const sub of spec.subpaths) {
+    for (const sub of geometryOf(spec)) {
       if (!sub.closed || sub.anchors.length < 3) continue;
       const poly = flattenSubpath(sub, 2);
       if (poly.length >= 3) contours.push(poly);

@@ -17,6 +17,7 @@ import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntrie
 import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
 import { setGlobalSwatchesView } from '../../state/swatch-store';
 import { collectColors, remapColors } from '../../engine/vector/recolor-artwork';
+import { allCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
 import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName, recolorLinked, sameColor, type GlobalSwatch } from '../../engine/vector/global-swatches';
 import { objectsInRect } from '../../engine/vector/object-ops';
 import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItems, unitGroupOf, type VectorNode } from '../../engine/vector/vector-tree';
@@ -4990,6 +4991,35 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     /** Handle grab radius and knob distance, in screen px. */
     const VSEL_HANDLE_PX = 8;
+    // ── Live corners (v0.247.0; engine/vector/live-corners.ts) ──
+    /** How far into a sharp corner its widget sits, screen px. */
+    const CORNER_WIDGET_PX = 16;
+    /** Each roundable corner of `spec` with its widget's place (doc px). */
+    const cornerWidgets = (spec: PathSpec) => {
+      const out: { subIdx: number; anchorIdx: number; info: CornerInfo; at: Pt; r: number }[] = [];
+      const min = CORNER_WIDGET_PX / viewportState.scale;
+      spec.subpaths.forEach((sp, si) => sp.anchors.forEach((a, ai) => {
+        const info = cornerInfo(sp, ai);
+        if (!info) return;
+        const r = a.radius ?? 0;
+        const d = Math.max(min, centreDistance(r, info.alpha));
+        out.push({ subIdx: si, anchorIdx: ai, info, at: { x: a.x + info.inward.x * d, y: a.y + info.inward.y * d }, r });
+      }));
+      return out;
+    };
+    /** A corner-widget drag: the corners it sets, from where it was grabbed. */
+    let vselCornerDrag: {
+      layerId: string;
+      index: number;
+      base: PathSpec;
+      refs: AnchorRef[];
+      anchor: Pt;
+      info: CornerInfo;
+      /** Centre distance at the press, and the pointer's distance then. */
+      d0: number;
+      p0: number;
+      preview: PathSpec | null;
+    } | null = null;
     const VSEL_KNOB_PX = 26;
     /** Is `p` on one of the selection's handles? */
     const overVselHandle = (p: Pt): boolean => {
@@ -5175,6 +5205,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           markDirty();
           return;
         }
+        // A corner widget (live corners): drag it into the corner to round it.
+        if (!node) {
+          const w = cornerWidgets(spec).find((c) => Math.hypot(c.at.x - at.x, c.at.y - at.y) <= r);
+          if (w) {
+            if (!requireFeature('vector-path-ops')) return;
+            const a = spec.subpaths[w.subIdx].anchors[w.anchorIdx];
+            const sel = liveAnchors(spec);
+            const mine = sel.some((q) => q.subIdx === w.subIdx && q.anchorIdx === w.anchorIdx);
+            // Its selected points round together; otherwise just this corner.
+            const refs = mine && sel.length > 1 ? sel : [{ subIdx: w.subIdx, anchorIdx: w.anchorIdx }];
+            const p0 = (at.x - a.x) * w.info.inward.x + (at.y - a.y) * w.info.inward.y;
+            beginPathEdit(nt.id);
+            vselCornerDrag = { layerId: nt.id, index: nt.index, base: spec, refs, anchor: { x: a.x, y: a.y }, info: w.info, d0: centreDistance(w.r, w.info.alpha), p0, preview: null };
+            markDirty();
+            return;
+          }
+        }
         if (node) {
           let refs: AnchorRef[] | undefined;
           if (node.target === 'anchor') {
@@ -5345,6 +5392,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (e.shiftKey || touchConstrain) ({ x: dx, y: dy } = constrainHandleVec(dx, dy));
         d.preview = moveAnchors(d.base, refs, dx, dy);
         previewPathObject(d.layerId, d.index, d.preview);
+        markDirty();
+        return;
+      }
+      if (vselCornerDrag) {
+        const c = vselCornerDrag;
+        const p = toDocRaw(e.clientX, e.clientY);
+        const along = (p.x - c.anchor.x) * c.info.inward.x + (p.y - c.anchor.y) * c.info.inward.y;
+        const r = radiusAtDistance(Math.max(0, c.d0 + (along - c.p0)), c.info.alpha);
+        // Below half a pixel on screen it is no rounding at all.
+        const radius = r * viewportState.scale < 0.5 ? 0 : Math.round(r * 10) / 10;
+        c.preview = setCornerRadius(c.base, c.refs, radius);
+        previewPathObject(c.layerId, c.index, c.preview);
+        flashNotice(`Corner radius ${radius ? `${radius} px` : 'none'}`, 900);
         markDirty();
         return;
       }
@@ -5579,6 +5639,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (vselCornerDrag) {
+        const c = vselCornerDrag;
+        vselCornerDrag = null;
+        if (c.preview && c.preview !== c.base) commitPathEdit(c.layerId, c.index);
+        else cancelPathEdit(c.layerId);
+        markDirty();
+        return;
+      }
       if (vselNodeDrag) {
         const d = vselNodeDrag;
         vselNodeDrag = null;
@@ -5722,6 +5790,50 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       commitPathEdit(v.id, sel);
       markDirty();
       return true;
+    };
+    /** Change objects `indices` of the active layer in one undo step. */
+    const editVSelectionAt = (indices: number[], edit: (spec: PathSpec, index: number) => PathSpec): boolean => {
+      const v = activeVector();
+      if (!v || !indices.length || findLayerMeta(v.id)?.locked) return false;
+      const next = new Map<number, PathSpec>();
+      for (const i of indices) {
+        const base = structuredClone(unwrap(v.paths[i]));
+        const out = edit(base, i);
+        if (out !== base) next.set(i, out);
+      }
+      if (!next.size) return false;
+      beginPathEdit(v.id);
+      previewPathObjects(v.id, next);
+      commitPathEdit(v.id, [...next.keys()]);
+      markDirty();
+      return true;
+    };
+    /**
+     * The corners the Corner field acts on: the selected points while editing
+     * points (all the shape's corners when none is selected), else every corner
+     * of every selected shape. Null when there is none.
+     */
+    const cornerTargets = (): { items: { index: number; spec: PathSpec; refs: AnchorRef[] }[]; count: number } | null => {
+      const v = activeVector();
+      if (!v) return null;
+      const nt = activeNodeTarget();
+      const items: { index: number; spec: PathSpec; refs: AnchorRef[] }[] = [];
+      if (nt && nt.id === v.id) {
+        const spec = v.paths[nt.index];
+        if (!spec) return null;
+        const corners = allCorners(spec);
+        const sel = liveAnchors(spec).filter((r) => corners.some((c) => c.subIdx === r.subIdx && c.anchorIdx === r.anchorIdx));
+        const refs = sel.length ? sel : corners;
+        if (refs.length) items.push({ index: nt.index, spec, refs });
+      } else {
+        for (const i of selectedNow()) {
+          const spec = v.paths[i];
+          const refs = spec ? allCorners(spec) : [];
+          if (refs.length) items.push({ index: i, spec, refs });
+        }
+      }
+      const count = items.reduce((n, it) => n + it.refs.length, 0);
+      return count ? { items, count } : null;
     };
     // The options bar edits the selection while the Select Shape tool is on.
     registerStyleEditor((style, patch) => {
@@ -6256,6 +6368,28 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         else cancelPathEdit(r.layerId);
         markDirty();
       },
+      // ── Live corners (v0.247.0) ──
+      cornerRadius: () => {
+        const t = cornerTargets();
+        if (!t) return null;
+        let r: number | null | undefined;
+        for (const { spec, refs } of t.items) {
+          for (const ref of refs) {
+            const v = spec.subpaths[ref.subIdx]?.anchors[ref.anchorIdx]?.radius ?? 0;
+            if (r === undefined) r = v;
+            else if (Math.abs(r! - v) > 1e-6) return { value: null, count: t.count };
+          }
+        }
+        return { value: r ?? 0, count: t.count };
+      },
+      setCornerRadius: (radius) => {
+        const t = cornerTargets();
+        const v = activeVector();
+        if (!t || !v) return void flashNotice('Select shapes with corners, or corner points while editing points', 2400);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 1800);
+        const byIndex = new Map(t.items.map((it) => [it.index, it.refs]));
+        editVSelectionAt([...byIndex.keys()], (spec, i) => setCornerRadius(spec, byIndex.get(i)!, radius));
+      },
       selectSwatchUsers: (id) => {
         const lib = engine.globalSwatches();
         const v = activeVector();
@@ -6272,7 +6406,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const v = activeVector();
         const sel = selectedNow();
         if (!v || sel.length !== 1) return void flashNotice('Select one shape to put type on', 2000);
-        const sub = v.paths[sel[0]].subpaths.find((s) => s.anchors.length >= 2);
+        const sub = geometryOf(v.paths[sel[0]]).find((s) => s.anchors.length >= 2);
         if (!sub) return void flashNotice('That shape has no path to follow', 2000);
         // The text's anchor is the path's first point; the path is stored
         // relative to it, in ems (engine/text/text-on-path.ts).
@@ -6641,9 +6775,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const nt = activeNodeTarget();
       if (nt) {
         // Mid-drag the store is a move behind: draw what the engine shows.
-        const spec = vselNodeDrag?.preview ?? nt.spec;
+        const spec = vselNodeDrag?.preview ?? vselCornerDrag?.preview ?? nt.spec;
         drawPathOutline(ctx, spec);
         drawAnchors(ctx, spec, new Set(liveAnchors(spec).map((r) => `${r.subIdx}:${r.anchorIdx}`)));
+        drawCornerWidgets(ctx, spec);
         return;
       }
       // Alt-drag: the originals stay put; show where they are.
@@ -7042,7 +7177,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             target = crypto.randomUUID();
             engine.addLayer(target);
           }
-          strokeSubpathsOnto(target, cur.specs.flatMap((sp) => sp.subpaths), tool, simulate);
+          strokeSubpathsOnto(target, cur.specs.flatMap((sp) => geometryOf(sp)), tool, simulate);
           engine.setActiveLayer(cur.id);
         });
         markDirty();
@@ -7547,7 +7682,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.lineWidth = width;
         ctx.strokeStyle = colour;
         for (const spec of bare) {
-          for (const sub of spec.subpaths) {
+          for (const sub of geometryOf(spec)) {
             const poly = flattenSubpath(sub, 2);
             if (poly.length < 2) continue;
             ctx.beginPath();
@@ -7568,6 +7703,28 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      *  on the overlay in screen space (Pen editing, Select Shape points). */
     /** A path's anchors and handles; `selected` ("sub:anchor" keys) are
      *  drawn larger with an orange ring (point editing's selection, v0.243.0). */
+    /** Live-corner widgets: a ring inside each corner, filled when rounded. */
+    const drawCornerWidgets = (ctx: CanvasRenderingContext2D, spec: PathSpec) => {
+      const v = viewSize();
+      const doc = docSize();
+      ctx.save();
+      for (const w of cornerWidgets(spec)) {
+        const s = documentToScreen(w.at, viewportState, v, doc);
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 4, 0, Math.PI * 2);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.stroke();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = 'rgba(80,160,255,1)';
+        ctx.stroke();
+        if (w.r > 0) {
+          ctx.fillStyle = 'rgba(80,160,255,0.9)';
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    };
     const drawAnchors = (ctx: CanvasRenderingContext2D, spec: PathSpec, selected?: ReadonlySet<string>) => {
       const v = viewSize();
       const doc = docSize();
@@ -7692,7 +7849,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.save();
       ctx.lineWidth = 1;
       ctx.strokeStyle = 'rgba(80,160,255,0.95)';
-      for (const sub of spec.subpaths) {
+      for (const sub of geometryOf(spec)) {
         const pts = flattenSubpath(sub, 2 / Math.max(viewportState.scale, 0.01)).map((p) => documentToScreen(p, viewportState, v, doc));
         if (pts.length < 2) continue;
         ctx.beginPath();
@@ -9352,7 +9509,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
-        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselCornerDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           moveVSelect(e);
           return;
         }
@@ -9700,7 +9857,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
-        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselCornerDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           endVSelect();
           return;
         }
@@ -9853,11 +10010,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (artTool.active()) artTool.cancel();
         // A gesture took over mid-drag on the selection: put the shapes back.
-        if (vselMove || vselXform || vselMarquee || vselNodeDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselXform || vselMarquee || vselNodeDrag || vselCornerDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           sbDrag = null;
           vselCut = null;
           vselAnchorBox = null;
-          const id = vselMove?.layerId ?? vselXform?.layerId ?? vselNodeDrag?.layerId ?? vselGradDrag?.layerId;
+          const id = vselMove?.layerId ?? vselXform?.layerId ?? vselNodeDrag?.layerId ?? vselCornerDrag?.layerId ?? vselGradDrag?.layerId;
+          vselCornerDrag = null;
           vselGradDrag = null;
           vselMove = null;
           vselLive = null;

@@ -1,6 +1,7 @@
 import type { PathAnchor, PathSpec, Pt, Subpath } from '../stroke/bezier-path';
 import { cubicAt, segmentControls, segmentIsCurved } from '../stroke/bezier-path';
 import { CORNER_DEG } from './simplify';
+import { bakeCorners } from './live-corners';
 
 /**
  * round-corners — Round Corners for vector shapes (Path ▾ ▸ Round Corners…,
@@ -87,11 +88,16 @@ function endDir(c: Cubic): Pt {
   return { x: 0, y: 0 };
 }
 
-/** Round the corners of one subpath; the same object when there is none to round. */
-export function roundSubpathCorners(sp: Subpath, r: number): Subpath {
+/**
+ * Round the corners of one subpath; the same object when there is none to
+ * round. `r` is one radius for every corner (Round Corners…), or a radius
+ * per anchor index (live corners, v0.247.0; 0 = leave sharp).
+ */
+export function roundSubpathCorners(sp: Subpath, r: number | ((i: number) => number)): Subpath {
   const A = sp.anchors;
   const n = A.length;
-  if (!(r > 0) || n < 2) return sp;
+  const rAt = typeof r === 'number' ? () => r : r;
+  if ((typeof r === 'number' && !(r > 0)) || n < 2) return sp;
   const segCount = sp.closed ? n : n - 1;
   const segs = Array.from({ length: segCount }, (_, s) => {
     const a = A[s], b = A[(s + 1) % n];
@@ -106,6 +112,8 @@ export function roundSubpathCorners(sp: Subpath, r: number): Subpath {
   let any = false;
   for (let i = 0; i < n; i++) {
     if (!sp.closed && (i === 0 || i === n - 1)) continue;
+    const ri = rAt(i);
+    if (!(ri > 0)) continue;
     const inSeg = segs[(i - 1 + segCount) % segCount];
     const outSeg = segs[i % segCount];
     const arrive = inSeg.end;
@@ -115,8 +123,11 @@ export function roundSubpathCorners(sp: Subpath, r: number): Subpath {
     // directions already at hand); a cusp (α < 1°) has no arc that fits.
     const cosA = Math.max(-1, Math.min(1, -(arrive.x * leave.x + arrive.y * leave.y)));
     const alpha = Math.acos(cosA);
-    if (alpha > Math.PI - (CORNER_DEG * Math.PI) / 180 || alpha < Math.PI / 180) continue;
-    const d = Math.min(r / Math.tan(alpha / 2), inSeg.L / 2, outSeg.L / 2);
+    // The command rounds only real corners; a live radius (set on that very
+    // point) rounds any turn of at least 1°.
+    const minTurn = typeof r === 'number' ? CORNER_DEG : 1;
+    if (alpha > Math.PI - (minTurn * Math.PI) / 180 || alpha < Math.PI / 180) continue;
+    const d = Math.min(ri / Math.tan(alpha / 2), inSeg.L / 2, outSeg.L / 2);
     if (d > 1e-6) {
       cut[i] = d;
       any = true;
@@ -234,6 +245,7 @@ export function roundSubpathCorners(sp: Subpath, r: number): Subpath {
 
 /** Round every corner of a shape; style untouched. The same object if none. */
 export function roundSpecCorners(spec: PathSpec, r: number): PathSpec {
+  spec = bakeCorners(spec); // live corners become real points first (v0.247.0)
   let changed = false;
   const subpaths = spec.subpaths.map((sp) => {
     const s = roundSubpathCorners(sp, r);

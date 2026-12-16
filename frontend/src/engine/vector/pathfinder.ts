@@ -1,3 +1,4 @@
+import { geometryOf } from './live-corners';
 import polygonClipping from 'polygon-clipping';
 import { segmentControls, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
 import { refitClosedRing } from './curve-refit';
@@ -150,7 +151,7 @@ export function clipMultiPolys(op: Exclude<PathfinderOp, 'divide'>, inputs: Mult
  * stay filled; v0.241.8, before which they were read even-odd too).
  */
 export function specArea(spec: PathSpec): MultiPoly {
-  const rings = spec.subpaths.map(subpathRing).filter((r): r is Ring => !!r);
+  const rings = geometryOf(spec).map(subpathRing).filter((r): r is Ring => !!r);
   if (!rings.length) return [];
   if (rings.length === 1) return [[rings[0]]];
   if (spec.fillRule === 'nonzero') return nonZeroArea(rings);

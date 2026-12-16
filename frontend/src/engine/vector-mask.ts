@@ -15,6 +15,7 @@
  * in the app, @napi-rs/canvas in tests).
  */
 
+import { geometryOf } from './vector/live-corners';
 import type { PathSpec } from './stroke/bezier-path';
 
 export type VectorOp = 'combine' | 'subtract' | 'intersect' | 'exclude';
@@ -154,7 +155,7 @@ export const cloneVectorMask = (v: VectorMaskSpec): VectorMaskSpec => ({
 export function vectorMaskFromPathSpecs(specs: ReadonlyArray<PathSpec>): VectorMaskSpec | null {
   const paths: VectorPath[] = [];
   for (const spec of specs) {
-    for (const sub of spec.subpaths) {
+    for (const sub of geometryOf(spec)) {
       if (sub.anchors.length < 2) continue;
       paths.push({
         op: 'combine',

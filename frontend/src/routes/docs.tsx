@@ -1836,6 +1836,21 @@ const Docs: Component = () => {
             ]}
           />
 
+          <h3>Live corners</h3>
+          <p>
+            A corner can be rounded without changing the shape’s points, as Illustrator’s live corners do: the point stays at the
+            sharp corner and remembers a radius, so you can change the rounding — or take it away — at any time.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Corner field', v: 'With Select Shape (A) and shapes selected, the Corner field in the options bar rounds every corner of them: type a radius in pixels (0 = sharp). While editing points it acts on the selected points, or on all the shape’s corners when none is selected. It shows “mixed” when the corners differ.' },
+              { k: 'Corner dots', v: 'While editing points (double-click a shape), each corner shows a small ring just inside it. Drag it into the corner to round it, back out to make it sharper; the radius shows as you drag. If that point is one of several selected points, they all round together. A rounded corner’s dot sits at the centre of its arc, filled.' },
+              { k: 'Editing', v: 'Move a rounded corner’s point and it stays rounded. Scaling a shape scales its corners with it. A radius bigger than a side allows is limited, so two corners meet in the middle of a short side instead of crossing.' },
+              { k: 'Made real', v: 'Cut, Simplify, Round Corners…, Pathfinder, Offset Path and Outline Stroke work on the outline as you see it: their result has the rounding as real points, with no radius left. SVG and PDF export write the rounded outline.' },
+              { k: 'Saved', v: 'The radius is saved with the drawing and in .happypaint files. An older version of HappyPaint opens the file but shows those corners sharp.' },
+            ]}
+          />
+
           <h3>Global swatches</h3>
           <p>
             A global swatch is a named colour that shapes stay linked to, as in Illustrator: change the swatch and every shape

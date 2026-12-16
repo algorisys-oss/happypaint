@@ -2479,6 +2479,30 @@ const Toolbar: Component<{
                       </Show>
                     </Show>
                   </Show>
+                  <Show when={toolState.tool === 'vselect' && vectorSelectionActions()?.cornerRadius()}>
+                    {(cr) => (
+                      <label
+                        class="toolbar__control"
+                        data-tip="Corner radius (live corners) — rounds the selected shapes' corners, or the selected points while editing points; the points stay where they are, so you can change it or set 0 again later. Or drag the dot inside a corner while editing points"
+                      >
+                        Corner
+                        <input
+                          class="toolbar__value toolbar__value--edit"
+                          type="number"
+                          min="0"
+                          step="1"
+                          data-testid="vselect-corner"
+                          placeholder={cr().value === null ? 'mixed' : ''}
+                          value={cr().value === null ? '' : Math.round(cr().value! * 10) / 10}
+                          onChange={(e) => {
+                            const v = Number(e.currentTarget.value);
+                            if (e.currentTarget.value.trim() !== '' && Number.isFinite(v) && v >= 0) vectorSelectionActions()?.setCornerRadius(v);
+                          }}
+                        />
+                        <LockBadge feature="vector-path-ops" inline />
+                      </label>
+                    )}
+                  </Show>
                   <Show when={activeIsVector()}>
                     <button
                       class="button button--icon has-lock"

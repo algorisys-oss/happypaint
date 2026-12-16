@@ -1,3 +1,4 @@
+import { geometryOf } from './live-corners';
 import { flattenSubpath, type PathSpec, type Pt } from '../stroke/bezier-path';
 
 /**
@@ -37,7 +38,7 @@ function insideContours(p: Pt, contours: Pt[][], rule: 'nonzero' | 'evenodd'): b
 
 /** Does `spec` cover `p`? */
 export function specHit(spec: PathSpec, p: Pt, slack: number): boolean {
-  const polys = spec.subpaths.map((s) => ({ closed: s.closed, pts: flattenSubpath(s, 2) }));
+  const polys = geometryOf(spec).map((s) => ({ closed: s.closed, pts: flattenSubpath(s, 2) }));
   if (spec.fill && spec.fill.opacity > 0) {
     const contours = polys.filter((q) => q.closed && q.pts.length >= 3).map((q) => q.pts);
     if (contours.length && insideContours(p, contours, spec.fillRule ?? 'evenodd')) return true;

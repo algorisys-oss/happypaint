@@ -1,3 +1,4 @@
+import { geometryOf } from '../vector/live-corners';
 import { cubicAt, segmentControls, segmentIsCurved, segmentLength, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
 
 /**
@@ -401,7 +402,8 @@ export function textPathEndPoint(spec: PathTextFrame): Pt | null {
  * such subpath.
  */
 export function shapeToTextPath(shape: Pick<PathSpec, 'subpaths'>, frame: PathTextFrame): Subpath | null {
-  const sub = shape.subpaths.find((s) => s.anchors.length >= 2);
+  // The outline as drawn (live corners rounded, v0.247.0).
+  const sub = geometryOf(shape as PathSpec).find((s) => s.anchors.length >= 2);
   if (!sub) return null;
   const k = 1 / (frame.fontSizePx || 1);
   const cos = Math.cos(frame.rotation);
