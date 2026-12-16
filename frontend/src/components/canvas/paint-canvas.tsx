@@ -2295,6 +2295,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       maskFromSelection: (id) => engine.maskFromSelection(id),
       selectFromMask: (id, mode) => engine.selectFromMask(id, mode),
       selectLayerOpaque: (id, mode) => engine.selectFromLayerAlpha(id, mode),
+      layerStraightPixels: (id) => engine.layerStraightPixels(id),
       layerThumbnail: (id, w, h, mask) => engine.layerThumbnail(id, w, h, mask),
       requestLayerThumbnail: (id, w, h, mask) => engine.requestLayerThumbnail(id, w, h, mask),
       setGroupCollapsed: (id, collapsed) => engine.setGroupCollapsed(id, collapsed),

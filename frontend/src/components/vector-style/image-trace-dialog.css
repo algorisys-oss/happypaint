@@ -1,0 +1,57 @@
+/* Image Trace (v0.249.0). */
+.trace {
+  width: min(400px, 94vw);
+}
+.trace__preview {
+  margin: 0 auto 0.4rem;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+  background: conic-gradient(var(--checker-a) 25%, var(--checker-b) 0 50%, var(--checker-a) 0 75%, var(--checker-b) 0) 0 0 / 12px 12px;
+}
+.trace__preview canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.trace__status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.4rem;
+  margin-bottom: 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.trace__row {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+}
+.trace__check {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+.trace__row.trace__check {
+  display: flex;
+}
+.trace__slider {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr 3.6rem;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.2rem 0;
+  font-size: 0.85rem;
+}
+.trace__slider output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,5 +1,6 @@
 import { featureLocked } from '../../state/features';
 import { createOutlines } from '../../state/text-outlines-action';
+import { openImageTrace } from '../../state/image-trace-action';
 import { artboardList, exportArtboards } from '../../state/artboard-store';
 import { importSvgFile } from '../../state/svg-import-action';
 import { type ActionId, formatCombo } from '../../input/keybindings';
@@ -420,6 +421,9 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
           ? item('Ungroup', onActive(ungroupLayer))
           : item('Group', onActive(groupLayer), { disabled: none }),
         item('Merge down', onActive(mergeDown), { disabled: none }),
+        item(featureLocked('vector-layers') ? 'Image Trace… (licence)' : 'Image Trace…', onActive((id) => void openImageTrace(id)), {
+          disabled: none || isGroup || !!l?.texts || !!l?.paths || !!l?.adjustmentKind,
+        }),
         SEP,
         item('Clipping mask', onActive(toggleClipped), { checked: !!l?.clipped, disabled: none }),
         item('Alpha lock', onActive(toggleAlphaLock), { checked: !!l?.alphaLock, disabled: none || isGroup }),

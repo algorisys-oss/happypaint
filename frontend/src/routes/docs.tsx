@@ -1852,6 +1852,23 @@ const Docs: Component = () => {
             ]}
           />
 
+          <h3>Image Trace</h3>
+          <p>
+            Image Trace turns a picture on a paint layer (a scan, a photo, a painted sketch) into filled vector shapes, as
+            Illustrator’s Image Trace and Inkscape’s Trace Bitmap do. The shapes go on a new vector layer, where every other
+            vector command works on them.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Open it', v: 'Select a paint layer, then Layer ▸ Image Trace… (or Image Trace in the command palette). It is not offered for groups, text, vector or adjustment layers. It traces the layer’s own pixels: its mask, filters and layer style are not included.' },
+              { k: 'Preview', v: 'The dialog shows the shapes as they will come out, with how many shapes and points that is; it updates as you change a setting. Show original swaps in the layer’s pixels to compare.' },
+              { k: 'Colour', v: 'The picture is reduced to the number of Colours you set (2–16) and each colour becomes one shape. The shapes are stacked, the colour covering the most area at the bottom, and each shape also covers the colours drawn above it, so no thin gaps open between two colours. Ignore white leaves white areas empty, as paper.' },
+              { k: 'Black and white', v: 'Pixels darker than the Threshold become one black shape (transparent pixels count as white). Soft, anti-aliased edges are followed, so a line keeps its weight.' },
+              { k: 'Fit, Corners, Noise', v: 'Fit is how far a curve may stray from the pixels, in px: higher is smoother and uses fewer points. Turns sharper than the Corners angle stay corners; lower it to keep more corners. Noise leaves out specks and fills pinholes smaller than that area (px²).' },
+              { k: 'Trace', v: 'Puts the shapes on a new vector layer named after the layer with “(traced)”, just above it; the paint layer stays as it was (hide it to see the shapes alone). One undo step removes it. Large pictures are traced at up to 2048 × 2048 working pixels and scaled back up; that takes a second or two.' },
+            ]}
+          />
+
           <h3>Live corners</h3>
           <p>
             A corner can be rounded without changing the shape’s points, as Illustrator’s live corners do: the point stays at the

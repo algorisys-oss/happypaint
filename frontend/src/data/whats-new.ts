@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.249.0',
+    date: '2026-12-16',
+    title: 'Image Trace',
+    items: [
+      'Layer ▸ Image Trace… turns a picture into filled vector shapes on a new vector layer.',
+      'Colour (up to 16 colours) or black and white, with a live preview.',
+      'Fit, Corners and Noise set how smooth and how detailed the shapes are.',
+    ],
+  },
+  {
     version: '0.248.0',
     date: '2026-12-16',
     title: 'Width tool',

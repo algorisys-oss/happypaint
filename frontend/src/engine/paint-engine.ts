@@ -9685,6 +9685,17 @@ export class PaintEngine {
     return { tiled: !!c?.isTiled, tiles: c?.tileCount ?? 0, maskTiled: !!m?.isTiled, maskTiles: m?.tileCount ?? 0 };
   }
 
+  /** A paint layer's own pixels (no mask, filters or styles) as straight-alpha
+   *  sRGB bytes, top row first, document size — Image Trace's source
+   *  (v0.249.0). Null for a group or a lost context. */
+  layerStraightPixels(id: string): Uint8ClampedArray | null {
+    if (this.contextLost) return null;
+    const layer = this.paintLayerById(id);
+    if (!layer) return null;
+    const px = this.readLayerRegion(layer, this.fullRect());
+    return thumbnailPixels(px, px instanceof Float32Array);
+  }
+
   /** Read a layer region (tests compare it across pack/densify). */
   debugReadLayer(id: string, rect: Rect, mask = false): Uint8Array | Float32Array | null {
     const layer = this.paintLayerById(id);

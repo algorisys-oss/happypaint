@@ -17,10 +17,16 @@ type Closer = () => void;
 const stack: Closer[] = [];
 let installed = false;
 
+const NOT_TEXT = new Set(['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'reset', 'file']);
+
 function isTextTarget(t: EventTarget | null): boolean {
   const el = t as HTMLElement | null;
   if (!el) return false;
-  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
+  // Sliders, check boxes and the like take no typing: Escape still closes
+  // the dialog after one was used (v0.249.0; before, touching a slider in
+  // Recolour Artwork left Esc dead until you clicked elsewhere).
+  if (el.tagName === 'INPUT') return !NOT_TEXT.has((el as HTMLInputElement).type);
+  return el.tagName === 'TEXTAREA' || el.isContentEditable;
 }
 
 function onKeyDown(e: KeyboardEvent): void {

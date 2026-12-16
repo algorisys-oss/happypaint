@@ -100,6 +100,8 @@ export interface DocumentHandler {
   /** Selection from a layer's opaque pixels (Ctrl+click thumbnail). */
   selectLayerOpaque(id: string, mode: SelMode): void;
   layerThumbnail(id: string, width: number, height: number, mask?: boolean): Uint8ClampedArray | null;
+  /** A paint layer's pixels, straight-alpha sRGB, document size (Image Trace). */
+  layerStraightPixels(id: string): Uint8ClampedArray | null;
   /** layerThumbnail, read back without stalling (resolves on a later frame). */
   requestLayerThumbnail(id: string, width: number, height: number, mask?: boolean): Promise<Uint8ClampedArray | null>;
   /** Flattened document as a 2D canvas (export). */
@@ -386,6 +388,8 @@ export const maskFromSelection = (id: string) => handler?.maskFromSelection(id);
 export const selectFromMask = (id: string, mode?: SelMode) => handler?.selectFromMask(id, mode);
 export const selectLayerOpaque = (id: string, mode: SelMode = 'replace') =>
   handler?.selectLayerOpaque(id, mode);
+export const layerStraightPixels = (id: string): Uint8ClampedArray | null =>
+  handler?.layerStraightPixels(id) ?? null;
 
 /** Find a layer's metadata by id (descends into groups). */
 export function findLayerMeta(id: string, layers: LayerMeta[] = state.layers): LayerMeta | null {
