@@ -251,6 +251,9 @@ export interface VectorSelectionActions {
   editAppearance(edit: (stack: import('../engine/vector/appearance').AppearanceEntry[], spec: import('../engine/stroke/bezier-path').PathSpec) => import('../engine/vector/appearance').AppearanceEntry[] | null): void;
   /** Expand Appearance: each selected shape with a stack becomes one shape per paint. */
   expandAppearance(): void;
+  /** Live effects (v0.251.0): change every selected shape's effect list
+   *  (`edit` returns the new list, or null to leave a shape). One undo step. */
+  editEffects(edit: (list: import('../engine/vector/effects').ShapeEffect[], spec: import('../engine/stroke/bezier-path').PathSpec) => import('../engine/vector/effects').ShapeEffect[] | null): void;
   /** Average the selected points while editing points (v0.243.0). */
   average(axis: 'horizontal' | 'vertical' | 'both'): void;
   /** Make the selection one instance of a new symbol. */
@@ -350,6 +353,7 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   recolorBegin: 'vector-swatches',
   editAppearance: 'vector-appearance',
   expandAppearance: 'vector-appearance',
+  editEffects: 'vector-appearance',
   typeOnPath: 'type-on-path',
   toggleGradient: 'vector-gradients',
 };

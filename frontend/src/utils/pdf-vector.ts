@@ -1,5 +1,6 @@
 import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
 import { hasAppearance, paintsOf } from '../engine/vector/appearance';
+import { shadowCopy, withoutShadow } from '../engine/vector/effects';
 import { geometryOf } from '../engine/vector/live-corners';
 import type { GradientStop, PathGradient, PathSpec } from '../engine/stroke/bezier-path';
 import { segmentControls } from '../engine/stroke/bezier-path';
@@ -311,6 +312,13 @@ class PageWriter {
   }
 
   async drawSpec(out: Content, spec: PathSpec): Promise<void> {
+    // A drop shadow (v0.251.0): PDF has no blur, so a sharp copy goes under.
+    if (spec.effects?.some((e) => e.kind === 'shadow')) {
+      const copy = shadowCopy(spec);
+      if (copy) await this.drawSpec(out, copy);
+      await this.drawSpec(out, withoutShadow(spec));
+      return;
+    }
     // An appearance stack (v0.250.0): each paint in order, bottom first.
     if (hasAppearance(spec)) {
       for (const part of paintsOf(spec)) await this.drawSpec(out, part);

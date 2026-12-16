@@ -1,6 +1,7 @@
 import { hasWidths, maxWidthMul, widthRings } from './stroke-width';
 import { paintsOf } from './appearance';
 import { geometryOf } from './live-corners';
+import { roughenPad, shadowOf, withoutShadow, type ShadowEffect } from './effects';
 import { linearStops, periodicStops } from './gradient';
 import {
   segmentControls,
@@ -141,8 +142,18 @@ export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width:
   if (!(maxX >= minX)) return null;
   let reach = 0;
   for (const part of paintsOf(spec)) if (part.stroke) reach = Math.max(reach, plainStrokePad(part.stroke));
-  const pad = reach + 1;
-  return { x: minX - pad, y: minY - pad, width: maxX - minX + 2 * pad, height: maxY - minY + 2 * pad };
+  // Roughen (v0.251.0) moves the drawn points by up to its size.
+  const pad = reach + roughenPad(spec) + 1;
+  const own = { x: minX - pad, y: minY - pad, width: maxX - minX + 2 * pad, height: maxY - minY + 2 * pad };
+  const sh = shadowOf(spec);
+  if (!sh) return own;
+  // The drop shadow: the shape moved by its offset, spread by its blur (3σ).
+  const g = 1.5 * Math.max(0, sh.blur) + 1;
+  const x0 = Math.min(own.x, own.x + sh.dx - g);
+  const y0 = Math.min(own.y, own.y + sh.dy - g);
+  const x1 = Math.max(own.x + own.width, own.x + own.width + sh.dx + g);
+  const y1 = Math.max(own.y + own.height, own.y + own.height + sh.dy + g);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
 /** CSS colour from straight RGB 0..1 (sRGB) and an alpha. */
@@ -172,6 +183,16 @@ export interface VectorContext extends PathSink {
   createLinearGradient?(x0: number, y0: number, x1: number, y1: number): CanvasGradient;
   createRadialGradient?(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): CanvasGradient;
   globalAlpha?: number;
+  // A drop shadow (v0.251.0) needs these; without them the shape is drawn
+  // without its shadow.
+  canvas?: { width: number; height: number };
+  getTransform?(): DOMMatrix;
+  setTransform?(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  drawImage?(image: CanvasImageSource, dx: number, dy: number): void;
+  shadowColor?: string;
+  shadowBlur?: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
 }
 
 /**
@@ -259,10 +280,80 @@ export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], 
       ctx.restore();
       continue;
     }
+    const sh = parts === 'all' ? shadowOf(spec) : null;
+    if (sh && drawWithShadow(ctx, spec, sh)) continue;
     // An appearance stack (v0.250.0) draws as its parts, bottom first; a
     // shape without one is its own single part.
     for (const part of paintsOf(spec)) drawPaint(ctx, part, parts);
   }
+}
+
+/** Reused scratch canvas for drop shadows (one shape at a time). */
+let shadowScratch: HTMLCanvasElement | OffscreenCanvas | null = null;
+
+function scratchCanvas(w: number, h: number): HTMLCanvasElement | OffscreenCanvas | null {
+  if (!shadowScratch) {
+    if (typeof OffscreenCanvas !== 'undefined') shadowScratch = new OffscreenCanvas(w, h);
+    else if (typeof document !== 'undefined') shadowScratch = document.createElement('canvas');
+    else return null;
+  }
+  if (shadowScratch.width < w || shadowScratch.height < h) {
+    shadowScratch.width = Math.max(shadowScratch.width, w);
+    shadowScratch.height = Math.max(shadowScratch.height, h);
+  }
+  return shadowScratch;
+}
+
+/**
+ * A shape with a drop shadow (v0.251.0): every paint is drawn into a scratch
+ * canvas the size of the shape on screen, then that image is drawn with the
+ * canvas shadow, so the shadow is one silhouette of the whole shape (no darker
+ * band where a fill and its stroke overlap). Shadow offset and blur are in
+ * device px, so they take the context's scale. False when the context
+ * cannot (a test fake), and the caller draws the shape plain.
+ */
+function drawWithShadow(ctx: VectorContext, spec: PathSpec, sh: ShadowEffect): boolean {
+  if (!ctx.getTransform || !ctx.setTransform || !ctx.drawImage || !ctx.save || !ctx.restore || !ctx.canvas) return false;
+  const b = vectorSpecBounds(withoutShadow(spec));
+  if (!b) return true;
+  const m = ctx.getTransform();
+  // The shape's bounds on the device, cut to the canvas.
+  const xs = [b.x, b.x + b.width].flatMap((x) => [b.y, b.y + b.height].map((y) => m.a * x + m.c * y + m.e));
+  const ys = [b.x, b.x + b.width].flatMap((x) => [b.y, b.y + b.height].map((y) => m.b * x + m.d * y + m.f));
+  // Shadowed paint off the canvas can still cast onto it: reach back by the offset and blur.
+  const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+  const odx = m.a * sh.dx + m.c * sh.dy;
+  const ody = m.b * sh.dx + m.d * sh.dy;
+  const g = 1.5 * Math.max(0, sh.blur) * k + 2;
+  // Paint matters where it, or its shadow, lands on the canvas.
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  const x0 = Math.floor(Math.max(Math.min(...xs), Math.min(0, -odx - g)));
+  const y0 = Math.floor(Math.max(Math.min(...ys), Math.min(0, -ody - g)));
+  const x1 = Math.ceil(Math.min(Math.max(...xs), Math.max(W, W - odx + g)));
+  const y1 = Math.ceil(Math.min(Math.max(...ys), Math.max(H, H - ody + g)));
+  const w = Math.ceil(x1 - x0);
+  const h = Math.ceil(y1 - y0);
+  if (w <= 0 || h <= 0) return true;
+  if (w * h > 64e6) return false; // too large for a scratch canvas: draw it plain
+  const c = scratchCanvas(w, h);
+  const sc = c?.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (!c || !sc) return false;
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.clearRect(0, 0, w, h);
+  sc.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
+  for (const part of paintsOf(withoutShadow(spec))) drawPaint(sc as unknown as VectorContext, part, 'all');
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.shadowColor = cssRgba(sh.color, sh.opacity);
+  ctx.shadowBlur = Math.max(0, sh.blur) * k;
+  ctx.shadowOffsetX = odx;
+  ctx.shadowOffsetY = ody;
+  (ctx.drawImage as (i: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) => void)(
+    c as CanvasImageSource, 0, 0, w, h, x0, y0, w, h,
+  );
+  ctx.restore();
+  return true;
 }
 
 /** One shape's own fill, then its stroke. */

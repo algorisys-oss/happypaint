@@ -47,7 +47,7 @@ export const FEATURES = {
   /** Symbols: New, Place, Redefine. */
   'vector-symbols': { label: 'Symbols', tier: 'licence' },
   /** Several fills and strokes per shape: the Appearance panel, Expand Appearance (v0.250.0). */
-  'vector-appearance': { label: 'Appearance (several fills and strokes per shape)', tier: 'licence' },
+  'vector-appearance': { label: 'Appearance (several fills and strokes per shape, live effects)', tier: 'licence' },
   /** Global swatches: named colours shapes link to (v0.245.0); Recolour Artwork (v0.246.0). */
   'vector-swatches': { label: 'Global swatches and Recolour Artwork', tier: 'licence' },
   /** Create Outlines: text as editable vector shapes (v0.231.0). */

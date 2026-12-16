@@ -1,9 +1,10 @@
 import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
+import { shadowOf, withoutShadow, type ShadowEffect } from '../engine/vector/effects';
 import { hasAppearance, paintsOf } from '../engine/vector/appearance';
 import { geometryOf } from '../engine/vector/live-corners';
 import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
-import { clipLookup } from '../engine/vector/vector-paths';
+import { clipLookup, vectorSpecBounds } from '../engine/vector/vector-paths';
 import { invertAffine, linearStops } from '../engine/vector/gradient';
 import { DEFAULT_CAP, DEFAULT_JOIN, DEFAULT_MITER_LIMIT, isPlainStroke, subpathsToSvgD } from '../engine/vector/vector-paths';
 
@@ -122,7 +123,16 @@ export function gradientElement(id: string, g: PathGradient): string {
  * `defineGradient` puts a gradient into the file's `<defs>` and returns its
  * id; without it a gradient fill goes out as its first colour.
  */
-export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) => string): string {
+export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) => string, defineFilter?: DefineFilter): string {
+  // A drop shadow (v0.251.0): the shape in a group with an feDropShadow
+  // filter. Without `defineFilter` (no <defs> to put it in) it is left out.
+  const sh = shadowOf(spec);
+  if (sh || spec.effects?.some((e) => e.kind === 'shadow')) {
+    const inner = pathElement(withoutShadow(spec), defineGradient);
+    if (!inner || !sh || !defineFilter) return inner;
+    const b = vectorSpecBounds(spec);
+    return b ? `<g filter="url(#${defineFilter(sh, b)})">${inner}</g>` : inner;
+  }
   // An appearance stack (v0.250.0): one element per paint, bottom first, in
   // a group so the shape stays one object in an editor.
   if (hasAppearance(spec)) {
@@ -159,6 +169,17 @@ export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) =
   return `<path ${a.join(' ')}/>`;
 }
 
+/** Puts a drop-shadow filter covering `area` into `<defs>`; returns its id. */
+export type DefineFilter = (sh: ShadowEffect, area: { x: number; y: number; width: number; height: number }) => string;
+
+/** An `feDropShadow` filter (canvas shadowBlur b is a Gaussian of σ = b/2). */
+export function shadowFilterElement(id: string, sh: ShadowEffect, area: { x: number; y: number; width: number; height: number }): string {
+  return (
+    `<filter id="${id}" filterUnits="userSpaceOnUse" x="${num(area.x)}" y="${num(area.y)}" width="${num(area.width)}" height="${num(area.height)}" color-interpolation-filters="sRGB">` +
+    `<feDropShadow dx="${num(sh.dx)}" dy="${num(sh.dy)}" stdDeviation="${num(Math.max(0, sh.blur) / 2)}" flood-color="${hexColor(sh.color)}" flood-opacity="${num(sh.opacity)}"/></filter>`
+  );
+}
+
 /**
  * The whole SVG document. Layers are listed bottom to top in `nodes` (paint
  * order), like the engine's layer list.
@@ -171,6 +192,12 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
   const defineGradient = (g: PathGradient): string => {
     const id = `gradient${++gradN}`;
     defs.push(gradientElement(id, g));
+    return id;
+  };
+  let filterN = 0;
+  const defineFilter: DefineFilter = (sh, area) => {
+    const id = `shadow${++filterN}`;
+    defs.push(shadowFilterElement(id, sh, area));
     return id;
   };
   // Symbols: the <symbol> made for each symbol id, with the master it holds.
@@ -221,7 +248,7 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
       // `done`: clip paths an enclosing <g clip-path> already applies.
       const shapeEl = (spec: PathSpec, done: ReadonlySet<PathSpec> = new Set()): string => {
         if (clips?.skips(spec)) return '';
-        let el = pathElement(spec, defineGradient);
+        let el = pathElement(spec, defineGradient, defineFilter);
         for (const c of [...(clips?.clipsOf(spec) ?? [])].reverse()) if (!done.has(c)) el = `<g clip-path="url(#${clipRef(c)})">${el}</g>`;
         return el;
       };
@@ -260,7 +287,7 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
           continue;
         }
       }
-      out.push(pathElement(specs[i], defineGradient));
+      out.push(pathElement(specs[i], defineGradient, defineFilter));
       i++;
     }
     return out.join('');

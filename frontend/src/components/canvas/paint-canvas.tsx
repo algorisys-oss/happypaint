@@ -30,7 +30,7 @@ import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCut
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
 import { offsetSpec, outlineStrokeSpecs } from '../../engine/vector/offset';
-import { expandAppearance, hasAppearance, stackOf, withAppearance } from '../../engine/vector/appearance';
+import { canExpand, expandAppearance, expandDropsShadow, stackOf, withAppearance } from '../../engine/vector/appearance';
 import { anchorCount, simplifySpec } from '../../engine/vector/simplify';
 import { roundSpecCorners } from '../../engine/vector/round-corners';
 import { closeSpec, joinSpecs } from '../../engine/vector/join';
@@ -6496,6 +6496,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         });
       },
       // ── Appearance stack (v0.250.0) ──
+      editEffects: (edit) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select shapes to change their effects', 2200);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        editVSelectionAt(sel, (spec) => {
+          const next = edit([...(spec.effects ?? [])], spec);
+          if (!next) return spec;
+          if (JSON.stringify(next) === JSON.stringify(spec.effects ?? [])) return spec;
+          const { effects: _e, ...rest } = spec;
+          void _e;
+          return next.length ? { ...rest, effects: next } : rest;
+        });
+      },
       editAppearance: (edit) => {
         const v = activeVector();
         const sel = selectedNow();
@@ -6517,21 +6531,24 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const out: PathSpec[] = [];
         const added: number[] = [];
         let changed = false;
+        let droppedShadow = false;
         v.paths.forEach((p, i) => {
           const spec = JSON.parse(JSON.stringify(p)) as PathSpec;
-          if (!picked.has(i) || !hasAppearance(spec)) {
+          if (!picked.has(i) || !canExpand(spec)) {
             if (picked.has(i)) added.push(out.length);
             out.push(spec);
             return;
           }
           changed = true;
+          if (expandDropsShadow(spec)) droppedShadow = true;
           for (const s of expandAppearance(spec)) added.push(out.push(s) - 1);
         });
-        if (!changed) return void flashNotice('No extra fills or strokes to expand', 2400);
+        if (!changed) return void flashNotice('No extra fills, strokes or roughen to expand', 2400);
         endNodeEdit();
         endGradientEdit();
         if (setPathObjects(v.id, out)) setVectorSelection(v.id, added);
         markDirty();
+        if (droppedShadow) flashNotice('Expanded. The drop shadow cannot be a shape and was removed (undo to keep it)', 3600);
       },
       // ── Live corners (v0.247.0) ──
       cornerRadius: () => {

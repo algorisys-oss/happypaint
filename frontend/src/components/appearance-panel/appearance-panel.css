@@ -73,3 +73,55 @@
   display: flex;
   flex: none;
 }
+
+/* Effects (v0.251.0) */
+.appearance-panel__effects {
+  border-top: 1px solid var(--border);
+  margin-top: 0.4rem;
+  padding-top: 0.4rem;
+}
+.appearance-panel__effects-head {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0 0.1rem 0.3rem;
+}
+.appearance-panel__section {
+  flex: 1;
+  font-weight: 600;
+}
+.appearance-panel__effect {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.25rem 0.2rem;
+}
+.appearance-panel__effect.is-hidden .appearance-panel__label,
+.appearance-panel__effect.is-hidden .appearance-panel__effect-params {
+  opacity: 0.45;
+}
+.appearance-panel__effect-line {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.appearance-panel__effect-params {
+  flex-wrap: wrap;
+  padding-left: 1.9rem;
+  gap: 0.25rem 0.6rem;
+}
+.appearance-panel__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.appearance-panel__field-name {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.appearance-panel__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}

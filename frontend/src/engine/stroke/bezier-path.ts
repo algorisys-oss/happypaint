@@ -1,4 +1,5 @@
 import type { SymbolLink } from '../vector/symbols';
+import { affineEffects } from '../vector/effects';
 // Live corners (v0.247.0): bounds and area contours use the rounded outline.
 // A cycle (live-corners → round-corners → here) used only at call time.
 import { geometryOf } from '../vector/live-corners';
@@ -165,6 +166,10 @@ export interface PathSpec {
    *  `engine/vector/appearance.ts`). Absent = only `fill` and `stroke`, as
    *  before. Everything that draws a shape reads it through `paintsOf`. */
   appearance?: import('../vector/appearance').AppearanceEntry[];
+  /** Live effects (v0.251.0; `engine/vector/effects.ts`): Roughen changes
+   *  the drawn outline (through `geometryOf`), Drop shadow paints under the
+   *  whole shape. Absent = none, as before. */
+  effects?: import('../vector/effects').ShapeEffect[];
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */
@@ -586,6 +591,8 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...(spec.appearance?.length
       ? { appearance: spec.appearance.map((e) => (e.kind === 'fill' ? { ...e, fill: mapFill(e.fill) } : e.kind === 'stroke' ? { ...e, stroke: mapStroke(e.stroke) } : e)) }
       : {}),
+    // Live effects scale with the shape; a shadow's offset turns with it (v0.251.0).
+    ...(spec.effects?.length ? { effects: affineEffects(spec.effects, m) } : {}),
     // A symbol instance's placement takes the same map, so the link stays right.
     ...(spec.symbol ? { symbol: { ...spec.symbol, transform: composeAffine(m, spec.symbol.transform) } } : {}),
     // The same shape, moved: text linked to it follows (v0.228.6).

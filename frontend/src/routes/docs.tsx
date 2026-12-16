@@ -1852,7 +1852,7 @@ const Docs: Component = () => {
             ]}
           />
 
-          <h3>Appearance: several fills and strokes</h3>
+          <h3>Appearance: several fills and strokes, and effects</h3>
           <p>
             One shape can carry more than one fill and stroke, as with Illustrator’s Appearance panel: a double outline, a wide
             soft halo behind a crisp line, a tint laid over a fill. It stays one shape you select, move and edit.
@@ -1866,7 +1866,10 @@ const Docs: Component = () => {
               { k: 'Several shapes', v: 'With more than one shape selected, the first is listed, and each change applies to every selected shape that has that row.' },
               { k: 'Expand Appearance', v: 'Path ▾ ▸ Expand Appearance (or Expand in the panel) turns each fill and stroke into a shape of its own, in the same order, so you can edit them apart.' },
               { k: 'With other tools', v: 'Moving, scaling and rotating scale every stroke and move every gradient in the stack. SVG and PDF export draw every paint (SVG as one group per shape). Outline Stroke outlines every stroke in the stack. Recolour Artwork lists and changes the stack’s colours. Global swatches link to the shape’s own fill and stroke only.' },
-              { k: 'Saved', v: 'The stack is saved with the drawing and in .happypaint files. An older version of HappyPaint opens the file but shows only each shape’s own fill and stroke.' },
+              { k: 'Drop shadow', v: 'Effects ▸ + Shadow puts a soft shadow under the whole shape — every fill and stroke as one silhouette. Set its X and Y offset (px), Blur (px), Opacity (%) and colour. It moves, scales and turns with the shape, and is not clickable. SVG export writes it as a filter; PDF as a sharp offset copy (PDF has no blur). It is drawn on vector layers of plain (exact) strokes and fills.' },
+              { k: 'Roughen', v: 'Effects ▸ + Roughen gives the edge a hand-made look. Size is how far points may move (px), Detail how many points per 100 px of outline; Smooth makes a wobbly edge instead of a jagged one, and the dice button picks a new random edge. The edge stays the same until you change it. You still edit the clean points (Direct Selection), and the rough edge follows them.' },
+              { k: 'Effects, more', v: 'One shadow and one roughen per shape. The eye hides an effect; the bin removes it. Expand Appearance makes a rough edge real points; it keeps a shadow on a shape with no stack, and removes it from one with a stack (a notice says so; undo brings it back). Offset Path, Outline Stroke and the Pathfinder work on the rough edge.' },
+              { k: 'Saved', v: 'The stack and the effects are saved with the drawing and in .happypaint files. An older version of HappyPaint opens the file but shows only each shape’s own fill and stroke, without effects.' },
             ]}
           />
 

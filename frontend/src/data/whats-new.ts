@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.251.0',
+    date: '2026-12-16',
+    title: 'Live effects: drop shadow and roughen',
+    items: [
+      'Appearance ▸ Effects: a soft drop shadow under the whole shape, with offset, blur, colour and opacity.',
+      'Roughen gives a shape a jagged or wobbly edge; its points stay clean and editable.',
+      'Both stay live: hide, change or remove them at any time. Expand Appearance makes a rough edge real.',
+    ],
+  },
+  {
     version: '0.250.0',
     date: '2026-12-16',
     title: 'Appearance: several fills and strokes',

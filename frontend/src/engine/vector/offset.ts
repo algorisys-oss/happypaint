@@ -1,6 +1,7 @@
+import { roughenOf, withoutRoughen } from './effects';
 import { hasWidths, widthOutline, widthSubpaths } from './stroke-width';
 import { expandAppearance, hasAppearance } from './appearance';
-import { geometryOf } from './live-corners';
+import { bakeCorners, geometryOf } from './live-corners';
 import type { PathSpec, Pt, Subpath } from '../stroke/bezier-path';
 import { clipMultiPolys, multiPolyToSubpaths, specArea, subpathPoints, type MultiPoly, type Ring } from './pathfinder';
 
@@ -234,7 +235,8 @@ export function offsetSpec(spec: PathSpec, d: number): { spec: PathSpec | null; 
   const subpaths = multiPolyToSubpaths(result.filter((p) => p[0]?.length >= 3));
   if (!subpaths.length) return { spec: null, failed: false };
   // The offset is a new shape, outside any symbol instance, with no id.
-  const { subpaths: _s, symbol: _link, id: _id, ...style } = JSON.parse(JSON.stringify(spec)) as PathSpec;
+  // The result's outline is already roughened (v0.251.0): drop the effect.
+  const { subpaths: _s, symbol: _link, id: _id, ...style } = JSON.parse(JSON.stringify(withoutRoughen(spec))) as PathSpec;
   void _s;
   void _link;
   void _id;
@@ -252,6 +254,9 @@ export function offsetSpec(spec: PathSpec, d: number): { spec: PathSpec | null; 
  * the stroke's colour and opacity. Null when there is no stroke to outline.
  */
 export function outlineStrokeSpecs(spec: PathSpec): { specs: PathSpec[]; failed: boolean } {
+  // Roughen (v0.251.0) becomes real points, so the outline and the kept fill
+  // follow the rough edge once (not roughened again).
+  if (roughenOf(spec)) spec = bakeCorners(spec);
   // An appearance stack (v0.250.0): every stroke in it is outlined, each
   // fill kept as a shape, in drawing order.
   if (hasAppearance(spec)) {

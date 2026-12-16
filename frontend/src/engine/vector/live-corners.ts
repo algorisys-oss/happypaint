@@ -1,6 +1,7 @@
 import type { PathAnchor, PathSpec, Pt, Subpath } from '../stroke/bezier-path';
 import { segmentControls } from '../stroke/bezier-path';
 import { roundSubpathCorners } from './round-corners';
+import { roughenOf, roughenSubpaths, withoutRoughen } from './effects';
 
 /**
  * live-corners — a corner radius kept on the point (v0.247.0; vector parity
@@ -37,14 +38,26 @@ export function liveSubpath(sp: Subpath): Subpath {
  * same array when there are none (most shapes), so this costs one scan.
  */
 export function geometryOf(spec: PathSpec): Subpath[] {
-  if (!hasLiveCorners(spec)) return spec.subpaths;
-  return spec.subpaths.map(liveSubpath);
+  const base = hasLiveCorners(spec) ? cornered(spec.subpaths) : spec.subpaths;
+  // Roughen (v0.251.0) works on the rounded outline.
+  const r = roughenOf(spec);
+  return r ? roughenSubpaths(base, r) : base;
 }
 
-/** The shape with its live corners made real points (and no radii left). */
+const corneredCache = new WeakMap<readonly Subpath[], Subpath[]>();
+/** The rounded outline, kept per subpaths array so Roughen's cache (keyed by
+ *  that array) holds across calls. */
+function cornered(subs: readonly Subpath[]): Subpath[] {
+  let out = corneredCache.get(subs);
+  if (!out) corneredCache.set(subs, (out = subs.map(liveSubpath)));
+  return out;
+}
+
+/** The shape with its live corners (and any Roughen, v0.251.0) made real
+ *  points: no radii and no roughen left, so nothing is applied twice. */
 export function bakeCorners(spec: PathSpec): PathSpec {
-  if (!hasLiveCorners(spec)) return spec;
-  return { ...spec, subpaths: geometryOf(spec) };
+  if (!hasLiveCorners(spec) && !roughenOf(spec)) return spec;
+  return { ...withoutRoughen(spec), subpaths: geometryOf(spec) };
 }
 
 /** A copy of an anchor without its radius. */

@@ -8,8 +8,10 @@ import ArrowUp from 'lucide-solid/icons/arrow-up';
 import ArrowDown from 'lucide-solid/icons/arrow-down';
 import Trash2 from 'lucide-solid/icons/trash-2';
 import Ungroup from 'lucide-solid/icons/ungroup';
+import Dices from 'lucide-solid/icons/dices';
 import { hexToRgb01, rgbBytesToHex } from '../../engine/color/color';
-import { stackOf, type AppearanceEntry } from '../../engine/vector/appearance';
+import { canExpand, stackOf, type AppearanceEntry } from '../../engine/vector/appearance';
+import { newSeed, ROUGHEN_DEFAULT, SHADOW_DEFAULT, type ShapeEffect } from '../../engine/vector/effects';
 import type { PathSpec } from '../../engine/stroke/bezier-path';
 import { findLayerMeta } from '../../state/document-store';
 import { appearancePanelOpen, setAppearancePanelOpen } from '../../state/appearance-store';
@@ -118,7 +120,7 @@ const Body: Component = () => {
                 class="button"
                 data-testid="appearance-expand"
                 data-tip="Expand Appearance: one shape per fill and stroke"
-                disabled={!t().spec.appearance?.length}
+                disabled={!canExpand(t().spec)}
                 onClick={() => act()?.expandAppearance()}
               >
                 <Ungroup size={ICON} /> Expand
@@ -233,9 +235,182 @@ const Body: Component = () => {
                 }}
               </For>
             </ul>
+            <EffectsSection spec={t().spec} />
           </>
         )}
       </Show>
+    </div>
+  );
+};
+
+/** A number box that commits on change (Enter or leaving it). */
+const Num: Component<{ testid: string; label: string; value: number; min?: number; max?: number; step?: number; unit: string; onSet: (v: number) => void }> = (p) => (
+  <label class="appearance-panel__field" data-tip={p.label}>
+    <span class="appearance-panel__field-name">{p.label}</span>
+    <input
+      type="number"
+      class="appearance-panel__num"
+      data-testid={p.testid}
+      aria-label={`${p.label} (${p.unit})`}
+      min={p.min}
+      max={p.max}
+      step={p.step ?? 1}
+      value={Number(p.value.toFixed(2))}
+      onChange={(ev) => {
+        let v = Number(ev.currentTarget.value);
+        if (!Number.isFinite(v)) return;
+        if (p.min !== undefined) v = Math.max(p.min, v);
+        if (p.max !== undefined) v = Math.min(p.max, v);
+        p.onSet(v);
+      }}
+    />
+    <span class="appearance-panel__unit">{p.unit}</span>
+  </label>
+);
+
+/**
+ * Live effects (v0.251.0): at most one drop shadow and one roughen per shape.
+ * Edits go to every selected shape that has that effect (adding: to each
+ * that has none yet).
+ */
+const EffectsSection: Component<{ spec: PathSpec }> = (props) => {
+  const act = () => vectorSelectionActions();
+  const list = () => props.spec.effects ?? [];
+  const has = (kind: ShapeEffect['kind']) => list().some((e) => e.kind === kind);
+  const change = (kind: ShapeEffect['kind'], f: (e: ShapeEffect) => ShapeEffect | null) =>
+    act()?.editEffects((l) => {
+      const i = l.findIndex((e) => e.kind === kind);
+      if (i < 0) return null;
+      const next = f(l[i]);
+      const out = [...l];
+      if (next) out[i] = next;
+      else out.splice(i, 1);
+      return out;
+    });
+  const add = (kind: ShapeEffect['kind']) => {
+    const seed = newSeed();
+    act()?.editEffects((l) =>
+      l.some((e) => e.kind === kind)
+        ? null
+        : // The shadow goes first, the roughen after: the order is not drawn,
+          // but a stable one keeps the file tidy.
+          kind === 'shadow'
+          ? [{ ...SHADOW_DEFAULT, color: [...SHADOW_DEFAULT.color] as Rgb }, ...l]
+          : [...l, { ...ROUGHEN_DEFAULT, seed }],
+    );
+  };
+  const eye = (e: ShapeEffect) => (
+    <button
+      class="button button--icon appearance-panel__eye"
+      aria-label={e.hidden ? 'Show' : 'Hide'}
+      data-testid="effect-eye"
+      onClick={() => change(e.kind, (x) => ({ ...x, hidden: !x.hidden || undefined }))}
+    >
+      {e.hidden ? <EyeOff size={ICON} /> : <Eye size={ICON} />}
+    </button>
+  );
+  const del = (e: ShapeEffect) => (
+    <button class="button button--icon" aria-label="Delete effect" data-testid="effect-delete" onClick={() => change(e.kind, () => null)}>
+      <Trash2 size={ICON} />
+    </button>
+  );
+  return (
+    <div class="appearance-panel__effects">
+      <div class="appearance-panel__effects-head">
+        <span class="appearance-panel__section">Effects</span>
+        <button class="button" data-testid="effect-add-shadow" disabled={has('shadow')} data-tip="Add a drop shadow under the whole shape" onClick={() => add('shadow')}>
+          <Plus size={ICON} /> Shadow
+        </button>
+        <button class="button" data-testid="effect-add-roughen" disabled={has('roughen')} data-tip="Add Roughen: a jagged or wobbly edge" onClick={() => add('roughen')}>
+          <Plus size={ICON} /> Roughen
+        </button>
+      </div>
+      <ul class="symbols-panel__list" data-testid="effect-rows">
+        <For each={list()}>
+          {(e) => (
+            <li class="appearance-panel__effect" classList={{ 'is-hidden': !!e.hidden }} data-testid={`effect-row-${e.kind}`}>
+              <div class="appearance-panel__effect-line">
+                {eye(e)}
+                <Show when={e.kind === 'shadow' && e}>
+                  {(s) => (
+                    <input
+                      type="color"
+                      class="appearance-panel__color"
+                      data-testid="effect-color"
+                      aria-label="Shadow colour"
+                      value={hexOf(s().color)}
+                      onChange={(ev) => {
+                        const c = hexToRgb01(ev.currentTarget.value) as Rgb;
+                        change('shadow', (x) => (x.kind === 'shadow' ? { ...x, color: c } : x));
+                      }}
+                    />
+                  )}
+                </Show>
+                <span class="appearance-panel__label">{e.kind === 'shadow' ? 'Drop shadow' : 'Roughen'}</span>
+                <Show when={e.kind === 'roughen' && e}>
+                  {(r) => (
+                    <label class="appearance-panel__check" data-tip="Smooth: a wobbly edge instead of a jagged one">
+                      <input
+                        type="checkbox"
+                        data-testid="effect-smooth"
+                        checked={!!r().smooth}
+                        onChange={(ev) => {
+                          const on = ev.currentTarget.checked;
+                          change('roughen', (x) => (x.kind === 'roughen' ? { ...x, smooth: on || undefined } : x));
+                        }}
+                      />
+                      Smooth
+                    </label>
+                  )}
+                </Show>
+                <Show when={e.kind === 'roughen'}>
+                  <button
+                    class="button button--icon"
+                    aria-label="New random edge"
+                    data-tip="New random edge"
+                    data-testid="effect-reseed"
+                    onClick={() => {
+                      const seed = newSeed();
+                      change('roughen', (x) => (x.kind === 'roughen' ? { ...x, seed } : x));
+                    }}
+                  >
+                    <Dices size={ICON} />
+                  </button>
+                </Show>
+                {del(e)}
+              </div>
+              <div class="appearance-panel__effect-line appearance-panel__effect-params">
+                <Show when={e.kind === 'shadow' && e}>
+                  {(s) => (
+                    <>
+                      <Num testid="effect-dx" label="X" unit="px" step={0.5} value={s().dx} onSet={(v) => change('shadow', (x) => (x.kind === 'shadow' ? { ...x, dx: v } : x))} />
+                      <Num testid="effect-dy" label="Y" unit="px" step={0.5} value={s().dy} onSet={(v) => change('shadow', (x) => (x.kind === 'shadow' ? { ...x, dy: v } : x))} />
+                      <Num testid="effect-blur" label="Blur" unit="px" min={0} max={500} step={0.5} value={s().blur} onSet={(v) => change('shadow', (x) => (x.kind === 'shadow' ? { ...x, blur: v } : x))} />
+                      <Num
+                        testid="effect-opacity"
+                        label="Opacity"
+                        unit="%"
+                        min={0}
+                        max={100}
+                        value={Math.round(s().opacity * 100)}
+                        onSet={(v) => change('shadow', (x) => (x.kind === 'shadow' ? { ...x, opacity: v / 100 } : x))}
+                      />
+                    </>
+                  )}
+                </Show>
+                <Show when={e.kind === 'roughen' && e}>
+                  {(r) => (
+                    <>
+                      <Num testid="effect-size" label="Size" unit="px" min={0} max={500} step={0.5} value={r().size} onSet={(v) => change('roughen', (x) => (x.kind === 'roughen' ? { ...x, size: v } : x))} />
+                      <Num testid="effect-detail" label="Detail" unit="/100px" min={0.5} max={100} step={0.5} value={r().detail} onSet={(v) => change('roughen', (x) => (x.kind === 'roughen' ? { ...x, detail: v } : x))} />
+                    </>
+                  )}
+                </Show>
+              </div>
+            </li>
+          )}
+        </For>
+      </ul>
     </div>
   );
 };

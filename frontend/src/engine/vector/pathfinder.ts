@@ -1,3 +1,4 @@
+import { withoutRoughen } from './effects';
 import { geometryOf } from './live-corners';
 import polygonClipping from 'polygon-clipping';
 import { segmentControls, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
@@ -239,7 +240,8 @@ export function styled(donor: PathSpec, subpaths: Subpath[]): PathSpec {
   // nothing links to it yet (no id).
   // Its contours are clean polygons with holes, so even-odd (the default)
   // fills them right whatever rule the donor had.
-  const { subpaths: _drop, symbol: _link, id: _id, fillRule: _rule, ...style } = JSON.parse(JSON.stringify(donor)) as PathSpec;
+  // The result's outline is already roughened (v0.251.0): drop the effect.
+  const { subpaths: _drop, symbol: _link, id: _id, fillRule: _rule, ...style } = JSON.parse(JSON.stringify(withoutRoughen(donor))) as PathSpec;
   void _drop;
   void _link;
   void _id;

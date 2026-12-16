@@ -16,6 +16,8 @@
  */
 
 import type { PathFillStyle, PathSpec, PathStrokeStyle } from '../stroke/bezier-path';
+import { roughenOf, shadowOf, withoutShadow } from './effects';
+import { bakeCorners } from './live-corners';
 
 export type AppearanceEntry =
   | { kind: 'fill'; fill: PathFillStyle; hidden?: boolean }
@@ -42,7 +44,8 @@ function own(spec: PathSpec): PathSpec {
 export function paintsOf(spec: PathSpec): PathSpec[] {
   const list = spec.appearance;
   if (!list?.length) return [spec];
-  const base = own(spec);
+  // The drop shadow belongs to the whole shape, not to each part (v0.251.0).
+  const base = own(withoutShadow(spec));
   const { fill: _f, stroke: _s, ...bare } = base;
   void _f;
   void _s;
@@ -155,14 +158,29 @@ export function stackOf(spec: PathSpec): AppearanceEntry[] {
  * own paint keeps its id (so links to it hold); the others get none.
  */
 export function expandAppearance(spec: PathSpec): PathSpec[] {
-  if (!hasAppearance(spec)) return [spec];
-  return paintsOf(spec)
+  // Roughen (v0.251.0) becomes real points (live corners stay live).
+  const baked = roughenOf(spec) ? bakeCorners(spec) : spec;
+  if (!hasAppearance(baked)) return [baked];
+  // A drop shadow belongs to the whole stack and cannot be a vector shape:
+  // the parts go out without it (see `expandDropsShadow`).
+  const live = withoutShadow(baked);
+  return paintsOf(live)
     .filter((p) => p.fill || p.stroke)
     .map((p) => {
-      if (p.fill === spec.fill && p.stroke === spec.stroke) return p;
+      if (p.fill === live.fill && p.stroke === live.stroke) return p;
       const { id: _id, symbol: _sym, ...rest } = p;
       void _id;
       void _sym;
       return rest;
     });
+}
+
+/** Whether Expand Appearance changes the shape (a stack or a roughen). */
+export function canExpand(spec: PathSpec): boolean {
+  return hasAppearance(spec) || !!roughenOf(spec);
+}
+
+/** Whether Expand Appearance drops the shape's drop shadow (it has a stack). */
+export function expandDropsShadow(spec: PathSpec): boolean {
+  return hasAppearance(spec) && !!shadowOf(spec);
 }
