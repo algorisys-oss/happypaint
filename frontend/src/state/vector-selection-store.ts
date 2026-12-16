@@ -1,3 +1,4 @@
+import type { WidthProfile } from '../engine/vector/stroke-width';
 import { requireFeature, type FeatureId } from './features';
 import { createSignal } from 'solid-js';
 import type { AnchorRef } from '../engine/vector/node-edit';
@@ -96,6 +97,7 @@ export const nodeEditTarget = nodes;
 
 /** Start point editing on one object (it becomes the selection). */
 export function startNodeEdit(layerId: string, index: number): void {
+  setWidthL(null);
   setSelection({ layerId, indices: [index] });
   setGrad(null);
   setBuilder(null);
@@ -131,6 +133,7 @@ export function setSelectedAnchors(refs: readonly AnchorRef[]): void {
 const [cut, setCut] = createSignal<string | null>(null);
 export const cutModeLayer = cut;
 export function startCutMode(layerId: string): void {
+  setWidthL(null);
   setNodes(null);
   setAnchors([]);
   setGrad(null);
@@ -142,6 +145,26 @@ export function endCutMode(): void {
 }
 
 /**
+ * Width mode (v0.248.0; Shift+W, Illustrator's Width tool): on for the vector
+ * layer whose plain strokes it reshapes. A drag on a stroke sets its width
+ * there (a width point); Alt+click a point removes it. Like Cut, the other
+ * modes end when it starts, and it ends when they start.
+ */
+const [widthL, setWidthL] = createSignal<string | null>(null);
+export const widthModeLayer = widthL;
+export function startWidthMode(layerId: string): void {
+  setNodes(null);
+  setAnchors([]);
+  setGrad(null);
+  setBuilder(null);
+  setCut(null);
+  setWidthL(layerId);
+}
+export function endWidthMode(): void {
+  if (widthL()) setWidthL(null);
+}
+
+/**
  * Gradient aiming (the Edit gradient button): the one object whose gradient
  * fill shows its start and end handles. Like point editing, it is always the
  * whole selection, and the two never run at once.
@@ -150,6 +173,7 @@ const [grad, setGrad] = createSignal<NodeEditTarget | null>(null);
 export const gradientEditTarget = grad;
 
 export function startGradientEdit(layerId: string, index: number): void {
+  setWidthL(null);
   setSelection({ layerId, indices: [index] });
   setNodes(null);
   setCut(null);
@@ -170,6 +194,7 @@ const [builder, setBuilder] = createSignal<string | null>(null);
 export const shapeBuilderLayer = builder;
 
 export function startShapeBuilder(layerId: string): void {
+  setWidthL(null);
   setNodes(null);
   setCut(null);
   setGrad(null);
@@ -216,6 +241,10 @@ export interface VectorSelectionActions {
   join(): void;
   /** Cut mode (Scissors + Knife) on or off for the active layer (v0.243.0). */
   toggleCut(): void;
+  /** Width mode on / off (v0.248.0). */
+  toggleWidth(): void;
+  /** Give the selected plain strokes a ready-made width profile. */
+  applyWidthProfile(profile: WidthProfile): void;
   /** Average the selected points while editing points (v0.243.0). */
   average(axis: 'horizontal' | 'vertical' | 'both'): void;
   /** Make the selection one instance of a new symbol. */
@@ -296,6 +325,8 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   simplify: 'vector-path-ops',
   roundCorners: 'vector-path-ops',
   toggleCut: 'vector-path-ops',
+  toggleWidth: 'vector-path-ops',
+  applyWidthProfile: 'vector-path-ops',
   setCornerRadius: 'vector-path-ops',
   newSymbol: 'vector-symbols',
   redefineSymbol: 'vector-symbols',

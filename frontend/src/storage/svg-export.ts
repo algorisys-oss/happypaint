@@ -1,3 +1,4 @@
+import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
 import { geometryOf } from '../engine/vector/live-corners';
 import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
@@ -121,6 +122,13 @@ export function gradientElement(id: string, g: PathGradient): string {
  * id; without it a gradient fill goes out as its first colour.
  */
 export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) => string): string {
+  // A width profile (v0.248.0) goes out as its outline, filled: SVG strokes
+  // are one width.
+  if (hasWidths(spec.stroke)) {
+    const under = spec.fill ? pathElement({ ...spec, stroke: undefined }, defineGradient) : '';
+    const band = widthStrokeAsFill(spec);
+    return under + (band ? pathElement(band) : '');
+  }
   // Live corners go out as the rounded outline (SVG has no per-corner radius).
   const geom = geometryOf(spec);
   const d = subpathsToSvgD(geom);

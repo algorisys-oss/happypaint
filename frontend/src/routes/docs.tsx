@@ -1836,6 +1836,22 @@ const Docs: Component = () => {
             ]}
           />
 
+          <h3>Width tool</h3>
+          <p>
+            A plain stroke can be wider in some places and thinner in others, as with Illustrator’s Width tool: a brush-like
+            swell or taper that stays an exact, editable vector stroke.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Width (Shift+W)', v: 'The Width button in Select Shape’s options bar (or Shift+W) turns it on. Drag on a plain stroke to make it wider or thinner at that spot: the further from the path you drag, the wider it gets. It works on the selected shapes, or on every stroke when nothing is selected. Esc turns it off.' },
+              { k: 'Width points', v: 'Each place you set shows as a white dot on the path with a line across the stroke’s width there. Drag either end of the line (or the dot) to change it; Alt+click it to remove it. Between points the width eases smoothly; past the first and last it holds.' },
+              { k: 'Profiles', v: 'With shapes selected, the Profile… menu gives their plain strokes a ready-made width: Taper both ends, Taper start, Taper end, Bulge or Pinch. Uniform takes the width profile away. Also in the command palette (Width profile).' },
+              { k: 'Plain strokes only', v: 'A Brush stroke draws with the brush’s own size; set the stroke to Plain to shape its width.' },
+              { k: 'Export', v: 'SVG and PDF have no variable-width stroke, so a stroke with a width profile goes out as its outline, filled in the stroke colour. Outline Stroke makes the same outline a shape you can edit.' },
+              { k: 'Saved', v: 'The width profile is saved with the drawing and in .happypaint files. An older version of HappyPaint opens the file but draws those strokes at an even width.' },
+            ]}
+          />
+
           <h3>Live corners</h3>
           <p>
             A corner can be rounded without changing the shape’s points, as Illustrator’s live corners do: the point stays at the

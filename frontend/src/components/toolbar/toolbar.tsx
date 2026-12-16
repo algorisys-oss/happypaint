@@ -3,6 +3,8 @@ import BringToFront from 'lucide-solid/icons/bring-to-front';
 import SendToBack from 'lucide-solid/icons/send-to-back';
 import MoveUp from 'lucide-solid/icons/move-up';
 import MoveDown from 'lucide-solid/icons/move-down';
+import { widthModeLayer } from '../../state/vector-selection-store';
+import { WIDTH_PROFILES, type WidthProfile } from '../../engine/vector/stroke-width';
 import { cutModeLayer, gradientEditTarget, liveVectorSelection, nodeEditTarget, selectedAnchors, shapeBuilderLayer, vectorSelectionActions } from '../../state/vector-selection-store';
 import ShapesIcon from 'lucide-solid/icons/shapes';
 import { fillKindOf, type FillKind } from '../../engine/vector/gradient';
@@ -388,6 +390,7 @@ const vselFillKind = (): FillKind => {
 const buildingShapes = (): boolean => shapeBuilderLayer() === documentState.activeLayerId && vselCount() >= 2;
 /** Cut mode (Scissors + Knife) is on for the active layer (v0.243.0). */
 const cutting = (): boolean => !!documentState.activeLayerId && cutModeLayer() === documentState.activeLayerId;
+const widthing = (): boolean => !!documentState.activeLayerId && widthModeLayer() === documentState.activeLayerId;
 /** Is a shape's gradient being aimed (Select Shape) on the active layer? */
 const aimingGradient = (): boolean => {
   const t = gradientEditTarget();
@@ -2516,6 +2519,37 @@ const Toolbar: Component<{
                       <Scissors size={ICON_SIZE} />
                       <LockBadge feature="vector-path-ops" />
                     </button>
+                  </Show>
+                  <Show when={activeIsVector()}>
+                    <button
+                      class="button has-lock"
+                      classList={{ 'is-active': widthing() }}
+                      data-testid="vselect-width"
+                      data-tip="Width (Shift+W) — drag on a plain stroke to make it wider or thinner there; drag a width point to change it, Alt+click to remove it. Works on the selection, or on every stroke when nothing is selected. Esc to finish"
+                      aria-label="Width tool"
+                      aria-pressed={widthing()}
+                      onClick={() => vectorSelectionActions()?.toggleWidth()}
+                    >
+                      Width
+                      <LockBadge feature="vector-path-ops" />
+                    </button>
+                  </Show>
+                  <Show when={vselCount() > 0}>
+                    <select
+                      class="brush-panel__select"
+                      value=""
+                      title="Width profile — give the selected plain strokes a ready-made width (Uniform resets it)"
+                      aria-label="Width profile"
+                      data-testid="vselect-width-profile"
+                      onChange={(e) => {
+                        const p = e.currentTarget.value as WidthProfile;
+                        e.currentTarget.value = '';
+                        if (p) vectorSelectionActions()?.applyWidthProfile(p);
+                      }}
+                    >
+                      <option value="">Profile…</option>
+                      <For each={Object.entries(WIDTH_PROFILES)}>{([id, p]) => <option value={id}>{p.label}</option>}</For>
+                    </select>
                   </Show>
                   <Show when={vselCount() > 0}>
                     <button

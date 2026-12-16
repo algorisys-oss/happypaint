@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.248.0](0.248.0.md) — vector parity phase 6: the Width tool and width profiles
 - [0.247.0](0.247.0.md) — vector parity phase 4: live corners (Corner field, corner dots)
 - [0.246.0](0.246.0.md) — Recolour Artwork (the selection's colours, remapped or shifted)
 - [0.245.0](0.245.0.md) — vector parity phase 5: global swatches (linked named colours)

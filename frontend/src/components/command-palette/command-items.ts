@@ -435,6 +435,9 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });
   add('shape:recolor', 'Recolour Artwork…', 'LAYERS', () => openRecolorArtwork(), { keywords: ['recolor artwork', 'edit colors', 'replace colour', 'colour scheme', 'hue shift', 'illustrator'] });
   add('shape:swatches', 'Global Swatches…', 'LAYERS', () => setSwatchesPanelOpen(true), { keywords: ['global swatch', 'swatches', 'linked colour', 'brand colours', 'illustrator', 'inkscape'] });
+  add('shape:width', 'Width tool (variable stroke width)', 'LAYERS', shapes((a) => a.toggleWidth()), { shortcut: keyFor('vector-width'), keywords: ['width profile', 'taper', 'variable width', 'stroke width'] });
+  add('shape:width-taper', 'Width profile: taper both ends', 'LAYERS', shapes((a) => a.applyWidthProfile('taper-both')), { keywords: ['width', 'taper', 'stroke profile'] });
+  add('shape:width-uniform', 'Width profile: uniform (reset width)', 'LAYERS', shapes((a) => a.applyWidthProfile('uniform')), { keywords: ['width', 'reset width', 'stroke profile'] });
   add('shape:cut', 'Cut paths (Scissors / Knife)', 'LAYERS', shapes((a) => a.toggleCut()), { shortcut: keyFor('vector-cut'), keywords: ['scissors', 'knife', 'split path', 'slice shape', 'cut shape'] });
   add('shape:average-h', 'Average points horizontally', 'LAYERS', shapes((a) => a.average('horizontal')), { keywords: ['align points', 'level points', 'average anchors'] });
   add('shape:average-v', 'Average points vertically', 'LAYERS', shapes((a) => a.average('vertical')), { keywords: ['align points', 'average anchors'] });

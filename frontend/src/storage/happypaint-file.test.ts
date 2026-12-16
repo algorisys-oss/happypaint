@@ -1033,6 +1033,18 @@ describe('the vector tree survives the file', () => {
     expect(nodes[0].vectorTree).toEqual(tree);
     expect('vectorTree' in nodes[1] && nodes[1].vectorTree !== undefined).toBe(false);
   });
+
+  test('live corner radii (v0.247.0) and stroke width profiles (v0.248.0) come back as saved', async () => {
+    const spec = {
+      subpaths: [{ closed: true, anchors: [{ x: 0, y: 0, kind: 'corner' as const, radius: 12.5 }, { x: 40, y: 0, kind: 'corner' as const }, { x: 40, y: 40, kind: 'corner' as const }] }],
+      stroke: { kind: 'plain' as const, size: 6, color: [0, 0, 1] as [number, number, number], opacity: 1, widths: [{ t: 0, w: 0 }, { t: 0.5, w: 2.5 }, { t: 1, w: 0 }] },
+    };
+    const { nodes } = await roundTrip([leaf('v', { paths: [spec] })]);
+    const back = nodes[0].paths![0];
+    expect(back.subpaths[0].anchors[0].radius).toBe(12.5);
+    expect('radius' in back.subpaths[0].anchors[1]).toBe(false);
+    expect(back.stroke!.widths).toEqual(spec.stroke.widths);
+  });
 });
 
 /**

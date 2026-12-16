@@ -1,3 +1,4 @@
+import { hasWidths, widthStrokeHit } from './stroke-width';
 import { geometryOf } from './live-corners';
 import { flattenSubpath, type PathSpec, type Pt } from '../stroke/bezier-path';
 
@@ -43,6 +44,7 @@ export function specHit(spec: PathSpec, p: Pt, slack: number): boolean {
     const contours = polys.filter((q) => q.closed && q.pts.length >= 3).map((q) => q.pts);
     if (contours.length && insideContours(p, contours, spec.fillRule ?? 'evenodd')) return true;
   }
+  if (hasWidths(spec.stroke)) return widthStrokeHit(spec, p, slack);
   const reach = (spec.stroke ? spec.stroke.size / 2 : 0) + slack;
   for (const q of polys) {
     const pts = q.closed && q.pts.length > 1 ? [...q.pts, q.pts[0]] : q.pts;

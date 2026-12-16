@@ -1,3 +1,4 @@
+import { hasWidths, maxWidthMul, widthRings } from './stroke-width';
 import { geometryOf } from './live-corners';
 import { linearStops, periodicStops } from './gradient';
 import {
@@ -104,7 +105,7 @@ export function subpathsToSvgD(subpaths: readonly Subpath[], digits = 2): string
  * `miterLimit · width/2`), times √2 for square caps (the cap's corner).
  */
 export function plainStrokePad(s: PathStrokeStyle): number {
-  const half = Math.max(0, s.size) / 2;
+  const half = (Math.max(0, s.size) / 2) * maxWidthMul(s);
   const join = s.join ?? DEFAULT_JOIN;
   const miter = join === 'miter' ? Math.max(1, s.miterLimit ?? DEFAULT_MITER_LIMIT) : 1;
   const cap = (s.cap ?? DEFAULT_CAP) === 'square' ? Math.SQRT2 : 1;
@@ -269,7 +270,18 @@ export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], 
       }
     }
     const s = spec.stroke;
-    if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0) {
+    if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0 && hasWidths(s)) {
+      // A width profile (v0.248.0): drawn as a fill of its pieces, all wound
+      // one way, so nonzero fills their union.
+      ctx.beginPath();
+      for (const ring of widthRings(spec)) {
+        ctx.moveTo(ring[0][0], ring[0][1]);
+        for (let k = 1; k < ring.length; k++) ctx.lineTo(ring[k][0], ring[k][1]);
+        ctx.closePath();
+      }
+      ctx.fillStyle = parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(s.color, s.opacity);
+      ctx.fill('nonzero');
+    } else if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0) {
       ctx.beginPath();
       traceSubpaths(ctx, geometryOf(spec));
       applyStrokeStyle(ctx, s, parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(s.color, s.opacity));

@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.248.0',
+    date: '2026-12-16',
+    title: 'Width tool',
+    items: [
+      'Shift+W, then drag on a plain stroke to make it wider or thinner right there.',
+      'Profile… gives selected strokes a taper, bulge or pinch in one go.',
+      'Still an exact vector stroke: SVG and PDF export get its outline.',
+    ],
+  },
+  {
     version: '0.247.0',
     date: '2026-12-16',
     title: 'Live corners',

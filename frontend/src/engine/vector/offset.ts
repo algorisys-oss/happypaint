@@ -1,5 +1,6 @@
+import { hasWidths, widthOutline, widthSubpaths } from './stroke-width';
 import { geometryOf } from './live-corners';
-import type { PathSpec, Pt } from '../stroke/bezier-path';
+import type { PathSpec, Pt, Subpath } from '../stroke/bezier-path';
 import { clipMultiPolys, multiPolyToSubpaths, specArea, subpathPoints, type MultiPoly, type Ring } from './pathfinder';
 
 /**
@@ -253,14 +254,20 @@ export function outlineStrokeSpecs(spec: PathSpec): { specs: PathSpec[]; failed:
   const s = spec.stroke;
   if (!s || !(s.size > 0)) return { specs: [], failed: false };
   const plain = s.kind === 'plain';
+  if (hasWidths(s)) return finishOutline(spec, widthOutline(spec), widthSubpaths);
   const solid = geometryOf(spec).map(subpathPoints);
   const valid = plain && s.dash && s.dash.length && s.dash.every((d) => Number.isFinite(d) && d >= 0) && s.dash.some((d) => d > 0);
   const lines = valid ? dashLines(solid, s.dash!) : solid;
   const cap = plain ? (s.cap ?? 'round') : 'round';
   const join = plain ? (s.join ?? 'round') : 'round';
-  const band = sweep(lines, s.size / 2, cap, join, plain ? (s.miterLimit ?? 4) : 4);
+  return finishOutline(spec, sweep(lines, s.size / 2, cap, join, plain ? (s.miterLimit ?? 4) : 4));
+}
+
+/** Outline Stroke's result from the stroke's area (null: union failed). */
+function finishOutline(spec: PathSpec, band: MultiPoly | null, toSubpaths: (mp: MultiPoly) => Subpath[] = multiPolyToSubpaths): { specs: PathSpec[]; failed: boolean } {
+  const s = spec.stroke!;
   if (!band) return { specs: [], failed: true };
-  const subpaths = multiPolyToSubpaths(band.filter((p) => p[0]?.length >= 3));
+  const subpaths = toSubpaths(band.filter((p) => p[0]?.length >= 3));
   if (!subpaths.length) return { specs: [], failed: false };
   const out: PathSpec[] = [];
   if (spec.fill) {

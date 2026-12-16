@@ -56,6 +56,7 @@ export type ActionId =
   | 'vector-compound'
   | 'vector-join'
   | 'vector-cut'
+  | 'vector-width'
   | 'vector-clip'
   | 'vector-release-clip'
   | 'vector-release-compound'
@@ -180,6 +181,7 @@ export const KEY_ACTIONS: KeyAction[] = [
   // Join takes Ctrl/⌘+Alt+J (free; Illustrator's Average, not built yet).
   { id: 'vector-join', label: 'Join paths (close one, or join two)', category: 'Tools', defaults: ['ctrl+alt+j'] },
   { id: 'vector-cut', label: 'Cut paths (Scissors: click an outline · Knife: drag across shapes)', category: 'Tools', defaults: ['c'] },
+  { id: 'vector-width', label: 'Width (drag on a plain stroke to vary its width)', category: 'Tools', defaults: ['shift+w'] },
   { id: 'vector-release-compound', label: 'Release compound path', category: 'Tools', defaults: ['ctrl+alt+shift+8'] },
   { id: 'create-outlines', label: 'Create outlines (text → vector shapes)', category: 'Tools', defaults: ['ctrl+shift+o'] },
   { id: 'toggle-smart-guides', label: 'Smart guides (snap shapes to each other)', category: 'View', defaults: ['ctrl+u'] },

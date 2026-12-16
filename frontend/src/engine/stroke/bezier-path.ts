@@ -81,6 +81,10 @@ export interface PathStrokeStyle {
   /** Plain only: dash and gap lengths in document px (SVG
    *  `stroke-dasharray`). Absent or empty ⇒ solid. */
   dash?: number[];
+  /** Plain only: a width profile (v0.248.0, the Width tool;
+   *  engine/vector/stroke-width.ts) — points along each subpath (t 0..1)
+   *  with a width multiplier. Absent ⇒ an even stroke, as before. */
+  widths?: { t: number; w: number }[];
   /** Straight RGB 0..1. */
   color: [number, number, number];
   /** Stroke opacity 0..1. */
@@ -488,7 +492,10 @@ export function pathSpecsBounds(specs: PathSpec[]): { x: number; y: number; widt
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const spec of specs) {
-    const pad = spec.stroke ? spec.stroke.size / 2 : 0;
+    // A width profile (v0.248.0) reaches its widest point's half-width.
+    const ws = spec.stroke?.kind === 'plain' ? spec.stroke.widths : undefined;
+    const mul = ws?.length ? Math.min(20, Math.max(0, ...ws.map((w) => (Number.isFinite(w.w) ? w.w : 0)))) : 1;
+    const pad = spec.stroke ? (spec.stroke.size / 2) * mul : 0;
     for (const sub of geometryOf(spec)) {
       for (const p of flattenSubpath(sub, 4)) {
         minX = Math.min(minX, p.x - pad);

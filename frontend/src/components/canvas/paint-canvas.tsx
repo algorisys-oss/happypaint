@@ -17,6 +17,7 @@ import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntrie
 import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
 import { setGlobalSwatchesView } from '../../state/swatch-store';
 import { collectColors, remapColors } from '../../engine/vector/recolor-artwork';
+import { cleanWidths, locateOnStroke, pointAlong, removeWidthPoint, setWidthPoint, widthAt, withWidths, WIDTH_PROFILES } from '../../engine/vector/stroke-width';
 import { allCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
 import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName, recolorLinked, sameColor, type GlobalSwatch } from '../../engine/vector/global-swatches';
 import { objectsInRect } from '../../engine/vector/object-ops';
@@ -24,6 +25,7 @@ import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItem
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
 import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
 import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
+import { widthModeLayer, startWidthMode, endWidthMode } from '../../state/vector-selection-store';
 import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCutMode, clearVectorSelection, enterIsolation, enterSymbolIsolation, exitIsolation, isolationScope, symbolEditScope, vectorIsolation, endGradientEdit, endNodeEdit, endShapeBuilder, gradientEditTarget, liveVectorSelection, nodeEditTarget, registerVectorSelectionActions, setVectorSelection, shapeBuilderLayer, startGradientEdit, startNodeEdit, startShapeBuilder, vectorSelection, vectorSelectionActions } from '../../state/vector-selection-store';
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
@@ -4930,6 +4932,40 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     /** The selected anchors that exist in `spec` (an undo can remove some). */
     const liveAnchors = (spec: PathSpec): AnchorRef[] =>
       selectedAnchors().filter((r) => !!spec.subpaths[r.subIdx]?.anchors[r.anchorIdx]);
+    /** Width mode's layer when it is on for the active one, or null. */
+    const activeWidth = (): { id: string; paths: PathSpec[]; tree?: VectorNode[] } | null => {
+      if (toolState.tool !== 'vselect') return null;
+      const v = activeVector();
+      return v && widthModeLayer() === v.id ? v : null;
+    };
+    /** The shapes Width mode works on: the selection, or every shape, with a
+     *  plain stroke (indexes on the active layer). */
+    const widthTargets = (v: { id: string; paths: PathSpec[] }): number[] => {
+      const sel = selectedNow();
+      const pool = sel.length ? sel : v.paths.map((_, i) => i);
+      return pool.filter((i) => {
+        const s = v.paths[i]?.stroke;
+        return !!s && s.kind === 'plain' && s.size > 0 && !v.paths[i].hidden;
+      });
+    };
+    /** Width points of a stroke as screen spots: on the path, and the two ends
+     *  of its width there. */
+    const widthMarkers = (spec: PathSpec) => {
+      const s = spec.stroke!;
+      const ws = cleanWidths(s.widths) ?? [];
+      const out: { k: number; t: number; sub: number; on: Pt; ends: [Pt, Pt] }[] = [];
+      spec.subpaths.forEach((_, si) => {
+        ws.forEach((wp, k) => {
+          const at = pointAlong(spec, si, wp.t);
+          if (!at) return;
+          const h = (s.size / 2) * wp.w;
+          out.push({ k, t: wp.t, sub: si, on: at.point, ends: [{ x: at.point.x + at.normal.x * h, y: at.point.y + at.normal.y * h }, { x: at.point.x - at.normal.x * h, y: at.point.y - at.normal.y * h }] });
+        });
+      });
+      return out;
+    };
+    /** A Width-mode drag: one width point of one stroke. */
+    let vselWidthDrag: { layerId: string; index: number; base: PathSpec; t: number; on: Pt; preview: PathSpec | null } | null = null;
     /** Cut mode's layer when it is on for the active one, or null. */
     const activeCut = (): { id: string; paths: PathSpec[]; tree?: VectorNode[] } | null => {
       if (toolState.tool !== 'vselect') return null;
@@ -5144,6 +5180,47 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       const at = toDocRaw(e.clientX, e.clientY);
       const locked = !!findLayerMeta(v.id)?.locked;
+      // Width mode (v0.248.0): a press on a plain stroke, or on one of its
+      // width points, sets the width there; Alt+click removes a point.
+      if (activeWidth()) {
+        if (locked) return void flashNotice('Layer is locked', 2000);
+        const tol = VSEL_HANDLE_PX / viewportState.scale;
+        const targets = widthTargets(v);
+        // A width point (its dot or either end of its width line).
+        for (const i of [...targets].reverse()) {
+          const spec = JSON.parse(JSON.stringify(v.paths[i])) as PathSpec;
+          const m = widthMarkers(spec).find((q) => [q.on, ...q.ends].some((p) => Math.hypot(p.x - at.x, p.y - at.y) <= tol));
+          if (!m) continue;
+          if (e.altKey) {
+            updatePathObject(v.id, i, { ...spec, stroke: removeWidthPoint(spec.stroke!, m.k) });
+            markDirty();
+            return;
+          }
+          beginPathEdit(v.id);
+          vselWidthDrag = { layerId: v.id, index: i, base: spec, t: m.t, on: m.on, preview: null };
+          markDirty();
+          return;
+        }
+        // On a stroke: a new width point there.
+        let best: { i: number; spot: NonNullable<ReturnType<typeof locateOnStroke>> } | null = null;
+        for (const i of targets) {
+          const spec = v.paths[i];
+          const spot = locateOnStroke(spec, at);
+          if (!spot) continue;
+          const reach = (spec.stroke!.size / 2) * widthAt(cleanWidths(spec.stroke!.widths) ?? [], spot.t) + tol;
+          if (spot.dist <= reach && (!best || spot.dist < best.spot.dist)) best = { i, spot };
+        }
+        if (!best) {
+          const brush = v.paths.some((p) => p.stroke && p.stroke.kind !== 'plain');
+          flashNotice(brush ? 'Width works on plain strokes — set the stroke to Plain to shape its width' : 'Width: drag on a stroke to make it wider or thinner there · Alt+click a width point to remove it · Esc to finish', 3000);
+          return;
+        }
+        const spec = JSON.parse(JSON.stringify(v.paths[best.i])) as PathSpec;
+        beginPathEdit(v.id);
+        vselWidthDrag = { layerId: v.id, index: best.i, base: spec, t: best.spot.t, on: best.spot.point, preview: null };
+        markDirty();
+        return;
+      }
       // Cut mode (v0.243.0): every press starts a cut — a click is Scissors,
       // a drag is the Knife (Alt: a straight cut). Release does the cutting.
       if (activeCut()) {
@@ -5395,6 +5472,18 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (vselWidthDrag) {
+        const d = vselWidthDrag;
+        const p = toDocRaw(e.clientX, e.clientY);
+        const s = d.base.stroke!;
+        const w = Math.min(20, (2 * Math.hypot(p.x - d.on.x, p.y - d.on.y)) / Math.max(s.size, 1e-6));
+        const wr = Math.round(w * 100) / 100;
+        d.preview = { ...d.base, stroke: setWidthPoint(s, d.t, wr, 0.004) };
+        previewPathObject(d.layerId, d.index, d.preview);
+        flashNotice(`Width ${Math.round(s.size * wr * 10) / 10} px`, 900);
+        markDirty();
+        return;
+      }
       if (vselCornerDrag) {
         const c = vselCornerDrag;
         const p = toDocRaw(e.clientX, e.clientY);
@@ -5636,6 +5725,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           setVectorSelection(dv.id, [dbl.index]);
           flashNotice(`Editing ${part.symbol.name} — every copy updates when you leave (Esc)`, 2600);
         } else startNodeEdit(dbl.layerId, dbl.index);
+        markDirty();
+        return;
+      }
+      if (vselWidthDrag) {
+        const d = vselWidthDrag;
+        vselWidthDrag = null;
+        if (d.preview) commitPathEdit(d.layerId, d.index);
+        else cancelPathEdit(d.layerId);
         markDirty();
         return;
       }
@@ -6368,6 +6465,34 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         else cancelPathEdit(r.layerId);
         markDirty();
       },
+      // ── Width (v0.248.0) ──
+      toggleWidth: () => {
+        if (widthModeLayer()) {
+          endWidthMode();
+          markDirty();
+          return;
+        }
+        const v = activeVector();
+        if (!v) return void flashNotice('Width works on a vector layer — pick one in Layers', 2400);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        if (toolState.tool !== 'vselect') setTool('vselect');
+        startWidthMode(v.id);
+        flashNotice('Width: drag on a stroke to make it wider or thinner there · Alt+click a width point to remove it · Esc to finish', 3600);
+        markDirty();
+      },
+      applyWidthProfile: (profile) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select shapes with a plain stroke to give them a width profile', 2400);
+        const plain = sel.filter((i) => v.paths[i]?.stroke?.kind === 'plain');
+        if (!plain.length) return void flashNotice('Width profiles work on plain strokes — set the stroke to Plain first', 2600);
+        const widths = WIDTH_PROFILES[profile]?.widths;
+        editVSelectionAt(plain, (spec) => {
+          const s = spec.stroke!;
+          const next = withWidths(s, widths);
+          return JSON.stringify(next.widths) === JSON.stringify(s.widths) ? spec : { ...spec, stroke: next };
+        });
+      },
       // ── Live corners (v0.247.0) ──
       cornerRadius: () => {
         const t = cornerTargets();
@@ -6628,6 +6753,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           if (iso && (iso.layerId !== id || tool !== 'vselect')) exitIsolation();
           const cl = untrack(cutModeLayer);
           if (cl && (cl !== id || tool !== 'vselect')) endCutMode();
+          const wl = untrack(widthModeLayer);
+          if (wl && (wl !== id || tool !== 'vselect')) endWidthMode();
         },
         { defer: true },
       ),
@@ -6757,6 +6884,41 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ctx.stroke();
         ctx.restore();
       }
+      // Width mode draws with or without a selection (it works on every
+      // stroke when none is selected).
+      const wv = activeWidth();
+      if (wv) {
+        // Width mode: each target stroke's width points, as a dot on the path
+        // and a line across the stroke's width there.
+        const view = viewSize();
+        const doc = docSize();
+        ctx.save();
+        for (const i of widthTargets(wv)) {
+          const spec = vselWidthDrag?.index === i && vselWidthDrag.preview ? vselWidthDrag.preview : wv.paths[i];
+          if (!spec) continue;
+          drawPathOutline(ctx, spec);
+          for (const m of widthMarkers(spec)) {
+            const [a, b] = m.ends.map((p) => documentToScreen(p, viewportState, view, doc));
+            const o = documentToScreen(m.on, viewportState, view, doc);
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(80,160,255,0.95)';
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+            for (const q of [a, b, o]) {
+              ctx.beginPath();
+              ctx.arc(q.x, q.y, q === o ? 4 : 3, 0, Math.PI * 2);
+              ctx.fillStyle = q === o ? 'rgba(255,255,255,0.95)' : 'rgba(80,160,255,1)';
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(40,110,220,1)';
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.restore();
+        return;
+      }
       const v = activeVector();
       const sel = selectedNow();
       if (!v || !sel.length) return;
@@ -6806,7 +6968,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.restore();
       // The selection's box, its eight handles and the rotate knob (not in
       // Cut mode, where a press cuts rather than scales).
-      const box = vselMarquee || activeCut() ? null : vselBox();
+      const box = vselMarquee || activeCut() || activeWidth() ? null : vselBox();
       if (!box || findLayerMeta(v.id)?.locked) return;
       const toS = (p: Pt) => documentToScreen(p, viewportState, view, doc);
       const hp = handlePoints(box, VSEL_KNOB_PX / viewportState.scale);
@@ -9138,7 +9300,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             // Alt on a Select Shape handle is "scale from the centre"; while
             // a shape's points are edited, Alt converts and adds points.
             // In Cut mode Alt makes the cut straight.
-            !(tool === 'vselect' && (overVselHandle(toDocRaw(e.clientX, e.clientY)) || activeNodeTarget() || activeGradTarget() || activeBuilder() || activeCut() || overVselShape(toDocRaw(e.clientX, e.clientY)))) &&
+            !(tool === 'vselect' && (overVselHandle(toDocRaw(e.clientX, e.clientY)) || activeNodeTarget() || activeGradTarget() || activeBuilder() || activeCut() || activeWidth() || overVselShape(toDocRaw(e.clientX, e.clientY)))) &&
             // Alt+drag on an artboard duplicates it (Illustrator).
             !(tool === 'artboard' && artboardAt(artboardList(), toDocRaw(e.clientX, e.clientY)))) ||
           tool === 'eyedropper'
@@ -9509,7 +9671,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           movePanelDrag(e);
           return;
         }
-        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselCornerDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           moveVSelect(e);
           return;
         }
@@ -9857,7 +10019,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           endPanelDrag();
           return;
         }
-        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselCornerDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselMarquee || vselXform || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           endVSelect();
           return;
         }
@@ -10010,12 +10172,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
         if (artTool.active()) artTool.cancel();
         // A gesture took over mid-drag on the selection: put the shapes back.
-        if (vselMove || vselXform || vselMarquee || vselNodeDrag || vselCornerDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
+        if (vselMove || vselXform || vselMarquee || vselNodeDrag || vselCornerDrag || vselWidthDrag || vselGradDrag || sbDrag || vselCut || vselAnchorBox) {
           sbDrag = null;
           vselCut = null;
           vselAnchorBox = null;
-          const id = vselMove?.layerId ?? vselXform?.layerId ?? vselNodeDrag?.layerId ?? vselCornerDrag?.layerId ?? vselGradDrag?.layerId;
+          const id = vselMove?.layerId ?? vselXform?.layerId ?? vselNodeDrag?.layerId ?? vselCornerDrag?.layerId ?? vselWidthDrag?.layerId ?? vselGradDrag?.layerId;
           vselCornerDrag = null;
+          vselWidthDrag = null;
           vselGradDrag = null;
           vselMove = null;
           vselLive = null;
@@ -10551,6 +10714,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         case 'vector-cut':
           vectorSelectionActions()?.toggleCut();
           break;
+        case 'vector-width':
+          vectorSelectionActions()?.toggleWidth();
+          break;
         case 'vector-join':
           if (toolState.tool === 'vselect') vectorSelectionActions()?.join();
           else flashNotice('Select open paths with Select Shape (A) to join them', 2400);
@@ -10925,6 +11091,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
       if (e.key === 'Escape' && toolState.tool === 'vselect' && activeCut()) {
         endCutMode();
+        markDirty();
+        return;
+      }
+      if (e.key === 'Escape' && toolState.tool === 'vselect' && activeWidth()) {
+        endWidthMode();
         markDirty();
         return;
       }
