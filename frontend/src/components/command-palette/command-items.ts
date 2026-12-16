@@ -34,6 +34,7 @@ import { setShapeKind, setTool, setTextPanelOpen, toggleTextPanel } from '../../
 import { setSwatchesPanelOpen } from '../../state/swatch-store';
 import { openRecolorArtwork } from '../../state/shape-ops-store';
 import { openImageTrace } from '../../state/image-trace-action';
+import { setAppearancePanelOpen } from '../../state/appearance-store';
 import {
   toggleGuidesEditing,
   toggleMeasuring,
@@ -436,6 +437,8 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });
   add('shape:recolor', 'Recolour Artwork…', 'LAYERS', () => openRecolorArtwork(), { keywords: ['recolor artwork', 'edit colors', 'replace colour', 'colour scheme', 'hue shift', 'illustrator'] });
   add('layer:image-trace', 'Image Trace… (pixels to vector shapes)', 'LAYERS', () => void openImageTrace(), { keywords: ['trace bitmap', 'vectorize', 'vectorise', 'live trace', 'auto trace', 'raster to vector', 'illustrator', 'inkscape'] });
+  add('shape:appearance', 'Appearance… (several fills and strokes)', 'LAYERS', () => setAppearancePanelOpen(true), { keywords: ['appearance panel', 'multiple strokes', 'double stroke', 'add fill', 'add stroke', 'illustrator'] });
+  add('shape:expand-appearance', 'Expand Appearance', 'LAYERS', shapes((a) => a.expandAppearance()), { keywords: ['expand', 'appearance', 'separate fills and strokes'] });
   add('shape:swatches', 'Global Swatches…', 'LAYERS', () => setSwatchesPanelOpen(true), { keywords: ['global swatch', 'swatches', 'linked colour', 'brand colours', 'illustrator', 'inkscape'] });
   add('shape:width', 'Width tool (variable stroke width)', 'LAYERS', shapes((a) => a.toggleWidth()), { shortcut: keyFor('vector-width'), keywords: ['width profile', 'taper', 'variable width', 'stroke width'] });
   add('shape:width-taper', 'Width profile: taper both ends', 'LAYERS', shapes((a) => a.applyWidthProfile('taper-both')), { keywords: ['width', 'taper', 'stroke profile'] });

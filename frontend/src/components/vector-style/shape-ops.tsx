@@ -1,5 +1,7 @@
 import Palette from 'lucide-solid/icons/palette';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
+import Layers2 from 'lucide-solid/icons/layers-2';
+import { setAppearancePanelOpen } from '../../state/appearance-store';
 import { globalSwatches, setSwatchesPanelOpen } from '../../state/swatch-store';
 import { LockBadge } from '../licence-dialog/lock-badge';
 import { keyFor } from '../menu-bar/menu-model';
@@ -122,6 +124,12 @@ export const ShapeOpsMenu: Component = () => {
               <TypeIcon size={ICON} /> Type on Path <LockBadge feature="type-on-path" inline />
             </button>
             <div class="layer-menu__sep" role="separator" />
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-appearance" onClick={run(() => setAppearancePanelOpen(true))}>
+              <Layers2 size={ICON} /> Appearance… <LockBadge feature="vector-appearance" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-expand-appearance" onClick={run(() => vectorSelectionActions()?.expandAppearance())}>
+              <Layers2 size={ICON} /> Expand Appearance <LockBadge feature="vector-appearance" inline />
+            </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-swatches-panel" onClick={run(() => setSwatchesPanelOpen(true))}>
               <SwatchBook size={ICON} /> Global Swatches… <span class="layer-menu__hint">{globalSwatches().length}</span> <LockBadge feature="vector-swatches" inline />
             </button>

@@ -30,6 +30,7 @@ import { cutModeLayer, endCutMode, selectedAnchors, setSelectedAnchors, startCut
 import { aimSpecGradient, gradientHandles, recolorGradient, withFillKind } from '../../engine/vector/gradient';
 import { buildShapes, DIVIDE_MAX, pathfinder, pointInRegion, shapeFaces, type ShapeFace } from '../../engine/vector/pathfinder';
 import { offsetSpec, outlineStrokeSpecs } from '../../engine/vector/offset';
+import { expandAppearance, hasAppearance, stackOf, withAppearance } from '../../engine/vector/appearance';
 import { anchorCount, simplifySpec } from '../../engine/vector/simplify';
 import { roundSpecCorners } from '../../engine/vector/round-corners';
 import { closeSpec, joinSpecs } from '../../engine/vector/join';
@@ -6493,6 +6494,44 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const next = withWidths(s, widths);
           return JSON.stringify(next.widths) === JSON.stringify(s.widths) ? spec : { ...spec, stroke: next };
         });
+      },
+      // ── Appearance stack (v0.250.0) ──
+      editAppearance: (edit) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select shapes to change their appearance', 2200);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        editVSelectionAt(sel, (spec) => {
+          const next = edit(stackOf(spec), spec);
+          if (!next) return spec;
+          const out = withAppearance(spec, next);
+          return JSON.stringify(out.appearance ?? null) === JSON.stringify(spec.appearance ?? null) ? spec : out;
+        });
+      },
+      expandAppearance: () => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select shapes to expand their appearance', 2200);
+        if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 2000);
+        const picked = new Set(sel);
+        const out: PathSpec[] = [];
+        const added: number[] = [];
+        let changed = false;
+        v.paths.forEach((p, i) => {
+          const spec = JSON.parse(JSON.stringify(p)) as PathSpec;
+          if (!picked.has(i) || !hasAppearance(spec)) {
+            if (picked.has(i)) added.push(out.length);
+            out.push(spec);
+            return;
+          }
+          changed = true;
+          for (const s of expandAppearance(spec)) added.push(out.push(s) - 1);
+        });
+        if (!changed) return void flashNotice('No extra fills or strokes to expand', 2400);
+        endNodeEdit();
+        endGradientEdit();
+        if (setPathObjects(v.id, out)) setVectorSelection(v.id, added);
+        markDirty();
       },
       // ── Live corners (v0.247.0) ──
       cornerRadius: () => {

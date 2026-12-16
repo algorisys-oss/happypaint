@@ -161,6 +161,10 @@ export interface PathSpec {
    * a contour wound the other way is a hole, one wound the same way adds.
    */
   fillRule?: 'nonzero' | 'evenodd';
+  /** More fills and strokes, bottom → top (v0.250.0, the Appearance panel;
+   *  `engine/vector/appearance.ts`). Absent = only `fill` and `stroke`, as
+   *  before. Everything that draws a shape reads it through `paintsOf`. */
+  appearance?: import('../vector/appearance').AppearanceEntry[];
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */
@@ -492,10 +496,15 @@ export function pathSpecsBounds(specs: PathSpec[]): { x: number; y: number; widt
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const spec of specs) {
-    // A width profile (v0.248.0) reaches its widest point's half-width.
-    const ws = spec.stroke?.kind === 'plain' ? spec.stroke.widths : undefined;
-    const mul = ws?.length ? Math.min(20, Math.max(0, ...ws.map((w) => (Number.isFinite(w.w) ? w.w : 0)))) : 1;
-    const pad = spec.stroke ? (spec.stroke.size / 2) * mul : 0;
+    // A width profile (v0.248.0) reaches its widest point's half-width; an
+    // appearance stack (v0.250.0) its widest stroke.
+    let pad = 0;
+    for (const s of [spec.stroke, ...(spec.appearance ?? []).map((e) => (e.kind === 'stroke' ? e.stroke : undefined))]) {
+      if (!s) continue;
+      const ws = s.kind === 'plain' ? s.widths : undefined;
+      const mul = ws?.length ? Math.min(20, Math.max(0, ...ws.map((w) => (Number.isFinite(w.w) ? w.w : 0)))) : 1;
+      pad = Math.max(pad, (s.size / 2) * mul);
+    }
     for (const sub of geometryOf(spec)) {
       for (const p of flattenSubpath(sub, 4)) {
         minX = Math.min(minX, p.x - pad);
@@ -553,31 +562,29 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     }),
   }));
   const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+  const mapStroke = (s: PathStrokeStyle): PathStrokeStyle => ({
+    ...s,
+    color: [...s.color] as [number, number, number],
+    size: s.size * k,
+    // Dashes are lengths along the line: they scale with it.
+    ...(s.dash ? { dash: s.dash.map((d) => d * k) } : {}),
+  });
+  const mapFill = (f: PathFillStyle): PathFillStyle => ({
+    ...f,
+    color: [...f.color] as [number, number, number],
+    // The gradient rides along: shape space and gradient space take the
+    // same map.
+    ...(f.gradient
+      ? { gradient: { ...f.gradient, transform: composeAffine(m, f.gradient.transform), stops: f.gradient.stops.map((s) => ({ ...s, color: [...s.color] as [number, number, number] })) } }
+      : {}),
+  });
   return {
     subpaths,
-    ...(spec.stroke
-      ? {
-          stroke: {
-            ...spec.stroke,
-            color: [...spec.stroke.color] as [number, number, number],
-            size: spec.stroke.size * k,
-            // Dashes are lengths along the line: they scale with it.
-            ...(spec.stroke.dash ? { dash: spec.stroke.dash.map((d) => d * k) } : {}),
-          },
-        }
-      : {}),
-    ...(spec.fill
-      ? {
-          fill: {
-            ...spec.fill,
-            color: [...spec.fill.color] as [number, number, number],
-            // The gradient rides along: shape space and gradient space take
-            // the same map.
-            ...(spec.fill.gradient
-              ? { gradient: { ...spec.fill.gradient, transform: composeAffine(m, spec.fill.gradient.transform), stops: spec.fill.gradient.stops.map((s) => ({ ...s, color: [...s.color] as [number, number, number] })) } }
-              : {}),
-          },
-        }
+    ...(spec.stroke ? { stroke: mapStroke(spec.stroke) } : {}),
+    ...(spec.fill ? { fill: mapFill(spec.fill) } : {}),
+    // The appearance stack's paints scale like the shape's own (v0.250.0).
+    ...(spec.appearance?.length
+      ? { appearance: spec.appearance.map((e) => (e.kind === 'fill' ? { ...e, fill: mapFill(e.fill) } : e.kind === 'stroke' ? { ...e, stroke: mapStroke(e.stroke) } : e)) }
       : {}),
     // A symbol instance's placement takes the same map, so the link stays right.
     ...(spec.symbol ? { symbol: { ...spec.symbol, transform: composeAffine(m, spec.symbol.transform) } } : {}),

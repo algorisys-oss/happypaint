@@ -1,5 +1,6 @@
 import { hasWidths, widthStrokeHit } from './stroke-width';
 import { geometryOf } from './live-corners';
+import { hasAppearance, paintsOf } from './appearance';
 import { flattenSubpath, type PathSpec, type Pt } from '../stroke/bezier-path';
 
 /**
@@ -37,8 +38,14 @@ function insideContours(p: Pt, contours: Pt[][], rule: 'nonzero' | 'evenodd'): b
   return rule === 'nonzero' ? winding !== 0 : crossings % 2 === 1;
 }
 
-/** Does `spec` cover `p`? */
+/** Does `spec` cover `p`? (Any of its appearance stack's paints counts.) */
 export function specHit(spec: PathSpec, p: Pt, slack: number): boolean {
+  if (hasAppearance(spec)) return paintsOf(spec).some((part) => paintHit(part, p, slack));
+  return paintHit(spec, p, slack);
+}
+
+/** Does one fill-and-stroke cover `p`? */
+function paintHit(spec: PathSpec, p: Pt, slack: number): boolean {
   const polys = geometryOf(spec).map((s) => ({ closed: s.closed, pts: flattenSubpath(s, 2) }));
   if (spec.fill && spec.fill.opacity > 0) {
     const contours = polys.filter((q) => q.closed && q.pts.length >= 3).map((q) => q.pts);

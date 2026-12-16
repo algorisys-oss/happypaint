@@ -1045,6 +1045,22 @@ describe('the vector tree survives the file', () => {
     expect('radius' in back.subpaths[0].anchors[1]).toBe(false);
     expect(back.stroke!.widths).toEqual(spec.stroke.widths);
   });
+
+  test('an appearance stack (v0.250.0) comes back as saved', async () => {
+    const appearance = [
+      { kind: 'stroke' as const, stroke: { kind: 'plain' as const, brushId: '', size: 14, color: [0, 0, 1] as [number, number, number], opacity: 0.5 }, hidden: true },
+      { kind: 'base' as const },
+      { kind: 'fill' as const, fill: { color: [0, 1, 0] as [number, number, number], opacity: 0.25 } },
+    ];
+    const spec = {
+      subpaths: [{ closed: true, anchors: [{ x: 0, y: 0, kind: 'corner' as const }, { x: 40, y: 0, kind: 'corner' as const }, { x: 40, y: 40, kind: 'corner' as const }] }],
+      fill: { color: [1, 0, 0] as [number, number, number], opacity: 1 },
+      appearance,
+    };
+    const { nodes } = await roundTrip([leaf('v', { paths: [spec, { ...spec, appearance: undefined }] })]);
+    expect(nodes[0].paths![0].appearance).toEqual(appearance);
+    expect('appearance' in nodes[0].paths![1] && nodes[0].paths![1].appearance !== undefined).toBe(false);
+  });
 });
 
 /**

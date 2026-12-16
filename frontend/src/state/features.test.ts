@@ -16,7 +16,7 @@ describe('features', () => {
     expect(FEATURES.text.tier).toBe('free');
     expect(FEATURES.pen.tier).toBe('free');
     expect(FEATURES['svg-export'].tier).toBe('free');
-    for (const id of ['vector-layers', 'vector-select', 'artboards', 'vector-symbols', 'type-on-path'] as const) {
+    for (const id of ['vector-layers', 'vector-select', 'artboards', 'vector-symbols', 'type-on-path', 'vector-appearance'] as const) {
       expect(FEATURES[id].tier).toBe('licence');
     }
   });

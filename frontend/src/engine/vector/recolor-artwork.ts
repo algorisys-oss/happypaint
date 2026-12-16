@@ -1,4 +1,5 @@
-import type { PathSpec } from '../stroke/bezier-path';
+import type { PathFillStyle, PathSpec, PathStrokeStyle } from '../stroke/bezier-path';
+import { allFills, allStrokes, mapPaints } from './appearance';
 import type { Rgb } from './global-swatches';
 
 /**
@@ -36,10 +37,13 @@ export function collectColors(specs: readonly PathSpec[]): ArtColor[] {
     if (r) r.uses++;
     else rows.set(key, { key, color: [c[0], c[1], c[2]], uses: 1 });
   };
+  // The appearance stack's paints too (v0.250.0).
   for (const s of specs) {
-    if (s.fill?.gradient) for (const st of s.fill.gradient.stops) add(st.color);
-    else if (s.fill) add(s.fill.color);
-    if (s.stroke) add(s.stroke.color);
+    for (const f of allFills(s)) {
+      if (f.gradient) for (const st of f.gradient.stops) add(st.color);
+      else add(f.color);
+    }
+    for (const st of allStrokes(s)) add(st.color);
   }
   const lum = (c: Rgb) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   return [...rows.values()].sort((a, b) => b.uses - a.uses || lum(a.color) - lum(b.color) || (a.key < b.key ? -1 : 1));
@@ -55,36 +59,32 @@ export function remapColors(specs: readonly PathSpec[], map: ReadonlyMap<string,
     const n = real.get(colorKey(c));
     return n ? [n[0], n[1], n[2]] : null;
   };
-  return specs.map((s) => {
-    let out = s;
-    if (s.fill?.gradient) {
+  const fill = (f: PathFillStyle): PathFillStyle => {
+    if (f.gradient) {
       let hit = false;
-      const stops = s.fill.gradient.stops.map((st) => {
+      const stops = f.gradient.stops.map((st) => {
         const n = to(st.color);
         if (!n) return st;
         hit = true;
         return { ...st, color: n };
       });
-      if (hit) {
-        const { swatch: _unlinked, ...fill } = s.fill;
-        out = { ...out, fill: { ...fill, color: [...stops[0].color] as Rgb, gradient: { ...s.fill.gradient, stops } } };
-      }
-    } else if (s.fill) {
-      const n = to(s.fill.color);
-      if (n) {
-        const { swatch: _unlinked, ...fill } = s.fill;
-        out = { ...out, fill: { ...fill, color: n } };
-      }
+      if (!hit) return f;
+      const { swatch: _unlinked, ...rest } = f;
+      return { ...rest, color: [...stops[0].color] as Rgb, gradient: { ...f.gradient, stops } };
     }
-    if (s.stroke) {
-      const n = to(s.stroke.color);
-      if (n) {
-        const { swatch: _unlinked, ...stroke } = s.stroke;
-        out = { ...out, stroke: { ...stroke, color: n } };
-      }
-    }
-    return out;
-  });
+    const n = to(f.color);
+    if (!n) return f;
+    const { swatch: _unlinked, ...rest } = f;
+    return { ...rest, color: n };
+  };
+  const stroke = (s: PathStrokeStyle): PathStrokeStyle => {
+    const n = to(s.color);
+    if (!n) return s;
+    const { swatch: _unlinked, ...rest } = s;
+    return { ...rest, color: n };
+  };
+  // Every paint, the appearance stack's included (v0.250.0).
+  return specs.map((s) => mapPaints(s, fill, stroke));
 }
 
 /** RGB 0..1 → HSL (h 0..360, s and l 0..1). */

@@ -30,6 +30,7 @@ import { PathMenu, StrokePathDialog } from '../components/path-ops/path-ops';
 import { OffsetPathDialog, PathAmountDialog, ShapeOpsMenu } from '../components/vector-style/shape-ops';
 import SymbolsPanel from '../components/symbols-panel/symbols-panel';
 import SwatchesPanel from '../components/swatches-panel/swatches-panel';
+import AppearancePanel from '../components/appearance-panel/appearance-panel';
 import { RecolorArtworkDialog } from '../components/vector-style/recolor-artwork-dialog';
 import { ImageTraceDialog } from '../components/vector-style/image-trace-dialog';
 import AnimationBar from '../components/animation-bar/animation-bar';
@@ -1490,6 +1491,7 @@ const Editor: Component = () => {
                 <ShapeOpsMenu />
                 <SymbolsPanel />
                 <SwatchesPanel />
+                <AppearancePanel />
                 <OffsetPathDialog />
                 <PathAmountDialog />
                 <RecolorArtworkDialog />

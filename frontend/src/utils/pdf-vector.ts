@@ -1,4 +1,5 @@
 import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
+import { hasAppearance, paintsOf } from '../engine/vector/appearance';
 import { geometryOf } from '../engine/vector/live-corners';
 import type { GradientStop, PathGradient, PathSpec } from '../engine/stroke/bezier-path';
 import { segmentControls } from '../engine/stroke/bezier-path';
@@ -310,6 +311,11 @@ class PageWriter {
   }
 
   async drawSpec(out: Content, spec: PathSpec): Promise<void> {
+    // An appearance stack (v0.250.0): each paint in order, bottom first.
+    if (hasAppearance(spec)) {
+      for (const part of paintsOf(spec)) await this.drawSpec(out, part);
+      return;
+    }
     // A width profile (v0.248.0): its outline, filled (PDF strokes are one width).
     if (hasWidths(spec.stroke)) {
       if (spec.fill) await this.drawSpec(out, { ...spec, stroke: undefined });

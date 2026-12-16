@@ -245,6 +245,12 @@ export interface VectorSelectionActions {
   toggleWidth(): void;
   /** Give the selected plain strokes a ready-made width profile. */
   applyWidthProfile(profile: WidthProfile): void;
+  /** Change each selected shape's appearance stack (v0.250.0): `edit` gets
+   *  the shape's stack as listed (`stackOf`, base included) and returns the
+   *  new one, or null to leave that shape alone. One undo step. */
+  editAppearance(edit: (stack: import('../engine/vector/appearance').AppearanceEntry[], spec: import('../engine/stroke/bezier-path').PathSpec) => import('../engine/vector/appearance').AppearanceEntry[] | null): void;
+  /** Expand Appearance: each selected shape with a stack becomes one shape per paint. */
+  expandAppearance(): void;
   /** Average the selected points while editing points (v0.243.0). */
   average(axis: 'horizontal' | 'vertical' | 'both'): void;
   /** Make the selection one instance of a new symbol. */
@@ -342,6 +348,8 @@ const ACTION_FEATURE: Partial<Record<keyof VectorSelectionActions, FeatureId>> =
   deleteSwatch: 'vector-swatches',
   selectSwatchUsers: 'vector-swatches',
   recolorBegin: 'vector-swatches',
+  editAppearance: 'vector-appearance',
+  expandAppearance: 'vector-appearance',
   typeOnPath: 'type-on-path',
   toggleGradient: 'vector-gradients',
 };

@@ -1,0 +1,75 @@
+/* Appearance (v0.250.0): shares the Symbols panel's frame. */
+.appearance-panel {
+  top: 180px;
+  width: 380px;
+}
+.appearance-panel__bar {
+  display: flex;
+  gap: 0.3rem;
+  padding: 0 0.1rem 0.4rem;
+}
+.appearance-panel__note {
+  margin: 0 0 0.4rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+.appearance-panel__row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid var(--border);
+}
+.appearance-panel__row.is-hidden .appearance-panel__label,
+.appearance-panel__row.is-hidden .appearance-panel__color {
+  opacity: 0.45;
+}
+.appearance-panel__eye {
+  width: 26px;
+  flex: none;
+}
+.appearance-panel__color {
+  width: 30px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  flex: none;
+}
+.appearance-panel__chips {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+.appearance-panel__chip {
+  width: 14px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.appearance-panel__chip--ring {
+  background: transparent;
+  border-width: 3px;
+}
+.appearance-panel__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.appearance-panel__num {
+  width: 3.1rem;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.appearance-panel__unit {
+  margin-left: -0.15rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.appearance-panel__actions {
+  display: flex;
+  flex: none;
+}

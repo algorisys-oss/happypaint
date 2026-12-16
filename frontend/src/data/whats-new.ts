@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.250.0',
+    date: '2026-12-16',
+    title: 'Appearance: several fills and strokes',
+    items: [
+      'Path ▾ ▸ Appearance… stacks extra fills and strokes on one shape: double outlines, halos, tints.',
+      'Hide, recolour, resize and reorder each one; the shape stays one editable object.',
+      'Expand Appearance splits them into separate shapes when you need to.',
+    ],
+  },
+  {
     version: '0.249.0',
     date: '2026-12-16',
     title: 'Image Trace',

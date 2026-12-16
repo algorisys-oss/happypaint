@@ -1,4 +1,5 @@
 import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
+import { hasAppearance, paintsOf } from '../engine/vector/appearance';
 import { geometryOf } from '../engine/vector/live-corners';
 import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
@@ -122,6 +123,12 @@ export function gradientElement(id: string, g: PathGradient): string {
  * id; without it a gradient fill goes out as its first colour.
  */
 export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) => string): string {
+  // An appearance stack (v0.250.0): one element per paint, bottom first, in
+  // a group so the shape stays one object in an editor.
+  if (hasAppearance(spec)) {
+    const inner = paintsOf(spec).map((part) => pathElement(part, defineGradient)).join('');
+    return inner ? `<g>${inner}</g>` : '';
+  }
   // A width profile (v0.248.0) goes out as its outline, filled: SVG strokes
   // are one width.
   if (hasWidths(spec.stroke)) {

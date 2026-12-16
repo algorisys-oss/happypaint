@@ -1,4 +1,5 @@
 import { hasWidths, maxWidthMul, widthRings } from './stroke-width';
+import { paintsOf } from './appearance';
 import { geometryOf } from './live-corners';
 import { linearStops, periodicStops } from './gradient';
 import {
@@ -138,7 +139,9 @@ export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width:
     }
   }
   if (!(maxX >= minX)) return null;
-  const pad = (spec.stroke ? plainStrokePad(spec.stroke) : 0) + 1;
+  let reach = 0;
+  for (const part of paintsOf(spec)) if (part.stroke) reach = Math.max(reach, plainStrokePad(part.stroke));
+  const pad = reach + 1;
   return { x: minX - pad, y: minY - pad, width: maxX - minX + 2 * pad, height: maxY - minY + 2 * pad };
 }
 
@@ -256,37 +259,44 @@ export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], 
       ctx.restore();
       continue;
     }
-    if (parts === 'all' && spec.fill && spec.fill.opacity > 0) {
-      const closed = geometryOf(spec).filter((s) => s.closed && s.anchors.length >= 3);
-      if (closed.length) {
-        ctx.beginPath();
-        traceSubpaths(ctx, closed);
-        const f = spec.fill;
-        const rule = spec.fillRule ?? 'evenodd';
-        if (!f.gradient || !fillGradient(ctx, { ...f, gradient: f.gradient }, rule)) {
-          ctx.fillStyle = cssRgba(f.color, f.opacity);
-          ctx.fill(rule);
-        }
+    // An appearance stack (v0.250.0) draws as its parts, bottom first; a
+    // shape without one is its own single part.
+    for (const part of paintsOf(spec)) drawPaint(ctx, part, parts);
+  }
+}
+
+/** One shape's own fill, then its stroke. */
+function drawPaint(ctx: VectorContext, spec: PathSpec, parts: 'all' | 'stroke'): void {
+  if (parts === 'all' && spec.fill && spec.fill.opacity > 0) {
+    const closed = geometryOf(spec).filter((s) => s.closed && s.anchors.length >= 3);
+    if (closed.length) {
+      ctx.beginPath();
+      traceSubpaths(ctx, closed);
+      const f = spec.fill;
+      const rule = spec.fillRule ?? 'evenodd';
+      if (!f.gradient || !fillGradient(ctx, { ...f, gradient: f.gradient }, rule)) {
+        ctx.fillStyle = cssRgba(f.color, f.opacity);
+        ctx.fill(rule);
       }
     }
-    const s = spec.stroke;
-    if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0 && hasWidths(s)) {
-      // A width profile (v0.248.0): drawn as a fill of its pieces, all wound
-      // one way, so nonzero fills their union.
-      ctx.beginPath();
-      for (const ring of widthRings(spec)) {
-        ctx.moveTo(ring[0][0], ring[0][1]);
-        for (let k = 1; k < ring.length; k++) ctx.lineTo(ring[k][0], ring[k][1]);
-        ctx.closePath();
-      }
-      ctx.fillStyle = parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(s.color, s.opacity);
-      ctx.fill('nonzero');
-    } else if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0) {
-      ctx.beginPath();
-      traceSubpaths(ctx, geometryOf(spec));
-      applyStrokeStyle(ctx, s, parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(s.color, s.opacity));
-      ctx.stroke();
+  }
+  const s = spec.stroke;
+  if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0 && hasWidths(s)) {
+    // A width profile (v0.248.0): drawn as a fill of its pieces, all wound
+    // one way, so nonzero fills their union.
+    ctx.beginPath();
+    for (const ring of widthRings(spec)) {
+      ctx.moveTo(ring[0][0], ring[0][1]);
+      for (let k = 1; k < ring.length; k++) ctx.lineTo(ring[k][0], ring[k][1]);
+      ctx.closePath();
     }
+    ctx.fillStyle = parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(s.color, s.opacity);
+    ctx.fill('nonzero');
+  } else if (s && isPlainStroke(s) && s.size > 0 && s.opacity > 0) {
+    ctx.beginPath();
+    traceSubpaths(ctx, geometryOf(spec));
+    applyStrokeStyle(ctx, s, parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(s.color, s.opacity));
+    ctx.stroke();
   }
 }
 

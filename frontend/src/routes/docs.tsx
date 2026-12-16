@@ -1852,6 +1852,24 @@ const Docs: Component = () => {
             ]}
           />
 
+          <h3>Appearance: several fills and strokes</h3>
+          <p>
+            One shape can carry more than one fill and stroke, as with Illustrator’s Appearance panel: a double outline, a wide
+            soft halo behind a crisp line, a tint laid over a fill. It stays one shape you select, move and edit.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Open it', v: 'Select a shape with Select Shape (A), then Path ▾ ▸ Appearance… (or Appearance in the command palette). The panel stays open while you work and follows the selection.' },
+              { k: 'The stack', v: 'Rows are listed front first: the top row is drawn last, over the others. The shape’s own fill and stroke — the ones you set in the options bar — are one row, “Shape’s fill & stroke”.' },
+              { k: 'Add', v: '+ Fill and + Stroke add one on top, in the foreground colour; a new stroke starts 4 px wide. Strokes in the stack are always plain (exact) strokes.' },
+              { k: 'Each row', v: 'The eye shows or hides it; the colour box recolours it; the numbers set its width (px, strokes) and opacity (%); the arrows move it toward the front or the back; the bin deletes it. Move the shape’s own row too, to put an extra stroke or fill behind it. Every change is one undo step.' },
+              { k: 'Several shapes', v: 'With more than one shape selected, the first is listed, and each change applies to every selected shape that has that row.' },
+              { k: 'Expand Appearance', v: 'Path ▾ ▸ Expand Appearance (or Expand in the panel) turns each fill and stroke into a shape of its own, in the same order, so you can edit them apart.' },
+              { k: 'With other tools', v: 'Moving, scaling and rotating scale every stroke and move every gradient in the stack. SVG and PDF export draw every paint (SVG as one group per shape). Outline Stroke outlines every stroke in the stack. Recolour Artwork lists and changes the stack’s colours. Global swatches link to the shape’s own fill and stroke only.' },
+              { k: 'Saved', v: 'The stack is saved with the drawing and in .happypaint files. An older version of HappyPaint opens the file but shows only each shape’s own fill and stroke.' },
+            ]}
+          />
+
           <h3>Image Trace</h3>
           <p>
             Image Trace turns a picture on a paint layer (a scan, a photo, a painted sketch) into filled vector shapes, as

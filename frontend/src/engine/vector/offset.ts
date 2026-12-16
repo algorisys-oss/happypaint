@@ -1,4 +1,5 @@
 import { hasWidths, widthOutline, widthSubpaths } from './stroke-width';
+import { expandAppearance, hasAppearance } from './appearance';
 import { geometryOf } from './live-corners';
 import type { PathSpec, Pt, Subpath } from '../stroke/bezier-path';
 import { clipMultiPolys, multiPolyToSubpaths, specArea, subpathPoints, type MultiPoly, type Ring } from './pathfinder';
@@ -251,6 +252,26 @@ export function offsetSpec(spec: PathSpec, d: number): { spec: PathSpec | null; 
  * the stroke's colour and opacity. Null when there is no stroke to outline.
  */
 export function outlineStrokeSpecs(spec: PathSpec): { specs: PathSpec[]; failed: boolean } {
+  // An appearance stack (v0.250.0): every stroke in it is outlined, each
+  // fill kept as a shape, in drawing order.
+  if (hasAppearance(spec)) {
+    const out: PathSpec[] = [];
+    let failed = false;
+    let any = false;
+    for (const part of expandAppearance(spec)) {
+      if (!part.stroke) {
+        out.push(part);
+        continue;
+      }
+      const r = outlineStrokeSpecs(part);
+      failed ||= r.failed;
+      if (r.specs.length) {
+        any = true;
+        out.push(...r.specs);
+      } else out.push(part);
+    }
+    return { specs: any ? out : [], failed };
+  }
   const s = spec.stroke;
   if (!s || !(s.size > 0)) return { specs: [], failed: false };
   const plain = s.kind === 'plain';
