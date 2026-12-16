@@ -32,6 +32,7 @@ import SymbolsPanel from '../components/symbols-panel/symbols-panel';
 import SwatchesPanel from '../components/swatches-panel/swatches-panel';
 import AppearancePanel from '../components/appearance-panel/appearance-panel';
 import { RecolorArtworkDialog } from '../components/vector-style/recolor-artwork-dialog';
+import { TransformEachDialog } from '../components/vector-style/transform-each-dialog';
 import { ImageTraceDialog } from '../components/vector-style/image-trace-dialog';
 import AnimationBar from '../components/animation-bar/animation-bar';
 import { animationState, seedAnimation } from '../state/animation-store';
@@ -87,7 +88,7 @@ import { replayState, setReplayListOpen } from '../state/replay-store';
 import RecordingsDialog from '../components/recordings/recordings-dialog';
 import ReplayBar from '../components/recordings/replay-bar';
 import { viewportState } from '../state/viewport-store';
-import { applyStoredGuides } from '../state/guides-store';
+import { applyStoredGuides, setActiveDpi } from '../state/guides-store';
 import { setTextPanelOpen, setTool, toolAvailable, textPanelPinned, toolState } from '../state/tool-store';
 import type { Tool } from '../state/tool-store';
 import {
@@ -525,6 +526,8 @@ const Editor: Component = () => {
   // editor, autosave and exports all see the new value immediately.
   const [dpiOverride, setDpiOverride] = createSignal<{ id: string; v: number } | null>(null);
   const effectiveDpi = () => ownOverride(dpiOverride())?.v ?? loaded()?.dpi ?? DEFAULT_DPI;
+  // Unit fields (mm / in / pt, v0.252.0) convert with it.
+  createEffect(() => setActiveDpi(effectiveDpi()));
   const changeDpi = (dpi: number) => {
     const clamped = Math.min(1200, Math.max(1, Math.round(dpi)));
     const id = loaded()?.id;
@@ -1495,6 +1498,7 @@ const Editor: Component = () => {
                 <OffsetPathDialog />
                 <PathAmountDialog />
                 <RecolorArtworkDialog />
+                <TransformEachDialog />
                 <ImageTraceDialog />
                 {/* Animation Assist transport (P1; the P2 timeline grows here). */}
                 <Show when={animationState.enabled}>

@@ -156,3 +156,10 @@
 .align-panel__field input {
   height: 24px;
 }
+/* Units (v0.252.0) */
+.align-panel__units {
+  margin-left: auto;
+  margin-right: 0.4rem;
+  font-size: 0.8rem;
+  padding: 0.1rem 0.2rem;
+}

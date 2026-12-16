@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.252.0](0.252.0.md) — vector parity phase 9: units (mm, pt) and Transform Each
 - [0.251.0](0.251.0.md) — vector parity phase 8b: live effects (drop shadow, roughen)
 - [0.250.0](0.250.0.md) — vector parity phase 8a: the Appearance panel (several fills and strokes per shape)
 - [0.249.0](0.249.0.md) — vector parity phase 7: Image Trace (pixels to vector shapes)

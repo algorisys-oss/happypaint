@@ -2,6 +2,8 @@ import { type Component, For, Show } from 'solid-js';
 import { documentState, transformFields, transformSetFields } from '../../state/document-store';
 import { toolState } from '../../state/tool-store';
 import { flashNotice } from '../../state/ui-store';
+import { activeDpi, guidesState } from '../../state/guides-store';
+import { UNIT_SPOKEN, unitDecimals, unitFactor, unitSize } from '../../state/guide-lines';
 import { REF_GRID, refPointName, setTransformRef, transformRef } from '../../state/transform-ref-store';
 import { evaluateNumericExpression } from '../../utils/eval-expr';
 import type { TransformFields } from '../canvas/transform-numeric';
@@ -18,15 +20,27 @@ import './transform-fields.css';
  */
 
 export const TRANSFORM_FIELDS: { key: keyof TransformFields; label: string; tip: string; unit: string }[] = [
-  { key: 'x', label: 'X', tip: 'Horizontal position of the reference point, in pixels', unit: 'px' },
-  { key: 'y', label: 'Y', tip: 'Vertical position of the reference point, in pixels', unit: 'px' },
-  { key: 'w', label: 'W', tip: 'Width in pixels', unit: 'px' },
-  { key: 'h', label: 'H', tip: 'Height in pixels', unit: 'px' },
+  { key: 'x', label: 'X', tip: 'Horizontal position of the reference point', unit: 'length' },
+  { key: 'y', label: 'Y', tip: 'Vertical position of the reference point', unit: 'length' },
+  { key: 'w', label: 'W', tip: 'Width', unit: 'length' },
+  { key: 'h', label: 'H', tip: 'Height', unit: 'length' },
   { key: 'angle', label: '∠', tip: 'Rotation in degrees, about the box centre', unit: '°' },
 ];
 
 /** Up to two decimals, no trailing zeros; blank when there is no box. */
 export const fmtField = (v: number | undefined): string => (v === undefined ? '' : String(Number(v.toFixed(2))));
+
+/** Lengths show in the ruler units (View ▸ Units; mm / pt: v0.252.0). */
+const isLength = (key: keyof TransformFields) => key !== 'angle';
+const pxPer = () => unitSize(guidesState.units, activeDpi());
+/** A field's value as shown: px → the ruler unit. */
+const shown = (key: keyof TransformFields, px: number | undefined): string => {
+  if (px === undefined || !isLength(key)) return fmtField(px);
+  const v = px / pxPer();
+  return String(Number(v.toFixed(Math.max(2, unitDecimals(guidesState.units) + 1))));
+};
+/** The unit a field shows. */
+export const fieldUnit = (f: (typeof TRANSFORM_FIELDS)[number]): string => (f.unit === 'length' ? guidesState.units : f.unit);
 
 /** Distort and Warp move corners freely: there is no affine box to type into. */
 export const transformFieldsBusy = (): boolean => documentState.distortMode || documentState.warpMode;
@@ -46,9 +60,18 @@ export function openTransformBox(): void {
  */
 export function commitTransformField(key: keyof TransformFields, input: HTMLInputElement): void {
   const current = transformFields()?.[key];
-  const v = evaluateNumericExpression(input.value, current ?? 0);
-  if (v !== null) transformSetFields({ [key]: v }, toolState.transformUniform);
-  input.value = fmtField(transformFields()?.[key]);
+  if (!isLength(key)) {
+    const v = evaluateNumericExpression(input.value, current ?? 0);
+    if (v !== null) transformSetFields({ [key]: v }, toolState.transformUniform);
+    input.value = fmtField(transformFields()?.[key]);
+    return;
+  }
+  // Typed in the ruler unit; a number may name its own (`10mm`, `2in`).
+  const k = pxPer();
+  const units = guidesState.units;
+  const v = evaluateNumericExpression(input.value, (current ?? 0) / k, (u) => unitFactor(u, units, activeDpi()));
+  if (v !== null) transformSetFields({ [key]: v * k }, toolState.transformUniform);
+  input.value = shown(key, transformFields()?.[key]);
 }
 
 /** One field. `compact` drops the unit (the options bar is short on room). */
@@ -57,7 +80,7 @@ export const TransformFieldInput: Component<{
   class: string;
   compact?: boolean;
 }> = (props) => (
-  <label class={props.class} data-tip={`${props.field.tip} · arithmetic works: *2, 50%, 120+16`}>
+  <label class={props.class} data-tip={`${props.field.tip}${isLength(props.field.key) ? `, in ${guidesState.units} (View ▸ Units) · type 10mm, 2in, 12pt to use another` : ''} · arithmetic works: *2, 50%, 120+16`}>
     <span class="transform-field__name">{props.field.label}</span>
     <input
       type="text"
@@ -65,10 +88,10 @@ export const TransformFieldInput: Component<{
       autocomplete="off"
       spellcheck={false}
       data-testid={`transform-${props.field.key}${props.compact ? '-bar' : ''}`}
-      value={fmtField(transformFields()?.[props.field.key])}
+      value={shown(props.field.key, transformFields()?.[props.field.key])}
       placeholder="—"
       disabled={transformFieldsBusy()}
-      aria-label={props.field.key === 'angle' ? 'Rotation angle, in degrees' : `${props.field.label}, in pixels`}
+      aria-label={props.field.key === 'angle' ? 'Rotation angle, in degrees' : `${props.field.label}, in ${UNIT_SPOKEN[guidesState.units]}`}
       onFocus={openTransformBox}
       onKeyDown={(e) => {
         // Digits and operators are tool shortcuts on the canvas; Enter must
@@ -76,14 +99,14 @@ export const TransformFieldInput: Component<{
         e.stopPropagation();
         if (e.key === 'Enter') commitTransformField(props.field.key, e.currentTarget);
         else if (e.key === 'Escape') {
-          e.currentTarget.value = fmtField(transformFields()?.[props.field.key]);
+          e.currentTarget.value = shown(props.field.key, transformFields()?.[props.field.key]);
           e.currentTarget.blur();
         }
       }}
       onChange={(e) => commitTransformField(props.field.key, e.currentTarget)}
     />
     <Show when={!props.compact}>
-      <span class="transform-field__unit">{props.field.unit}</span>
+      <span class="transform-field__unit">{fieldUnit(props.field)}</span>
     </Show>
   </label>
 );

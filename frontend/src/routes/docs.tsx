@@ -1922,6 +1922,25 @@ const Docs: Component = () => {
             ]}
           />
 
+          <h3>Transform Each</h3>
+          <p>
+            Select Shape (A) ▸ Path ▾ ▸ Transform Each… (or the command palette) scales, moves, rotates and reflects every selected
+            object about its own reference point, not about the selection as a whole — as Illustrator’s Transform Each does. Use it to
+            shrink a row of icons in place, turn every leaf a little differently, or scatter a pattern.
+          </p>
+          <PropTable
+            rows={[
+              { k: 'Scale', v: 'Horizontal and vertical, in %. 100 % leaves the size.' },
+              { k: 'Move', v: 'Horizontal and vertical, in the ruler units (px, pt, mm, cm or in; type 10mm etc. for another).' },
+              { k: 'Rotate', v: 'An angle in degrees, clockwise.' },
+              { k: 'Reflect X / Y', v: 'Mirror each object left–right or top–bottom.' },
+              { k: 'Reference point', v: 'The 3×3 grid: the point of each object’s own box it turns and scales about (the centre by default).' },
+              { k: 'Random', v: 'Each object gets its own amount, between none and the values given: a scale between 100 % and yours, a move between 0 and yours, an angle between 0° and yours. The dice draws new amounts.' },
+              { k: 'Objects', v: 'A group moves as one object (inside an isolated group, its members are separate objects); so do the parts of a symbol instance.' },
+              { k: 'OK, Copy, Cancel', v: 'The canvas previews as you type. OK keeps it as one undo step. Copy keeps the originals and adds the transformed copies on top, selected (copies of a group come out ungrouped). Cancel, Esc or a click outside puts everything back. The dialog remembers the last values you kept.' },
+            ]}
+          />
+
           <h3>Recolour Artwork</h3>
           <p>
             Select Shape (A) ▸ Path ▾ ▸ Recolour Artwork… (or the command palette) lists every colour in the selected shapes —
@@ -1983,7 +2002,8 @@ const Docs: Component = () => {
           </p>
           <PropTable
             rows={[
-              { k: 'Units', v: 'px, cm or inches, cycled in the Guides panel. cm and inches come from the drawing’s DPI, so set that in Document properties first if you are working to a print size.' },
+              { k: 'Units', v: 'px, points, mm, cm or inches: the unit menu in the Transform & Align panel, View ▸ Units, the Guides panel’s Units button, or the command palette. The same units show in the rulers, the measure readout and the X / Y / W / H fields. Points, mm, cm and inches come from the drawing’s DPI, so set that in Document properties first if you are working to a print size. Saved with the drawing.' },
+              { k: 'Typing units', v: 'Any length field takes a unit after a number: 10mm, 2in, 2", 12pt, 300px — and they mix: 72pt + 10mm. A number with no unit is in the unit the field shows. Arithmetic works as before: *2, /3, 50%.' },
               { k: 'Edit guides', v: 'Shift+G (or “Edit guides” in the panel) turns on the mode where guides are draggable. Painting is suspended while it is on, so a stroke is never eaten by a guide lying across your artwork. Escape leaves the mode.' },
               { k: 'Move a guide', v: 'In Edit guides, drag it.' },
               { k: 'Any angle', v: 'In Edit guides, drag on empty canvas to draw a guide along the drag — press where you want it anchored and pull in the direction you want it to run. Alt+drag an existing guide to swing it about its anchor. Hold Shift either way to lock to 15° steps, and the status bar shows the angle live as you set it.' },

@@ -408,6 +408,30 @@ export function expandToUnits(tree: readonly VectorNode[] | undefined, paths: re
   return paths.flatMap((p, i) => (want.has(unitOf.get(p.id ?? '') ?? -1) ? [i] : []));
 }
 
+/**
+ * The selected shapes split into the objects that transform as one (Transform
+ * Each, v0.252.0): a whole group of the scope, a symbol instance's parts, or a
+ * single shape. Index lists in order; each object listed once.
+ */
+export function unitsOf(tree: readonly VectorNode[] | undefined, paths: readonly PathSpec[], indices: readonly number[], scope?: string | null): number[][] {
+  const items = tree ? scopeItems(tree, scope) : null;
+  const unitOf = new Map<string, number>();
+  items?.forEach((n, k) => {
+    if (n.kind === 'group') for (const id of flattenIds(n.children)) unitOf.set(id, k);
+  });
+  const byKey = new Map<string, number[]>();
+  for (const i of [...new Set(indices)].sort((a, b) => a - b)) {
+    const p = paths[i];
+    if (!p) continue;
+    const g = unitOf.get(p.id ?? '');
+    const key = g !== undefined ? `g${g}` : p.symbol ? `s${p.symbol.instance}` : `i${i}`;
+    const list = byKey.get(key);
+    if (list) list.push(i);
+    else byKey.set(key, [i]);
+  }
+  return [...byKey.values()];
+}
+
 /** The group, among the scope's items, holding shape `id` — what a
  *  double-click enters. Null when the shape is an item of its own. */
 export function unitGroupOf(tree: readonly VectorNode[] | undefined, id: string, scope?: string | null): VectorGroupInfo | null {

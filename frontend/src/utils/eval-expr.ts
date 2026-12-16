@@ -19,7 +19,14 @@
  * Returns the number, or null when the text is not a valid expression (or the
  * result is not finite — `1/0`); the caller then keeps the old value.
  */
-export function evaluateNumericExpression(text: string | number | null | undefined, base = 0): number | null {
+export function evaluateNumericExpression(
+  text: string | number | null | undefined,
+  base = 0,
+  /** A number may carry a unit (`10mm`, `2 in`, `12pt`, v0.252.0): this gives
+   *  how many field units one of it is, or null when the field does not know
+   *  it (the text is then not valid). Without it, units are not accepted. */
+  unitFactor?: (unit: string) => number | null,
+): number | null {
   if (text === null || text === undefined) return null;
   // Decimal commas: "12,5" is how half the world types 12.5.
   let src = String(text).trim().replace(/(\d),(\d)/g, '$1.$2');
@@ -64,8 +71,18 @@ export function evaluateNumericExpression(text: string | number | null | undefin
     const start = pos;
     while (!eof() && /[0-9.]/.test(src[pos])) pos++;
     if (pos === start) throw new Error('expected number');
-    const num = Number(src.slice(start, pos));
+    let num = Number(src.slice(start, pos));
     if (!Number.isFinite(num)) throw new Error('bad number');
+    // A unit after the number (v0.252.0): `10mm`, `10 mm`.
+    let at = pos;
+    while (at < src.length && /\s/.test(src[at])) at++;
+    const unit = /^[a-zA-Z"]+/.exec(src.slice(at))?.[0];
+    if (unit) {
+      const f = unitFactor?.(unit.toLowerCase());
+      if (f === null || f === undefined || !Number.isFinite(f)) throw new Error('unknown unit');
+      num *= f;
+      pos = at + unit.length;
+    }
     return applyPercent(num);
   };
 

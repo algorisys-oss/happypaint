@@ -1,0 +1,55 @@
+/* Transform Each (v0.252.0). */
+.each {
+  width: min(380px, 92vw);
+}
+.each__group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.9rem;
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 0;
+  padding: 0.45rem 0 0.5rem;
+}
+.each__group legend {
+  padding: 0 0.3rem 0 0;
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+.each__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.each__name {
+  min-width: 4.6rem;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+.each__input {
+  width: 4.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.each__unit {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  min-width: 1.2rem;
+}
+.each__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding: 0.5rem 0;
+}
+.each__checks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.each__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+}

@@ -1,5 +1,7 @@
+import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import type { StoredGuides } from '../storage/document-db';
+import { GUIDE_UNITS } from './guide-lines';
 import {
   type GuideLine,
   type GuideUnits,
@@ -393,10 +395,17 @@ export function toggleRulers(): void {
 export function setGuideUnits(u: GuideUnits): void {
   setState('units', u);
 }
-/** Cycle px → cm → in → px (the panel button and any shortcut). */
+/** Cycle px → pt → mm → cm → in → px (the panel button and any shortcut). */
 export function cycleGuideUnits(): void {
-  const next: Record<GuideUnits, GuideUnits> = { px: 'cm', cm: 'in', in: 'px' };
-  setState('units', (u) => next[u]);
+  setState('units', (u) => GUIDE_UNITS[(GUIDE_UNITS.indexOf(u) + 1) % GUIDE_UNITS.length]);
+}
+
+/** The open drawing's DPI, for converting physical units (the editor keeps it
+ *  current; v0.252.0). */
+const [activeDpi, setActiveDpiSignal] = createSignal(300);
+export { activeDpi };
+export function setActiveDpi(dpi: number): void {
+  setActiveDpiSignal(dpi > 0 && Number.isFinite(dpi) ? dpi : 300);
 }
 export function setSnapGuides(v: boolean): void {
   setState('snapGuides', v);
@@ -468,7 +477,7 @@ export function guidesForSave(): StoredGuides | undefined {
   };
 }
 
-const UNITS: GuideUnits[] = ['px', 'cm', 'in'];
+const UNITS: readonly GuideUnits[] = GUIDE_UNITS;
 const SYM_MODES: SymmetryMode[] = ['off', 'vertical', 'horizontal', 'both', 'radial'];
 const SNAPS: PerspectiveSnap[] = ['off', 'soft', 'hard'];
 

@@ -1,4 +1,6 @@
 import { type Component, createMemo, createSignal, For, Show } from 'solid-js';
+import { guidesState, setGuideUnits } from '../../state/guides-store';
+import { GUIDE_UNITS, type GuideUnits } from '../../state/guide-lines';
 import AlignStartVertical from 'lucide-solid/icons/align-start-vertical';
 import AlignCenterVertical from 'lucide-solid/icons/align-center-vertical';
 import AlignEndVertical from 'lucide-solid/icons/align-end-vertical';
@@ -144,6 +146,16 @@ const TransformFieldsSection: Component = () => {
     <div class="align-panel__group" role="group" aria-label="Transform">
       <div class="align-panel__label-row">
         <span class="align-panel__label">Transform</span>
+        <select
+          class="align-panel__units"
+          data-testid="units-select"
+          aria-label="Units"
+          data-tip="Units for X, Y, W, H, the rulers and the measure readout (also View ▸ Units). mm, cm, in and pt use the drawing's DPI."
+          value={guidesState.units}
+          onChange={(e) => setGuideUnits(e.currentTarget.value as GuideUnits)}
+        >
+          <For each={GUIDE_UNITS}>{(u) => <option value={u}>{u}</option>}</For>
+        </select>
         <RefPointPicker testId="ref-point-panel" />
       </div>
       <div class="align-panel__fields">

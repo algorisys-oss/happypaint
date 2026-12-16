@@ -1,4 +1,6 @@
 import { logHealth } from '../../utils/diagnostics';
+import { isIdentity as isEachIdentity, transformEach } from '../../engine/vector/transform-each';
+import { rng as rngFrom } from '../../engine/vector/effects';
 import { dabDiameterAt } from '../../engine/brush/brush-engine';
 import { requireFeature, requireLayerRoom } from '../../state/features';
 import type { Component } from 'solid-js';
@@ -21,7 +23,7 @@ import { cleanWidths, locateOnStroke, pointAlong, removeWidthPoint, setWidthPoin
 import { allCorners, centreDistance, cornerInfo, geometryOf, radiusAtDistance, setCornerRadius, type CornerInfo } from '../../engine/vector/live-corners';
 import { applySwatch as applySwatchTo, linkedSwatch, newSwatchId, nextSwatchName, recolorLinked, sameColor, type GlobalSwatch } from '../../engine/vector/global-swatches';
 import { objectsInRect } from '../../engine/vector/object-ops';
-import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItems, unitGroupOf, type VectorNode } from '../../engine/vector/vector-tree';
+import { clipInfo, expandToUnits, flattenIds, inScope, lockedShapeIds, scopeItems, unitGroupOf, unitsOf, type VectorNode } from '../../engine/vector/vector-tree';
 import { makeCompound, releaseCompound } from '../../engine/vector/compound';
 import { buildSnapTargets, NO_HINT, snapMove, snapPoint, snapRotation, straightEdges, type Edge, type SnapHint, type SnapTargets } from '../../engine/vector/smart-snap';
 import { geometryBox, handleAt, handlePoints, rotateAbout, rotateMap, scaleMap, type Box, type HandleId as VselHandle } from '../../engine/vector/selection-transform';
@@ -6058,6 +6060,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
     /** An open Recolour Artwork: the shapes as they were, by index. */
     let recolorSession: { layerId: string; indices: number[]; base: PathSpec[]; changed: boolean } | null = null;
+    /** Transform Each (v0.252.0): the shapes as they were, grouped into the
+     *  objects that move as one, while the dialog previews. */
+    let eachSession: { layerId: string; indices: number[]; units: number[][]; base: PathSpec[]; preview: Map<number, PathSpec> | null } | null = null;
     registerVectorSelectionActions({
       recolor: () => {
         const fg = hexToRgb01(currentHex());
@@ -6465,6 +6470,47 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (!r) return;
         if (commit && r.changed) commitPathEdit(r.layerId, r.indices);
         else cancelPathEdit(r.layerId);
+        markDirty();
+      },
+      // ── Transform Each (v0.252.0; engine/vector/transform-each.ts) ──
+      transformEachBegin: () => {
+        if (eachSession) cancelPathEdit(eachSession.layerId);
+        eachSession = null;
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) {
+          flashNotice('Select the shapes to transform, with Select Shape (A)', 2400);
+          return null;
+        }
+        if (findLayerMeta(v.id)?.locked) {
+          flashNotice('Layer is locked', 1800);
+          return null;
+        }
+        const base = v.paths.map((p) => structuredClone(unwrap(p)));
+        const units = unitsOf(v.tree, base, sel, isolationScope(v.id));
+        beginPathEdit(v.id);
+        eachSession = { layerId: v.id, indices: [...sel], units, base, preview: null };
+        return units.length;
+      },
+      transformEachPreview: (o, seed) => {
+        const s = eachSession;
+        if (!s) return;
+        const rand = rngFrom(seed);
+        s.preview = isEachIdentity(o) ? null : transformEach(s.base, s.units, o, rand);
+        previewPathObjects(s.layerId, s.preview ?? new Map(s.indices.map((i) => [i, s.base[i]])));
+        markDirty();
+      },
+      transformEachEnd: (commit, copy) => {
+        const s = eachSession;
+        eachSession = null;
+        if (!s) return;
+        if (!commit || !s.preview) {
+          cancelPathEdit(s.layerId);
+        } else if (copy) {
+          // The originals stay; the transformed copies go on top, selected.
+          cancelPathEdit(s.layerId);
+          addShapes(s.layerId, [...s.preview.keys()].sort((a, b) => a - b).map((i) => s.preview!.get(i)!));
+        } else commitPathEdit(s.layerId, [...s.preview.keys()]);
         markDirty();
       },
       // ── Width (v0.248.0) ──

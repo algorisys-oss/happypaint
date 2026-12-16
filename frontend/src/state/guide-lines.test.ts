@@ -20,6 +20,8 @@ import {
   snapPointToGuides,
   tickSteps,
   unitSize,
+  unitFactor,
+  GUIDE_UNITS,
 } from './guide-lines';
 
 /**
@@ -186,6 +188,31 @@ describe('unitSize / formatLength', () => {
   test('a nonsense dpi falls back rather than dividing by zero', () => {
     expect(unitSize('in', 0)).toBe(300);
     expect(Number.isFinite(unitSize('cm', -5))).toBe(true);
+  });
+});
+
+describe('mm and pt (v0.252.0)', () => {
+  test('sizes at 300 DPI', () => {
+    expect(unitSize('mm', 300)).toBeCloseTo(300 / 25.4, 9);
+    expect(unitSize('pt', 300)).toBeCloseTo(300 / 72, 9);
+    expect(unitSize('pt', 72)).toBe(1);
+    expect(formatLength(300, 'mm', 300)).toBe('25.4 mm');
+    expect(formatLength(300, 'pt', 300)).toBe('72.0 pt');
+  });
+  test('unitFactor: field units per typed unit', () => {
+    expect(unitFactor('in', 'mm', 300)).toBeCloseTo(25.4, 9);
+    expect(unitFactor('"', 'cm', 300)).toBeCloseTo(2.54, 9);
+    expect(unitFactor('pt', 'px', 144)).toBeCloseTo(2, 9);
+    expect(unitFactor('furlong', 'px', 300)).toBeNull();
+  });
+  test('ticks step in whole units', () => {
+    const t = rulerTicks(300, 1, 'mm', 300).filter((x) => x.major);
+    const step = t[1].pos - t[0].pos;
+    const inMm = step / (300 / 25.4);
+    expect(Math.abs(inMm - Math.round(inMm))).toBeLessThan(1e-9);
+  });
+  test('GUIDE_UNITS lists every unit once', () => {
+    expect([...GUIDE_UNITS]).toEqual(['px', 'pt', 'mm', 'cm', 'in']);
   });
 });
 

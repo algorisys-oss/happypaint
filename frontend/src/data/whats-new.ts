@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.0',
+    date: '2026-12-17',
+    title: 'Units and Transform Each',
+    items: [
+      'Rulers and the X / Y / W / H fields now work in px, pt, mm, cm or inches (Transform & Align ▸ the unit menu).',
+      'Type any unit into a field — 10mm, 2in, 12pt — and mix them: 72pt + 10mm.',
+      'Path ▾ ▸ Transform Each… scales, moves, rotates or reflects each object about its own centre, with Random for variety.',
+    ],
+  },
+  {
     version: '0.251.0',
     date: '2026-12-16',
     title: 'Live effects: drop shadow and roughen',

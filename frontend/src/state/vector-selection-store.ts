@@ -293,6 +293,14 @@ export interface VectorSelectionActions {
   recolorPreview(map: ReadonlyMap<string, [number, number, number]>): void;
   /** OK (one undo step) or Cancel (the shapes as they were). */
   recolorEnd(commit: boolean): void;
+  /** Transform Each (v0.252.0): start a preview session on the selection;
+   *  the number of objects, or null (refused, with a note). */
+  transformEachBegin(): number | null;
+  /** Show the selection transformed by `o` (Random draws from `seed`). */
+  transformEachPreview(o: import('../engine/vector/transform-each').TransformEachOptions, seed: number): void;
+  /** End the session: keep it (as one undo step; `copy`: as transformed
+   *  copies on top, the originals unchanged) or put the shapes back. */
+  transformEachEnd(commit: boolean, copy: boolean): void;
   /** Live corners (v0.247.0): the radius of the corners the Corner field
    *  acts on (null value = mixed), or null when there are none. */
   cornerRadius(): { value: number | null; count: number } | null;

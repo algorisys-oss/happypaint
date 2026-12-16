@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PathSpec } from '../stroke/bezier-path';
-import { arrangeItems, clipInfo, moveNode, expandToUnits, inScope, mapScope, unitGroupOf, ensureShapeIds, makeClipGroup, releaseClipGroups, expandToGroups, flattenIds, groupItems, reconcileTree, treeOf, ungroupItems, type VectorNode } from './vector-tree';
+import { arrangeItems, clipInfo, moveNode, expandToUnits, inScope, mapScope, unitGroupOf, ensureShapeIds, makeClipGroup, releaseClipGroups, expandToGroups, flattenIds, unitsOf, groupItems, reconcileTree, treeOf, ungroupItems, type VectorNode } from './vector-tree';
 
 const shape = (id?: string): PathSpec => ({ subpaths: [], ...(id ? { id } : {}) });
 const ids = (ps: readonly PathSpec[]) => ps.map((p) => p.id);
@@ -145,5 +145,24 @@ describe('moveNode (panel drag)', () => {
     expect(moveNode(tree, 'g', 'b', 'above')).toBeNull();
     expect(moveNode(tree, 'a', 'a', 'above')).toBeNull();
     expect(moveNode(tree, 'a', 'd', 'inside')).toBeNull();
+  });
+});
+
+describe('unitsOf (Transform Each, v0.252.0)', () => {
+  const paths = ['a', 'b', 'c', 'd'].map((id) => shape(id));
+  const tree: VectorNode[] = [
+    { kind: 'shape', id: 'a' },
+    { kind: 'group', group: { id: 'g', name: 'G' }, children: [{ kind: 'shape', id: 'b' }, { kind: 'shape', id: 'c' }] },
+    { kind: 'shape', id: 'd' },
+  ];
+  test('a group is one object; loose shapes one each', () => {
+    expect(unitsOf(tree, paths, [0, 1, 2, 3])).toEqual([[0], [1, 2], [3]]);
+  });
+  test('no tree: every shape on its own; symbol instance parts together', () => {
+    const sym = [shape('x'), { ...shape('y'), symbol: { id: 's', instance: 'i1' } }, { ...shape('z'), symbol: { id: 's', instance: 'i1' } }] as PathSpec[];
+    expect(unitsOf(undefined, sym, [2, 0, 1])).toEqual([[0], [1, 2]]);
+  });
+  test('inside an isolated group, its members are separate objects', () => {
+    expect(unitsOf(tree, paths, [1, 2], 'g')).toEqual([[1], [2]]);
   });
 });

@@ -1,6 +1,8 @@
 import Palette from 'lucide-solid/icons/palette';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
 import Layers2 from 'lucide-solid/icons/layers-2';
+import Move3d from 'lucide-solid/icons/move-3d';
+import { openTransformEach } from './transform-each-dialog';
 import { setAppearancePanelOpen } from '../../state/appearance-store';
 import { globalSwatches, setSwatchesPanelOpen } from '../../state/swatch-store';
 import { LockBadge } from '../licence-dialog/lock-badge';
@@ -132,6 +134,9 @@ export const ShapeOpsMenu: Component = () => {
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-swatches-panel" onClick={run(() => setSwatchesPanelOpen(true))}>
               <SwatchBook size={ICON} /> Global Swatches… <span class="layer-menu__hint">{globalSwatches().length}</span> <LockBadge feature="vector-swatches" inline />
+            </button>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-transform-each" onClick={run(() => openTransformEach())}>
+              <Move3d size={ICON} /> Transform Each…
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-recolor" onClick={run(() => openRecolorArtwork())}>
               <Palette size={ICON} /> Recolour Artwork… <LockBadge feature="vector-swatches" inline />

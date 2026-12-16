@@ -34,3 +34,22 @@ describe('evaluateNumericExpression', () => {
     }
   });
 });
+
+describe('units in a number (v0.252.0)', () => {
+  // A field shown in mm at 300 DPI: 1 in = 25.4 mm, 1 pt = 25.4/72 mm.
+  const mm = (u: string) => ({ mm: 1, cm: 10, in: 25.4, pt: 25.4 / 72, px: 25.4 / 300 } as Record<string, number>)[u] ?? null;
+  test('a unit after a number converts to the field unit', () => {
+    expect(ev('1in', 0, mm)).toBeCloseTo(25.4, 9);
+    expect(ev('2 cm', 0, mm)).toBeCloseTo(20, 9);
+    expect(ev('72pt + 10mm', 0, mm)).toBeCloseTo(35.4, 9);
+    expect(ev('(1in)*2', 0, mm)).toBeCloseTo(50.8, 9);
+    expect(ev('300px', 0, mm)).toBeCloseTo(25.4, 9);
+  });
+  test('a bare number is in the field unit', () => {
+    expect(ev('12', 0, mm)).toBe(12);
+  });
+  test('an unknown unit, or units with no resolver, is not a number', () => {
+    expect(ev('2furlongs', 0, mm)).toBeNull();
+    expect(ev('10mm')).toBeNull();
+  });
+});

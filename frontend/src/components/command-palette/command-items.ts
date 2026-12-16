@@ -1,4 +1,5 @@
 import { buildReport, copyText } from '../../utils/diagnostics';
+import { openTransformEach } from '../vector-style/transform-each-dialog';
 import { importSvgFile } from '../../state/svg-import-action';
 import { vectorSelectionActions } from '../../state/vector-selection-store';
 import { createOutlinesHere } from '../../state/text-outlines-action';
@@ -39,9 +40,11 @@ import {
   toggleGuidesEditing,
   toggleMeasuring,
   toggleRulers,
+  setGuideUnits,
   toggleSymmetryAxis,
   toggleSymmetryEditing,
 } from '../../state/guides-store';
+import { GUIDE_UNITS } from '../../state/guide-lines';
 import { redo, undo } from '../../state/history-store';
 import {
   clearSelection,
@@ -437,6 +440,7 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:join', 'Join paths', 'LAYERS', shapes((a) => a.join()), { shortcut: keyFor('vector-join'), keywords: ['close path', 'connect paths', 'join ends'] });
   add('shape:recolor', 'Recolour Artwork…', 'LAYERS', () => openRecolorArtwork(), { keywords: ['recolor artwork', 'edit colors', 'replace colour', 'colour scheme', 'hue shift', 'illustrator'] });
   add('layer:image-trace', 'Image Trace… (pixels to vector shapes)', 'LAYERS', () => void openImageTrace(), { keywords: ['trace bitmap', 'vectorize', 'vectorise', 'live trace', 'auto trace', 'raster to vector', 'illustrator', 'inkscape'] });
+  add('shape:transform-each', 'Transform Each… (scale / move / rotate each object)', 'LAYERS', () => openTransformEach(), { keywords: ['transform each', 'scale each', 'rotate each', 'random', 'individually', 'illustrator'] });
   add('shape:appearance', 'Appearance… (several fills and strokes)', 'LAYERS', () => setAppearancePanelOpen(true), { keywords: ['appearance panel', 'multiple strokes', 'double stroke', 'add fill', 'add stroke', 'illustrator'] });
   add('shape:expand-appearance', 'Expand Appearance', 'LAYERS', shapes((a) => a.expandAppearance()), { keywords: ['expand', 'appearance', 'separate fills and strokes'] });
   add('shape:swatches', 'Global Swatches…', 'LAYERS', () => setSwatchesPanelOpen(true), { keywords: ['global swatch', 'swatches', 'linked colour', 'brand colours', 'illustrator', 'inkscape'] });
@@ -544,6 +548,13 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     shortcut: keyFor('toggle-rulers'),
     keywords: ['pixel ruler', 'grid measurement'],
   });
+  // Units for rulers, the measure readout and the transform fields (mm / pt: v0.252.0).
+  const UNIT_NAMES: Record<string, string> = { px: 'pixels', pt: 'points', mm: 'millimetres', cm: 'centimetres', in: 'inches' };
+  for (const u of GUIDE_UNITS) {
+    add(`view:units-${u}`, `Units: ${UNIT_NAMES[u]} (${u})`, 'VIEW', () => setGuideUnits(u), {
+      keywords: ['measurement units', 'ruler units', u, UNIT_NAMES[u]],
+    });
+  }
   add('view:guides-edit', 'Edit guides (draw / move / angle)', 'VIEW', () => toggleGuidesEditing(), {
     shortcut: keyFor('toggle-guides-edit'),
     keywords: ['guidelines', 'snapping lines'],

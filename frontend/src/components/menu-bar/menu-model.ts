@@ -41,9 +41,11 @@ import {
   toggleGuidesVisible,
   toggleMeasuring,
   toggleRulers,
+  cycleGuideUnits,
   toggleSymmetryAxis,
   toggleSymmetryEditing,
 } from '../../state/guides-store';
+import { GUIDE_UNITS } from '../../state/guide-lines';
 import { canRedo, canUndo, redo, undo } from '../../state/history-store';
 import {
   clearSelection,
@@ -311,6 +313,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       header('Guides'),
       item('Show guides', () => toggleGuidesVisible(), { checked: guidesState.visible, disabled: !anyGuide() }),
       item('Rulers', () => toggleRulers(), { shortcut: keyFor('toggle-rulers'), checked: guidesState.rulers }),
+      item(`Units: ${guidesState.units} (next: ${GUIDE_UNITS[(GUIDE_UNITS.indexOf(guidesState.units) + 1) % GUIDE_UNITS.length]})`, () => cycleGuideUnits()),
       item('Edit guides', () => toggleGuidesEditing(), {
         shortcut: keyFor('toggle-guides-edit'),
         checked: guidesState.linesEditing,

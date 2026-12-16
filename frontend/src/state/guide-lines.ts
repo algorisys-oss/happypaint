@@ -25,7 +25,19 @@ export interface GuideLine {
   locked?: boolean;
 }
 
-export type GuideUnits = 'px' | 'cm' | 'in';
+export type GuideUnits = 'px' | 'pt' | 'mm' | 'cm' | 'in';
+
+/** Every unit, in the order the Units menu lists them (mm and pt: v0.252.0). */
+export const GUIDE_UNITS: readonly GuideUnits[] = ['px', 'pt', 'mm', 'cm', 'in'];
+
+/** Spoken name of a unit, for labels a screen reader reads ("W, in pixels"). */
+export const UNIT_SPOKEN: Record<GuideUnits, string> = {
+  px: 'pixels',
+  pt: 'points',
+  mm: 'millimetres',
+  cm: 'centimetres',
+  in: 'inches',
+};
 
 export interface Pt {
   x: number;
@@ -153,15 +165,30 @@ export function snapPointToGuides(lines: readonly GuideLine[], p: Pt, tol: numbe
 export function unitSize(units: GuideUnits, dpi: number): number {
   const d = dpi > 0 ? dpi : 300;
   if (units === 'cm') return d / 2.54;
+  if (units === 'mm') return d / 25.4;
   if (units === 'in') return d;
+  if (units === 'pt') return d / 72; // 1 pt = 1/72 in
   return 1;
+}
+
+/** Field units per one of `name` (a typed suffix: px, pt, mm, cm, in, "),
+ *  for a field shown in `field` units; null for a name that is no unit. */
+export function unitFactor(name: string, field: GuideUnits, dpi: number): number | null {
+  const n = name === '"' || name === 'inch' || name === 'inches' ? 'in' : name;
+  if (!(GUIDE_UNITS as readonly string[]).includes(n)) return null;
+  return unitSize(n as GuideUnits, dpi) / unitSize(field, dpi);
+}
+
+/** Decimals a value in `units` is shown with. */
+export function unitDecimals(units: GuideUnits): number {
+  return units === 'px' ? 0 : units === 'mm' || units === 'pt' ? 1 : 2;
 }
 
 /** Format a doc-px length in the chosen units, with a sensible precision. */
 export function formatLength(px: number, units: GuideUnits, dpi: number): string {
   const v = px / unitSize(units, dpi);
   if (units === 'px') return `${Math.round(v)} px`;
-  return `${v.toFixed(2)} ${units}`;
+  return `${v.toFixed(unitDecimals(units))} ${units}`;
 }
 
 /**
