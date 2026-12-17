@@ -16,6 +16,8 @@ import {
 import { encodeRecording, RECORDING_EXT } from '../../storage/recording-file';
 import { replayExportVideo, replayPlay, setReplayListOpen } from '../../state/replay-store';
 import { pushEscape } from '../../utils/escape-stack';
+import { fallbackNote, saveRendered } from '../../storage/save-file';
+import { flashNotice } from '../../state/ui-store';
 
 /** File extension for a screencast blob's mime type. */
 const screenExt = (mime?: string) => (mime && mime.includes('mp4') ? 'mp4' : 'webm');
@@ -39,25 +41,20 @@ const RecordingsDialog: Component = () => {
     closeVideo();
     setVideoUrl(URL.createObjectURL(blob));
   };
+  /** Save a recording to disk, asking where (storage/save-file). */
   const download = async (m: RecordingMeta) => {
-    let url: string;
-    let filename: string;
-    if (m.kind === 'screen') {
-      const blob = await getScreenVideo(m.id);
-      if (!blob) return;
-      url = URL.createObjectURL(blob);
-      filename = `${m.name}.${screenExt(m.mime)}`;
-    } else {
+    const screen = m.kind === 'screen';
+    const ext = screen ? `.${screenExt(m.mime)}` : RECORDING_EXT;
+    const format = screen
+      ? { description: 'Screen recording', mime: `video/${screenExt(m.mime)}` /* no codecs=… — the picker rejects parameters */, ext }
+      : { description: 'HappyPaint recording', mime: 'application/octet-stream', ext };
+    const out = await saveRendered(`${m.name}${ext}`, format, async () => {
+      if (screen) return getScreenVideo(m.id);
       const rec = await getRecording(m.id);
-      if (!rec) return;
-      url = URL.createObjectURL(await encodeRecording(rec));
-      filename = `${m.name}${RECORDING_EXT}`;
-    }
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+      return rec ? encodeRecording(rec) : null;
+    });
+    const note = fallbackNote(out);
+    if (note) flashNotice(note, 6000);
   };
   const remove = async (m: RecordingMeta) => {
     await deleteRecording(m.id);

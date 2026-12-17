@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.1',
+    date: '2026-12-17',
+    title: 'Exports ask where to save',
+    items: [
+      'Export now asks where to save the file and what to call it, for PNG and JPEG too. They used to go straight to Downloads.',
+      'Animations, time-lapse videos, brushes, palettes and recordings ask the same way.',
+      'If the Save dialog can\u2019t open, the file still saves to Downloads, and a message tells you so.',
+    ],
+  },
+  {
     version: '0.252.0',
     date: '2026-12-17',
     title: 'Units and Transform Each',

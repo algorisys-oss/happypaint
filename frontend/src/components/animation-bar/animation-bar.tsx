@@ -73,6 +73,7 @@ import {
 import { setTimelineMetric, settingsState } from '../../state/settings-store';
 import { ANIM_EXT, exportAnimation, exportStandaloneHtml, type AnimFormat } from '../../storage/animation-export';
 import { flashNotice } from '../../state/ui-store';
+import { fallbackNote, saveRendered, type SaveFormat } from '../../storage/save-file';
 import {
   deleteLayer,
   documentState,
@@ -101,6 +102,15 @@ import './animation-bar.css';
 
 /** Frame-thumbnail box; the frame is fitted inside it at the document's aspect
  *  ratio, same as the layer panel (`fitThumb`). */
+/** The Save dialog's file type for each animation export. */
+const ANIM_SAVE_FORMAT: Record<AnimFormat | 'html', SaveFormat> = {
+  gif: { description: 'GIF animation', mime: 'image/gif', ext: '.gif' },
+  mp4: { description: 'MP4 video', mime: 'video/mp4', ext: '.mp4' },
+  webm: { description: 'WebM video', mime: 'video/webm', ext: '.webm' },
+  'png-zip': { description: 'ZIP of PNG frames', mime: 'application/zip', ext: '.zip' },
+  html: { description: 'Web page', mime: 'text/html', ext: '.html' },
+};
+
 const THUMB_W = 56;
 const THUMB_H = 42;
 const thumbSize = () => fitThumb(THUMB_W, THUMB_H, documentState.docWidth, documentState.docHeight);
@@ -338,23 +348,24 @@ const AnimationBar: Component<{ docWidth: number; docHeight: number }> = (props)
   const runExport = async (format: AnimFormat | 'html') => {
     setExportOpen(false);
     if (totalSlots() === 0) return;
-    setExporting(1);
     try {
       const name = (documentState.documentName || 'animation').replace(/[^\w\- ]+/g, '').trim() || 'animation';
-      const src = buildFrameSource(props.docWidth, props.docHeight, exportRangeOnly() && hasMarkRange());
-      const onProgress = (done: number, total: number) => setExporting(Math.max(1, Math.round((done / total) * 100)));
-      const opts = { fps: animationState.settings.fps, onProgress, background: exportBg() };
-      const blob =
-        format === 'html'
-          ? await exportStandaloneHtml(src, { ...opts, title: name })
-          : await exportAnimation(src, format, opts);
       const ext = format === 'html' ? 'html' : ANIM_EXT[format];
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `${name}.${ext}`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      flashNotice(format === 'html' ? 'Exported standalone HTML' : `Exported ${format.toUpperCase()}`);
+      // Ask where first (the dialog needs the click), then render into it.
+      const out = await saveRendered(`${name}.${ext}`, ANIM_SAVE_FORMAT[format], async () => {
+        setExporting(1);
+        const src = buildFrameSource(props.docWidth, props.docHeight, exportRangeOnly() && hasMarkRange());
+        const onProgress = (done: number, total: number) => setExporting(Math.max(1, Math.round((done / total) * 100)));
+        const opts = { fps: animationState.settings.fps, onProgress, background: exportBg() };
+        return format === 'html'
+          ? exportStandaloneHtml(src, { ...opts, title: name })
+          : exportAnimation(src, format, opts);
+      });
+      if (out.kind === 'cancelled') return;
+      flashNotice(
+        fallbackNote(out) ?? (format === 'html' ? 'Exported standalone HTML' : `Exported ${format.toUpperCase()}`),
+        out.kind === 'downloaded' && out.fallback ? 6000 : undefined,
+      );
     } catch (err) {
       flashNotice(err instanceof Error ? err.message : 'Export failed');
     } finally {

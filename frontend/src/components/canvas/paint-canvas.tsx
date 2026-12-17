@@ -267,6 +267,7 @@ import { isScreenCaptureSupported, startScreenCapture, type ScreenCaptureHandle 
 import type { RecordingMeta } from '../../storage/recording-db';
 import { fileLayersToInitial, prepareCommands } from '../../storage/recording-replay';
 import { canExportMp4, ExportAborted, renderToGif, renderToMp4, renderToWebm } from '../../storage/video-export';
+import { askWhereToSave, fallbackNote } from '../../storage/save-file';
 import { patchReplay, registerReplayController, replayState } from '../../state/replay-store';
 import { registerSelectionHandler, setSavedSelectionList, setSelectionActive } from '../../state/selection-store';
 import {
@@ -1966,19 +1967,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       exportVideo: (meta: RecordingMeta, format: 'webm' | 'mp4' | 'gif') => {
         void (async () => {
           if (replayActive || replayState.exporting || engine.isRecording || restoringPixels) return;
-          // Write everything first: the stored copy is what comes back (see play).
-          if (!(await saveBeforeReplay())) return;
-          const rec = await getRecording(meta.id);
-          if (!rec) return;
-          await prepareCommands(rec.commands); // decode any inserted-image payloads
           const w = engine.width;
           const h = engine.height;
-          const snapActive = documentState.activeLayerId;
-          const init = await fileLayersToInitial(rec.docInit.layers, w, h);
-          // Exporting from here on: no save may write the recording's state.
-          patchReplay({ exporting: true, exportPct: 0 });
-          engine.loadLayers(init, rec.docInit.activeLayerId);
-
           // GIF is far heavier per pixel and frame, so cap it smaller + slower.
           const fps = format === 'gif' ? 12 : 30;
           const longCap = format === 'gif' ? 640 : 1280;
@@ -1987,6 +1977,28 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           const round = (n: number) => (even ? Math.max(2, Math.round(n / 2) * 2) : Math.max(1, Math.round(n)));
           const ow = round(w * k);
           const oh = round(h * k);
+          // The file type decides the name, so settle MP4-or-WebM, then ask
+          // where to save before the long setup and render below.
+          const mp4Codec = format === 'mp4' ? await canExportMp4(ow, oh) : null;
+          const ext = format === 'gif' ? 'gif' : mp4Codec ? 'mp4' : 'webm';
+          const pending = await askWhereToSave(`${meta.name}.${ext}`, {
+            description: ext === 'gif' ? 'GIF animation' : `${ext.toUpperCase()} video`,
+            mime: ext === 'gif' ? 'image/gif' : `video/${ext}`,
+            ext: `.${ext}`,
+          });
+          if (!pending) return;
+          if (replayActive || replayState.exporting || engine.isRecording || restoringPixels) return;
+          // Write everything first: the stored copy is what comes back (see play).
+          if (!(await saveBeforeReplay())) return;
+          const rec = await getRecording(meta.id);
+          if (!rec) return;
+          await prepareCommands(rec.commands); // decode any inserted-image payloads
+          const snapActive = documentState.activeLayerId;
+          const init = await fileLayersToInitial(rec.docInit.layers, w, h);
+          // Exporting from here on: no save may write the recording's state.
+          patchReplay({ exporting: true, exportPct: 0 });
+          engine.loadLayers(init, rec.docInit.activeLayerId);
+
           const cap = document.createElement('canvas');
           cap.width = ow;
           cap.height = oh;
@@ -2052,31 +2064,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           try {
             if (!cctx) throw new Error('no 2d context');
             const sig = abort.signal;
-            let blob: Blob;
-            let ext: string;
-            if (format === 'gif') {
-              blob = await renderToGif(cap, fps, totalFrames, renderFrame, onProgress, sig);
-              ext = 'gif';
-            } else {
-              const mp4Codec = format === 'mp4' ? await canExportMp4(ow, oh) : null;
-              if (mp4Codec) {
-                blob = await renderToMp4(cap, fps, totalFrames, renderFrame, onProgress, mp4Codec, sig);
-                ext = 'mp4';
-              } else {
-                blob = await renderToWebm(cap, fps, totalFrames, renderFrame, onProgress, sig);
-                ext = 'webm';
-              }
-            }
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${meta.name}.${ext}`;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 8000);
+            const blob =
+              format === 'gif'
+                ? await renderToGif(cap, fps, totalFrames, renderFrame, onProgress, sig)
+                : mp4Codec
+                  ? await renderToMp4(cap, fps, totalFrames, renderFrame, onProgress, mp4Codec, sig)
+                  : await renderToWebm(cap, fps, totalFrames, renderFrame, onProgress, sig);
+            const out = await pending.write(blob);
+            const note = fallbackNote(out);
             flashNotice(
-              format === 'mp4' && ext === 'webm'
-                ? 'mp4 unsupported here — exported .webm'
-                : `${ext === 'gif' ? 'GIF' : 'Video'} exported (.${ext})`,
+              note ??
+                (format === 'mp4' && ext === 'webm'
+                  ? 'mp4 unsupported here — exported .webm'
+                  : `${ext === 'gif' ? 'GIF' : 'Video'} exported (.${ext})`),
+              note ? 6000 : undefined,
             );
           } catch (e) {
             // Distinguish a deliberate/stalled abort from a genuine failure.

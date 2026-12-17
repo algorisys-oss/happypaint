@@ -1,6 +1,6 @@
 import { artboardList, registerArtboardExport, type ArtboardFormat } from '../state/artboard-store';
 import { buildPdf, type PdfPage } from '../utils/pdf-writer';
-import { artboardFileName, cropSvgToArtboard } from '../engine/artboards';
+import { artboardFileName, cropSvgToArtboard, type Artboard } from '../engine/artboards';
 import { zipStore } from '../storage/happypaint-book';
 import { vectorStyle } from '../state/vector-style-store';
 import { A, Navigate, useBeforeLeave, useNavigate, useParams } from '@solidjs/router';
@@ -61,7 +61,7 @@ import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
 import { renderStoredPicture } from '../storage/drawing-picture';
-import { saveFile, saveFileAs } from '../storage/save-file';
+import { fallbackNote, saveFile, saveFileAs, saveRendered, type SaveOutcome } from '../storage/save-file';
 import { beginTabSwitch, openDocumentTab, rememberTabName } from '../state/tabs-store';
 import { closeProject, openProject, projectState } from '../state/project-store';
 import PageBar from '../components/page-bar/page-bar';
@@ -722,96 +722,92 @@ const Editor: Component = () => {
     // and impasto relief included (v0.155.0; they used to be screen-only).
     // A pattern fill whose imported image hasn't decoded would export as nothing.
     if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
-    const composite = compositeToCanvas({ surface: true });
-    if (!composite) return;
-    const scale = scalePct / 100;
-    const w = Math.max(1, Math.round(composite.width * scale));
-    const h = Math.max(1, Math.round(composite.height * scale));
-    const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
-    const ctx = out.getContext('2d')!;
-    // JPEG has no alpha — flatten onto white instead of black.
-    if (type === 'jpeg') {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-    }
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(composite, 0, 0, w, h);
-    const raw = await new Promise<Blob | null>((resolve) =>
-      out.toBlob(resolve, type === 'png' ? 'image/png' : 'image/jpeg', quality / 100),
-    );
-    if (!raw) return;
-    // Print metadata: DPI (physical size) + an ICC profile naming the colour
-    // space, so Photoshop / print drivers stop assuming instead of knowing.
-    const withDpi = await embedDpi(raw, effectiveDpi());
-    const blob = await embedIcc(withDpi, loaded()?.colorSpace ?? 'srgb');
-    downloadBlob(blob, `${documentState.documentName || 'drawing'}.${type === 'png' ? 'png' : 'jpg'}`);
-  };
-
-  const downloadBlob = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    const ext = type === 'png' ? '.png' : '.jpg';
+    const mime = type === 'png' ? 'image/png' : 'image/jpeg';
+    // Ask where first (the dialog needs the Export click), then render.
+    await exportRendered(docFileName(ext), `${type.toUpperCase()} image`, mime, ext, async () => {
+      const composite = compositeToCanvas({ surface: true });
+      if (!composite) return null;
+      const scale = scalePct / 100;
+      const w = Math.max(1, Math.round(composite.width * scale));
+      const h = Math.max(1, Math.round(composite.height * scale));
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      const ctx = out.getContext('2d')!;
+      // JPEG has no alpha — flatten onto white instead of black.
+      if (type === 'jpeg') {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(composite, 0, 0, w, h);
+      const raw = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, mime, quality / 100));
+      if (!raw) return null;
+      // Print metadata: DPI (physical size) + an ICC profile naming the colour
+      // space, so Photoshop / print drivers stop assuming instead of knowing.
+      const withDpi = await embedDpi(raw, effectiveDpi());
+      return embedIcc(withDpi, loaded()?.colorSpace ?? 'srgb');
+    });
   };
 
   // Netpbm PPM: the plainest possible interchange format (raw RGB, no
   // compression) — what graphics/CV tooling and course assignments read. No
   // alpha, so flatten onto white like the print path does.
-  const exportPpm = (scalePct = 100, ascii = false) => {
+  const exportPpm = async (scalePct = 100, ascii = false) => {
     // A pattern fill whose imported image hasn't decoded would export as nothing.
     if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
-    const composite = compositeToCanvas({ surface: true });
-    if (!composite) return;
-    const scale = scalePct / 100;
-    const w = Math.max(1, Math.round(composite.width * scale));
-    const h = Math.max(1, Math.round(composite.height * scale));
-    const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
-    const ctx = out.getContext('2d')!;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(composite, 0, 0, w, h);
-    const rgba = ctx.getImageData(0, 0, w, h).data;
-    downloadBlob(encodePpm(rgba, w, h, ascii), `${documentState.documentName || 'drawing'}.ppm`);
+    await exportRendered(docFileName('.ppm'), 'PPM image', 'image/x-portable-pixmap', '.ppm', () => {
+      const composite = compositeToCanvas({ surface: true });
+      if (!composite) return null;
+      const scale = scalePct / 100;
+      const w = Math.max(1, Math.round(composite.width * scale));
+      const h = Math.max(1, Math.round(composite.height * scale));
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      const ctx = out.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(composite, 0, 0, w, h);
+      const rgba = ctx.getImageData(0, 0, w, h).data;
+      return encodePpm(rgba, w, h, ascii);
+    });
   };
 
   // CMYK TIFF for print hand-off: flatten onto white (print has no alpha),
   // separate through engine/color/cmyk (GCR + 300% ink limit), wrap in TIFF.
-  const exportCmykTiff = (scalePct = 100) => {
+  const exportCmykTiff = async (scalePct = 100) => {
     // A pattern fill whose imported image hasn't decoded would export as nothing.
     if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
-    const composite = compositeToCanvas({ surface: true });
-    if (!composite) return;
-    const scale = scalePct / 100;
-    const w = Math.max(1, Math.round(composite.width * scale));
-    const h = Math.max(1, Math.round(composite.height * scale));
-    const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
-    const ctx = out.getContext('2d')!;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(composite, 0, 0, w, h);
-    const rgba = ctx.getImageData(0, 0, w, h).data;
-    // Separate through the active press: a loaded profile's B2A table
-    // (colorimetric, and the profile is embedded so prepress reads the intent)
-    // or the built-in model's baked table — the same one Print preview shows.
-    const pp = requirePressProfile();
-    const blob = encodeCmykTiff(rgba, w, h, effectiveDpi(), {
-      cmyk: separateThroughLut(pp, rgba),
-      icc: pp.bytes ?? undefined,
+    await exportRendered(docFileName('.tif'), 'CMYK TIFF image', 'image/tiff', '.tif', () => {
+      const composite = compositeToCanvas({ surface: true });
+      if (!composite) return null;
+      const scale = scalePct / 100;
+      const w = Math.max(1, Math.round(composite.width * scale));
+      const h = Math.max(1, Math.round(composite.height * scale));
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      const ctx = out.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(composite, 0, 0, w, h);
+      const rgba = ctx.getImageData(0, 0, w, h).data;
+      // Separate through the active press: a loaded profile's B2A table
+      // (colorimetric, and the profile is embedded so prepress reads the intent)
+      // or the built-in model's baked table — the same one Print preview shows.
+      const pp = requirePressProfile();
+      return encodeCmykTiff(rgba, w, h, effectiveDpi(), {
+        cmyk: separateThroughLut(pp, rgba),
+        icc: pp.bytes ?? undefined,
     });
-    downloadBlob(blob, `${documentState.documentName || 'drawing'}.tif`);
+    });
   };
 
   // Files the user keeps on disk go through storage/save-file: the native Save
@@ -819,10 +815,6 @@ const Editor: Component = () => {
   /** The document's name as a file name, with `ext` on the end. */
   const docFileName = (ext: string) =>
     `${(documentState.documentName || 'drawing').replace(/[\\/:*?"<>|]/g, '_')}${ext}`;
-
-  /** Save a Blob named after the document, always asking where. */
-  const saveBlob = async (blob: Blob, ext: string, description: string, mime: string) =>
-    saveBlobNamed(blob, docFileName(ext), description, mime, ext);
 
   /** As `saveBlob`, but for a file whose name is not the document's — a book is
    *  named after the project, not after whichever page happens to be open. */
@@ -833,7 +825,27 @@ const Editor: Component = () => {
     mime: string,
     ext = filename.slice(filename.lastIndexOf('.')),
   ) => {
-    await saveFileAs(blob, filename, { description, mime, ext });
+    tellWhereItWent(await saveFileAs(blob, filename, { description, mime, ext }));
+  };
+
+  /**
+   * Export: ask where to save, then `render` the file and write it there
+   * (storage/save-file `saveRendered`). The dialog has to open while the
+   * Export click still counts, so call this before any slow work.
+   */
+  const exportRendered = async (
+    filename: string,
+    description: string,
+    mime: string,
+    ext: string,
+    render: () => Blob | null | undefined | Promise<Blob | null | undefined>,
+  ) => {
+    tellWhereItWent(await saveRendered(filename, { description, mime, ext }, render));
+  };
+
+  const tellWhereItWent = (out: SaveOutcome) => {
+    const note = fallbackNote(out);
+    if (note) flashNotice(note, 6000);
   };
 
   // The engine refuses to serialize when its GL context is lost, rather than
@@ -943,6 +955,58 @@ const Editor: Component = () => {
     onCleanup(() => window.removeEventListener('keydown', onKeyDown, true));
   });
 
+  /** The artboards as pages of one vector PDF (real paths). */
+  const renderVectorPdf = async (boards: Artboard[]) => {
+    const nodes = await exportPdfNodes();
+    if (!nodes) return null;
+    const { buildVectorPdf } = await import('../utils/pdf-vector');
+    const dpi = effectiveDpi();
+    const pages = boards.map((b) => ({ rect: b, widthPt: (b.width / dpi) * 72, heightPt: (b.height / dpi) * 72, nodes }));
+    return buildVectorPdf(pages, loaded()?.name ?? 'happypaint');
+  };
+
+  /**
+   * The artboards cut from the composite at `k`×: PNG / JPEG `files` (with
+   * DPI and colour profile, as Export does), or — for 'pdf-image' — image PDF
+   * `pages`. Both empty when the composite can't be read.
+   */
+  const renderBoardImages = async (boards: Artboard[], format: 'png' | 'jpeg' | 'pdf-image', k: number, names: string[]) => {
+    const files: { name: string; data: Uint8Array }[] = [];
+    const pages: PdfPage[] = [];
+    const composite = compositeToCanvas({ surface: true });
+    if (!composite) return { files, pages };
+    const dpi = effectiveDpi();
+    for (const [i, b] of boards.entries()) {
+      const out = document.createElement('canvas');
+      out.width = b.width * k;
+      out.height = b.height * k;
+      const ctx = out.getContext('2d', { willReadFrequently: format === 'pdf-image' })!;
+      if (format !== 'png') {
+        // JPEG and PDF pages are opaque: transparency reads as paper white.
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, out.width, out.height);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(composite, b.x, b.y, b.width, b.height, 0, 0, out.width, out.height);
+      if (format === 'pdf-image') {
+        pages.push({
+          rgba: ctx.getImageData(0, 0, out.width, out.height).data,
+          width: out.width,
+          height: out.height,
+          widthPt: (b.width / dpi) * 72,
+          heightPt: (b.height / dpi) * 72,
+        });
+        continue;
+      }
+      const raw = await new Promise<Blob | null>((r) => out.toBlob(r, format === 'png' ? 'image/png' : 'image/jpeg', 0.92));
+      if (!raw) continue;
+      const blob = await embedIcc(await embedDpi(raw, dpi * k), loaded()?.colorSpace ?? 'srgb');
+      files.push({ name: names[i], data: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    return { files, pages };
+  };
+
   /**
    * Export the artboards (all, or only `id`) as files, each cut from the
    * whole picture: PNG / JPEG from the composite (with DPI and colour
@@ -972,73 +1036,44 @@ const Editor: Component = () => {
         names.add(n);
         return `${n}${suffix}${ext}`;
       };
-      const files: { name: string; data: Uint8Array }[] = [];
-      if (format === 'pdf') {
-        // Real paths: every board a page of the same layer tree.
-        const nodes = await exportPdfNodes();
-        if (!nodes) return;
-        const { buildVectorPdf } = await import('../utils/pdf-vector');
-        const dpi = effectiveDpi();
-        const pages = boards.map((b) => ({ rect: b, widthPt: (b.width / dpi) * 72, heightPt: (b.height / dpi) * 72, nodes }));
-        const pdf = await buildVectorPdf(pages, loaded()?.name ?? 'happypaint');
-        const name = id && boards.length === 1 ? fileName(boards[0].name, 0) : docFileName('-artboards.pdf');
-        await saveBlobNamed(new Blob([pdf as BlobPart], { type: 'application/pdf' }), name, 'PDF document', 'application/pdf', '.pdf');
+      // Every file name is known before anything renders, so the Save dialog
+      // can open first, while the click that asked for it still counts.
+      const boardNames = boards.map((b, i) => fileName(b.name, i));
+      if (format === 'pdf' || format === 'pdf-image') {
+        const name =
+          id && boards.length === 1 ? boardNames[0] : docFileName(format === 'pdf' ? '-artboards.pdf' : `-artboards${suffix}.pdf`);
+        if (format === 'pdf-image' && !fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
+        await exportRendered(name, 'PDF document', 'application/pdf', '.pdf', async () => {
+          let pdf: Uint8Array | null;
+          if (format === 'pdf') pdf = await renderVectorPdf(boards);
+          else {
+            const { pages } = await renderBoardImages(boards, format, k, boardNames);
+            pdf = pages.length ? await buildPdf(pages, loaded()?.name ?? 'happypaint') : null;
+          }
+          return pdf ? new Blob([pdf as BlobPart], { type: 'application/pdf' }) : null;
+        });
         return;
       }
-      if (format === 'svg') {
+      if (format !== 'svg' && !fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
+      const mime = format === 'svg' ? 'image/svg+xml' : format === 'png' ? 'image/png' : 'image/jpeg';
+      const render = async (): Promise<{ name: string; data: Uint8Array }[]> => {
+        if (format !== 'svg') return (await renderBoardImages(boards, format, k, boardNames)).files;
         const blob = await exportSvg();
-        if (!blob) return;
+        if (!blob) return [];
         const text = await blob.text();
         const enc = new TextEncoder();
-        boards.forEach((b, i) => files.push({ name: fileName(b.name, i), data: enc.encode(cropSvgToArtboard(text, b)) }));
+        return boards.map((b, i) => ({ name: boardNames[i], data: enc.encode(cropSvgToArtboard(text, b)) }));
+      };
+      if (boards.length === 1) {
+        await exportRendered(boardNames[0], `${format.toUpperCase()} image`, mime, ext, async () => {
+          const [file] = await render();
+          return file ? new Blob([file.data as BlobPart], { type: mime }) : null;
+        });
       } else {
-        if (!fillsReady()) return flashNotice('A pattern fill is still loading — try again in a moment');
-        const composite = compositeToCanvas({ surface: true });
-        if (!composite) return;
-        const pdfPages: PdfPage[] = [];
-        const dpi = effectiveDpi();
-        for (const [i, b] of boards.entries()) {
-          const out = document.createElement('canvas');
-          out.width = b.width * k;
-          out.height = b.height * k;
-          const ctx = out.getContext('2d', { willReadFrequently: format === 'pdf-image' })!;
-          if (format !== 'png') {
-            // JPEG and PDF pages are opaque: transparency reads as paper white.
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, out.width, out.height);
-          }
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(composite, b.x, b.y, b.width, b.height, 0, 0, out.width, out.height);
-          if (format === 'pdf-image') {
-            pdfPages.push({
-              rgba: ctx.getImageData(0, 0, out.width, out.height).data,
-              width: out.width,
-              height: out.height,
-              widthPt: (b.width / dpi) * 72,
-              heightPt: (b.height / dpi) * 72,
-            });
-            continue;
-          }
-          const raw = await new Promise<Blob | null>((r) => out.toBlob(r, format === 'png' ? 'image/png' : 'image/jpeg', 0.92));
-          if (!raw) continue;
-          const blob = await embedIcc(await embedDpi(raw, dpi * k), loaded()?.colorSpace ?? 'srgb');
-          files.push({ name: fileName(b.name, i), data: new Uint8Array(await blob.arrayBuffer()) });
-        }
-        if (format === 'pdf-image') {
-          const pdf = await buildPdf(pdfPages, loaded()?.name ?? 'happypaint');
-          const name = id && boards.length === 1 ? fileName(boards[0].name, 0) : docFileName(`-artboards${suffix}.pdf`);
-          await saveBlobNamed(new Blob([pdf as BlobPart], { type: 'application/pdf' }), name, 'PDF document', 'application/pdf', '.pdf');
-          return;
-        }
-      }
-      if (!files.length) return;
-      const mime = format === 'svg' ? 'image/svg+xml' : format === 'png' ? 'image/png' : 'image/jpeg';
-      if (files.length === 1) {
-        await saveBlobNamed(new Blob([files[0].data as BlobPart], { type: mime }), files[0].name, `${format.toUpperCase()} image`, mime);
-      } else {
-        const zip = zipStore(files);
-        await saveBlobNamed(zip, docFileName('-artboards.zip'), 'ZIP archive', 'application/zip', '.zip');
+        await exportRendered(docFileName('-artboards.zip'), 'ZIP archive', 'application/zip', '.zip', async () => {
+          const files = await render();
+          return files.length ? zipStore(files) : null;
+        });
       }
     } catch (err) {
       exportFailed(err);
@@ -1049,8 +1084,7 @@ const Editor: Component = () => {
 
   const saveSvg = async () => {
     try {
-      const blob = await exportSvg();
-      if (blob) await saveBlob(blob, '.svg', 'SVG image', 'image/svg+xml');
+      await exportRendered(docFileName('.svg'), 'SVG image', 'image/svg+xml', '.svg', () => exportSvg());
     } catch (err) {
       exportFailed(err);
     }
@@ -1059,22 +1093,23 @@ const Editor: Component = () => {
   const savePdf = async () => {
     primeFontsForPdf(documentState.layers); // before any await (see exportBoards)
     try {
-      const nodes = await exportPdfNodes();
-      if (!nodes) return;
-      const { buildVectorPdf } = await import('../utils/pdf-vector');
-      const dpi = effectiveDpi();
-      const W = documentState.docWidth;
-      const H = documentState.docHeight;
-      const pdf = await buildVectorPdf([{ rect: { x: 0, y: 0, width: W, height: H }, widthPt: (W / dpi) * 72, heightPt: (H / dpi) * 72, nodes }], loaded()?.name ?? 'happypaint');
-      await saveBlob(new Blob([pdf as BlobPart], { type: 'application/pdf' }), '.pdf', 'PDF document', 'application/pdf');
+      await exportRendered(docFileName('.pdf'), 'PDF document', 'application/pdf', '.pdf', async () => {
+        const nodes = await exportPdfNodes();
+        if (!nodes) return null;
+        const { buildVectorPdf } = await import('../utils/pdf-vector');
+        const dpi = effectiveDpi();
+        const W = documentState.docWidth;
+        const H = documentState.docHeight;
+        const pdf = await buildVectorPdf([{ rect: { x: 0, y: 0, width: W, height: H }, widthPt: (W / dpi) * 72, heightPt: (H / dpi) * 72, nodes }], loaded()?.name ?? 'happypaint');
+        return new Blob([pdf as BlobPart], { type: 'application/pdf' });
+      });
     } catch (err) {
       exportFailed(err);
     }
   };
   const savePsd = async () => {
     try {
-      const blob = await exportPsd();
-      if (blob) await saveBlob(blob, PSD_EXT, 'Photoshop document', PSD_MIME);
+      await exportRendered(docFileName(PSD_EXT), 'Photoshop document', PSD_MIME, PSD_EXT, () => exportPsd());
     } catch (err) {
       exportFailed(err);
     }
@@ -1765,9 +1800,9 @@ const Editor: Component = () => {
                         if (fmt === 'psd') void savePsd();
                         else if (fmt === 'svg') void saveSvg();
                         else if (fmt === 'pdf') void savePdf();
-                        else if (fmt === 'tiff') exportCmykTiff(exportScale());
-                        else if (fmt === 'ppm') exportPpm(exportScale(), ppmAscii());
-                        else void exportImage(fmt, exportScale(), exportQuality());
+                        else if (fmt === 'tiff') exportCmykTiff(exportScale()).catch(exportFailed);
+                        else if (fmt === 'ppm') exportPpm(exportScale(), ppmAscii()).catch(exportFailed);
+                        else exportImage(fmt, exportScale(), exportQuality()).catch(exportFailed);
                         setExportOpen(false);
                       }}
                     >

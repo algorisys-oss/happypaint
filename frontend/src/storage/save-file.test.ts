@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { saveFile, saveFileAs, type SaveFormat } from './save-file';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { saveFile, saveFileAs, saveRendered, type SaveFormat } from './save-file';
 
 const FORMAT: SaveFormat = { description: 'HappyPaint document', mime: 'application/x-happypaint', ext: '.happypaint' };
 const g = globalThis as Record<string, unknown>;
@@ -51,9 +53,22 @@ function fakeTauri(answers: (string | null)[]) {
 let n = 0;
 const key = () => `doc-${++n}`; // the remembered targets are module state; never reuse a key
 
+/** A fake `document` that records `<a download>` clicks (no DOM in bun). */
+function fakeDownloads() {
+  const files: string[] = [];
+  g.document = {
+    createElement: () => {
+      const a = { href: '', download: '', click: () => void files.push(a.download) };
+      return a;
+    },
+  };
+  return files;
+}
+
 afterEach(() => {
   delete g.showSaveFilePicker;
   delete g.__TAURI__;
+  delete g.document;
 });
 
 describe('save-file (File System Access)', () => {
@@ -122,5 +137,81 @@ describe('save-file (desktop)', () => {
     const t = fakeTauri([null]);
     expect(await saveFileAs(new Blob(['x']), 'cat.happypaint', FORMAT, key())).toEqual({ kind: 'cancelled' });
     expect(t.files.size).toBe(0);
+  });
+});
+
+describe('saveRendered (exports: ask first, then render)', () => {
+  test('opens the dialog before rendering, then writes what was rendered', async () => {
+    const order: string[] = [];
+    const p = fakePicker(['art.png']);
+    const inner = g.showSaveFilePicker as (o: unknown) => Promise<unknown>;
+    g.showSaveFilePicker = (o: unknown) => (order.push('dialog'), inner(o));
+    const out = await saveRendered('art.png', FORMAT, async () => {
+      order.push('render');
+      return new Blob(['pixels']);
+    });
+    expect(order).toEqual(['dialog', 'render']);
+    expect(out).toEqual({ kind: 'saved', name: 'art.png' });
+    expect(p.writes).toEqual([{ file: 'art.png', text: 'pixels' }]);
+  });
+
+  test('cancelling the dialog renders nothing and writes nothing', async () => {
+    const p = fakePicker(['cancel']);
+    let rendered = false;
+    const out = await saveRendered('art.png', FORMAT, () => ((rendered = true), new Blob(['x'])));
+    expect(out).toEqual({ kind: 'cancelled' });
+    expect(rendered).toBe(false);
+    expect(p.writes).toEqual([]);
+  });
+
+  test('desktop: the native dialog is used for an export', async () => {
+    const t = fakeTauri(['C:/Art/The Adventurer.png']);
+    const files = fakeDownloads();
+    const out = await saveRendered('The Adventurer.png', FORMAT, () => new Blob(['png']));
+    expect(out).toEqual({ kind: 'saved', name: 'The Adventurer.png' });
+    expect(t.files.get('C:/Art/The Adventurer.png')).toBe('png');
+    expect(files).toEqual([]); // nothing went to Downloads
+  });
+
+  test('nothing to save (render gives null) writes nothing', async () => {
+    const p = fakePicker(['art.png']);
+    expect(await saveRendered('art.png', FORMAT, () => null)).toEqual({ kind: 'cancelled' });
+    expect(p.writes).toEqual([]);
+  });
+
+  test('a dialog that fails (not cancelled) still saves, as a download marked as a fallback', async () => {
+    g.showSaveFilePicker = async () => {
+      throw new DOMException('no user gesture', 'SecurityError');
+    };
+    const files = fakeDownloads();
+    const out = await saveRendered('art.png', FORMAT, () => new Blob(['x']));
+    expect(out).toEqual({ kind: 'downloaded', name: 'art.png', fallback: true });
+    expect(files).toEqual(['art.png']);
+  });
+
+  test('without any dialog (Firefox, Safari) it downloads, not as a fallback', async () => {
+    const files = fakeDownloads();
+    expect(await saveRendered('art.png', FORMAT, () => new Blob(['x']))).toEqual({ kind: 'downloaded', name: 'art.png' });
+    expect(files).toEqual(['art.png']);
+  });
+});
+
+describe('every file the app hands the user goes through save-file', () => {
+  // The bug this guards (reported twice, 2026-12): PNG/JPEG export kept its own
+  // `<a download>`, so it dropped files in Downloads after Save had a dialog.
+  test('no other module starts its own <a download>', () => {
+    const root = join(import.meta.dir, '..');
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory()) walk(path);
+        else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) && !path.endsWith(join('storage', 'save-file.ts'))) {
+          if (/\.download\s*=|setAttribute\(\s*['"]download/.test(readFileSync(path, 'utf8'))) offenders.push(path.slice(root.length + 1));
+        }
+      }
+    };
+    walk(root);
+    expect(offenders).toEqual([]);
   });
 });

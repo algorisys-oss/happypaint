@@ -40,6 +40,7 @@ import {
 import { FloatResizeHandles } from '../dock/float-resize-handles';
 import { floatDropClass, FloatCollapseButton, PinButton, floatCollapsedClass, onFloatTitleDblClick } from '../dock/float-collapse';
 import { askConfirm } from '../ask-dialog/ask';
+import { fallbackNote, saveRendered } from '../../storage/save-file';
 import './palette-panel.css';
 
 /**
@@ -202,13 +203,15 @@ function importPalettes(): void {
   input.click();
 }
 
-function exportPalette(pal: Palette): void {
+async function exportPalette(pal: Palette): Promise<void> {
   try {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(exportSwatches(pal.name, pal.colors));
-    a.download = `${pal.name.replace(/[^\w\- ]+/g, '').trim() || 'palette'}.swatches`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    const out = await saveRendered(
+      `${pal.name.replace(/[^\w\- ]+/g, '').trim() || 'palette'}.swatches`,
+      { description: 'Swatches palette', mime: 'application/octet-stream', ext: '.swatches' },
+      () => exportSwatches(pal.name, pal.colors),
+    );
+    const note = fallbackNote(out);
+    if (note) flashNotice(note, 6000);
   } catch {
     flashNotice('Could not export the palette');
   }
@@ -353,7 +356,7 @@ export const PalettePanelBody: Component<{ docked?: boolean }> = (props) => {
                       aria-label={`Export ${pal.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        exportPalette(pal);
+                        void exportPalette(pal);
                       }}
                     >
                       <Download size={11} />

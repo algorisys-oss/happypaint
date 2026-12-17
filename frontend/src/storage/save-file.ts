@@ -9,6 +9,16 @@
  *  - **download** (Firefox, Safari): an `<a download>` — the browser decides
  *    where it lands, and there is nothing to write back to later.
  *
+ * Every file the app hands the user goes through here — documents, and every
+ * export (images, PDF/SVG/PSD, animation, brushes, palettes, recordings). An
+ * `<a download>` anywhere else bypasses the dialog and drops the file in
+ * Downloads; `save-file.test.ts` fails if one appears.
+ *
+ * Exports use `saveRendered`: the dialog opens first, then the file is made.
+ * Chromium lets `showSaveFilePicker` open only shortly after the click that
+ * asked for it, and a large render can outlast that; a cancel also costs no
+ * rendering.
+ *
  * Save As always asks. Save writes straight back to the file the user last
  * chose for `key` (a document id), asking only the first time — remembered for
  * this session only: a stored FileSystemFileHandle needs its permission
@@ -27,8 +37,10 @@ export interface SaveFormat {
 export type SaveOutcome =
   /** Written to a file the user chose; `name` is that file's name. */
   | { kind: 'saved'; name: string }
-  /** Handed to the browser's downloads — no file to write back to. */
-  | { kind: 'downloaded'; name: string }
+  /** Handed to the browser's downloads — no file to write back to.
+   *  `fallback`: a Save dialog exists here but failed, so the user did not get
+   *  to choose; worth telling them where the file went. */
+  | { kind: 'downloaded'; name: string; fallback?: true }
   | { kind: 'cancelled' };
 
 interface Target {
@@ -89,14 +101,40 @@ async function pickTarget(filename: string, format: SaveFormat): Promise<Target 
   }
 }
 
-function download(blob: Blob, filename: string): SaveOutcome {
+function download(blob: Blob, filename: string, fallback = false): SaveOutcome {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return { kind: 'downloaded', name: filename };
+  return fallback ? { kind: 'downloaded', name: filename, fallback: true } : { kind: 'downloaded', name: filename };
+}
+
+/** Where a file will go: a picked target, the browser's downloads (no dialog
+ *  here at all), or downloads because the dialog failed. null = cancelled. */
+type Choice = Target | 'download' | 'fallback' | null;
+
+async function choose(filename: string, format: SaveFormat): Promise<Choice> {
+  if (!savePicker() && !tauriInvoke()) return 'download';
+  try {
+    return await pickTarget(filename, format);
+  } catch (e) {
+    console.warn('[save] save dialog failed, downloading instead:', e);
+    return 'fallback';
+  }
+}
+
+async function writeTo(choice: Target | 'download' | 'fallback', blob: Blob, filename: string): Promise<SaveOutcome> {
+  if (choice === 'download') return download(blob, filename);
+  if (choice === 'fallback') return download(blob, filename, true);
+  try {
+    await choice.write(blob);
+    return { kind: 'saved', name: choice.name };
+  } catch (e) {
+    console.warn('[save] could not write the chosen file, downloading instead:', e);
+    return download(blob, filename, true);
+  }
 }
 
 /**
@@ -112,17 +150,44 @@ export async function saveFileAs(
   format: SaveFormat,
   key?: string,
 ): Promise<SaveOutcome> {
-  let target: Target | null;
-  try {
-    target = await pickTarget(filename, format);
-    if (!target) return { kind: 'cancelled' };
-    await target.write(blob);
-  } catch (e) {
-    if (savePicker() || tauriInvoke()) console.warn('[save] dialog save failed, downloading instead:', e);
-    return download(blob, filename);
-  }
-  if (key) remembered.set(key, target);
-  return { kind: 'saved', name: target.name };
+  const choice = await choose(filename, format);
+  if (!choice) return { kind: 'cancelled' };
+  const out = await writeTo(choice, blob, filename);
+  if (key && out.kind === 'saved' && typeof choice === 'object') remembered.set(key, choice);
+  return out;
+}
+
+/** A file the user has chosen but that is not written yet. */
+export interface PendingSave {
+  /** Write the finished file to where the user chose (or download it). */
+  write(blob: Blob): Promise<SaveOutcome>;
+}
+
+/**
+ * Step one of an export: ask where to save. null = cancelled. Call it before
+ * any slow work, then `write` once the file is made.
+ */
+export async function askWhereToSave(filename: string, format: SaveFormat): Promise<PendingSave | null> {
+  const choice = await choose(filename, format);
+  return choice && { write: (blob) => writeTo(choice, blob, filename) };
+}
+
+/**
+ * Export: ask where to save first, then `render` the file and write it there.
+ * Cancelling the dialog never calls `render`. A `render` that gives nothing
+ * (e.g. the drawing could not be read) writes nothing and reads as cancelled;
+ * one that throws propagates, for the caller to report.
+ */
+export async function saveRendered(
+  filename: string,
+  format: SaveFormat,
+  render: () => Blob | null | undefined | Promise<Blob | null | undefined>,
+): Promise<SaveOutcome> {
+  const pending = await askWhereToSave(filename, format);
+  if (!pending) return { kind: 'cancelled' };
+  const blob = await render();
+  if (!blob) return { kind: 'cancelled' };
+  return pending.write(blob);
 }
 
 /**
@@ -141,4 +206,16 @@ export async function saveFile(blob: Blob, filename: string, format: SaveFormat,
     }
   }
   return saveFileAs(blob, filename, format, key);
+}
+
+/**
+ * What to tell the user about where a file went, or null when there is
+ * nothing to add (saved where they chose, cancelled, or a plain browser
+ * download they expect). A fallback download is the one case worth a word:
+ * they were not asked, so they would not know where to look.
+ */
+export function fallbackNote(out: SaveOutcome): string | null {
+  return out.kind === 'downloaded' && out.fallback
+    ? `Couldn't open the Save dialog — ${out.name} was saved to your Downloads folder instead.`
+    : null;
 }

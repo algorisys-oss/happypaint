@@ -26,6 +26,7 @@ import { flashNotice, isCompact } from '../../state/ui-store';
 import { toolState } from '../../state/tool-store';
 import { BrushDragGhost, BrushGroupMenu, BrushGroupsSection, BrushTile, resolveBrush, SectionHead, sectionOpen, type GroupableBrush } from './brush-groups-section';
 import { recentBrushIds } from '../../state/brush-library-prefs';
+import { fallbackNote, saveRendered } from '../../storage/save-file';
 
 /**
  * BrushLibrary — modal listing built-in presets and the user's saved brushes,
@@ -121,15 +122,17 @@ export const libDrag = createFloatDrag(
     },
   },
 );
-/** Download `settings` as a `.happybrush` file (the open format). */
+/** Save `settings` as a `.happybrush` file (the open format), asking where. */
 const exportHappyBrush = async (name: string, settings: BrushSettings): Promise<void> => {
   try {
-    const blob = await encodeHappyBrush(name, settings);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${name.replace(/[^\w\- ]+/g, '').trim() || 'brush'}.happybrush`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    const filename = `${name.replace(/[^\w\- ]+/g, '').trim() || 'brush'}.happybrush`;
+    const out = await saveRendered(
+      filename,
+      { description: 'HappyPaint brush', mime: 'application/octet-stream', ext: '.happybrush' },
+      () => encodeHappyBrush(name, settings),
+    );
+    const note = fallbackNote(out);
+    if (note) flashNotice(note, 6000);
   } catch {
     flashNotice('Could not export that brush');
   }
