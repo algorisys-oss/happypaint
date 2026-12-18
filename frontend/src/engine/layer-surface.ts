@@ -84,6 +84,16 @@ export class LayerSurface {
     this.fbo = framebuffer;
   }
 
+  /**
+   * Start out tiled with no tiles: an empty layer holds no texture at all
+   * until something draws into it (v0.252.4, the iPad 9th gen report). The
+   * first texture/framebuffer access densifies it, as for any packed layer.
+   */
+  startEmpty(width: number, height: number): void {
+    this.destroy();
+    this.tiled = { width, height, slots: new Map() };
+  }
+
   get isTiled(): boolean {
     return this.tiled !== null;
   }
@@ -386,13 +396,15 @@ export function maskSurface(layer: object): LayerSurface | null {
 export function attachSurfaces(
   gl: WebGL2RenderingContext,
   layer: object,
-  texture: WebGLTexture,
-  framebuffer: WebGLFramebuffer,
+  texture: WebGLTexture | undefined,
+  framebuffer: WebGLFramebuffer | undefined,
+  empty?: { width: number; height: number },
 ): void {
   const s: Surfaces = {
     color: new LayerSurface(gl, TRANSPARENT, texture, framebuffer),
     mask: new LayerSurface(gl, WHITE),
   };
+  if (empty && !texture) s.color.startEmpty(empty.width, empty.height);
   surfaces.set(layer, s);
   const accessor = (surface: LayerSurface, part: 'texture' | 'framebuffer'): PropertyDescriptor => ({
     get: () => surface[part],

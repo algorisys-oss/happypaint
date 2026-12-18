@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.252.4](0.252.4.md) — empty layers use no graphics memory until painted
 - [0.252.3](0.252.3.md) — a slow editor load reloads into the drawing, not the gallery
 - [0.252.2](0.252.2.md) — release checks tell a real failure from a busy machine (tests only; no app change)
 - [0.252.1](0.252.1.md) — every export asks where to save (PNG/JPEG no longer go straight to Downloads)

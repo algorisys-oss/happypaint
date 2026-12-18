@@ -1,4 +1,4 @@
-import { attachSurfaces, colorSurface, maskSurface } from './layer-surface';
+import { attachSurfaces, colorSurface, maskSurface, sparseLayers } from './layer-surface';
 import type { VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
 import type { AdjustmentKind, AdjustmentParams } from './adjustments/adjustment-renderer';
@@ -308,24 +308,48 @@ export function createLayer(
   fill?: Rgba,
   id?: string,
 ): Layer {
-  const texture = createTexture(gl, width, height);
-  const framebuffer = createFramebuffer(gl, texture);
-  // A canvas-sized texture the driver could not give us (review F15): fail
-  // here, before the caller inserts the layer, so the drawing is unchanged.
-  try {
-    assertAllocated(gl, framebuffer, 'another layer at this canvas size');
-  } catch (err) {
-    gl.deleteFramebuffer(framebuffer);
-    gl.deleteTexture(texture);
-    throw err;
-  }
+  // A transparent layer with compact storage on starts with no texture: an
+  // empty tiled surface (v0.252.4). Through v0.252.3 every new layer took a
+  // canvas-sized texture at once (66 MB at A4 300 dpi 16-bit) and gave it
+  // back only after 10 s idle; on a 3 GB iPad, adding layers ran out of
+  // memory. The texture is made when something first draws into the layer.
+  const transparent = !fill || (fill[0] === 0 && fill[1] === 0 && fill[2] === 0 && fill[3] === 0);
+  const lazy = transparent && sparseLayers.enabled;
+  let texture: WebGLTexture | undefined;
+  let framebuffer: WebGLFramebuffer | undefined;
+  if (lazy) {
+    // Keep review F15's promise: a layer the GPU has no room for fails here,
+    // before it is inserted, with a message. Allocate one, check it, free it
+    // at once: the layer itself stays empty, so adding layers does not pile
+    // up textures.
+    const probe = createTexture(gl, width, height);
+    const probeFbo = createFramebuffer(gl, probe);
+    try {
+      assertAllocated(gl, probeFbo, 'another layer at this canvas size');
+    } finally {
+      gl.deleteFramebuffer(probeFbo);
+      gl.deleteTexture(probe);
+    }
+  } else {
+    texture = createTexture(gl, width, height);
+    framebuffer = createFramebuffer(gl, texture);
+    // A canvas-sized texture the driver could not give us (review F15): fail
+    // here, before the caller inserts the layer, so the drawing is unchanged.
+    try {
+      assertAllocated(gl, framebuffer, 'another layer at this canvas size');
+    } catch (err) {
+      gl.deleteFramebuffer(framebuffer);
+      gl.deleteTexture(texture);
+      throw err;
+    }
 
-  // Initialize pixels — either the fill color or fully transparent.
-  const [r, g, b, a] = fill ?? [0, 0, 0, 0];
-  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-  gl.clearColor(r, g, b, a);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // Initialize pixels — either the fill color or fully transparent.
+    const [r, g, b, a] = fill ?? [0, 0, 0, 0];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.clearColor(r, g, b, a);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
 
   const layer = {
     kind: 'layer',
@@ -343,7 +367,7 @@ export function createLayer(
   } as Omit<Layer, 'texture' | 'framebuffer'> as Layer;
   // `texture`/`framebuffer` and the mask pair are accessors over the layer's
   // surfaces, which may hold the pixels as tiles (layer-surface.ts).
-  attachSurfaces(gl, layer, texture, framebuffer);
+  attachSurfaces(gl, layer, texture, framebuffer, lazy ? { width, height } : undefined);
   return layer;
 }
 

@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.4',
+    date: '2026-12-18',
+    title: 'Empty layers use no memory',
+    items: [
+      'A new layer uses no graphics memory until you draw on it. Adding layers no longer fills memory on tablets with less of it, such as a 3 GB iPad.',
+    ],
+  },
+  {
     version: '0.252.3',
     date: '2026-12-18',
     title: 'Slow loads open where you were going',
