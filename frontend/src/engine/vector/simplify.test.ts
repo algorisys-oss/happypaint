@@ -3,6 +3,7 @@ import type { PathAnchor, PathSpec, Pt, Subpath } from '../stroke/bezier-path';
 import { cubicAt, flattenSubpath } from '../stroke/bezier-path';
 import { anchorCount, fitCubics, isCornerAnchor, simplifySpec, simplifySubpath } from './simplify';
 import { shapeToSubpath } from './shape-paths';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 /**
  * Simplify (v0.242.0): fewer anchors, the same outline within the tolerance,
@@ -192,7 +193,7 @@ describe('simplifySpec', () => {
       ms = Math.min(ms, performance.now() - t0);
     }
     expect(anchorCount(s)).toBeLessThan(2000);
-    expect(ms).toBeLessThan(150);
+    expectWithinBudget('simplifySpec', ms, 150);
   });
 
   test('a changed shape leaves its symbol instance (its geometry no longer matches)', () => {

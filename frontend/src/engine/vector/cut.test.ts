@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { cubicAt, segmentControls, type PathAnchor, type PathSpec, type Pt } from '../stroke/bezier-path';
 import { cutSpecAt, knifeSpec, locateOnSpec, thinPolyline, KNIFE_GAP } from './cut';
 import { area, specArea } from './pathfinder';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 const c = (x: number, y: number): PathAnchor => ({ x, y, kind: 'corner' });
 const style = { color: [0, 0, 0, 1] as [number, number, number, number], width: 2 };
@@ -186,7 +187,7 @@ describe('Knife (knifeSpec)', () => {
     }
     expect(out).not.toBeNull();
     expect(out!.length).toBeGreaterThanOrEqual(2);
-    expect(best).toBeLessThan(60);
+    expectWithinBudget('knifeSpec, 400-point drag across 2 000 anchors', best, 60);
   });
 });
 

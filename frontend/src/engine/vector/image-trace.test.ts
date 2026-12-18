@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { contours, downsampleRGBA, loopArea, quantize, traceImage } from './image-trace';
 import { flattenSubpath } from '../stroke/bezier-path';
 import type { PathSpec } from '../stroke/bezier-path';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 /** w × h opaque white image; `paint(x, y)` returns a colour or null. */
 function image(w: number, h: number, paint: (x: number, y: number) => [number, number, number, number?] | null): Uint8Array {
@@ -182,6 +183,8 @@ describe('traceImage', () => {
     const ms = performance.now() - t0;
     console.log(`image trace 2048²: ${ms.toFixed(0)} ms, ${specs.length} shapes, ${anchors} anchors`);
     expect(specs.length).toBeGreaterThanOrEqual(4);
-    expect(ms).toBeLessThan(4000);
-  });
+    expectWithinBudget('traceImage 2048² six colours', ms, 4000);
+    // The runner's own 5 s default would cut a loaded run short before the
+    // budget above is judged (7.6 s at load 15, 2026-12-18); 60 s only stops a hang.
+  }, 60_000);
 });

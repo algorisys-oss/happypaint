@@ -6,6 +6,7 @@ import { area } from './pathfinder';
 import { cleanWidths, hasWidths, locateOnStroke, maxWidthMul, pointAlong, removeWidthPoint, setWidthPoint, widthAt, widthOutline, widthRings, widthStrokeAsFill, WIDTH_PROFILES, withWidths } from './stroke-width';
 import { drawVectorSpecs, vectorSpecBounds } from './vector-paths';
 import { pathElement } from '../../storage/svg-export';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 const line = (widths?: { t: number; w: number }[], extra: Partial<PathSpec['stroke'] & object> = {}): PathSpec => ({
   subpaths: [{ closed: false, anchors: [{ x: 0, y: 0, kind: 'corner' }, { x: 200, y: 0, kind: 'corner' }] }],
@@ -133,6 +134,6 @@ describe('performance', () => {
       for (const s of specs) widthRings(s);
       best = Math.min(best, performance.now() - t0);
     }
-    expect(best).toBeLessThan(500); // ~0.3 ms a stroke quiet; generous for a loaded machine
+    expectWithinBudget('width outline', best, 500); // ~0.3 ms a stroke quiet
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { PathSpec } from '../stroke/bezier-path';
 import type { Rgb } from './global-swatches';
 import { collectColors, colorKey, hslToRgb, plannedMap, remapColors, rgbToHsl, shiftColor } from './recolor-artwork';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 const RED: Rgb = [1, 0, 0];
 const BLUE: Rgb = [0, 0, 1];
@@ -64,7 +65,7 @@ describe('remapColors', () => {
       collectColors(specs);
       best = Math.min(best, performance.now() - t0);
     }
-    expect(best).toBeLessThan(16);
+    expectWithinBudget('remapColors 2 000 shapes × 3 colours', best, 16);
   });
 });
 

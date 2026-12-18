@@ -3,6 +3,7 @@ import type { PathAnchor, PathSpec, Subpath } from '../stroke/bezier-path';
 import { cubicAt, segmentControls } from '../stroke/bezier-path';
 import { roundSpecCorners, roundSubpathCorners } from './round-corners';
 import { shapeToSubpath } from './shape-paths';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 /**
  * Round Corners (v0.242.0). The oracle is the circle: every point of a
@@ -129,7 +130,7 @@ describe('roundSpecCorners', () => {
       out = roundSpecCorners(spec, 2);
       best = Math.min(best, performance.now() - t0);
     }
-    expect(best).toBeLessThan(100);
+    expectWithinBudget('roundSpecCorners 20 000 corners', best, 100);
     expect(out.subpaths[0].anchors.length).toBeGreaterThanOrEqual(40000);
   });
 

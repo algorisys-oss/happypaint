@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { cubicAt, segmentControls, type PathSpec, type Pt, type Subpath } from '../stroke/bezier-path';
 import { locateOnSpec } from './cut';
 import { fitFreehand } from './pencil';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 /** A deterministic wobble, like a hand: ±amp px. */
 function jitter(seed: number) {
@@ -116,6 +117,6 @@ describe('fitFreehand', () => {
     // over a window, the wobble made it ~200 anchors.
     expect(sp!.anchors.length).toBeLessThanOrEqual(30);
     // ~20 ms alone; the full parallel suite runs up to 2.5× slower.
-    expect(best).toBeLessThan(60);
+    expectWithinBudget('fitFreehand 20 000 points', best, 60);
   });
 });

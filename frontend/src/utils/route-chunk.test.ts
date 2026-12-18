@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CHUNK_RELOAD_KEY, clearNavigationNote, noteNavigation, routeChunk } from './route-chunk';
+import { CHUNK_RELOAD_KEY, clearNavigationNote, moveToNavigationTarget, noteNavigation, routeChunk } from './route-chunk';
 
 /**
  * Route chunk recovery: a route chunk that fails to load reloads the tab once,
@@ -153,5 +153,30 @@ describe('routeChunk: reload to the destination', () => {
     noteNavigation('/docs', false);
     await h.load(fail); // same broken build
     expect(h.events).toEqual(['push #/editor/abc', 'reload #/editor/abc']);
+  });
+});
+
+/**
+ * The stuck-route watchdog (app.tsx) reloads a navigation that has been
+ * silent for 12 s. A slow chunk has not written the address either, so it
+ * moves to the destination first, as a failed chunk does (v0.252.3: it
+ * reloaded to the gallery).
+ */
+describe('moveToNavigationTarget (the stuck-route watchdog)', () => {
+  test('a stalled in-app navigation moves to its destination', () => {
+    clearNavigationNote();
+    const h = harness('#/');
+    noteNavigation('/editor/abc', false);
+    moveToNavigationTarget({ storage: h.storage, reload: () => {}, log: () => {}, hash: () => h.at.hash, goTo: (to, replace) => { h.at.hash = to; h.events.push(`${replace ? 'replace' : 'push'} ${to}`); } });
+    expect(h.events).toEqual(['push #/editor/abc']);
+    expect(h.at.hash).toBe('#/editor/abc');
+  });
+
+  test('nothing noted (a first load stalled): the address stays', () => {
+    clearNavigationNote();
+    const h = harness('#/editor/abc');
+    moveToNavigationTarget({ storage: h.storage, reload: () => {}, log: () => {}, hash: () => h.at.hash, goTo: (to) => { h.at.hash = to; h.events.push(`push ${to}`); } });
+    expect(h.events).toEqual([]);
+    expect(h.at.hash).toBe('#/editor/abc');
   });
 });

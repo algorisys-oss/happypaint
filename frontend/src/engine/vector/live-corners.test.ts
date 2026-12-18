@@ -4,6 +4,7 @@ import { allCorners, bakeCorners, centreDistance, cornerInfo, geometryOf, hasLiv
 import { specHit } from './hit-test';
 import { simplifySpec } from './simplify';
 import { locateOnSpec } from './cut';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 const square = (r?: number): PathSpec => ({
   subpaths: [{
@@ -110,6 +111,6 @@ describe('setCornerRadius', () => {
       for (const s of specs) geometryOf(s);
       best = Math.min(best, performance.now() - t0);
     }
-    expect(best).toBeLessThan(60);
+    expectWithinBudget('live corners', best, 60);
   });
 });

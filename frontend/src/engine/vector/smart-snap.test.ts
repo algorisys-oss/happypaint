@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { buildSnapTargets, nearestAnchor, snapMove, snapPoint, snapValue, snapRotation, straightEdges } from './smart-snap';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 // A 100×50 box at (200, 100): x 200 / 250 / 300, y 100 / 125 / 150.
 const other = { x: 200, y: 100, width: 100, height: 50 };
@@ -99,7 +100,7 @@ describe('scale', () => {
     // (equal spacing included). Inside a full `bun run test` it reached
     // 288 ms under load (2026-12-05), so the limit leaves room for that and
     // still catches a per-query scan of every shape.
-    expect(performance.now() - t0).toBeLessThan(600);
+    expectWithinBudget('snap targets: build + 1 000 move and point queries', performance.now() - t0, 600);
     expect(nearestAnchor(t, { x: 1, y: 1 }, 6)).toEqual({ x: 0, y: 0 });
   });
 });

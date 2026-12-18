@@ -68,6 +68,16 @@ export function clearNavigationNote(): void {
   heading = null;
 }
 
+/**
+ * Before any recovery reload: put the noted destination in the address bar,
+ * so the reload lands where the user was going. Used by the stuck-route
+ * watchdog (app.tsx) as well: a chunk that is slow rather than failed has the
+ * same unwritten address (v0.252.3; it reloaded to the gallery).
+ */
+export function moveToNavigationTarget(env: ChunkEnv = browserEnv()): void {
+  moveToTarget(env);
+}
+
 /** Move to the noted target if the address bar has not got there itself. */
 function moveToTarget(env: ChunkEnv): void {
   const h = heading;

@@ -184,6 +184,13 @@ export default defineConfig(({ mode }) => ({
     // websocket and still reloads on reconnect. `ws: false` removes it; the
     // client then logs one "failed to connect" console error and stops
     // (checked 2026-12-08: one page load in 15 s, no page error).
-    ...(process.env.HP_BROWSER_SUITE ? { hmr: false, ws: false } : {}),
+    // It also transforms the editor's module graph at startup. Cold, the
+    // editor route took 14–17 s to arrive (paint-canvas.tsx alone is over
+    // 500 KB through Babel), past the app's 12 s stuck-route watchdog, which
+    // then reloaded the page back to the gallery: the suite's warm-up failed
+    // every time at load 5–8 (2026-12-18, logs/browser-suite/*/warm-up.*).
+    ...(process.env.HP_BROWSER_SUITE
+      ? { hmr: false, ws: false, warmup: { clientFiles: ['./src/routes/editor.tsx', './src/routes/gallery.tsx'] } }
+      : {}),
   },
 }));

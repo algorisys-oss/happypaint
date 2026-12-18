@@ -23,6 +23,22 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.3',
+    date: '2026-12-18',
+    title: 'Slow loads open where you were going',
+    items: [
+      'When a drawing takes a long time to open (a slow connection), the app now reloads into that drawing. It used to go back to the gallery and leave an empty new drawing there.',
+    ],
+  },
+  {
+    version: '0.252.2',
+    date: '2026-12-18',
+    title: 'Steadier release checks',
+    items: [
+      'Behind the scenes: the tests run before each release now tell a real problem from a busy computer, so fixes reach you with fewer false alarms. Nothing in the app changes.',
+    ],
+  },
+  {
     version: '0.252.1',
     date: '2026-12-17',
     title: 'Exports ask where to save',

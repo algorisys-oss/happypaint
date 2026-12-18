@@ -1,7 +1,7 @@
 import type { ParentComponent } from 'solid-js';
 import { createEffect, ErrorBoundary, onCleanup, Show, Suspense } from 'solid-js';
 import { useBeforeLeave, useIsRouting, useLocation } from '@solidjs/router';
-import { clearNavigationNote, noteNavigation } from './utils/route-chunk';
+import { clearNavigationNote, moveToNavigationTarget, noteNavigation } from './utils/route-chunk';
 import { flashNotice } from './state/ui-store';
 import { noteRouteProgress, routeStalled } from './utils/route-progress';
 import PwaUpdate from './components/pwa-update/pwa-update';
@@ -63,15 +63,22 @@ function recoverStuckRoute(): void {
   } catch {
     /* storage unavailable */
   }
-  // Reload once per tab: the URL is already the destination, so the reload
-  // lands exactly where the artist was going (what they had to do by hand).
+  // Reload once per tab, at the destination (moved there below), so the
+  // reload lands where the artist was going (what they had to do by hand).
   // A second time we only say so — a reload loop would be worse than a stall.
   if (reloaded) {
     flashNotice('Still opening — reload the tab to continue', 8000);
     return;
   }
   flashNotice('Still opening — reloading…', 3000);
-  setTimeout(() => window.location.reload(), 500);
+  // The router writes the new address only once the route's chunk has
+  // loaded, so here the address bar still shows the page being LEFT: go to
+  // the destination first, as a failed chunk does (route-chunk.ts). Through
+  // v0.252.2 a slow editor load reloaded to the gallery (2026-12-18).
+  setTimeout(() => {
+    moveToNavigationTarget();
+    window.location.reload();
+  }, 500);
 }
 
 /**

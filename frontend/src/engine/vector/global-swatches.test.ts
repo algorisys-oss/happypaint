@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { PathSpec } from '../stroke/bezier-path';
 import { applySwatch, linkedSwatch, nextSwatchName, recolorLinked, sanitizeSwatches, swatchUsage, unlinkPart, type GlobalSwatch, type Rgb } from './global-swatches';
+import { expectWithinBudget } from '../../../test-support/timing-budget';
 
 const RED: Rgb = [1, 0, 0];
 const BLUE: Rgb = [0, 0, 1];
@@ -95,7 +96,7 @@ describe('recolorLinked', () => {
       recolorLinked(specs, 'S', RED, BLUE);
       best = Math.min(best, performance.now() - t0);
     }
-    expect(best).toBeLessThan(30);
+    expectWithinBudget('global swatches', best, 30);
   });
 });
 
