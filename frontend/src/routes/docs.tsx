@@ -791,9 +791,12 @@ const Docs: Component = () => {
             <strong>clipped to its frame</strong> — draw straight past the edge
             and the overspill simply doesn't show, so you can be loose inside a
             panel without cleaning up afterwards. The frame lines live on one
-            editable path layer above the page (stroked with the Millipen, so
-            they are Pen-editable like any other path) and are redrawn whenever
-            the panels change. If you would rather not draw them, the{' '}
+            path layer above the page, <strong>Panel borders</strong>, stroked
+            with the Millipen and redrawn from the panels whenever they change —
+            a new panel, a split, a moved corner, a deleted panel, and the undo
+            of any of those. The layer is <strong>locked</strong>, so it can't be
+            moved off the frames it draws: reshape a frame with the Panel tool,
+            and the line follows. If you would rather not draw them, the{' '}
             <strong>Grid</strong> presets in the Panel tool's own options drop a
             ready-made layout, 1×2 up to 4×2 — they appear in the tool options
             whenever the Panel tool is picked.

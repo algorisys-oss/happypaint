@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.6',
+    date: '2026-12-19',
+    title: 'Manga panel borders fixed',
+    items: [
+      'A big panel’s border is drawn all the way round. Before, long edges could stop short and leave a gap.',
+      'The drawn border always matches where your strokes are clipped. Undoing a new panel or deleting one now removes its border too.',
+      'The Panel borders layer is locked, so it can’t be dragged off its panels by accident. Reshape a frame with the Panel tool and its border follows.',
+    ],
+  },
+  {
     version: '0.252.5',
     date: '2026-12-19',
     title: 'Undo uses less memory on iPad',

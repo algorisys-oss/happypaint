@@ -37,8 +37,11 @@ function lerpAngleDeg(a: number, b: number, t: number): number {
   return ((a + d * t) % 360 + 360) % 360;
 }
 
-/** Defensive cap: a single input segment never emits more than this. */
-const MAX_STAMPS_PER_SEGMENT = 4096;
+/** Defensive cap: a single input segment never emits more than this. Room
+ *  for the longest line any canvas holds (a 16384² diagonal, 23170 px) at the
+ *  0.5 px spacing floor. It was 4096, which cut a straight path segment at
+ *  2048 px: big manga panels lost the far end of each long edge (2026-12-18). */
+const MAX_STAMPS_PER_SEGMENT = 65536;
 
 export interface StrokeSampler {
   /** Feed the next input point; returns stamps to draw (possibly none). */

@@ -10,6 +10,17 @@ function sample(spacing: number, step: number, length: number) {
 }
 
 describe('stroke sampler', () => {
+  // Manga panel borders (field test, 2026-12-18): a panel edge is ONE
+  // segment, stroked at the 0.5 px spacing floor. A 4096-stamp cap stopped it
+  // at 2048 px, so a big panel's long edges lost their far end.
+  it('stamps the whole of one long segment at the spacing floor', () => {
+    const s = createStrokeSampler(() => 0.5);
+    s.add({ x: 0, y: 0, pressure: 1 });
+    const out = s.add({ x: 23170, y: 0, pressure: 1 }); // 16384² diagonal
+    expect(out.length).toBe(46340);
+    expect(out[out.length - 1].x).toBeCloseTo(23170, 0);
+  });
+
   it('stamps every `spacing` px when moves are larger than the spacing', () => {
     const stamps = sample(1, 3, 30);
     expect(stamps.length).toBe(31); // the first point + one per px

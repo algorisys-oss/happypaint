@@ -8157,6 +8157,8 @@ export class PaintEngine {
       for (const g of this.allGroups(loc.node.children)) this.panelRenderer.release(g.id);
     }
     loc.container.splice(loc.index, 1);
+    // A deleted panel's frame goes with it (2026-12-19).
+    if (isGroup(loc.node)) this.syncPanelBorders();
     this.fixActiveLayer();
     const after = this.captureStructure();
     this.history.push({
@@ -8714,6 +8716,56 @@ export class PaintEngine {
    * stroke is opaque — a whole page of frames costs one pass.
    */
   private rebuildPanelBorders(): void {
+    const spec = this.panelBorderSpec();
+    const existing = this.panelBorderLayer();
+    if (!spec) {
+      if (existing) this.deleteLayer(existing.id);
+      return;
+    }
+    if (existing) {
+      existing.paths = [spec];
+      // Derived from the panels: moved or painted on its own, it would stop
+      // matching the clip (field test, 2026-12-18). Reshape with the panel tool.
+      existing.locked = true;
+      this.renderPathLayer(existing);
+      this.layersChanged();
+      this.contentChanged();
+    } else {
+      const id = this.createPathLayer(spec);
+      const made = id ? this.paintLayerById(id) : null;
+      if (made) {
+        made.name = PANEL_BORDER_LAYER;
+        made.locked = true;
+        this.layersChanged();
+      }
+    }
+  }
+
+  /** The page's border layer, if there is one. */
+  private panelBorderLayer(): Layer | undefined {
+    return this.doc.layers.find((n): n is Layer => !isGroup(n) && n.name === PANEL_BORDER_LAYER);
+  }
+
+  /**
+   * Redraw the border layer from the panels that exist now, without creating
+   * or deleting a layer and without history — safe inside undo and redo.
+   * `restoreStructure` calls it, so every structural undo/redo (a new panel,
+   * a split, a deleted panel group) leaves the borders matching the clips;
+   * before, undoing a new panel left its border on the page (2026-12-19).
+   */
+  private syncPanelBorders(): void {
+    const existing = this.panelBorderLayer();
+    if (!existing || this.contextLost) return;
+    const spec = this.panelBorderSpec();
+    const want = spec ? [spec] : [];
+    if (JSON.stringify(existing.paths ?? []) === JSON.stringify(want)) return;
+    existing.paths = want;
+    this.renderPathLayer(existing);
+    this.contentChanged();
+  }
+
+  /** The border PathSpec for the current panels; null when none draw one. */
+  private panelBorderSpec(): PathSpec | null {
     const subpaths: Subpath[] = [];
     let size = 4;
     let color = '#000000';
@@ -8726,27 +8778,11 @@ export class PaintEngine {
       size = p.border;
       color = p.borderColor ?? color;
     }
-    const existing = this.doc.layers.find(
-      (n): n is Layer => !isGroup(n) && n.name === PANEL_BORDER_LAYER,
-    );
-    if (subpaths.length === 0) {
-      if (existing) this.deleteLayer(existing.id);
-      return;
-    }
-    const spec: PathSpec = {
+    if (subpaths.length === 0) return null;
+    return {
       subpaths,
       stroke: { brushId: 'manga-millipen', size, color: hexToRgb01(color), opacity: 1, ...millipenCopy() },
     };
-    if (existing) {
-      existing.paths = [spec];
-      this.renderPathLayer(existing);
-      this.layersChanged();
-      this.contentChanged();
-    } else {
-      const id = this.createPathLayer(spec);
-      const made = id ? this.paintLayerById(id) : null;
-      if (made) made.name = PANEL_BORDER_LAYER;
-    }
   }
 
   /**
@@ -11074,6 +11110,7 @@ export class PaintEngine {
     this.doc.layers = [...s.top];
     for (const { group, children } of s.groups) group.children = [...children];
     this.activeLayerId = s.activeId;
+    this.syncPanelBorders();
     this.layersChanged();
   }
 
