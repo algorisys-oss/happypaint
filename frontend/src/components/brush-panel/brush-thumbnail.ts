@@ -29,7 +29,7 @@ function ensure(): boolean {
   canvas.width = W;
   canvas.height = H;
   try {
-    preview = new BrushPreview(canvas);
+    preview = new BrushPreview(canvas, 'brush-thumbnails');
     return true;
   } catch {
     unavailable = true; // no WebGL2 — callers fall back to a glyph

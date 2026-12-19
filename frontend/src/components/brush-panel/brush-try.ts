@@ -1,3 +1,4 @@
+import { createGl, releaseGl } from '../../engine/renderer/gl-contexts';
 import { BrushEngine } from '../../engine/brush/brush-engine';
 import type { BrushSettings } from '../../engine/brush/brush-presets';
 import type { Rgb } from '../../engine/color/color';
@@ -40,7 +41,7 @@ export class BrushTryCanvas {
   private readonly h: number;
 
   constructor(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { alpha: false, premultipliedAlpha: false });
+    const gl = createGl(canvas, 'brush-try', { alpha: false, premultipliedAlpha: false });
     if (!gl) throw new Error('webgl2 unavailable');
     this.gl = gl;
     this.w = canvas.width;
@@ -120,5 +121,9 @@ export class BrushTryCanvas {
     gl.deleteFramebuffer(this.fbo);
     gl.deleteProgram(this.blit);
     gl.deleteVertexArray(this.vao);
+    // Free the context now, not at garbage collection (v0.252.7): this
+    // preview is made on every open of the brush panel, and WebKit caps the
+    // live contexts a page may hold — past the cap it drops the drawing's.
+    releaseGl(gl);
   }
 }

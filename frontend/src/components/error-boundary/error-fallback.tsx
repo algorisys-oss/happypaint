@@ -34,11 +34,13 @@ export const ErrorFallback: Component<{ err: unknown; reset: () => void }> = (pr
           }
         >
           {/* v0.241.11: the device reset WebGL (iPad under memory pressure). */}
+          {/* v0.252.7: not only low memory — it happened on a 13" iPad Pro too. */}
           <h1 class="error-screen__title">The graphics were reset</h1>
           <p class="error-screen__body">
-            This device took back the graphics memory the app was using — it happens on
-            iPad and other tablets when memory runs low. Your work is autosaved. Close
-            other tabs or apps, then reload to open your drawing again.
+            The browser stopped this page's graphics. It happens most on iPad, when
+            memory runs low or too many pages use graphics at once. Your work is
+            autosaved. Reload to open your drawing again. If it keeps happening, close
+            other tabs, and use Copy report to send us the details.
           </p>
         </Show>
         <div class="error-screen__actions">

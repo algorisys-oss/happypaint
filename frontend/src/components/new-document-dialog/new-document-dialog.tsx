@@ -1,3 +1,4 @@
+import { createGl, releaseGl } from '../../engine/renderer/gl-contexts';
 import type { Component } from 'solid-js';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
@@ -67,17 +68,25 @@ const COLOR_SPACES: { value: ColorSpace; label: string; hint: string }[] = [
 const COLOR_SPACE_UI = false;
 
 /** True when the browser can tag a WebGL canvas Display-P3 (else only sRGB). */
-const p3Supported = (() => {
+/** Asked only when the colour-space UI is on, and the probe context is
+ *  released at once. Until v0.252.7 this ran when the module loaded and kept
+ *  its context for the life of the page — one of the slots WebKit caps. */
+let p3Cached: boolean | undefined;
+const p3Supported = (): boolean => {
+  if (p3Cached !== undefined) return p3Cached;
+  let gl: WebGL2RenderingContext | null = null;
   try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') as unknown as { drawingBufferColorSpace?: string } | null;
-    if (!gl || !('drawingBufferColorSpace' in gl)) return false;
-    gl.drawingBufferColorSpace = 'display-p3';
-    return gl.drawingBufferColorSpace === 'display-p3';
+    gl = createGl(document.createElement('canvas'), 'probe');
+    const g = gl as unknown as { drawingBufferColorSpace?: string } | null;
+    if (!g || !('drawingBufferColorSpace' in g)) return (p3Cached = false);
+    g.drawingBufferColorSpace = 'display-p3';
+    return (p3Cached = g.drawingBufferColorSpace === 'display-p3');
   } catch {
-    return false;
+    return (p3Cached = false);
+  } finally {
+    releaseGl(gl);
   }
-})();
+};
 
 type Unit = 'px' | 'in' | 'mm' | 'cm';
 const UNITS: { value: Unit; label: string }[] = [
@@ -97,14 +106,16 @@ const MIN_SIZE = 64;
  * just stops the dialog being stricter than the engine.
  */
 const MAX_SIZE = (() => {
+  let gl: WebGL2RenderingContext | null = null;
   try {
-    const gl = document.createElement('canvas').getContext('webgl2');
+    gl = createGl(document.createElement('canvas'), 'probe');
     if (!gl) return 4096;
     const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-    gl.getExtension('WEBGL_lose_context')?.loseContext(); // don't hold a context slot
     return Math.max(MIN_SIZE, Math.min(16384, max || 4096));
   } catch {
     return 4096;
+  } finally {
+    releaseGl(gl); // don't hold a context slot
   }
 })();
 const MIN_DPI = 1;
@@ -331,7 +342,7 @@ const NewDocumentDialog: Component<{
       height: heightPx(),
       dpi: clampDpi(dpi()),
       depth: depth(),
-      colorSpace: COLOR_SPACE_UI && p3Supported ? colorSpace() : 'srgb',
+      colorSpace: COLOR_SPACE_UI && p3Supported() ? colorSpace() : 'srgb',
       paper: pp?.paper,
       // New drawings get the current physics: paper absorbs (v0.199.0).
       wetModel: CURRENT_WET_MODEL,
@@ -654,7 +665,7 @@ const NewDocumentDialog: Component<{
               </span>
             </label>
 
-            <Show when={COLOR_SPACE_UI && p3Supported}>
+            <Show when={COLOR_SPACE_UI && p3Supported()}>
               <label class="dialog__field">
                 Color space
                 <select

@@ -1,3 +1,4 @@
+import { releaseGlOf } from '../../engine/renderer/gl-contexts';
 import { logHealth } from '../../utils/diagnostics';
 import { isIdentity as isEachIdentity, transformEach } from '../../engine/vector/transform-each';
 import { rng as rngFrom } from '../../engine/vector/effects';
@@ -432,6 +433,16 @@ const AUTOSAVE_DELAY_MS = 2000;
 const PANEL_GRAB_PX = 12;
 /** Below this (document px) a panel drag is a tap: it commits nothing. */
 const PANEL_MIN_DRAG = 4;
+
+/** Build an engine; if construction throws, free the canvas's context first. */
+function constructEngine(canvas: HTMLCanvasElement, make: () => PaintEngine): PaintEngine {
+  try {
+    return make();
+  } catch (err) {
+    releaseGlOf(canvas);
+    throw err;
+  }
+}
 
 const PaintCanvas: Component<PaintCanvasProps> = (props) => {
   const navigate = useNavigate();
@@ -1118,7 +1129,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // Health log (v0.241.13): graphics resets explain many later failures.
     canvas.addEventListener('webglcontextlost', () => logHealth('gl-context-lost'));
     canvas.addEventListener('webglcontextrestored', () => logHealth('gl-context-restored'));
-    const engine = new PaintEngine(canvas, {
+    // A constructor that throws (born lost, a shader the GPU refused) leaves no
+    // engine to dispose, so its context is released here (v0.252.7).
+    const engine = constructEngine(canvas, () => new PaintEngine(canvas, {
       // Read ONCE, at construction — this engine belongs to this document for
       // its whole life, and every save addresses `engine.documentId`. See the
       // field's comment for the data-loss bug that motivated it.
@@ -1218,7 +1231,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         props.onDocResized?.(w, h);
         fitToView(viewSize(), { width: w, height: h }, rulerReserve());
       },
-    });
+    }));
     registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo(), step: (n) => engine.stepHistory(n) });
     // A layer or mask the GPU refused to allocate (review F15) fails before
     // anything is inserted, so the drawing is unchanged — say why, instead of

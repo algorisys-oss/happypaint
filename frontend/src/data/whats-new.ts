@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.7',
+    date: '2026-12-19',
+    title: 'Fewer graphics resets on iPad',
+    items: [
+      'Opening the brush settings no longer uses up the page’s graphics. Each opening used to keep a little behind, and on iPad, after enough of them, the browser could drop the drawing’s graphics and leave the canvas blank.',
+      'Copy report now describes the drawing’s own graphics and says “unknown” when they were lost, instead of guessing.',
+    ],
+  },
+  {
     version: '0.252.6',
     date: '2026-12-19',
     title: 'Manga panel borders fixed',

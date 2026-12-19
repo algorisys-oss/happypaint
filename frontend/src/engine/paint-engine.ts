@@ -1,3 +1,4 @@
+import { createGl, releaseGl } from './renderer/gl-contexts';
 import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
 import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
@@ -1042,7 +1043,30 @@ export class PaintEngine {
     if (!options.offscreen) debugHooks.liveEngine = this;
     this.docDpi = options.dpi ?? ENGINE_DEFAULT_DPI;
 
-    const gl = canvas.getContext('webgl2', {
+    // Listen before asking for the context (v0.252.7): a loss during setup
+    // (shader compile, the first textures) is then caught, not missed.
+    this.handleContextLost = (e) => {
+      e.preventDefault(); // signal that we will restore
+      this.contextLost = true;
+      this.pendingPacks.clear(); // their GL objects went with the context
+      this.activeStroke = null;
+      this.brushEngine?.end(); // absent when the loss came during construction
+      // Wet paint dies with the GPU context — the suspended pigment is gone.
+      this.wetStroke = null;
+      this.wetSession = null;
+      this.wetClock?.reset();
+    };
+    this.handleContextRestored = () => {
+      this.contextLost = false;
+      this.reinitialize(); // rebuilds GL objects, but the document is blank
+      // The GPU wiped every layer texture; ask the host to reload the pixels
+      // (autosave) before we present, else the user sees an empty canvas.
+      this.options.onContextRestored?.();
+      this.options.onNeedsRender?.();
+    };
+    canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+    const gl = createGl(canvas, options.offscreen ? 'offscreen-engine' : 'editor', {
       alpha: false,
       // MSAA on the default framebuffer so the document quad's outer edge stays
       // smooth when the viewport is rotated (otherwise the doc/stage boundary
@@ -1053,6 +1077,8 @@ export class PaintEngine {
       preserveDrawingBuffer: false,
     });
     if (!gl) throw new Error('WebGL2 is not supported on this device/browser');
+    // From here a throw leaves no engine to dispose: whoever constructs one
+    // calls releaseGlOf(canvas) on failure (paint-canvas, drawing-picture).
     // Born lost (v0.241.11): the device has refused this page more graphics —
     // say so, rather than fail on the first shader.
     if (gl.isContextLost()) throw new GraphicsLostError('no graphics context for this drawing');
@@ -1095,27 +1121,6 @@ export class PaintEngine {
     this.clearStrokeBuffer();
 
     // Defensive: survive GPU context loss (tab backgrounding, driver reset).
-    this.handleContextLost = (e) => {
-      e.preventDefault(); // signal that we will restore
-      this.contextLost = true;
-      this.pendingPacks.clear(); // their GL objects went with the context
-      this.activeStroke = null;
-      this.brushEngine.end();
-      // Wet paint dies with the GPU context — the suspended pigment is gone.
-      this.wetStroke = null;
-      this.wetSession = null;
-      this.wetClock.reset();
-    };
-    this.handleContextRestored = () => {
-      this.contextLost = false;
-      this.reinitialize(); // rebuilds GL objects, but the document is blank
-      // The GPU wiped every layer texture; ask the host to reload the pixels
-      // (autosave) before we present, else the user sees an empty canvas.
-      this.options.onContextRestored?.();
-      this.options.onNeedsRender?.();
-    };
-    canvas.addEventListener('webglcontextlost', this.handleContextLost);
-    canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
 
     // Let the UI mirror the initial layer stack.
     queueMicrotask(() => this.emitLayers());
@@ -12175,7 +12180,7 @@ export class PaintEngine {
       // collected; a few drawings opened in a row piled them up until the
       // device reset graphics and the next drawing failed to compile its
       // shaders ("gl.createShader returned null").
-      this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+      releaseGl(this.gl);
     }
   }
 
@@ -12549,7 +12554,7 @@ export class PaintEngine {
    * lost — once persistence lands (Phase 8) this will reload from the saved
    * document instead of starting blank. */
   private reinitialize(): void {
-    const gl = this.canvas.getContext('webgl2');
+    const gl = createGl(this.canvas, this.options.offscreen ? 'offscreen-engine' : 'editor');
     if (!gl) return;
     this.gl = gl;
     installGlErrorAssert(gl);

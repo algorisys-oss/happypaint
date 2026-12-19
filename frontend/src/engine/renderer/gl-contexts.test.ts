@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, test } from 'bun:test';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { createGl, glContextStats, glContextSummary, liveGl, releaseGl, resetGlContextsForTest } from './gl-contexts';
+
+/** A canvas whose context counts loseContext calls. */
+function fakeCanvas() {
+  let lost = 0;
+  const gl = { getExtension: (n: string) => (n === 'WEBGL_lose_context' ? { loseContext: () => { lost++; } } : null) };
+  return {
+    canvas: { getContext: () => gl },
+    gl: gl as unknown as WebGL2RenderingContext,
+    lost: () => lost,
+  };
+}
+
+describe('gl-contexts registry (v0.252.7)', () => {
+  beforeEach(() => resetGlContextsForTest());
+
+  test('a created context is live under its owner; release frees it once', () => {
+    const f = fakeCanvas();
+    const gl = createGl(f.canvas, 'brush-preview');
+    expect(gl).toBe(f.gl);
+    expect(glContextStats().live['brush-preview']).toBe(1);
+    releaseGl(gl);
+    releaseGl(gl); // twice is safe
+    expect(f.lost()).toBe(1);
+    const s = glContextStats();
+    expect(s.live['brush-preview']).toBe(0);
+    expect(s.created['brush-preview']).toBe(1);
+    expect(s.released['brush-preview']).toBe(1);
+    expect(s.liveTotal).toBe(0);
+  });
+
+  test('asking again for the same canvas does not count twice', () => {
+    const f = fakeCanvas();
+    createGl(f.canvas, 'editor');
+    createGl(f.canvas, 'editor');
+    expect(glContextStats().created.editor).toBe(1);
+    expect(liveGl('editor')).toBe(f.gl);
+  });
+
+  test('no WebGL2: null, nothing counted', () => {
+    expect(createGl({ getContext: () => null }, 'probe')).toBeNull();
+    expect(glContextStats().liveTotal).toBe(0);
+    releaseGl(null);
+  });
+
+  test('the summary names live owners and totals', () => {
+    const a = fakeCanvas(), b = fakeCanvas();
+    createGl(a.canvas, 'editor');
+    releaseGl(createGl(b.canvas, 'probe'));
+    expect(glContextSummary()).toBe('editor 1 (2 made, 1 released)');
+  });
+});
+
+describe('every WebGL2 context goes through gl-contexts', () => {
+  test("no other source file calls getContext('webgl2') itself", () => {
+    const root = join(import.meta.dir, '..', '..');
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (/\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name) && !p.endsWith('gl-contexts.ts')) {
+          if (/getContext\(\s*['"]webgl2?['"]/.test(readFileSync(p, 'utf8'))) offenders.push(p.slice(root.length + 1));
+        }
+      }
+    };
+    walk(root);
+    expect(offenders).toEqual([]);
+  });
+});

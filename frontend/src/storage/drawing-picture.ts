@@ -1,3 +1,4 @@
+import { releaseGlOf } from '../engine/renderer/gl-contexts';
 import { PaintEngine, type InitialNode } from '../engine/paint-engine';
 import type { ColorSpace } from '../engine/renderer/gl-utils';
 import { fontMissing, layerTexts, loadTextFonts, registerDrawingFonts, renameLayerFonts } from '../state/drawing-fonts';
@@ -74,6 +75,7 @@ export async function renderStoredPicture(stored: { meta: StoredDocMeta; data: S
     console.warn('[picture] could not render page', meta.id, err);
     return null;
   } finally {
-    engine?.dispose();
+    if (engine) engine.dispose();
+    else releaseGlOf(canvas); // the constructor threw after making its context
   }
 }

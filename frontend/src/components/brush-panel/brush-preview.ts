@@ -1,3 +1,4 @@
+import { createGl, releaseGl, type GlOwner } from '../../engine/renderer/gl-contexts';
 import { BrushEngine } from '../../engine/brush/brush-engine';
 import type { BrushSettings } from '../../engine/brush/brush-presets';
 import type { Rgb } from '../../engine/color/color';
@@ -37,8 +38,10 @@ export class BrushPreview {
   private readonly w: number;
   private readonly h: number;
 
-  constructor(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', {
+  /** `owner`: the brush-library thumbnails share one preview for the page's
+   *  life; every other preview is released by `dispose`. */
+  constructor(canvas: HTMLCanvasElement, owner: GlOwner = 'brush-preview') {
+    const gl = createGl(canvas, owner, {
       alpha: false,
       premultipliedAlpha: false,
       // Keep the buffer so callers can snapshot it with toDataURL (thumbnails).
@@ -148,5 +151,9 @@ export class BrushPreview {
     gl.deleteFramebuffer(this.fbo);
     gl.deleteProgram(this.blit);
     gl.deleteVertexArray(this.vao);
+    // Free the context now, not at garbage collection (v0.252.7): this
+    // preview is made on every open of the brush panel, and WebKit caps the
+    // live contexts a page may hold — past the cap it drops the drawing's.
+    releaseGl(gl);
   }
 }

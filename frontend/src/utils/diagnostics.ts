@@ -1,3 +1,4 @@
+import { createGl, glContextSummary, liveGl, releaseGl } from '../engine/renderer/gl-contexts';
 /**
  * diagnostics (v0.241.13) — what a user can paste to us when something goes
  * wrong, instead of a screenshot of a stack trace (the iPad graphics error
@@ -66,23 +67,43 @@ export function clearHealthLog(): void {
   }
 }
 
-/** The GPU as WebGL reports it, from a throwaway context (released at once). */
+/**
+ * The graphics part of the report (v0.252.7). Reads the drawing's own context
+ * when one is live, since that is the one that matters; only without one does
+ * it make a probe context, and says so. A lost context answers every query
+ * with null, so its capabilities are "unknown", never "no" (the v0.252.4
+ * report said "Float colour targets: no" for a lost context).
+ */
 function gpuInfo(): string[] {
-  const out: string[] = [];
+  const editor = liveGl('editor');
+  if (editor) return [...describeGl(editor, "drawing's context"), `WebGL contexts: ${glContextSummary()}`];
+  let probe: WebGL2RenderingContext | null = null;
   try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2');
-    if (!gl) return ['WebGL2: unavailable'];
-    if (gl.isContextLost()) out.push('WebGL2: context lost at creation');
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    out.push(`GPU: ${dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)} (${dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR)})`);
-    out.push(`Max texture: ${gl.getParameter(gl.MAX_TEXTURE_SIZE)} · renderbuffer: ${gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)}`);
-    out.push(`Float colour targets: ${gl.getExtension('EXT_color_buffer_float') ? 'yes' : 'no'}`);
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    probe = createGl(document.createElement('canvas'), 'probe');
+    if (!probe) return ['WebGL2: unavailable', `WebGL contexts: ${glContextSummary()}`];
+    return [...describeGl(probe, 'probe context made for this report; no drawing open'), `WebGL contexts: ${glContextSummary()}`];
   } catch (err) {
-    out.push(`WebGL2: probe failed (${err instanceof Error ? err.message : String(err)})`);
+    return [`WebGL2: probe failed (${err instanceof Error ? err.message : String(err)})`];
+  } finally {
+    releaseGl(probe);
   }
-  return out;
+}
+
+/** Lines describing one context. Exported for tests. */
+export function describeGl(gl: WebGL2RenderingContext, source: string): string[] {
+  if (gl.isContextLost()) {
+    return [
+      `WebGL2: LOST (${source})`,
+      'GPU, max texture, float colour targets: unknown (a lost context reports nothing)',
+    ];
+  }
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  return [
+    `WebGL2: ok (${source})`,
+    `GPU: ${dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)} (${dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR)})`,
+    `Max texture: ${gl.getParameter(gl.MAX_TEXTURE_SIZE)} · renderbuffer: ${gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)}`,
+    `Float colour targets: ${gl.getExtension('EXT_color_buffer_float') ? 'yes' : 'no'}`,
+  ];
 }
 
 /** WebKit underneath? (Every iPad / iPhone browser, and Safari.) */
