@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.10',
+    date: '2026-12-19',
+    title: 'Less graphics memory',
+    items: [
+      'The canvas no longer reserves a depth buffer it never used. On a 13-inch iPad this frees up to about 90 MB of graphics memory, which helps drawings with many layers stay open.',
+    ],
+  },
+  {
     version: '0.252.9',
     date: '2026-12-19',
     title: 'Paint covers thick paint',

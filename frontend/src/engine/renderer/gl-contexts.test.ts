@@ -54,6 +54,46 @@ describe('gl-contexts registry (v0.252.7)', () => {
   });
 });
 
+describe('no depth or stencil buffer (v0.252.10)', () => {
+  beforeEach(() => resetGlContextsForTest());
+
+  function attrsOf(call: (c: { getContext: (k: string, a?: WebGLContextAttributes) => null }) => void) {
+    let seen: WebGLContextAttributes | undefined;
+    call({ getContext: (_k, a) => { seen = a; return null; } });
+    return seen;
+  }
+
+  test('a context asks for no depth and no stencil by default', () => {
+    const a = attrsOf((c) => createGl(c, 'editor'));
+    expect(a?.depth).toBe(false);
+    expect(a?.stencil).toBe(false);
+  });
+
+  test('the caller\'s attributes are kept beside the defaults', () => {
+    const a = attrsOf((c) => createGl(c, 'editor', { alpha: false, antialias: true }));
+    expect(a).toEqual({ depth: false, stencil: false, alpha: false, antialias: true });
+  });
+
+  test('a caller that asks for depth still gets it', () => {
+    expect(attrsOf((c) => createGl(c, 'probe', { depth: true }))?.depth).toBe(true);
+  });
+
+  test('nothing in the engine uses a depth or stencil buffer', () => {
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const n of readdirSync(dir)) {
+        const f = join(dir, n);
+        if (statSync(f).isDirectory()) walk(f);
+        else if (/\.(ts|tsx)$/.test(n) && !/\.test\./.test(n)) {
+          if (/DEPTH_(TEST|BUFFER_BIT|COMPONENT|ATTACHMENT)|STENCIL_(TEST|BUFFER_BIT|ATTACHMENT|INDEX)|depthFunc|stencilFunc/.test(readFileSync(f, 'utf8'))) hits.push(f);
+        }
+      }
+    };
+    walk(join(import.meta.dir, '..', '..'));
+    expect(hits).toEqual([]);
+  });
+});
+
 describe('every WebGL2 context goes through gl-contexts', () => {
   test("no other source file calls getContext('webgl2') itself", () => {
     const root = join(import.meta.dir, '..', '..');

@@ -45,7 +45,11 @@ interface CanvasLike {
  * same context and does not count it twice.
  */
 export function createGl(canvas: CanvasLike, owner: GlOwner, attrs?: WebGLContextAttributes): WebGL2RenderingContext | null {
-  const gl = canvas.getContext('webgl2', attrs) as WebGL2RenderingContext | null;
+  // No depth or stencil buffer unless asked for (v0.252.10). WebGL gives
+  // both by default, and with antialias the depth buffer is multisampled:
+  // 4 samples x 4 bytes a pixel on the drawing's canvas, up to ~90 MB on a
+  // 13" iPad. Nothing here draws with depth or stencil (the test checks).
+  const gl = canvas.getContext('webgl2', { depth: false, stencil: false, ...attrs }) as WebGL2RenderingContext | null;
   if (gl && !live.has(gl)) {
     live.set(gl, owner);
     byCanvas.set(canvas, gl);
