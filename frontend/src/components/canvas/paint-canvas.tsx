@@ -143,7 +143,7 @@ import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
 import type { StoredDocData, StoredDocMeta, StoredWorkspace } from '../../storage/document-db';
 import { DocumentConflictError, NewerWriterError, keepConflictCopy } from '../../storage/doc-revision';
 import { formatBytes, GpuMemoryError } from '../../engine/memory-budget';
-import { deviceHistoryBudget, deviceMemoryBudget } from '../../utils/device-memory';
+import { deviceHistoryBudget, deviceLayerLimitFor, deviceMemoryBudget } from '../../utils/device-memory';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
 import { guidesToPsd } from '../../storage/psd-file';
@@ -1205,8 +1205,21 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         setSavedSelectionList(list);
         if (!restoringSavedSelections) scheduleSave();
       },
-      // The layer limit without a licence (state/features.ts).
-      canAddLayers: (adding, current) => requireLayerRoom(current, adding),
+      // The device's layer limit (iPad/iPhone and small devices; Procreate-
+      // style, memory-budget.ts), then the limit without a licence
+      // (state/features.ts). A drawing already over the device limit keeps
+      // its layers; only adding more is refused.
+      canAddLayers: (adding, current) => {
+        const limit = deviceLayerLimitFor(engine.width, engine.height, engine.colorDepth);
+        if (limit !== null && current + adding > limit) {
+          flashNotice(
+            `This device allows up to ${limit} layers at this canvas size and depth. Merge or delete layers to add more, or use a smaller canvas or a lower bit depth.`,
+            8000,
+          );
+          return false;
+        }
+        return requireLayerRoom(current, adding);
+      },
       // Guide lines move with the artwork on Canvas Size / Crop / Image Size.
       onReframe: (sx, sy, dx, dy) => (guidesState.lines.length ? reframeGuides(sx, sy, dx, dy) : undefined),
       onSymbolsChanged: (lib) => {

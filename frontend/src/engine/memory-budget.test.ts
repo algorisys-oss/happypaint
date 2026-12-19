@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { HISTORY_MEMORY_BUDGET } from './history/history';
-import { assertAllocated, bytesPerPixel, canvasTextureBytes, formatBytes, GiB, GpuMemoryError, historyBudgetBytes, layersThatFit, memoryBudgetBytes, MiB, sizeAdvice } from './memory-budget';
+import { assertAllocated, bytesPerPixel, canvasTextureBytes, formatBytes, GiB, GpuMemoryError, deviceLayerLimit, historyBudgetBytes, layersThatFit, MIN_LAYER_LIMIT, memoryBudgetBytes, MiB, sizeAdvice } from './memory-budget';
 
 describe('memory budget (review F15)', () => {
   test('a 4096² 16-bit layer is 128 MiB; 16384² is 2 GiB', () => {
@@ -69,5 +69,35 @@ describe('undo memory budget per device (iPad 9th gen, 2026-12-19)', () => {
 
   test('a reported 4 GB+ wins over the iOS guess', () => {
     expect(historyBudgetBytes(8, true)).toBe(HISTORY_MEMORY_BUDGET);
+  });
+});
+
+describe('layer limit per device (Procreate-style, 2026-12-19)', () => {
+  const A4 = [2480, 3508] as const;
+  const ipad = { memoryGb: undefined, appleMobile: true, largeScreen: false };
+  const ipad13 = { memoryGb: undefined, appleMobile: true, largeScreen: true };
+  test('a regular iPad: 1 GB of graphics memory', () => {
+    expect(deviceLayerLimit(...A4, '8-bit', ipad)).toBe(26);
+    expect(deviceLayerLimit(...A4, '16-bit-float', ipad)).toBe(11);
+  });
+  test('a 13-inch iPad: 2 GB', () => {
+    expect(deviceLayerLimit(...A4, '8-bit', ipad13)).toBe(57);
+    expect(deviceLayerLimit(...A4, '16-bit-float', ipad13)).toBe(26);
+  });
+  test('never below the floor, even on a huge canvas', () => {
+    expect(deviceLayerLimit(16384, 16384, '32-bit-float', ipad)).toBe(MIN_LAYER_LIMIT);
+  });
+  test('a device that reports under 4 GB is limited by half its memory', () => {
+    const small = { memoryGb: 2, appleMobile: false, largeScreen: false };
+    expect(deviceLayerLimit(...A4, '8-bit', small)).toBe(Math.floor(GiB / canvasTextureBytes(...A4, '8-bit')) - 4);
+  });
+  test('desktops and 4 GB+ devices have no limit', () => {
+    expect(deviceLayerLimit(...A4, '16-bit-float', { memoryGb: 8, appleMobile: false, largeScreen: true })).toBeNull();
+    expect(deviceLayerLimit(...A4, '16-bit-float', { memoryGb: 4, appleMobile: false, largeScreen: false })).toBeNull();
+    expect(deviceLayerLimit(...A4, '16-bit-float', { memoryGb: undefined, appleMobile: false, largeScreen: false })).toBeNull();
+  });
+  test('the New drawing note names the limit when there is one', () => {
+    expect(sizeAdvice(...A4, '16-bit-float', GiB, 11).text).toContain('up to 11 layers');
+    expect(sizeAdvice(...A4, '16-bit-float', GiB).text).not.toContain('up to');
   });
 });

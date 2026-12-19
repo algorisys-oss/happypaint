@@ -1,4 +1,5 @@
-import { historyBudgetBytes, memoryBudgetBytes } from '../engine/memory-budget';
+import { deviceLayerLimit, historyBudgetBytes, memoryBudgetBytes } from '../engine/memory-budget';
+import type { ColorDepth } from '../engine/renderer/gl-utils';
 
 /**
  * This device's rough graphics-memory budget for one drawing (review F15),
@@ -11,6 +12,17 @@ export function deviceMemoryBudget(): number {
 /** The undo memory budget for this device (iPad 9th gen fix, v0.252.5). */
 export function deviceHistoryBudget(): number {
   return historyBudgetBytes(reportedMemoryGb(), isAppleMobile());
+}
+
+/** The most layers a drawing of this size and depth may have on this device
+ *  (Procreate-style); null = no limit. See deviceLayerLimit. */
+export function deviceLayerLimitFor(width: number, height: number, depth: ColorDepth): number | null {
+  const longSide = typeof screen !== 'undefined' ? Math.max(screen.width, screen.height) : 0;
+  return deviceLayerLimit(width, height, depth, {
+    memoryGb: reportedMemoryGb(),
+    appleMobile: isAppleMobile(),
+    largeScreen: longSide >= 1366,
+  });
 }
 
 function reportedMemoryGb(): number | undefined {

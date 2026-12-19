@@ -64,6 +64,38 @@ export function layersThatFit(width: number, height: number, depth: ColorDepth, 
   return Math.floor(budget / per) - FIXED_CANVAS_TARGETS;
 }
 
+/** The fewest layers a device limit ever allows, however big the canvas. */
+export const MIN_LAYER_LIMIT = 4;
+
+/** What a layer limit needs to know about the device. */
+export interface DeviceClass {
+  /** `navigator.deviceMemory` (Chromium only; undefined in Safari). */
+  memoryGb: number | undefined;
+  /** iPhone or iPad (every browser there is WebKit). */
+  appleMobile: boolean;
+  /** A 13-inch iPad: the screen's long side is 1366 points or more. */
+  largeScreen: boolean;
+}
+
+/**
+ * How many layers a drawing of this size and depth may have on this device,
+ * Procreate-style; null = no limit. iPad and iPhone report no memory size,
+ * and they close a page that uses too much (a blank canvas, 2026-12-18), so
+ * they get a fixed graphics budget: 1 GB, or 2 GB on a 13-inch iPad. A
+ * device that reports under 4 GB gets half of it. Desktops and larger
+ * devices keep only the warning: Chromium reports at most 8 GB, so a limit
+ * there would cap big machines too. At A4 300 dpi a regular iPad allows 26
+ * layers in 8-bit and 11 in 16-bit.
+ */
+export function deviceLayerLimit(width: number, height: number, depth: ColorDepth, device: DeviceClass): number | null {
+  const known = typeof device.memoryGb === 'number' && device.memoryGb > 0;
+  let budget: number;
+  if (known && (device.memoryGb as number) < 4) budget = memoryBudgetBytes(device.memoryGb);
+  else if (!known && device.appleMobile) budget = device.largeScreen ? 2 * GiB : GiB;
+  else return null;
+  return Math.max(MIN_LAYER_LIMIT, layersThatFit(width, height, depth, budget));
+}
+
 /** "128 MB", "1.5 GB" — for the dialogs and notices. */
 export function formatBytes(bytes: number): string {
   if (bytes >= GiB) return `${(bytes / GiB).toFixed(bytes >= 10 * GiB ? 0 : 1)} GB`;
@@ -79,12 +111,22 @@ export interface SizeAdvice {
   text: string;
 }
 
-/** The one-line memory note shown where a canvas size is chosen. */
-export function sizeAdvice(width: number, height: number, depth: ColorDepth, budget: number): SizeAdvice {
+/** The one-line memory note shown where a canvas size is chosen. With a
+ *  device `limit` (deviceLayerLimit) it names that limit instead. */
+export function sizeAdvice(width: number, height: number, depth: ColorDepth, budget: number, limit: number | null = null): SizeAdvice {
   const perLayer = canvasTextureBytes(width, height, depth);
   const fit = layersThatFit(width, height, depth, budget);
   const level = fit < 2 ? 'over' : fit < 8 ? 'tight' : 'ok';
   const per = `About ${formatBytes(perLayer)} of graphics memory per layer`;
+  if (limit !== null) {
+    const small = limit <= MIN_LAYER_LIMIT;
+    return {
+      perLayer,
+      fit: limit,
+      level: small ? 'tight' : 'ok',
+      text: `${per}; this device allows up to ${limit} layers at this size and depth.${small ? ' A smaller size or a lower bit depth allows more.' : ''}`,
+    };
+  }
   const text =
     level === 'over'
       ? `${per} — likely more than this device can hold. Try a smaller size or a lower bit depth.`

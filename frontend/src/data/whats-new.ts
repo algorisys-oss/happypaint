@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.8',
+    date: '2026-12-19',
+    title: 'A layer limit on iPad and iPhone',
+    items: [
+      'On iPad and iPhone a drawing now has a layer limit, as in Procreate. It depends on the canvas size and bit depth, and New drawing shows it before you start: an A4 300 dpi drawing allows 26 layers at 8-bit and 11 at 16-bit on a regular iPad, and about twice as many on a 13-inch iPad.',
+      'Past the limit, Add Layer says so instead of letting the browser run out of memory and close the drawing. Drawings that already have more layers keep them all.',
+      'Computers are unchanged: they show a memory estimate, with no limit.',
+    ],
+  },
+  {
     version: '0.252.7',
     date: '2026-12-19',
     title: 'Fewer graphics resets on iPad',
