@@ -2,7 +2,8 @@ import { type Component, For, Show, createEffect, createMemo, createSignal, onCl
 import { canScaleUi, UI_SCALES } from '../../utils/ui-scale';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
 import { toggleSettings } from '../../state/ui-store';
-import { DEFAULT_MAX_HISTORY_ENTRIES, HISTORY_MEMORY_BUDGET } from '../../engine/history/history';
+import { DEFAULT_MAX_HISTORY_ENTRIES } from '../../engine/history/history';
+import { deviceHistoryBudget } from '../../utils/device-memory';
 import { historyState } from '../../state/history-store';
 import {
   AUTOSAVE_MODES,
@@ -594,7 +595,7 @@ const SettingsDialog: Component = () => {
               <span class="settings__sublabel settings__history-usage" aria-live="polite">
                 Now holding {historyState.stats.steps} undo{' '}
                 {historyState.stats.steps === 1 ? 'step' : 'steps'} ·{' '}
-                {mb(historyState.stats.bytes)} of {mb(HISTORY_MEMORY_BUDGET)} MB
+                {mb(historyState.stats.bytes)} of {mb(deviceHistoryBudget())} MB
               </span>
               <Show when={historyState.stats.memoryLimited}>
                 <span class="settings__sublabel settings__history-warn">

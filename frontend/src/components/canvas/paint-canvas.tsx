@@ -142,7 +142,7 @@ import { DELTA_E_SCALE, PROOF_GRID } from '../../engine/color/press-profile';
 import type { StoredDocData, StoredDocMeta, StoredWorkspace } from '../../storage/document-db';
 import { DocumentConflictError, NewerWriterError, keepConflictCopy } from '../../storage/doc-revision';
 import { formatBytes, GpuMemoryError } from '../../engine/memory-budget';
-import { deviceMemoryBudget } from '../../utils/device-memory';
+import { deviceHistoryBudget, deviceMemoryBudget } from '../../utils/device-memory';
 import { referenceForSave } from '../../state/reference-store';
 import { encodeHappyPaint } from '../../storage/happypaint-file';
 import { guidesToPsd } from '../../storage/psd-file';
@@ -1127,6 +1127,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       docHeight: props.docHeight,
       colorDepth: props.depth,
       colorSpace: props.colorSpace,
+      historyBudgetBytes: deviceHistoryBudget(),
       dpi: props.dpi,
       paper: props.paper,
       wetModel: props.wetModel,

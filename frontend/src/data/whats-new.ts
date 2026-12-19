@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.5',
+    date: '2026-12-19',
+    title: 'Undo uses less memory on iPad',
+    items: [
+      'On an iPad or iPhone, Undo keeps up to 96 MB of past steps instead of 192 MB, leaving more memory for your layers. On a big canvas that can mean fewer steps to undo; computers are unchanged.',
+    ],
+  },
+  {
     version: '0.252.4',
     date: '2026-12-18',
     title: 'Empty layers use no memory',

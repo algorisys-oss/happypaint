@@ -11,6 +11,7 @@
  * caught separately (`GpuMemoryError`).
  */
 
+import { HISTORY_MEMORY_BUDGET } from './history/history';
 import type { ColorDepth } from './renderer/gl-utils';
 
 export const MiB = 1024 * 1024;
@@ -38,6 +39,23 @@ export function canvasTextureBytes(width: number, height: number, depth: ColorDe
 export function memoryBudgetBytes(deviceMemoryGb: number | undefined): number {
   const gb = typeof deviceMemoryGb === 'number' && deviceMemoryGb > 0 ? deviceMemoryGb : 4;
   return (gb * GiB) / 2;
+}
+
+/**
+ * The memory the undo/redo stacks may keep on this device. Undo holds pixels
+ * in ordinary RAM, and at the full 192 MB it was the largest single cost on a
+ * 3 GB iPad (9th gen, 2026-12-18 profile). Safari reports no memory size, so
+ * an iPad or iPhone without a reported size counts as small: 96 MB. A device
+ * that reports under 4 GB also gets 96 MB, and 1 GB or less 64 MB. Everything
+ * else keeps the full budget. Fewer old steps is the only effect — no drawing
+ * changes.
+ */
+export function historyBudgetBytes(deviceMemoryGb: number | undefined, appleMobile: boolean): number {
+  const known = typeof deviceMemoryGb === 'number' && deviceMemoryGb > 0;
+  if (known && deviceMemoryGb <= 1) return 64 * MiB;
+  if (known && deviceMemoryGb < 4) return 96 * MiB;
+  if (!known && appleMobile) return 96 * MiB;
+  return HISTORY_MEMORY_BUDGET;
 }
 
 /** How many layers fit beside the fixed targets (may be ≤ 0). */

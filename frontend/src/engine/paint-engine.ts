@@ -343,6 +343,9 @@ export interface PaintEngineOptions {
   dpi?: number;
   /** Document bit depth (Krita-style). Omitted ⇒ DEFAULT_COLOR_DEPTH. */
   colorDepth?: ColorDepth;
+  /** Memory the undo/redo stacks may keep. Omitted ⇒ HISTORY_MEMORY_BUDGET;
+   *  the app passes `deviceHistoryBudget()` (smaller on iPad/iPhone). */
+  historyBudgetBytes?: number;
   /** Document display colour space. Omitted ⇒ DEFAULT_COLOR_SPACE (sRGB). */
   colorSpace?: ColorSpace;
   /** Restore a saved document; omitted/empty = fresh default layers. */
@@ -1062,7 +1065,7 @@ export class PaintEngine {
     // color texture is made; record the effective depth for save metadata + UI.
     this.activeColorDepth = configureColorFormat(gl, options.colorDepth ?? DEFAULT_COLOR_DEPTH).depth;
 
-    this.history = new History(() => this.historyChanged());
+    this.history = new History(() => this.historyChanged(), options.historyBudgetBytes);
     this.compositor = new Compositor(gl);
     this.adjustRenderer = new AdjustmentRenderer(gl);
     // An imported fill pattern decodes asynchronously: redraw when it lands.

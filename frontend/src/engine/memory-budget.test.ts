@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { assertAllocated, bytesPerPixel, canvasTextureBytes, formatBytes, GiB, GpuMemoryError, layersThatFit, memoryBudgetBytes, MiB, sizeAdvice } from './memory-budget';
+import { HISTORY_MEMORY_BUDGET } from './history/history';
+import { assertAllocated, bytesPerPixel, canvasTextureBytes, formatBytes, GiB, GpuMemoryError, historyBudgetBytes, layersThatFit, memoryBudgetBytes, MiB, sizeAdvice } from './memory-budget';
 
 describe('memory budget (review F15)', () => {
   test('a 4096² 16-bit layer is 128 MiB; 16384² is 2 GiB', () => {
@@ -42,5 +43,31 @@ describe('memory budget (review F15)', () => {
     expect(() => assertAllocated(gl(0, 0x8cd5), {} as WebGLFramebuffer, 'a layer')).not.toThrow();
     expect(() => assertAllocated(gl(0x505, 0x8cd5), {} as WebGLFramebuffer, 'a layer')).toThrow(GpuMemoryError);
     expect(() => assertAllocated(gl(0, 0x8cd6), {} as WebGLFramebuffer, 'a layer')).toThrow('Not enough graphics memory for a layer');
+  });
+});
+
+describe('undo memory budget per device (iPad 9th gen, 2026-12-19)', () => {
+  test('a desktop that reports 4 GB or more keeps the full budget', () => {
+    expect(HISTORY_MEMORY_BUDGET).toBe(192 * MiB);
+    expect(historyBudgetBytes(8, false)).toBe(HISTORY_MEMORY_BUDGET);
+    expect(historyBudgetBytes(4, false)).toBe(HISTORY_MEMORY_BUDGET);
+  });
+
+  test('a browser that reports no memory keeps the full budget off iOS', () => {
+    expect(historyBudgetBytes(undefined, false)).toBe(HISTORY_MEMORY_BUDGET);
+  });
+
+  test('iPad and iPhone Safari report no memory: they get the small budget', () => {
+    expect(historyBudgetBytes(undefined, true)).toBe(96 * MiB);
+  });
+
+  test('a device that reports under 4 GB gets the small budget, 1 GB or less even smaller', () => {
+    expect(historyBudgetBytes(2, false)).toBe(96 * MiB);
+    expect(historyBudgetBytes(1, false)).toBe(64 * MiB);
+    expect(historyBudgetBytes(0.5, true)).toBe(64 * MiB);
+  });
+
+  test('a reported 4 GB+ wins over the iOS guess', () => {
+    expect(historyBudgetBytes(8, true)).toBe(HISTORY_MEMORY_BUDGET);
   });
 });
