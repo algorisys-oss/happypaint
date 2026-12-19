@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.9',
+    date: '2026-12-19',
+    title: 'Paint covers thick paint',
+    items: [
+      'Painting over RGBA Oil, Oil Paint or other thick paint with an ordinary brush now covers it. The old ridges and the bright highlight strips along them no longer show through.',
+      'A thin glaze still lets some texture through, thick brushes still pile up on each other, and other blend modes tint without flattening.',
+      'Drawings you already made look the same; the change applies where you paint next.',
+    ],
+  },
+  {
     version: '0.252.8',
     date: '2026-12-19',
     title: 'A layer limit on iPad and iPhone',

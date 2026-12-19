@@ -1411,8 +1411,16 @@ export class PaintEngine {
     // Impasto relief goes with the paint the eraser lifts. Skipped unless this
     // layer actually carries a height field, so the extra readbacks cost nothing
     // on the ordinary (flat) layer — see HeightRenderer.eraseCoverage.
+    // Paint laid over impasto levels it the same way (v0.252.9, artist report
+    // 2026-12-19): a Normal stroke that builds no relief of its own flattens
+    // the field by its coverage × opacity, so opaque paint covers the ridges
+    // and their highlights, and a thin glaze keeps some texture — what Krita
+    // and Procreate (no height map) and ArtRage's Replace mode do. Impasto
+    // brushes (heightSnap) still build, blend modes other than Normal tint
+    // without covering, and the Oil Blender levels through its own pass.
+    const covers = !erase && !heightSnap && blendMode === 'normal';
     const carveId =
-      erase && !maskTarget && this.heightRenderer.get(layerId) ? layerId : null;
+      (erase || covers) && !maskTarget && this.heightRenderer.get(layerId) ? layerId : null;
     const heightBefore = carveId ? this.heightRenderer.readFieldRegion(carveId, rect) : null;
 
     const flatten = () => {

@@ -870,9 +870,12 @@ const Docs: Component = () => {
             Erasing and undo take the relief with the paint, so an area you
             clear goes properly flat before you paint it again. A drawing made
             before v0.204.8 drops any leftover relief where the layer is empty
-            when it opens. Relief already showing through paint you laid over it
-            stays; Layer ⋯ ▸ Remove relief clears it (all of that layer’s
-            relief, real ridges included).
+            when it opens. Paint laid over thick paint covers it: a brush in
+            Normal mode flattens the relief under it as it covers, fully at
+            full opacity, while a thin glaze keeps some of the texture. Thick
+            brushes still pile up on each other, and other blend modes tint
+            the paint without flattening it. To flatten a whole layer at once,
+            use Layer ⋯ ▸ Remove relief.
           </p>
 
           <h3>Output &amp; coverage</h3>
