@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.14',
+    date: '2026-12-20',
+    title: 'Clearer advice when the browser turns graphics off',
+    items: [
+      'After a graphics reset, Safari on iPad can keep graphics off for every page until it restarts. HappyPaint now tells you when that has happened and how to get them back: close the browser fully and open it again.',
+      'Copy report now records what was going on when the graphics were reset, to help us find the cause.',
+    ],
+  },
+  {
     version: '0.252.13',
     date: '2026-12-20',
     title: 'Trace line art to strokes',

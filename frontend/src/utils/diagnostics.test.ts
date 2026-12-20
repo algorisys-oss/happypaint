@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { clearHealthLog, describeGl, healthLog, logHealth } from './diagnostics';
+import { clearHealthLog, describeGl, healthLog, logHealth, lossDetail } from './diagnostics';
 
 /**
  * The health log (v0.241.13): kept across reloads, capped, trimmed, and
@@ -64,5 +64,21 @@ describe('graphics lines (v0.252.7)', () => {
     expect(lines[0]).toContain('ok (probe context');
     expect(lines).toContain('Max texture: 16384 · renderbuffer: 16384');
     expect(lines).toContain('Float colour targets: yes');
+  });
+});
+
+/** v0.252.14: a context loss is logged with what was going on. */
+describe('lossDetail', () => {
+  test('names size, depth, layers, GPU memory, tool, time open, visibility and contexts', () => {
+    expect(
+      lossDetail({ width: 2732, height: 2048, depth: '16-bit-float', layers: 12, gpuBytes: 512 * 1048576, tool: 'brush', openFor: 94.4, hidden: true, contexts: 'editor 1' }),
+    ).toBe('2732×2048 16-bit-float · 12 layers · ~512 MB GPU · tool brush · open 94 s · page hidden · contexts: editor 1');
+  });
+  test('leaves out what it does not know', () => {
+    expect(lossDetail({})).toBe('');
+    expect(lossDetail({ hidden: false, layers: 0 })).toBe('0 layers · page visible');
+  });
+  test('fits in a health-log entry (300 chars)', () => {
+    expect(lossDetail({ width: 99999, height: 99999, depth: '32-bit-float', layers: 999, gpuBytes: 1e12, tool: 'liquify', openFor: 1e6, hidden: false, contexts: 'editor 1 · brush-thumbnails 1 · probe 1 (40 made, 37 released)' }).length).toBeLessThan(300);
   });
 });

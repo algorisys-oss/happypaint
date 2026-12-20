@@ -89,6 +89,53 @@ function gpuInfo(): string[] {
   }
 }
 
+/**
+ * Has the browser switched WebGL off for this page (v0.252.14)? After a
+ * context loss, WebKit can keep WebGL disabled for the life of its GPU
+ * process: every new context is born lost, so Reload and Try again only
+ * fail again (iPad Pro report of 2026-12-20: the drawing's context and a
+ * fresh 1×1 probe both lost, four contexts made in all). A fresh probe tells
+ * the two cases apart: lost → graphics are off until the browser restarts.
+ */
+export function graphicsBlocked(): boolean {
+  let probe: WebGL2RenderingContext | null = null;
+  try {
+    probe = createGl(document.createElement('canvas'), 'probe');
+    return !probe || probe.isContextLost();
+  } catch {
+    return true;
+  } finally {
+    releaseGl(probe);
+  }
+}
+
+/** What was going on when a context was lost (v0.252.14), for the health log. */
+export interface LossContext {
+  width?: number;
+  height?: number;
+  depth?: string;
+  layers?: number;
+  gpuBytes?: number;
+  tool?: string;
+  /** Seconds since the drawing opened. */
+  openFor?: number;
+  hidden?: boolean;
+  contexts?: string;
+}
+
+/** One line for the health log. Exported for tests. */
+export function lossDetail(c: LossContext): string {
+  const parts: string[] = [];
+  if (c.width && c.height) parts.push(`${c.width}×${c.height}${c.depth ? ` ${c.depth}` : ''}`);
+  if (c.layers !== undefined) parts.push(`${c.layers} layers`);
+  if (c.gpuBytes !== undefined) parts.push(`~${Math.round(c.gpuBytes / 1048576)} MB GPU`);
+  if (c.tool) parts.push(`tool ${c.tool}`);
+  if (c.openFor !== undefined) parts.push(`open ${Math.round(c.openFor)} s`);
+  if (c.hidden !== undefined) parts.push(c.hidden ? 'page hidden' : 'page visible');
+  if (c.contexts) parts.push(`contexts: ${c.contexts}`);
+  return parts.join(' · ');
+}
+
 /** Lines describing one context. Exported for tests. */
 export function describeGl(gl: WebGL2RenderingContext, source: string): string[] {
   if (gl.isContextLost()) {

@@ -1,5 +1,5 @@
-import { releaseGlOf } from '../../engine/renderer/gl-contexts';
-import { logHealth } from '../../utils/diagnostics';
+import { glContextSummary, releaseGlOf } from '../../engine/renderer/gl-contexts';
+import { logHealth, lossDetail } from '../../utils/diagnostics';
 import { isIdentity as isEachIdentity, transformEach, type TransformEachOptions } from '../../engine/vector/transform-each';
 import { againMap, isIdentityMap, type AgainStep } from '../../engine/vector/transform-again';
 import { SAME_KINDS, selectSame as sameAs } from '../../engine/vector/select-same';
@@ -1129,7 +1129,31 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // built, because it packs the layers it restores as it loads them.
     sparseLayers.enabled = settingsState.compactLayers;
     // Health log (v0.241.13): graphics resets explain many later failures.
-    canvas.addEventListener('webglcontextlost', () => logHealth('gl-context-lost'));
+    // v0.252.14: with what was going on, so a report shows what triggers the
+    // FIRST loss (the iPad logs so far only said that one happened).
+    const openedAt = performance.now();
+    let engineRef: PaintEngine | undefined;
+    canvas.addEventListener('webglcontextlost', () => {
+      let detail = '';
+      try {
+        const all = (l: readonly { children?: readonly unknown[] }[]): number =>
+          l.reduce((n, x) => n + 1 + all((x.children ?? []) as { children?: readonly unknown[] }[]), 0);
+        detail = lossDetail({
+          width: documentState.docWidth,
+          height: documentState.docHeight,
+          depth: engineRef?.colorDepth,
+          layers: all(documentState.layers),
+          gpuBytes: engineRef?.gpuResidentBytes(),
+          tool: toolState.tool,
+          openFor: (performance.now() - openedAt) / 1000,
+          hidden: document.visibilityState === 'hidden',
+          contexts: glContextSummary(),
+        });
+      } catch {
+        /* best-effort: the loss itself is still logged */
+      }
+      logHealth('gl-context-lost', detail || undefined);
+    });
     canvas.addEventListener('webglcontextrestored', () => logHealth('gl-context-restored'));
     // A constructor that throws (born lost, a shader the GPU refused) leaves no
     // engine to dispose, so its context is released here (v0.252.7).
@@ -1247,6 +1271,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         fitToView(viewSize(), { width: w, height: h }, rulerReserve());
       },
     }));
+    engineRef = engine;
     registerHistoryHandler({ undo: () => engine.undo(), redo: () => engine.redo(), step: (n) => engine.stepHistory(n) });
     // A layer or mask the GPU refused to allocate (review F15) fails before
     // anything is inserted, so the drawing is unchanged — say why, instead of
