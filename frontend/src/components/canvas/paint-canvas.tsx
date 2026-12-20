@@ -1,6 +1,8 @@
 import { releaseGlOf } from '../../engine/renderer/gl-contexts';
 import { logHealth } from '../../utils/diagnostics';
-import { isIdentity as isEachIdentity, transformEach } from '../../engine/vector/transform-each';
+import { isIdentity as isEachIdentity, transformEach, type TransformEachOptions } from '../../engine/vector/transform-each';
+import { againMap, isIdentityMap, type AgainStep } from '../../engine/vector/transform-again';
+import { SAME_KINDS, selectSame as sameAs } from '../../engine/vector/select-same';
 import { rng as rngFrom } from '../../engine/vector/effects';
 import { dabDiameterAt } from '../../engine/brush/brush-engine';
 import { requireFeature, requireLayerRoom } from '../../state/features';
@@ -341,7 +343,7 @@ import {
   affinePathSpec,
   pathSpecsBounds,
 } from '../../engine/stroke/bezier-path';
-import type { PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
+import type { Affine, PathAnchor, PathSpec, Subpath } from '../../engine/stroke/bezier-path';
 import { registerPathOpsHandler, setPathMenuAt, type StrokePathTool } from '../../state/path-ops-store';
 import CanvasScrollbars from './canvas-scrollbars';
 import { randomSeed } from '../../engine/util/rng';
@@ -4837,7 +4839,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       /** Rotating (v0.241.10): the turn so far, and the edges it can line up. */
       angle?: number;
       rot?: { own: Edge[]; targets: Edge[] };
+      /** The map the drag shows now (for Transform Again). */
+      map?: Affine;
     } | null = null;
+    /** Transform Again (Ctrl+D, v0.252.11): the last transform of the selection. */
+    let againStep: AgainStep | null = null;
+    const rememberMap = (map: Affine, base: { spec: PathSpec }[], copy: boolean): void => {
+      const box = geometryBox(base.map((b) => b.spec));
+      againStep = box && !isIdentityMap(map) ? { kind: 'map', map, box, copy } : againStep;
+    };
     /**
      * The selected objects as the current move / scale / rotate drag shows
      * them. The store copy of the layer is updated only when the drag ends
@@ -5575,6 +5585,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           } else smartHint = NO_HINT;
         } else map = scaleMap(x.box, x.handle, at, { fromCenter: e.altKey, keepAspect: e.shiftKey });
         x.moved = true;
+        x.map = map;
         vselLive = new Map(x.base.map((b) => [b.index, affinePathSpec(b.spec, map)]));
         previewPathObjects(x.layerId, vselLive);
         markDirty();
@@ -5794,8 +5805,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         vselXform = null;
         vselLive = null;
         endSmart();
-        if (x.moved) commitPathEdit(x.layerId, x.base.map((b) => b.index));
-        else cancelPathEdit(x.layerId);
+        if (x.moved) {
+          commitPathEdit(x.layerId, x.base.map((b) => b.index));
+          if (x.map) rememberMap(x.map, x.base, false);
+        } else cancelPathEdit(x.layerId);
         markDirty();
         return;
       }
@@ -5815,9 +5828,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const dx = m.last.x - m.from.x;
         const dy = m.last.y - m.from.y;
         addShapes(m.layerId, m.base.map((b) => affinePathSpec(b.spec, { a: 1, b: 0, c: 0, d: 1, e: dx, f: dy })));
+        rememberMap({ a: 1, b: 0, c: 0, d: 1, e: dx, f: dy }, m.base, true);
         markDirty();
         return;
       }
+      if (m.moved && m.last) rememberMap({ a: 1, b: 0, c: 0, d: 1, e: m.last.x - m.from.x, f: m.last.y - m.from.y }, m.base, false);
       if (m.moved) commitPathEdit(m.layerId, m.base.map((b) => b.index));
       else cancelPathEdit(m.layerId); // a click, not a drag: nothing to undo
       markDirty();
@@ -6090,7 +6105,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     let recolorSession: { layerId: string; indices: number[]; base: PathSpec[]; changed: boolean } | null = null;
     /** Transform Each (v0.252.0): the shapes as they were, grouped into the
      *  objects that move as one, while the dialog previews. */
-    let eachSession: { layerId: string; indices: number[]; units: number[][]; base: PathSpec[]; preview: Map<number, PathSpec> | null } | null = null;
+    let eachSession: { layerId: string; indices: number[]; units: number[][]; base: PathSpec[]; preview: Map<number, PathSpec> | null; options?: TransformEachOptions; seed?: number } | null = null;
     registerVectorSelectionActions({
       recolor: () => {
         const fg = hexToRgb01(currentHex());
@@ -6524,6 +6539,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         const s = eachSession;
         if (!s) return;
         const rand = rngFrom(seed);
+        s.options = { ...o };
+        s.seed = seed;
         s.preview = isEachIdentity(o) ? null : transformEach(s.base, s.units, o, rand);
         previewPathObjects(s.layerId, s.preview ?? new Map(s.indices.map((i) => [i, s.base[i]])));
         markDirty();
@@ -6539,7 +6556,47 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           cancelPathEdit(s.layerId);
           addShapes(s.layerId, [...s.preview.keys()].sort((a, b) => a - b).map((i) => s.preview!.get(i)!));
         } else commitPathEdit(s.layerId, [...s.preview.keys()]);
+        if (commit && s.preview && s.options) againStep = { kind: 'each', options: s.options, seed: s.seed ?? 0, copy };
         markDirty();
+      },
+      // ── Transform Again (Ctrl+D, v0.252.11; engine/vector/transform-again.ts) ──
+      transformAgain: () => {
+        const step = againStep;
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!step) {
+          flashNotice('Nothing to repeat yet: move, scale, turn or Transform Each the selection first', 2800);
+          return false;
+        }
+        if (!v || !sel.length) {
+          flashNotice('Select the shapes to transform, with Select Shape (A)', 2400);
+          return false;
+        }
+        if (findLayerMeta(v.id)?.locked) {
+          flashNotice('Layer is locked', 1800);
+          return false;
+        }
+        const base = v.paths.map((p) => structuredClone(unwrap(p)));
+        let out: Map<number, PathSpec>;
+        if (step.kind === 'each') {
+          out = transformEach(base, unitsOf(v.tree, base, sel, isolationScope(v.id)), step.options, rngFrom(step.seed));
+        } else {
+          const now = geometryBox(sel.map((i) => base[i]));
+          if (!now) return false;
+          const m = againMap(step.map, step.box, now);
+          out = new Map(sel.map((i) => [i, affinePathSpec(base[i], m)]));
+          step.box = now; // the next repeat measures from here
+        }
+        if (!out.size) return false;
+        if (step.copy) {
+          addShapes(v.id, [...out.keys()].sort((a, b) => a - b).map((i) => out.get(i)!));
+        } else {
+          beginPathEdit(v.id);
+          previewPathObjects(v.id, out);
+          commitPathEdit(v.id, [...out.keys()]);
+        }
+        markDirty();
+        return true;
       },
       // ── Width (v0.248.0) ──
       toggleWidth: () => {
@@ -6645,6 +6702,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         if (findLayerMeta(v.id)?.locked) return void flashNotice('Layer is locked', 1800);
         const byIndex = new Map(t.items.map((it) => [it.index, it.refs]));
         editVSelectionAt([...byIndex.keys()], (spec, i) => setCornerRadius(spec, byIndex.get(i)!, radius));
+      },
+      selectSame: (kind) => {
+        const v = activeVector();
+        const sel = selectedNow();
+        if (!v || !sel.length) return void flashNotice('Select a shape first: Select Same picks the shapes that match it', 2400);
+        const off = unpickable(v);
+        const hits = sameAs(v.paths, sel, kind, (i) => off.has(v.paths[i]?.id ?? ''));
+        const label = SAME_KINDS.find((k) => k.kind === kind)?.label.toLowerCase() ?? kind;
+        if (!hits.length) return void flashNotice(`The selection has no ${label} to match`, 2200);
+        const next = selectableUnits(v, hits);
+        setVectorSelection(v.id, next);
+        flashNotice(`${next.length} shape${next.length === 1 ? '' : 's'} with the same ${label}`, 1800);
+        markDirty();
       },
       selectSwatchUsers: (id) => {
         const lib = engine.globalSwatches();
@@ -11095,6 +11165,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+        // Illustrator's Transform Again (v0.252.11) with Select Shape and a
+        // selection; Deselect everywhere else, as before.
+        if (toolState.tool === 'vselect' && !e.shiftKey && selectedNow().length && vectorSelectionActions()?.transformAgain()) {
+          e.preventDefault();
+          return;
+        }
         resetSelectionDrafts();
         engine.deselect();
         markDirty();

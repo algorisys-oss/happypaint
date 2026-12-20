@@ -100,6 +100,7 @@ import {
 import { ADJUSTMENT_LABELS, ADJUSTMENT_SECTIONS, startAdjustment } from '../../state/adjustments-store';
 import type { EditorMenuContext } from '../menu-bar/menu-model';
 import { setAmountDialog } from '../../state/shape-ops-store';
+import { SAME_KINDS } from '../../engine/vector/select-same';
 
 export type CommandCategory =
   | 'TOOLS'
@@ -441,6 +442,10 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('shape:recolor', 'Recolour Artwork…', 'LAYERS', () => openRecolorArtwork(), { keywords: ['recolor artwork', 'edit colors', 'replace colour', 'colour scheme', 'hue shift', 'illustrator'] });
   add('layer:image-trace', 'Image Trace… (pixels to vector shapes)', 'LAYERS', () => void openImageTrace(), { keywords: ['trace bitmap', 'vectorize', 'vectorise', 'live trace', 'auto trace', 'raster to vector', 'illustrator', 'inkscape'] });
   add('shape:transform-each', 'Transform Each… (scale / move / rotate each object)', 'LAYERS', () => openTransformEach(), { keywords: ['transform each', 'scale each', 'rotate each', 'random', 'individually', 'illustrator'] });
+  for (const k of SAME_KINDS) {
+    add(`shape:same-${k.kind}`, `Select Same ${k.label}`, 'LAYERS', shapes((a) => a.selectSame(k.kind)), { keywords: ['select same', 'select similar', 'same colour', 'same color', 'magic wand', 'illustrator'] });
+  }
+  add('shape:transform-again', 'Transform Again (repeat the last move / scale / turn)', 'LAYERS', shapes((a) => a.transformAgain()), { shortcut: 'Ctrl+D', keywords: ['transform again', 'repeat transform', 'step and repeat', 'duplicate move', 'illustrator'] });
   add('shape:appearance', 'Appearance… (several fills and strokes)', 'LAYERS', () => setAppearancePanelOpen(true), { keywords: ['appearance panel', 'multiple strokes', 'double stroke', 'add fill', 'add stroke', 'illustrator'] });
   add('shape:expand-appearance', 'Expand Appearance', 'LAYERS', shapes((a) => a.expandAppearance()), { keywords: ['expand', 'appearance', 'separate fills and strokes'] });
   add('shape:swatches', 'Global Swatches…', 'LAYERS', () => setSwatchesPanelOpen(true), { keywords: ['global swatch', 'swatches', 'linked colour', 'brand colours', 'illustrator', 'inkscape'] });

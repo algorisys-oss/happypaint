@@ -1947,6 +1947,26 @@ const Docs: Component = () => {
             ]}
           />
 
+          <h3>Transform Again</h3>
+          <p>
+            With Select Shape (A) and shapes selected, Ctrl+D (or Path ▾ ▸ Transform Again) repeats the last thing you did to a
+            selection: a move, a handle scale, a turn, or Transform Each. Alt+drag a copy 40 px to the right, then press Ctrl+D a
+            few times for a row of evenly spaced copies; turn a shape 15° and press Ctrl+D to keep turning it. A scale or a turn
+            repeats about the same point of the new selection (the pinned corner, or the centre). A copy repeats as a copy, so the
+            new copies are selected and the next Ctrl+D copies them again. Outside Select Shape, or with nothing selected,
+            Ctrl+D deselects as before.
+          </p>
+
+          <h3>Select Same</h3>
+          <p>
+            Select Shape (A) ▸ Path ▾ ▸ Select Same picks every shape on the layer that shares something with the selected
+            shapes: <b>Fill</b> (the fill colour, or a gradient), <b>Stroke</b> (the stroke colour), <b>Weight</b> (the stroke
+            width), <b>Fill &amp; stroke</b> (both), <b>Appearance</b> (every style setting, including effects) or <b>Symbol</b>
+            (copies of the same symbol). Colours match at 8 bits a channel and opacity is ignored, as in Illustrator; a shape with
+            no fill matches shapes with no fill. Hidden and locked shapes are left out, and a match inside a group selects its
+            group, as a click would. The same choices are in the command palette.
+          </p>
+
           <h3>Recolour Artwork</h3>
           <p>
             Select Shape (A) ▸ Path ▾ ▸ Recolour Artwork… (or the command palette) lists every colour in the selected shapes —

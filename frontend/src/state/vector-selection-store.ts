@@ -301,6 +301,10 @@ export interface VectorSelectionActions {
   /** End the session: keep it (as one undo step; `copy`: as transformed
    *  copies on top, the originals unchanged) or put the shapes back. */
   transformEachEnd(commit: boolean, copy: boolean): void;
+  /** Repeat the last move / scale / turn / Transform Each on the selection (Ctrl+D). */
+  transformAgain(): boolean;
+  /** Select ▸ Same (v0.252.11): every shape on the layer sharing `kind` with the selection. */
+  selectSame(kind: import('../engine/vector/select-same').SameKind): void;
   /** Live corners (v0.247.0): the radius of the corners the Corner field
    *  acts on (null value = mixed), or null when there are none. */
   cornerRadius(): { value: number | null; count: number } | null;

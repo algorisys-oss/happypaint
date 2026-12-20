@@ -792,6 +792,48 @@ body {
 }
 
 /* Which layer the path menu's pixel operations land on. */
+.path-menu {
+  /* The Path ▾ menu outgrew short screens (v0.252.11): it scrolls. */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+
+.path-menu__same {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.35rem 0.55rem;
+}
+
+.path-menu__same-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.path-menu__same-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.path-menu__chip {
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.path-menu__chip:hover,
+.path-menu__chip:focus-visible {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.15));
+  border-color: var(--accent, #4a8cff);
+}
+
 .path-menu__hint {
   padding: 0.3rem 0.55rem 0.45rem;
   color: var(--fg-muted);

@@ -2,6 +2,9 @@ import Palette from 'lucide-solid/icons/palette';
 import SwatchBook from 'lucide-solid/icons/swatch-book';
 import Layers2 from 'lucide-solid/icons/layers-2';
 import Move3d from 'lucide-solid/icons/move-3d';
+import Repeat2 from 'lucide-solid/icons/repeat-2';
+import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2';
+import { SAME_KINDS } from '../../engine/vector/select-same';
 import { openTransformEach } from './transform-each-dialog';
 import { setAppearancePanelOpen } from '../../state/appearance-store';
 import { globalSwatches, setSwatchesPanelOpen } from '../../state/swatch-store';
@@ -137,6 +140,21 @@ export const ShapeOpsMenu: Component = () => {
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-transform-each" onClick={run(() => openTransformEach())}>
               <Move3d size={ICON} /> Transform Each…
+            </button>
+            <div class="path-menu__same" role="group" aria-label="Select Same">
+              <span class="path-menu__same-label"><MousePointer2 size={ICON} /> Select Same</span>
+              <div class="path-menu__same-row">
+                <For each={SAME_KINDS}>
+                  {(k) => (
+                    <button class="path-menu__chip" role="menuitem" data-testid={`shape-op-same-${k.kind}`} title={`Select the shapes with the same ${k.label.toLowerCase()}`} onClick={run(() => vectorSelectionActions()?.selectSame(k.kind))}>
+                      {k.short}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+            <button class="layer-menu__item" role="menuitem" data-testid="shape-op-transform-again" onClick={run(() => vectorSelectionActions()?.transformAgain())}>
+              <Repeat2 size={ICON} /> Transform Again <span class="layer-menu__hint">Ctrl + D</span>
             </button>
             <button class="layer-menu__item" role="menuitem" data-testid="shape-op-recolor" onClick={run(() => openRecolorArtwork())}>
               <Palette size={ICON} /> Recolour Artwork… <LockBadge feature="vector-swatches" inline />

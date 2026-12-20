@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.11',
+    date: '2026-12-20',
+    title: 'Transform Again and Select Same',
+    items: [
+      'Ctrl+D with Select Shape repeats your last move, scale, turn or Transform Each. Alt+drag a copy, then press Ctrl+D for a row of evenly spaced copies.',
+      'Select Same in the Path menu selects every shape with the same fill colour, stroke colour, stroke weight, fill and stroke, appearance or symbol.',
+      'The Path menu scrolls on short screens, so its last items are no longer cut off.',
+    ],
+  },
+  {
     version: '0.252.10',
     date: '2026-12-19',
     title: 'Less graphics memory',
