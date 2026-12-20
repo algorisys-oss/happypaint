@@ -50,6 +50,7 @@ import type { TextSpec } from '../../engine/text/text-renderer';
 import type { DocTransform, InitialNode, LayerMeta, SmudgeDab } from '../../engine/paint-engine';
 import { docTransformAffine, EnginePixelsUnavailableError, EngineSaveStaleError, PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
+import { GraphicsLostError } from '../../engine/renderer/gl-utils';
 import { circleThrough, drawGuides, guidesActive, RULER_PX, VP_HANDLE_RADIUS } from './guides-overlay';
 import {
   addGuide,
@@ -439,6 +440,13 @@ const PANEL_GRAB_PX = 12;
 const PANEL_MIN_DRAG = 4;
 
 /** Build an engine; if construction throws, free the canvas's context first. */
+/** How long (visible time) a lost graphics context may take to come back
+ *  before the error screen replaces the blank canvas (v0.253.1). */
+export const LOST_GIVE_UP_MS = 6000;
+function throwGraphicsGone(): never {
+  throw new GraphicsLostError('the browser did not give the graphics back after a reset');
+}
+
 /** A vector freehand sample's pressure (v0.252.15): a pen's own, else an even
  *  0.5 — so a mouse or finger never makes a width profile. */
 function penPressure(e: PointerEvent): number {
@@ -787,6 +795,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
    * with a big brush larger than the canvas (tester report 2026-12-05).
    */
   const [typicalPenPressure, setTypicalPenPressure] = createSignal(0.5);
+  /** The drawing's graphics were lost and the browser has not given them
+   *  back (v0.253.1): the error screen takes over, instead of a blank canvas
+   *  that answers nothing (iPad, 2026-12-20). */
+  const [graphicsGone, setGraphicsGone] = createSignal(false);
   let strokePenPressures: number[] | null = null;
   const settleStrokePressure = () => {
     const ps = strokePenPressures;
@@ -1161,7 +1173,29 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         /* best-effort: the loss itself is still logged */
       }
       logHealth('gl-context-lost', detail || undefined);
+      watchForRestore();
     });
+    // Give the browser LOST_GIVE_UP_MS of visible time to restore the
+    // graphics (a backgrounded page may wait as long as it likes); after that
+    // say so, with Reload, instead of leaving a dead blank canvas.
+    let lostWatch: number | undefined;
+    const stopWatch = () => {
+      if (lostWatch !== undefined) window.clearInterval(lostWatch);
+      lostWatch = undefined;
+    };
+    const watchForRestore = () => {
+      stopWatch();
+      let visibleMs = 0;
+      lostWatch = window.setInterval(() => {
+        if (document.visibilityState === 'visible') visibleMs += 500;
+        if (visibleMs >= LOST_GIVE_UP_MS) {
+          stopWatch();
+          setGraphicsGone(true);
+        }
+      }, 500);
+    };
+    canvas.addEventListener('webglcontextrestored', stopWatch);
+    onCleanup(stopWatch);
     canvas.addEventListener('webglcontextrestored', () => logHealth('gl-context-restored'));
     // A constructor that throws (born lost, a shader the GPU refused) leaves no
     // engine to dispose, so its context is released here (v0.252.7).
@@ -11676,6 +11710,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
 
   return (
     <>
+      {/* The graphics never came back (v0.253.1): thrown inside the render, so
+          the app's error boundary shows the graphics-reset screen. */}
+      {graphicsGone() ? throwGraphicsGone() : null}
       {/* Desktop scrollbars over the canvas edges (round 23); DOM, so they never
           take a press meant for painting. */}
       <CanvasScrollbars docWidth={props.docWidth} docHeight={props.docHeight} />

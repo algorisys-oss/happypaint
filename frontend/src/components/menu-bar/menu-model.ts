@@ -1,3 +1,4 @@
+import { buildReport, copyText } from '../../utils/diagnostics';
 import { featureLocked } from '../../state/features';
 import { createOutlines } from '../../state/text-outlines-action';
 import { openImageTrace } from '../../state/image-trace-action';
@@ -486,6 +487,10 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       item('Take the tour', () => startTour()),
       item('Manual', ctx.openManual),
       item("What's new", () => openWhatsNew()),
+      // v0.253.1: reachable on a tablet with no keyboard (the iPad tests).
+      item('Copy diagnostic report', () => {
+        void copyText(buildReport()).then((ok) => flashNotice(ok ? 'Diagnostic report copied — paste it into your message' : 'Could not copy the report', 2600));
+      }),
       item('Licence…', () => openLicence(), { checked: isLicenceOpen() ? true : undefined }),
       item('About HappyPaint', () => openAbout(), { checked: isAboutOpen() ? true : undefined }),
     ],

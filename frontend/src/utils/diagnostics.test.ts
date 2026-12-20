@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { clearHealthLog, describeGl, healthLog, logHealth, lossDetail } from './diagnostics';
+import { clearHealthLog, describeGl, healthLog, logHealth, lossDetail, withEvent, type HealthEntry } from './diagnostics';
 
 /**
  * The health log (v0.241.13): kept across reloads, capped, trimmed, and
@@ -80,5 +80,37 @@ describe('lossDetail', () => {
   });
   test('fits in a health-log entry (300 chars)', () => {
     expect(lossDetail({ width: 99999, height: 99999, depth: '32-bit-float', layers: 999, gpuBytes: 1e12, tool: 'liquify', openFor: 1e6, hidden: false, contexts: 'editor 1 · brush-thumbnails 1 · probe 1 (40 made, 37 released)' }).length).toBeLessThan(300);
+  });
+});
+
+/** v0.253.1: twenty failed retries must not push the first loss out. */
+describe('withEvent', () => {
+  const ev = (i: number, kind: HealthEntry['kind'], detail = 'x', first = false): HealthEntry => ({ t: `t${i}`, kind, v: '1', detail, ...(first ? { first: true } : {}) });
+  test('a repeat of a recent entry bumps its count (alternating kinds too)', () => {
+    let log: HealthEntry[] = [];
+    for (let i = 0; i < 20; i++) {
+      log = withEvent(log, ev(2 * i, 'graphics-unavailable', 'GraphicsLostError'));
+      log = withEvent(log, ev(2 * i + 1, 'gl-context-lost', `1600×1200 · open 0 s · contexts: a 1 (${i + 3} made, ${i + 2} released)`));
+    }
+    expect(log.length).toBe(2);
+    expect(log[0].n).toBe(20);
+    expect(log[1].n).toBe(20);
+    expect(log[1].last).toBe('t39');
+  });
+  test('a different detail is a new line', () => {
+    const log = withEvent([ev(0, 'gl-context-lost', '1600×1200')], ev(1, 'gl-context-lost', '4000×3000'));
+    expect(log.length).toBe(2);
+  });
+  test('trimming keeps the pinned first loss', () => {
+    let log: HealthEntry[] = [ev(0, 'gl-context-lost', 'the cause', true)];
+    for (let i = 1; i <= 60; i++) log = withEvent(log, ev(i, 'save-failed', `distinct ${i}`), 40);
+    expect(log.length).toBe(40);
+    expect(log[0].detail).toBe('the cause');
+    expect(log[log.length - 1].detail).toBe('distinct 60');
+  });
+  test('the first loss is never merged into', () => {
+    const log = withEvent([ev(0, 'gl-context-lost', 'a', true)], ev(1, 'gl-context-lost', 'a'));
+    expect(log.length).toBe(2);
+    expect(log[0].n).toBeUndefined();
   });
 });

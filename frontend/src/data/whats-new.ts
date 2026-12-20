@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.1',
+    date: '2026-12-20',
+    title: 'No more frozen blank canvas after a graphics reset',
+    items: [
+      'If the device takes away the drawing’s graphics and the browser does not give them back, HappyPaint now shows the recovery screen after a few seconds, instead of a blank canvas that does nothing. Reload brings the drawing back from its last save.',
+      'Help ▸ Copy diagnostic report: copy the details for a bug report on a tablet, no keyboard needed.',
+    ],
+  },
+  {
     version: '0.253.0',
     date: '2026-12-20',
     title: 'Blob Brush, and pen pressure on the Pencil',

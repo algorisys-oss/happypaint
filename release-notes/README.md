@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.253.1](0.253.1.md) — iPad: recovery screen instead of a frozen blank canvas
 - [0.253.0](0.253.0.md) — Blob Brush; pen pressure on the vector Pencil (Plain and Brush strokes)
 - [0.252.14](0.252.14.md) — iPad: says when the browser has turned graphics off
 - [0.252.13](0.252.13.md) — Image Trace Centre line: ink lines become strokes

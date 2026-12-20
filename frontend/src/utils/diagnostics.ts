@@ -33,6 +33,45 @@ export interface HealthEntry {
   detail?: string;
   /** The app version it happened on. */
   v: string;
+  /** Repeats merged into this entry (v0.253.1): how many in all, and the
+   *  time of the last. */
+  n?: number;
+  last?: string;
+  /** The first graphics loss of a page load (v0.253.1): kept when the log is
+   *  trimmed, so twenty failed retries cannot push the cause out. */
+  first?: boolean;
+}
+
+/** How far back a repeat is looked for (the losses alternate kinds). */
+const MERGE_BACK = 4;
+/** Most pinned first-loss entries kept. */
+const MAX_PINNED = 3;
+let lossSeen = false;
+
+/** The detail with its changing counters taken out, to spot a repeat. */
+const sameKey = (e: Pick<HealthEntry, 'kind' | 'detail' | 'v'>): string =>
+  `${e.v}|${e.kind}|${(e.detail ?? '').replace(/\(\d+ made, \d+ released\)/g, '').replace(/open \d+ s/g, '')}`;
+
+/**
+ * The log with one more event (pure, for tests): a repeat of one of the last
+ * few entries bumps its count instead of adding a line; trimming to `max`
+ * keeps pinned entries (the first loss of a page load) and the newest.
+ */
+export function withEvent(list: HealthEntry[], e: HealthEntry, max = MAX): HealthEntry[] {
+  const out = [...list];
+  const key = sameKey(e);
+  for (let i = out.length - 1; i >= Math.max(0, out.length - MERGE_BACK); i--) {
+    if (!out[i].first && sameKey(out[i]) === key) {
+      out[i] = { ...out[i], n: (out[i].n ?? 1) + 1, last: e.t };
+      return out;
+    }
+  }
+  out.push(e);
+  if (out.length <= max) return out;
+  const pinned = out.filter((x) => x.first).slice(-MAX_PINNED);
+  const rest = out.filter((x) => !x.first).slice(-(max - pinned.length));
+  const keep = new Set<HealthEntry>([...pinned, ...rest]);
+  return out.filter((x) => keep.has(x));
 }
 
 const version = (): string => (typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev');
@@ -51,9 +90,10 @@ export function healthLog(): HealthEntry[] {
 /** Note an event. Detail is trimmed; never pass drawing content or names. */
 export function logHealth(kind: HealthKind, detail?: string): void {
   try {
-    const list = healthLog();
-    list.push({ t: new Date().toISOString(), kind, v: version(), ...(detail ? { detail: String(detail).slice(0, 300) } : {}) });
-    localStorage.setItem(KEY, JSON.stringify(list.slice(-MAX)));
+    const first = kind === 'gl-context-lost' && !lossSeen;
+    if (kind === 'gl-context-lost') lossSeen = true;
+    const e: HealthEntry = { t: new Date().toISOString(), kind, v: version(), ...(detail ? { detail: String(detail).slice(0, 300) } : {}), ...(first ? { first: true } : {}) };
+    localStorage.setItem(KEY, JSON.stringify(withEvent(healthLog(), e)));
   } catch {
     /* storage full or blocked: the log is best-effort */
   }
@@ -184,7 +224,10 @@ export function buildReport(err?: unknown): string {
   }
   const log = healthLog();
   lines.push('', `Health log (${log.length}):`);
-  for (const h of log) lines.push(`  ${h.t} v${h.v} ${h.kind}${h.detail ? ` — ${h.detail}` : ''}`);
+  for (const h of log) {
+    const times = h.n && h.n > 1 ? ` ×${h.n} (last ${h.last ?? '?'})` : '';
+    lines.push(`  ${h.t} v${h.v} ${h.kind}${h.first ? ' [FIRST this load]' : ''}${times}${h.detail ? ` — ${h.detail}` : ''}`);
+  }
   return lines.join('\n');
 }
 
