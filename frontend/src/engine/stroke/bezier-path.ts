@@ -86,6 +86,11 @@ export interface PathStrokeStyle {
    *  engine/vector/stroke-width.ts) — points along each subpath (t 0..1)
    *  with a width multiplier. Absent ⇒ an even stroke, as before. */
   widths?: { t: number; w: number }[];
+  /** Brush only (v0.253.0): the pen pressure the Pencil recorded — points
+   *  along each subpath (t 0..1 of its length) with the pressure there
+   *  (p 0..1), fed to the brush as it re-strokes the path. Absent ⇒ full
+   *  pressure all along, as every Brush path drew before. */
+  pressure?: { t: number; p: number }[];
   /** Straight RGB 0..1. */
   color: [number, number, number];
   /** Stroke opacity 0..1. */

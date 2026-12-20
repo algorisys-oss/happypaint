@@ -230,6 +230,12 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
     shortcut: keyFor('tool-pencil'),
     keywords: ['freehand', 'draw path', 'smooth path', 'illustrator pencil', 'inkscape pencil'],
   });
+  add('tool:blob', 'Blob Brush (paint filled shapes)', 'TOOLS', () => {
+    setTool('shape');
+    setShapeKind('blob');
+  }, {
+    keywords: ['blob', 'illustrator blob brush', 'paint shape', 'merge', 'filled brush', 'vector brush'],
+  });
   add('tool:vselect', 'Select Shape Tool', 'TOOLS', () => setTool('vselect'), {
     shortcut: keyFor('tool-vselect'),
     keywords: ['vector', 'select object', 'direct selection', 'move shape', 'illustrator', 'inkscape'],

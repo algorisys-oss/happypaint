@@ -21,6 +21,7 @@ import type { Component, JSX } from 'solid-js';
 import { createEffect, createSignal, For, onCleanup, onMount } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import Brush from 'lucide-solid/icons/brush';
+import PenLine from 'lucide-solid/icons/pen-line';
 import Paintbrush from 'lucide-solid/icons/paintbrush';
 import Scaling from 'lucide-solid/icons/scaling';
 import TypeIcon from 'lucide-solid/icons/type';
@@ -252,6 +253,7 @@ import {
   setPencilSmooth,
   setTool,
   toggleShapeFill,
+  togglePencilPressure,
   toggleFillShapeMode,
   togglePenConstrain,
   togglePenFill,
@@ -2330,8 +2332,33 @@ const Toolbar: Component<{
                     >
                       <PencilIcon size={ICON_SIZE} />
                     </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'blob' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'blob'}
+                      data-tip="Blob Brush — paint filled shapes on a vector layer at the brush size; painting over a shape of the same colour merges into it, as Illustrator's Blob Brush does"
+                      aria-label="Blob Brush"
+                      data-testid="shape-kind-blob"
+                      onClick={() => setShapeKind('blob')}
+                    >
+                      <Paintbrush size={ICON_SIZE} />
+                    </button>
                   </div>
-                  <Show when={toolState.shapeKind === 'pencil'}>
+                  <Show when={toolState.shapeKind === 'pencil' || toolState.shapeKind === 'blob'}>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.pencilPressure }}
+                      aria-pressed={toolState.pencilPressure}
+                      data-tip="Pressure — a pen's pressure shapes the line: a Plain stroke or a blob gets thinner and wider (light is thin, hard is up to twice the size); a Brush stroke keeps the pressure for its brush. A mouse draws evenly"
+                      aria-label="Pen pressure sets the width"
+                      data-testid="pencil-pressure"
+                      onClick={() => togglePencilPressure()}
+                    >
+                      <PenLine size={ICON_SIZE} />
+                    </button>
+                  </Show>
+                  <Show when={toolState.shapeKind === 'pencil' || toolState.shapeKind === 'blob'}>
                     <label class="toolbar__control" data-tip="Smoothing — how far (screen px) the path may stray from what you drew: higher is smoother, with fewer points">
                       Smooth
                       <input
@@ -2380,15 +2407,18 @@ const Toolbar: Component<{
                       />
                     </label>
                   </Show>
-                  <button
-                    class="button button--icon"
-                    classList={{ 'is-active': toolState.shapeFill }}
-                    data-tip="Fill — fill the shape with the current colour, under the outline (a line encloses nothing, so it is unaffected)"
-                    aria-label="Fill the shape"
-                    onClick={() => toggleShapeFill()}
-                  >
-                    <PaintBucket size={ICON_SIZE} />
-                  </button>
+                  {/* A blob is always a filled shape: Fill does not apply. */}
+                  <Show when={toolState.shapeKind !== 'blob'}>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeFill }}
+                      data-tip="Fill — fill the shape with the current colour, under the outline (a line encloses nothing, so it is unaffected)"
+                      aria-label="Fill the shape"
+                      onClick={() => toggleShapeFill()}
+                    >
+                      <PaintBucket size={ICON_SIZE} />
+                    </button>
+                  </Show>
                   {/* What a drag makes here — the same tool paints on a paint
                       layer and adds an editable shape on a vector layer. */}
                   <span

@@ -42,6 +42,8 @@ import { closeSpec, joinSpecs } from '../../engine/vector/join';
 import { anchorsInRect, averageAnchors, convertNode, deleteAnchors, deleteNode, dragNode, insertNode, joinAnchors, moveAnchors, nextAnchorSelection, type AnchorRef } from '../../engine/vector/node-edit';
 import { cutSpecAt, knifeSpec, locateOnSpec, thinPolyline } from '../../engine/vector/cut';
 import { fitFreehand } from '../../engine/vector/pencil';
+import { blobMerge, blobShape, brushPressure, pressureMul, pressureProfile, type BlobPaint } from '../../engine/vector/blob-brush';
+import type { WidthPoint } from '../../engine/vector/stroke-width';
 import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
@@ -323,7 +325,7 @@ import {
 import { documentToScreen, mirrorAngle, screenToDocument } from '../../utils/coords';
 import { addPressureSample, newPressureProfile, pathPressures, type PressureProfile } from '../../engine/stroke/pressure-profile';
 import { holdDragShape, moveHandle, recognizeShape, samplePath, shapeHandles } from '../../engine/stroke/quick-shape';
-import { dragShape } from '../../engine/stroke/shape-tool';
+import { dragShape, isFreehandKind } from '../../engine/stroke/shape-tool';
 import { shapeContains, translateShape } from '../../engine/stroke/quick-shape';
 import type { QuickShape } from '../../engine/stroke/quick-shape';
 import type { StampPoint } from '../../engine/stroke/stroke';
@@ -437,6 +439,12 @@ const PANEL_GRAB_PX = 12;
 const PANEL_MIN_DRAG = 4;
 
 /** Build an engine; if construction throws, free the canvas's context first. */
+/** A vector freehand sample's pressure (v0.252.15): a pen's own, else an even
+ *  0.5 — so a mouse or finger never makes a width profile. */
+function penPressure(e: PointerEvent): number {
+  return e.pointerType === 'pen' && Number.isFinite(e.pressure) ? e.pressure : 0.5;
+}
+
 function constructEngine(canvas: HTMLCanvasElement, make: () => PaintEngine): PaintEngine {
   try {
     return make();
@@ -4721,6 +4729,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       shape: QuickShape | null;
       /** The Pencil (v0.244.0): the pointer's path so far, document px. */
       pts?: Pt[];
+      /** Pen pressure at each of `pts` (v0.252.15); 0.5 for a mouse or finger. */
+      press?: number[];
+      /** The Blob Brush (v0.252.15): what it paints, baked at press. */
+      blob?: BlobPaint;
     } | null = null;
     /** The path object a vector shape commits as: the Pen's vector style
      *  (Brush or Plain stroke), the Shape tool's Fill toggle. */
@@ -4745,9 +4757,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const startVectorShapeDrag = (e: PointerEvent, layerId: string) => {
       if (!requireFeature('vector-shapes')) return;
       let origin = toDocRaw(e.clientX, e.clientY);
-      if (toolState.shapeKind === 'pencil') {
-        // Freehand: no snapping; every point the pointer passes is kept.
-        vecShapeDrag = { layerId, origin, last: { ...origin }, constrain: false, fromCenter: false, shape: null, pts: [origin] };
+      if (isFreehandKind(toolState.shapeKind)) {
+        // Freehand: no snapping; every point the pointer passes is kept, with
+        // its pen pressure (a mouse or finger counts as an even 0.5).
+        const eb = effectiveBrush();
+        const blob = toolState.shapeKind === 'blob' ? { size: eb.size, color: hexToRgb01(currentHex()), opacity: eb.opacity } : undefined;
+        vecShapeDrag = { layerId, origin, last: { ...origin }, constrain: false, fromCenter: false, shape: null, pts: [origin], press: [penPressure(e)], blob };
         markDirty();
         return;
       }
@@ -4774,7 +4789,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         for (const ce of evs.length ? evs : [e]) {
           const p = toDocRaw(ce.clientX, ce.clientY);
           const q = pts[pts.length - 1];
-          if (Math.hypot(p.x - q.x, p.y - q.y) * viewportState.scale >= 0.5) pts.push(p);
+          if (Math.hypot(p.x - q.x, p.y - q.y) * viewportState.scale >= 0.5) {
+            pts.push(p);
+            vecShapeDrag.press?.push(penPressure(ce));
+          }
         }
         vecShapeDrag.last = pts[pts.length - 1];
         markDirty();
@@ -4813,9 +4831,20 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Fit the stroke to within the Pencil's smoothing (screen px → doc);
         // ends within 10 screen px close it.
         const scale = viewportState.scale;
-        const sp = fitFreehand(d.pts, toolState.pencilSmooth / scale, { closeDist: 10 / scale });
-        if (sp) {
-          addPathObject(d.layerId, vectorPathSpec(sp, sp.closed));
+        // A blob is always a swept line: it never closes into a ring.
+        const sp = fitFreehand(d.pts, toolState.pencilSmooth / scale, { closeDist: d.blob ? 0 : 10 / scale });
+        // Pen pressure → a width profile (v0.252.15); none when it was flat.
+        const prof = sp && toolState.pencilPressure && d.press ? pressureProfile(d.pts, d.press, sp) : undefined;
+        const widths = prof?.map((q) => ({ t: q.t, w: +pressureMul(q.p).toFixed(3) }));
+        if (sp && d.blob) {
+          commitBlob(d.layerId, sp, d.blob, widths);
+        } else if (sp) {
+          const spec = vectorPathSpec(sp, sp.closed);
+          // A Plain stroke gets a width profile; a Brush stroke keeps the
+          // pressure itself, for its brush's own dynamics (v0.253.0).
+          if (widths && spec.stroke?.kind === 'plain') spec.stroke = { ...spec.stroke, widths };
+          else if (prof && spec.stroke) spec.stroke = { ...spec.stroke, pressure: brushPressure(prof) };
+          addPathObject(d.layerId, spec);
           pushRecent(currentHex());
         }
         markDirty();
@@ -4826,6 +4855,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         pushRecent(currentHex());
       }
       markDirty();
+    };
+    /** The Blob Brush's stroke as a filled shape, merged with the same-colour
+     *  shapes it overlaps (one undo step), or added on top. */
+    const commitBlob = (layerId: string, line: Subpath, paint: BlobPaint, widths: WidthPoint[] | undefined) => {
+      const shape = blobShape(line, paint, widths);
+      if (!shape) return;
+      const meta = findLayerMeta(layerId);
+      const m = meta?.paths ? blobMerge(meta.paths, meta.vectorTree, shape) : null;
+      if (m) replacePathObjects(layerId, m.indices, [m.spec], 'front');
+      else addPathObject(layerId, shape);
+      pushRecent(currentHex());
     };
     /** The vector shape being dragged, drawn exactly on the overlay. A brush
      *  stroke previews as a plain line of the brush's size (only the brush
@@ -4838,6 +4878,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ? vectorPathSpec({ closed: false, anchors: pts.map((p) => ({ x: p.x, y: p.y, kind: 'corner' as const })) }, false)
         : vectorShapeSpec(vecShapeDrag!.shape!);
       if (spec.stroke && spec.stroke.kind !== 'plain') spec.stroke = { ...spec.stroke, kind: 'plain', cap: 'round', join: 'round' };
+      // The Blob Brush previews its fill colour at its width, with no fill.
+      const bp = vecShapeDrag?.blob;
+      if (bp && spec.stroke) {
+        spec.stroke = { ...spec.stroke, kind: 'plain', size: bp.size, color: bp.color, opacity: bp.opacity, cap: 'round', join: 'round' };
+        delete spec.fill;
+      }
       const v = viewSize();
       const doc = docSize();
       ctx.save();
@@ -7232,9 +7278,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     const startShapeDrag = (e: PointerEvent) => {
-      if (toolState.shapeKind === 'pencil') {
-        // The Pencil makes editable paths; a paint layer has the Brush.
-        flashNotice('The Pencil draws editable paths on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here', 3600);
+      if (isFreehandKind(toolState.shapeKind)) {
+        // The Pencil and Blob Brush make editable shapes; a paint layer has the Brush.
+        flashNotice(`The ${toolState.shapeKind === 'blob' ? 'Blob Brush draws editable shapes' : 'Pencil draws editable paths'} on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here`, 3600);
         return;
       }
       const hex = currentHex();

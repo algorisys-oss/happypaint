@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.0',
+    date: '2026-12-20',
+    title: 'Blob Brush, and pen pressure on the Pencil',
+    items: [
+      'New Blob Brush (Shape tool, after the Pencil): paint filled vector shapes at the brush size. Painting over a shape of the same colour merges the two into one shape, as in Illustrator.',
+      'The vector Pencil now follows pen pressure: a light touch draws thin, pressing hard draws wide. On a Plain stroke it is a width profile, editable with the Width tool; on a Brush stroke the path keeps your pressure and draws with your brush’s own pressure response. Turn it off with the Pressure button.',
+    ],
+  },
+  {
     version: '0.252.14',
     date: '2026-12-20',
     title: 'Clearer advice when the browser turns graphics off',

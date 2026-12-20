@@ -1,4 +1,5 @@
 import { createGl, releaseGl } from './renderer/gl-contexts';
+import { cleanPressure, pressureAt } from './vector/blob-brush';
 import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
 import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
@@ -6036,10 +6037,20 @@ export class PaintEngine {
      * darken — so that case keeps the original path exactly.
      */
     const batched = s.opacity >= 1 && spec.subpaths.length > 1;
+    // Pen pressure the Pencil recorded (v0.253.0), along each subpath. A path
+    // without it draws at full pressure, exactly as before.
+    const prof = s.kind !== 'plain' ? cleanPressure(s.pressure) : undefined;
     if (batched) this.clearStrokeBuffer();
     for (const sub of geometryOf(spec)) {
       const poly = flattenSubpath(sub, 2);
       if (poly.length < 2) continue;
+      let pressureOf = (_i: number) => 1;
+      if (prof) {
+        const cum = [0];
+        for (let i = 1; i < poly.length; i++) cum.push(cum[i - 1] + Math.hypot(poly[i].x - poly[i - 1].x, poly[i].y - poly[i - 1].y));
+        const L = cum[cum.length - 1] || 1;
+        pressureOf = (i) => pressureAt(prof, cum[i] / L);
+      }
       if (!batched) this.clearStrokeBuffer();
       this.brushEngine.begin(
         // A closed subpath has no ends to taper (a tapering nib notched it
@@ -6047,13 +6058,13 @@ export class PaintEngine {
         sub.closed ? withoutTaper(brush) : brush,
         color,
         { framebuffer: this.strokeFramebuffer, width: this.doc.width, height: this.doc.height, mask: null },
-        { x: poly[0].x, y: poly[0].y, pressure: 1 },
+        { x: poly[0].x, y: poly[0].y, pressure: pressureOf(0) },
         undefined,
         // A fixed seed, so re-rasterizing (an edit, a transform, a reload) draws
         // the same jitter. Older paths without one share a default.
         s.seed ?? PATH_DEFAULT_SEED,
       );
-      this.brushEngine.add(poly.slice(1).map((p) => ({ x: p.x, y: p.y, pressure: 1 })));
+      this.brushEngine.add(poly.slice(1).map((p, i) => ({ x: p.x, y: p.y, pressure: pressureOf(i + 1) })));
       this.brushEngine.end();
       if (!batched) compositeStroke();
     }

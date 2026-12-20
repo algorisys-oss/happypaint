@@ -164,6 +164,9 @@ const [state, setState] = createStore<{
   /** Shape tool's Pencil: how far (screen px) the fitted path may stray from
    *  the drawn one (0.5..20, v0.244.0). */
   pencilSmooth: number;
+  /** Pencil and Blob Brush (v0.252.15): pen pressure sets the width along
+   *  the stroke (a width profile). A mouse draws evenly either way. */
+  pencilPressure: boolean;
   /** Shape tool: fill the shape with the current colour, under the outline.
    *  Open shapes (a line) have nothing to fill, so it only affects the rest. */
   shapeFill: boolean;
@@ -225,6 +228,7 @@ const [state, setState] = createStore<{
   shapeSides: 6,
   shapeInner: DEFAULT_INNER,
   pencilSmooth: DEFAULT_PENCIL_SMOOTH,
+  pencilPressure: true,
   shapeFill: false,
 });
 
@@ -454,6 +458,11 @@ export function setShapeInner(n: number): void {
 /** Set the Pencil's smoothing (screen px the path may stray), clamped. */
 export function setPencilSmooth(n: number): void {
   setState('pencilSmooth', clampPencilSmooth(n));
+}
+
+/** Turn pen pressure → width on or off for the Pencil and Blob Brush. */
+export function togglePencilPressure(on?: boolean): void {
+  setState('pencilPressure', (cur) => on ?? !cur);
 }
 
 /** Toggle filling the drawn shape with the current colour. */
