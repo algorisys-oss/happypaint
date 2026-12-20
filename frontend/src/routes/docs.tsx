@@ -1882,7 +1882,7 @@ const Docs: Component = () => {
 
           <h3>Image Trace</h3>
           <p>
-            Image Trace turns a picture on a paint layer (a scan, a photo, a painted sketch) into filled vector shapes, as
+            Image Trace turns a picture on a paint layer (a scan, a photo, a painted sketch) into filled vector shapes (or, for line art, strokes), as
             Illustrator’s Image Trace and Inkscape’s Trace Bitmap do. The shapes go on a new vector layer, where every other
             vector command works on them.
           </p>
@@ -1892,6 +1892,7 @@ const Docs: Component = () => {
               { k: 'Preview', v: 'The dialog shows the shapes as they will come out, with how many shapes and points that is; it updates as you change a setting. Show original swaps in the layer’s pixels to compare.' },
               { k: 'Colour', v: 'The picture is reduced to the number of Colours you set (2–16) and each colour becomes one shape. The shapes are stacked, the colour covering the most area at the bottom, and each shape also covers the colours drawn above it, so no thin gaps open between two colours. Ignore white leaves white areas empty, as paper.' },
               { k: 'Black and white', v: 'Pixels darker than the Threshold become one black shape (transparent pixels count as white). Soft, anti-aliased edges are followed, so a line keeps its weight.' },
+              { k: 'Centre line', v: 'For line art (inks, a scanned sketch): each inked line becomes ONE open stroke along its middle, instead of a filled outline with two edges. The stroke is as wide as the ink, tapers where the ink tapers (a width profile you can change with the Width tool), takes the ink’s colour and has round ends. Two lines that cross, or the bar of a T, stay whole strokes through the crossing; a line that meets another ends on it. Threshold sets what counts as ink. Best on clean lines; a filled area comes out as a scribble through its middle.' },
               { k: 'Fit, Corners, Noise', v: 'Fit is how far a curve may stray from the pixels, in px: higher is smoother and uses fewer points. Turns sharper than the Corners angle stay corners; lower it to keep more corners. Noise leaves out specks and fills pinholes smaller than that area (px²).' },
               { k: 'Trace', v: 'Puts the shapes on a new vector layer named after the layer with “(traced)”, just above it; the paint layer stays as it was (hide it to see the shapes alone). One undo step removes it. Large pictures are traced at up to 2048 × 2048 working pixels and scaled back up; that takes a second or two.' },
             ]}

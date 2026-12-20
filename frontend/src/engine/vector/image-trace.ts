@@ -25,6 +25,10 @@
  *
  * One shape per colour, a compound path filled even-odd. Pure: no DOM, so it
  * runs in a worker (`image-trace-worker.ts`).
+ *
+ * Centre line (v0.252.13, `centerline-trace.ts`): the black-and-white ink
+ * becomes open strokes along the middle of each line instead of filled
+ * outlines.
  */
 
 import type { PathSpec, Pt, Subpath } from '../stroke/bezier-path';
@@ -32,8 +36,9 @@ import { fitLoop } from '../text/glyph-trace';
 import { tracedToSubpaths } from '../text/outline-paths';
 import { extractPaletteColors } from '../color/median-cut';
 import { hexToRgb01 } from '../color/color';
+import { traceCenterlines } from './centerline-trace';
 
-export type TraceMode = 'colour' | 'bw';
+export type TraceMode = 'colour' | 'bw' | 'centerline';
 
 export interface TraceOptions {
   mode: TraceMode;
@@ -327,7 +332,7 @@ export function traceImage(
   const { w: sw, h: sh, factor } = src;
   const n = sw * sh;
   const specs: PathSpec[] = [];
-  if (opts.mode === 'bw') {
+  if (opts.mode === 'bw' || opts.mode === 'centerline') {
     // Darkness over white: 255 − lightness of the pixel composited on white.
     const field = new Uint8Array(n);
     const d = src.data;
@@ -336,8 +341,12 @@ export function traceImage(
       field[p] = Math.round(((255 - lum) * d[i + 3]) / 255);
     }
     const t = 255 - Math.max(1, Math.min(254, opts.threshold)) + 0.5;
-    const sub = outline(field, sw, sh, t, opts, factor);
-    if (sub.length) specs.push(filled(sub, [0, 0, 0]));
+    if (opts.mode === 'centerline') {
+      specs.push(...traceCenterlines(field, sw, sh, t, src.data, opts, factor));
+    } else {
+      const sub = outline(field, sw, sh, t, opts, factor);
+      if (sub.length) specs.push(filled(sub, [0, 0, 0]));
+    }
   } else {
     const { palette, labels } = quantize(src.data, sw, sh, opts.colours);
     const count = new Float64Array(palette.length);

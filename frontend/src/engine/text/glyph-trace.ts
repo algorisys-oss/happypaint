@@ -290,6 +290,53 @@ export function fitLoop(loop: Pt[], tolerance = 0.25, cornerDeg = 50): TracedLoo
   return { pieces, corner: cornerFlags };
 }
 
+/**
+ * Fit one OPEN polyline with cubics (v0.252.13, centre-line trace): split at
+ * its corners like `fitLoop`, with one-sided tangents at the two ends.
+ * `corner` flags the start of each piece; the path ends at the last piece's
+ * end point.
+ */
+export function fitOpen(pts: Pt[], tolerance = 0.25, cornerDeg = 50, window = 3): TracedLoop {
+  const n = pts.length;
+  if (n < 2) return { pieces: [], corner: [] };
+  if (n === 2) {
+    const a = pts[0];
+    const b = pts[1];
+    const d = sub(b, a);
+    return { pieces: [[a, { x: a.x + d.x / 3, y: a.y + d.y / 3 }, { x: a.x + (2 * d.x) / 3, y: a.y + (2 * d.y) / 3 }, b]], corner: [true] };
+  }
+  // Corners: the sharpest turns, away from the ends.
+  const turn: number[] = new Array(n).fill(0);
+  for (let i = window; i < n - window; i++) {
+    const a = unit(sub(pts[i], pts[i - window]));
+    const b = unit(sub(pts[i + window], pts[i]));
+    turn[i] = Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) * (180 / Math.PI);
+  }
+  const cuts = [0];
+  for (let i = window; i < n - window; i++) {
+    if (turn[i] < cornerDeg) continue;
+    let peak = true;
+    for (let k = 1; k <= window; k++) if (turn[i + k] > turn[i] || turn[i - k] >= turn[i]) peak = false;
+    if (peak) cuts.push(i);
+  }
+  cuts.push(n - 1);
+  const k = Math.min(window, n - 1);
+  const ahead = (i: number) => unit(sub(pts[Math.min(n - 1, i + k)], pts[i]));
+  const behind = (i: number) => unit(sub(pts[Math.max(0, i - k)], pts[i]));
+  const pieces: Cubic[] = [];
+  const corner: boolean[] = [];
+  for (let c = 0; c + 1 < cuts.length; c++) {
+    const a = cuts[c];
+    const b = cuts[c + 1];
+    const run = pts.slice(a, b + 1);
+    if (run.length < 2) continue;
+    const before = pieces.length;
+    fitRun(run, ahead(a), behind(b), tolerance, pieces);
+    for (let j = before; j < pieces.length; j++) corner.push(j === before);
+  }
+  return { pieces, corner };
+}
+
 /** Trace an image: every outline, fitted. */
 export function traceAlpha(alpha: ArrayLike<number>, w: number, h: number, tolerance = 0.25): TracedLoop[] {
   return marchingSquares(alpha, w, h).map((l) => fitLoop(l, tolerance));

@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.13',
+    date: '2026-12-20',
+    title: 'Trace line art to strokes',
+    items: [
+      'Image Trace has a Centre line mode: each inked line becomes one editable stroke along its middle, as wide as the ink and tapering where it tapers, instead of a filled outline.',
+      'Crossing lines stay whole strokes, and a line that meets another ends on it.',
+    ],
+  },
+  {
     version: '0.252.12',
     date: '2026-12-20',
     title: 'Outline view',

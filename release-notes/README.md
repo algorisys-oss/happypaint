@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.252.13](0.252.13.md) — Image Trace Centre line: ink lines become strokes
 - [0.252.12](0.252.12.md) — Outline view: vector shapes as thin lines (Ctrl+Shift+Y)
 - [0.252.11](0.252.11.md) — Transform Again (Ctrl+D) and Select Same for vector shapes
 - [0.252.10](0.252.10.md) — the canvas stops reserving an unused depth buffer (up to ~90 MB on iPad)

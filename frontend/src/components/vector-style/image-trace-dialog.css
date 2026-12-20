@@ -55,3 +55,11 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+/* Centre line mode's one-line explanation (v0.252.13). */
+.trace__hint {
+  margin: 0 0 0.4rem;
+  color: var(--fg-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}

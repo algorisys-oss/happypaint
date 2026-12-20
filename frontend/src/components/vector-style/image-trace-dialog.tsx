@@ -85,13 +85,22 @@ const Body: Component<{ session: TraceSession }> = (props) => {
       return;
     }
     ctx.setTransform(k, 0, 0, k, 0, 0);
+    const css = (c: readonly number[]) => `rgb(${Math.round(c[0] * 255)} ${Math.round(c[1] * 255)} ${Math.round(c[2] * 255)})`;
     for (const s of list) {
-      if (!s.fill) continue;
       const p = new Path2D();
       traceSubpaths(p, s.subpaths);
-      const [r, g, b] = s.fill.color;
-      ctx.fillStyle = `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)})`;
-      ctx.fill(p, s.fillRule === 'nonzero' ? 'nonzero' : 'evenodd');
+      if (s.fill) {
+        ctx.fillStyle = css(s.fill.color);
+        ctx.fill(p, s.fillRule === 'nonzero' ? 'nonzero' : 'evenodd');
+      }
+      // Centre-line strokes (v0.252.13); the preview draws them even width.
+      if (s.stroke) {
+        ctx.strokeStyle = css(s.stroke.color);
+        ctx.lineWidth = s.stroke.size;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke(p);
+      }
     }
   });
 
@@ -130,13 +139,13 @@ const Body: Component<{ session: TraceSession }> = (props) => {
       <div class="dialog trace" role="dialog" aria-label="Image Trace" data-testid="trace-dialog">
         <h2 class="dialog__title">Image Trace</h2>
         <p class="dialog__hint">
-          “{props.session.name}” becomes filled shapes on a new vector layer above it. The layer itself is not changed.
+          “{props.session.name}” becomes {opts().mode === 'centerline' ? 'strokes' : 'filled shapes'} on a new vector layer above it. The layer itself is not changed.
         </p>
         <div class="trace__preview" style={{ width: `${cw}px`, height: `${ch}px` }}>
           <canvas ref={canvas} width={cw} height={ch} data-testid="trace-preview" />
         </div>
         <div class="trace__status" data-testid="trace-stats">
-          {tracing() ? 'Tracing…' : busy() && !stats() ? 'Previewing…' : stats() ? `${stats()!.shapes} shape${stats()!.shapes === 1 ? '' : 's'} · ${stats()!.anchors} points` : ''}
+          {tracing() ? 'Tracing…' : busy() && !stats() ? 'Previewing…' : stats() ? `${stats()!.shapes} ${opts().mode === 'centerline' ? 'line' : 'shape'}${stats()!.shapes === 1 ? '' : 's'} · ${stats()!.anchors} points` : ''}
           <label class="trace__check">
             <input type="checkbox" checked={showOriginal()} data-testid="trace-original" onChange={(e) => setShowOriginal(e.currentTarget.checked)} />
             Show original
@@ -148,15 +157,24 @@ const Body: Component<{ session: TraceSession }> = (props) => {
             class="brush-panel__select"
             data-testid="trace-mode"
             value={opts().mode}
-            onChange={(e) => set('mode', e.currentTarget.value === 'bw' ? 'bw' : 'colour')}
+            onChange={(e) => {
+              const v = e.currentTarget.value;
+              set('mode', v === 'bw' || v === 'centerline' ? v : 'colour');
+            }}
           >
             <option value="colour">Colour</option>
             <option value="bw">Black and white</option>
+            <option value="centerline">Centre line (ink lines to strokes)</option>
           </select>
         </label>
+        <Show when={opts().mode === 'centerline'}>
+          <p class="trace__hint" data-testid="trace-centerline-hint">
+            Each inked line becomes one stroke along its middle, as wide as the ink, tapering where the ink tapers. Best on line art.
+          </p>
+        </Show>
         <Show
           when={opts().mode === 'colour'}
-          fallback={range('threshold', 'Threshold', 1, 254, 1, 'Pixels darker than this become black shapes')}
+          fallback={range('threshold', 'Threshold', 1, 254, 1, opts().mode === 'centerline' ? 'Pixels darker than this are ink' : 'Pixels darker than this become black shapes')}
         >
           {range('colours', 'Colours', 2, 16, 1, 'How many colours the picture is reduced to: one shape each')}
           <label class="trace__check trace__row">

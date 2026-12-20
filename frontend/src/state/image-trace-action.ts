@@ -211,11 +211,12 @@ export async function commitImageTrace(opts: TraceOptions): Promise<boolean> {
     return false;
   }
   if (!r.specs.length) {
-    flashNotice('Nothing traced — try fewer colours, a different threshold, or turn off Ignore white', 3500);
+    flashNotice(opts.mode === 'centerline' ? 'No ink lines found — try a higher threshold' : 'Nothing traced — try fewer colours, a different threshold, or turn off Ignore white', 3500);
     return false;
   }
   const id = placeTrace(s.layerId, s.name, r.specs);
   closeImageTrace();
-  if (id) flashNotice(`Traced ${r.specs.length} shape${r.specs.length === 1 ? '' : 's'} (${r.anchors} points) onto a new vector layer`, 3000);
+  const what = opts.mode === 'centerline' ? 'line' : 'shape';
+  if (id) flashNotice(`Traced ${r.specs.length} ${what}${r.specs.length === 1 ? '' : 's'} (${r.anchors} points) onto a new vector layer`, 3000);
   return !!id;
 }
