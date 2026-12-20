@@ -11609,6 +11609,43 @@ export class PaintEngine {
     this.compositor.grayscale = on;
   }
 
+  /**
+   * Outline view (v0.252.12; Illustrator's View ▸ Outline): vector (path)
+   * layers are left out of the on-screen composite, and the canvas draws
+   * every path as a thin line instead. Display only: exports, thumbnails,
+   * saves and the layer list never see it (`render` hides the layers for its
+   * own duration and puts them back before it returns).
+   */
+  private outlineView = false;
+  get outlineViewOn(): boolean {
+    return this.outlineView;
+  }
+  setOutlineView(on: boolean): void {
+    if (this.outlineView === on) return;
+    this.outlineView = on;
+    this.compositor.invalidateLayerCache();
+    this.options.onNeedsRender?.();
+  }
+
+  /** Hide the visible path layers for one render; returns the undo. */
+  private hideForOutline(): () => void {
+    if (!this.outlineView) return () => {};
+    const hidden: LayerNode[] = [];
+    const walk = (nodes: readonly LayerNode[]) => {
+      for (const n of nodes) {
+        if (isGroup(n)) walk(n.children);
+        else if (n.visible && isPathLayer(n)) {
+          n.visible = false;
+          hidden.push(n);
+        }
+      }
+    };
+    walk(this.doc.layers);
+    return () => {
+      for (const n of hidden) n.visible = true;
+    };
+  }
+
   /** Toggle the non-destructive CMYK soft-proof (print preview) present.
    *  Like grayscale: only the on-screen present changes, never the pixels. */
   setSoftProof(on: boolean): void {
@@ -11748,6 +11785,15 @@ export class PaintEngine {
    */
   render(viewport: ViewportState, viewSize: Size, timeSec = 0, antsOnly = false): void {
     if (this.contextLost) return;
+    const restore = this.hideForOutline();
+    try {
+      this.renderNow(viewport, viewSize, timeSec, antsOnly);
+    } finally {
+      restore();
+    }
+  }
+
+  private renderNow(viewport: ViewportState, viewSize: Size, timeSec: number, antsOnly: boolean): void {
     this.viewScale = viewport.scale;
     const ss = this.computeSuperSample(viewport.scale, viewSize);
     const selection = this.activeSelectionTexture();

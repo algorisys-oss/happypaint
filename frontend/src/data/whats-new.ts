@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.252.12',
+    date: '2026-12-20',
+    title: 'Outline view',
+    items: [
+      'Ctrl+Shift+Y (or View ▸ Outline) shows vector shapes as thin lines, without fills or strokes, so you can find shapes hidden under others and stray paths. Paint layers show as usual, and exports are unchanged.',
+    ],
+  },
+  {
     version: '0.252.11',
     date: '2026-12-20',
     title: 'Transform Again and Select Same',

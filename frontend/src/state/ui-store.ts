@@ -131,6 +131,9 @@ interface UiState {
   /** Non-destructive grayscale "value-check" view (Ctrl+Y). Affects only the
    *  on-screen present — the artwork's pixels stay in colour. */
   grayscale: boolean;
+  /** Outline view (Ctrl+Shift+Y, v0.252.12): vector layers drawn as thin path
+   *  lines, no fills or strokes. On screen only; not saved. */
+  outlineView: boolean;
   /** Non-destructive CMYK soft-proof "print preview" view. Simulates the
    *  export separation printed on a generic coated press (engine/color/cmyk). */
   softProof: boolean;
@@ -189,6 +192,7 @@ const [state, setState] = createStore<UiState>({
   brushPanelOpen: false,
   chromeHidden: false,
   grayscale: false,
+  outlineView: false,
   softProof: false,
   proofPaperWhite: false,
   proofBlackInk: false,
@@ -266,6 +270,11 @@ export function toggleChrome(): void {
 export function toggleGrayscale(on?: boolean): void {
   setState('grayscale', (current) => on ?? !current);
   flashNotice(state.grayscale ? 'Grayscale view on' : 'Grayscale view off');
+}
+
+export function toggleOutlineView(on?: boolean): void {
+  setState('outlineView', (current) => on ?? !current);
+  flashNotice(state.outlineView ? 'Outline view on: vector shapes as lines (Ctrl+Shift+Y)' : 'Outline view off');
 }
 
 export function toggleSoftProof(on?: boolean): void {

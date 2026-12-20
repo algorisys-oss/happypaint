@@ -97,7 +97,10 @@ describe('export never flattens the dots', () => {
   test('exactly one place raises it, and it is the render path', () => {
     const assignments = engine.match(/compositor\.toneViewScale\s*=/g) ?? [];
     expect(assignments.length).toBe(1);
-    const renderBody = engine.slice(engine.indexOf('  render(viewport: ViewportState'));
+    // The screen render (v0.252.12: `render` wraps `renderNow` for Outline view).
+    const at = engine.indexOf('  private renderNow(viewport: ViewportState');
+    expect(at).toBeGreaterThan(0);
+    const renderBody = engine.slice(at);
     expect(renderBody.slice(0, 2000)).toMatch(/compositor\.toneViewScale = viewport\.scale/);
   });
 

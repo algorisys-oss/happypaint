@@ -290,7 +290,7 @@ import { endOneShotEyedropper, isSelectTool, setActiveText, setFillTolerance, se
 import { textObjectQuad, textSpecBounds, scaleRunSizes, sameBalloon, drawTextSpecs, pathTextGlyphs, textSpecContains } from '../../engine/text/text-renderer';
 import { docTextPath, nearestLength, pathCaret, pathOffsetAt, pointAtLength, textPathEndPoint, textPathStartPoint, toTextPath } from '../../engine/text/text-on-path';
 import { registerColorDropHandler, setColorDropHud } from '../../state/color-drop';
-import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleSmartGuides, uiState } from '../../state/ui-store';
+import { flashNotice, setBrushPanelOpen, setLayersPanelOpen, toggleBrushPanel, toggleChrome, toggleCommandPalette, toggleCopyPaste, toggleGrayscale, toggleOutlineView, toggleHelp, toggleLayersPanel, toggleReference, toggleSettings, toggleSmartGuides, uiState } from '../../state/ui-store';
 import { applyUiAction } from '../../state/ui-actions';
 import {
   clearPointerReadout,
@@ -3371,6 +3371,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           drawFillDraft(overlayCtx);
           drawShapeFillDraft(overlayCtx);
           drawVectorShapeDraft(overlayCtx);
+          if (uiState.outlineView) drawVectorOutlines(overlayCtx);
           drawVSelection(overlayCtx);
           drawSmartHint(overlayCtx, smartHint, (q) => documentToScreen(q, viewportState, v, docSize()), docSize());
           drawIsolation(overlayCtx);
@@ -3504,6 +3505,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // Grayscale (value-check) view → push the flag to the engine and repaint.
     createEffect(() => {
       engine.setGrayscale(uiState.grayscale);
+      markDirty();
+    });
+    // Outline view (v0.252.12): the engine leaves vector layers out of the
+    // screen composite; drawVectorOutlines draws their paths instead.
+    createEffect(() => {
+      engine.setOutlineView(uiState.outlineView);
       markDirty();
     });
 
@@ -8204,6 +8211,61 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.strokeRect(b.x - 5.5, b.y - 5.5, 11, 11);
       ctx.restore();
     };
+    /** Outline view (v0.252.12): each path's geometry, flattened once per
+     *  shape object (the store gives an edited shape a new object). */
+    const outlineCache = new WeakMap<object, Pt[][]>();
+    const outlineOf = (spec: PathSpec): Pt[][] => {
+      let out = outlineCache.get(spec);
+      if (!out) {
+        out = geometryOf(spec).map((sub) => {
+          const pts = flattenSubpath(sub, 0.5);
+          return sub.closed && pts.length > 2 ? [...pts, pts[0]] : pts;
+        });
+        outlineCache.set(spec, out);
+      }
+      return out;
+    };
+    /** Every visible vector layer's paths as thin lines: a dark line on a
+     *  light halo, so it reads over any paint. */
+    const drawVectorOutlines = (ctx: CanvasRenderingContext2D): void => {
+      const v = viewSize();
+      const doc = docSize();
+      const lines: Pt[][] = [];
+      const walk = (nodes: readonly LayerMeta[]) => {
+        for (const n of nodes) {
+          if (!n.visible) continue;
+          if (n.children) walk(n.children);
+          else if (Array.isArray(n.paths)) {
+            for (const spec of n.paths) {
+              if (spec.hidden) continue;
+              // On pixel centres, so a 1 px line is crisp, not a grey 2 px smear.
+              for (const pts of outlineOf(spec)) {
+                if (pts.length < 2) continue;
+                lines.push(pts.map((p) => {
+                  const q = documentToScreen(p, viewportState, v, doc);
+                  return { x: Math.round(q.x) + 0.5, y: Math.round(q.y) + 0.5 };
+                }));
+              }
+            }
+          }
+        }
+      };
+      walk(documentState.layers);
+      if (!lines.length) return;
+      ctx.save();
+      ctx.lineJoin = 'round';
+      for (const [w, c] of [[3, 'rgba(255,255,255,0.55)'], [1, 'rgba(25,25,25,0.95)']] as const) {
+        ctx.lineWidth = w;
+        ctx.strokeStyle = c;
+        ctx.beginPath();
+        for (const pts of lines) {
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].x, pts[k].y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
     /** A thin outline of `spec`'s geometry (Select Shape points), so the path
      *  shows under a thick or dashed stroke. */
     const drawPathOutline = (ctx: CanvasRenderingContext2D, spec: PathSpec) => {
@@ -11161,6 +11223,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       // memory — there redo is Ctrl+Shift+Z, so Y is free for this).
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'y' || e.key === 'Y')) {
         toggleGrayscale();
+        e.preventDefault();
+        return;
+      }
+      // Ctrl/Cmd+Shift+Y: Outline view (Illustrator's is Ctrl+Y, ours is
+      // grayscale).
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'y' || e.key === 'Y')) {
+        toggleOutlineView();
         e.preventDefault();
         return;
       }

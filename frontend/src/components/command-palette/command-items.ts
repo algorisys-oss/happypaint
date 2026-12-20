@@ -15,6 +15,7 @@ import {
   toggleChrome,
   toggleDocProps,
   toggleGrayscale,
+  toggleOutlineView,
   toggleHelp,
   toggleLayersPanel,
   togglePalettes,
@@ -532,6 +533,10 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   add('view:grayscale', 'Grayscale (value check)', 'VIEW', () => toggleGrayscale(), {
     shortcut: 'Ctrl+Y',
     keywords: ['black and white view', 'value study', 'tonal check'],
+  });
+  add('view:outline', 'Outline view (vector shapes as lines)', 'VIEW', () => toggleOutlineView(), {
+    shortcut: 'Ctrl+Shift+Y',
+    keywords: ['wireframe', 'outline mode', 'paths only', 'illustrator', 'inkscape'],
   });
   add('view:soft-proof', 'Print preview (CMYK soft proof)', 'VIEW', () => toggleSoftProof(), {
     keywords: ['cmyk proof', 'press simulation', 'gamut proof'],

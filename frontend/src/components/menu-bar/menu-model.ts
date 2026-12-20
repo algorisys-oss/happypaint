@@ -15,6 +15,7 @@ import {
   toggleChrome,
   toggleDocProps,
   toggleGrayscale,
+  toggleOutlineView,
   toggleHelp,
   toggleLayersPanel,
   toggleProofBlackInk,
@@ -290,6 +291,7 @@ export function buildMenus(ctx: EditorMenuContext): { before: MenuDef[]; after: 
       action('Flip canvas vertically', 'flip-vertical', { checked: viewportState.flipY === true }),
       SEP,
       item('Grayscale (value check)', () => toggleGrayscale(), { shortcut: key('ctrl+y'), checked: uiState.grayscale }),
+      item('Outline (vector shapes as lines)', () => toggleOutlineView(), { shortcut: key('ctrl+shift+y'), checked: uiState.outlineView }),
       item('Print preview (CMYK proof)', () => toggleSoftProof(), { checked: uiState.softProof }),
       // Press options only matter while proofing, so they fold away with it.
       ...(uiState.softProof
