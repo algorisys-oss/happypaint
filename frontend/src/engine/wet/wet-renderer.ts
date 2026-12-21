@@ -1,3 +1,4 @@
+import { glStep } from '../renderer/gl-trail';
 import { createProgram, isFloatColor } from '../renderer/gl-utils';
 import { PIGMENT_GLSL } from '../color/pigment';
 import { SRGB_GLSL } from '../color/color';
@@ -1562,6 +1563,7 @@ export class WetRenderer {
       this.ensureRect(seed);
       return true;
     }
+    glStep('wet-alloc');
     const r = this.padRect(seed);
     const set = this.allocTextures(r.width, r.height);
     this.simTex = set.simTex;

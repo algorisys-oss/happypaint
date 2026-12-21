@@ -50,7 +50,7 @@ let lossSeen = false;
 
 /** The detail with its changing counters taken out, to spot a repeat. */
 const sameKey = (e: Pick<HealthEntry, 'kind' | 'detail' | 'v'>): string =>
-  `${e.v}|${e.kind}|${(e.detail ?? '').replace(/\(\d+ made, \d+ released\)/g, '').replace(/open \d+ s/g, '')}`;
+  `${e.v}|${e.kind}|${(e.detail ?? '').replace(/ · steps: .*$/, '').replace(/\(\d+ made, \d+ released\)/g, '').replace(/open \d+ s/g, '')}`;
 
 /**
  * The log with one more event (pure, for tests): a repeat of one of the last
@@ -92,7 +92,7 @@ export function logHealth(kind: HealthKind, detail?: string): void {
   try {
     const first = kind === 'gl-context-lost' && !lossSeen;
     if (kind === 'gl-context-lost') lossSeen = true;
-    const e: HealthEntry = { t: new Date().toISOString(), kind, v: version(), ...(detail ? { detail: String(detail).slice(0, 300) } : {}), ...(first ? { first: true } : {}) };
+    const e: HealthEntry = { t: new Date().toISOString(), kind, v: version(), ...(detail ? { detail: String(detail).slice(0, kind === 'gl-context-lost' ? 1200 : 300) } : {}), ...(first ? { first: true } : {}) };
     localStorage.setItem(KEY, JSON.stringify(withEvent(healthLog(), e)));
   } catch {
     /* storage full or blocked: the log is best-effort */
@@ -161,6 +161,8 @@ export interface LossContext {
   openFor?: number;
   hidden?: boolean;
   contexts?: string;
+  /** The last graphics steps before the loss (v0.253.2, `glTrail`). */
+  trail?: string;
 }
 
 /** One line for the health log. Exported for tests. */
@@ -173,6 +175,7 @@ export function lossDetail(c: LossContext): string {
   if (c.openFor !== undefined) parts.push(`open ${Math.round(c.openFor)} s`);
   if (c.hidden !== undefined) parts.push(c.hidden ? 'page hidden' : 'page visible');
   if (c.contexts) parts.push(`contexts: ${c.contexts}`);
+  if (c.trail) parts.push(`steps: ${c.trail}`);
   return parts.join(' · ');
 }
 

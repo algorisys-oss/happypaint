@@ -84,6 +84,23 @@ describe('lossDetail', () => {
 });
 
 /** v0.253.1: twenty failed retries must not push the first loss out. */
+describe('loss steps (v0.253.2)', () => {
+  test('the trail ends the line', () => {
+    expect(lossDetail({ layers: 3, trail: 'stroke round 20px -1.0s › frame ×3 0.0s' })).toBe('3 layers · steps: stroke round 20px -1.0s › frame ×3 0.0s');
+  });
+  test('two losses that differ only in their steps merge', () => {
+    const a: HealthEntry = { t: '1', kind: 'gl-context-lost', v: 'x', detail: '0 layers · steps: frame 0.0s' };
+    const b: HealthEntry = { t: '2', kind: 'gl-context-lost', v: 'x', detail: '0 layers · steps: thumbnail -1.0s' };
+    const out = withEvent([a], b);
+    expect(out.length).toBe(1);
+    expect(out[0].n).toBe(2);
+  });
+  test('a loss line keeps a long trail', () => {
+    logHealth('gl-context-lost', `3 layers · steps: ${'x'.repeat(900)}`);
+    expect(healthLog().at(-1)!.detail!.length).toBeGreaterThan(900);
+  });
+});
+
 describe('withEvent', () => {
   const ev = (i: number, kind: HealthEntry['kind'], detail = 'x', first = false): HealthEntry => ({ t: `t${i}`, kind, v: '1', detail, ...(first ? { first: true } : {}) });
   test('a repeat of a recent entry bumps its count (alternating kinds too)', () => {

@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.2',
+    date: '2026-12-21',
+    title: 'Better reports when the graphics are lost',
+    items: [
+      'When a device takes away the drawing’s graphics, the diagnostic report now lists the last graphics steps before it: the brush stroke, its relief, large textures and read-backs. It names steps only and holds no picture content. This helps us find what makes iPads drop the graphics.',
+    ],
+  },
+  {
     version: '0.253.1',
     date: '2026-12-20',
     title: 'No more frozen blank canvas after a graphics reset',

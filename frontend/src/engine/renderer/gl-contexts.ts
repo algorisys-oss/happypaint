@@ -1,3 +1,4 @@
+import { traceGl } from './gl-trail';
 /**
  * gl-contexts — every WebGL2 context the app makes goes through here, so each
  * one is counted and every one is released (v0.252.7).
@@ -54,6 +55,7 @@ export function createGl(canvas: CanvasLike, owner: GlOwner, attrs?: WebGLContex
     live.set(gl, owner);
     byCanvas.set(canvas, gl);
     created.set(owner, (created.get(owner) ?? 0) + 1);
+    if (owner === 'editor') traceGl(gl);
   }
   return gl;
 }

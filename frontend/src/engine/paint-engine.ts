@@ -1,4 +1,5 @@
 import { createGl, releaseGl } from './renderer/gl-contexts';
+import { glStep } from './renderer/gl-trail';
 import { cleanPressure, pressureAt } from './vector/blob-brush';
 import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
@@ -1138,6 +1139,7 @@ export class PaintEngine {
     seed?: number,
   ): void {
     if (this.contextLost || this.interactionActive) return;
+    glStep(`stroke ${brush.tipId ?? 'round'}${brush.useTipColor ? ' rgba' : ''}${brush.impasto ? ' relief' : ''}${brush.wet ? ' wet' : ''} ${Math.round(brush.size)}px`);
     // Pin the stabilizer's string to the zoom it is drawn at. A replayed
     // stroke already carries its own, so it reproduces exactly.
     if (brush.stabilizer?.enabled && brush.stabilizer.viewScale === undefined) {
@@ -1225,6 +1227,7 @@ export class PaintEngine {
   }
 
   continueStroke(points: StampPoint[]): void {
+    glStep('stroke-move');
     if (this.contextLost || !this.activeStroke) return;
     if (this.recorder) this.record('continueStroke', { points });
     this.brushEngine.add(points);
@@ -1354,6 +1357,7 @@ export class PaintEngine {
   /** Flatten the stroke into the active layer, recording an undo snapshot. */
   endStroke(): void {
     if (!this.activeStroke) return;
+    glStep('stroke-end');
     this.record('endStroke', {});
     const { opacity, erase, layerId, blendMode, maskTarget, settle, heightSnap } = this.activeStroke;
     // end() flushes any deferred taper tail (which extends the dirty bounds), so
@@ -9206,6 +9210,7 @@ export class PaintEngine {
    * `mask` on a layer without one).
    */
   layerThumbnail(id: string, width: number, height: number, mask = false): Uint8ClampedArray | null {
+    glStep('thumbnail');
     const fbo = this.drawThumbnail(id, width, height, mask);
     if (!fbo) return null;
     const gl = this.gl;
@@ -11796,6 +11801,7 @@ export class PaintEngine {
    */
   render(viewport: ViewportState, viewSize: Size, timeSec = 0, antsOnly = false): void {
     if (this.contextLost) return;
+    glStep('frame');
     const restore = this.hideForOutline();
     try {
       this.renderNow(viewport, viewSize, timeSec, antsOnly);

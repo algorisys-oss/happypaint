@@ -51,6 +51,7 @@ import type { DocTransform, InitialNode, LayerMeta, SmudgeDab } from '../../engi
 import { docTransformAffine, EnginePixelsUnavailableError, EngineSaveStaleError, PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
 import { GraphicsLostError } from '../../engine/renderer/gl-utils';
+import { glTrail } from '../../engine/renderer/gl-trail';
 import { circleThrough, drawGuides, guidesActive, RULER_PX, VP_HANDLE_RADIUS } from './guides-overlay';
 import {
   addGuide,
@@ -1168,6 +1169,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           openFor: (performance.now() - openedAt) / 1000,
           hidden: document.visibilityState === 'hidden',
           contexts: glContextSummary(),
+          trail: glTrail(),
         });
       } catch {
         /* best-effort: the loss itself is still logged */

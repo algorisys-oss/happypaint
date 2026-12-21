@@ -1,3 +1,4 @@
+import { glStep } from '../renderer/gl-trail';
 import { createProgram } from '../renderer/gl-utils';
 
 /**
@@ -465,6 +466,7 @@ export class HeightRenderer {
   }
 
   private allocField(): Field | null {
+    glStep('relief-alloc');
     const gl = this.gl;
     const tex = gl.createTexture();
     if (!tex) return null;
@@ -494,6 +496,7 @@ export class HeightRenderer {
   stamp(layerId: string, dabs: HeightDab[]): void {
     const field = this.fields.get(layerId);
     if (!field || dabs.length === 0) return;
+    glStep('relief-stamp');
     this.touch(layerId, dabs);
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, field.fbo);
@@ -897,6 +900,7 @@ export class HeightRenderer {
     if (rect.width <= 0 || rect.height <= 0) return null;
     if (rect.x < 0 || rect.y < 0 || rect.x + rect.width > this.width || rect.y + rect.height > this.height)
       return null;
+    glStep(`relief-read ${rect.width}×${rect.height}`);
     const gl = this.gl;
     const rgba = new Float32Array(rect.width * rect.height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
