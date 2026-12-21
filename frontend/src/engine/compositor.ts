@@ -2437,8 +2437,19 @@ export class Compositor {
 
   /** What a cached range depends on beyond the epoch: the nodes themselves and
    *  the properties the compositor reads off them at the top level. */
-  private rangeKey(nodes: LayerNode[], from: number, to: number, doc: Size): string {
+  private rangeKey(nodes: LayerNode[], from: number, to: number, doc: Size, view = true): string {
     const parts: (string | number)[] = [this.cacheEpoch, doc.width, doc.height, from, to, this.displayP3 ? 1 : 0];
+    // The view inputs a cached range's pixels depend on (v0.253.5): caches
+    // now outlive a stroke (the engine keeps them between strokes on one
+    // layer), and the view can change between strokes. Zoom reaches only
+    // adjustment layers and smart filters (screentones); rotation only
+    // layers that shade with it. Left out of the stage signature (`view`
+    // false), which covers dpi and rotation itself and leaves zoom out on
+    // purpose: a zoom must not cost the stage its reuse.
+    if (view) {
+      const range = nodes.slice(from, to);
+      parts.push(this.adjustDpi, treeUsesViewRotation(range) ? this.viewRotation : 0, rangeReadsZoom(range) ? this.toneViewScale : 0);
+    }
     for (let i = from; i < to; i++) {
       const n = nodes[i];
       parts.push(this.cacheId(n), n.visible ? 1 : 0, n.opacity, n.blendMode);
@@ -2521,7 +2532,7 @@ export class Compositor {
       this.layerCacheFor ?? '-', this.layerCacheExact ? 1 : 0, this.adjustDpi,
       treeUsesViewRotation(doc.layers) ? this.viewRotation : 0,
       s ? [s.layerId, this.cacheId(s.texture), s.opacity, s.erase ? 1 : 0, s.blendMode, s.maskTarget ? 1 : 0, s.rect ? JSON.stringify(s.rect) : 0].join(',') : '-',
-      this.rangeKey(doc.layers, 0, doc.layers.length, doc),
+      this.rangeKey(doc.layers, 0, doc.layers.length, doc, false),
     ].join('#');
   }
 
@@ -4104,6 +4115,18 @@ export class Compositor {
  * `compositeResult`), which reads the backdrop. `drawTextureOnto` (merge-down)
  * still only fixed-blends, so an advanced mode falls back to normal there.
  */
+/** Does any visible node read the view zoom (an adjustment layer or a smart
+ *  filter: screentones follow it)? Part of a cached range's key. */
+function rangeReadsZoom(nodes: LayerNode[]): boolean {
+  for (const n of nodes) {
+    if (!n.visible) continue;
+    if (isGroup(n)) {
+      if (rangeReadsZoom(n.children)) return true;
+    } else if (isAdjustmentLayer(n) || activeFilters(n).length > 0) return true;
+  }
+  return false;
+}
+
 function applyBlendMode(gl: WebGL2RenderingContext, mode: BlendMode): void {
   switch (mode) {
     case 'add':

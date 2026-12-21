@@ -1044,6 +1044,7 @@ export class PaintEngine {
       ...options,
       onNeedsRender: () => {
         this.cacheCarry = null;
+        this.cacheKeep = null; // and the between-strokes cache (v0.253.5)
         this.renderGen++;
         options.onNeedsRender?.();
       },
@@ -11292,6 +11293,17 @@ export class PaintEngine {
 
   /** The layer whose commit the next frame may composite around (once). */
   private cacheCarry: string | null = null;
+  /**
+   * The layer the cache stays around between strokes (v0.253.5). Through
+   * v0.253.4 the first idle frame after a stroke dropped the caches, so every
+   * pen-down rebuilt everything below and above the layer: on a 600 dpi
+   * 16-bit manga page with six clipped panels, a 0.4–0.6 s freeze at each
+   * stroke's start (field review 2026-12-21, "inking lags zoomed in" — short
+   * strokes, one freeze each). Kept from a scoped commit's carry frame until
+   * the engine next asks for a render for any other reason (the carry's own
+   * safety rule); the compositor's cache keys cover the view.
+   */
+  private cacheKeep: string | null = null;
 
   /**
    * The layer the compositor may cache around this frame (layer-cache.ts): the
@@ -11302,14 +11314,24 @@ export class PaintEngine {
   private layerCacheTarget(): { id: string | null; exact: boolean } {
     const carry = this.cacheCarry;
     this.cacheCarry = null;
-    if (this.transformState || this.liquifyState || this.adjustState || this.colorDrop) return { id: null, exact: false };
+    if (this.transformState || this.liquifyState || this.adjustState || this.colorDrop) {
+      this.cacheKeep = null;
+      return { id: null, exact: false };
+    }
     if (this.activeStroke) return { id: this.activeStroke.layerId, exact: false };
     if (this.smudgeState) return { id: this.smudgeState.layer.id, exact: false };
     if (this.wetSession) return { id: this.wetSession.layerId, exact: false };
     // The frame right after a scoped commit: the layers below are unchanged,
     // so draw them from the cache; draw the ones above exactly, because this
     // picture stays on screen while idle.
-    if (carry) return { id: carry, exact: true };
+    if (carry) {
+      this.cacheKeep = carry;
+      return { id: carry, exact: true };
+    }
+    // Idle between strokes: below from the cache, above drawn exactly (this
+    // picture stays on screen), both caches kept for the next pen-down.
+    if (this.cacheKeep && this.paintLayerById(this.cacheKeep)) return { id: this.cacheKeep, exact: true };
+    this.cacheKeep = null;
     return { id: null, exact: false };
   }
 

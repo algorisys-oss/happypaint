@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.5',
+    date: '2026-12-21',
+    title: 'Inking no longer stalls after you pan or zoom',
+    items: [
+      'On big pages — a 600 dpi manga page with panels, say — each new stroke after a pan or a zoom froze for half a second or more while the layers around the one you paint were rebuilt. They are now kept between strokes, so inking zoomed in stays smooth.',
+    ],
+  },
+  {
     version: '0.253.4',
     date: '2026-12-21',
     title: 'iPad graphics hold steady; manga frames stay under your artwork',
