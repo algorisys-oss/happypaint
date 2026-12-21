@@ -1,3 +1,4 @@
+import { readFloat } from '../renderer/float-read';
 import { glStep } from '../renderer/gl-trail';
 import { createProgram } from '../renderer/gl-utils';
 
@@ -413,7 +414,7 @@ export class HeightRenderer {
     const gl = this.gl;
     const rgba = new Float32Array(this.width * this.height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
-    gl.readPixels(0, 0, this.width, this.height, gl.RGBA, gl.FLOAT, rgba);
+    readFloat(gl, 0, 0, this.width, this.height, rgba, gl.RGBA16F);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (gl.getError() !== gl.NO_ERROR) return null; // float readback unsupported
     const out = new Float32Array(this.width * this.height);
@@ -904,7 +905,7 @@ export class HeightRenderer {
     const gl = this.gl;
     const rgba = new Float32Array(rect.width * rect.height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, f.fbo);
-    gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, rgba);
+    readFloat(gl, rect.x, rect.y, rect.width, rect.height, rgba, gl.RGBA16F);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (gl.getError() !== gl.NO_ERROR) return null; // float readback unsupported
     const out = new Float32Array(rect.width * rect.height);

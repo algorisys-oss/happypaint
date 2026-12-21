@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { createGl, glContextStats, glContextSummary, liveGl, releaseGl, resetGlContextsForTest } from './gl-contexts';
+import { createGl, glContextStats, glContextSummary, glOf, liveGl, releaseGl, releasedOnPurpose, resetGlContextsForTest } from './gl-contexts';
 
 /** A canvas whose context counts loseContext calls. */
 function fakeCanvas() {
@@ -30,6 +30,17 @@ describe('gl-contexts registry (v0.252.7)', () => {
     expect(s.created['brush-preview']).toBe(1);
     expect(s.released['brush-preview']).toBe(1);
     expect(s.liveTotal).toBe(0);
+  });
+
+  test('a release by the app is known as one (v0.253.3), a real loss is not', () => {
+    const f = fakeCanvas();
+    const gl = createGl(f.canvas, 'editor');
+    expect(glOf(f.canvas)).toBe(gl);
+    expect(releasedOnPurpose(f.canvas)).toBe(false);
+    releaseGl(gl);
+    expect(releasedOnPurpose(f.canvas)).toBe(true);
+    expect(glOf(f.canvas)).toBe(gl);
+    expect(releasedOnPurpose({})).toBe(false);
   });
 
   test('asking again for the same canvas does not count twice', () => {

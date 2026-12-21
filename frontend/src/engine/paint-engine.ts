@@ -1,3 +1,4 @@
+import { primeFloatReads, readFloat, readsHalf, widenHalf } from './renderer/float-read';
 import { createGl, releaseGl } from './renderer/gl-contexts';
 import { glStep } from './renderer/gl-trail';
 import { cleanPressure, pressureAt } from './vector/blob-brush';
@@ -1109,6 +1110,7 @@ export class PaintEngine {
     this.smudgeRenderer = new SmudgeRenderer(gl);
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
+    primeFloatReads(gl); // once per context, never per read (v0.253.3)
     this.heightRenderer = new HeightRenderer(gl);
     this.panelRenderer = new PanelRenderer(gl);
     this.doc = createDocument(gl, options.docWidth, options.docHeight, this.backgroundFill());
@@ -9217,7 +9219,8 @@ export class PaintEngine {
     const float = isFloatColor(gl);
     const pixels: Uint8Array | Float32Array = float ? new Float32Array(width * height * 4) : new Uint8Array(width * height * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+    if (float) readFloat(gl, 0, 0, width, height, pixels as Float32Array);
+    else gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return thumbnailPixels(pixels, float);
   }
@@ -9269,7 +9272,8 @@ export class PaintEngine {
     const blocking = () => {
       const pixels = float ? new Float32Array(n) : new Uint8Array(n);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+      if (float) readFloat(gl, 0, 0, width, height, pixels as Float32Array);
+      else gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return Promise.resolve(thumbnailPixels(pixels, float));
     };
@@ -9277,9 +9281,10 @@ export class PaintEngine {
     const pbo = gl.createBuffer();
     if (!pbo) return blocking();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, n * (float ? 4 : 1), gl.STREAM_READ);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, 0);
+    const half = float && readsHalf(gl); // v0.253.3: a float target's own format
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, n * (half ? 2 : float ? 4 : 1), gl.STREAM_READ);
+    gl.readPixels(0, 0, width, height, gl.RGBA, half ? gl.HALF_FLOAT : float ? gl.FLOAT : gl.UNSIGNED_BYTE, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -9289,7 +9294,7 @@ export class PaintEngine {
       return blocking();
     }
     return new Promise((resolve) => {
-      this.thumbPending.push({ sync, pbo, float, n, resolve });
+      this.thumbPending.push({ sync, pbo, float, half, n, resolve });
       this.pollThumbnails();
     });
   }
@@ -9312,6 +9317,7 @@ export class PaintEngine {
     sync: WebGLSync;
     pbo: WebGLBuffer;
     float: boolean;
+    half?: boolean;
     n: number;
     resolve: (px: Uint8ClampedArray | null) => void;
   }[] = [];
@@ -9353,7 +9359,11 @@ export class PaintEngine {
         if (st !== gl.ALREADY_SIGNALED && st !== gl.CONDITION_SATISFIED) return true;
         const pixels = t.float ? new Float32Array(t.n) : new Uint8Array(t.n);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, t.pbo);
-        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+        if (t.half) {
+          const raw = new Uint16Array(t.n);
+          gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, raw);
+          widenHalf(raw, pixels as Float32Array);
+        } else gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
         gl.deleteSync(t.sync);
         gl.deleteBuffer(t.pbo);
@@ -10690,7 +10700,7 @@ export class PaintEngine {
     let pixels: Uint8Array | Float32Array;
     if (isFloatColor(gl)) {
       pixels = new Float32Array(n);
-      gl.readPixels(0, 0, this.doc.width, this.doc.height, gl.RGBA, gl.FLOAT, pixels);
+      readFloat(gl, 0, 0, this.doc.width, this.doc.height, pixels);
     } else {
       pixels = new Uint8Array(n);
       gl.readPixels(0, 0, this.doc.width, this.doc.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -11603,7 +11613,8 @@ export class PaintEngine {
     const h = Math.min(this.doc.height, y + half + 1) - y0;
     const px: Uint8Array | Float32Array = float ? new Float32Array(4 * w * h) : new Uint8Array(4 * w * h);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.scratchFramebuffer);
-    gl.readPixels(x0, y0, w, h, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, px);
+    if (float) readFloat(gl, x0, y0, w, h, px as Float32Array);
+    else gl.readPixels(x0, y0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const avg = averagePremultiplied(px);
     if (!avg) return null;
@@ -12604,7 +12615,7 @@ export class PaintEngine {
     let pixels: Uint8Array | Float32Array;
     if (isFloatColor(gl)) {
       pixels = new Float32Array(n);
-      gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.FLOAT, pixels);
+      readFloat(gl, rect.x, rect.y, rect.width, rect.height, pixels);
     } else {
       pixels = new Uint8Array(n);
       gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
@@ -12657,6 +12668,7 @@ export class PaintEngine {
     this.wetRenderer = new WetRenderer(gl);
     this.wetBefore = this.smudgeBefore = null; // their handles died with the old context
     this.releaseThumbnails(false);
+    primeFloatReads(gl); // once per context, never per read (v0.253.3)
     this.heightRenderer = new HeightRenderer(gl);
     // Panel masks are derived, so a lost context needs no recovery — just a
     // fresh cache. They rebuild from each group's outline on the next frame.

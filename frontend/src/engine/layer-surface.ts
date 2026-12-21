@@ -16,6 +16,7 @@
  * format (bit-exact). GL state is saved and restored around densify/pack,
  * scissor included: a getter can fire inside a scissored partial composite.
  */
+import { readFloat } from './renderer/float-read';
 import { packTile, TILE_SIZE } from './history/tile-grid';
 import type { Rect } from './history/history';
 import { createFramebuffer, createTexture, isFloatColor, textureSize } from './renderer/gl-utils';
@@ -339,7 +340,8 @@ export class LayerSurface {
         const o = atlas.origin(slot);
         const part = float ? new Float32Array(w * h * 4) : new Uint8Array(w * h * 4);
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, atlas.framebufferOf(slot));
-        gl.readPixels(o.x + (x0 - tx * TILE_SIZE), o.y + (y0 - ty * TILE_SIZE), w, h, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, part);
+        if (float) readFloat(gl, o.x + (x0 - tx * TILE_SIZE), o.y + (y0 - ty * TILE_SIZE), w, h, part as Float32Array);
+        else gl.readPixels(o.x + (x0 - tx * TILE_SIZE), o.y + (y0 - ty * TILE_SIZE), w, h, gl.RGBA, gl.UNSIGNED_BYTE, part);
         for (let row = 0; row < h; row++) {
           const dst = ((y0 - rect.y + row) * rect.width + (x0 - rect.x)) * 4;
           out.set(part.subarray(row * w * 4, (row + 1) * w * 4), dst);

@@ -1,4 +1,4 @@
-import { glContextSummary, releaseGlOf } from '../../engine/renderer/gl-contexts';
+import { glContextSummary, glOf, releaseGlOf, releasedOnPurpose } from '../../engine/renderer/gl-contexts';
 import { logHealth, lossDetail } from '../../utils/diagnostics';
 import { isIdentity as isEachIdentity, transformEach, type TransformEachOptions } from '../../engine/vector/transform-each';
 import { againMap, isIdentityMap, type AgainStep } from '../../engine/vector/transform-again';
@@ -1154,7 +1154,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // FIRST loss (the iPad logs so far only said that one happened).
     const openedAt = performance.now();
     let engineRef: PaintEngine | undefined;
-    canvas.addEventListener('webglcontextlost', () => {
+    let lossNoted = false;
+    const onLost = (silent: boolean) => {
+      // The app giving the context back (closing the drawing) is not a loss.
+      if (releasedOnPurpose(canvas) || lossNoted) return;
+      lossNoted = true;
       let detail = '';
       try {
         const all = (l: readonly { children?: readonly unknown[] }[]): number =>
@@ -1174,9 +1178,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       } catch {
         /* best-effort: the loss itself is still logged */
       }
+      if (silent) detail = `[no loss event: found by the 1 s check] ${detail}`;
       logHealth('gl-context-lost', detail || undefined);
       watchForRestore();
-    });
+    };
+    canvas.addEventListener('webglcontextlost', () => onLost(false));
+    // v0.253.3: an iPad lost the drawing's graphics without ever firing
+    // webglcontextlost (2026-12-21: black canvas, no recovery screen). While
+    // the page is visible, look once a second.
+    const silentCheck = window.setInterval(() => {
+      if (lossNoted || document.visibilityState !== 'visible') return;
+      if (glOf(canvas)?.isContextLost()) onLost(true);
+    }, 1000);
+    onCleanup(() => window.clearInterval(silentCheck));
     // Give the browser LOST_GIVE_UP_MS of visible time to restore the
     // graphics (a backgrounded page may wait as long as it likes); after that
     // say so, with Reload, instead of leaving a dead blank canvas.
@@ -1196,7 +1210,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         }
       }, 500);
     };
-    canvas.addEventListener('webglcontextrestored', stopWatch);
+    canvas.addEventListener('webglcontextrestored', () => {
+      stopWatch();
+      lossNoted = false;
+    });
     onCleanup(stopWatch);
     canvas.addEventListener('webglcontextrestored', () => logHealth('gl-context-restored'));
     // A constructor that throws (born lost, a shader the GPU refused) leaves no

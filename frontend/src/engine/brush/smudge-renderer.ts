@@ -1,3 +1,4 @@
+import { readFloat } from '../renderer/float-read';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
 import { PIGMENT_GLSL } from '../color/pigment';
 import { SRGB_GLSL } from '../color/color';
@@ -324,7 +325,8 @@ export class SmudgeRenderer {
     const n = PICKUP_SIZE * PICKUP_SIZE * 4;
     const pixels = float ? new Float32Array(n) : new Uint8Array(n);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickupFramebuffer);
-    gl.readPixels(0, 0, PICKUP_SIZE, PICKUP_SIZE, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, pixels);
+    if (float) readFloat(gl, 0, 0, PICKUP_SIZE, PICKUP_SIZE, pixels as Float32Array);
+    else gl.readPixels(0, 0, PICKUP_SIZE, PICKUP_SIZE, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { pixels, size: PICKUP_SIZE, float };
   }

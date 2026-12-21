@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.3',
+    date: '2026-12-21',
+    title: 'iPad: a black canvas now shows the recovery screen',
+    items: [
+      'When an iPad drops the drawing’s graphics without telling the page, the canvas used to turn black and stop responding. HappyPaint now checks every second and shows the recovery screen, with Reload.',
+      'Saving 16-bit drawings and oil relief now reads the pixels back from the graphics chip in their own half-size format, which may avoid the iPad failure. The saved values are exactly the same.',
+      'Closing a drawing is no longer recorded as a graphics failure in the diagnostic report.',
+    ],
+  },
+  {
     version: '0.253.2',
     date: '2026-12-21',
     title: 'Better reports when the graphics are lost',

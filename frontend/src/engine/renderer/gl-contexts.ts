@@ -1,4 +1,3 @@
-import { traceGl } from './gl-trail';
 /**
  * gl-contexts — every WebGL2 context the app makes goes through here, so each
  * one is counted and every one is released (v0.252.7).
@@ -19,6 +18,8 @@ import { traceGl } from './gl-trail';
  * getContext('webgl2') directly.
  */
 
+import { traceGl } from './gl-trail';
+
 /** Who holds a context — for the report and the leak test. */
 export type GlOwner =
   | 'editor'
@@ -35,6 +36,8 @@ const live = new Map<WebGL2RenderingContext, GlOwner>();
 const byCanvas = new WeakMap<object, WebGL2RenderingContext>();
 const created = new Map<GlOwner, number>();
 const released = new Map<GlOwner, number>();
+/** Contexts given back on purpose (v0.253.3): their loss event is ours. */
+const onPurpose = new WeakSet<object>();
 
 interface CanvasLike {
   getContext(id: 'webgl2', attrs?: WebGLContextAttributes): unknown;
@@ -70,6 +73,7 @@ export function releaseGl(gl: WebGL2RenderingContext | null | undefined): void {
   const owner = live.get(gl);
   if (!owner) return;
   live.delete(gl);
+  onPurpose.add(gl);
   released.set(owner, (released.get(owner) ?? 0) + 1);
   try {
     gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -85,6 +89,21 @@ export function releaseGl(gl: WebGL2RenderingContext | null | undefined): void {
  */
 export function releaseGlOf(canvas: object): void {
   releaseGl(byCanvas.get(canvas));
+}
+
+/** The context `canvas` holds (live, lost or released), without making one. */
+export function glOf(canvas: object): WebGL2RenderingContext | null {
+  return byCanvas.get(canvas) ?? null;
+}
+
+/**
+ * Was `canvas`'s context released by the app (v0.253.3)? releaseGl calls
+ * loseContext, which fires the same webglcontextlost event as a real loss:
+ * the editor closing was logged as "0 layers · open 0 s" losses.
+ */
+export function releasedOnPurpose(canvas: object): boolean {
+  const gl = byCanvas.get(canvas);
+  return !!gl && onPurpose.has(gl);
 }
 
 /** The first live context of `owner` (the report reads the editor's). */
