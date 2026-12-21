@@ -15,23 +15,30 @@
  * GPU is done, or at once if the step is undone first. (Until 2026-12-11 the
  * copy itself was read with a plain readPixels when settling, which waited
  * for every stroke painted since: ~125 ms during a save.)
+ *
+ * The copy textures are pooled (v0.253.5, renderer/gpu-pool.ts): one texture
+ * per stroke, each a different size, made and deleted, was the churn iPad's
+ * GPU process could not take. A copy may be larger than its rect; only
+ * `rect.width × rect.height` at its origin holds the region.
  */
 import type { Rect } from './history';
-import { createFramebuffer, createTexture } from '../renderer/gl-utils';
+import { acquireTarget, releaseTarget, type PooledTarget } from '../renderer/gpu-pool';
 
 export interface RegionCopy {
   texture: WebGLTexture;
   framebuffer: WebGLFramebuffer;
   rect: Rect;
+  /** The pooled target behind it (absent: a texture the caller owns). */
+  pooled?: PooledTarget;
 }
 
-/** Copy `rect` of `framebuffer` into a new texture of its size (GPU only). */
+/** Copy `rect` of `framebuffer` to the origin of a pooled texture (GPU only). */
 export function copyRegion(gl: WebGL2RenderingContext, framebuffer: WebGLFramebuffer, rect: Rect): RegionCopy {
   const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
   const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
   const scissor = gl.isEnabled(gl.SCISSOR_TEST);
-  const texture = createTexture(gl, rect.width, rect.height);
-  const fbo = createFramebuffer(gl, texture);
+  const pooled = acquireTarget(gl, rect.width, rect.height);
+  const fbo = pooled.framebuffer;
   gl.disable(gl.SCISSOR_TEST);
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fbo);
@@ -39,10 +46,15 @@ export function copyRegion(gl: WebGL2RenderingContext, framebuffer: WebGLFramebu
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
   if (scissor) gl.enable(gl.SCISSOR_TEST);
-  return { texture, framebuffer: fbo, rect };
+  return { texture: pooled.texture, framebuffer: fbo, rect, pooled };
 }
 
+/** Done with a copy: back to the pool (reused once the GPU passes this point). */
 export function freeCopy(gl: WebGL2RenderingContext, c: RegionCopy): void {
+  if (c.pooled) {
+    releaseTarget(gl, c.pooled);
+    return;
+  }
   gl.deleteFramebuffer(c.framebuffer);
   gl.deleteTexture(c.texture);
 }

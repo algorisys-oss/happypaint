@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.4',
+    date: '2026-12-21',
+    title: 'iPad graphics hold steady; manga frames stay under your artwork',
+    items: [
+      'iPad: the canvas no longer allocates and frees graphics memory as you paint, save and open drawings — the pattern that made iOS shut the graphics down and turn the canvas black. Painting reuses the memory it already has, and opening a drawing makes each texture once.',
+      'iPad: the canvas edge is no longer antialiased while rotated, which saves about 90 MB of graphics memory on a 13" iPad.',
+      'Pages made with the Panels grid could draw their frame lines over a character on a higher layer after you edited a panel. The frames now stay below the panels, and artwork above the panels covers them.',
+      'Grid pages made before this update keep working: their border layer is recognised when the page opens.',
+    ],
+  },
+  {
     version: '0.253.3',
     date: '2026-12-21',
     title: 'iPad: a black canvas now shows the recovery screen',

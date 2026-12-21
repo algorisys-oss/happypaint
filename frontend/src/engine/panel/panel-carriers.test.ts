@@ -148,24 +148,36 @@ describe('panel borders', () => {
   const engine = read('engine/paint-engine.ts');
   const body = engine.slice(engine.indexOf('  createPanelGrid('), engine.indexOf('  createPanelGrid(') + 3500);
 
+  // v0.253.4: the grid and the Panel tool make the layer through one
+  // function, `createBorderLayer`, from one spec, `panelBorderSpec` (the grid
+  // used to name it "Path", so later edits made a second one above the art).
+  const fn = (name: string) => engine.slice(engine.indexOf(`  private ${name}(`), engine.indexOf(`  private ${name}(`) + 2500);
+  const spec = fn('panelBorderSpec');
+  const make = fn('createBorderLayer');
+
   test('borders are stroked with the Millipen', () => {
-    expect(body).toMatch(/brushId: 'manga-millipen'/);
+    expect(spec).toMatch(/brushId: 'manga-millipen'/);
   });
 
   test('one path layer for the whole page, not one per panel', () => {
     // rasterizePathSpec batches subpaths into a single composite when the
     // stroke is opaque (v0.174.2), so a page of frames costs one pass.
-    expect(body.match(/createPathLayer\(/g)?.length).toBe(1);
-    expect(body).toMatch(/subpaths: borders/);
+    expect(body.match(/createBorderLayer\(/g)?.length).toBe(1);
+    expect(body).not.toMatch(/createPathLayer\(/);
+    expect(make.slice(0, make.indexOf('\n  }\n')).match(/createPathLayer\(/g)?.length).toBe(1);
+    expect(spec).toMatch(/for \(const g of this\.panelGroups\(\)\)/); // every panel, one spec
   });
 
   test('the border layer is NOT inside the panel group', () => {
     // A group is clipped to its own frame, so a border drawn inside it would
     // have its outer half cut away by the very frame it draws.
-    const idx = body.indexOf('createPathLayer(');
+    const idx = body.indexOf('createBorderLayer(');
     const groupPush = body.indexOf('this.doc.layers.push(group)');
     expect(groupPush).toBeGreaterThan(-1);
-    expect(idx).toBeGreaterThan(groupPush); // added after the groups, at top level
+    expect(idx).toBeGreaterThan(groupPush); // made after the groups exist
+    // Placed relative to the panels at the TOP level, never by the selection.
+    expect(make).toMatch(/this\.doc\.layers\.findIndex\(\(n\) => isGroup\(n\) && !!n\.panel\)/);
+    expect(make).toMatch(/this\.doc\.layers\.splice\(/);
   });
 
   test('a zero-width border draws nothing', () => {

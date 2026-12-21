@@ -15,6 +15,7 @@
  * (async-readback.ts, round 42 #2).
  */
 import type { Rect } from '../history/history';
+import { acquireBuffer, releaseBuffer } from './gpu-pool';
 
 export interface PendingRead {
   buffer: WebGLBuffer;
@@ -24,13 +25,13 @@ export interface PendingRead {
 }
 
 /** Queue a read of `rect` of `framebuffer` into a new pixel buffer. Never
- *  waits. Leaves the pack buffer and read framebuffer bindings as they were. */
+ *  waits. Leaves the pack buffer and read framebuffer bindings as they were.
+ *  The buffer is pooled (v0.253.5, gpu-pool.ts): no allocation per read. */
 export function issueRead(gl: WebGL2RenderingContext, framebuffer: WebGLFramebuffer, rect: Rect, float: boolean): PendingRead {
   const length = rect.width * rect.height * 4;
   const prevRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-  const buffer = gl.createBuffer()!;
+  const buffer = acquireBuffer(gl, length * (float ? 4 : 1));
   gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-  gl.bufferData(gl.PIXEL_PACK_BUFFER, length * (float ? 4 : 1), gl.STREAM_READ);
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
   gl.readPixels(rect.x, rect.y, rect.width, rect.height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, 0);
   // Every other readPixels in the app reads into an array, which a bound
@@ -66,7 +67,7 @@ export function fetchReadNow(gl: WebGL2RenderingContext, r: PendingRead): Uint8A
 }
 
 export function freeRead(gl: WebGL2RenderingContext, r: PendingRead): void {
-  gl.deleteBuffer(r.buffer);
+  releaseBuffer(gl, r.buffer);
 }
 
 /** Bytes a read holds on the GPU. */

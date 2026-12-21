@@ -16,6 +16,8 @@
  * format (bit-exact). GL state is saved and restored around densify/pack,
  * scissor included: a getter can fire inside a scissored partial composite.
  */
+import { acquireTarget } from './renderer/gpu-pool';
+import type { RegionCopy } from './history/async-readback';
 import { readFloat } from './renderer/float-read';
 import { packTile, TILE_SIZE } from './history/tile-grid';
 import type { Rect } from './history/history';
@@ -261,9 +263,10 @@ export class LayerSurface {
    * the whole surface. The save reads this copy through a pixel buffer
    * (2026-12-12): `readRegion` waits for the GPU once per tile, and on a 4K
    * float drawing a strip of packed tiles held the page 140–190 ms.
-   * The caller frees it (`freeCopy`).
+   * The caller frees it (`freeCopy`). Pooled (v0.253.5, gpu-pool.ts): the
+   * texture may be larger than `rect`; the region sits at its origin.
    */
-  copyRegion(rect: Rect): { texture: WebGLTexture; framebuffer: WebGLFramebuffer; rect: Rect } {
+  copyRegion(rect: Rect): RegionCopy {
     const t = this.tiled;
     if (!t) throw new Error('layer-surface: copyRegion is for tiled surfaces');
     const gl = this.gl;
@@ -276,8 +279,8 @@ export class LayerSurface {
     const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     const scissor = gl.isEnabled(gl.SCISSOR_TEST);
     const tex0 = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
-    const texture = createTexture(gl, rect.width, rect.height);
-    const framebuffer = createFramebuffer(gl, texture);
+    const pooled = acquireTarget(gl, rect.width, rect.height);
+    const { texture, framebuffer } = pooled;
     gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.clearColor(this.fill[0], this.fill[1], this.fill[2], this.fill[3]);
@@ -304,7 +307,7 @@ export class LayerSurface {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
     if (scissor) gl.enable(gl.SCISSOR_TEST);
-    return { texture, framebuffer, rect };
+    return { texture, framebuffer, rect, pooled };
   }
 
   /**

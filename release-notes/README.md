@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.253.4](0.253.4.md) — iPad: steady graphics memory; manga: panel frames no longer drawn over artwork
 - [0.253.3](0.253.3.md) — iPad: silent graphics loss caught; half-float read-backs
 - [0.253.2](0.253.2.md) — diagnostics: the last graphics steps before a loss
 - [0.253.1](0.253.1.md) — iPad: recovery screen instead of a frozen blank canvas

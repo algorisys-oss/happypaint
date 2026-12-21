@@ -1,4 +1,6 @@
 import { primeFloatReads, readFloat, readsHalf, widenHalf } from './renderer/float-read';
+import { acquireBuffer, disposeGpuPool, releaseBuffer, resetGpuPool } from './renderer/gpu-pool';
+import { gpuProfile, wantsCanvasAntialias } from './renderer/gpu-profile';
 import { createGl, releaseGl } from './renderer/gl-contexts';
 import { glStep } from './renderer/gl-trail';
 import { cleanPressure, pressureAt } from './vector/blob-brush';
@@ -107,6 +109,10 @@ const WARP_N = 4;
  *  enough that a pause between strokes keeps the layer cache, short enough
  *  that a feature used once does not pin a document-sized texture. */
 const IDLE_RELEASE_MS = 10_000;
+/** iPhone/iPad: most bytes of loaded layers kept dense rather than packed on
+ *  load (gpu-profile.ts, v0.253.5). Past it a drawing packs as on desktop:
+ *  holding a 50-layer page dense would cost more than the churn it saves. */
+const HOLD_DENSE_BYTES = 256 * 1024 * 1024;
 /** Longest a save strip waits for a calm GPU before reading anyway. */
 const SAVE_CALM_MAX_MS = 3000;
 /** Longest an idle tick waits for a calm GPU to settle undo / finish packs. */
@@ -1075,7 +1081,9 @@ export class PaintEngine {
       // smooth when the viewport is rotated (otherwise the doc/stage boundary
       // staircases — the "zig-zag border" while pinch-rotating). Only affects
       // geometry edges of the final composite, not interior texture sampling.
-      antialias: true,
+      // Off on iPhone/iPad (v0.253.5): ~90 MB there, and memory spikes are
+      // what iOS kills WebKit's GPU process for (renderer/gpu-profile.ts).
+      antialias: wantsCanvasAntialias(),
       premultipliedAlpha: true,
       preserveDrawingBuffer: false,
     });
@@ -1113,10 +1121,16 @@ export class PaintEngine {
     primeFloatReads(gl); // once per context, never per read (v0.253.3)
     this.heightRenderer = new HeightRenderer(gl);
     this.panelRenderer = new PanelRenderer(gl);
-    this.doc = createDocument(gl, options.docWidth, options.docHeight, this.backgroundFill());
+    // Opening a saved drawing: no default layers, which restoreLayers would
+    // only delete again — two page-size allocations freed within a second
+    // (v0.253.5: the burst iPad's GPU process died in, renderer/gpu-profile.ts).
+    this.doc = options.initialLayers && options.initialLayers.length > 0
+      ? { width: options.docWidth, height: options.docHeight, layers: [] }
+      : createDocument(gl, options.docWidth, options.docHeight, this.backgroundFill());
     this.activeLayerId = this.doc.layers[1]?.id ?? this.doc.layers[0]?.id ?? null;
     if (options.initialLayers && options.initialLayers.length > 0) {
       this.restoreLayers(options.initialLayers);
+      this.adoptLegacyBorderLayer(); // v0.253.4: grids saved before called it "Path"
     }
     if (options.paper) this.setPaper(options.paper);
     this.strokeTexture = createTexture(gl, options.docWidth, options.docHeight);
@@ -8708,12 +8722,11 @@ export class PaintEngine {
       // Stroked through the brush engine with the Millipen — the preset shipped
       // in v0.173.10 for exactly this — so the frame carries a real nib rather
       // than a flat vector line.
-      if (borders.length > 0) {
-        this.createPathLayer({
-          subpaths: borders,
-          stroke: { brushId: 'manga-millipen', size: border, color: hexToRgb01(borderColor), opacity: 1, ...millipenCopy() },
-        });
-      }
+      // v0.253.4: named and locked like the Panel tool's, so later edits find
+      // it. Until then it was called "Path": the first panel edit could not
+      // find it and made a second border layer above the artwork (field
+      // review 2026-12-21: frames drawn over a character on a higher layer).
+      if (borders.length > 0) this.createBorderLayer(this.panelBorderSpec());
       this.record('createPanelGrid', { rows: r, cols: c, gutter, margin });
       const after = this.captureStructure();
       this.history.push({
@@ -8761,19 +8774,78 @@ export class PaintEngine {
       this.layersChanged();
       this.contentChanged();
     } else {
-      const id = this.createPathLayer(spec);
-      const made = id ? this.paintLayerById(id) : null;
-      if (made) {
-        made.name = PANEL_BORDER_LAYER;
-        made.locked = true;
-        this.layersChanged();
+      this.createBorderLayer(spec);
+    }
+  }
+
+  /**
+   * Make the page's border layer at the top level, directly BELOW the lowest
+   * panel (v0.253.4). Not above the active layer, as before: that is usually
+   * the artwork just drawn, and the frames then crossed over it. Never inside
+   * a group: a panel's clip would cut the border. Every panel group stays above
+   * it, as panels made with the tool always were; artwork added on top of the
+   * panels stays above the frames.
+   */
+  private createBorderLayer(spec: PathSpec | null): Layer | null {
+    if (!spec) return null;
+    const lowest = this.doc.layers.findIndex((n) => isGroup(n) && !!n.panel);
+    const anchor = lowest > 0 ? this.doc.layers[lowest - 1] : undefined;
+    const keep = this.activeLayerId;
+    // addFilledLayer inserts just above the active node, in its container.
+    if (anchor) this.activeLayerId = anchor.id;
+    const id = this.createPathLayer(spec, undefined, PANEL_BORDER_LAYER);
+    const made = id ? this.paintLayerById(id) : null;
+    if (!made) {
+      this.activeLayerId = keep;
+      return null;
+    }
+    if (!anchor) {
+      // The lowest panel is at the very bottom: put the border under it.
+      const loc = this.findNode(made.id);
+      if (loc) {
+        loc.container.splice(loc.index, 1);
+        this.doc.layers.splice(Math.max(0, lowest), 0, made);
       }
     }
+    made.locked = true;
+    this.layersChanged();
+    return made;
   }
 
   /** The page's border layer, if there is one. */
   private panelBorderLayer(): Layer | undefined {
-    return this.doc.layers.find((n): n is Layer => !isGroup(n) && n.name === PANEL_BORDER_LAYER);
+    const named = this.doc.layers.find((n): n is Layer => !isGroup(n) && n.name === PANEL_BORDER_LAYER);
+    if (named) return named;
+    const adopted = this.adoptLegacyBorderLayer();
+    if (adopted) this.layersChanged();
+    return adopted;
+  }
+
+  /**
+   * Pages made with the grid before v0.253.4 called the border layer "Path".
+   * Adopt it — name and lock only, so it looks the same — when it still draws
+   * exactly the current frames. Run when a drawing loads, before any edit can
+   * change the frames; one that no longer matches is left alone (it may be
+   * the user's own path). No notification: safe in the constructor.
+   */
+  private adoptLegacyBorderLayer(): Layer | undefined {
+    if (this.doc.layers.some((n) => !isGroup(n) && n.name === PANEL_BORDER_LAYER)) return undefined;
+    const spec = this.panelBorderSpec();
+    if (!spec) return undefined;
+    const want = JSON.stringify(spec.subpaths);
+    const legacy = this.doc.layers.find(
+      (n): n is Layer =>
+        !isGroup(n) &&
+        n.name === 'Path' &&
+        n.paths?.length === 1 &&
+        n.paths[0].stroke?.brushId === 'manga-millipen' &&
+        JSON.stringify(n.paths[0].subpaths) === want,
+    );
+    if (legacy) {
+      legacy.name = PANEL_BORDER_LAYER;
+      legacy.locked = true;
+    }
+    return legacy;
   }
 
   /**
@@ -9278,19 +9350,17 @@ export class PaintEngine {
       return Promise.resolve(thumbnailPixels(pixels, float));
     };
     if (blockingRead) return blocking();
-    const pbo = gl.createBuffer();
-    if (!pbo) return blocking();
+    const half = float && readsHalf(gl); // v0.253.3: a float target's own format
+    const pbo = acquireBuffer(gl, n * (half ? 2 : float ? 4 : 1)); // pooled (v0.253.5)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    const half = float && readsHalf(gl); // v0.253.3: a float target's own format
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, n * (half ? 2 : float ? 4 : 1), gl.STREAM_READ);
     gl.readPixels(0, 0, width, height, gl.RGBA, half ? gl.HALF_FLOAT : float ? gl.FLOAT : gl.UNSIGNED_BYTE, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
     if (!sync) {
-      gl.deleteBuffer(pbo);
+      releaseBuffer(gl, pbo);
       return blocking();
     }
     return new Promise((resolve) => {
@@ -9366,7 +9436,7 @@ export class PaintEngine {
         } else gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
         gl.deleteSync(t.sync);
-        gl.deleteBuffer(t.pbo);
+        releaseBuffer(gl, t.pbo);
         t.resolve(thumbnailPixels(pixels, t.float));
         return false;
       });
@@ -9379,7 +9449,7 @@ export class PaintEngine {
     for (const t of this.thumbPending) {
       if (deleteGl) {
         this.gl.deleteSync(t.sync);
-        this.gl.deleteBuffer(t.pbo);
+        releaseBuffer(this.gl, t.pbo);
       }
       t.resolve(null);
     }
@@ -9641,7 +9711,9 @@ export class PaintEngine {
       this.pendingPacks.clear(); // their objects went with the context
       return false;
     }
-    if (!sparseLayers.enabled || this.interactionActive || this.wetSession) return this.pendingPacks.size > 0;
+    // iPhone/iPad keep layers dense: packing frees a page texture that the
+    // next stroke re-makes (renderer/gpu-profile.ts, v0.253.5).
+    if (!sparseLayers.enabled || gpuProfile.holdMemory || this.interactionActive || this.wetSession) return this.pendingPacks.size > 0;
     // Packs are begun here and finished by settleWhenCalm (2026-12-11).
     this.dropStalePacks();
     const layers = flattenPaintLayers(this.doc.layers);
@@ -9829,6 +9901,11 @@ export class PaintEngine {
       // Over the cap, the oldest snapshots settle now; the rest wait for calm.
       const snapshots = this.settleSnapshots(false);
       if (this.pendingSnapshots.length || this.pendingPacks.size) void this.settleWhenCalm();
+      if (gpuProfile.holdMemory) {
+        // iPhone/iPad: keep working targets once made (gpu-profile.ts).
+        if (packing || snapshots) this.scheduleIdleRelease();
+        return;
+      }
       let pending = this.compositor.releaseIdle(now, IDLE_RELEASE_MS) || packing || snapshots;
       this.scratchTarget.releaseIfIdle(now, IDLE_RELEASE_MS);
       if (this.tailPreview && !this.activeStroke && now - this.tailPreviewUsed > IDLE_RELEASE_MS) this.dropTailPreview();
@@ -10860,6 +10937,13 @@ export class PaintEngine {
 
   private restoreLayers(saved: InitialNode[]): void {
     const gl = this.gl;
+    // iPhone/iPad keep loaded layers dense when they fit (gpu-profile.ts):
+    // packing each one as it loads freed its page texture, and the first
+    // frame re-made it — a full page freed and allocated per layer on open.
+    const countLayers = (ns: InitialNode[]): number => ns.reduce((n, x) => n + (x.children ? countLayers(x.children) : 1), 0);
+    const f = colorFormatOf(gl).internalFormat;
+    const denseBytes = countLayers(saved) * this.doc.width * this.doc.height * (f === gl.RGBA32F ? 16 : f === gl.RGBA16F ? 8 : 4);
+    const packOnLoad = sparseLayers.enabled && !(gpuProfile.holdMemory && denseBytes <= HOLD_DENSE_BYTES);
     for (const layer of flattenPaintLayers(this.doc.layers)) destroyLayer(gl, layer);
     // New pixels under the same ids: no cached tile set can be trusted whole
     // (a layer loaded empty keeps its old cache), so the next save reads all.
@@ -10976,7 +11060,7 @@ export class PaintEngine {
       // 50-layer drawing never holds every layer at full size. Last, after
       // everything above that reads the dense texture. The layer painted next
       // becomes dense again on first touch.
-      if (sparseLayers.enabled) {
+      if (packOnLoad) {
         colorSurface(layer)?.pack();
         maskSurface(layer)?.pack();
       }
@@ -12237,6 +12321,7 @@ export class PaintEngine {
       // Layers freed their tiles above; drop the (now empty) pages and program.
       atlasFor(this.gl).dispose();
       resetAtlas(this.gl);
+      disposeGpuPool(this.gl);
       this.compositor.dispose();
       this.adjustRenderer.dispose();
       this.liquifyRenderer.dispose();
@@ -12678,6 +12763,7 @@ export class PaintEngine {
     // follow (a resized drawing came back at its opening size).
     const { width, height } = this.doc;
     resetAtlas(gl); // the lost context took the tile pages with it
+    resetGpuPool(gl); // and the pooled copies (v0.253.5)
     this.doc = createDocument(gl, width, height, this.backgroundFill());
     this.strokeTexture = createTexture(gl, width, height);
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);

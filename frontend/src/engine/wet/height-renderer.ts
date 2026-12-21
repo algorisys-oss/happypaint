@@ -436,7 +436,10 @@ export class HeightRenderer {
     const rgba = new Float32Array(width * height * 4);
     for (let i = 0; i < r.length; i++) rgba[i * 4] = r[i];
     gl.bindTexture(gl.TEXTURE_2D, f.tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.FLOAT, rgba);
+    // Into the storage `ensure` just made, not a second texImage2D: that
+    // re-specifies the texture, a second page-size allocation per relief
+    // layer on open (v0.253.5, renderer/gpu-profile.ts).
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.FLOAT, rgba);
     gl.bindTexture(gl.TEXTURE_2D, null);
     this.bump(layerId);
   }

@@ -1,3 +1,4 @@
+import { gpuProfile } from './renderer/gpu-profile';
 import { attachSurfaces, colorSurface, maskSurface, sparseLayers } from './layer-surface';
 import type { VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -317,7 +318,12 @@ export function createLayer(
   const lazy = transparent && sparseLayers.enabled;
   let texture: WebGLTexture | undefined;
   let framebuffer: WebGLFramebuffer | undefined;
-  if (lazy) {
+  if (lazy && gpuProfile.holdMemory) {
+    // iPhone/iPad (v0.253.5, renderer/gpu-profile.ts): no probe. There a GPU
+    // that runs out does not fail an allocation politely — iOS kills the GPU
+    // process — so the probe caught nothing, and its page-size allocate-and-
+    // free on every new or loaded layer was the churn that process dies of.
+  } else if (lazy) {
     // Keep review F15's promise: a layer the GPU has no room for fails here,
     // before it is inserted, with a message. Allocate one, check it, free it
     // at once: the layer itself stays empty, so adding layers does not pile
