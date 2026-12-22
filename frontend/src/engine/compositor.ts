@@ -2,7 +2,7 @@ import { blendIfIsOff, FULL_RANGE, type BlendIf } from './look-meta';
 import { rasterizeVectorMask, transformVectorMask, vectorMaskActive, type VectorMaskSpec } from './vector-mask';
 import type { AdjustCtx, AdjustmentRenderer } from './adjustments/adjustment-renderer';
 import type { PaintDocument } from './document';
-import { ENGINE_DEFAULT_DPI } from './document';
+import { ENGINE_DEFAULT_DPI, flattenPaintLayers } from './document';
 import { fieldBlurMax, isFillKind, readsBackdrop } from './adjustments/adjustment-renderer';
 import type { BlendMode, Layer, LayerGroup, LayerNode } from './layer';
 import { activeFilters, isAdjustmentLayer, isGroup, isSmartFilterKind } from './layer';
@@ -597,6 +597,10 @@ export interface ActiveStrokeState {
   /** The stroke is editing the layer's MASK, not its colour (live preview folds
    *  the stroke into the mask instead of the layer pixels). */
   maskTarget?: boolean;
+  /** Identity of the stroke: the same object for every frame of one stroke, a
+   *  new one for the next. Lets the zoomed-out preview (mergeLiveStroke) keep
+   *  its merged layer between frames. Absent = rebuild it every frame. */
+  key?: object;
 }
 
 /** Marching-ants overlay state for the current selection. */
@@ -986,6 +990,17 @@ export class Compositor {
   private get knockoutBgFramebuffer(): WebGLFramebuffer | null { return this.scratch.knockoutBg.get()?.framebuffer ?? null; }
   private get maskPreviewTexture(): WebGLTexture | null { return this.scratch.maskPreview.get()?.texture ?? null; }
   private get maskPreviewFramebuffer(): WebGLFramebuffer | null { return this.scratch.maskPreview.get()?.framebuffer ?? null; }
+  /**
+   * The live stroke merged into its layer at DOCUMENT resolution, for a
+   * zoomed-out stage (mergeLiveStroke). Document-sized, so it sits outside
+   * `scratch` (those follow the stage size).
+   */
+  private readonly strokeMerge: LazyTarget;
+  /** Which stroke and layer `strokeMerge` holds, and since when it is whole. */
+  private mergeOf: { key: object; layerId: string; texture: WebGLTexture } | null = null;
+  /** During one render: the layer whose pixels come from `strokeMerge`, with
+   *  the live stroke already in them (so it is not drawn over them again). */
+  private mergedLayerId: string | null = null;
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl;
@@ -998,6 +1013,7 @@ export class Compositor {
       work: new LazyTarget(gl, at),
     };
     this.tiles = new TileMaterializer(gl, () => this.docPx);
+    this.strokeMerge = new LazyTarget(gl, () => this.docPx);
     this.program = createProgram(gl, VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
     this.distortProgram = createProgram(gl, DISTORT_VERTEX_SRC, FRAGMENT_SRC, { a_pos: 0 });
     this.uDistortMatrix = gl.getUniformLocation(this.distortProgram, 'u_matrix');
@@ -1211,6 +1227,11 @@ export class Compositor {
     // document space — advanced blend modes need the backdrop in a shader, which
     // only works when layer and backdrop are pixel-aligned. The stage is then
     // drawn to screen through the viewport transform.
+    this.mergedLayerId = null;
+    if (!reuse && !region && superSample < 1 && stroke) this.mergeLiveStroke(doc, stroke, frame);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.enable(gl.BLEND);
     if (!reuse && regionDoc) {
       // Region stage: composite the visible rect whole, every frame (no
       // partial plan, no layer cache — both assume a whole-document stage).
@@ -1301,6 +1322,7 @@ export class Compositor {
         this.stageSig = this.stageSignature(doc, renderDoc, stroke);
       }
     }
+    this.mergedLayerId = null;
 
     // Draw the stage onto the screen over the stage-colour background.
     gl.useProgram(this.program);
@@ -2049,6 +2071,10 @@ export class Compositor {
   }
 
   private layerTex(layer: Layer): WebGLTexture {
+    if (this.mergedLayerId === layer.id) {
+      const merged = this.strokeMerge.peek();
+      if (merged) return merged.texture;
+    }
     if (this.regionComposite && layer.regionDisplay && layer.regionDisplay.key === this.regionKey) return layer.regionDisplay.tex;
     return this.currentSS > 1 && layer.displayTexture && layer.displayScale === this.currentSS
       ? layer.displayTexture
@@ -2790,7 +2816,7 @@ export class Compositor {
       // Knockout: punch the base's shape through the target first; the family
       // (or the layer) then draws into the hole as usual.
       if (base.knockout && target.fbo) {
-        const colourStroke = stroke && stroke.layerId === base.id && !stroke.maskTarget && !(base.alphaLock && stroke.erase);
+        const colourStroke = stroke && stroke.layerId === base.id && this.mergedLayerId !== base.id && !stroke.maskTarget && !(base.alphaLock && stroke.erase);
         const cov = this.applyMask(this.layerContentTexture(base, stroke, doc, !!colourStroke), base, doc);
         this.knockoutPunch(cov, base.opacity, target, doc);
       }
@@ -2920,7 +2946,7 @@ export class Compositor {
     // An eraser on an alpha-locked layer can't change alpha → no-op (and no
     // preview), so it isn't an "active" stroke for this layer.
     const activeAny =
-      stroke && stroke.layerId === layer.id && !(layer.alphaLock && stroke.erase);
+      stroke && stroke.layerId === layer.id && this.mergedLayerId !== layer.id && !(layer.alphaLock && stroke.erase);
     // Styled layer: resolve the content exactly as the plain paths below would
     // (live stroke, erase, alpha lock, mask edit), then draw the styles around
     // it and composite the result once with the layer's own mode and opacity —
@@ -3252,6 +3278,66 @@ export class Compositor {
   /** Draw the active stroke over its layer, picking the blend: alpha-locked
    * layers recolour within existing alpha; `clip` keeps the base's alpha (for a
    * clipped layer); otherwise plain source-over. */
+  /**
+   * Zoomed out, the stage is composited at ½ or ¼ resolution (lodFactor), and
+   * each texture is minified into it on its own. A live stroke drawn over its
+   * minified layer is then "average, then merge", while the stroke that lands
+   * is "merge, then average" — and the two differ wherever the stroke and the
+   * paint under it share fine detail. A grain brush shares it by design (its
+   * tooth is fixed to the canvas, so every pass hits the same pores): the
+   * preview averaged the pores apart and showed the stroke darker than it
+   * landed (artist report 2026-12-22, Pencil at 120 px, a 2-level jump on lift).
+   *
+   * So merge first, at document resolution, exactly as endStroke flattens
+   * (drawTextureOnto, same opacity, mode and alpha lock), and composite the
+   * layer from the result: what the stroke shows is what it leaves. Only the
+   * area the stroke has touched is redone each frame (`frame.damage`); the
+   * rest is the layer copied once when the stroke begins.
+   *
+   * Left to the old path (stroke over layer): a wet preview (sub-rect), mask
+   * painting, a shader-blend brush mode, and a layer with filters or styles —
+   * those re-derive from the layer's pixels, which here change every frame.
+   */
+  private mergeLiveStroke(doc: PaintDocument, stroke: ActiveStrokeState, frame: StageFrame | null): void {
+    if (stroke.rect || stroke.maskTarget) return;
+    if (!stroke.erase && !this.fixedMode(stroke.blendMode)) return;
+    const layer = flattenPaintLayers(doc.layers).find((l) => l.id === stroke.layerId);
+    if (!layer || (layer.alphaLock && stroke.erase)) return;
+    if (activeFilters(layer).length || this.styledLayer(layer)) return;
+    const pair = this.strokeMerge.get();
+    if (!pair) return;
+    const gl = this.gl;
+    const size = { width: doc.width, height: doc.height };
+    const whole = { x: 0, y: 0, width: doc.width, height: doc.height };
+    // Same stroke, same layer, same texture (an idle release or a resize
+    // reallocates it empty): only the stroke's area needs redoing.
+    const same =
+      !!stroke.key && this.mergeOf?.key === stroke.key && this.mergeOf.layerId === layer.id && this.mergeOf.texture === pair.texture;
+    const area = same && frame?.damage ? frame.damage : whole;
+    if (area.width <= 0 || area.height <= 0) {
+      this.mergedLayerId = layer.id;
+      return;
+    }
+    // The layer's own pixels into the area (replace, not blend)...
+    const src = this.layerSource(layer);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, pair.framebuffer);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(area.x, area.y, area.width, area.height);
+    gl.disable(gl.BLEND);
+    this.drawQuad(src, DOC_SPACE_MATRIX, 1);
+    gl.enable(gl.BLEND);
+    // ...then the stroke over them, the way endStroke lands it.
+    const mode = stroke.erase ? 'erase' : stroke.blendMode;
+    this.drawTextureOnto(pair.framebuffer, stroke.texture, size, stroke.opacity, mode, 0, 0, layer.alphaLock);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    this.mergeOf = stroke.key ? { key: stroke.key, layerId: layer.id, texture: pair.texture } : null;
+    this.mergedLayerId = layer.id;
+  }
+
   private drawStrokeOver(
     layer: Layer,
     stroke: ActiveStrokeState,
@@ -3286,7 +3372,7 @@ export class Compositor {
     // Base at full opacity — the family is drawn at base.opacity by the caller.
     // (Locked-erase is a no-op, so it's not "active".)
     const baseActive =
-      stroke && stroke.layerId === base.id && !(base.alphaLock && stroke.erase) && !stroke.maskTarget;
+      stroke && stroke.layerId === base.id && this.mergedLayerId !== base.id && !(base.alphaLock && stroke.erase) && !stroke.maskTarget;
     if (baseActive && stroke.erase) {
       const tex = this.applyMask(this.combineErasePreview(base, stroke, doc), base, doc);
       this.bindTarget(familyTarget, doc);
@@ -3423,7 +3509,7 @@ export class Compositor {
         continue;
       }
       const active =
-        stroke && stroke.layerId === layer.id && !(layer.alphaLock && stroke.erase) && !stroke.maskTarget;
+        stroke && stroke.layerId === layer.id && this.mergedLayerId !== layer.id && !(layer.alphaLock && stroke.erase) && !stroke.maskTarget;
       if (active && stroke.erase) {
         const tex = this.applyMask(this.combineErasePreview(layer, stroke, doc), layer, doc);
         this.bindTarget(familyTarget, doc);
@@ -3880,6 +3966,8 @@ export class Compositor {
       if (t) gl.deleteTexture(t);
     };
     for (const t of Object.values(this.scratch)) t.release();
+    this.strokeMerge.release();
+    this.mergeOf = null;
     this.freeGroupScratch();
     free(this.stageTexture, this.stageFramebuffer);
     free(this.flatBackdropTexture, this.flatBackdropFramebuffer);
@@ -3893,14 +3981,16 @@ export class Compositor {
    */
   releaseIdle(now: number, idleMs: number): boolean {
     for (const t of Object.values(this.scratch)) t.releaseIfIdle(now, idleMs);
+    this.strokeMerge.releaseIfIdle(now, idleMs);
+    if (!this.strokeMerge.allocated) this.mergeOf = null;
     if ((this.belowCache || this.aboveCache) && now - this.cacheLastUsed > idleMs) this.releaseLayerCache();
     const tiles = this.tiles.releaseIdle(now, idleMs);
-    return tiles || Object.values(this.scratch).some((t) => t.allocated) || !!this.belowCache || !!this.aboveCache;
+    return tiles || Object.values(this.scratch).some((t) => t.allocated) || this.strokeMerge.allocated || !!this.belowCache || !!this.aboveCache;
   }
 
   /** Bytes the compositor's canvas-sized textures hold right now. */
   residentBytes(): number {
-    let bytes = Object.values(this.scratch).reduce((n, t) => n + t.bytes, 0) + this.tiles.bytes;
+    let bytes = Object.values(this.scratch).reduce((n, t) => n + t.bytes, 0) + this.tiles.bytes + this.strokeMerge.bytes;
     const per = this.scratchSize ? this.scratchSize.width * this.scratchSize.height * this.bytesPerPixel() : 0;
     if (this.stageTexture) bytes += per;
     for (const c of [this.belowCache, this.aboveCache]) if (c) bytes += c.w * c.h * this.bytesPerPixel();

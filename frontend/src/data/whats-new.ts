@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.8',
+    date: '2026-12-22',
+    title: 'A zoomed-out stroke lands the way it looked; docked panels fit',
+    items: [
+      'Zoomed out, a grainy brush (Pencil, charcoal, chalk) over earlier strokes looked darker while you drew and got lighter when you lifted the pen. Now the stroke shows exactly what it leaves.',
+      'A side dock dragged narrow no longer cuts off its panel. The Layers ⋯ menu and the Opacity slider stay visible: a dock is never drawn narrower than the panels in it.',
+    ],
+  },
+  {
     version: '0.253.7',
     date: '2026-12-22',
     title: 'Gallery thumbnails no longer go blank',

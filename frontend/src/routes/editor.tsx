@@ -77,12 +77,13 @@ import { isCameraAvailable } from '../utils/camera';
 import { insertImageBlob } from '../state/clipboard-store';
 import { colorState, setHex, togglePicker } from '../state/color-store';
 import { flashNotice, isCompact, isTopbarCramped, setBrushPanelOpen, setLayersPanelOpen, toggleAlignPanel, togglePropertiesPanel, toggleNavigatorPanel, toggleHistoryPanel, toggleChrome, toggleCommandPalette, toggleLayersPanel, togglePalettes, toggleReference, uiState } from '../state/ui-store';
-import { dockPreview, dockWidth, floatGroups, panelOpenSaved, panelsDockedTo, placement, savePanelOpen, toolsDockSide } from '../state/dock-store';
+import { dockPreview, floatGroups, panelOpenSaved, panelsDockedTo, placement, renderedDockWidth, savePanelOpen, toolsDockSide } from '../state/dock-store';
 import { brushLibraryOpen, closeBrushLibrary } from '../components/brush-panel/brush-library';
 import '../styles/workspace.css';
 import OptionsSizeOpacity from '../components/options-sliders/options-sliders';
 import { initWorkspace, registerPanelOpenApplier, sideSlidersShown, workspaceAdds } from '../state/workspace-store';
 import DockZone from '../components/dock/dock-zone';
+import { isPanelOpen } from '../components/dock/panel-registry';
 import { recordingState, toggleRecording, toggleScreenCapture } from '../state/recording-store';
 import { replayState, setReplayListOpen } from '../state/replay-store';
 import RecordingsDialog from '../components/recordings/recordings-dialog';
@@ -1155,7 +1156,7 @@ const Editor: Component = () => {
                 panelsDockedTo('left').some((id) =>
                   id === 'layers' ? uiState.layersPanelOpen : uiState.brushPanelOpen,
                 )
-                  ? dockWidth('left')
+                  ? renderedDockWidth('left', panelsDockedTo('left').filter(isPanelOpen))
                   : 0
               }px`,
               // Stage space reserved for the tool strip when it's pinned to

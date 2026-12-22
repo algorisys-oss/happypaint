@@ -892,8 +892,70 @@ function floatDropTarget(
   return hit ? { key: hit.key, target: hit.target } : null;
 }
 
+/**
+ * Narrowest each panel's content fits when docked, per pointer type (a
+ * coarse pointer gets 34px buttons). Below these, `.dock__section`'s
+ * `overflow: hidden` cuts off the panel's trailing edge — Layers lost every
+ * row's ⋯ (Layer options) and the right end of the Opacity slider in a right
+ * dock dragged to 190px (field test, Anshika, v0.253.7). Measured in the
+ * browser with each panel docked alone at 190px (the right end of the
+ * furthest-right control), plus a little slack for platform fonts; Layers
+ * also covers a nested or clipped row's indent. Panels that fit at 190 use
+ * `DOCK_MIN_W`. Re-measure when a panel's header or rows gain a control:
+ * `docs/testing/dock-min-width-2026-12-22/`.
+ */
+export const DOCK_PANEL_MIN_W: Record<DockPanelId, { fine: number; coarse: number }> = {
+  layers: { fine: 264, coarse: 296 },
+  brush: { fine: 280, coarse: 280 },
+  library: { fine: 200, coarse: 224 },
+  reference: { fine: 240, coarse: 240 },
+  color: { fine: DOCK_MIN_W, coarse: DOCK_MIN_W },
+  palettes: { fine: 252, coarse: 276 },
+  align: { fine: DOCK_MIN_W, coarse: DOCK_MIN_W },
+  properties: { fine: DOCK_MIN_W, coarse: DOCK_MIN_W },
+  text: { fine: 256, coarse: 256 },
+  navigator: { fine: 224, coarse: 248 },
+  history: { fine: DOCK_MIN_W, coarse: DOCK_MIN_W },
+};
+
+/**
+ * The narrowest a dock hosting `ids` may be drawn: its widest panel's minimum.
+ * Pure (exported for tests). Not capped at `DOCK_MAX_W` — content that does
+ * not fit is the bug this exists to prevent.
+ */
+export function dockMinWidth(ids: readonly DockPanelId[], coarse: boolean): number {
+  let w = DOCK_MIN_W;
+  for (const id of ids) w = Math.max(w, DOCK_PANEL_MIN_W[id][coarse ? 'coarse' : 'fine']);
+  return w;
+}
+
+/** Same query as global.css's touch sizes, so the minimum tracks the CSS. */
+const coarseQuery =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(pointer: coarse)')
+    : null;
+const [coarsePointer, setCoarsePointer] = createSignal(coarseQuery?.matches ?? false);
+coarseQuery?.addEventListener?.('change', (e) => setCoarsePointer(e.matches));
+
+/** The stored (user-chosen) width of a side's dock. */
 export function dockWidth(side: DockSide): number {
   return layout.width[side];
+}
+
+/**
+ * The width a side's dock is actually drawn at while it hosts `ids`: the
+ * user's width, raised to what those panels need. The stored width is left
+ * alone, so a dock narrowed for a small panel comes back when that is all it
+ * holds — and a dock already saved too narrow (persisted layouts) is drawn
+ * right without migrating anything.
+ */
+export function renderedDockWidth(side: DockSide, ids: readonly DockPanelId[]): number {
+  return Math.max(dockWidth(side), hostedMinWidth(ids));
+}
+
+/** `dockMinWidth` for this device's pointer (reactive to a pointer change). */
+export function hostedMinWidth(ids: readonly DockPanelId[]): number {
+  return dockMinWidth(ids, coarsePointer());
 }
 
 export function setDockWidth(side: DockSide, w: number): void {

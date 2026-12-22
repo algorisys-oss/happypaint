@@ -12419,6 +12419,7 @@ export class PaintEngine {
       blendMode: this.activeStroke.blendMode,
       layerId: this.activeStroke.layerId,
       maskTarget: this.activeStroke.maskTarget,
+      key: this.activeStroke,
     };
   }
 

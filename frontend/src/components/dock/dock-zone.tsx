@@ -11,12 +11,13 @@ import {
   activeDockTab,
   dockPreview,
   dockWeight,
-  dockWidth,
   floatDockedAsGroup,
   groupMinSize,
+  hostedMinWidth,
   isDockCollapsed,
   isDockTabbed,
   panelsDockedTo,
+  renderedDockWidth,
   setActiveDockTab,
   setDockTabbed,
   setDockWeights,
@@ -62,6 +63,10 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
    */
   const onTabDown = (id: DockPanelId) => (e: PointerEvent) =>
     tabTearOff(e, id, active() === id, () => setActiveDockTab(props.side, id));
+
+  /** Drawn width: never narrower than the docked panels' content. A narrower
+   *  dock cut off Layers' row ⋯ buttons and its Opacity slider. */
+  const width = () => renderedDockWidth(props.side, openIds());
 
   let zoneEl: HTMLDivElement | undefined;
 
@@ -128,15 +133,18 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
 
   // Window-level listeners (not pointer capture): the handles are a few px
   // wide and the pointer leaves them immediately.
+  // The drag starts from the width on screen and stops at the hosted panels'
+  // minimum, so pulling past it and back has no dead zone.
   const onWidthDown = (e: PointerEvent) => {
     e.preventDefault();
-    const startW = dockWidth(props.side);
+    const startW = width();
+    const minW = hostedMinWidth(openIds());
     const startX = e.clientX;
     const id = e.pointerId;
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== id) return;
       const d = (ev.clientX - startX) * (props.side === 'right' ? -1 : 1);
-      setDockWidth(props.side, startW + d);
+      setDockWidth(props.side, Math.max(minW, startW + d));
     };
     const up = (ev: PointerEvent) => {
       if (ev.pointerId !== id) return;
@@ -191,7 +199,7 @@ const DockZone: Component<{ side: DockSide }> = (props) => {
           'dock--right': props.side === 'right',
           'dock--tab-target': tabHint(),
         }}
-        style={{ width: `${dockWidth(props.side)}px` }}
+        style={{ width: `${width()}px` }}
       >
         <div class="dock__resize" aria-label="Resize dock" onPointerDown={onWidthDown} />
         <Show when={tabbed()}>
