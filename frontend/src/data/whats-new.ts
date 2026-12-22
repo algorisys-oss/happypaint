@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.7',
+    date: '2026-12-22',
+    title: 'Gallery thumbnails no longer go blank',
+    items: [
+      'On iPad, a drawing in the gallery sometimes showed "empty" instead of its picture, on every other visit. A thumbnail that fails to load is now read again, and the drawing you just left updates its picture as soon as its last save lands.',
+    ],
+  },
+  {
     version: '0.253.6',
     date: '2026-12-22',
     title: 'A drawing that keeps failing to save now recovers',

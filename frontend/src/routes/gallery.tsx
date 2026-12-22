@@ -14,7 +14,7 @@ import AppLogo from '../components/app-logo/app-logo';
 import NewDocumentDialog from '../components/new-document-dialog/new-document-dialog';
 import type { NewDocumentSpec } from '../components/new-document-dialog/new-document-dialog';
 import type { StoredDocMeta } from '../storage/document-db';
-import { deleteDocument, getDocument, listDocuments, putDocument, renameDocument } from '../storage/document-db';
+import { deleteDocument, getDocument, listDocuments, onDocumentWritten, putDocument, renameDocument } from '../storage/document-db';
 import { pruneDocumentTabs, tabs, tabsEnabled } from '../state/tabs-store';
 import { HAPPYPAINT_EXT } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
@@ -43,7 +43,7 @@ const CameraCapture = lazy(() => import('../components/camera-capture/camera-cap
 
 const Gallery: Component = () => {
   const navigate = useNavigate();
-  const [docsRes, { refetch }] = createResource(listDocuments);
+  const [docsRes, { refetch, mutate }] = createResource(listDocuments);
   /**
    * Reading a resource in its error state rethrows the error, and an effect
    * that does so takes the whole app to the error screen (v0.213.1: an
@@ -76,19 +76,83 @@ const Gallery: Component = () => {
   // decoding every card's blob at once — is what made iPadOS intermittently drop
   // thumbnails to a broken "?" (its decoded-image memory cap evicts some). The
   // cache + `loading="lazy"` on the <img> keep only on-screen thumbnails decoded.
-  const urlCache = new Map<string, string>();
-  onCleanup(() => urlCache.forEach((u) => URL.revokeObjectURL(u)));
+  // Keyed by id, and remade only when the stored thumbnail itself changed.
+  const urlCache = new Map<string, { blob: Blob; url: string }>();
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    urlCache.forEach((u) => URL.revokeObjectURL(u.url));
+  });
   // Thumbnails whose <img> still failed to decode — fall back to the "empty" card
   // rather than the browser's broken-image "?" glyph.
   const [brokenThumb, setBrokenThumb] = createSignal<Set<string>>(new Set());
   const thumbUrl = (doc: StoredDocMeta) => {
     if (!doc.thumbnail || brokenThumb().has(doc.id)) return null;
-    let url = urlCache.get(doc.id);
-    if (!url) {
-      url = URL.createObjectURL(doc.thumbnail);
-      urlCache.set(doc.id, url);
-    }
+    const hit = urlCache.get(doc.id);
+    if (hit && hit.blob === doc.thumbnail) return hit.url;
+    if (hit) URL.revokeObjectURL(hit.url);
+    const url = URL.createObjectURL(doc.thumbnail);
+    urlCache.set(doc.id, { blob: doc.thumbnail, url });
     return url;
+  };
+  /**
+   * Re-read the list in place (v0.253.7) — `mutate`, not `refetch`: a refetch
+   * holds a route transition until it settles (see `create` below), and this
+   * runs in the background. Each card then gets the thumbnail as stored now.
+   */
+  // Cards whose drawing did not change keep their object (and so their card
+  // and decoded image); only `fresh` ids and changed drawings are replaced.
+  let relistTimer: ReturnType<typeof setTimeout> | null = null;
+  const fresh = new Set<string>();
+  const relist = (id: string, delay: number) => {
+    fresh.add(id);
+    if (relistTimer !== null) return;
+    relistTimer = setTimeout(() => {
+      relistTimer = null;
+      const take = new Set(fresh);
+      fresh.clear();
+      void listDocuments()
+        .then((list) => {
+          if (disposed) return;
+          const prev = new Map((docs() ?? []).map((d) => [d.id, d]));
+          mutate(
+            list.map((d) => {
+              const p = prev.get(d.id);
+              return p && !take.has(d.id) && p.updatedAt === d.updatedAt && p.rev === d.rev ? p : d;
+            }),
+          );
+        })
+        .catch(() => {});
+    }, delay);
+  };
+  // The drawing just left is still saving when the gallery lists it (its last
+  // save runs from the editor's teardown): show the thumbnail it then stores.
+  onCleanup(
+    onDocumentWritten((id) => {
+      setBrokenThumb((s) => {
+        if (!s.has(id)) return s;
+        const n = new Set(s);
+        n.delete(id);
+        return n;
+      });
+      relist(id, 150);
+    }),
+  );
+  onCleanup(() => {
+    if (relistTimer !== null) clearTimeout(relistTimer);
+  });
+  // A thumbnail that will not load is read again from storage twice before
+  // its card falls back to "empty": on iPad the one read while that drawing's
+  // save was landing failed to load on every other visit (2026-12-22).
+  const thumbRetries = new Map<string, number>();
+  const thumbFailed = (id: string) => {
+    const n = thumbRetries.get(id) ?? 0;
+    if (n < 2) {
+      thumbRetries.set(id, n + 1);
+      relist(id, 400 * (n + 1));
+      return;
+    }
+    setBrokenThumb((s) => new Set(s).add(id));
   };
 
   const [newBook, setNewBook] = createSignal(false);
@@ -388,7 +452,7 @@ const Gallery: Component = () => {
                       alt={doc.name}
                       loading="lazy"
                       decoding="async"
-                      onError={() => setBrokenThumb((s) => new Set(s).add(doc.id))}
+                      onError={() => thumbFailed(doc.id)}
                     />
                   )}
                 </Show>

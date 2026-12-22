@@ -477,6 +477,20 @@ export function putDocument(meta: StoredDocMeta, data: StoredDocData, opts?: { e
   return writes.track(meta.id, writeDocument(meta, data, opts?.expectRev));
 }
 
+/**
+ * Told after each drawing write commits (v0.253.7). The editor's last save
+ * lands after the gallery has already listed the drawings (it is fired from
+ * the editor's teardown and not awaited), so the gallery listens to replace
+ * that card's thumbnail: on iPad the one it had read was the replaced record's,
+ * which WebKit no longer serves — the card showed "empty" on every other
+ * return to the gallery (field report 2026-12-22).
+ */
+const writtenListeners = new Set<(id: string) => void>();
+export function onDocumentWritten(cb: (id: string) => void): () => void {
+  writtenListeners.add(cb);
+  return () => writtenListeners.delete(cb);
+}
+
 async function writeDocument(meta: StoredDocMeta, data: StoredDocData, expectRev: number | undefined): Promise<number> {
   const db = await openDb();
   const tx = db.transaction([META, DATA], 'readwrite');
@@ -537,6 +551,13 @@ async function writeDocument(meta: StoredDocMeta, data: StoredDocData, expectRev
     tx.onerror = () => reject(writeError(cause ?? tx.error, failedWrite, 'IndexedDB write failed'));
     tx.onabort = () => reject(writeError(cause ?? tx.error, failedWrite, 'IndexedDB write aborted'));
   });
+  for (const cb of writtenListeners) {
+    try {
+      cb(meta.id);
+    } catch (e) {
+      console.warn('[db] written listener failed:', e);
+    }
+  }
   return rev;
 }
 

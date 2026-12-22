@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.253.7](0.253.7.md) — gallery thumbnails no longer go blank
 - [0.253.6](0.253.6.md) — a drawing that keeps failing to save now recovers
 - [0.253.5](0.253.5.md) — inking no longer stalls after a pan or zoom
 - [0.253.4](0.253.4.md) — iPad: steady graphics memory; manga: panel frames no longer drawn over artwork
