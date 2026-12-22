@@ -517,14 +517,36 @@ async function writeDocument(meta: StoredDocMeta, data: StoredDocData, expectRev
   if (meta.createdWith == null) meta = { ...meta, createdWith: undefined };
   if (meta.projectId === null) meta = { ...meta, projectId: undefined };
   if (meta.psd === null) meta = { ...meta, psd: undefined };
-  metaStore.put(meta);
-  tx.objectStore(DATA).put(data);
+  // The failing request carries the browser's reason; the transaction's own
+  // `error` is still null when its error event fires (it is set at the abort
+  // that follows), so reading only that lost the cause: an iPad's autosave
+  // failed 64 times as just "IndexedDB write failed" (2026-12-22, v0.253.6).
+  let cause: DOMException | null = null;
+  let failedWrite = '';
+  const note = (req: IDBRequest, what: string) => {
+    req.onerror = () => {
+      if (cause || !req.error) return;
+      cause = req.error;
+      failedWrite = what;
+    };
+  };
+  note(metaStore.put(meta), 'drawing details');
+  note(tx.objectStore(DATA).put(data), 'layers');
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'));
+    tx.onerror = () => reject(writeError(cause ?? tx.error, failedWrite, 'IndexedDB write failed'));
+    tx.onabort = () => reject(writeError(cause ?? tx.error, failedWrite, 'IndexedDB write aborted'));
   });
   return rev;
+}
+
+/** The browser's reason for a failed write, its name kept as the error's (a
+ *  QuotaExceededError is what the autosave's storage-full notice looks for). */
+function writeError(e: DOMException | null, what: string, fallback: string): Error {
+  if (!e) return new Error(`${fallback} (the browser gave no reason)`);
+  const err = new Error(`${e.message || 'no message'}${what ? ` (writing the ${what})` : ''}`);
+  err.name = e.name;
+  return err;
 }
 
 /**

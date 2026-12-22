@@ -10007,6 +10007,20 @@ export class PaintEngine {
     return [...cache.values()].sort((a, b) => (a.key & 0xffff) - (b.key & 0xffff) || (a.key >>> 16) - (b.key >>> 16));
   }
 
+  /**
+   * Forget every encoded tile, so the next save re-encodes the whole drawing
+   * from its pixels (v0.253.6). Called after a failed write: the cache holds
+   * the tile files read back from storage at open, and re-writing those is
+   * what an iPad refused for one drawing after a graphics crash (64 failed
+   * autosaves, "IndexedDB write failed"; 2026-12-22), while freshly encoded
+   * drawings saved fine. One full encode costs about what an open does.
+   */
+  forgetSaveCache(): void {
+    this.tileSaveCache.clear();
+    this.tileCacheComplete.clear();
+    this.heightTilesVersion.clear();
+  }
+
   /** Drop save-cache entries for layers that no longer exist. */
   private pruneTileSaveCache(): void {
     const live = new Set(flattenPaintLayers(this.doc.layers).map((l) => l.id));

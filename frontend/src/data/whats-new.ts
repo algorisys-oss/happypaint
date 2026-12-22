@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.6',
+    date: '2026-12-22',
+    title: 'A drawing that keeps failing to save now recovers',
+    items: [
+      'If saving a drawing to the browser fails, the next try writes the whole drawing fresh from what is on your canvas, instead of re-using pieces of the earlier save. One drawing on an iPad that had crashed before kept failing every save; this is the fix for that.',
+      'When a save fails, the diagnostic report (Help ▸ Copy diagnostic report) now names the reason the browser gave.',
+    ],
+  },
+  {
     version: '0.253.5',
     date: '2026-12-21',
     title: 'Inking no longer stalls after you pan or zoom',

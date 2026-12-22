@@ -3086,7 +3086,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // leave the document unsaved until the next edit.
         console.error('[save] autosave failed:', err);
         const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-        logHealth('save-failed', `autosave: ${msg}`);
+        // Write the next attempt from freshly encoded tiles, not the files
+        // read back from storage at open: re-writing those failed on every
+        // autosave of one iPad drawing after a crash (v0.253.6).
+        engine.forgetSaveCache();
+        logHealth('save-failed', `autosave: ${msg} · next save re-encodes every tile`);
         if (/quota/i.test(msg)) {
           flashNotice('Save failed — browser storage is full. Delete old documents or free disk space.');
         }
