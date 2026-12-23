@@ -229,6 +229,7 @@ import {
 import {
   isSelectTool,
   setFillTolerance,
+  setFillCloseGap,
   toggleFillTone,
   toggleFillWash,
   setWash,
@@ -349,6 +350,7 @@ import {
   toggleGuidesVisible,
 } from '../../state/guides-store';
 import type { SymmetryMode } from '../../state/guides-store';
+import { MAX_CLOSE_GAP } from '../../engine/fill/close-gaps';
 import type { SelMode } from '../../engine/selection/selection';
 import { askText } from '../ask-dialog/ask';
 
@@ -3323,6 +3325,21 @@ const Toolbar: Component<{
                     onInput={(e) => setFillTolerance(Number(e.currentTarget.value) / 100)}
                   />
                   <span class="toolbar__value">{Math.round(toolState.fillTolerance * 100)}</span>
+                </label>
+                <label
+                  class="toolbar__control"
+                  data-tip="Close gaps: openings up to this size in the lines count as closed, so the fill does not leak out of a shape that is not quite shut (0 = off). Also applies to ColorDrop."
+                >
+                  Close gaps
+                  <input
+                    type="range"
+                    min="0"
+                    max={MAX_CLOSE_GAP}
+                    value={toolState.fillCloseGap}
+                    onInput={(e) => setFillCloseGap(Number(e.currentTarget.value))}
+                    aria-label="Close gaps"
+                  />
+                  <span class="toolbar__value">{toolState.fillCloseGap > 0 ? `${toolState.fillCloseGap}px` : 'Off'}</span>
                 </label>
                 <label class="toolbar__control" data-tip="Fill with a screentone layer instead of colour">
                   <input

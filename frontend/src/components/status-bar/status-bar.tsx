@@ -17,7 +17,8 @@ import { documentState } from '../../state/document-store';
 import type { LayerMeta } from '../../state/document-store';
 import { canRedo, canUndo, redo, undo } from '../../state/history-store';
 import { pointerReadout } from '../../state/pointer-readout';
-import { setFillGrow, setFillTolerance, toggleFillShapeMode, toolState, type Tool } from '../../state/tool-store';
+import { setFillCloseGap, setFillGrow, setFillTolerance, toggleFillShapeMode, toolState, type Tool } from '../../state/tool-store';
+import { MAX_CLOSE_GAP } from '../../engine/fill/close-gaps';
 import { beginColorDropDrag } from '../../state/color-drop';
 import { guidesState, setPerspectiveEditing, toggleSymmetryAxis, toggleSymmetryEditing } from '../../state/guides-store';
 import { toggleDocProps, toggleGrayscale, uiState } from '../../state/ui-store';
@@ -274,6 +275,21 @@ const StatusBar: Component<{ docWidth: number; docHeight: number; dpi: number; d
             aria-label="Fill grow"
           />
           <span class="statusbar__num">{toolState.fillGrow}px</span>
+        </div>
+        <div
+          class="statusbar__section statusbar__hide-sm"
+          data-tip="Close gaps: openings up to this size in the lines count as closed, so the fill does not leak out (0 = off)"
+        >
+          <span class="statusbar__muted">Gaps</span>
+          <input
+            type="range"
+            min="0"
+            max={MAX_CLOSE_GAP}
+            value={toolState.fillCloseGap}
+            onInput={(e) => setFillCloseGap(Number(e.currentTarget.value))}
+            aria-label="Close gaps"
+          />
+          <span class="statusbar__num">{toolState.fillCloseGap > 0 ? `${toolState.fillCloseGap}px` : 'Off'}</span>
         </div>
       </Show>
 

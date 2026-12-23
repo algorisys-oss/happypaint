@@ -1,3 +1,4 @@
+import { MAX_CLOSE_GAP } from '../engine/fill/close-gaps';
 import { featureEnabled, requireFeature, type FeatureId } from './features';
 import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
@@ -59,6 +60,10 @@ const [state, setState] = createStore<{
   /** Grow the fill outward by N px so it tucks under anti-aliased edges (closes
    *  the 1px halo at a brushed outline). Applies to Fill + ColorDrop. */
   fillGrow: number;
+  /** Close gaps (v0.253.12): openings up to this many px in the line art count
+   *  as closed, so a fill does not leak out of a shape that is not quite shut.
+   *  0 = off (a plain flood). Applies to Fill (colour, Tone, Wash) + ColorDrop. */
+  fillCloseGap: number;
   /** Eyedropper sample size: 1 = one pixel, else the mean of an n×n square. */
   eyedropperSample: EyedropperSample;
   /** Fill deposits a SCREENTONE layer instead of colour (docs/manga-spec.md P2).
@@ -182,6 +187,7 @@ const [state, setState] = createStore<{
   tool: 'brush',
   fillTolerance: 0.15,
   fillGrow: 1,
+  fillCloseGap: 0,
   // 5×5: a single pixel on a textured paper can land on a fleck (field report
   // 2026-12-04, khadi picked darker than the paint).
   eyedropperSample: 5,
@@ -347,6 +353,10 @@ export function setFillGrow(px: number): void {
   setState('fillGrow', Math.min(8, Math.max(0, Math.round(px))));
 }
 
+export function setFillCloseGap(px: number): void {
+  setState('fillCloseGap', Math.min(MAX_CLOSE_GAP, Math.max(0, Math.round(px))));
+}
+
 export function toggleFillTone(on?: boolean): void {
   const next = on ?? !state.fillTone;
   setState('fillTone', next);
@@ -381,13 +391,15 @@ type ToolStateWash = { water: number; pigment: number; grade: number; soft: numb
  * middle, 10 px/step ≈ 600 px/s, is a calm wash).
  */
 export function washFillOptions(): {
-  tolerance: number; grow: number; sampleAll: boolean;
+  tolerance: number; grow: number; gap?: number; sampleAll: boolean;
   water: number; pigment: number; grade: number; soft: number; speed: number;
 } {
   const w = state.wash;
   return {
     tolerance: state.fillTolerance,
     grow: state.fillGrow,
+    // Only when on, so a recorded wash made before Close gaps replays as it was.
+    ...(state.fillCloseGap > 0 ? { gap: state.fillCloseGap } : {}),
     sampleAll: w.sampleAll,
     water: w.water,
     // Water only (v0.198.1): wet the area for wet-in-wet, no colour.

@@ -52,7 +52,7 @@ export interface ApiEngine {
   beginSmudge(first: StampPoint, size: number, strength: number, color: Rgb | null, symmetry: undefined, wet: WetSmudgeParams, impasto?: number): void;
   continueSmudge(points: StampPoint[]): void;
   endSmudge(): void;
-  floodFill(point: { x: number; y: number }, color: Rgb, tolerance: number, grow?: number): void;
+  floodFill(point: { x: number; y: number }, color: Rgb, tolerance: number, grow?: number, gap?: number): void;
   /** False while an imported pattern fill is still decoding (it would export as nothing). */
   fillsReady(): boolean;
   /** Run several edits as one undo step. */
@@ -384,7 +384,7 @@ export function createPaintingApi({ engine, markDirty }: PaintingApiDeps): Happy
       const color = hexToRgb01(opts.color === undefined ? currentHex() : parseHex(opts.color));
       const tolerance = opts.tolerance === undefined ? toolState.fillTolerance : checkUnit(opts.tolerance, 'tolerance');
       if (!ready() || !insideDoc(p.x, p.y) || !paintable(activeLayer(), true)) return false;
-      engine.floodFill({ x: p.x, y: p.y }, color, tolerance, toolState.fillGrow);
+      engine.floodFill({ x: p.x, y: p.y }, color, tolerance, toolState.fillGrow, toolState.fillCloseGap);
       markDirty();
       return true;
     },

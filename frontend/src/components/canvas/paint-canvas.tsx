@@ -9416,7 +9416,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           cdActive = false;
           cdLast = { x: cx, y: cy };
           if (overCanvas(cx, cy)) {
-            cdActive = engine.beginColorDrop(toDocRaw(cx, cy), cdColor(), toolState.fillTolerance, toolState.fillGrow);
+            cdActive = engine.beginColorDrop(toDocRaw(cx, cy), cdColor(), toolState.fillTolerance, toolState.fillGrow, toolState.fillCloseGap);
             markDirty();
             cdArmHold();
           }
@@ -9437,14 +9437,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             const tol = Math.min(1, Math.max(0, cdBaseTol + (cx - cdLockX) * CD_TOL_PER_PX));
             setFillTolerance(tol);
             setColorDropHud(true, tol);
-            engine.updateColorDrop(cdSeedDoc, cdColor(), tol, toolState.fillGrow);
+            engine.updateColorDrop(cdSeedDoc, cdColor(), tol, toolState.fillGrow, toolState.fillCloseGap);
             markDirty();
             return;
           }
           // Positioning: seed follows the pointer.
           const p = toDocRaw(cx, cy);
-          if (!cdActive) cdActive = engine.beginColorDrop(p, cdColor(), toolState.fillTolerance, toolState.fillGrow);
-          else engine.updateColorDrop(p, cdColor(), toolState.fillTolerance, toolState.fillGrow);
+          if (!cdActive) cdActive = engine.beginColorDrop(p, cdColor(), toolState.fillTolerance, toolState.fillGrow, toolState.fillCloseGap);
+          else engine.updateColorDrop(p, cdColor(), toolState.fillTolerance, toolState.fillGrow, toolState.fillCloseGap);
           markDirty();
           // Real movement keeps positioning (re-arm the lock timer); holding still
           // lets the timer fire and lock the seed for threshold adjustment.
@@ -9762,7 +9762,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           // than paint. Same click, tolerance and grow — it is a bucket fill in
           // every way that matters, so it rides the Fill tool.
           if (toolState.fillTone) {
-            engine.toneBucket(toDocRaw(e.clientX, e.clientY), toolState.fillTolerance, undefined, toolState.fillGrow);
+            engine.toneBucket(toDocRaw(e.clientX, e.clientY), toolState.fillTolerance, undefined, toolState.fillGrow, toolState.fillCloseGap);
             markDirty();
             return;
           }
@@ -9792,7 +9792,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             return;
           }
           const hex = currentHex();
-          engine.floodFill(toDocRaw(e.clientX, e.clientY), hexToRgb01(hex), toolState.fillTolerance, toolState.fillGrow);
+          engine.floodFill(toDocRaw(e.clientX, e.clientY), hexToRgb01(hex), toolState.fillTolerance, toolState.fillGrow, toolState.fillCloseGap);
           pushRecent(hex);
           markDirty();
           return;

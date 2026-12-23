@@ -1,4 +1,5 @@
 import { primeFloatReads, readFloat, readsHalf, widenHalf } from './renderer/float-read';
+import { closeGapsRegion } from './fill/close-gaps';
 import { acquireBuffer, disposeGpuPool, releaseBuffer, resetGpuPool } from './renderer/gpu-pool';
 import { gpuProfile, wantsCanvasAntialias } from './renderer/gpu-profile';
 import { createGl, releaseGl } from './renderer/gl-contexts';
@@ -450,6 +451,8 @@ export interface WashFillOptions {
   /** Colour match 0..1 and grow (px), as the Fill tool. */
   tolerance: number;
   grow?: number;
+  /** Close openings up to this many px in the lines (Close gaps). */
+  gap?: number;
   /** Match the visible picture rather than the active layer. */
   sampleAll?: boolean;
   /** Wetness 0..1, pigment (alpha of one coat at the tap) 0..1. */
@@ -1834,6 +1837,8 @@ export class PaintEngine {
     /** Photoshop's "Sample All Layers": match the visible picture rather than
      *  the active layer's own pixels (v0.194.0). */
     sampleAll = false,
+    /** Close openings up to this many px (contiguous only; Close gaps). */
+    gap = 0,
   ): boolean {
     if (this.contextLost) return false;
     const layer = this.activeLayer();
@@ -1841,7 +1846,7 @@ export class PaintEngine {
     const sx = Math.floor(point.x);
     const sy = Math.floor(point.y);
     const pixels = sampleAll ? this.readCompositePixels() : this.readLayerRegion(layer!, this.fullRect());
-    const region = this.colorMatchMask(pixels, sx, sy, tolerance, null, contiguous);
+    const region = this.colorMatchMask(pixels, sx, sy, tolerance, null, contiguous, gap);
     if (!region) return false;
 
     // Combine the matched region with the committed selection per mode — mirrors
@@ -1850,7 +1855,10 @@ export class PaintEngine {
     for (let m = 0; m < region.length; m++) if (region[m]) region[m] = 255; // the wand is hard
     const mask = combineCoverage(this.selectionBase, region, mode);
     // `sampleAll` only when on, so recordings made before it replay byte-for-byte.
-    this.record('selectByColor', sampleAll ? { point, tolerance, mode, contiguous, sampleAll } : { point, tolerance, mode, contiguous });
+    const rec: Record<string, unknown> = { point, tolerance, mode, contiguous };
+    if (sampleAll) rec.sampleAll = sampleAll;
+    if (gap > 0) rec.gap = gap;
+    this.record('selectByColor', rec);
 
     const before = this.snapshotMask();
     if (maskHasContent(mask)) {
@@ -2043,6 +2051,13 @@ export class PaintEngine {
    * in the layer is selected. `sel`, if given, confines the match to the
    * selected area. Returns null if the seed is out of bounds or outside `sel`.
    * Shared by the bucket fill (`computeFill`) and the magic wand (`selectByColor`).
+   *
+   * `gap` > 0 (contiguous only) closes openings up to that many px in the
+   * lines, so the flood does not leak out of a shape that is not quite closed
+   * (Close gaps, v0.253.12; `fill/close-gaps.ts`). The selection edge is not a
+   * line: the gap flood runs over the colour match alone and is clipped to the
+   * selection after. Where the seed area is narrower than the gap, it falls
+   * back to the plain flood.
    */
   private colorMatchMask(
     src: Uint8Array | Float32Array,
@@ -2051,6 +2066,7 @@ export class PaintEngine {
     tolerance: number,
     sel: Uint8Array | null,
     contiguous: boolean,
+    gap = 0,
   ): Uint8Array | null {
     const { width: w, height: h } = this.doc;
     if (sx < 0 || sy < 0 || sx >= w || sy >= h) return null;
@@ -2072,6 +2088,15 @@ export class PaintEngine {
         if (matches(m * 4)) mask[m] = 1;
       }
       return mask;
+    }
+    if (gap > 0) {
+      for (let m = 0; m < mask.length; m++) if (matches(m * 4)) mask[m] = 1;
+      const region = closeGapsRegion(mask, w, h, sx, sy, gap);
+      if (region) {
+        if (sel) for (let m = 0; m < region.length; m++) if (!sel[m]) region[m] = 0;
+        return region;
+      }
+      mask.fill(0);
     }
     const stack: number[] = [sx, sy];
     while (stack.length > 0) {
@@ -2097,11 +2122,12 @@ export class PaintEngine {
     lock: boolean,
     sel: Uint8Array | null,
     grow = 0,
+    gap = 0,
   ): { rect: Rect; before: Uint8Array | Float32Array; after: Uint8Array | Float32Array } | null {
     const { width: w, height: h } = this.doc;
     const float = src instanceof Float32Array;
     const FULL = float ? 1 : 255;
-    const mask = this.colorMatchMask(src, sx, sy, tolerance, sel, true);
+    const mask = this.colorMatchMask(src, sx, sy, tolerance, sel, true, gap);
     if (!mask) return null;
 
     // Bounding box of the matched region (the fill + grow + history work within it).
@@ -2198,11 +2224,13 @@ export class PaintEngine {
     return { rect, before, after };
   }
 
-  floodFill(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): void {
+  /** `gap` > 0 closes openings up to that many px in the lines (Close gaps). */
+  floodFill(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0, gap = 0): void {
     if (this.contextLost || this.interactionActive) return;
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return;
-    this.record('floodFill', { point, color, tolerance, grow });
+    // `gap` only when on, so recordings made before it replay byte-for-byte.
+    this.record('floodFill', gap > 0 ? { point, color, tolerance, grow, gap } : { point, color, tolerance, grow });
     const pixels = this.readLayerRegion(layer, this.fullRect());
     const res = this.computeFill(
       pixels,
@@ -2213,6 +2241,7 @@ export class PaintEngine {
       layer.alphaLock,
       this.selectionCoverage(),
       grow,
+      gap,
     );
     if (!res) return;
     this.writeLayerRegion(layer, res.rect, res.after);
@@ -2236,17 +2265,17 @@ export class PaintEngine {
 
   /** Start a ColorDrop preview session on the active layer. Returns false if it
    *  can't fill here (no/locked/hidden/text layer, or lost context). */
-  beginColorDrop(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): boolean {
+  beginColorDrop(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0, gap = 0): boolean {
     if (this.contextLost || this.interactionActive || this.colorDrop) return false;
     const layer = this.activeLayer();
     if (!layer || !layer.visible || layer.locked || isTextLayer(layer) || isPathLayer(layer) || isAdjustmentLayer(layer)) return false;
     this.colorDrop = { layer, original: this.readLayerRegion(layer, this.fullRect()), last: null };
-    this.updateColorDrop(point, color, tolerance, grow);
+    this.updateColorDrop(point, color, tolerance, grow, gap);
     return true;
   }
 
   /** Re-preview at a new seed / threshold (no history; caller schedules a render). */
-  updateColorDrop(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0): void {
+  updateColorDrop(point: { x: number; y: number }, color: Rgb, tolerance: number, grow = 0, gap = 0): void {
     const s = this.colorDrop;
     if (!s) return;
     const { width: w } = this.doc;
@@ -2261,6 +2290,7 @@ export class PaintEngine {
       s.layer.alphaLock,
       this.selectionCoverage(),
       grow,
+      gap,
     );
     if (res) {
       this.writeLayerRegion(s.layer, res.rect, res.after);
@@ -3980,7 +4010,7 @@ export class PaintEngine {
     // replay, and settling it changes the pixels the region is found in.
     if (this.wetSession && (this.wetSession.layerId !== layer.id || this.wetSession.oil)) this.dryWet();
     const pixels = opts.sampleAll ? this.readCompositePixels() : this.readLayerRegion(layer, this.fullRect());
-    const mask = this.colorMatchMask(pixels, sx, sy, opts.tolerance, this.selectionCoverage(), true);
+    const mask = this.colorMatchMask(pixels, sx, sy, opts.tolerance, this.selectionCoverage(), true, opts.gap ?? 0);
     if (!mask) return false;
     // Grow (4-connected dilation, inside the selection) so the wash tucks
     // under anti-aliased line art, like the Fill tool's Grow.
@@ -4496,6 +4526,7 @@ export class PaintEngine {
           a.color as Rgb,
           a.tolerance as number,
           (a.grow as number) ?? 0,
+          (a.gap as number | undefined) ?? 0,
         );
         break;
       case 'fillShape':
@@ -4613,7 +4644,8 @@ export class PaintEngine {
       }
       case 'selectByColor':
         this.selectByColor(a.point as { x: number; y: number }, a.tolerance as number,
-          a.mode as SelMode, a.contiguous as boolean, (a.sampleAll as boolean | undefined) ?? false);
+          a.mode as SelMode, a.contiguous as boolean, (a.sampleAll as boolean | undefined) ?? false,
+          (a.gap as number | undefined) ?? 0);
         break;
       case 'invertSelection': this.invertSelection(); break;
       case 'deselect': this.deselect(); break;
@@ -5385,12 +5417,13 @@ export class PaintEngine {
     tolerance = 0.15,
     params?: AdjustmentParams,
     growPx = 2,
+    gap = 0,
   ): string | null {
     if (this.contextLost || this.activeStroke) return null;
     let id: string | null = null;
     this.history.transact(() => {
       // Select on whatever layer is active — the line art the artist clicked in.
-      if (!this.selectByColor(point, tolerance, 'replace', true)) return;
+      if (!this.selectByColor(point, tolerance, 'replace', true, false, gap)) return;
       if (growPx > 0) this.growSelection(growPx);
       id = this.createToneLayer(params);
       // Moves the selection into the tone's mask and clears it, leaving the

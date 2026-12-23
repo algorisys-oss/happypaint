@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.12',
+    date: '2026-12-23',
+    title: 'Close gaps for Fill and ColorDrop',
+    items: [
+      'Fill no longer leaks out of a shape that is not quite closed: set Close gaps in the Fill options row (or Gaps in the status bar) and an opening in the line up to that size counts as closed. The fill still reaches the line all round. Works for Fill, Tone, Wash and ColorDrop; Off by default.',
+    ],
+  },
+  {
     version: '0.253.11',
     date: '2026-12-23',
     title: 'The diagnostic report records freezes',

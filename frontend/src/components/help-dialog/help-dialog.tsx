@@ -32,7 +32,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['B', 'Brush'],
       ['E', 'Eraser'],
-      ['G', 'Fill (bucket) — tick Tone for a screentone, Wash for a live watercolour wash'],
+      ['G', 'Fill (bucket) — tick Tone for a screentone, Wash for a live watercolour wash; Close gaps stops it leaking through small openings in the line'],
       ['I', 'Eyedropper — drag the canvas to sample a colour (the toolbar pipette latches the same tool)'],
       ['V  (or Ctrl/⌘ + T)', 'Move / Transform — flip, rotate, scale, distort, warp. Ctrl+T only works in the installed app; browsers keep it for New Tab'],
       ['Move a group', 'Tap the group in the Layers panel (or make one with Group), press V and drag: everything inside moves together'],
