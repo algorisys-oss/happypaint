@@ -1,6 +1,7 @@
 import { createStore } from 'solid-js/store';
 import type { BrushSettings } from '../engine/brush/brush-presets';
 import { BRUSH_PRESETS, DEFAULT_ERASER_PRESET, getPreset } from '../engine/brush/brush-presets';
+import { GRAIN_FILL_DEFAULT } from '../engine/brush/brush-grain';
 import type { CurveInterp, CurvePoint, SensorBinding } from '../engine/brush/dynamics';
 import type { BlendMode } from '../engine/layer';
 import { hexToRgb01, rgbBytesToHex } from '../engine/color/color';
@@ -78,6 +79,8 @@ interface BrushUiState {
   grainMove: number;
   /** Random grain placement per stroke (round 21); false = fixed to the canvas. */
   grainRandom: boolean;
+  /** Share of a dab that reaches the tooth's valleys (grain.fill, v0.253.9). */
+  grainFill: number;
   /** How strongly the DOCUMENT paper bites this brush, 0..1 (1 = full tooth). */
   paperResponse: number;
   /** Dual-brush mask tip id ('none' = off) + carve strength 0..1. */
@@ -246,6 +249,7 @@ const [state, setState] = createStore<BrushUiState>({
   grainStrength: first.grain?.strength ?? 0.5,
   grainMove: first.grain?.move ?? 0,
   grainRandom: first.grain?.random ?? false,
+  grainFill: first.grain?.fill ?? GRAIN_FILL_DEFAULT,
   paperResponse: first.paperResponse ?? 1,
   maskTipId: first.maskTip?.id ?? 'none',
   maskStrength: first.maskTip?.strength ?? 0.7,
@@ -320,6 +324,7 @@ export function setPreset(presetId: string): void {
     grainStrength: preset.grain?.strength ?? 0.5,
     grainMove: preset.grain?.move ?? 0,
     grainRandom: preset.grain?.random ?? false,
+    grainFill: preset.grain?.fill ?? GRAIN_FILL_DEFAULT,
     paperResponse: preset.paperResponse ?? 1,
     maskTipId: preset.maskTip?.id ?? 'none',
     maskStrength: preset.maskTip?.strength ?? 0.7,
@@ -388,6 +393,7 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     grainStrength: b.grain?.strength ?? 0.5,
     grainMove: b.grain?.move ?? 0,
     grainRandom: b.grain?.random ?? false,
+    grainFill: b.grain?.fill ?? GRAIN_FILL_DEFAULT,
     paperResponse: b.paperResponse ?? 1,
     maskTipId: b.maskTip?.id ?? 'none',
     maskStrength: b.maskTip?.strength ?? 0.7,
@@ -682,6 +688,11 @@ export function setGrainMove(v: number): void {
 
 export function setGrainRandom(v: boolean): void {
   setState('grainRandom', v);
+}
+
+/** Grain fill 0..1 (v0.253.9): how fast passes fill the tooth. */
+export function setGrainFill(v: number): void {
+  setState('grainFill', Math.min(1, Math.max(0, v)));
 }
 
 export function setGrainScale(v: number): void {
@@ -1034,6 +1045,8 @@ export function effectiveBrush(): BrushSettings {
             strength: state.grainStrength,
             move: state.grainMove,
             ...(state.grainRandom ? { random: true } : {}),
+            // Absent = GRAIN_FILL_DEFAULT: a brush left at it saves as before.
+            ...(state.grainFill !== GRAIN_FILL_DEFAULT ? { fill: state.grainFill } : {}),
           },
     paperResponse: state.paperResponse,
     maskTip:

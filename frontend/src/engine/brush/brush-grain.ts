@@ -30,20 +30,27 @@ import { PAPER_UNIT_MM, paperLookTile, paperTile, type PaperKind } from './paper
 
 const SIZE = 256;
 
+/**
+ * The share of a dab that still reaches the grain's valleys when a brush sets
+ * no `grain.fill` (BrushSettings): the relative floor every grain had before
+ * v0.253.9. Absent = this, so saved brushes and Brush paths keep their look.
+ */
+export const GRAIN_FILL_DEFAULT = 0.12;
+
 /** Tileable value noise: a wrapped lattice, smoothstep-interpolated. Seeded by
  *  `grid` so every generation is identical (deterministic for replay). */
-function valueNoise(grid: number): Float32Array {
+function valueNoise(grid: number, size = SIZE): Float32Array {
   const rng = mulberry32((Math.imul(grid, 0x9e3779b1) ^ 0x85ebca6b) >>> 0);
   const rnd = new Float32Array(grid * grid);
   for (let i = 0; i < rnd.length; i++) rnd[i] = rng();
   const at = (gx: number, gy: number) =>
     rnd[((gy % grid) + grid) % grid * grid + (((gx % grid) + grid) % grid)];
-  const out = new Float32Array(SIZE * SIZE);
+  const out = new Float32Array(size * size);
   const smooth = (t: number) => t * t * (3 - 2 * t);
-  for (let y = 0; y < SIZE; y++) {
-    for (let x = 0; x < SIZE; x++) {
-      const fx = (x / SIZE) * grid;
-      const fy = (y / SIZE) * grid;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const fx = (x / size) * grid;
+      const fy = (y / size) * grid;
       const x0 = Math.floor(fx);
       const y0 = Math.floor(fy);
       const sx = smooth(fx - x0);
@@ -54,7 +61,7 @@ function valueNoise(grid: number): Float32Array {
       const v11 = at(x0 + 1, y0 + 1);
       const top = v00 + (v10 - v00) * sx;
       const bot = v01 + (v11 - v01) * sx;
-      out[y * SIZE + x] = top + (bot - top) * sy;
+      out[y * size + x] = top + (bot - top) * sy;
     }
   }
   return out;
@@ -62,14 +69,27 @@ function valueNoise(grid: number): Float32Array {
 
 // Grain is a height/tooth map (0 = valley, 1 = peak) the shader thresholds
 // against coverage, so spread values across the full 0..1 range for real bite.
-function noiseTip(grid: number): { size: number; data: Uint8Array } {
-  const n = valueNoise(grid);
-  const data = new Uint8Array(SIZE * SIZE);
+function noiseTip(grid: number, size = SIZE): { size: number; data: Uint8Array } {
+  const n = valueNoise(grid, size);
+  const data = new Uint8Array(size * size);
   for (let i = 0; i < data.length; i++) {
     const c = Math.min(1, Math.max(0, (n[i] - 0.5) * 1.4 + 0.5)); // a little contrast
     data[i] = Math.round(c * 255);
   }
-  return { size: SIZE, data };
+  return { size, data };
+}
+
+/**
+ * Pencil tooth (v0.253.9): the `paper` grain's pores (one noise cell per 4
+ * texels) on a tile four times wider, 1024². At four times the tile scale
+ * the pores are the same size on the canvas, and the pattern repeats every
+ * 240 doc px instead of every 60, so a big pencil no longer shows the same
+ * patch side by side (artist report, round 48). A new id, not a retuned
+ * `paper`: brushes and Brush paths saved with `paper` keep their look.
+ */
+const PENCIL_TOOTH_SIZE = 1024;
+function pencilTooth(): { size: number; data: Uint8Array } {
+  return noiseTip(PENCIL_TOOTH_SIZE / 4, PENCIL_TOOTH_SIZE);
 }
 
 function canvasWeave(): { size: number; data: Uint8Array } {
@@ -202,6 +222,7 @@ function crossHatch(): { size: number; data: Uint8Array } {
 export const BRUSH_GRAINS: GrainPattern[] = [
   { id: 'canvas', name: 'Canvas', generate: canvasWeave },
   { id: 'paper', name: 'Paper', generate: () => noiseTip(64) },
+  { id: 'pencil-tooth', name: 'Pencil Tooth', generate: pencilTooth },
   { id: 'grain', name: 'Grain', generate: () => noiseTip(24) },
   { id: 'rough', name: 'Rough', generate: roughPaper },
   { id: 'rough-tooth', name: 'Cold Press', generate: roughTooth },

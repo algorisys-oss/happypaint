@@ -183,6 +183,10 @@ export class BrushEngine {
     this.tip = getTip(brush.tipId);
     const gp = brush.grain && brush.grain.strength > 0 ? getGrain(brush.grain.id) : null;
     this.grain = gp ? { pattern: gp, scale: brush.grain!.scale, strength: brush.grain!.strength } : null;
+    // Grain fill (v0.253.9): set only when the brush carries one, so a brush
+    // without it draws exactly as before (GRAIN_FILL_DEFAULT in the shader).
+    const fill = brush.grain?.fill;
+    if (this.grain && typeof fill === 'number' && Number.isFinite(fill)) this.grain.fill = Math.min(1, Math.max(0, fill));
     this.grainMove = gp ? Math.min(1, Math.max(0, brush.grain!.move ?? 0)) : 0;
     this.grainOrigin = null;
     // Random grain placement. Draws from the stroke RNG only when it's on, so

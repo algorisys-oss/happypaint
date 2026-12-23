@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.9',
+    date: '2026-12-23',
+    title: 'A big pencil without a repeating pattern',
+    items: [
+      'Pencil has its own paper texture, Pencil Tooth: the same fine pores on a tile four times larger, so a big pencil no longer shows the same patch side by side.',
+      'Two or three passes now fill the paper’s pores with graphite, as on real paper. The new Fill slider (brush settings, Grain) sets how fast that happens for any grainy brush.',
+      'Drawings and brushes you saved before keep exactly their look.',
+    ],
+  },
+  {
     version: '0.253.8',
     date: '2026-12-22',
     title: 'A zoomed-out stroke lands the way it looked; docked panels fit',

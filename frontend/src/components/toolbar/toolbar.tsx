@@ -117,6 +117,7 @@ import {
   setGrain,
   setBrushBlendMode,
   setGrainScale,
+  setGrainFill,
   setGrainStrength,
   setGrainMove,
   setGrainRandom,
@@ -1449,6 +1450,17 @@ const BrushControls: Component = () => {
               onInput={(e) => setGrainScale(Number(e.currentTarget.value))}
             />
             <span class="toolbar__value">{brushState.grainScale}</span>
+          </label>
+          <label class="brush-panel__row" data-tip="Fill: how much of each pass reaches the texture's valleys. Low = the paper stays white in its pores for many passes; high = 2–3 passes fill them">
+            <span class="brush-panel__name">Fill</span>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(brushState.grainFill * 100)}
+              onInput={(e) => setGrainFill(Number(e.currentTarget.value) / 100)}
+            />
+            <span class="toolbar__value">{Math.round(brushState.grainFill * 100)}%</span>
           </label>
           <label class="brush-panel__row" data-tip="Movement: 0 = paper tooth fixed to the canvas, 100 = the texture rolls along with the brush">
             <span class="brush-panel__name">Move</span>

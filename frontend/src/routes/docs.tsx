@@ -1007,9 +1007,11 @@ const Docs: Component = () => {
           <h3>Grain (texture)</h3>
           <PropTable
             rows={[
-              { k: 'Pattern', v: 'The paper/canvas/grain/halftone texture multiplied into the mark (or none) — gives the brush its tooth.' },
+              { k: 'Pattern', v: 'The paper/canvas/grain/halftone texture multiplied into the mark (or none) — gives the brush its tooth. Pencil Tooth (Pencil’s own) has Paper’s fine pores on a tile four times larger, so a big pencil does not show the same patch side by side.' },
               { k: 'Scale', v: 'Texture tile size in doc px: small = fine tooth, large = coarse grain.' },
               { k: 'Amount', v: 'How strongly the texture shows through (0 = smooth, 100 = full tooth).' },
+              { k: 'Fill', v: 'How much of each pass still reaches the texture’s valleys. Low (12, the default for most grainy brushes) keeps the paper white in its pores for many passes; higher fills them sooner. Pencil is set to 35, so two or three passes work the graphite into the tooth. Brushes and Brush paths saved before Fill existed keep the look they had.' },
+              { k: 'Move', v: 'How far the texture travels with the brush: 0 = fixed to the canvas like a paper tooth, 100 = the texture rolls along with the stroke.' },
               { k: 'Random per stroke', v: 'Off, the tile stays in the same place on the canvas every stroke — a paper tooth that builds up where you go over it. On, it is shifted and turned at random for each stroke, so overlapping strokes stop lining up the texture’s repeat. For a bigger, less repetitive texture raise Scale; to turn the tip itself at random, use Angle jitter.' },
             ]}
           />

@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.253.9](0.253.9.md) — Pencil Tooth grain and grain Fill: a big pencil without a repeat
 - [0.253.8](0.253.8.md) — zoomed-out strokes land as they looked; docked panels fit
 - [0.253.7](0.253.7.md) — gallery thumbnails no longer go blank
 - [0.253.6](0.253.6.md) — a drawing that keeps failing to save now recovers

@@ -3,6 +3,10 @@ import type { BlendMode } from '../layer';
 import type { SettleFx } from '../wet/settle-renderer';
 import { PROCREATE_PRESETS } from './procreate-presets';
 
+/** Pencil's grain fill (see `BrushSettings.grain.fill`): with it, 2–3 passes
+ *  fill the tooth, where the old 0.12 floor took many more. */
+const GRAIN_FILL_PENCIL = 0.35;
+
 /**
  * Brush presets — brushes are data, not classes. The brush engine reads these
  * settings; new brushes are new entries here (a user brush editor comes later).
@@ -121,8 +125,13 @@ export interface BrushSettings {
    * strokes don't line their repeats up (artist feedback round 21). Absent =
    * fixed to the canvas (paper tooth). Not per dab: a different sample at
    * every overlapping dab fills the tooth in and the texture disappears.
+   *
+   * `fill` 0..1 (v0.253.9): how much of a dab still reaches the tooth's
+   * valleys, so how many passes fill the tooth with graphite. Absent = 0.12,
+   * the floor every grain had before, so brushes and Brush paths saved
+   * without it keep their look (the version marker).
    */
-  grain?: { id: string; scale: number; strength: number; move?: number; random?: boolean };
+  grain?: { id: string; scale: number; strength: number; move?: number; random?: boolean; fill?: number };
   /**
    * How strongly the DOCUMENT paper's tooth bites this brush (0..1, default 1).
    * Scales the doc-paper strength the stamp shader thresholds against; 0 skips
@@ -666,7 +675,10 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 1.0,
     pressureCurve: 1.4,
     tipId: 'round',
-    grain: { id: 'paper', scale: 60, strength: 0.4 },
+    // Pencil Tooth at 4× the old `paper` scale: the same pore size, a repeat
+    // every 240 px. `fill` lets 2–3 passes work graphite into the tooth
+    // (artist feedback round 48; v0.253.9).
+    grain: { id: 'pencil-tooth', scale: 240, strength: 0.4, fill: GRAIN_FILL_PENCIL },
   },
   {
     id: 'ink',
@@ -2431,6 +2443,26 @@ BRUSH_PRESETS.push(...PROCREATE_PRESETS);
 
 export function getPreset(id: string): BrushPreset {
   return BRUSH_PRESETS.find((p) => p.id === id) ?? BRUSH_PRESETS[0];
+}
+
+/**
+ * Built-in presets whose look changed after v0.241.26, as they were before.
+ * A Brush path saved before v0.241.26 keeps no copy of its brush and is
+ * frozen to its preset on opening (stroke/path-brush.ts); it was drawn with
+ * the old settings, so it must freeze to those. Add an entry whenever a
+ * preset's look changes (CLAUDE.md: an update never changes how an existing
+ * drawing looks).
+ */
+const PRESETS_BEFORE: Record<string, Partial<BrushSettings>> = {
+  // v0.253.9: Pencil moved to the Pencil Tooth grain with a fill.
+  pencil: { grain: { id: 'paper', scale: 60, strength: 0.4 } },
+};
+
+/** `getPreset` as a Brush path saved before v0.241.26 was drawn with it. */
+export function getPresetAsBefore(id: string): BrushPreset {
+  const preset = getPreset(id);
+  const before = PRESETS_BEFORE[preset.id];
+  return before ? { ...preset, ...structuredClone(before) } : preset;
 }
 
 /**

@@ -20,7 +20,7 @@ import { BrushEngine } from './brush/brush-engine';
 import type { SymmetryTransform } from './brush/brush-engine';
 import { applyTransform } from './brush/symmetry';
 import type { BrushSettings } from './brush/brush-presets';
-import { BRUSH_PRESETS, getPreset, withoutTaper } from './brush/brush-presets';
+import { BRUSH_PRESETS, getPreset, getPresetAsBefore, withoutTaper } from './brush/brush-presets';
 import { customAssetIds, freezeStroke, snapshotBrush, strokeBrush, type BrushResolver } from './stroke/path-brush';
 import { customTipData, isBuiltinTip } from './brush/brush-tips';
 import { tipAngleRadOf, tipRoundnessOf } from './brush/tip-form';
@@ -12554,8 +12554,9 @@ export class PaintEngine {
    * How a path stroke without its own brush copy finds one (R5): exactly as
    * before v0.241.26 — the built-in presets, else the first one, which is
    * what such a path was always drawn with (a library brush's id included).
+   * A preset whose look changed since resolves as it was (getPresetAsBefore).
    */
-  private readonly resolveBrush: BrushResolver = getPreset;
+  private readonly resolveBrush: BrushResolver = getPresetAsBefore;
 
   /** The first font a text layer uses that is missing here, or null (R5). */
   private missingFontIn(layer: Layer): string | null {
