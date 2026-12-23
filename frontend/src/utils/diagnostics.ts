@@ -1,4 +1,5 @@
 import { createGl, glContextSummary, liveGl, releaseGl } from '../engine/renderer/gl-contexts';
+import { liveStallSummary } from './stall-monitor';
 /**
  * diagnostics (v0.241.13) — what a user can paste to us when something goes
  * wrong, instead of a screenshot of a stack trace (the iPad graphics error
@@ -24,6 +25,8 @@ export type HealthKind =
   | 'graphics-unavailable'
   | 'save-failed'
   | 'memory-over-budget'
+  /** The page stopped responding while visible (v0.253.11, `stall-monitor`). */
+  | 'stall'
   | 'error';
 
 export interface HealthEntry {
@@ -50,7 +53,7 @@ let lossSeen = false;
 
 /** The detail with its changing counters taken out, to spot a repeat. */
 const sameKey = (e: Pick<HealthEntry, 'kind' | 'detail' | 'v'>): string =>
-  `${e.v}|${e.kind}|${(e.detail ?? '').replace(/ · steps: .*$/, '').replace(/\(\d+ made, \d+ released\)/g, '').replace(/open \d+ s/g, '')}`;
+  `${e.v}|${e.kind}|${(e.detail ?? '').replace(/ · steps: .*$/, '').replace(/\(\d+ made, \d+ released\)/g, '').replace(/open \d+ s/g, '').replace(/\(\d+ ms\)/g, '')}`;
 
 /**
  * The log with one more event (pure, for tests): a repeat of one of the last
@@ -224,6 +227,14 @@ export function buildReport(err?: unknown): string {
   if (err !== undefined) {
     const e = err instanceof Error ? err : new Error(String(err));
     lines.push('', `Error: ${e.name}: ${e.message}`, e.stack ?? '(no stack)');
+  }
+  const st = liveStallSummary();
+  if (st) {
+    lines.push(
+      st.count === 0
+        ? 'Stalls this session: none'
+        : `Stalls this session: ${st.count} · worst ${Math.round(st.worstMs)} ms during ${st.worstTags.length ? st.worstTags.join(', ') : 'nothing tagged'}`,
+    );
   }
   const log = healthLog();
   lines.push('', `Health log (${log.length}):`);

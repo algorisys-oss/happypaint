@@ -23,6 +23,22 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.253.11',
+    date: '2026-12-23',
+    title: 'The diagnostic report records freezes',
+    items: [
+      'When the app stops responding for a moment, the diagnostic report (Help ▸ Copy diagnostic report) now records how long it lasted and what was running — a save, a brush stroke — so a freeze you report can be traced.',
+    ],
+  },
+  {
+    version: '0.253.10',
+    date: '2026-12-23',
+    title: 'Smoother Apple Pencil lines on iPad',
+    items: [
+      'On iPad, strokes now use every Apple Pencil sample — about 240 a second — instead of one per screen refresh, so fast curves stay round on a 60 Hz iPad (9th gen, Air, mini).',
+    ],
+  },
+  {
     version: '0.253.9',
     date: '2026-12-23',
     title: 'A big pencil without a repeating pattern',

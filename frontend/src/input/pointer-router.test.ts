@@ -303,3 +303,136 @@ describe('pointer-router: pen lift with dip recovery off (the default)', () => {
     expect(deferred).toBe(1);
   });
 });
+
+// iPadOS: Touch Events own the Pencil's press and lift (Safari's Pointer
+// Events drop them on fast taps), but a touchmove carries one sample per
+// screen frame — 60 a second on a 60 Hz iPad, a quarter of what the Pencil
+// reports. The Pencil's own pen pointermoves carry every sample through
+// getCoalescedEvents, so while a stylus stroke is open they feed it, and a
+// touchmove only paints when no pointer samples came since the last one.
+describe('pointer-router: iPad Pencil samples from Pointer Events', () => {
+  let canvas: Fake;
+  let calls: string[];
+  let extended: { x: number; t: number; pressure: number; tiltX: number; twist: number }[][];
+  let router: PointerRouter;
+
+  const touch = (type: string, x: number, t: number, opts: { force?: number; altitude?: number; rotation?: number; stylus?: boolean } = {}) => {
+    const e = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'timeStamp', { value: t });
+    const tp = {
+      identifier: 7,
+      touchType: opts.stylus === false ? 'direct' : 'stylus',
+      force: opts.force ?? 0.4,
+      clientX: x,
+      clientY: 10,
+      altitudeAngle: opts.altitude ?? Math.PI / 2,
+      azimuthAngle: 0,
+      rotationAngle: opts.rotation ?? 0,
+    };
+    Object.assign(e, { changedTouches: [tp] });
+    return e;
+  };
+  /** A pen pointermove whose coalesced list holds one sample per x. */
+  const penMove = (xs: number[], t0: number, opts: { pressure?: number; coalesced?: boolean } = {}) => {
+    const samples = xs.map((x, i) => pointer('pointermove', { clientX: x, timeStamp: t0 + i * 4, pressure: opts.pressure ?? 0.6, pointerId: 3 }));
+    const last = samples[samples.length - 1];
+    if (opts.coalesced !== false) Object.assign(last, { getCoalescedEvents: () => samples });
+    return last;
+  };
+
+  beforeEach(() => {
+    g.window = Object.assign(new EventTarget(), { location: { search: '' } });
+    g.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    canvas = Object.assign(new EventTarget(), { setPointerCapture() {}, releasePointerCapture() {} });
+    calls = [];
+    extended = [];
+    const paint: PaintSink = {
+      begin: (e) => calls.push(`begin@${e.clientX}`),
+      extend: (e) => {
+        const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
+        extended.push(evs.map((s) => ({ x: s.clientX, t: s.timeStamp, pressure: s.pressure, tiltX: s.tiltX, twist: s.twist })));
+        calls.push(`extend@${evs.map((s) => s.clientX).join(',')}`);
+      },
+      end: () => calls.push('end'),
+      cancel: () => calls.push('cancel'),
+    };
+    router = createPointerRouter(canvas as unknown as HTMLCanvasElement, paint, {} as never);
+  });
+
+  afterEach(() => {
+    router.dispose();
+    g.window = saved.window;
+    g.document = saved.document;
+  });
+
+  test('every coalesced pen sample reaches the stroke, and that frame\'s touchmove adds nothing', () => {
+    canvas.dispatchEvent(touch('touchstart', 10, 1000));
+    canvas.dispatchEvent(penMove([11, 12, 13, 14], 1004));
+    canvas.dispatchEvent(touch('touchmove', 14, 1017));
+    canvas.dispatchEvent(penMove([15, 16, 17, 18], 1020));
+    canvas.dispatchEvent(touch('touchmove', 18, 1033));
+    canvas.dispatchEvent(touch('touchend', 18, 1040));
+    expect(calls).toEqual(['begin@10', 'extend@11,12,13,14', 'extend@15,16,17,18', 'end']);
+  });
+
+  test('with no pen pointermoves the touchmoves still paint (nothing worse than before)', () => {
+    canvas.dispatchEvent(touch('touchstart', 10, 1000));
+    canvas.dispatchEvent(touch('touchmove', 20, 1017));
+    canvas.dispatchEvent(touch('touchmove', 30, 1033));
+    canvas.dispatchEvent(touch('touchend', 30, 1040));
+    expect(calls).toEqual(['begin@10', 'extend@20', 'extend@30', 'end']);
+  });
+
+  test('pointer samples stopping mid-stroke hands the stroke back to the touchmoves', () => {
+    canvas.dispatchEvent(touch('touchstart', 10, 1000));
+    canvas.dispatchEvent(penMove([11, 12], 1004));
+    canvas.dispatchEvent(touch('touchmove', 12, 1017));
+    canvas.dispatchEvent(touch('touchmove', 20, 1033));
+    expect(calls).toEqual(['begin@10', 'extend@11,12', 'extend@20']);
+  });
+
+  test('a sample already fed is not fed twice', () => {
+    canvas.dispatchEvent(touch('touchstart', 10, 1000));
+    canvas.dispatchEvent(penMove([11, 12], 1004));
+    // The same samples again (a re-dispatched list), then one newer.
+    canvas.dispatchEvent(penMove([11, 12, 13], 1004));
+    expect(calls).toEqual(['begin@10', 'extend@11,12', 'extend@13']);
+  });
+
+  test('a pen pointermove without a coalesced list still counts as one sample', () => {
+    canvas.dispatchEvent(touch('touchstart', 10, 1000));
+    canvas.dispatchEvent(penMove([15], 1010, { coalesced: false }));
+    canvas.dispatchEvent(touch('touchmove', 15, 1017));
+    expect(calls).toEqual(['begin@10', 'extend@15']);
+  });
+
+  test('pen pointermoves outside a stylus stroke paint nothing (hover, after the lift)', () => {
+    canvas.dispatchEvent(touch('touchstart', 10, 1000));
+    canvas.dispatchEvent(touch('touchend', 10, 1010));
+    canvas.dispatchEvent(penMove([20, 21], 1020));
+    expect(calls).toEqual(['begin@10', 'end']);
+  });
+
+  test('tilt and barrel rotation come from the latest stylus touch; pressure from the sample', () => {
+    // altitude 0 = laid flat (tilt 90° toward azimuth 0); rotation π = 180°.
+    canvas.dispatchEvent(touch('touchstart', 10, 1000, { altitude: 0, rotation: Math.PI }));
+    canvas.dispatchEvent(penMove([11, 12], 1004, { pressure: 0.7 }));
+    const batch = extended[0];
+    expect(batch.map((s) => s.x)).toEqual([11, 12]);
+    expect(batch.every((s) => Math.abs(s.tiltX - 90) < 1e-9)).toBe(true);
+    expect(batch.every((s) => Math.abs(s.twist - 180) < 1e-9)).toBe(true);
+    expect(batch.every((s) => s.pressure === 0.7)).toBe(true);
+  });
+
+  test('a sample with no pressure takes the touch force instead of dropping to zero', () => {
+    canvas.dispatchEvent(touch('touchstart', 10, 1000, { force: 0.45 }));
+    canvas.dispatchEvent(penMove([11], 1004, { pressure: 0 }));
+    expect(extended[0][0].pressure).toBe(0.45);
+  });
+
+  test('finger touches are untouched by this: a pen pointermove during a finger stroke paints nothing', () => {
+    canvas.dispatchEvent(touch('touchstart', 10, 1000, { stylus: false }));
+    canvas.dispatchEvent(penMove([20], 1004));
+    expect(calls.filter((c) => c.startsWith('extend@20'))).toEqual([]);
+  });
+});

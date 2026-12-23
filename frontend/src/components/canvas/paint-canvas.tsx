@@ -1,5 +1,6 @@
 import { glContextSummary, glOf, releaseGlOf, releasedOnPurpose } from '../../engine/renderer/gl-contexts';
 import { logHealth, lossDetail } from '../../utils/diagnostics';
+import { createStallMonitor, stallDetail } from '../../utils/stall-monitor';
 import { isIdentity as isEachIdentity, transformEach, type TransformEachOptions } from '../../engine/vector/transform-each';
 import { againMap, isIdentityMap, type AgainStep } from '../../engine/vector/transform-again';
 import { SAME_KINDS, selectSame as sameAs } from '../../engine/vector/select-same';
@@ -2968,6 +2969,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       }
     };
 
+    // Stalls while the editor is open go to the health log with what was
+    // running (artist round 49: "stops responding for a few moments").
+    const stalls = createStallMonitor((ms, tags) => {
+      const depth = documentState.activeColorDepth ?? '?';
+      logHealth('stall', stallDetail(ms, tags, `${documentState.docWidth}×${documentState.docHeight} · ${depth} · ${documentState.layers.length} layers`));
+    });
+    onCleanup(() => stalls.stop());
+
     const runSave = async () => {
       if (saving || conflicted) return;
       if (replayActive || replayState.exporting) {
@@ -2992,6 +3001,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         return;
       }
       saving = true;
+      const saveDone = stalls.busy('save');
       setSaveStatus('saving');
       // Changes from here on are the next save's (scheduleSave sets it again).
       unsaved = false;
@@ -3102,6 +3112,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }, 8000);
         }
       } finally {
+        saveDone();
         saving = false;
         if (!wrote) unsaved = true;
       }
@@ -10782,7 +10793,51 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       },
     };
 
-    const router = createPointerRouter(canvas, paintSink, gestureSink, {
+    // Tag strokes for the stall monitor: the whole stroke, any single move
+    // handler, and the commit on lift (history snapshot, flatten).
+    let strokeDone: (() => void) | null = null;
+    const closeStroke = () => {
+      strokeDone?.();
+      strokeDone = null;
+    };
+    const taggedSink: PaintSink = {
+      ...paintSink,
+      begin(e) {
+        closeStroke();
+        strokeDone = stalls.busy('stroke');
+        const d = stalls.busy('stroke-begin');
+        try {
+          paintSink.begin(e);
+        } finally {
+          d();
+        }
+      },
+      extend(e) {
+        const d = stalls.busy('stroke-move');
+        try {
+          paintSink.extend(e);
+        } finally {
+          d();
+        }
+      },
+      end() {
+        const d = stalls.busy('stroke-end');
+        try {
+          paintSink.end();
+        } finally {
+          d();
+          closeStroke();
+        }
+      },
+      cancel() {
+        try {
+          paintSink.cancel();
+        } finally {
+          closeStroke();
+        }
+      },
+    };
+    const router = createPointerRouter(canvas, taggedSink, gestureSink, {
       dipRecovery: () => settingsState.penDipRecovery,
     });
 

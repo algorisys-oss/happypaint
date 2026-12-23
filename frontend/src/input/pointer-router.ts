@@ -322,6 +322,7 @@ export function createPointerRouter(
       paint.end();
       directPointerId = null;
     }
+    stylusStroke = false; // a touch-path caller marks its own stroke after this
     directPointerId = e.pointerId;
     try {
       canvas.setPointerCapture(e.pointerId);
@@ -382,6 +383,69 @@ export function createPointerRouter(
   const touchTypeOf = (t: Touch): string | undefined =>
     (t as Touch & { touchType?: string }).touchType;
 
+  // ── iOS: the Pencil's in-between samples come from its Pointer Events ──
+  // A touchmove carries one sample per screen frame: 60 a second on a 60 Hz
+  // iPad (9th gen, Air, mini), a quarter of the ~240 the Pencil reports, so a
+  // fast curve became visible straight segments (artist round 49). The pen's
+  // own pointermoves carry every sample via getCoalescedEvents (iPadOS 18.2+).
+  // Touch Events still own the press and the lift — the reason this path
+  // exists — while a stylus stroke is open its pen pointermoves feed it, and a
+  // touchmove only paints when no pointer samples came since the last one
+  // (WebKit sends a frame's pointer events before its touch events), so a
+  // browser that stops sending them falls back to what it did before.
+  /** The open stroke was begun by a stylus touch. */
+  let stylusStroke = false;
+  /** Pen pointer samples reached the stroke since the last stylus touchmove. */
+  let pointerFed = false;
+  /** Newest pointer sample time fed into this stroke (pointer clock only). */
+  let lastPointerT = -Infinity;
+  /** The latest stylus touch: tilt and barrel rotation (`Touch.rotationAngle`
+   * is iOS's only twist source) and force, the pressure fallback. */
+  let penTouch = { tiltX: 0, tiltY: 0, twist: 0, force: 0.5 };
+  const notePenTouch = (t: Touch) => {
+    penTouch = { ...tiltFromTouch(t), force: Math.min(1, Math.max(0.02, t.force || 0.02)) };
+  };
+  const beginStylusStroke = () => {
+    stylusStroke = true;
+    pointerFed = false;
+    lastPointerT = -Infinity;
+  };
+  const penSampleOf = (s: PointerEvent): PointerEvent => ({
+    type: 'pointermove',
+    pointerId: directPointerId ?? s.pointerId,
+    pointerType: 'pen',
+    clientX: s.clientX,
+    clientY: s.clientY,
+    pressure: s.pressure > 0 && Number.isFinite(s.pressure) ? Math.min(1, s.pressure) : penTouch.force,
+    tiltX: penTouch.tiltX,
+    tiltY: penTouch.tiltY,
+    twist: penTouch.twist,
+    buttons: 1,
+    button: -1,
+    timeStamp: s.timeStamp,
+    altKey: false,
+    shiftKey: false,
+    preventDefault() {},
+  }) as unknown as PointerEvent;
+  /** A pen pointermove in touch mode: feed its new samples to the open
+   * stylus stroke. Anything else (hover, no stroke, a finger stroke) is
+   * ignored, as all pen pointer events were before. */
+  const feedPenPointer = (e: PointerEvent) => {
+    if (!stylusStroke || directPointerId === null) return;
+    const list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+    const fresh = (list.length > 0 ? list : [e]).filter((s) => s.timeStamp > lastPointerT);
+    if (fresh.length === 0) return;
+    lastPointerT = fresh[fresh.length - 1].timeStamp;
+    pointerFed = true;
+    const samples = fresh.map(penSampleOf);
+    const last = samples[samples.length - 1];
+    if (debug && moveLogBudget > 0) {
+      moveLogBudget--;
+      debug.log(`  pmv n=${samples.length} p=${e.pressure.toFixed(2)} force=${penTouch.force.toFixed(2)}`);
+    }
+    paint.extend(Object.assign(last, { getCoalescedEvents: () => samples }));
+  };
+
   const onTouchStart = (e: TouchEvent) => {
     const touches = Array.from(e.changedTouches);
     if (touchTypeOf(touches[0]) === undefined) return; // not iOS — pointer events handle it
@@ -393,13 +457,16 @@ export function createPointerRouter(
       if (stylus) {
         palm.notePen(e.timeStamp, true);
         recognizer.penOverride();
+        notePenTouch(t);
         if (firstFlip && directPointerId !== null) {
           // This contact already began via the pointer path — adopt it.
           directPointerId = t.identifier;
+          beginStylusStroke();
           debug?.log(`  adopt stroke as ${t.identifier}`);
           continue;
         }
         beginDirect(synthFromTouch(t, e, 'pointerdown', true));
+        beginStylusStroke();
       } else {
         if (firstFlip) recognizer.penOverride(); // drop duplicated pointer-path state
         if (claimConstrainTouch(t.identifier)) {
@@ -422,16 +489,20 @@ export function createPointerRouter(
       const stylus = touchTypeOf(t) === 'stylus';
       if (stylus) {
         palm.notePen(e.timeStamp, false);
+        notePenTouch(t);
         if (t.identifier === directPointerId) {
           if (debug && moveLogBudget > 0) {
             moveLogBudget--;
-            debug.log(`  tmv ${t.identifier} f=${t.force.toFixed(2)}`);
+            debug.log(`  tmv ${t.identifier} f=${t.force.toFixed(2)}${pointerFed ? ' (pointer-fed)' : ''}`);
           }
-          paint.extend(synthFromTouch(t, e, 'pointermove', true));
+          // This frame's samples already came through the pen's pointermoves.
+          if (pointerFed) pointerFed = false;
+          else paint.extend(synthFromTouch(t, e, 'pointermove', true));
         } else if (directPointerId === null) {
           debug?.log(`tmv stylus ${t.identifier} no stroke → begin (healed)`);
           recognizer.penOverride();
           beginDirect(synthFromTouch(t, e, 'pointerdown', true));
+          beginStylusStroke();
         }
       } else if (t.identifier !== constrainTouchId) {
         recognizer.move(synthFromTouch(t, e, 'pointermove', false));
@@ -449,6 +520,7 @@ export function createPointerRouter(
       if (stylus) {
         palm.notePenUp(e.timeStamp);
         if (t.identifier === directPointerId) {
+          stylusStroke = false;
           directPointerId = null;
           releaseConstrainTouch(); // the interaction owning the modifier ended
           paint.end(); // pen ink is deliberate — commit even on cancel
@@ -499,7 +571,10 @@ export function createPointerRouter(
   };
 
   const onPointerMove = (e: PointerEvent) => {
-    if (touchMode && e.pointerType !== 'mouse') return;
+    if (touchMode && e.pointerType !== 'mouse') {
+      if (e.pointerType === 'pen') feedPenPointer(e);
+      return;
+    }
     if (e.pointerType === 'pen') {
       palm.notePen(e.timeStamp, false);
       if (pendingEnd && pendingEnd.id === e.pointerId) {
@@ -601,6 +676,7 @@ export function createPointerRouter(
   // clear any active touch gesture. Pen ink is deliberate — commit, don't drop.
   const onWindowBlur = () => {
     pressedElsewhere.clear(); // their pointerups may never come back to us
+    stylusStroke = false;
     if (pendingEnd) flushPendingEnd();
     else if (directPointerId !== null) {
       directPointerId = null;

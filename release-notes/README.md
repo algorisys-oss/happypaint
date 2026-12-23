@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.253.11](0.253.11.md) — the diagnostic report records freezes and what was running
+- [0.253.10](0.253.10.md) — every Apple Pencil sample on iPad: smooth fast curves on 60 Hz iPads
 - [0.253.9](0.253.9.md) — Pencil Tooth grain and grain Fill: a big pencil without a repeat
 - [0.253.8](0.253.8.md) — zoomed-out strokes land as they looked; docked panels fit
 - [0.253.7](0.253.7.md) — gallery thumbnails no longer go blank
