@@ -9,6 +9,7 @@ import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
 import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
 import { geometryOf } from './vector/live-corners';
+import { previewConnectors, settleConnectors } from './vector/connectors';
 import { blendIfIsOff, lookMetaOf, type LookNodeMeta } from './look-meta';
 import { cloneVectorMask, transformVectorMask, vectorMaskActive, vectorMaskFromPathSpecs, type VectorMaskSpec } from './vector-mask';
 import type { BlendIf, Knockout } from './look-meta';
@@ -6270,6 +6271,9 @@ export class PaintEngine {
     const before = this.pathState(layer);
     mutate();
     this.reconcileVectorTree(layer);
+    // Connectors follow their shapes, or let go when moved on their own, in
+    // the same undo step (v0.254.0).
+    if (layer.paths) layer.paths = settleConnectors(before.paths, layer.paths);
     this.renderPathLayer(layer);
     this.pushPathLayerEntry(layer, before, this.pathState(layer));
     this.layersChanged();
@@ -7087,6 +7091,9 @@ export class PaintEngine {
     if (this.contextLost || !changes.size) return;
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer)) return;
+    // Connectors on the moving shapes follow them live (v0.254.0).
+    const routed = previewConnectors(layer.paths!, changes);
+    if (routed.size) changes = new Map([...changes, ...routed]);
     const next = [...layer.paths!];
     const pieces: (Rect | null)[] = [];
     // Antialiasing reaches a little past a shape's geometric bounds (which
@@ -7272,6 +7279,13 @@ export class PaintEngine {
     if (!s || s.layerId !== id || this.contextLost) return;
     const layer = this.paintLayerById(id);
     if (!layer || !isPathLayer(layer)) return;
+    // Connectors (v0.254.0): the preview routed those on moving shapes; a
+    // connector dragged on its own lets go here.
+    const settled = settleConnectors(s.beforePaths, layer.paths!);
+    if (settled !== layer.paths) {
+      layer.paths = settled;
+      this.renderPathLayer(layer);
+    }
     const afterPaths = clonePaths(layer.paths!);
     // Several objects at once (the Select Shape tool's move / restyle): each is
     // recorded, so a replay changes all of them.

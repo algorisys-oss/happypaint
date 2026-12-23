@@ -1,5 +1,6 @@
 import { hasWidths, maxWidthMul, widthRings } from './stroke-width';
-import { paintsOf } from './appearance';
+import { allStrokes, paintsOf } from './appearance';
+import { headReach, isHeadPart, paintGroups } from './arrowheads';
 import { geometryOf } from './live-corners';
 import { roughenPad, shadowOf, withoutShadow, type ShadowEffect } from './effects';
 import { linearStops, periodicStops } from './gradient';
@@ -142,6 +143,8 @@ export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width:
   if (!(maxX >= minX)) return null;
   let reach = 0;
   for (const part of paintsOf(spec)) if (part.stroke) reach = Math.max(reach, plainStrokePad(part.stroke));
+  // Arrowheads (v0.254.0) reach past the line's end.
+  for (const st of allStrokes(spec)) reach = Math.max(reach, headReach(st));
   // Roughen (v0.251.0) moves the drawn points by up to its size.
   const pad = reach + roughenPad(spec) + 1;
   const own = { x: minX - pad, y: minY - pad, width: maxX - minX + 2 * pad, height: maxY - minY + 2 * pad };
@@ -284,8 +287,77 @@ export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], 
     if (sh && drawWithShadow(ctx, spec, sh)) continue;
     // An appearance stack (v0.250.0) draws as its parts, bottom first; a
     // shape without one is its own single part.
-    for (const part of paintsOf(spec)) drawPaint(ctx, part, parts);
+    drawParts(ctx, paintsOf(spec), parts);
   }
+}
+
+/** Parts in order; a translucent line with its arrowheads as one group
+ *  (v0.254.0, `paintGroups`), so their overlap does not show darker. */
+function drawParts(ctx: VectorContext, list: readonly PathSpec[], parts: 'all' | 'stroke'): void {
+  if (parts === 'stroke') {
+    for (const part of list) drawPaint(ctx, part, parts);
+    return;
+  }
+  for (const g of paintGroups(list)) {
+    if ('part' in g) drawPaint(ctx, g.part, parts);
+    else if (!drawGroup(ctx, g.group, g.opacity)) {
+      // A context that cannot (a test fake): each at the group's opacity.
+      for (const p of g.group) drawPaint(ctx, withOpacity(p, g.opacity), parts);
+    }
+  }
+}
+
+function withOpacity(p: PathSpec, o: number): PathSpec {
+  return { ...p, ...(p.stroke ? { stroke: { ...p.stroke, opacity: o } } : {}), ...(p.fill ? { fill: { ...p.fill, opacity: o } } : {}) };
+}
+
+let groupScratch: HTMLCanvasElement | OffscreenCanvas | null = null;
+
+/** Opaque parts into a scratch canvas the size of their bounds on the device,
+ *  then that image at `opacity`. False when the context cannot. */
+function drawGroup(ctx: VectorContext, group: readonly PathSpec[], opacity: number): boolean {
+  if (!ctx.getTransform || !ctx.setTransform || !ctx.drawImage || !ctx.save || !ctx.restore || !ctx.canvas) return false;
+  let b: { x: number; y: number; width: number; height: number } | null = null;
+  for (const p of group) {
+    const r = vectorSpecBounds(p);
+    if (!r) continue;
+    b = b ? { x: Math.min(b.x, r.x), y: Math.min(b.y, r.y), width: Math.max(b.x + b.width, r.x + r.width) - Math.min(b.x, r.x), height: Math.max(b.y + b.height, r.y + r.height) - Math.min(b.y, r.y) } : r;
+  }
+  if (!b) return true;
+  const m = ctx.getTransform();
+  const xs = [b.x, b.x + b.width].flatMap((x) => [b.y, b.y + b.height].map((y) => m.a * x + m.c * y + m.e));
+  const ys = [b.x, b.x + b.width].flatMap((x) => [b.y, b.y + b.height].map((y) => m.b * x + m.d * y + m.f));
+  const x0 = Math.floor(Math.max(0, Math.min(...xs)));
+  const y0 = Math.floor(Math.max(0, Math.min(...ys)));
+  const x1 = Math.ceil(Math.min(ctx.canvas.width, Math.max(...xs)));
+  const y1 = Math.ceil(Math.min(ctx.canvas.height, Math.max(...ys)));
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w <= 0 || h <= 0) return true;
+  if (w * h > 64e6) return false;
+  if (!groupScratch) {
+    if (typeof OffscreenCanvas !== 'undefined') groupScratch = new OffscreenCanvas(w, h);
+    else if (typeof document !== 'undefined') groupScratch = document.createElement('canvas');
+    else return false;
+  }
+  if (groupScratch.width < w || groupScratch.height < h) {
+    groupScratch.width = Math.max(groupScratch.width, w);
+    groupScratch.height = Math.max(groupScratch.height, h);
+  }
+  const sc = groupScratch.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  if (!sc) return false;
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.clearRect(0, 0, w, h);
+  sc.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
+  for (const p of group) drawPaint(sc as unknown as VectorContext, p, 'all');
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = (ctx.globalAlpha ?? 1) * opacity;
+  (ctx.drawImage as (i: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) => void)(
+    groupScratch as CanvasImageSource, 0, 0, w, h, x0, y0, w, h,
+  );
+  ctx.restore();
+  return true;
 }
 
 /** Reused scratch canvas for drop shadows (one shape at a time). */
@@ -342,7 +414,7 @@ function drawWithShadow(ctx: VectorContext, spec: PathSpec, sh: ShadowEffect): b
   sc.setTransform(1, 0, 0, 1, 0, 0);
   sc.clearRect(0, 0, w, h);
   sc.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
-  for (const part of paintsOf(withoutShadow(spec))) drawPaint(sc as unknown as VectorContext, part, 'all');
+  drawParts(sc as unknown as VectorContext, paintsOf(withoutShadow(spec)), 'all');
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.shadowColor = cssRgba(sh.color, sh.opacity);
@@ -358,7 +430,9 @@ function drawWithShadow(ctx: VectorContext, spec: PathSpec, sh: ShadowEffect): b
 
 /** One shape's own fill, then its stroke. */
 function drawPaint(ctx: VectorContext, spec: PathSpec, parts: 'all' | 'stroke'): void {
-  if (parts === 'all' && spec.fill && spec.fill.opacity > 0) {
+  // Arrowheads are a fill in the stroke's colour: part of the stroke pass.
+  const head = isHeadPart(spec);
+  if ((parts === 'all' || head) && spec.fill && spec.fill.opacity > 0) {
     const closed = geometryOf(spec).filter((s) => s.closed && s.anchors.length >= 3);
     if (closed.length) {
       ctx.beginPath();
@@ -366,7 +440,7 @@ function drawPaint(ctx: VectorContext, spec: PathSpec, parts: 'all' | 'stroke'):
       const f = spec.fill;
       const rule = spec.fillRule ?? 'evenodd';
       if (!f.gradient || !fillGradient(ctx, { ...f, gradient: f.gradient }, rule)) {
-        ctx.fillStyle = cssRgba(f.color, f.opacity);
+        ctx.fillStyle = parts === 'stroke' ? 'rgba(255, 255, 255, 1)' : cssRgba(f.color, f.opacity);
         ctx.fill(rule);
       }
     }

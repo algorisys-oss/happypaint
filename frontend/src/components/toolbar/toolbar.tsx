@@ -91,6 +91,7 @@ import ArrowUpDown from 'lucide-solid/icons/arrow-up-down';
 import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right';
 import WandSparkles from 'lucide-solid/icons/wand-sparkles';
 import Workflow from 'lucide-solid/icons/workflow';
+import RouteIcon from 'lucide-solid/icons/route';
 import Grid2x2 from 'lucide-solid/icons/grid-2x2';
 import Expand from 'lucide-solid/icons/expand';
 import Shrink from 'lucide-solid/icons/shrink';
@@ -250,6 +251,8 @@ import {
   type PenOutput,
   setTextPanelOpen,
   setShapeKind,
+  setConnectorRoute,
+  setConnectorRadius,
   setShapeSides,
   setShapeInner,
   setPencilSmooth,
@@ -269,6 +272,7 @@ import {
   toolState,
   setEyedropperSample,
 } from '../../state/tool-store';
+import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
 import { MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
 import {
@@ -383,6 +387,14 @@ const vselCount = (): number => {
   const id = documentState.activeLayerId;
   const n = id ? findLayerMeta(id)?.paths?.length ?? 0 : 0;
   return liveVectorSelection(id ?? null, n).length;
+};
+/** The first selected connector, if the selection has one (v0.254.0). */
+const vselConnector = (): PathSpec | undefined => {
+  const id = documentState.activeLayerId;
+  const paths = id ? findLayerMeta(id)?.paths : undefined;
+  if (!paths) return undefined;
+  for (const i of liveVectorSelection(id ?? null, paths.length)) if (paths[i]?.connector) return paths[i];
+  return undefined;
 };
 /** The fill kind of the first selected shape (what the Fill picker shows). */
 const vselFillKind = (): FillKind => {
@@ -2358,7 +2370,49 @@ const Toolbar: Component<{
                     >
                       <Paintbrush size={ICON_SIZE} />
                     </button>
+                    <button
+                      class="button button--icon"
+                      classList={{ 'is-active': toolState.shapeKind === 'connector' }}
+                      role="radio"
+                      aria-checked={toolState.shapeKind === 'connector'}
+                      data-tip="Connector — on a vector layer, drag from one shape to another: the line stays attached and follows them when they move, scale or turn. Start or end on a diamond to pick the point; anywhere else on the shape picks the nearest pair"
+                      aria-label="Connector"
+                      data-testid="shape-kind-connector"
+                      onClick={() => setShapeKind('connector')}
+                    >
+                      <RouteIcon size={ICON_SIZE} />
+                    </button>
                   </div>
+                  <Show when={toolState.shapeKind === 'connector'}>
+                    <select
+                      class="brush-panel__select"
+                      value={toolState.connectorRoute}
+                      data-testid="connector-route"
+                      title="How the connector runs — Straight: one line. Elbow: across and down, square out of each shape and around the shapes in the way. Curved: one smooth curve leaving each shape square to its edge"
+                      aria-label="Connector route"
+                      onChange={(e) => setConnectorRoute(e.currentTarget.value as 'straight' | 'elbow' | 'curved')}
+                    >
+                      <option value="straight">Straight</option>
+                      <option value="elbow">Elbow</option>
+                      <option value="curved">Curved</option>
+                    </select>
+                    <Show when={toolState.connectorRoute === 'elbow'}>
+                      <label class="toolbar__control" data-tip="Corner radius of an elbow connector, in pixels (0 = square corners)">
+                        Radius
+                        <input
+                          class="toolbar__value toolbar__value--edit"
+                          type="number"
+                          min="0"
+                          max="200"
+                          step="1"
+                          value={toolState.connectorRadius}
+                          aria-label="Elbow corner radius"
+                          data-testid="connector-radius"
+                          onChange={(e) => setConnectorRadius(Number(e.currentTarget.value))}
+                        />
+                      </label>
+                    </Show>
+                  </Show>
                   <Show when={toolState.shapeKind === 'pencil' || toolState.shapeKind === 'blob'}>
                     <button
                       class="button button--icon"
@@ -2577,6 +2631,40 @@ const Toolbar: Component<{
                       Width
                       <LockBadge feature="vector-path-ops" />
                     </button>
+                  </Show>
+                  <Show when={vselConnector()}>
+                    {(c) => (
+                      <>
+                        <select
+                          class="brush-panel__select"
+                          value={c().connector!.route}
+                          data-testid="vselect-connector-route"
+                          title="How the selected connectors run — Straight, Elbow (around the shapes in the way) or Curved"
+                          aria-label="Selected connectors' route"
+                          onChange={(e) => vectorSelectionActions()?.setConnectorRoute(e.currentTarget.value as 'straight' | 'elbow' | 'curved')}
+                        >
+                          <option value="straight">Straight</option>
+                          <option value="elbow">Elbow</option>
+                          <option value="curved">Curved</option>
+                        </select>
+                        <Show when={c().connector!.route === 'elbow'}>
+                          <label class="toolbar__control" data-tip="Corner radius of the selected elbow connectors, in pixels (0 = square)">
+                            Radius
+                            <input
+                              class="toolbar__value toolbar__value--edit"
+                              type="number"
+                              min="0"
+                              max="200"
+                              step="1"
+                              value={c().connector!.radius ?? 0}
+                              aria-label="Selected connectors' corner radius"
+                              data-testid="vselect-connector-radius"
+                              onChange={(e) => vectorSelectionActions()?.setConnectorRoute('elbow', Math.min(200, Math.max(0, Number(e.currentTarget.value) || 0)))}
+                            />
+                          </label>
+                        </Show>
+                      </>
+                    )}
                   </Show>
                   <Show when={vselCount() > 0}>
                     <select

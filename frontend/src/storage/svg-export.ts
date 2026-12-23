@@ -1,6 +1,7 @@
 import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
 import { shadowOf, withoutShadow, type ShadowEffect } from '../engine/vector/effects';
-import { hasAppearance, paintsOf } from '../engine/vector/appearance';
+import { anyHeads, hasAppearance, paintsOf } from '../engine/vector/appearance';
+import { paintGroups } from '../engine/vector/arrowheads';
 import { geometryOf } from '../engine/vector/live-corners';
 import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
@@ -135,8 +136,13 @@ export function pathElement(spec: PathSpec, defineGradient?: (g: PathGradient) =
   }
   // An appearance stack (v0.250.0): one element per paint, bottom first, in
   // a group so the shape stays one object in an editor.
-  if (hasAppearance(spec)) {
-    const inner = paintsOf(spec).map((part) => pathElement(part, defineGradient)).join('');
+  // Arrowheads (v0.254.0) likewise: the line cut back, then the heads filled.
+  if (hasAppearance(spec) || anyHeads(spec)) {
+    // A translucent line and its heads as one group (`paintGroups`), so
+    // their overlap does not show darker.
+    const inner = paintGroups(paintsOf(spec))
+      .map((g) => ('part' in g ? pathElement(g.part, defineGradient) : `<g opacity="${num(g.opacity)}">${g.group.map((p) => pathElement(p, defineGradient)).join('')}</g>`))
+      .join('');
     return inner ? `<g>${inner}</g>` : '';
   }
   // A width profile (v0.248.0) goes out as its outline, filled: SVG strokes

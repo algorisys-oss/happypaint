@@ -18,6 +18,7 @@
 import type { PathFillStyle, PathSpec, PathStrokeStyle } from '../stroke/bezier-path';
 import { roughenOf, shadowOf, withoutShadow } from './effects';
 import { bakeCorners } from './live-corners';
+import { hasHeads, headedParts } from './arrowheads';
 
 export type AppearanceEntry =
   | { kind: 'fill'; fill: PathFillStyle; hidden?: boolean }
@@ -43,7 +44,8 @@ function own(spec: PathSpec): PathSpec {
  */
 export function paintsOf(spec: PathSpec): PathSpec[] {
   const list = spec.appearance;
-  if (!list?.length) return [spec];
+  // Arrowheads (v0.254.0) split a stroke part into its line and its heads.
+  if (!list?.length) return hasHeads(spec.stroke) ? headedParts(spec) : [spec];
   // The drop shadow belongs to the whole shape, not to each part (v0.251.0).
   const base = own(withoutShadow(spec));
   const { fill: _f, stroke: _s, ...bare } = base;
@@ -60,7 +62,12 @@ export function paintsOf(spec: PathSpec): PathSpec[] {
     else out.push({ ...bare, stroke: e.stroke });
   }
   if (!placed) out.push(base);
-  return out;
+  return out.some((p) => hasHeads(p.stroke)) ? out.flatMap(headedParts) : out;
+}
+
+/** Does any stroke of the shape (its own or the stack's) draw arrowheads? */
+export function anyHeads(spec: PathSpec): boolean {
+  return allStrokes(spec).some((s) => hasHeads(s));
 }
 
 /** Every stroke style the shape draws (its own and the stack's, hidden ones too). */
@@ -160,7 +167,7 @@ export function stackOf(spec: PathSpec): AppearanceEntry[] {
 export function expandAppearance(spec: PathSpec): PathSpec[] {
   // Roughen (v0.251.0) becomes real points (live corners stay live).
   const baked = roughenOf(spec) ? bakeCorners(spec) : spec;
-  if (!hasAppearance(baked)) return [baked];
+  if (!hasAppearance(baked) && !anyHeads(baked)) return [baked];
   // A drop shadow belongs to the whole stack and cannot be a vector shape:
   // the parts go out without it (see `expandDropsShadow`).
   const live = withoutShadow(baked);
@@ -177,10 +184,10 @@ export function expandAppearance(spec: PathSpec): PathSpec[] {
 
 /** Whether Expand Appearance changes the shape (a stack or a roughen). */
 export function canExpand(spec: PathSpec): boolean {
-  return hasAppearance(spec) || !!roughenOf(spec);
+  return hasAppearance(spec) || !!roughenOf(spec) || anyHeads(spec);
 }
 
 /** Whether Expand Appearance drops the shape's drop shadow (it has a stack). */
 export function expandDropsShadow(spec: PathSpec): boolean {
-  return hasAppearance(spec) && !!shadowOf(spec);
+  return (hasAppearance(spec) || anyHeads(spec)) && !!shadowOf(spec);
 }

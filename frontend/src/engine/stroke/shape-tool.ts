@@ -20,9 +20,9 @@ import { ANGLE_STEP, snap45 } from './quick-shape';
 
 /** `pencil` (v0.244.0) is freehand: no drag geometry here — the canvas
  *  collects the pointer's path and fits it (`engine/vector/pencil.ts`). */
-export type ShapeKind = 'line' | 'ellipse' | 'rect' | 'polygon' | 'star' | 'pencil' | 'blob';
+export type ShapeKind = 'line' | 'ellipse' | 'rect' | 'polygon' | 'star' | 'pencil' | 'blob' | 'connector';
 
-export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'ellipse', 'rect', 'polygon', 'star', 'pencil', 'blob'];
+export const SHAPE_KINDS: readonly ShapeKind[] = ['line', 'ellipse', 'rect', 'polygon', 'star', 'pencil', 'blob', 'connector'];
 /** Freehand kinds: the canvas collects the pointer's path and fits it — the
  *  Pencil (v0.244.0) and the Blob Brush (v0.252.15, engine/vector/blob-brush.ts). */
 export const isFreehandKind = (k: ShapeKind): boolean => k === 'pencil' || k === 'blob';
@@ -89,7 +89,9 @@ export function dragShape(kind: ShapeKind, a: Pt, b: Pt, opts: ShapeDragOpts): Q
   const dy = b.y - a.y;
   if (Math.hypot(dx, dy) < MIN_DRAG) return null;
 
-  if (kind === 'line') {
+  // A connector (v0.254.0) attaches only on a vector layer; on a paint layer
+  // it draws as a line.
+  if (kind === 'line' || kind === 'connector') {
     // From-centre grows the line both ways about the press point, so the press
     // is the midpoint — the way you place a construction line through a mark.
     const from = opts.fromCenter ? { x: a.x - dx, y: a.y - dy } : a;

@@ -236,6 +236,12 @@ export function buildAllCommands(ctx?: EditorMenuContext): CommandItem[] {
   }, {
     keywords: ['blob', 'illustrator blob brush', 'paint shape', 'merge', 'filled brush', 'vector brush'],
   });
+  add('tool:connector', 'Connector (join shapes)', 'TOOLS', () => {
+    setTool('shape');
+    setShapeKind('connector');
+  }, {
+    keywords: ['connector', 'connect', 'arrow', 'elbow', 'flowchart', 'diagram', 'link shapes', 'visio', 'coreldraw connector'],
+  });
   add('tool:vselect', 'Select Shape Tool', 'TOOLS', () => setTool('vselect'), {
     shortcut: keyFor('tool-vselect'),
     keywords: ['vector', 'select object', 'direct selection', 'move shape', 'illustrator', 'inkscape'],

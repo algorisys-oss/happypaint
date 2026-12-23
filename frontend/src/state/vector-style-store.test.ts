@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import {
+  sameSpec,
   DEFAULT_VECTOR_STYLE,
   fillForNewPath,
   loadVectorStyle,
@@ -85,7 +86,7 @@ describe('editing selected objects', () => {
   };
 
   test('the bar shows a selected object’s stroke, dash preset included', () => {
-    expect(styleFromSpec(plainSpec)).toEqual({ stroke: 'plain', width: 4, cap: 'butt', join: 'miter', dash: 'dash' });
+    expect(styleFromSpec(plainSpec)).toEqual({ stroke: 'plain', width: 4, cap: 'butt', join: 'miter', dash: 'dash', startHead: 'none', endHead: 'none', headScale: 100 });
     expect(styleFromSpec({ subpaths: [], stroke: { ...plainSpec.stroke, dash: [4, 6] } }).dash).toBe('dot');
     expect(styleFromSpec({ subpaths: [], stroke: { brushId: 'b', size: 9, color: [0, 0, 0], opacity: 1 } })).toEqual({ stroke: 'brush' });
     expect(styleFromSpec({ subpaths: [] })).toEqual({});
@@ -123,5 +124,48 @@ describe('the bar edits the selection', () => {
     setVectorStyle({ width: 11 });
     expect(seen).toEqual([7]);
     expect(vectorStyle.width).toBe(11);
+  });
+});
+
+describe('arrowheads in the bar (v0.254.0)', () => {
+  const line = {
+    subpaths: [],
+    stroke: { kind: 'plain' as const, brushId: 'b', size: 4, color: [1, 0, 0] as [number, number, number], opacity: 1 },
+  };
+
+  test('none by default, and a saved style without them reads as none', () => {
+    expect(DEFAULT_VECTOR_STYLE.startHead).toBe('none');
+    expect(parseVectorStyle(JSON.stringify({ width: 3 })).endHead).toBe('none');
+    expect(parseVectorStyle(JSON.stringify({ endHead: 'bogus', headScale: 5000 }))).toMatchObject({ endHead: 'none', headScale: 1000 });
+  });
+
+  test('a new plain line takes the heads; 100% writes no scale', () => {
+    const s = strokeForNewPath({ ...DEFAULT_VECTOR_STYLE, stroke: 'plain', endHead: 'triangle' }, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
+    expect(s.endHead).toEqual({ kind: 'triangle' });
+    expect(s.startHead).toBeUndefined();
+    const big = strokeForNewPath({ ...DEFAULT_VECTOR_STYLE, stroke: 'plain', startHead: 'dot', headScale: 250 }, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
+    expect(big.startHead).toEqual({ kind: 'dot', scale: 2.5 });
+    const brush = strokeForNewPath({ ...DEFAULT_VECTOR_STYLE, stroke: 'brush', endHead: 'triangle' }, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
+    expect(brush.endHead).toBeUndefined();
+  });
+
+  test('restyle sets and clears heads; the bar reads them back', () => {
+    const on = restyleSpec(line, { ...DEFAULT_VECTOR_STYLE, stroke: 'plain', width: 4, endHead: 'arrow', headScale: 50 });
+    expect(on.stroke?.endHead).toEqual({ kind: 'arrow', scale: 0.5 });
+    expect(styleFromSpec(on)).toMatchObject({ endHead: 'arrow', startHead: 'none', headScale: 50 });
+    const off = restyleSpec(on, { ...DEFAULT_VECTOR_STYLE, stroke: 'plain', width: 4 });
+    expect('endHead' in off.stroke!).toBe(false);
+    const brushed = restyleSpec(on, { ...DEFAULT_VECTOR_STYLE, stroke: 'brush' });
+    expect('endHead' in brushed.stroke!).toBe(false);
+  });
+});
+
+describe('sameSpec', () => {
+  test('ignores key order and undefined keys, sees real changes', () => {
+    expect(sameSpec({ a: 1, b: { c: [1, 2] } }, { b: { c: [1, 2] }, a: 1 })).toBe(true);
+    expect(sameSpec({ a: 1, x: undefined }, { a: 1 })).toBe(true);
+    expect(sameSpec({ a: 1 }, { a: 2 })).toBe(false);
+    expect(sameSpec({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
+    expect(sameSpec({ a: { k: 1 } }, { a: [1] })).toBe(false);
   });
 });

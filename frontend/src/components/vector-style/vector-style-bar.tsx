@@ -1,5 +1,14 @@
-import { type Component, Show } from 'solid-js';
-import { setVectorStyle, vectorStyle, VECTOR_WIDTH_MAX, VECTOR_WIDTH_MIN } from '../../state/vector-style-store';
+import { type Component, For, Show } from 'solid-js';
+import {
+  HEAD_CHOICES,
+  HEAD_SCALE_PCT_MAX,
+  HEAD_SCALE_PCT_MIN,
+  setVectorStyle,
+  vectorStyle,
+  VECTOR_WIDTH_MAX,
+  VECTOR_WIDTH_MIN,
+  type HeadChoice,
+} from '../../state/vector-style-store';
 import { evaluateNumericExpression } from '../../utils/eval-expr';
 import type { StrokeCap, StrokeJoin } from '../../engine/stroke/bezier-path';
 import type { DashPreset } from '../../engine/vector/vector-paths';
@@ -16,6 +25,16 @@ import './vector-style-bar.css';
  * The Pen shows it for Shape output (a bare Path has no style; Pixels paints
  * with the brush), the Shape tool on a vector layer.
  */
+const HEAD_LABEL: Record<HeadChoice, string> = {
+  none: 'None',
+  arrow: 'Arrow',
+  triangle: 'Triangle',
+  diamond: 'Diamond',
+  dot: 'Dot',
+  circle: 'Circle',
+  bar: 'Bar',
+};
+
 const VectorStyleBar: Component<{
   /** Show the stroke controls. */
   stroke: boolean;
@@ -29,6 +48,13 @@ const VectorStyleBar: Component<{
     if (v !== null) setVectorStyle({ width: v });
     input.value = String(vectorStyle.width);
   };
+
+  const commitHeadScale = (input: HTMLInputElement) => {
+    const v = evaluateNumericExpression(input.value.replace(/%$/, ''), vectorStyle.headScale);
+    if (v !== null) setVectorStyle({ headScale: v });
+    input.value = String(vectorStyle.headScale);
+  };
+  const anyHead = () => vectorStyle.startHead !== 'none' || vectorStyle.endHead !== 'none';
 
   return (
     <div class="toolbar__group vector-style" role="group" aria-label="Stroke and fill style">
@@ -103,6 +129,60 @@ const VectorStyleBar: Component<{
             <option value="dash">Dashed</option>
             <option value="dot">Dotted</option>
           </select>
+          <select
+            class="brush-panel__select"
+            value={vectorStyle.startHead}
+            data-testid="vector-start-head"
+            title="Arrowhead at the start of an open line (closed shapes have no ends)"
+            aria-label="Start arrowhead"
+            onChange={(e) => setVectorStyle({ startHead: e.currentTarget.value as HeadChoice })}
+          >
+            <For each={HEAD_CHOICES}>{(k) => <option value={k}>Start: {HEAD_LABEL[k]}</option>}</For>
+          </select>
+          <button
+            class="button vector-style__swap"
+            data-testid="vector-swap-heads"
+            data-tip="Swap the start and end arrowheads"
+            aria-label="Swap arrowheads"
+            disabled={vectorStyle.startHead === vectorStyle.endHead}
+            onClick={() => setVectorStyle({ startHead: vectorStyle.endHead, endHead: vectorStyle.startHead })}
+          >
+            ⇄
+          </button>
+          <select
+            class="brush-panel__select"
+            value={vectorStyle.endHead}
+            data-testid="vector-end-head"
+            title="Arrowhead at the end of an open line (closed shapes have no ends)"
+            aria-label="End arrowhead"
+            onChange={(e) => setVectorStyle({ endHead: e.currentTarget.value as HeadChoice })}
+          >
+            <For each={HEAD_CHOICES}>{(k) => <option value={k}>End: {HEAD_LABEL[k]}</option>}</For>
+          </select>
+          <Show when={anyHead()}>
+            <label class="toolbar__control" data-tip={`Arrowhead size, in percent: 100% is 4 × the line width long (${HEAD_SCALE_PCT_MIN}–${HEAD_SCALE_PCT_MAX}%)`}>
+              Head
+              <input
+                class="toolbar__value toolbar__value--edit vector-style__width"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck={false}
+                data-testid="vector-head-scale"
+                aria-label="Arrowhead size, in percent"
+                value={`${vectorStyle.headScale}%`}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') commitHeadScale(e.currentTarget);
+                  else if (e.key === 'Escape') {
+                    e.currentTarget.value = `${vectorStyle.headScale}%`;
+                    e.currentTarget.blur();
+                  }
+                }}
+                onChange={(e) => commitHeadScale(e.currentTarget)}
+              />
+            </label>
+          </Show>
         </Show>
       </Show>
       <Show when={props.fill}>

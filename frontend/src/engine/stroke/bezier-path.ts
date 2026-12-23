@@ -86,6 +86,10 @@ export interface PathStrokeStyle {
    *  engine/vector/stroke-width.ts) — points along each subpath (t 0..1)
    *  with a width multiplier. Absent ⇒ an even stroke, as before. */
   widths?: { t: number; w: number }[];
+  /** Plain only (v0.254.0; engine/vector/arrowheads.ts): heads at the start
+   *  and end of each open subpath. Absent ⇒ none, as before. */
+  startHead?: import('../vector/arrowheads').ArrowHead;
+  endHead?: import('../vector/arrowheads').ArrowHead;
   /** Brush only (v0.253.0): the pen pressure the Pencil recorded — points
    *  along each subpath (t 0..1 of its length) with the pressure there
    *  (p 0..1), fed to the brush as it re-strokes the path. Absent ⇒ full
@@ -175,6 +179,10 @@ export interface PathSpec {
    *  the drawn outline (through `geometryOf`), Drop shadow paints under the
    *  whole shape. Absent = none, as before. */
   effects?: import('../vector/effects').ShapeEffect[];
+  /** A connector (v0.254.0; engine/vector/connectors.ts): the shapes its ends
+   *  are attached to and how it runs. Absent = an ordinary shape. Its
+   *  subpaths always hold the last route. */
+  connector?: import('../vector/connectors').ConnectorSpec;
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */
@@ -602,6 +610,9 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...(spec.symbol ? { symbol: { ...spec.symbol, transform: composeAffine(m, spec.symbol.transform) } } : {}),
     // The same shape, moved: text linked to it follows (v0.228.6).
     ...(spec.id ? { id: spec.id } : {}),
+    // A connector keeps its links (v0.254.0): its ends are points on its
+    // shapes' outlines, which the map carries along.
+    ...(spec.connector ? { connector: JSON.parse(JSON.stringify(spec.connector)) } : {}),
     // A map keeps the fill rule (a mirror flips every contour's direction,
     // which non-zero does not care about).
     ...(spec.fillRule ? { fillRule: spec.fillRule } : {}),

@@ -14,10 +14,11 @@ import { registerThumbnailer } from '../../state/navigator-store';
 import { withoutTaper } from '../../engine/brush/brush-presets';
 import { brushAssetsToStored } from '../../storage/brush-assets';
 import { bindEmbedFonts, firstFamily, fontMissing, fontsForSave } from '../../state/drawing-fonts';
-import { fillForNewPath, loadVectorStyle, recolorSpec, registerStyleEditor, restyleSpec, strokeForNewPath, styleFromSpec, vectorStyle } from '../../state/vector-style-store';
+import { fillForNewPath, loadVectorStyle, recolorSpec, registerStyleEditor, restyleSpec, sameSpec, strokeForNewPath, styleFromSpec, vectorStyle } from '../../state/vector-style-store';
 import { shapeToSubpath } from '../../engine/vector/shape-paths';
 import { drawVectorSpecs, type VectorContext } from '../../engine/vector/vector-paths';
 import { hitTestSpecs, nextSelection, nodeAt, type NodeHit } from '../../engine/vector/hit-test';
+import { attachPoints, closestPair, endPoint, isConnector, nearestAttach, nearestTo, routeSubpath, type ConnectorEnd } from '../../engine/vector/connectors';
 import { expandToInstances, instanceMaster, instanceParts, makeSymbol, placeInstance, redefineSymbol, reinstance, soleInstance, unlinked } from '../../engine/vector/symbols';
 import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntries, upsertSymbol } from '../../engine/vector/symbol-library';
 import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
@@ -4801,7 +4802,67 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       press?: number[];
       /** The Blob Brush (v0.252.15): what it paints, baked at press. */
       blob?: BlobPaint;
+      /** The Connector (v0.254.0): the shapes under the press and the pointer. */
+      conn?: { from: ConnHit | null; to: ConnHit | null };
     } | null = null;
+    /** A shape a connector end is over: its index, and the attach point it is
+     *  on when the pointer is near one (else the end is picked on release). */
+    type ConnHit = { index: number; spec: PathSpec; precise: ConnectorEnd | null };
+    /** The shape under `p` for a connector end (connectors themselves are
+     *  not targets): one the pointer is inside or on, or whose attach point
+     *  is within reach. */
+    const connectorHit = (layerId: string, p: Pt, not = -1): ConnHit | null => {
+      const paths = findLayerMeta(layerId)?.paths ?? [];
+      const reach = 12 / viewportState.scale;
+      const pickable = paths.map((sp, i) => (i === not || isConnector(sp) || sp.hidden || sp.locked ? { ...sp, subpaths: [] } : sp));
+      // An attach point within reach wins: it is what the pointer aims at.
+      let best: ConnHit | null = null;
+      let bd = reach;
+      pickable.forEach((sp, i) => {
+        if (!sp.subpaths.length) return;
+        const a = nearestAttach(sp, sp.id ?? '', p, bd);
+        if (a) {
+          bd = Math.hypot(a.p.x - p.x, a.p.y - p.y);
+          best = { index: i, spec: paths[i], precise: a.end };
+        }
+      });
+      if (best) return best;
+      const i = hitTestSpecs(pickable, p, 6 / viewportState.scale);
+      return i >= 0 ? { index: i, spec: paths[i], precise: null } : null;
+    };
+    /**
+     * The connector a drag makes: each end on the shape it is over (the
+     * attach point it is on, else the closest pair of attach points between
+     * the two shapes, TraceDraw's rule), a free end where the pointer is.
+     * `ids` gives the shapes ids for the links (null while previewing).
+     */
+    const connectorDraft = (d: NonNullable<typeof vecShapeDrag>, ids: ((h: ConnHit) => string | null) | null): PathSpec | null => {
+      const A = d.conn?.from ?? null;
+      const B = d.conn?.to ?? null;
+      if (!A && !B && Math.hypot(d.last.x - d.origin.x, d.last.y - d.origin.y) * viewportState.scale < 4) return null;
+      const idA = A ? (ids ? ids(A) : 'a') : null;
+      const idB = B ? (ids ? ids(B) : 'b') : null;
+      let ea = A && idA ? (A.precise ? { ...A.precise, id: idA } : null) : null;
+      let eb = B && idB ? (B.precise ? { ...B.precise, id: idB } : null) : null;
+      if (A && B && idA && idB && !ea && !eb) [ea, eb] = closestPair(A.spec, idA, B.spec, idB) ?? [null, null];
+      if (A && idA && !ea) ea = nearestTo(A.spec, idA, eb && B ? endPoint(B.spec, eb)?.p ?? d.last : d.last);
+      if (B && idB && !eb) eb = nearestTo(B.spec, idB, ea && A ? endPoint(A.spec, ea)?.p ?? d.origin : d.origin);
+      const pa = A && ea ? endPoint(A.spec, ea) : null;
+      const pb = B && eb ? endPoint(B.spec, eb) : null;
+      const paths = findLayerMeta(d.layerId)?.paths ?? [];
+      const own = new Set([A?.spec.id, B?.spec.id].filter((x): x is string => !!x));
+      const route = toolState.connectorRoute;
+      const sub = routeSubpath(route, pa?.p ?? d.origin, pb?.p ?? d.last, pa?.n ?? null, pb?.n ?? null, { all: paths, own, radius: toolState.connectorRadius });
+      const spec = vectorPathSpec(sub, false);
+      if (spec.stroke && spec.stroke.kind !== 'plain' && !ids) spec.stroke = { ...spec.stroke, kind: 'plain', cap: 'round', join: 'round' };
+      spec.connector = {
+        route,
+        ...(ea ? { from: ea } : {}),
+        ...(eb ? { to: eb } : {}),
+        ...(route === 'elbow' && toolState.connectorRadius > 0 ? { radius: toolState.connectorRadius } : {}),
+      };
+      return spec;
+    };
     /** The path object a vector shape commits as: the Pen's vector style
      *  (Brush or Plain stroke), the Shape tool's Fill toggle. */
     const vectorShapeSpec = (shape: QuickShape): PathSpec => vectorPathSpec(shapeToSubpath(shape), shape.kind !== 'line');
@@ -4825,6 +4886,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const startVectorShapeDrag = (e: PointerEvent, layerId: string) => {
       if (!requireFeature('vector-shapes')) return;
       let origin = toDocRaw(e.clientX, e.clientY);
+      if (toolState.shapeKind === 'connector') {
+        // A connector: from the shape under the press (or a free point).
+        const from = connectorHit(layerId, origin);
+        vecShapeDrag = { layerId, origin, last: { ...origin }, constrain: false, fromCenter: false, shape: null, conn: { from, to: null } };
+        markDirty();
+        return;
+      }
       if (isFreehandKind(toolState.shapeKind)) {
         // Freehand: no snapping; every point the pointer passes is kept, with
         // its pen pressure (a mouse or finger counts as an even 0.5).
@@ -4866,6 +4934,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return;
       }
+      if (vecShapeDrag.conn) {
+        const p = toDocRaw(e.clientX, e.clientY);
+        vecShapeDrag.last = p;
+        vecShapeDrag.conn.to = connectorHit(vecShapeDrag.layerId, p, vecShapeDrag.conn.from?.index ?? -1);
+        markDirty();
+        return;
+      }
       let cur = toDocRaw(e.clientX, e.clientY);
       if (smartOn(e)) {
         snapTargets ??= buildSmartTargets();
@@ -4895,6 +4970,16 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const d = vecShapeDrag;
       vecShapeDrag = null;
       endSmart();
+      if (d?.conn) {
+        // The shapes get ids for the links (one they have, or a new one).
+        const spec = connectorDraft(d, (h) => (h.spec.id ? h.spec.id : engine.linkShape(d.layerId, h.index)));
+        if (spec) {
+          addPathObject(d.layerId, spec);
+          pushRecent(currentHex());
+        }
+        markDirty();
+        return;
+      }
       if (d?.pts) {
         // Fit the stroke to within the Pencil's smoothing (screen px → doc);
         // ends within 10 screen px close it.
@@ -4940,6 +5025,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
      *  engine can draw the real one, on lift). */
     const drawVectorShapeDraft = (ctx: CanvasRenderingContext2D) => {
       const pts = vecShapeDrag?.pts;
+      if (vecShapeDrag?.conn) {
+        drawConnectorDraft(ctx, vecShapeDrag);
+        return;
+      }
       if (!vecShapeDrag?.shape && !(pts && pts.length > 1)) return;
       // The Pencil previews the raw stroke (the fit happens on release).
       const spec = pts
@@ -4962,6 +5051,45 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       ctx.translate(-doc.width / 2, -doc.height / 2);
       drawVectorSpecs(ctx as unknown as VectorContext, [spec]);
       ctx.restore();
+    };
+
+    /** The connector being dragged, and the attach points of the shapes its
+     *  ends are over (diamonds; the one in use filled). */
+    const drawConnectorDraft = (ctx: CanvasRenderingContext2D, d: NonNullable<typeof vecShapeDrag>) => {
+      const v = viewSize();
+      const doc = docSize();
+      const spec = connectorDraft(d, null);
+      ctx.save();
+      ctx.translate(v.width / 2 + viewportState.offsetX, v.height / 2 + viewportState.offsetY);
+      ctx.rotate(viewportState.rotation);
+      ctx.scale(viewportState.scale * (viewportState.flipX ? -1 : 1), viewportState.scale * (viewportState.flipY ? -1 : 1));
+      ctx.translate(-doc.width / 2, -doc.height / 2);
+      if (spec) drawVectorSpecs(ctx as unknown as VectorContext, [spec]);
+      ctx.restore();
+      const used = new Set<string>();
+      if (spec?.connector?.from) used.add(`a:${spec.connector.from.sub}:${spec.connector.from.seg}:${spec.connector.from.t}`);
+      if (spec?.connector?.to) used.add(`b:${spec.connector.to.sub}:${spec.connector.to.seg}:${spec.connector.to.t}`);
+      const marks = (h: ConnHit | null, tag: string) => {
+        if (!h) return;
+        for (const ap of attachPoints(h.spec, '')) {
+          const q = documentToScreen(ap.p, viewportState, v, doc);
+          const on = used.has(`${tag}:${ap.end.sub}:${ap.end.seg}:${ap.end.t}`);
+          const r = on ? 6 : 4.5;
+          ctx.beginPath();
+          ctx.moveTo(q.x, q.y - r);
+          ctx.lineTo(q.x + r, q.y);
+          ctx.lineTo(q.x, q.y + r);
+          ctx.lineTo(q.x - r, q.y);
+          ctx.closePath();
+          ctx.fillStyle = on ? '#2f7bf6' : 'rgba(255, 255, 255, 0.9)';
+          ctx.fill();
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = '#2f7bf6';
+          ctx.stroke();
+        }
+      };
+      marks(d.conn?.from ?? null, 'a');
+      marks(d.conn?.to ?? null, 'b');
     };
 
     // ── Select Shape tool (A): pick, move and delete objects on a vector layer ──
@@ -6129,9 +6257,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     registerStyleEditor((style, patch) => {
       // Only stroke settings restyle; Fill FG / BG just picks a swatch for
       // Recolour and Fill, and must not push an empty undo step.
-      const strokeKeys = ['stroke', 'width', 'cap', 'join', 'dash'] as const;
+      const strokeKeys = ['stroke', 'width', 'cap', 'join', 'dash', 'startHead', 'endHead', 'headScale'] as const;
       if (toolState.tool === 'vselect' && strokeKeys.some((k) => k in patch)) {
-        editVSelection((spec) => restyleSpec(spec, style));
+        // Only shapes the restyle changes: a field committed twice (Enter,
+        // then its change event) must not push an empty undo step.
+        editVSelectionAt(selectedNow(), (spec) => {
+          const out = restyleSpec(spec, style);
+          return sameSpec(out, spec) ? spec : out;
+        });
       }
     });
     // ── Artboards (v0.228.0; components/canvas/artboard-tool.ts) ──
@@ -6744,6 +6877,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         markDirty();
         return true;
       },
+      // ── Connectors (v0.254.0): route and corner radius of the selected ones;
+      // the layer's settle step routes them again on commit.
+      setConnectorRoute: (route, radius) => {
+        editVSelectionAt(selectedNow(), (spec) => {
+          if (!isConnector(spec)) return spec;
+          const c = { ...spec.connector!, route };
+          if (radius !== undefined) {
+            if (radius > 0) c.radius = radius;
+            else delete c.radius;
+          }
+          return sameSpec(c, spec.connector) ? spec : { ...spec, connector: c };
+        });
+      },
       // ── Width (v0.248.0) ──
       toggleWidth: () => {
         if (widthModeLayer()) {
@@ -7346,6 +7492,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
 
     const startShapeDrag = (e: PointerEvent) => {
+      if (toolState.shapeKind === 'connector') {
+        flashNotice('Connectors join shapes on a vector layer — pick one or add one (Layers ▸ New vector layer)', 3600);
+        return;
+      }
       if (isFreehandKind(toolState.shapeKind)) {
         // The Pencil and Blob Brush make editable shapes; a paint layer has the Brush.
         flashNotice(`The ${toolState.shapeKind === 'blob' ? 'Blob Brush draws editable shapes' : 'Pencil draws editable paths'} on a vector layer — pick one or add one (Layers ▸ New vector layer), or use the Brush here`, 3600);

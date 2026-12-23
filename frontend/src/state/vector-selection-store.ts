@@ -243,6 +243,9 @@ export interface VectorSelectionActions {
   toggleCut(): void;
   /** Width mode on / off (v0.248.0). */
   toggleWidth(): void;
+  /** Connectors (v0.254.0): the selected connectors run this way (and, for
+   *  an elbow, round their corners by `radius`). One undo step. */
+  setConnectorRoute(route: import('../engine/vector/connectors').ConnectorRoute, radius?: number): void;
   /** Give the selected plain strokes a ready-made width profile. */
   applyWidthProfile(profile: WidthProfile): void;
   /** Change each selected shape's appearance stack (v0.250.0): `edit` gets

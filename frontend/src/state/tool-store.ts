@@ -4,6 +4,7 @@ import { createStore } from 'solid-js/store';
 import type { LiquifyMode } from '../engine/liquify/liquify-renderer';
 import { clampInner, clampPencilSmooth, clampSides, DEFAULT_INNER, DEFAULT_PENCIL_SMOOTH } from '../engine/stroke/shape-tool';
 import type { ShapeKind } from '../engine/stroke/shape-tool';
+import type { ConnectorRoute } from '../engine/vector/connectors';
 import type { SelMode } from '../engine/selection/selection';
 import { recordUiAction } from './recording-store';
 import { syncBrushMemoryOnToolChange } from './brush-store';
@@ -172,6 +173,10 @@ const [state, setState] = createStore<{
   /** Pencil and Blob Brush (v0.252.15): pen pressure sets the width along
    *  the stroke (a width profile). A mouse draws evenly either way. */
   pencilPressure: boolean;
+  /** Shape tool's Connector (v0.254.0): how a new connector runs. */
+  connectorRoute: ConnectorRoute;
+  /** Connector elbow corner radius, document px (0 = square). */
+  connectorRadius: number;
   /** Shape tool: fill the shape with the current colour, under the outline.
    *  Open shapes (a line) have nothing to fill, so it only affects the rest. */
   shapeFill: boolean;
@@ -235,6 +240,8 @@ const [state, setState] = createStore<{
   shapeInner: DEFAULT_INNER,
   pencilSmooth: DEFAULT_PENCIL_SMOOTH,
   pencilPressure: true,
+  connectorRoute: 'elbow',
+  connectorRadius: 0,
   shapeFill: false,
 });
 
@@ -455,6 +462,16 @@ export function togglePenSnap(on?: boolean): void {
 /** Set the shape the Shape tool draws. */
 export function setShapeKind(kind: ShapeKind): void {
   setState('shapeKind', kind);
+}
+
+/** How a new connector runs (and, with connectors selected, how they do). */
+export function setConnectorRoute(route: ConnectorRoute): void {
+  setState('connectorRoute', route);
+}
+
+/** Elbow connectors' corner radius in document px (0..200). */
+export function setConnectorRadius(r: number): void {
+  setState('connectorRadius', Number.isFinite(r) ? Math.min(200, Math.max(0, r)) : 0);
 }
 
 /** Set the regular polygon's vertex count (clamped to 3..12). */

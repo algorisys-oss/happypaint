@@ -3,6 +3,7 @@ import type { PathSpec, PathStrokeStyle, StrokeCap, StrokeJoin } from '../engine
 import { dashFor, type DashPreset } from '../engine/vector/vector-paths';
 import type { BrushSettings } from '../engine/brush/brush-presets';
 import { snapshotBrush } from '../engine/stroke/path-brush';
+import { ARROW_HEAD_KINDS, type ArrowHead, type ArrowHeadKind } from '../engine/vector/arrowheads';
 
 /**
  * vector-style-store — how the Pen draws a new Shape path (the first step of
@@ -24,7 +25,17 @@ export interface VectorStyle {
   join: StrokeJoin;
   dash: DashPreset;
   fillFrom: 'fg' | 'bg';
+  /** Arrowheads on open plain lines (v0.254.0): a kind or 'none'. */
+  startHead: ArrowHeadKind | 'none';
+  endHead: ArrowHeadKind | 'none';
+  /** Head size in percent of the default (4 × the width long), both ends. */
+  headScale: number;
 }
+
+export type HeadChoice = ArrowHeadKind | 'none';
+export const HEAD_CHOICES: readonly HeadChoice[] = ['none', ...ARROW_HEAD_KINDS];
+export const HEAD_SCALE_PCT_MIN = 10;
+export const HEAD_SCALE_PCT_MAX = 1000;
 
 const KEY = 'happypaint:vector-style';
 export const VECTOR_WIDTH_MIN = 0.5;
@@ -37,6 +48,9 @@ export const DEFAULT_VECTOR_STYLE: VectorStyle = {
   join: 'round',
   dash: 'solid',
   fillFrom: 'fg',
+  startHead: 'none',
+  endHead: 'none',
+  headScale: 100,
 };
 
 const oneOf = <T extends string>(v: unknown, all: readonly T[], fallback: T): T =>
@@ -48,6 +62,7 @@ export function parseVectorStyle(raw: string | null): VectorStyle {
   try {
     const o = raw ? (JSON.parse(raw) as Partial<Record<keyof VectorStyle, unknown>>) : {};
     const w = Number(o.width);
+    const hs = Number(o.headScale);
     return {
       stroke: oneOf(o.stroke, ['brush', 'plain'] as const, d.stroke),
       width: Number.isFinite(w) ? Math.min(VECTOR_WIDTH_MAX, Math.max(VECTOR_WIDTH_MIN, w)) : d.width,
@@ -55,6 +70,9 @@ export function parseVectorStyle(raw: string | null): VectorStyle {
       join: oneOf(o.join, ['miter', 'round', 'bevel'] as const, d.join),
       dash: oneOf(o.dash, ['solid', 'dash', 'dot'] as const, d.dash),
       fillFrom: oneOf(o.fillFrom, ['fg', 'bg'] as const, d.fillFrom),
+      startHead: oneOf(o.startHead, HEAD_CHOICES, d.startHead),
+      endHead: oneOf(o.endHead, HEAD_CHOICES, d.endHead),
+      headScale: Number.isFinite(hs) ? Math.min(HEAD_SCALE_PCT_MAX, Math.max(HEAD_SCALE_PCT_MIN, hs)) : d.headScale,
     };
   } catch {
     return { ...d };
@@ -125,7 +143,20 @@ export function strokeForNewPath(
     cap: style.cap,
     join: style.join,
     ...(dash ? { dash } : {}),
+    ...headsFromStyle(style),
   };
+}
+
+/** The stroke's arrowhead fields for the bar's choice (none: no fields). */
+export function headsFromStyle(style: VectorStyle): { startHead?: ArrowHead; endHead?: ArrowHead } {
+  const head = (k: HeadChoice): ArrowHead | undefined =>
+    k === 'none' ? undefined : style.headScale === 100 ? { kind: k } : { kind: k, scale: style.headScale / 100 };
+  const out: { startHead?: ArrowHead; endHead?: ArrowHead } = {};
+  const a = head(style.startHead);
+  const b = head(style.endHead);
+  if (a) out.startHead = a;
+  if (b) out.endHead = b;
+  return out;
 }
 
 export function resetVectorStyleForTests(): void {
@@ -165,6 +196,9 @@ export function styleFromSpec(spec: PathSpec): Partial<VectorStyle> {
     cap: s.cap ?? 'round',
     join: s.join ?? 'round',
     dash: dashPresetOf(s.dash, s.size),
+    startHead: s.startHead?.kind ?? 'none',
+    endHead: s.endHead?.kind ?? 'none',
+    headScale: Math.round(((s.endHead ?? s.startHead)?.scale ?? 1) * 100),
   };
 }
 
@@ -178,17 +212,31 @@ export function restyleSpec(spec: PathSpec, style: VectorStyle): PathSpec {
   const s = spec.stroke;
   if (!s) return spec;
   if (style.stroke === 'brush') {
-    const { kind: _k, cap: _c, join: _j, miterLimit: _m, dash: _d, ...rest } = s;
-    void _k; void _c; void _j; void _m; void _d;
+    const { kind: _k, cap: _c, join: _j, miterLimit: _m, dash: _d, startHead: _h0, endHead: _h1, ...rest } = s;
+    void _k; void _c; void _j; void _m; void _d; void _h0; void _h1;
     return { ...spec, stroke: { ...rest, seed: s.seed ?? Math.floor(Math.random() * 0x7fffffff) } };
   }
   const dash = dashFor(style.dash, style.width);
-  const { dash: _old, ...keep } = s;
+  const { dash: _old, startHead: _h0, endHead: _h1, ...keep } = s;
   void _old;
+  void _h0;
+  void _h1;
   return {
     ...spec,
-    stroke: { ...keep, kind: 'plain', size: style.width, cap: style.cap, join: style.join, ...(dash ? { dash } : {}) },
+    stroke: { ...keep, kind: 'plain', size: style.width, cap: style.cap, join: style.join, ...(dash ? { dash } : {}), ...headsFromStyle(style) },
   };
+}
+
+/** Same content, whatever the key order (restyleSpec rebuilds the stroke in
+ *  its own order, so a plain JSON compare sees a change that is not one). */
+export function sameSpec(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a).filter((k) => (a as Record<string, unknown>)[k] !== undefined);
+  const kb = Object.keys(b).filter((k) => (b as Record<string, unknown>)[k] !== undefined);
+  if (ka.length !== kb.length) return false;
+  return ka.every((k) => sameSpec((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
 /**

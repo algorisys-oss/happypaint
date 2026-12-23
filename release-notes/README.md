@@ -33,6 +33,8 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.254.0](0.254.0.md) — Connectors: lines that join shapes and follow them (straight, elbow, curved)
+- [0.253.13](0.253.13.md) — Arrowheads on vector lines: arrow, triangle, diamond, dot, circle, bar
 - [0.253.12](0.253.12.md) — Close gaps: Fill and ColorDrop no longer leak through small openings in the line
 - [0.253.11](0.253.11.md) — the diagnostic report records freezes and what was running
 - [0.253.10](0.253.10.md) — every Apple Pencil sample on iPad: smooth fast curves on 60 Hz iPads

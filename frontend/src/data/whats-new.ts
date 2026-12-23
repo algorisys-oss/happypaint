@@ -23,6 +23,23 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.254.0',
+    date: '2026-12-24',
+    title: 'Connectors',
+    items: [
+      'Join shapes with connectors: pick Connector in the Shape tool on a vector layer and drag from one shape to another. The line stays attached and follows when either shape moves, scales or turns.',
+      'Straight, Elbow or Curved: an elbow runs across and down, leaving each shape square to its side and going round the shapes in the way, with optional rounded corners. Connectors take the stroke bar’s arrowheads.',
+    ],
+  },
+  {
+    version: '0.253.13',
+    date: '2026-12-24',
+    title: 'Arrowheads',
+    items: [
+      'Put an arrowhead on either end of a vector line: Start and End in the stroke bar offer Arrow, Triangle, Diamond, Dot, Circle and Bar, ⇄ swaps them, and Head sets their size. They grow with the line width, take its colour, and export to SVG and PDF.',
+    ],
+  },
+  {
     version: '0.253.12',
     date: '2026-12-23',
     title: 'Close gaps for Fill and ColorDrop',
