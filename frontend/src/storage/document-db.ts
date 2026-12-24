@@ -14,6 +14,7 @@ import type { PanelSpec } from '../engine/panel/panel-meta';
 import type { StoredOverflow } from '../engine/layer-overflow';
 import { createWriteBarrier } from './write-barrier';
 import { storedBlobBytes } from './stored-size';
+import { idbBytesMode, storedBlobSize, unpackBlobs, withBlobFallback } from './idb-bytes';
 import { openIdb } from './idb-open';
 
 /**
@@ -423,7 +424,7 @@ export async function listDocuments(): Promise<StoredDocMeta[]> {
   const metas = await requestAsPromise(
     db.transaction(META, 'readonly').objectStore(META).getAll() as IDBRequest<StoredDocMeta[]>,
   );
-  return metas.sort((a, b) => b.updatedAt - a.updatedAt);
+  return metas.map(unpackBlobs).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /**
@@ -440,7 +441,7 @@ export async function getDocumentMeta(id: string): Promise<StoredDocMeta | null>
   const meta = await requestAsPromise(
     db.transaction(META, 'readonly').objectStore(META).get(id) as IDBRequest<StoredDocMeta | undefined>,
   );
-  return meta ?? null;
+  return meta ? unpackBlobs(meta) : null;
 }
 
 /** A PSD-born document's original file shell (meta only — no layer reads). */
@@ -450,7 +451,7 @@ export async function getDocumentPsd(id: string): Promise<StoredPsdDoc | null> {
   const meta = await requestAsPromise(
     db.transaction(META, 'readonly').objectStore(META).get(id) as IDBRequest<StoredDocMeta | undefined>,
   );
-  return meta?.psd ?? null;
+  return meta?.psd ? unpackBlobs(meta.psd) : null;
 }
 
 export async function getDocument(
@@ -464,7 +465,7 @@ export async function getDocument(
     requestAsPromise(tx.objectStore(DATA).get(id) as IDBRequest<StoredDocData | undefined>),
   ]);
   if (!meta) return null;
-  return { meta, data: data ?? { id, layers: [] } };
+  return { meta: unpackBlobs(meta), data: data ? unpackBlobs(data) : { id, layers: [] } };
 }
 
 /**
@@ -491,7 +492,30 @@ export function onDocumentWritten(cb: (id: string) => void): () => void {
   return () => writtenListeners.delete(cb);
 }
 
+/**
+ * Write a drawing, as Blobs or — where the browser cannot store Blobs — as
+ * bytes (`idb-bytes.ts`, v0.255.5: Chrome on an iPad failed every autosave).
+ * The values are converted before the transaction opens: it would commit on
+ * the first await inside it.
+ */
 async function writeDocument(meta: StoredDocMeta, data: StoredDocData, expectRev: number | undefined): Promise<number> {
+  return withBlobFallback(async (prep) => {
+    let m = meta;
+    // The stored PSD shell is carried forward inside the transaction; in
+    // bytes mode a shell stored as a Blob must be converted first.
+    // Read directly: this write is itself what `writes.drain` would wait for.
+    if (idbBytesMode() && m.psd === undefined) {
+      const db = await openDb();
+      const prev = await requestAsPromise(
+        db.transaction(META, 'readonly').objectStore(META).get(m.id) as IDBRequest<StoredDocMeta | undefined>,
+      );
+      if (prev?.psd) m = { ...m, psd: unpackBlobs(prev.psd) };
+    }
+    return writeDocumentOnce(await prep(m), await prep(data), expectRev);
+  });
+}
+
+async function writeDocumentOnce(meta: StoredDocMeta, data: StoredDocData, expectRev: number | undefined): Promise<number> {
   const db = await openDb();
   const tx = db.transaction([META, DATA], 'readwrite');
   const metaStore = tx.objectStore(META);
@@ -662,16 +686,22 @@ export async function clearDocumentPsd(id: string): Promise<number> {
  * it takes.
  */
 export async function replaceDocumentPsdShell(id: string, wasSize: number, shell: Blob): Promise<boolean> {
+  return withBlobFallback(async (prep) => replacePsdShellOnce(id, wasSize, await prep(shell)));
+}
+
+async function replacePsdShellOnce(id: string, wasSize: number, shell: Blob): Promise<boolean> {
   const db = await openDb();
   const tx = db.transaction(META, 'readwrite');
   const store = tx.objectStore(META);
   const meta = await requestAsPromise(store.get(id) as IDBRequest<StoredDocMeta | undefined>);
-  const ok = !!meta?.psd && !meta.psd.compact && meta.psd.shell.size === wasSize;
-  if (ok) store.put({ ...meta, psd: { ...meta.psd!, shell, compact: true } });
+  const ok = !!meta?.psd && !meta.psd.compact && storedBlobSize(meta.psd.shell) === wasSize;
+  // The request's error carries the browser's reason (the transaction's is
+  // still null when its error fires) — what withBlobFallback looks for.
+  const req = ok ? store.put({ ...meta, psd: { ...meta.psd!, shell, compact: true } }) : null;
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB psd shell write failed'));
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB psd shell write aborted'));
+    tx.onerror = () => reject(req?.error ?? tx.error ?? new Error('IndexedDB psd shell write failed'));
+    tx.onabort = () => reject(req?.error ?? tx.error ?? new Error('IndexedDB psd shell write aborted'));
   });
   return ok;
 }

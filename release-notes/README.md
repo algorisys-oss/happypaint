@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.255.5](0.255.5.md) — Autosave works where the browser cannot store Blobs (Chrome on iPad, Safari private windows)
 - [0.255.4](0.255.4.md) — Soft Airbrush flow 0.20 (was 0.35)
 - [0.255.3](0.255.3.md) — Soft brushes fade smoothly on 8-bit drawings: full-precision stroke buffer plus a fine dither
 - [0.255.2](0.255.2.md) — Merge Down keeps vector shapes; delete a text with the Text tool; RGBA Oil paints the picked colour

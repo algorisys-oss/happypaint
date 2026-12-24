@@ -1,11 +1,15 @@
 import { createGl, glContextSummary, liveGl, releaseGl } from '../engine/renderer/gl-contexts';
 import { liveStallSummary } from './stall-monitor';
 import { describeStorage, lastStorageReading } from '../storage/storage-health';
+import { idbBytesMode } from '../storage/idb-bytes';
 
 /** Storage as of the last check (after each save). */
 function storageLine(): string {
   const r = lastStorageReading();
-  return r ? `Storage: ${describeStorage(r)} · checked ${new Date(r.at).toISOString()}` : 'Storage: not checked yet this session';
+  const line = r ? `Storage: ${describeStorage(r)} · checked ${new Date(r.at).toISOString()}` : 'Storage: not checked yet this session';
+  // This browser refused Blobs in IndexedDB, so drawings are kept as bytes
+  // (idb-bytes.ts, v0.255.5) — WebKit in private browsing, Chrome on iPad.
+  return idbBytesMode() ? `${line} · drawings stored as bytes (this browser cannot store Blobs)` : line;
 }
 /**
  * diagnostics (v0.241.13) — what a user can paste to us when something goes

@@ -1,5 +1,6 @@
 import type { Recording } from '../engine/recording/recorder';
 import { openIdb } from './idb-open';
+import { unpackBlobs, withBlobFallback } from './idb-bytes';
 
 /**
  * recording-db — IndexedDB persistence for recordings (separate DB so it never
@@ -79,13 +80,18 @@ export async function putRecording(meta: RecordingMeta, recording: Recording): P
 
 /** Persist a full-UI screencast video (kind: 'screen') + its meta. */
 export async function putScreenRecording(meta: RecordingMeta, video: Blob): Promise<void> {
-  const db = await openDb();
-  const tx = db.transaction([META, DATA], 'readwrite');
-  tx.objectStore(META).put(meta);
-  tx.objectStore(DATA).put({ id: meta.id, video } satisfies ScreenData);
-  await new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
+  // Bytes where the browser cannot store Blobs (idb-bytes.ts, v0.255.5).
+  await withBlobFallback(async (prep) => {
+    const v = await prep(video);
+    const db = await openDb();
+    const tx = db.transaction([META, DATA], 'readwrite');
+    tx.objectStore(META).put(meta);
+    const req = tx.objectStore(DATA).put({ id: meta.id, video: v } satisfies ScreenData);
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(req.error ?? tx.error ?? new Error('IndexedDB write failed'));
+      tx.onabort = () => reject(req.error ?? tx.error ?? new Error('IndexedDB write aborted'));
+    });
   });
 }
 
@@ -95,7 +101,7 @@ export async function getScreenVideo(id: string): Promise<Blob | null> {
   const row = await asPromise(
     db.transaction(DATA, 'readonly').objectStore(DATA).get(id) as IDBRequest<ScreenData | undefined>,
   );
-  return row?.video ?? null;
+  return row?.video ? unpackBlobs(row.video) : null;
 }
 
 /** List recordings (lightweight meta), newest first; optionally filtered by doc. */

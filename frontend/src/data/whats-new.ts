@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.255.5',
+    date: '2026-12-24',
+    title: 'Autosave works in Chrome on iPad',
+    items: [
+      'Autosave failed every time in Chrome on an iPad (and in Safari private windows) with “Save failed”, so drawings were not kept. Those browsers cannot store pictures in their usual form; HappyPaint now notices and stores them in a form they accept, at once and from then on.',
+    ],
+  },
+  {
     version: '0.255.4',
     date: '2026-12-24',
     title: 'A lighter Soft Airbrush',
