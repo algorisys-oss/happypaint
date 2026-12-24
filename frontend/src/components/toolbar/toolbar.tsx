@@ -275,6 +275,7 @@ import {
 } from '../../state/tool-store';
 import type { PathSpec } from '../../engine/stroke/bezier-path';
 import type { EyedropperSample, GradientOutput, LiquifyMode } from '../../state/tool-store';
+import { canDeleteText, deleteSelectedText } from '../../state/text-delete-action';
 import { MAX_INNER, MAX_PENCIL_SMOOTH, MAX_SIDES, MIN_INNER, MIN_PENCIL_SMOOTH, MIN_SIDES } from '../../engine/stroke/shape-tool';
 import {
   combosFor,
@@ -2515,6 +2516,21 @@ const Toolbar: Component<{
 
               {/* Select Shape (vector layers): the selection's count, its stroke
                   (the bar restyles every selected shape) and colour actions. */}
+              <Show when={canDeleteText()}>
+                <div class="toolbar__group" role="group" aria-label="Selected text">
+                  <button
+                    class="button button--icon"
+                    data-testid="text-delete"
+                    data-tip="Delete the selected text (Delete / Backspace)"
+                    aria-label="Delete selected text"
+                    // Keep the editor's focus: a blur would commit the text first.
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => deleteSelectedText()}
+                  >
+                    <Trash2 size={ICON_SIZE} />
+                  </button>
+                </div>
+              </Show>
               <Show when={toolState.tool === 'vselect'}>
                 <div class="toolbar__group" role="group" aria-label="Selected shapes">
                   <span class="toolbar__label vector-target" classList={{ 'vector-target--vector': activeIsVector() }} data-testid="vselect-count">

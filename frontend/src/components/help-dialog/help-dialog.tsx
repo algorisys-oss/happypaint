@@ -244,6 +244,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Ctrl/⌘ + Shift + O', 'Create outlines — the selected text (or the whole text layer) becomes vector shapes you can reshape; also Layer ▸ Create outlines and the Text panel'],
       ['Layer menu', '“Convert to paint layer” bakes text to pixels'],
       ['Liquify / adjust / merge', 'Auto-rasterizes the text layer'],
+      ['Delete / trash button', 'With the Text tool and a text selected: removes that text (the layer goes with its last one)'],
       ['Add Google Font', 'Type the family name + paste its fonts.googleapis.com URL → Add'],
       ['Upload font file', 'Use a local .ttf/.otf/.woff/.woff2 (works offline)'],
     ],
@@ -272,6 +273,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
   {
     title: 'Select shape (A) — vector layers',
     rows: [
+      ['Merge down (two vector layers)', 'Keeps every shape editable: the upper layer’s shapes go on top. A layer at less than 100%, another blend mode, a mask or a style merges as pixels instead (a notice says so)'],
       ['Click a shape', 'Select it. A filled shape is picked anywhere inside; an unfilled one on its outline. Click empty canvas to clear'],
       ['Shift + click', 'Add a shape to the selection, or take it out'],
       ['Drag on empty canvas', 'Marquee — selects every shape the box touches (Shift adds them to the selection)'],

@@ -2184,10 +2184,12 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     impasto: { depth: 0.7 },
   },
   {
-    // RGBA Oil — the same colour tip in *baked* mode (`useTipColor`): it paints
-    // the tip's own multi-hue oil colours regardless of the picked colour, the
-    // literal Krita "RGBA" behaviour (recolour afterwards with an HSV adjust).
-    // Chunkier impasto daub with stronger ridges.
+    // RGBA Oil — a colour (RGBA) tip with a chunkier impasto daub and stronger
+    // ridges. It paints the PICKED colour by default (tint mode), keeping the
+    // tip's multi-tone streaks (user decision 2026-12-22, again 2026-12-24:
+    // in baked mode a picked colour did nothing, which read as a bug). Tip
+    // colour On in the toolbar paints the tip's own baked oil colours, the
+    // literal Krita "RGBA" behaviour.
     id: 'rgba-oil',
     name: 'RGBA Oil',
     category: 'Paint',
@@ -2203,7 +2205,6 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tiltStrength: 0.3,
     pressureCurve: 1.0,
     tipId: 'impasto-daub',
-    useTipColor: true,
     paperResponse: 0.25, // thick oil fills the tooth — see `thick-paint`
     dynamics: { rotation: { source: 'angle' } },
     impasto: { depth: 1 }, // palette-knife slab: the deepest relief we build

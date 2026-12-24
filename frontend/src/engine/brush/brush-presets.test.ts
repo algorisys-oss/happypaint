@@ -153,6 +153,14 @@ describe('manga pens', () => {
  * lift-off. The numbers below are the mark's widths through the real size
  * path (`dabDiameterAt`), so a retune that loses that character fails here.
  */
+test('RGBA Oil paints the picked colour by default (user decision 2026-12-22 / 12-24)', () => {
+  // Baked tip colours ignore the picked colour, which read as a bug; Tip
+  // colour On in the toolbar still gives them.
+  const p = BRUSH_PRESETS.find((x) => x.id === 'rgba-oil')!;
+  expect(p.useTipColor ?? false).toBe(false);
+  expect(BRUSH_PRESETS.filter((x) => x.useTipColor).map((x) => x.id)).toEqual([]);
+});
+
 describe('crowquill nib', () => {
   const cq = () => BRUSH_PRESETS.find((p) => p.id === 'crowquill')!;
   const maru = () => BRUSH_PRESETS.find((p) => p.id === 'manga-maru-pen')!;

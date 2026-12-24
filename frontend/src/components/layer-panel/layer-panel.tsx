@@ -1487,12 +1487,7 @@ const LayerMenu: Component = () => {
                   <MenuItem
                     icon={<Merge size={ICON} />}
                     label={node().adjustmentKind ? 'Merge down (bake)' : 'Merge down'}
-                    onSelect={() => {
-                      if (node().texts?.length) flashNotice('Text layer rasterized on merge');
-                      else if (node().paths) flashNotice('Vector layer rasterized on merge');
-                      else if (node().adjustmentKind) flashNotice('Adjustment baked into the layer below');
-                      mergeDown(node().id);
-                    }}
+                    onSelect={() => mergeDown(node().id)}
                   />
                   <MenuItem
                     icon={<Layers size={ICON} />}

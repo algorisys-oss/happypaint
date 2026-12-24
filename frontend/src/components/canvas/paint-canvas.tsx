@@ -5,6 +5,8 @@ import { createStallMonitor, stallDetail } from '../../utils/stall-monitor';
 import { isIdentity as isEachIdentity, transformEach, type TransformEachOptions } from '../../engine/vector/transform-each';
 import { againMap, isIdentityMap, type AgainStep } from '../../engine/vector/transform-again';
 import { SAME_KINDS, selectSame as sameAs } from '../../engine/vector/select-same';
+import { mergeNotice } from '../../engine/vector/merge-vectors';
+import { deleteSelectedText, noteTextEditorOpen, setTextEditorHooks } from '../../state/text-delete-action';
 import { rng as rngFrom } from '../../engine/vector/effects';
 import { dabDiameterAt } from '../../engine/brush/brush-engine';
 import { requireFeature, requireLayerRoom } from '../../state/features';
@@ -1009,6 +1011,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     stopSizeRepeat();
     setTextEdit(null);
   };
+  // The Text tool's trash button and Delete key (state/text-delete-action.ts)
+  // close the editor without committing through this.
+  setTextEditorHooks({ cancel: cancelTextEditor });
+  createEffect(() => noteTextEditorOpen(textEdit() !== null));
+  onCleanup(() => {
+    setTextEditorHooks(null);
+    noteTextEditorOpen(false);
+  });
   const onTextKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -2346,7 +2356,12 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       moveNodesTo: (ids, parentId, index) => engine.moveNodesTo(ids, parentId, index),
       mergeDown: (id) => {
         if (!engine.fillsReady()) return flashNotice(PATTERN_LOADING);
+        // One notice for every way in (Layers menu, main menu, palette,
+        // multi-merge), and for either layer being the object layer.
+        const plan = engine.mergeDownPlan(id);
         engine.mergeDown(id);
+        const note = plan && mergeNotice(plan);
+        if (note) flashNotice(note);
       },
       clearLayer: (id) => {
         finalizeMoveSession?.(); // else an armed Move session blocks the clear
@@ -11844,6 +11859,14 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (e.key === 'Escape' && toolState.tool === 'vselect' && vectorSelection()) {
         clearVectorSelection();
         markDirty();
+        return;
+      }
+      // Text tool with a text box selected: Delete removes that text object,
+      // as it removes shapes in Select Shape (user request 2026-12-24).
+      if ((e.key === 'Delete' || e.key === 'Backspace') && toolState.tool === 'text' && toolState.activeText && !textEdit()
+        && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        if (deleteSelectedText()) markDirty();
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.metaKey && !e.altKey) {

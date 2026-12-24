@@ -7,6 +7,7 @@ import { glStep } from './renderer/gl-trail';
 import { cleanPressure, pressureAt } from './vector/blob-brush';
 import { sanitizeArtboards, scaleArtboards, shiftArtboards, type Artboard } from './artboards';
 import { mergeLibrary, sanitizeSymbolLibrary, type SymbolDef } from './vector/symbol-library';
+import { canMergeAsVectors, mergeVectorSpecs, type MergePlan } from './vector/merge-vectors';
 import { sanitizeSwatches, type GlobalSwatch } from './vector/global-swatches';
 import { geometryOf } from './vector/live-corners';
 import { previewConnectors, settleConnectors } from './vector/connectors';
@@ -9200,6 +9201,20 @@ export class PaintEngine {
     this.layersChanged();
   }
 
+  /** What `mergeDown(id)` would do (for the notice), or null if it would do
+   *  nothing structural. Mirrors mergeDown's own checks. */
+  mergeDownPlan(id: string): MergePlan | null {
+    const loc = this.findNode(id);
+    if (!loc || isGroup(loc.node) || loc.index <= 0) return null;
+    const upper = loc.node;
+    const below = loc.container[loc.index - 1];
+    if (isGroup(below) || isAdjustmentLayer(below)) return null;
+    const vectors = canMergeAsVectors(upper, below);
+    const kind = (l: Layer): 'text' | 'vector' | null => (l.texts?.length ? 'text' : isPathLayer(l) ? 'vector' : null);
+    const rasterizes = vectors ? [] : [kind(upper), kind(below)].filter((k): k is 'text' | 'vector' => k !== null);
+    return { vectors, rasterizes, bakes: !!upper.adjustmentKind };
+  }
+
   /** Merge a paint layer into the paint layer below it (same container). */
   mergeDown(id: string): void {
     if (this.contextLost || this.activeStroke) return;
@@ -9214,6 +9229,12 @@ export class PaintEngine {
     // A pattern fill whose imported image is still decoding would bake as
     // nothing: refuse rather than lose it (the UI says why, `fillsReady`).
     if (upper.adjustmentKind === 'pattern-fill' && !this.adjustRenderer.isPatternReady(upper.adjustmentParams ?? {})) return;
+    // Two plain vector layers merge as shapes (user request 2026-12-24):
+    // nothing is rasterized and every shape stays editable.
+    if (canMergeAsVectors(upper, below)) {
+      this.mergeVectorLayers(id, loc, upper, below);
+      return;
+    }
     // Smart filters are part of how both layers look, and the merge works on
     // raw pixels: bake them first (the rule text and paths already follow),
     // all in one undo step.
@@ -9328,6 +9349,66 @@ export class PaintEngine {
       },
     }, 'Merge down');
     this.layersChanged();
+  }
+
+  /**
+   * Merge Down of a vector layer onto a vector layer, keeping the shapes
+   * (`vector/merge-vectors.ts`): the lower layer gets the upper layer's shapes
+   * on top of its own, groups and clipping masks included, and the upper layer
+   * goes. Type on a path linked to an upper shape is re-pointed at the lower
+   * layer (and at the shape's new id, if it was renamed). One undo step.
+   */
+  private mergeVectorLayers(id: string, loc: { container: LayerNode[]; index: number; parent?: { id: string } | null }, upper: Layer, lower: Layer): void {
+    this.record('mergeDown', { id });
+    const parentId = loc.parent?.id ?? null;
+    const index = loc.index;
+    const lowerBefore = this.pathState(lower);
+    const merged = mergeVectorSpecs(lower, upper);
+    const relinks: { layer: Layer; index: number; before: TextSpec; after: TextSpec }[] = [];
+    const walk = (nodes: LayerNode[]) => {
+      for (const n of nodes) {
+        if (isGroup(n)) walk(n.children);
+        else if (n.texts) {
+          n.texts.forEach((t, i) => {
+            const src = t.onPath?.source;
+            if (!src || src.layer !== upper.id) return;
+            const after: TextSpec = { ...t, onPath: { ...t.onPath!, source: { layer: lower.id, shape: merged.idMap.get(src.shape) ?? src.shape } } };
+            relinks.push({ layer: n, index: i, before: t, after });
+          });
+        }
+      }
+    };
+    walk(this.doc.layers);
+    const apply = () => {
+      lower.paths = clonePaths(merged.paths);
+      lower.vectorTree = clonePaths(merged.tree);
+      this.reconcileVectorTree(lower);
+      for (const r of relinks) r.layer.texts![r.index] = r.after;
+      this.heightRenderer.release(upper.id);
+      destroyLayer(this.gl, upper);
+      this.removeNode(upper.id);
+      this.activeLayerId = lower.id;
+      this.renderPathLayer(lower); // also re-renders the re-pointed texts
+      this.layersChanged();
+      this.contentChanged();
+    };
+    apply();
+    this.history.push({
+      bytes: 512 + JSON.stringify(lowerBefore).length + JSON.stringify(merged.paths).length,
+      undo: () => {
+        lower.paths = lowerBefore.paths ? clonePaths(lowerBefore.paths) : undefined;
+        lower.vectorTree = lowerBefore.tree ? clonePaths(lowerBefore.tree) : undefined;
+        this.reviveLayer(upper, null);
+        this.containerOf(parentId)?.splice(index, 0, upper);
+        for (const r of relinks) r.layer.texts![r.index] = r.before;
+        this.activeLayerId = upper.id;
+        this.renderPathLayer(lower);
+        this.renderPathLayer(upper);
+        this.layersChanged();
+        this.contentChanged();
+      },
+      redo: apply,
+    }, 'Merge down');
   }
 
   /**

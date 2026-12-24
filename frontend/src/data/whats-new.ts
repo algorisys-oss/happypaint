@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.255.2',
+    date: '2026-12-24',
+    title: 'Merge vector layers as shapes; delete a text',
+    items: [
+      'Merge Down of two vector layers keeps every shape editable: the upper layer’s shapes go on top of the lower layer’s, groups included.',
+      'Delete a text with the Text tool: select it and press Delete, or tap the trash button in the toolbar (it works while you type too).',
+      'RGBA Oil paints in the colour you pick; turn on Tip colour for its own baked oil colours.',
+      'A merge that turns a vector or text layer into pixels now always says so.',
+    ],
+  },
+  {
     version: '0.255.1',
     date: '2026-12-24',
     title: 'Crowquill nib',

@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.255.2](0.255.2.md) — Merge Down keeps vector shapes; delete a text with the Text tool; RGBA Oil paints the picked colour
 - [0.255.1](0.255.1.md) — Crowquill nib in the Ink category: hairline under a light hand, swells only when pressed hard
 - [0.255.0](0.255.0.md) — Save opens at once and builds faster on big drawings; desktop waits for the last save before closing; storage kept persistent. Connector labels, line jumps, lanes, glue points and drag-to-reattach; arrowhead offset and flip
 - [0.254.0](0.254.0.md) — Connectors: lines that join shapes and follow them (straight, elbow, curved)
