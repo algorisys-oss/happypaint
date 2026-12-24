@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.255.1',
+    date: '2026-12-24',
+    title: 'Crowquill nib',
+    items: [
+      'A new Crowquill brush in the Ink category: a fine flexible dip nib that stays a hairline under a light hand and swells only when you press hard, with a sharp lift-off.',
+      'Fast strokes thin a little, the way a nib skates over paper; crossing your own line stays solid black.',
+    ],
+  },
+  {
     version: '0.255.0',
     date: '2026-12-24',
     title: 'Faster Save for big drawings; connector labels, line jumps and arrowhead options',

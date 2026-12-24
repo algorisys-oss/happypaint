@@ -1599,6 +1599,36 @@ export const BRUSH_PRESETS: BrushPreset[] = [
 
   // ── Comics & illustration kit ──
   {
+    // Crowquill (user request 2026-12-24): a fine, very flexible dip nib. Its
+    // character is how hard you must press before it opens up: a firm curve
+    // (2.8), so a light hand stays a hairline and only a hard press swells the
+    // line. Size pressure 0.8 keeps the hairline at 20% of the size (2 px): at
+    // 1.35 px a hard dab covers less than a pixel and the line reads grey. At
+    // size 10, after the default pen curve: raw pressure 0.1 → 2.1 px,
+    // 0.3 → 2.8 px, 0.6 → 4.9 px, 0.9 → 8.5 px, 1 → 10 px. A wider range than
+    // the Maru pen (curve 1.5) and firmer. Fast
+    // strokes thin a little (speedSize), as a nib skating over paper does.
+    // A short entry and a sharp lift-off. Opaque, no build-up: ink.
+    id: 'crowquill',
+    name: 'Crowquill',
+    category: 'Ink',
+    size: 10,
+    spacing: 0.04,
+    hardness: 1,
+    flow: 1,
+    opacity: 1,
+    sizePressure: 0.8,
+    flowPressure: 0,
+    speedSize: 0.2,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 2.8,
+    tipId: 'round',
+    paperResponse: 0,
+    taper: { entry: 5, exit: 22 },
+  },
+  {
     // The workhorse comic inker: crisp opaque line, strong pressure→size, and
     // entry/exit taper for confident tapering strokes (the G-pen feel).
     id: 'comic-inker',

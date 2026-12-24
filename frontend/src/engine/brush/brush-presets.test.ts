@@ -11,6 +11,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BRUSH_TIPS } from './brush-tips';
+import { dabDiameterAt } from './brush-engine';
 
 /**
  * Library invariants for the preset table.
@@ -142,6 +143,49 @@ describe('manga pens', () => {
     expect(byId('manga-tone-fade').wash).toBe(false);
     expect(byId('manga-tone-fade').flowPressure).toBeGreaterThan(0.5);
     expect(byId('manga-tone-fade').hardness).toBeLessThan(0.5);
+  });
+});
+
+/**
+ * Crowquill nib (user request 2026-12-24, "Crowquill nib preset in the Inking
+ * section"). A real crowquill is a fine, very flexible steel nib: a hairline
+ * under a light hand that only opens up when pressed hard, with a sharp
+ * lift-off. The numbers below are the mark's widths through the real size
+ * path (`dabDiameterAt`), so a retune that loses that character fails here.
+ */
+describe('crowquill nib', () => {
+  const cq = () => BRUSH_PRESETS.find((p) => p.id === 'crowquill')!;
+  const maru = () => BRUSH_PRESETS.find((p) => p.id === 'manga-maru-pen')!;
+
+  test('is an Ink preset with a round tip that does not build up on itself', () => {
+    expect(cq()).toBeDefined();
+    expect(cq().name).toBe('Crowquill');
+    expect(cq().category).toBe('Ink');
+    expect(cq().tipId).toBe('round');
+    expect(cq().wash).toBe(false);
+    expect(cq().hardness).toBe(1);
+    expect(cq().flowPressure).toBe(0);
+  });
+
+  test('a light touch is a hairline; only a hard press swells', () => {
+    const w = (p: number) => dabDiameterAt(cq(), p);
+    const full = w(1);
+    expect(w(0.25) / full).toBeLessThan(0.25);
+    expect(w(0.5) / full).toBeLessThan(0.35);
+    // The hairline stays at least 2 px: thinner, a hard dab covers less than a
+    // pixel and the line reads grey (alpha 132 of 255 at 1.35 px, browser test).
+    expect(w(0)).toBeGreaterThanOrEqual(2 - 1e-9);
+    expect(w(0.8) / full).toBeGreaterThan(0.5);
+    // Firmer than the Maru pen at mid pressure, and a wider range overall.
+    expect(cq().pressureCurve).toBeGreaterThan(maru().pressureCurve);
+    expect(w(1) / w(0.25)).toBeGreaterThan(dabDiameterAt(maru(), 1) / dabDiameterAt(maru(), 0.25));
+  });
+
+  test('fast strokes thin a little; the exit taper is sharper than the entry', () => {
+    expect(cq().speedSize ?? 0).toBeGreaterThan(0);
+    expect(cq().speedSize ?? 0).toBeLessThanOrEqual(0.3);
+    expect(cq().taper).toBeDefined();
+    expect(cq().taper!.exit).toBeGreaterThan(cq().taper!.entry);
   });
 });
 

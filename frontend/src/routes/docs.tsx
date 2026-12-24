@@ -678,7 +678,13 @@ const Docs: Component = () => {
           <p class="docs__note">
             Presets are organised into categories — Sketching, Ink, Manga, Marker,
             Paint, Watercolor, Airbrush, Charcoal &amp; Chalk, Texture &amp; FX,
-            Effects — each tuned for a different natural-media feel. The{' '}
+            Effects — each tuned for a different natural-media feel. In{' '}
+            <strong>Ink</strong>, the <strong>Crowquill</strong> is a fine,
+            very flexible dip nib: it stays a hairline under a light hand and
+            swells only when you press hard, thins a little on fast strokes,
+            and lifts off to a sharp point — good for hatching, hair and
+            lively contour lines. With a mouse, draw slowly for a thicker line.
+            The{' '}
             <strong>Manga</strong> category is the Clip Studio nib lineup:{' '}
             <strong>G-pen</strong> (the workhorse — whips from hairline to bold,
             and opens up under a light touch), <strong>Maru Pen</strong> (the

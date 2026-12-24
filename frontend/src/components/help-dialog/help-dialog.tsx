@@ -345,6 +345,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['Manga brushes', 'A Manga category in the brush library: G-pen, Maru (mapping) pen, Millipen, Tone Scraper, Tone Fade'],
       ['G-pen / Maru pen', 'Pressure-flared inking nibs — the G-pen swells hard, the Maru pen stays fine'],
+      ['Crowquill (Ink)', 'A fine flexible dip nib: a hairline under a light hand that swells only when you press hard, with a sharp lift-off'],
       ['Millipen', 'A technical fineliner: deliberately uniform, so a frame or a ruled line does not thin under a light hand'],
       ['Screentone', 'Layers panel → Add adjustment layer → Screentone. A recipe, not pixels: it re-screens at whatever you export'],
       ['Tone settings', 'LPI (lines per inch, as tone sheets are sold) · Density · Angle · shape: Dot, Line, Cross or Sand'],
