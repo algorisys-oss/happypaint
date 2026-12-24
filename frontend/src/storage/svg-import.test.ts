@@ -217,3 +217,15 @@ describe('fill-rule', () => {
     expect(specsFromStyle(sq, child, 1)[0].fillRule).toBeUndefined();
   });
 });
+
+describe('markers (v0.255.0)', () => {
+  test('marker-start / marker-end ids inherit; the shorthand sets both; none clears', () => {
+    const parent = resolveStyle(g({ marker: 'url(#m1)' }), INITIAL_STYLE);
+    expect([parent.markerStart, parent.markerEnd]).toEqual(['m1', 'm1']);
+    const child = resolveStyle(g({ style: 'marker-start: none; marker-end: url("#m2")' }), parent);
+    expect(child.markerStart).toBeUndefined();
+    expect(child.markerEnd).toBe('m2');
+    const plain = resolveStyle(g({}), child);
+    expect(plain.markerEnd).toBe('m2');
+  });
+});

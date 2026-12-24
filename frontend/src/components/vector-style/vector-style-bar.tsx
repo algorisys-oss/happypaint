@@ -1,6 +1,7 @@
-import { type Component, For, Show } from 'solid-js';
+import { type Component, createSignal, For, Show } from 'solid-js';
 import {
   HEAD_CHOICES,
+  HEAD_OFFSET_PX_MAX,
   HEAD_SCALE_PCT_MAX,
   HEAD_SCALE_PCT_MIN,
   setVectorStyle,
@@ -55,6 +56,66 @@ const VectorStyleBar: Component<{
     input.value = String(vectorStyle.headScale);
   };
   const anyHead = () => vectorStyle.startHead !== 'none' || vectorStyle.endHead !== 'none';
+  // The Arrowhead options (v0.255.0): each end's size, offset and turn.
+  const [headOpts, setHeadOpts] = createSignal(false);
+  type End = 'start' | 'end';
+  const scaleKey = (e: End) => (e === 'start' ? 'startScale' : 'endScale') as 'startScale' | 'endScale';
+  const offsetKey = (e: End) => (e === 'start' ? 'startOffset' : 'endOffset') as 'startOffset' | 'endOffset';
+  const flipKey = (e: End) => (e === 'start' ? 'startFlip' : 'endFlip') as 'startFlip' | 'endFlip';
+  const commitNum = (input: HTMLInputElement, key: 'startScale' | 'endScale' | 'startOffset' | 'endOffset', suffix: string) => {
+    const v = evaluateNumericExpression(input.value.replace(/(%|px)$/, ''), vectorStyle[key]);
+    if (v !== null) setVectorStyle({ [key]: v });
+    input.value = `${vectorStyle[key]}${suffix}`;
+  };
+  const numField = (key: 'startScale' | 'endScale' | 'startOffset' | 'endOffset', suffix: string, label: string, testid: string) => (
+    <input
+      class="toolbar__value toolbar__value--edit vector-style__width"
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
+      spellcheck={false}
+      data-testid={testid}
+      aria-label={label}
+      value={`${vectorStyle[key]}${suffix}`}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') commitNum(e.currentTarget, key, suffix);
+        else if (e.key === 'Escape') {
+          e.currentTarget.value = `${vectorStyle[key]}${suffix}`;
+          e.currentTarget.blur();
+        }
+      }}
+      onChange={(e) => commitNum(e.currentTarget, key, suffix)}
+    />
+  );
+  const endOptions = (e: End) => {
+    const kind = () => (e === 'start' ? vectorStyle.startHead : vectorStyle.endHead);
+    return (
+      <Show when={kind() !== 'none'}>
+        <span class="vector-style__head-end" data-testid={`vector-head-options-${e}`}>
+          <span class="vector-style__head-label">{e === 'start' ? 'Start' : 'End'}</span>
+          <label class="toolbar__control" data-tip={`This end's head size, in percent (${HEAD_SCALE_PCT_MIN}–${HEAD_SCALE_PCT_MAX}%)`}>
+            Size
+            {numField(scaleKey(e), '%', `${e === 'start' ? 'Start' : 'End'} arrowhead size, in percent`, `vector-head-${e}-scale`)}
+          </label>
+          <label class="toolbar__control" data-tip={`Move the head along the line, in pixels: + out past the end (a gap), − back over the line (±${HEAD_OFFSET_PX_MAX})`}>
+            Offset
+            {numField(offsetKey(e), 'px', `${e === 'start' ? 'Start' : 'End'} arrowhead offset, in pixels`, `vector-head-${e}-offset`)}
+          </label>
+          <label class="toolbar__control" data-tip="Turn the head round so it points back into the line (Arrow and Triangle)">
+            <input
+              type="checkbox"
+              data-testid={`vector-head-${e}-flip`}
+              checked={vectorStyle[flipKey(e)]}
+              disabled={kind() !== 'arrow' && kind() !== 'triangle'}
+              onChange={(ev) => setVectorStyle({ [flipKey(e)]: ev.currentTarget.checked })}
+            />
+            Flip
+          </label>
+        </span>
+      </Show>
+    );
+  };
 
   return (
     <div class="toolbar__group vector-style" role="group" aria-label="Stroke and fill style">
@@ -182,6 +243,21 @@ const VectorStyleBar: Component<{
                 onChange={(e) => commitHeadScale(e.currentTarget)}
               />
             </label>
+            <button
+              class="button vector-style__swap"
+              classList={{ 'is-active': headOpts() }}
+              data-testid="vector-head-options"
+              data-tip="Arrowhead options: each end's size, offset along the line, and flip"
+              aria-label="Arrowhead options"
+              aria-expanded={headOpts()}
+              onClick={() => setHeadOpts(!headOpts())}
+            >
+              ···
+            </button>
+            <Show when={headOpts()}>
+              {endOptions('start')}
+              {endOptions('end')}
+            </Show>
           </Show>
         </Show>
       </Show>

@@ -6,6 +6,7 @@ import MoveDown from 'lucide-solid/icons/move-down';
 import { widthModeLayer } from '../../state/vector-selection-store';
 import { WIDTH_PROFILES, type WidthProfile } from '../../engine/vector/stroke-width';
 import { cutModeLayer, gradientEditTarget, liveVectorSelection, nodeEditTarget, selectedAnchors, shapeBuilderLayer, vectorSelectionActions } from '../../state/vector-selection-store';
+import { LABEL_SIZE_DEFAULT, LABEL_SIZE_MAX, LABEL_SIZE_MIN } from '../../state/connector-label-action';
 import ShapesIcon from 'lucide-solid/icons/shapes';
 import { fillKindOf, type FillKind } from '../../engine/vector/gradient';
 import SplinePointer from 'lucide-solid/icons/spline-pointer';
@@ -2647,6 +2648,62 @@ const Toolbar: Component<{
                           <option value="elbow">Elbow</option>
                           <option value="curved">Curved</option>
                         </select>
+                        <Show when={c().connector!.route !== 'curved'}>
+                          <label class="toolbar__control" data-tip="Line jumps: a small arc where the selected connectors cross a connector below them">
+                            <input
+                              type="checkbox"
+                              data-testid="vselect-connector-jumps"
+                              checked={!!c().connector!.jumps}
+                              onChange={(e) => vectorSelectionActions()?.setConnectorJumps(e.currentTarget.checked)}
+                            />
+                            Jumps
+                          </label>
+                        </Show>
+                        <label class="toolbar__control" data-tip="The connector's label: Enter to set it, empty to remove it. Drag the label to slide it along the line">
+                          Label
+                          <input
+                            class="toolbar__value toolbar__value--edit vselect-connector-label"
+                            type="text"
+                            autocomplete="off"
+                            spellcheck={false}
+                            maxLength={200}
+                            data-testid="vselect-connector-label"
+                            aria-label="Connector label"
+                            value={c().connector!.label?.text ?? ''}
+                            onKeyDown={(e) => {
+                              e.stopPropagation(); // letters are tool shortcuts on the canvas
+                              if (e.key === 'Escape') {
+                                e.currentTarget.value = c().connector!.label?.text ?? '';
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            onChange={(e) => {
+                              if (e.currentTarget.value.trim() !== (c().connector!.label?.text ?? ''))
+                                vectorSelectionActions()?.setConnectorLabel(e.currentTarget.value, c().connector!.label?.size ?? LABEL_SIZE_DEFAULT);
+                            }}
+                          />
+                        </label>
+                        <Show when={c().connector!.label}>
+                          {(lb) => (
+                            <label class="toolbar__control" data-tip={`Label size, in pixels (${LABEL_SIZE_MIN}–${LABEL_SIZE_MAX})`}>
+                              Size
+                              <input
+                                class="toolbar__value toolbar__value--edit"
+                                type="number"
+                                min={LABEL_SIZE_MIN}
+                                max={LABEL_SIZE_MAX}
+                                step="1"
+                                value={Math.round(lb().size * 10) / 10}
+                                aria-label="Connector label size"
+                                data-testid="vselect-connector-label-size"
+                                onChange={(e) => {
+                                  const n = Number(e.currentTarget.value);
+                                  if (Number.isFinite(n) && n > 0) vectorSelectionActions()?.setConnectorLabel(lb().text, n);
+                                }}
+                              />
+                            </label>
+                          )}
+                        </Show>
                         <Show when={c().connector!.route === 'elbow'}>
                           <label class="toolbar__control" data-tip="Corner radius of the selected elbow connectors, in pixels (0 = square)">
                             Radius

@@ -31,14 +31,24 @@ export type ArrowHeadKind = 'arrow' | 'triangle' | 'diamond' | 'dot' | 'circle' 
 
 export const ARROW_HEAD_KINDS: readonly ArrowHeadKind[] = ['arrow', 'triangle', 'diamond', 'dot', 'circle', 'bar'];
 
-/** One end's head. `scale` 1 = 100 % (absent = 1). */
+/**
+ * One end's head. `scale` 1 = 100 % (absent = 1). `offset` (v0.255.0, px,
+ * absent = 0) moves the head along the line: positive pushes it out past the
+ * line's end, leaving a gap; negative pulls it back over the line. `flip`
+ * (v0.255.0) turns an Arrow or Triangle round, so it points back into the
+ * line (TraceDraw's Mirror horizontally); the other kinds look the same
+ * either way.
+ */
 export interface ArrowHead {
   kind: ArrowHeadKind;
   scale?: number;
+  offset?: number;
+  flip?: boolean;
 }
 
 export const HEAD_SCALE_MIN = 0.1;
 export const HEAD_SCALE_MAX = 10;
+export const HEAD_OFFSET_MAX = 1000;
 
 function validHead(h: ArrowHead | undefined): h is ArrowHead {
   return !!h && ARROW_HEAD_KINDS.includes(h.kind);
@@ -54,6 +64,16 @@ function headScale(h: ArrowHead): number {
   return typeof k === 'number' && Number.isFinite(k) ? Math.min(HEAD_SCALE_MAX, Math.max(HEAD_SCALE_MIN, k)) : 1;
 }
 
+export function headOffset(h: ArrowHead): number {
+  const o = h.offset;
+  return typeof o === 'number' && Number.isFinite(o) ? Math.min(HEAD_OFFSET_MAX, Math.max(-HEAD_OFFSET_MAX, o)) : 0;
+}
+
+/** Does flipping change this kind? (Only the pointed ones.) */
+export function flips(kind: ArrowHeadKind): boolean {
+  return kind === 'arrow' || kind === 'triangle';
+}
+
 /** One unit of a head: the stroke width (at least 2 px) times the scale. */
 function unitOf(s: PathStrokeStyle, h: ArrowHead): number {
   return Math.max(2, s.size) * headScale(h);
@@ -63,7 +83,7 @@ function unitOf(s: PathStrokeStyle, h: ArrowHead): number {
 export function headReach(s: PathStrokeStyle): number {
   if (!hasHeads(s)) return 0;
   let r = 0;
-  for (const h of [s.startHead, s.endHead]) if (validHead(h)) r = Math.max(r, 4.3 * unitOf(s, h) + s.size);
+  for (const h of [s.startHead, s.endHead]) if (validHead(h)) r = Math.max(r, 4.3 * unitOf(s, h) + s.size + Math.max(0, headOffset(h)));
   return r;
 }
 
@@ -137,6 +157,24 @@ export function headShape(kind: ArrowHeadKind, w: number, u: number): { subpaths
       };
     }
   }
+}
+
+/**
+ * The head turned round within the same length (x → −L − x), pointing back
+ * into the line; the line then runs up to the head's back edge, at the end,
+ * less half its width so a round cap stops there.
+ */
+export function flippedShape(kind: ArrowHeadKind, w: number, u: number): { subpaths: Subpath[]; trim: number } {
+  const base = headShape(kind, w, u);
+  if (!flips(kind)) return base;
+  const L = 4 * u;
+  return {
+    subpaths: base.subpaths.map((sp) => ({
+      closed: sp.closed,
+      anchors: sp.anchors.map((a) => ({ ...a, x: -L - a.x })).reverse(),
+    })),
+    trim: Math.min(w / 2, L),
+  };
 }
 
 // ── Lengths and cuts along a subpath ──
@@ -377,15 +415,20 @@ export function headGeometry(subpaths: readonly Subpath[], s: PathStrokeStyle): 
     ] as const) {
       if (!h) continue;
       const u = unitOf(s, h);
-      const shape = headShape(h.kind, s.size, u);
+      const shape = h.flip ? flippedShape(h.kind, s.size, u) : headShape(h.kind, s.size, u);
+      const off = headOffset(h);
       const A = sub.anchors;
-      const tip = atEnd ? { x: A[A.length - 1].x, y: A[A.length - 1].y } : { x: A[0].x, y: A[0].y };
+      const end = atEnd ? { x: A[A.length - 1].x, y: A[A.length - 1].y } : { x: A[0].x, y: A[0].y };
       // On a line shorter than two heads, aim along what there is.
-      const dir = endDirection(segs, tip, Math.min(4 * u, total / 2), atEnd);
+      const dir = endDirection(segs, end, Math.min(4 * u, total / 2), atEnd);
       if (!dir) continue;
+      // The offset moves the tip along the end's direction; the line is cut
+      // back by what of the head still covers it.
+      const tip = { x: end.x + dir.x * off, y: end.y + dir.y * off };
       for (const hs of shape.subpaths) heads.push(placeSubpath(hs, tip, dir));
-      if (atEnd) d1 = shape.trim;
-      else d0 = shape.trim;
+      const trim = Math.max(0, shape.trim - off);
+      if (atEnd) d1 = trim;
+      else d0 = trim;
     }
     const cut = trimSubpath(sub, d0, d1);
     if (cut) lines.push(cut);

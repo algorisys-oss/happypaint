@@ -1,5 +1,6 @@
 import { glContextSummary, glOf, releaseGlOf, releasedOnPurpose } from '../../engine/renderer/gl-contexts';
 import { logHealth, lossDetail } from '../../utils/diagnostics';
+import { checkStorage, describeStorage, requestPersistentStorage, warningOnce } from '../../storage/storage-health';
 import { createStallMonitor, stallDetail } from '../../utils/stall-monitor';
 import { isIdentity as isEachIdentity, transformEach, type TransformEachOptions } from '../../engine/vector/transform-each';
 import { againMap, isIdentityMap, type AgainStep } from '../../engine/vector/transform-again';
@@ -18,7 +19,7 @@ import { fillForNewPath, loadVectorStyle, recolorSpec, registerStyleEditor, rest
 import { shapeToSubpath } from '../../engine/vector/shape-paths';
 import { drawVectorSpecs, type VectorContext } from '../../engine/vector/vector-paths';
 import { hitTestSpecs, nextSelection, nodeAt, type NodeHit } from '../../engine/vector/hit-test';
-import { attachPoints, closestPair, endPoint, isConnector, nearestAttach, nearestTo, routeSubpath, type ConnectorEnd } from '../../engine/vector/connectors';
+import { attachPoints, closestPair, endPoint, isConnector, lanesUnder, nearestAttach, nearestTo, routeSubpath, toggleGlue, type ConnectorEnd } from '../../engine/vector/connectors';
 import { expandToInstances, instanceMaster, instanceParts, makeSymbol, placeInstance, redefineSymbol, reinstance, soleInstance, unlinked } from '../../engine/vector/symbols';
 import { deleteSymbol, libraryMaster, nextSymbolName, renameSymbol, symbolEntries, upsertSymbol } from '../../engine/vector/symbol-library';
 import { adoptSymbols, registerSymbolLibrarySetter, setSymbolLibraryView } from '../../state/symbol-store';
@@ -49,6 +50,7 @@ import type { WidthPoint } from '../../engine/vector/stroke-width';
 import { useNavigate } from '@solidjs/router';
 import { hexToRgb01, type Rgb, rgbToLinear } from '../../engine/color/color';
 import type { TextSpec } from '../../engine/text/text-renderer';
+import { setConnectorLabel } from '../../state/connector-label-action';
 import type { DocTransform, InitialNode, LayerMeta, SmudgeDab } from '../../engine/paint-engine';
 import { docTransformAffine, EnginePixelsUnavailableError, EngineSaveStaleError, PaintEngine } from '../../engine/paint-engine';
 import type { ColorDepth, ColorSpace } from '../../engine/renderer/gl-utils';
@@ -2978,6 +2980,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     });
     onCleanup(() => stalls.stop());
 
+    // After a save: keep the storage from being cleared when the disk runs
+    // low, and say when it is filling up (storage/storage-health.ts).
+    const noteStorage = async () => {
+      await requestPersistentStorage();
+      const r = await checkStorage();
+      const w = r && warningOnce(r);
+      if (w) flashNotice(w, 10000);
+    };
+
     const runSave = async () => {
       if (saving || conflicted) return;
       if (replayActive || replayState.exporting) {
@@ -3061,6 +3072,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         setSaveStatus(unsaved ? 'dirty' : 'saved');
         saveFailures = 0;
         wrote = true;
+        void noteStorage();
       } catch (err) {
         // The engine refusing to serialize is not a save failure — it is the
         // engine telling us the pixels are gone. Retrying would only produce
@@ -3100,10 +3112,17 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // Write the next attempt from freshly encoded tiles, not the files
         // read back from storage at open: re-writing those failed on every
         // autosave of one iPad drawing after a crash (v0.253.6).
-        engine.forgetSaveCache();
-        logHealth('save-failed', `autosave: ${msg} · next save re-encodes every tile`);
+        // Not for a full disk: encoding again cannot make room, and on a big
+        // 16-bit drawing it repeated minutes of work on every retry.
+        const full = /quota/i.test(msg);
+        if (!full) engine.forgetSaveCache();
+        logHealth('save-failed', `autosave: ${msg}${full ? ' · storage full' : ' · next save re-encodes every tile'}`);
         if (/quota/i.test(msg)) {
-          flashNotice('Save failed — browser storage is full. Delete old documents or free disk space.');
+          const r = await checkStorage();
+          flashNotice(
+            `Save failed — browser storage is full${r ? ` (${describeStorage(r)})` : ''}. Save to a file (File ▸ Save), then delete drawings you no longer need or free disk space.`,
+            12000,
+          );
         }
         setSaveStatus('error');
         if (++saveFailures <= 3 && saveTimer === null && !disposing) {
@@ -3237,6 +3256,44 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     onCleanup(() => window.removeEventListener('beforeunload', onBeforeUnload));
+
+    // The desktop app: closing its window does not wait on beforeunload, so a
+    // save still running (minutes on a big 16-bit drawing) was cut off and the
+    // layers it had not reached were lost (artist report 2026-12-24). With a
+    // close-requested listener Tauri waits for it: finish the save, then let
+    // the window close; if the save fails, keep the window open.
+    type CloseEvent = { preventDefault(): void };
+    const desktopWindow = (globalThis as {
+      __TAURI__?: { window?: { getCurrentWindow?: () => { onCloseRequested?(h: (e: CloseEvent) => Promise<void>): Promise<() => void> } } };
+    }).__TAURI__?.window?.getCurrentWindow?.();
+    if (desktopWindow?.onCloseRequested) {
+      let offClose: (() => void) | undefined;
+      let closed = false;
+      onCleanup(() => {
+        closed = true;
+        offClose?.();
+      });
+      void desktopWindow
+        .onCloseRequested(async (e) => {
+          if (left || replayActive || replayState.exporting) return;
+          if (!unsaved && !saving && saveTimer === null) return;
+          flashNotice('Saving your drawing before closing…', 600000);
+          if (saveTimer !== null) {
+            clearTimeout(saveTimer);
+            saveTimer = null;
+          }
+          await saveQueue.settled();
+          if (unsaved) await doSave();
+          if (documentState.saveStatus !== 'saved') {
+            e.preventDefault();
+            flashNotice("Couldn't save the drawing, so the window stays open — try File ▸ Save, then close.", 10000);
+          }
+        })
+        .then(
+          (off) => (closed ? off() : (offClose = off)),
+          (err) => console.warn('[window] close guard unavailable:', err),
+        );
+    }
 
     /**
      * This document's name, as of the last moment the global store was still
@@ -4814,7 +4871,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     const connectorHit = (layerId: string, p: Pt, not = -1): ConnHit | null => {
       const paths = findLayerMeta(layerId)?.paths ?? [];
       const reach = 12 / viewportState.scale;
-      const pickable = paths.map((sp, i) => (i === not || isConnector(sp) || sp.hidden || sp.locked ? { ...sp, subpaths: [] } : sp));
+      const pickable = paths.map((sp, i) => (i === not || isConnector(sp) || sp.labelFor || sp.hidden || sp.locked ? { ...sp, subpaths: [] } : sp));
       // An attach point within reach wins: it is what the pointer aims at.
       let best: ConnHit | null = null;
       let bd = reach;
@@ -4852,7 +4909,11 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       const paths = findLayerMeta(d.layerId)?.paths ?? [];
       const own = new Set([A?.spec.id, B?.spec.id].filter((x): x is string => !!x));
       const route = toolState.connectorRoute;
-      const sub = routeSubpath(route, pa?.p ?? d.origin, pb?.p ?? d.last, pa?.n ?? null, pb?.n ?? null, { all: paths, own, radius: toolState.connectorRadius });
+      const p0 = pa?.p ?? d.origin;
+      const p1 = pb?.p ?? d.last;
+      // A new connector goes on top: it keeps off every connector's lanes.
+      const lanes = route === 'elbow' ? lanesUnder(paths, p0, p1) : [];
+      const sub = routeSubpath(route, p0, p1, pa?.n ?? null, pb?.n ?? null, { all: paths, own, radius: toolState.connectorRadius, lanes });
       const spec = vectorPathSpec(sub, false);
       if (spec.stroke && spec.stroke.kind !== 'plain' && !ids) spec.stroke = { ...spec.stroke, kind: 'plain', cap: 'round', join: 'round' };
       spec.connector = {
@@ -4883,10 +4944,35 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         ...(fill ? { fill } : {}),
       };
     };
+    /** The topmost shape whose outline (or glue point) is under `p` on the
+     *  active vector layer, for an Alt-click glue point (v0.255.0); -1: none. */
+    const glueTargetAt = (p: Pt, layerId = activeVector()?.id): number => {
+      const paths = layerId ? findLayerMeta(layerId)?.paths ?? [] : [];
+      const r = 8 / viewportState.scale;
+      for (let i = paths.length - 1; i >= 0; i--) {
+        const sp = paths[i];
+        if (isConnector(sp) || sp.labelFor || sp.hidden || sp.locked) continue;
+        if (toggleGlue(sp, p, r)) return i;
+      }
+      return -1;
+    };
     const startVectorShapeDrag = (e: PointerEvent, layerId: string) => {
       if (!requireFeature('vector-shapes')) return;
       let origin = toDocRaw(e.clientX, e.clientY);
       if (toolState.shapeKind === 'connector') {
+        const gi = e.altKey ? glueTargetAt(origin, layerId) : -1;
+        if (gi >= 0) {
+          // Alt-click (v0.255.0): a glue point on the outline under the
+          // pointer, or off again on one the shape has. One undo step.
+          const sp = findLayerMeta(layerId)!.paths![gi];
+          const out = toggleGlue(structuredClone(unwrap(sp)), origin, 8 / viewportState.scale);
+          if (out) {
+            updatePathObject(layerId, gi, out);
+            flashNotice((out.glue?.length ?? 0) > (sp.glue?.length ?? 0) ? 'Glue point added — connector ends can attach there' : 'Glue point removed', 2000);
+            markDirty();
+          }
+          return;
+        }
         // A connector: from the shape under the press (or a free point).
         const from = connectorHit(layerId, origin);
         vecShapeDrag = { layerId, origin, last: { ...origin }, constrain: false, fromCenter: false, shape: null, conn: { from, to: null } };
@@ -5081,7 +5167,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           ctx.lineTo(q.x, q.y + r);
           ctx.lineTo(q.x - r, q.y);
           ctx.closePath();
-          ctx.fillStyle = on ? '#2f7bf6' : 'rgba(255, 255, 255, 0.9)';
+          // A glue point the user added (v0.255.0) shows amber.
+          ctx.fillStyle = on ? '#2f7bf6' : ap.glue ? '#f2a33a' : 'rgba(255, 255, 255, 0.9)';
           ctx.fill();
           ctx.lineWidth = 1.25;
           ctx.strokeStyle = '#2f7bf6';
@@ -6257,7 +6344,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     registerStyleEditor((style, patch) => {
       // Only stroke settings restyle; Fill FG / BG just picks a swatch for
       // Recolour and Fill, and must not push an empty undo step.
-      const strokeKeys = ['stroke', 'width', 'cap', 'join', 'dash', 'startHead', 'endHead', 'headScale'] as const;
+      const strokeKeys = ['stroke', 'width', 'cap', 'join', 'dash', 'startHead', 'endHead', 'headScale', 'startScale', 'endScale', 'startOffset', 'endOffset', 'startFlip', 'endFlip'] as const;
       if (toolState.tool === 'vselect' && strokeKeys.some((k) => k in patch)) {
         // Only shapes the restyle changes: a field committed twice (Enter,
         // then its change event) must not push an empty undo step.
@@ -6889,6 +6976,23 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }
           return sameSpec(c, spec.connector) ? spec : { ...spec, connector: c };
         });
+      },
+      setConnectorJumps: (on) => {
+        editVSelectionAt(selectedNow(), (spec) => {
+          if (!isConnector(spec) || !!spec.connector!.jumps === on) return spec;
+          const c = { ...spec.connector! };
+          if (on) c.jumps = true;
+          else delete c.jumps;
+          return { ...spec, connector: c };
+        });
+      },
+      setConnectorLabel: (text, size) => {
+        const v = activeVector();
+        if (!v || findLayerMeta(v.id)?.locked) return;
+        const conn = selectedNow()
+          .map((i) => v.paths[i])
+          .find((p) => p && isConnector(p) && p.id);
+        if (conn?.id) void setConnectorLabel(v.id, conn.id, text, size).then((ok) => ok && markDirty());
       },
       // ── Width (v0.248.0) ──
       toggleWidth: () => {
@@ -9854,7 +9958,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             // In Cut mode Alt makes the cut straight.
             !(tool === 'vselect' && (overVselHandle(toDocRaw(e.clientX, e.clientY)) || activeNodeTarget() || activeGradTarget() || activeBuilder() || activeCut() || activeWidth() || overVselShape(toDocRaw(e.clientX, e.clientY)))) &&
             // Alt+drag on an artboard duplicates it (Illustrator).
-            !(tool === 'artboard' && artboardAt(artboardList(), toDocRaw(e.clientX, e.clientY)))) ||
+            !(tool === 'artboard' && artboardAt(artboardList(), toDocRaw(e.clientX, e.clientY))) &&
+            // Alt-click with the Connector on a shape's outline is a glue point.
+            !(tool === 'shape' && toolState.shapeKind === 'connector' && glueTargetAt(toDocRaw(e.clientX, e.clientY)) >= 0)) ||
           tool === 'eyedropper'
         ) {
           eyedropDrag = true;

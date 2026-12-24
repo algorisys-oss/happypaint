@@ -19,3 +19,16 @@
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+
+/* Arrowhead options (v0.255.0): one group of fields per end. */
+.vector-style__head-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding-inline: 0.3rem;
+  border-inline-start: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+}
+.vector-style__head-label {
+  font-size: 0.72rem;
+  opacity: 0.75;
+}

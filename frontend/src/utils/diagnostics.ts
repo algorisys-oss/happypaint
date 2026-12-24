@@ -1,5 +1,12 @@
 import { createGl, glContextSummary, liveGl, releaseGl } from '../engine/renderer/gl-contexts';
 import { liveStallSummary } from './stall-monitor';
+import { describeStorage, lastStorageReading } from '../storage/storage-health';
+
+/** Storage as of the last check (after each save). */
+function storageLine(): string {
+  const r = lastStorageReading();
+  return r ? `Storage: ${describeStorage(r)} · checked ${new Date(r.at).toISOString()}` : 'Storage: not checked yet this session';
+}
 /**
  * diagnostics (v0.241.13) — what a user can paste to us when something goes
  * wrong, instead of a screenshot of a stack trace (the iPad graphics error
@@ -218,11 +225,15 @@ export function buildReport(err?: unknown): string {
   const lines = [
     `HappyPaint ${version()} — diagnostic report ${new Date().toISOString()}`,
     `Page: ${location.pathname}${location.hash.replace(/[?].*$/, '')}`,
+    // The desktop app on Windows runs in WebView2, whose user agent reads as Edge:
+    // say plainly which app sent the report (Shriraj's v0.254.0 report was misread).
+    `App: ${'__TAURI__' in globalThis ? 'desktop (Tauri)' : 'web'}`,
     `Browser: ${ua}`,
     `Engine: ${engineName(ua)}${ipad ? ' · iPad (reports as Mac)' : ''}`,
     `Screen: ${screen.width}×${screen.height} @${window.devicePixelRatio}x · window ${innerWidth}×${innerHeight}`,
     `Touch points: ${nav?.maxTouchPoints ?? 0}${mem ? ` · device memory ~${mem} GB` : ''}`,
     ...gpuInfo(),
+    storageLine(),
   ];
   if (err !== undefined) {
     const e = err instanceof Error ? err : new Error(String(err));

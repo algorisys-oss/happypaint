@@ -1,5 +1,7 @@
 import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
 import { anyHeads, hasAppearance, paintsOf } from '../engine/vector/appearance';
+import { paintGroups } from '../engine/vector/arrowheads';
+import { jumpedShapes } from '../engine/vector/connector-jumps';
 import { shadowCopy, withoutShadow } from '../engine/vector/effects';
 import { geometryOf } from '../engine/vector/live-corners';
 import type { GradientStop, PathGradient, PathSpec } from '../engine/stroke/bezier-path';
@@ -321,8 +323,22 @@ class PageWriter {
     }
     // An appearance stack (v0.250.0): each paint in order, bottom first.
     // Arrowheads (v0.254.0) likewise: the cut line, then the filled heads.
+    // A translucent line and its heads draw as one transparency group
+    // (`paintGroups`, v0.255.0), so where they overlap it is not darker.
     if (hasAppearance(spec) || anyHeads(spec)) {
-      for (const part of paintsOf(spec)) await this.drawSpec(out, part);
+      for (const g of paintGroups(paintsOf(spec))) {
+        if ('part' in g) {
+          await this.drawSpec(out, g.part);
+          continue;
+        }
+        const form = await this.group(async (c) => {
+          for (const p of g.group) await this.drawSpec(c, p);
+        });
+        const gs = this.gsState(out, `/ca ${pdfNum(g.opacity)} /CA ${pdfNum(g.opacity)}`);
+        const name = this.name('F');
+        out.xobjects.set(name, form);
+        out.ops.push(`q /${gs} gs /${name} Do Q`);
+      }
       return;
     }
     // A width profile (v0.248.0): its outline, filled (PDF strokes are one width).
@@ -471,15 +487,17 @@ class PageWriter {
       if (node.kind === 'group') for (const ch of node.children) await this.drawNode(c, ch);
       else if (node.kind === 'vector') {
         const clips = clipLookup(clipInfo(node.tree), node.specs);
+        // Line jumps (v0.255.0): a connector that jumps draws as its jumped copy.
+        const jumped = jumpedShapes(node.specs);
         for (const s of node.specs) {
           if (clips?.skips(s)) continue; // a clipping path, or a hidden group's shape
           const chain = clips?.clipsOf(s);
           if (chain?.length) {
             c.ops.push('q');
             for (const cp of chain) c.ops.push(this.pathOps(cp, true), cp.fillRule === 'nonzero' ? 'W n' : 'W* n');
-            await this.drawSpec(c, s);
+            await this.drawSpec(c, jumped.get(s) ?? s);
             c.ops.push('Q');
-          } else await this.drawSpec(c, s);
+          } else await this.drawSpec(c, jumped.get(s) ?? s);
         }
       }
       else if (node.kind === 'text') {

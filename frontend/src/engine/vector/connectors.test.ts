@@ -8,8 +8,12 @@ import {
   routeConnector,
   routeSubpath,
   settleConnectors,
+  placeLabel,
+  shapeBox,
+  toggleGlue,
   type ConnectorSpec,
 } from './connectors';
+import { jumpedShapes, jumpRadius } from './connector-jumps';
 import { affinePathSpec, type PathSpec, type Pt } from '../stroke/bezier-path';
 
 const rect = (id: string, x: number, y: number, w: number, h: number): PathSpec => ({
@@ -262,5 +266,134 @@ describe('cost', () => {
     console.log(`connectors: 50 elbow routes among 200 shapes in ${ms.toFixed(1)} ms`);
     expect(out.length).toBe(250);
     expect(ms).toBeLessThan(1500);
+  });
+});
+
+describe('follow-ups (v0.255.0)', () => {
+  // Routed in layer order, as the tool adds them (each on top of those before).
+  const routed = (list: PathSpec[]) => {
+    const cur = [...list];
+    cur.forEach((s, i) => s.connector && (cur[i] = routeConnector(s, byId(cur), cur)));
+    return settleConnectors(undefined, cur);
+  };
+
+  test('glue points: Alt-click adds one on the outline, again removes it; ends prefer it', () => {
+    const r = rect('a', 0, 0, 100, 60);
+    const g = toggleGlue(r, { x: 80, y: 61 }, 4)!;
+    expect(g.glue!.length).toBe(1);
+    expect(g.glue![0].seg).toBe(2);
+    const gp = attachPoints(g, 'a').filter((p) => p.glue);
+    expect(gp.length).toBe(1);
+    expect(gp[0].p.x).toBeCloseTo(80, 3);
+    expect(gp[0].p.y).toBeCloseTo(60, 6);
+    // Off the outline: nothing.
+    expect(toggleGlue(r, { x: 50, y: 30 }, 4)).toBeNull();
+    // On it: removed, and the field goes.
+    const off = toggleGlue(g, { x: 80.5, y: 60 }, 4)!;
+    expect('glue' in off).toBe(false);
+    // A glue point beats the middles for the closest pair (b sits below-right).
+    const pair = closestPair(g, 'a', rect('b', 60, 200, 100, 60), 'b')!;
+    expect(pair[0]).toEqual({ id: 'a', ...g.glue![0] });
+    // It follows the shape.
+    const moved = move(g, 10, 5);
+    const mp = endPoint(moved, { id: 'a', ...moved.glue![0] })!.p;
+    expect(mp.x).toBeCloseTo(90, 3);
+    expect(mp.y).toBeCloseTo(65, 6);
+  });
+
+  test('lanes: a second elbow over the same run moves beside the first', () => {
+    const a = rect('a', 0, 0, 100, 60);
+    const b = rect('b', 400, 0, 100, 60);
+    const c1 = conn('c1', { route: 'elbow', from: RIGHT('a'), to: LEFT('b') });
+    const c2 = conn('c2', { route: 'elbow', from: RIGHT('a'), to: LEFT('b') });
+    const out = routed([a, b, c1, c2]);
+    const ys = (s: PathSpec) => s.subpaths[0].anchors.map((p) => p.y);
+    expect(ys(out[2]).every((y) => y === 30)).toBe(true);
+    // The second leaves and arrives at the same points, but its long run is
+    // a lane away from the first's.
+    const run2 = out[3].subpaths[0].anchors;
+    expect(run2.length).toBeGreaterThan(2);
+    expect(run2.some((p) => Math.abs(p.y - 30) === 12)).toBe(true);
+  });
+
+  test('line jumps: the upper connector jumps where it crosses the lower; off by default', () => {
+    const h = conn('h', { route: 'straight' }, [{ x: 0, y: 50 }, { x: 200, y: 50 }]);
+    const v = conn('v', { route: 'straight', jumps: true }, [{ x: 100, y: 0 }, { x: 100, y: 120 }]);
+    const map = jumpedShapes([h, v]);
+    expect(map.has(h)).toBe(false);
+    const j = map.get(v)!;
+    const A = j.subpaths[0].anchors;
+    expect(A.length).toBe(4);
+    const r = jumpRadius(2);
+    expect([A[1].y, A[2].y]).toEqual([50 - r, 50 + r]);
+    // The bulge goes left of a vertical run.
+    expect(A[1].outX).toBeLessThan(0);
+    expect(A[2].inX).toBeLessThan(0);
+    // The stored route is untouched; no flag, no jump; the lower never jumps.
+    expect(v.subpaths[0].anchors.length).toBe(2);
+    expect(jumpedShapes([h, { ...v, connector: { route: 'straight' } }]).size).toBe(0);
+    expect(jumpedShapes([v, { ...h, connector: { route: 'straight', jumps: true } }]).get(v)).toBeUndefined();
+    // Two lines in lanes 12 apart: one jump over both.
+    const h2 = conn('h2', { route: 'straight' }, [{ x: 0, y: 62 }, { x: 200, y: 62 }]);
+    const two = jumpedShapes([h, h2, v]).get(v)!.subpaths[0].anchors;
+    expect(two.length).toBe(4);
+    expect([two[1].y, two[2].y]).toEqual([50 - r, 62 + r]);
+  });
+
+  test('dragging one end onto another shape attaches it there; the other end stays', () => {
+    const a = rect('a', 0, 0, 100, 60);
+    const b = rect('b', 400, 0, 100, 60);
+    const c = rect('c', 400, 300, 100, 60);
+    const before = routed([a, b, c, conn('k', { route: 'straight', from: RIGHT('a'), to: LEFT('b') })]);
+    const k = before[3];
+    // Drag the end (Direct Selection) into shape c.
+    const dragged = { ...k, subpaths: [{ closed: false, anchors: [k.subpaths[0].anchors[0], { x: 450, y: 320, kind: 'corner' as const }] }] };
+    const after = settleConnectors(before, [a, b, c, dragged]);
+    expect(after[3].connector!.from).toEqual(RIGHT('a'));
+    expect(after[3].connector!.to!.id).toBe('c');
+    expect(ends(after[3])[0]).toEqual([100, 30]);
+    // Dropped on nothing: that end is free where it was dropped.
+    const free = { ...k, subpaths: [{ closed: false, anchors: [k.subpaths[0].anchors[0], { x: 250, y: 200, kind: 'corner' as const }] }] };
+    const out = settleConnectors(before, [a, b, c, free]);
+    expect(out[3].connector!.from).toEqual(RIGHT('a'));
+    expect(out[3].connector!.to).toBeUndefined();
+    expect(ends(out[3])).toEqual([[100, 30], [250, 200]]);
+  });
+
+  test('a label sits above the line at its place and follows the connector', () => {
+    const a = rect('a', 0, 0, 100, 60);
+    const b = rect('b', 400, 0, 100, 60);
+    const k = conn('k', { route: 'straight', from: RIGHT('a'), to: LEFT('b'), label: { text: 'Hi', at: 0.5, size: 12 } });
+    const glyph = { ...rect('L', 0, 0, 20, 10), labelFor: 'k' };
+    const first = routed([a, b, k]);
+    const lb = placeLabel(glyph, first[2]);
+    const box = shapeBox(lb)!;
+    // Middle of 100..400 at y 30; above by half its height + 1 (half the
+    // line) + 3 (a quarter of 12).
+    expect(box.x + box.width / 2).toBeCloseTo(250, 6);
+    expect(box.y + box.height / 2).toBeCloseTo(30 - (5 + 1 + 3), 6);
+    const before = [...first, lb];
+    // Shape b moves down: the label rides along.
+    const after = settleConnectors(before, [a, move(b, 0, 100), first[2], lb]);
+    const nb = shapeBox(after[3])!;
+    expect(nb.y + nb.height / 2).not.toBeCloseTo(box.y + box.height / 2, 3);
+    // Dragged on its own toward the start: it slides along the line.
+    const slid = settleConnectors(before, [a, b, first[2], move(lb, -100, 40)]);
+    expect(slid[2].connector!.label!.at).toBeCloseTo(1 / 6, 3);
+    expect(shapeBox(slid[3])!.y + shapeBox(slid[3])!.height / 2).toBeCloseTo(21, 6);
+    // A pasted copy (new, not in its place) is a plain shape.
+    const pasted = settleConnectors(before, [...before, { ...move(lb, 30, 30), id: 'L2' }]);
+    expect(pasted[4].labelFor).toBeUndefined();
+    // The label shape deleted: the connector's label goes with it.
+    const gone = settleConnectors(before, [a, b, first[2]]);
+    expect(gone[2].connector!.label).toBeUndefined();
+    expect(gone[2].connector!.from).toEqual(RIGHT('a'));
+  });
+
+  test('labels are not obstacles, and a label keeps its link through a move', () => {
+    const lb = { ...rect('L', 230, 25, 40, 10), labelFor: 'k' };
+    const sub = routeSubpath('elbow', { x: 100, y: 30 }, { x: 400, y: 30 }, { x: 1, y: 0 }, { x: -1, y: 0 }, { all: [lb], own: new Set() });
+    expect(sub.anchors.every((p) => p.y === 30)).toBe(true);
+    expect(move(lb, 5, 5).labelFor).toBe('k');
   });
 });

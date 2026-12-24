@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { saveFile, saveFileAs, saveRendered, type SaveFormat } from './save-file';
+import { saveFile, saveFileAs, saveFileRendered, saveRendered, type SaveFormat } from './save-file';
 
 const FORMAT: SaveFormat = { description: 'HappyPaint document', mime: 'application/x-happypaint', ext: '.happypaint' };
 const g = globalThis as Record<string, unknown>;
@@ -193,6 +193,62 @@ describe('saveRendered (exports: ask first, then render)', () => {
     const files = fakeDownloads();
     expect(await saveRendered('art.png', FORMAT, () => new Blob(['x']))).toEqual({ kind: 'downloaded', name: 'art.png' });
     expect(files).toEqual(['art.png']);
+  });
+});
+
+describe('saveFileRendered (Save: the dialog before the slow file)', () => {
+  // Artist report 2026-12-24: on a 4961×3609 16-bit drawing the Save dialog
+  // took 10–15 minutes, because the whole file was built before it opened.
+  test('the dialog opens before the file is made', async () => {
+    const order: string[] = [];
+    const p = fakePicker(['swan.happypaint']);
+    const picker = g.showSaveFilePicker as (o: unknown) => Promise<unknown>;
+    g.showSaveFilePicker = (o: unknown) => (order.push('dialog'), picker(o));
+    const out = await saveFileRendered('swan.happypaint', FORMAT, key(), false, async () => {
+      order.push('render');
+      return new Blob(['swan']);
+    });
+    expect(out).toEqual({ kind: 'saved', name: 'swan.happypaint' });
+    expect(order).toEqual(['dialog', 'render']);
+    expect(p.writes).toEqual([{ file: 'swan.happypaint', text: 'swan' }]);
+  });
+
+  test('cancelling the dialog never makes the file', async () => {
+    fakePicker(['cancel']);
+    let rendered = false;
+    const out = await saveFileRendered('x.happypaint', FORMAT, key(), false, async () => ((rendered = true), new Blob(['x'])));
+    expect(out).toEqual({ kind: 'cancelled' });
+    expect(rendered).toBe(false);
+  });
+
+  test('Save writes back without asking; Save As asks again and moves Save there', async () => {
+    const p = fakePicker(['a.happypaint', 'b.happypaint']);
+    const k = key();
+    const r = (t: string) => async () => new Blob([t]);
+    await saveFileRendered('x.happypaint', FORMAT, k, false, r('1'));
+    await saveFileRendered('x.happypaint', FORMAT, k, false, r('2'));
+    await saveFileRendered('x.happypaint', FORMAT, k, true, r('3'));
+    await saveFileRendered('x.happypaint', FORMAT, k, false, r('4'));
+    expect(p.opened()).toBe(2);
+    expect(p.writes.map((w) => `${w.file}=${w.text}`)).toEqual(['a.happypaint=1', 'a.happypaint=2', 'b.happypaint=3', 'b.happypaint=4']);
+  });
+
+  test('desktop: the native dialog first, then the file is written to the picked path', async () => {
+    const t = fakeTauri(['/home/a/swan.happypaint']);
+    let renderedAfter = -1;
+    const out = await saveFileRendered('swan.happypaint', FORMAT, key(), true, async () => {
+      renderedAfter = t.opened();
+      return new Blob(['swan']);
+    });
+    expect(out).toEqual({ kind: 'saved', name: 'swan.happypaint' });
+    expect(renderedAfter).toBe(1);
+    expect(t.files.get('/home/a/swan.happypaint')).toBe('swan');
+  });
+
+  test('a file that could not be made writes nothing', async () => {
+    const p = fakePicker(['x.happypaint']);
+    expect(await saveFileRendered('x.happypaint', FORMAT, key(), false, async () => null)).toEqual({ kind: 'cancelled' });
+    expect(p.writes).toEqual([]);
   });
 });
 

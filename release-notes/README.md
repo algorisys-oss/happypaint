@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.255.0](0.255.0.md) — Save opens at once and builds faster on big drawings; desktop waits for the last save before closing; storage kept persistent. Connector labels, line jumps, lanes, glue points and drag-to-reattach; arrowhead offset and flip
 - [0.254.0](0.254.0.md) — Connectors: lines that join shapes and follow them (straight, elbow, curved)
 - [0.253.13](0.253.13.md) — Arrowheads on vector lines: arrow, triangle, diamond, dot, circle, bar
 - [0.253.12](0.253.12.md) — Close gaps: Fill and ColorDrop no longer leak through small openings in the line

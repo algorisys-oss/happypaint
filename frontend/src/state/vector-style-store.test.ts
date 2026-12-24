@@ -86,7 +86,7 @@ describe('editing selected objects', () => {
   };
 
   test('the bar shows a selected object’s stroke, dash preset included', () => {
-    expect(styleFromSpec(plainSpec)).toEqual({ stroke: 'plain', width: 4, cap: 'butt', join: 'miter', dash: 'dash', startHead: 'none', endHead: 'none', headScale: 100 });
+    expect(styleFromSpec(plainSpec)).toEqual({ stroke: 'plain', width: 4, cap: 'butt', join: 'miter', dash: 'dash', startHead: 'none', endHead: 'none', headScale: 100, startScale: 100, endScale: 100, startOffset: 0, endOffset: 0, startFlip: false, endFlip: false });
     expect(styleFromSpec({ subpaths: [], stroke: { ...plainSpec.stroke, dash: [4, 6] } }).dash).toBe('dot');
     expect(styleFromSpec({ subpaths: [], stroke: { brushId: 'b', size: 9, color: [0, 0, 0], opacity: 1 } })).toEqual({ stroke: 'brush' });
     expect(styleFromSpec({ subpaths: [] })).toEqual({});
@@ -143,20 +143,50 @@ describe('arrowheads in the bar (v0.254.0)', () => {
     const s = strokeForNewPath({ ...DEFAULT_VECTOR_STYLE, stroke: 'plain', endHead: 'triangle' }, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
     expect(s.endHead).toEqual({ kind: 'triangle' });
     expect(s.startHead).toBeUndefined();
-    const big = strokeForNewPath({ ...DEFAULT_VECTOR_STYLE, stroke: 'plain', startHead: 'dot', headScale: 250 }, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
+    const big = strokeForNewPath({ ...DEFAULT_VECTOR_STYLE, stroke: 'plain', startHead: 'dot', startScale: 250 }, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
     expect(big.startHead).toEqual({ kind: 'dot', scale: 2.5 });
     const brush = strokeForNewPath({ ...DEFAULT_VECTOR_STYLE, stroke: 'brush', endHead: 'triangle' }, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
     expect(brush.endHead).toBeUndefined();
   });
 
   test('restyle sets and clears heads; the bar reads them back', () => {
-    const on = restyleSpec(line, { ...DEFAULT_VECTOR_STYLE, stroke: 'plain', width: 4, endHead: 'arrow', headScale: 50 });
+    const on = restyleSpec(line, { ...DEFAULT_VECTOR_STYLE, stroke: 'plain', width: 4, endHead: 'arrow', endScale: 50 });
     expect(on.stroke?.endHead).toEqual({ kind: 'arrow', scale: 0.5 });
-    expect(styleFromSpec(on)).toMatchObject({ endHead: 'arrow', startHead: 'none', headScale: 50 });
+    expect(styleFromSpec(on)).toMatchObject({ endHead: 'arrow', startHead: 'none', headScale: 50, endScale: 50 });
     const off = restyleSpec(on, { ...DEFAULT_VECTOR_STYLE, stroke: 'plain', width: 4 });
     expect('endHead' in off.stroke!).toBe(false);
     const brushed = restyleSpec(on, { ...DEFAULT_VECTOR_STYLE, stroke: 'brush' });
     expect('endHead' in brushed.stroke!).toBe(false);
+  });
+});
+
+describe('arrowhead options (v0.255.0)', () => {
+  test('each end keeps its own size, offset and flip; defaults write nothing', () => {
+    const st = { ...DEFAULT_VECTOR_STYLE, stroke: 'plain' as const, startHead: 'triangle' as const, endHead: 'arrow' as const, startScale: 200, endOffset: 12, endFlip: true };
+    const s = strokeForNewPath(st, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
+    expect(s.startHead).toEqual({ kind: 'triangle', scale: 2 });
+    expect(s.endHead).toEqual({ kind: 'arrow', offset: 12, flip: true });
+    expect(styleFromSpec({ subpaths: [], stroke: s })).toMatchObject({ startScale: 200, endScale: 100, startOffset: 0, endOffset: 12, startFlip: false, endFlip: true });
+    // Flip means nothing on a dot, so it is not written.
+    const dot = strokeForNewPath({ ...st, endHead: 'dot' }, { brushId: 'b', size: 4, opacity: 1, seed: 1 }, [0, 0, 0]);
+    expect(dot.endHead).toEqual({ kind: 'dot', offset: 12 });
+  });
+
+  test("the bar's Head size sets both ends; an end's size sets what Head shows", () => {
+    resetVectorStyleForTests();
+    setVectorStyle({ stroke: 'plain', startHead: 'dot', endHead: 'arrow' });
+    setVectorStyle({ headScale: 150 });
+    expect([vectorStyle.startScale, vectorStyle.endScale]).toEqual([150, 150]);
+    setVectorStyle({ endScale: 60 });
+    expect([vectorStyle.headScale, vectorStyle.startScale]).toEqual([60, 150]);
+    setVectorStyle({ endHead: 'none' });
+    expect(vectorStyle.headScale).toBe(150);
+    resetVectorStyleForTests();
+  });
+
+  test('a style saved before has one size for both ends; offsets are clamped', () => {
+    expect(parseVectorStyle(JSON.stringify({ headScale: 300 }))).toMatchObject({ startScale: 300, endScale: 300, startOffset: 0, endFlip: false });
+    expect(parseVectorStyle(JSON.stringify({ endOffset: 1e9, startOffset: 'x' }))).toMatchObject({ endOffset: 1000, startOffset: 0 });
   });
 });
 

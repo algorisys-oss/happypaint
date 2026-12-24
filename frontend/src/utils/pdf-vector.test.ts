@@ -74,6 +74,18 @@ describe('buildVectorPdf', () => {
     expect(t).toContain('/Group << /S /Transparency');
   });
 
+  test('a translucent line with a head is one transparency group, drawn opaque inside', async () => {
+    const line: PathSpec = {
+      subpaths: [{ closed: false, anchors: [{ x: 110, y: 80, kind: 'corner' }, { x: 210, y: 80, kind: 'corner' }] }],
+      stroke: { kind: 'plain', brushId: 'plain', size: 4, color: [0, 0, 1], opacity: 0.5, endHead: { kind: 'triangle' } },
+    };
+    const t = await text(await buildVectorPdf([page([{ kind: 'vector', visible: true, opacity: 1, specs: [line] }])]));
+    expect(t).toContain('/ca 0.5 /CA 0.5');
+    expect(t).toContain('/Subtype /Form');
+    // Neither the line nor the head carries its own alpha inside the group.
+    expect(t.match(/\/Type \/ExtGState/g)?.length).toBe(1);
+  });
+
   test('a gradient is a shading pattern; hidden layers are left out', async () => {
     const grad: PathSpec = {
       subpaths: [rect(110, 60, 210, 110)],

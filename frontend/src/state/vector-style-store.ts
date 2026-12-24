@@ -3,7 +3,7 @@ import type { PathSpec, PathStrokeStyle, StrokeCap, StrokeJoin } from '../engine
 import { dashFor, type DashPreset } from '../engine/vector/vector-paths';
 import type { BrushSettings } from '../engine/brush/brush-presets';
 import { snapshotBrush } from '../engine/stroke/path-brush';
-import { ARROW_HEAD_KINDS, type ArrowHead, type ArrowHeadKind } from '../engine/vector/arrowheads';
+import { ARROW_HEAD_KINDS, flips, type ArrowHead, type ArrowHeadKind } from '../engine/vector/arrowheads';
 
 /**
  * vector-style-store — how the Pen draws a new Shape path (the first step of
@@ -28,14 +28,24 @@ export interface VectorStyle {
   /** Arrowheads on open plain lines (v0.254.0): a kind or 'none'. */
   startHead: ArrowHeadKind | 'none';
   endHead: ArrowHeadKind | 'none';
-  /** Head size in percent of the default (4 × the width long), both ends. */
+  /** Head size in percent of the default (4 × the width long): what the
+   *  bar's Head field shows and sets for both ends. */
   headScale: number;
+  /** Each end on its own (v0.255.0, the Arrowhead options): size in
+   *  percent, offset along the line in px, and turned round. */
+  startScale: number;
+  endScale: number;
+  startOffset: number;
+  endOffset: number;
+  startFlip: boolean;
+  endFlip: boolean;
 }
 
 export type HeadChoice = ArrowHeadKind | 'none';
 export const HEAD_CHOICES: readonly HeadChoice[] = ['none', ...ARROW_HEAD_KINDS];
 export const HEAD_SCALE_PCT_MIN = 10;
 export const HEAD_SCALE_PCT_MAX = 1000;
+export const HEAD_OFFSET_PX_MAX = 1000;
 
 const KEY = 'happypaint:vector-style';
 export const VECTOR_WIDTH_MIN = 0.5;
@@ -51,6 +61,12 @@ export const DEFAULT_VECTOR_STYLE: VectorStyle = {
   startHead: 'none',
   endHead: 'none',
   headScale: 100,
+  startScale: 100,
+  endScale: 100,
+  startOffset: 0,
+  endOffset: 0,
+  startFlip: false,
+  endFlip: false,
 };
 
 const oneOf = <T extends string>(v: unknown, all: readonly T[], fallback: T): T =>
@@ -63,6 +79,15 @@ export function parseVectorStyle(raw: string | null): VectorStyle {
     const o = raw ? (JSON.parse(raw) as Partial<Record<keyof VectorStyle, unknown>>) : {};
     const w = Number(o.width);
     const hs = Number(o.headScale);
+    const pct = (v: unknown, fallback: number) => {
+      const n = Number(v);
+      return v !== undefined && v !== null && Number.isFinite(n) ? Math.min(HEAD_SCALE_PCT_MAX, Math.max(HEAD_SCALE_PCT_MIN, n)) : fallback;
+    };
+    const px = (v: unknown) => {
+      const n = Number(v);
+      return v !== undefined && v !== null && Number.isFinite(n) ? Math.min(HEAD_OFFSET_PX_MAX, Math.max(-HEAD_OFFSET_PX_MAX, n)) : 0;
+    };
+    const both = Number.isFinite(hs) ? Math.min(HEAD_SCALE_PCT_MAX, Math.max(HEAD_SCALE_PCT_MIN, hs)) : d.headScale;
     return {
       stroke: oneOf(o.stroke, ['brush', 'plain'] as const, d.stroke),
       width: Number.isFinite(w) ? Math.min(VECTOR_WIDTH_MAX, Math.max(VECTOR_WIDTH_MIN, w)) : d.width,
@@ -72,7 +97,14 @@ export function parseVectorStyle(raw: string | null): VectorStyle {
       fillFrom: oneOf(o.fillFrom, ['fg', 'bg'] as const, d.fillFrom),
       startHead: oneOf(o.startHead, HEAD_CHOICES, d.startHead),
       endHead: oneOf(o.endHead, HEAD_CHOICES, d.endHead),
-      headScale: Number.isFinite(hs) ? Math.min(HEAD_SCALE_PCT_MAX, Math.max(HEAD_SCALE_PCT_MIN, hs)) : d.headScale,
+      headScale: both,
+      // A style saved before v0.255.0 has one size for both ends.
+      startScale: pct(o.startScale, both),
+      endScale: pct(o.endScale, both),
+      startOffset: px(o.startOffset),
+      endOffset: px(o.endOffset),
+      startFlip: o.startFlip === true,
+      endFlip: o.endFlip === true,
     };
   } catch {
     return { ...d };
@@ -109,13 +141,27 @@ function store(next: VectorStyle): void {
 /** A change made in the bar: the style for new shapes, and (through the
  *  registered editor) the selected shapes too. */
 export function setVectorStyle(patch: Partial<VectorStyle>): void {
-  store(parseVectorStyle(JSON.stringify({ ...state, ...patch }))); // validate + clamp
+  store(parseVectorStyle(JSON.stringify({ ...state, ...expandPatch(patch) }))); // validate + clamp
   editor?.(state, patch);
 }
 
 /** Show a selected object's style in the bar without applying it anywhere. */
 export function loadVectorStyle(patch: Partial<VectorStyle>): void {
-  store(parseVectorStyle(JSON.stringify({ ...state, ...patch })));
+  store(parseVectorStyle(JSON.stringify({ ...state, ...expandPatch(patch) })));
+}
+
+/** The bar's Head size sets both ends; an end's own size sets what the Head
+ *  field shows (the end's, or the start's while there is no end head). */
+function expandPatch(patch: Partial<VectorStyle>): Partial<VectorStyle> {
+  const out = { ...patch };
+  if (patch.headScale !== undefined) {
+    if (patch.startScale === undefined) out.startScale = patch.headScale;
+    if (patch.endScale === undefined) out.endScale = patch.headScale;
+  } else if (patch.startScale !== undefined || patch.endScale !== undefined || patch.endHead !== undefined) {
+    const endHead = patch.endHead ?? state.endHead;
+    out.headScale = endHead !== 'none' ? (patch.endScale ?? state.endScale) : (patch.startScale ?? state.startScale);
+  }
+  return out;
 }
 
 /**
@@ -149,11 +195,18 @@ export function strokeForNewPath(
 
 /** The stroke's arrowhead fields for the bar's choice (none: no fields). */
 export function headsFromStyle(style: VectorStyle): { startHead?: ArrowHead; endHead?: ArrowHead } {
-  const head = (k: HeadChoice): ArrowHead | undefined =>
-    k === 'none' ? undefined : style.headScale === 100 ? { kind: k } : { kind: k, scale: style.headScale / 100 };
+  // Defaults are left out, so a plain head stays `{ kind }` as before.
+  const head = (k: HeadChoice, pct: number, offset: number, flip: boolean): ArrowHead | undefined => {
+    if (k === 'none') return undefined;
+    const h: ArrowHead = { kind: k };
+    if (pct !== 100) h.scale = pct / 100;
+    if (offset !== 0) h.offset = offset;
+    if (flip && flips(k)) h.flip = true;
+    return h;
+  };
   const out: { startHead?: ArrowHead; endHead?: ArrowHead } = {};
-  const a = head(style.startHead);
-  const b = head(style.endHead);
+  const a = head(style.startHead, style.startScale, style.startOffset, style.startFlip);
+  const b = head(style.endHead, style.endScale, style.endOffset, style.endFlip);
   if (a) out.startHead = a;
   if (b) out.endHead = b;
   return out;
@@ -199,6 +252,12 @@ export function styleFromSpec(spec: PathSpec): Partial<VectorStyle> {
     startHead: s.startHead?.kind ?? 'none',
     endHead: s.endHead?.kind ?? 'none',
     headScale: Math.round(((s.endHead ?? s.startHead)?.scale ?? 1) * 100),
+    startScale: Math.round((s.startHead?.scale ?? 1) * 100),
+    endScale: Math.round((s.endHead?.scale ?? 1) * 100),
+    startOffset: s.startHead?.offset ?? 0,
+    endOffset: s.endHead?.offset ?? 0,
+    startFlip: !!s.startHead?.flip,
+    endFlip: !!s.endHead?.flip,
   };
 }
 

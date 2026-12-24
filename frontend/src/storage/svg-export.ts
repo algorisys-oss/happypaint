@@ -2,6 +2,7 @@ import { hasWidths, widthStrokeAsFill } from '../engine/vector/stroke-width';
 import { shadowOf, withoutShadow, type ShadowEffect } from '../engine/vector/effects';
 import { anyHeads, hasAppearance, paintsOf } from '../engine/vector/appearance';
 import { paintGroups } from '../engine/vector/arrowheads';
+import { jumpedShapes } from '../engine/vector/connector-jumps';
 import { geometryOf } from '../engine/vector/live-corners';
 import { affinePathSpec, type Affine, type PathGradient, type PathSpec } from '../engine/stroke/bezier-path';
 import { clipInfo, flattenIds, hasGroups, type VectorNode } from '../engine/vector/vector-tree';
@@ -246,6 +247,8 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
    *  with clipping masks, each clipped shape sits inside its clip paths. */
   const vectorBody = (specs: PathSpec[], tree?: VectorNode[]): string => {
     const clips = clipLookup(clipInfo(tree), specs);
+    // Line jumps (v0.255.0): a connector that jumps is written as its jumped copy.
+    const jumped = jumpedShapes(specs);
     if (clips || hasGroups(tree)) {
       // Groups as named <g>s (v0.240.0), so Illustrator / Inkscape — and our
       // own import — get the structure back; clipped shapes sit inside their
@@ -254,7 +257,7 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
       // `done`: clip paths an enclosing <g clip-path> already applies.
       const shapeEl = (spec: PathSpec, done: ReadonlySet<PathSpec> = new Set()): string => {
         if (clips?.skips(spec)) return '';
-        let el = pathElement(spec, defineGradient, defineFilter);
+        let el = pathElement(jumped.get(spec) ?? spec, defineGradient, defineFilter);
         for (const c of [...(clips?.clipsOf(spec) ?? [])].reverse()) if (!done.has(c)) el = `<g clip-path="url(#${clipRef(c)})">${el}</g>`;
         return el;
       };
@@ -293,7 +296,7 @@ export function buildSvg(doc: { width: number; height: number; nodes: SvgNode[] 
           continue;
         }
       }
-      out.push(pathElement(specs[i], defineGradient, defineFilter));
+      out.push(pathElement(jumped.get(specs[i]) ?? specs[i], defineGradient, defineFilter));
       i++;
     }
     return out.join('');

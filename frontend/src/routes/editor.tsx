@@ -61,7 +61,7 @@ import { HAPPYPAINT_EXT, HAPPYPAINT_MIME } from '../storage/happypaint-file';
 import { BOOK_EXT } from '../storage/happypaint-book';
 import { exportBook } from '../storage/export-book';
 import { renderStoredPicture } from '../storage/drawing-picture';
-import { fallbackNote, saveFile, saveFileAs, saveRendered, type SaveOutcome } from '../storage/save-file';
+import { fallbackNote, saveFileAs, saveFileRendered, saveRendered, type SaveOutcome } from '../storage/save-file';
 import { beginTabSwitch, openDocumentTab, rememberTabName } from '../state/tabs-store';
 import { closeProject, openProject, projectState } from '../state/project-store';
 import PageBar from '../components/page-bar/page-bar';
@@ -912,18 +912,29 @@ const Editor: Component = () => {
   const saveHappyPaint = async (asNew = false) => {
     const id = documentState.documentId;
     if (!id) return;
-    // Save means the browser copy too — with Manual auto-save it is the only
-    // thing that writes it, and it must not depend on the file dialog (which
-    // the user can cancel). A failure here is reported by the save status.
-    await flushSaves();
+    // The dialog comes first and the file is made after it (artist report
+    // 2026-12-24: on a big 16-bit drawing the dialog took 10–15 minutes,
+    // because the whole file was built before it opened).
+    const format = { description: 'HappyPaint document', mime: HAPPYPAINT_MIME, ext: HAPPYPAINT_EXT };
+    let rendered = false;
     try {
-      const blob = await exportHappyPaint();
-      if (!blob) return;
-      const format = { description: 'HappyPaint document', mime: HAPPYPAINT_MIME, ext: HAPPYPAINT_EXT };
-      const out = await (asNew ? saveFileAs : saveFile)(blob, docFileName(HAPPYPAINT_EXT), format, id);
+      const out = await saveFileRendered(docFileName(HAPPYPAINT_EXT), format, id, asNew, async () => {
+        rendered = true;
+        flashNotice('Saving the drawing…', 600000);
+        // Save means the browser copy too — with Manual auto-save it is the
+        // only thing that writes it. The file is built after it, so layers
+        // unchanged since are taken from what was just stored.
+        await flushSaves();
+        return exportHappyPaint();
+      });
       if (out.kind === 'saved') flashNotice(`Saved ${out.name}`);
+      else if (rendered) flashNotice('', 1);
     } catch (err) {
       exportFailed(err);
+    } finally {
+      // Cancelled at the dialog: the browser copy is still saved, as before —
+      // it must not depend on the file dialog. Its failure shows in the save status.
+      if (!rendered) await flushSaves();
     }
   };
 

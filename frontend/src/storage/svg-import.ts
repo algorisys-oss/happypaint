@@ -2,6 +2,7 @@ import { affinePathSpec, type Affine, type GradientStop, type PathAnchor, type P
 import { hasGroups, type VectorNode } from '../engine/vector/vector-tree';
 import { normalizeStops } from '../engine/vector/gradient';
 import { geometryBox } from '../engine/vector/selection-transform';
+import { flips, HEAD_SCALE_MAX, HEAD_SCALE_MIN, type ArrowHead, type ArrowHeadKind } from '../engine/vector/arrowheads';
 
 /**
  * svg-import — an SVG file's shapes as editable vector objects
@@ -394,6 +395,9 @@ export interface SvgStyle {
   hidden: boolean;
   /** SVG's `fill-rule` (inherited; initial value nonzero). */
   fillRule?: 'nonzero' | 'evenodd';
+  /** The ids `marker-start` / `marker-end` point at (inherited). */
+  markerStart?: string;
+  markerEnd?: string;
 }
 
 /** SVG's initial values: black fill, no stroke, width 1, butt caps, miter joins. */
@@ -462,6 +466,20 @@ export function resolveStyle(get: (name: string) => string | null, parent: SvgSt
   }
   const rule = prop('fill-rule');
   if (rule === 'nonzero' || rule === 'evenodd') s.fillRule = rule;
+  // Markers (v0.255.0): the `marker` shorthand sets every end, then the
+  // longhands; `none` clears an inherited one.
+  const markerId = (v: string | undefined): string | undefined | null =>
+    v === undefined || v === 'inherit' ? undefined : (/^url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/.exec(v)?.[1] ?? null);
+  for (const [key, name] of [
+    ['markerStart', 'marker'],
+    ['markerEnd', 'marker'],
+    ['markerStart', 'marker-start'],
+    ['markerEnd', 'marker-end'],
+  ] as const) {
+    const id = markerId(prop(name));
+    if (id === null) delete s[key];
+    else if (id !== undefined) s[key] = id;
+  }
   const display = prop('display');
   const visibility = prop('visibility');
   s.hidden = parent.hidden || display === 'none' || visibility === 'hidden' || visibility === 'collapse';
@@ -663,6 +681,71 @@ export function stopOf(get: (name: string) => string | null): GradientStop {
 
 // ── The document ──
 
+/**
+ * The arrowhead nearest an SVG `<marker>` (v0.255.0): SVG draws any picture
+ * at a line's end, we draw one of six heads, so the marker's first shape is
+ * read for its outline — a circle is a Dot (filled) or Circle (not), a
+ * closed three-point shape a Triangle, an open V an Arrow, four points a
+ * Diamond (or a notched Triangle), a line or thin box a Bar. Its size comes
+ * from markerWidth: in stroke widths by default (markerUnits), as is our head
+ * unit. A start marker with `orient="auto"` lies along the line, so a pointed
+ * one points back into it: flipped. Null: no shape we can read.
+ */
+export function headFromMarker(marker: Element, strokeWidth: number, atStart: boolean): ArrowHead | null {
+  const at = (el: Element) => (name: string) => el.getAttribute(name);
+  let kind: ArrowHeadKind | null = null;
+  for (const el of Array.from(marker.querySelectorAll('path, polygon, polyline, circle, ellipse, rect, line'))) {
+    const tag = el.localName.toLowerCase();
+    const st = resolveStyle(at(el), INITIAL_STYLE);
+    if (st.hidden) continue;
+    const filled = !!st.fill;
+    if (tag === 'circle' || tag === 'ellipse') kind = filled ? 'dot' : 'circle';
+    else if (tag === 'line') kind = 'bar';
+    else if (tag === 'rect') {
+      const w = parseFloat(el.getAttribute('width') ?? '0') || 0;
+      const h = parseFloat(el.getAttribute('height') ?? '0') || 0;
+      kind = Math.min(w, h) <= Math.max(w, h) * 0.5 ? 'bar' : 'diamond';
+    } else {
+      const d = shapeToPathData(tag, at(el));
+      const sub = d ? parsePathData(d).find((sp) => sp.anchors.length >= 2) : undefined;
+      if (!sub) continue;
+      // A closing point on the first one is not another corner.
+      const A = sub.anchors;
+      const pts = A.length > 2 && Math.hypot(A[A.length - 1].x - A[0].x, A[A.length - 1].y - A[0].y) < 1e-6 ? A.slice(0, -1) : A;
+      const curved = sub.anchors.some((a) => (a.inX ?? 0) !== 0 || (a.inY ?? 0) !== 0 || (a.outX ?? 0) !== 0 || (a.outY ?? 0) !== 0);
+      const closed = sub.closed || tag === 'polygon';
+      if (curved) kind = filled ? 'dot' : 'circle';
+      else if (pts.length === 2) kind = 'bar';
+      else if (pts.length === 3) kind = closed && filled ? 'triangle' : 'arrow';
+      else if (pts.length === 4) {
+        // A notched arrow has one point inside the triangle of the others.
+        const inside = pts.some((p, i) => {
+          const [a, b, c] = pts.filter((_, j) => j !== i);
+          const cr = (u: { x: number; y: number }, v: { x: number; y: number }) => (v.x - u.x) * (p.y - u.y) - (v.y - u.y) * (p.x - u.x);
+          const s1 = cr(a, b);
+          const s2 = cr(b, c);
+          const s3 = cr(c, a);
+          return (s1 > 0 && s2 > 0 && s3 > 0) || (s1 < 0 && s2 < 0 && s3 < 0);
+        });
+        kind = inside ? 'triangle' : 'diamond';
+      } else kind = 'triangle';
+    }
+    break;
+  }
+  if (!kind) return null;
+  const head: ArrowHead = { kind };
+  const mw = parseFloat(marker.getAttribute('markerWidth') ?? '3');
+  const units = marker.getAttribute('markerUnits') === 'userSpaceOnUse' ? 1 / Math.max(1e-6, strokeWidth) : 1;
+  // markerWidth in stroke widths; our head is 4 units long, a unit being the
+  // width (at least 2 px).
+  const widths = (Number.isFinite(mw) && mw > 0 ? mw : 3) * units;
+  const scale = (widths * strokeWidth) / (4 * Math.max(2, strokeWidth));
+  const k = Math.round(Math.min(HEAD_SCALE_MAX, Math.max(HEAD_SCALE_MIN, scale)) * 100) / 100;
+  if (Math.abs(k - 1) > 0.05) head.scale = k;
+  if (atStart && (marker.getAttribute('orient') ?? '') === 'auto' && flips(kind)) head.flip = true;
+  return head;
+}
+
 const SKIP = new Set(['defs', 'clippath', 'mask', 'pattern', 'lineargradient', 'radialgradient', 'filter', 'symbol', 'marker', 'style', 'script', 'title', 'desc', 'metadata', 'text', 'image', 'foreignobject']);
 
 /**
@@ -798,6 +881,18 @@ export function svgToPathSpecs(text: string): { specs: PathSpec[]; tree?: Vector
         const box = geometryBox([spec]);
         const g = box ? gradientFor(st.fillRef, box) : null;
         if (g) spec.fill = { ...spec.fill, color: [...g.stops[0].color] as [number, number, number], gradient: g };
+      }
+      // Markers on an open plain line become its arrowheads (v0.255.0).
+      if (spec.stroke?.kind === 'plain' && (st.markerStart || st.markerEnd) && spec.subpaths.some((sp) => !sp.closed)) {
+        for (const [id, key, atStart] of [
+          [st.markerStart, 'startHead', true],
+          [st.markerEnd, 'endHead', false],
+        ] as const) {
+          const mk = id ? byId(id) : null;
+          if (mk?.localName.toLowerCase() !== 'marker') continue;
+          const h = headFromMarker(mk, spec.stroke.size, atStart);
+          if (h) spec.stroke = { ...spec.stroke, [key]: h };
+        }
       }
       const placed = { ...affinePathSpec(spec, mm), id: fresh() };
       sink.push(placed);

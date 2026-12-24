@@ -61,6 +61,43 @@ describe('arrowheads', () => {
     expect(parts[0].subpaths[0].anchors[0].x).toBeCloseTo(32 - 2, 6);
   });
 
+  test('offset: + moves the head out past the end with a gap, − back over the line', () => {
+    const w = 4;
+    const out = paintsOf(line(stroke(w, { endHead: { kind: 'triangle', offset: 30 } })));
+    const hx = xs(out[1].subpaths[0]);
+    expect(Math.max(...hx)).toBeCloseTo(230, 6);
+    expect(Math.min(...hx)).toBeCloseTo(214, 6);
+    // The head no longer covers the line: it runs to its own end.
+    expect(last(out[0].subpaths[0]).x).toBeCloseTo(200, 6);
+    const back = paintsOf(line(stroke(w, { endHead: { kind: 'triangle', offset: -10 } })));
+    expect(Math.max(...xs(back[1].subpaths[0]))).toBeCloseTo(190, 6);
+    expect(last(back[0].subpaths[0]).x).toBeCloseTo(200 - (4 * w - w / 2) - 10, 6);
+    // Bounds take the gap in.
+    const b = vectorSpecBounds(line(stroke(w, { endHead: { kind: 'triangle', offset: 30 } })));
+    expect(b!.x + b!.width).toBeGreaterThanOrEqual(230);
+  });
+
+  test('flip turns a triangle round: its point at the line, its base at the end', () => {
+    const w = 4;
+    const parts = paintsOf(line(stroke(w, { endHead: { kind: 'triangle', flip: true } })));
+    const sub = parts[1].subpaths[0];
+    const hx = xs(sub);
+    expect(Math.max(...hx)).toBeCloseTo(200, 6);
+    expect(Math.min(...hx)).toBeCloseTo(184, 6);
+    // The point (the anchor on the axis) is now at the back, at 184.
+    const onAxis = sub.anchors.filter((a) => Math.abs(a.y) < 1e-9);
+    expect(onAxis.length).toBe(1);
+    expect(onAxis[0].x).toBeCloseTo(184, 6);
+    // Two anchors at the end, the base.
+    expect(sub.anchors.filter((a) => Math.abs(a.x - 200) < 1e-9).length).toBe(2);
+    // The line runs to the base less half its width.
+    expect(last(parts[0].subpaths[0]).x).toBeCloseTo(200 - w / 2, 6);
+    // A dot looks the same either way.
+    const dot = paintsOf(line(stroke(w, { endHead: { kind: 'dot', flip: true } })));
+    const plainDot = paintsOf(line(stroke(w, { endHead: { kind: 'dot' } })));
+    expect(dot[1].subpaths).toEqual(plainDot[1].subpaths);
+  });
+
   test('every kind makes a closed outline in front of its trim', () => {
     for (const kind of ARROW_HEAD_KINDS) {
       const { subpaths, trim } = headShape(kind, 4, 4);

@@ -12,7 +12,8 @@ import Dices from 'lucide-solid/icons/dices';
 import { hexToRgb01, rgbBytesToHex } from '../../engine/color/color';
 import { canExpand, stackOf, type AppearanceEntry } from '../../engine/vector/appearance';
 import { newSeed, ROUGHEN_DEFAULT, SHADOW_DEFAULT, type ShapeEffect } from '../../engine/vector/effects';
-import type { PathSpec } from '../../engine/stroke/bezier-path';
+import type { PathSpec, PathStrokeStyle } from '../../engine/stroke/bezier-path';
+import { ARROW_HEAD_KINDS, type ArrowHeadKind } from '../../engine/vector/arrowheads';
 import { findLayerMeta } from '../../state/document-store';
 import { appearancePanelOpen, setAppearancePanelOpen } from '../../state/appearance-store';
 import { currentHex } from '../../state/color-store';
@@ -48,6 +49,17 @@ const atIndex =
     else out.splice(k, 1);
     return out;
   };
+
+const HEAD_NAMES: Record<ArrowHeadKind, string> = { arrow: 'Arrow', triangle: 'Triangle', diamond: 'Diamond', dot: 'Dot', circle: 'Circle', bar: 'Bar' };
+
+/** A stroke row's head at one end set to `kind` ('none' removes it); the
+ *  head's size, offset and flip are kept across a change of kind. */
+export function withHead(stroke: PathStrokeStyle, end: 'startHead' | 'endHead', kind: ArrowHeadKind | 'none'): PathStrokeStyle {
+  const out: PathStrokeStyle = { ...stroke };
+  if (kind === 'none') delete out[end];
+  else out[end] = { ...(stroke[end] ?? {}), kind };
+  return out;
+}
 
 const AppearancePanel: Component = () => (
   <Show when={appearancePanelOpen()}>
@@ -192,6 +204,29 @@ const Body: Component = () => {
                             </Show>
                             <Show when={e.kind === 'stroke'}>
                               <span class="appearance-panel__unit">px</span>
+                            </Show>
+                            {/* Arrowheads on this stroke (v0.255.0): plain strokes only. */}
+                            <Show when={e.kind === 'stroke' && e.stroke.kind === 'plain' && e}>
+                              {(se) => (
+                                <For each={['startHead', 'endHead'] as const}>
+                                  {(end) => (
+                                    <select
+                                      class="appearance-panel__head"
+                                      data-testid={`appearance-${end === 'startHead' ? 'start' : 'end'}-head`}
+                                      aria-label={`${end === 'startHead' ? 'Start' : 'End'} arrowhead`}
+                                      data-tip={`${end === 'startHead' ? 'Start' : 'End'} arrowhead of this stroke (open lines only)`}
+                                      value={se().stroke[end]?.kind ?? 'none'}
+                                      onChange={(ev) => {
+                                        const kind = ev.currentTarget.value as ArrowHeadKind | 'none';
+                                        edit(atIndex(k, 'stroke', (x) => (x.kind === 'stroke' ? { ...x, stroke: withHead(x.stroke, end, kind) } : x)));
+                                      }}
+                                    >
+                                      <option value="none">{end === 'startHead' ? '◁ None' : 'None ▷'}</option>
+                                      <For each={ARROW_HEAD_KINDS}>{(h) => <option value={h}>{end === 'startHead' ? `◁ ${HEAD_NAMES[h]}` : `${HEAD_NAMES[h]} ▷`}</option>}</For>
+                                    </select>
+                                  )}
+                                </For>
+                              )}
                             </Show>
                             <input
                               type="number"

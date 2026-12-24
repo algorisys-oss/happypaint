@@ -209,6 +209,42 @@ export async function saveFile(blob: Blob, filename: string, format: SaveFormat,
 }
 
 /**
+ * Save (or, `asNew`, Save As) a file that is slow to make: ask where first —
+ * only when there is no file to write back to — then `render` and write it.
+ * The dialog used to wait for the file: a big 16-bit drawing took minutes
+ * before it appeared (artist report 2026-12-24), and in Chromium a dialog
+ * opened that long after the click is refused. Cancelling never renders.
+ * `render` giving nothing writes nothing and reads as cancelled.
+ */
+export async function saveFileRendered(
+  filename: string,
+  format: SaveFormat,
+  key: string,
+  asNew: boolean,
+  render: () => Promise<Blob | null | undefined>,
+): Promise<SaveOutcome> {
+  const known = asNew ? undefined : remembered.get(key);
+  const choice = known ?? (await choose(filename, format));
+  if (!choice) return { kind: 'cancelled' };
+  const blob = await render();
+  if (!blob) return { kind: 'cancelled' };
+  if (known) {
+    try {
+      await known.write(blob);
+      return { kind: 'saved', name: known.name };
+    } catch (e) {
+      // The file went away (moved, read-only, drive gone): ask again.
+      console.warn('[save] could not write the saved file, asking again:', e);
+      remembered.delete(key);
+      return saveFileAs(blob, filename, format, key);
+    }
+  }
+  const out = await writeTo(choice, blob, filename);
+  if (out.kind === 'saved' && typeof choice === 'object') remembered.set(key, choice);
+  return out;
+}
+
+/**
  * What to tell the user about where a file went, or null when there is
  * nothing to add (saved where they chose, cancelled, or a plain browser
  * download they expect). A fallback download is the one case worth a word:

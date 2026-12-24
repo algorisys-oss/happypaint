@@ -246,6 +246,11 @@ export interface VectorSelectionActions {
   /** Connectors (v0.254.0): the selected connectors run this way (and, for
    *  an elbow, round their corners by `radius`). One undo step. */
   setConnectorRoute(route: import('../engine/vector/connectors').ConnectorRoute, radius?: number): void;
+  /** Line jumps on the selected connectors on or off (v0.255.0). */
+  setConnectorJumps(on: boolean): void;
+  /** The first selected connector's label (v0.255.0): its text and size in
+   *  px; empty text removes it. One undo step, once the outlines are made. */
+  setConnectorLabel(text: string, size: number): void;
   /** Give the selected plain strokes a ready-made width profile. */
   applyWidthProfile(profile: WidthProfile): void;
   /** Change each selected shape's appearance stack (v0.250.0): `edit` gets

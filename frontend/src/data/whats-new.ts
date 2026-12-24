@@ -23,6 +23,19 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.255.0',
+    date: '2026-12-24',
+    title: 'Faster Save for big drawings; connector labels, line jumps and arrowhead options',
+    items: [
+      'Save opens its dialog straight away on big drawings (it could take minutes on a large 16-bit drawing), and builds the file faster from what autosave already stored.',
+      'Desktop app: closing the window waits for the last save to finish, so no layers are lost. Settings ▸ Documents shows how much storage your drawings use.',
+      'Label a connector: select it and type in Label. The text rides beside the line and follows it; drag the label to slide it along.',
+      'Line jumps where connectors cross, lanes so parallel elbows run side by side, and glue points you add with Alt-click on a shape’s outline.',
+      'Drag a connector’s end onto another shape to re-attach it (double-click the connector to edit its points).',
+      'Arrowheads: ··· in the stroke bar sets each end’s size, an offset along the line and a flip. The Appearance panel’s strokes have heads too, and SVG markers import as heads.',
+    ],
+  },
+  {
     version: '0.254.0',
     date: '2026-12-24',
     title: 'Connectors',

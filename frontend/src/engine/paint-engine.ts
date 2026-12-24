@@ -198,6 +198,7 @@ import { panelBorderOutline, pointInPolygon, polygonArea, rectOutline, splitPoly
 /** Name marking the derived border layer, so it can be found and rebuilt. */
 const PANEL_BORDER_LAYER = 'Panel borders';
 import { affinePathSpec, flattenSubpath, pathAreaContours, pathSpecsBounds, type Affine } from './stroke/bezier-path';
+import { jumpedShapes } from './vector/connector-jumps';
 import { clipLookup, drawVectorSpecs, traceSubpaths, isPlainStroke, isVectorSpec, mergeDamage, vectorSpecBounds, type ClipLookup, type VectorContext } from './vector/vector-paths';
 import { gradientSampler } from './vector/gradient';
 import { arrangeObjects, replaceObjects, type ArrangeDir } from './vector/object-ops';
@@ -5986,10 +5987,13 @@ export class PaintEngine {
     // fills, Plain and Brush strokes alike — is drawn inside its clip chain.
     const clips = this.clipsOf(layer);
     const masks = new Map<string, ClipMask>();
+    // Line jumps (v0.255.0): a connector that jumps draws as its jumped copy.
+    const jumped = jumpedShapes(layer.paths ?? []);
     try {
-      for (const spec of layer.paths ?? []) {
-        if (clips?.skips(spec)) continue;
-        const chain = clips?.clipsOf(spec);
+      for (const own of layer.paths ?? []) {
+        if (clips?.skips(own)) continue;
+        const chain = clips?.clipsOf(own);
+        const spec = jumped.get(own) ?? own;
         let mask: ClipMask | null = null;
         if (chain?.length) {
           const key = chain.map((c) => c.id ?? '').join('/');
@@ -7182,7 +7186,10 @@ export class PaintEngine {
       return !!b && b.x - m < rect.x + rect.width && b.x + b.width + m > rect.x && b.y - m < rect.y + rect.height && b.y + b.height + m > rect.y;
     });
     const clips = this.clipsOf(layer);
-    this.renderObjectRect(layer, rect, (ctx) => drawVectorSpecs(ctx as unknown as VectorContext, hit, 'all', clips));
+    // Jumps from the whole layer: a crossing outside the rect still bends a
+    // connector inside it.
+    const jumped = jumpedShapes(paths);
+    this.renderObjectRect(layer, rect, (ctx) => drawVectorSpecs(ctx as unknown as VectorContext, hit, 'all', clips, jumped));
   }
 
   /**
@@ -10384,6 +10391,13 @@ export class PaintEngine {
     this.saveUrgent = false;
     this.saveSliceStart = performance.now();
     this.pruneTileSaveCache();
+    // A layer unchanged since the last autosave is in the save cache already
+    // (it is what the browser copy was built from), so it is not read back:
+    // reading and hashing every float tile of a 17-layer 4961×3609 drawing
+    // held the Save dialog for minutes (artist report 2026-12-24). Changes
+    // still pending are read here but not consumed, so the next autosave
+    // writes them too. layerTiles reads in full when its cache is incomplete.
+    const pending = (id: string): Rect | 'all' | null => (this.saveDirtyAll ? 'all' : (this.saveDirty.get(id) ?? null));
     const walk = async (node: LayerNode): Promise<FileLayerData> => {
       if (isGroup(node)) {
         const children: FileLayerData[] = [];
@@ -10397,7 +10411,7 @@ export class PaintEngine {
           ...animMetaOf(node), ...panelMetaOf(node), ...labelMetaOf(node), ...psdMetaOf(node), styles: node.styles, children,
         };
       }
-      const maskTiles = hasMask(node) ? await this.layerTiles(node, true) : undefined;
+      const maskTiles = hasMask(node) ? await this.layerTiles(node, true, pending(node.id)) : undefined;
       const base: FileLayerData = {
         id: node.id, name: node.name, visible: node.visible, opacity: node.opacity,
         blendMode: node.blendMode, clipped: node.clipped, locked: node.locked,
@@ -10411,7 +10425,7 @@ export class PaintEngine {
       if (node.adjustmentKind) return base;
       return {
         ...base,
-        tiles: await this.layerTiles(node),
+        tiles: await this.layerTiles(node, false, pending(node.id)),
         // Tiled like browser storage (v0.241.34): a canvas-sized relief PNG
         // was re-read whole after any change and is past iPad image limits.
         heightTiles: await this.layerHeightTiles(node),

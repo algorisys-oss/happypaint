@@ -183,6 +183,15 @@ export interface PathSpec {
    *  are attached to and how it runs. Absent = an ordinary shape. Its
    *  subpaths always hold the last route. */
   connector?: import('../vector/connectors').ConnectorSpec;
+  /** A connector's label (v0.255.0): the id of the connector this shape (the
+   *  label text as outlines) rides on. `settleConnectors` keeps it beside the
+   *  line at the connector's `label.at`. Absent = an ordinary shape; an older
+   *  version of the app shows it as a plain shape where it was. */
+  labelFor?: string;
+  /** Glue points the user added (v0.255.0): extra places a connector can
+   *  attach, each a point on the outline (subpath, segment, its t), so they
+   *  follow anything done to the shape. Absent = none. */
+  glue?: { sub: number; seg: number; t: number }[];
   /** Hidden from the Layers panel (v0.239.7): not drawn, not exported. */
   hidden?: boolean;
   /** Locked from the Layers panel: not selectable on the canvas. */
@@ -584,6 +593,9 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...s,
     color: [...s.color] as [number, number, number],
     size: s.size * k,
+    // A head's offset is a length along the line (v0.255.0).
+    ...(s.startHead?.offset ? { startHead: { ...s.startHead, offset: s.startHead.offset * k } } : {}),
+    ...(s.endHead?.offset ? { endHead: { ...s.endHead, offset: s.endHead.offset * k } } : {}),
     // Dashes are lengths along the line: they scale with it.
     ...(s.dash ? { dash: s.dash.map((d) => d * k) } : {}),
   });
@@ -612,13 +624,22 @@ export function affinePathSpec(spec: PathSpec, m: Affine): PathSpec {
     ...(spec.id ? { id: spec.id } : {}),
     // A connector keeps its links (v0.254.0): its ends are points on its
     // shapes' outlines, which the map carries along.
-    ...(spec.connector ? { connector: JSON.parse(JSON.stringify(spec.connector)) } : {}),
+    // Its label's size scales with it (v0.255.0).
+    ...(spec.connector ? { connector: scaledConnector(spec.connector, k) } : {}),
+    ...(spec.labelFor ? { labelFor: spec.labelFor } : {}),
+    ...(spec.glue ? { glue: spec.glue.map((g) => ({ ...g })) } : {}),
     // A map keeps the fill rule (a mirror flips every contour's direction,
     // which non-zero does not care about).
     ...(spec.fillRule ? { fillRule: spec.fillRule } : {}),
     ...(spec.hidden ? { hidden: true } : {}),
     ...(spec.locked ? { locked: true } : {}),
   };
+}
+
+function scaledConnector(c: import('../vector/connectors').ConnectorSpec, k: number): import('../vector/connectors').ConnectorSpec {
+  const out = JSON.parse(JSON.stringify(c)) as import('../vector/connectors').ConnectorSpec;
+  if (out.label && Math.abs(k - 1) > 1e-12) out.label.size *= k;
+  return out;
 }
 
 /** `m` after `t`: the map that applies `t`, then `m`. */

@@ -1,6 +1,7 @@
 import { hasWidths, maxWidthMul, widthRings } from './stroke-width';
 import { allStrokes, paintsOf } from './appearance';
 import { headReach, isHeadPart, paintGroups } from './arrowheads';
+import { jumpedShapes, jumpRadius, jumps } from './connector-jumps';
 import { geometryOf } from './live-corners';
 import { roughenPad, shadowOf, withoutShadow, type ShadowEffect } from './effects';
 import { linearStops, periodicStops } from './gradient';
@@ -145,6 +146,8 @@ export function vectorSpecBounds(spec: PathSpec): { x: number; y: number; width:
   for (const part of paintsOf(spec)) if (part.stroke) reach = Math.max(reach, plainStrokePad(part.stroke));
   // Arrowheads (v0.254.0) reach past the line's end.
   for (const st of allStrokes(spec)) reach = Math.max(reach, headReach(st));
+  // A line jump (v0.255.0) bulges out of the line.
+  if (jumps(spec)) reach = Math.max(reach, jumpRadius(spec.stroke?.size ?? 1) + (spec.stroke?.size ?? 1));
   // Roughen (v0.251.0) moves the drawn points by up to its size.
   const pad = reach + roughenPad(spec) + 1;
   const own = { x: minX - pad, y: minY - pad, width: maxX - minX + 2 * pad, height: maxY - minY + 2 * pad };
@@ -268,10 +271,21 @@ export function applyStrokeStyle(ctx: VectorContext, s: PathStrokeStyle, color: 
  * `parts` limits what is drawn: 'stroke' is how the engine gets a plain
  * stroke's coverage for a layer that also holds brush strokes.
  */
-export function drawVectorSpecs(ctx: VectorContext, specs: readonly PathSpec[], parts: 'all' | 'stroke' = 'all', clips?: ClipLookup | null): void {
-  for (const spec of specs) {
-    if (clips?.skips(spec)) continue; // a clipping path, or a hidden group's shape
-    const chain = clips?.clipsOf(spec);
+export function drawVectorSpecs(
+  ctx: VectorContext,
+  specs: readonly PathSpec[],
+  parts: 'all' | 'stroke' = 'all',
+  clips?: ClipLookup | null,
+  /** Jumps worked out on the whole layer, when `specs` is only part of it. */
+  jumpsOf?: ReadonlyMap<PathSpec, PathSpec>,
+): void {
+  // Line jumps (v0.255.0) depend on the connectors below: a shape that jumps
+  // draws as its jumped copy; clips still look it up as itself.
+  const jumped = jumpsOf ?? jumpedShapes(specs);
+  for (const own of specs) {
+    if (clips?.skips(own)) continue; // a clipping path, or a hidden group's shape
+    const chain = clips?.clipsOf(own);
+    const spec = jumped.get(own) ?? own;
     if (chain?.length && ctx.save && ctx.restore && ctx.clip) {
       ctx.save();
       for (const c of chain) {

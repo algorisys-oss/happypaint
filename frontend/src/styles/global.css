@@ -6601,3 +6601,8 @@ select.toolbar__fill-select {
 .panel-title__pin.is-active {
   color: var(--accent, #4a8cff);
 }
+
+/* A selected connector's label text (v0.255.0). */
+.vselect-connector-label {
+  width: 8em;
+}

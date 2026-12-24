@@ -48,7 +48,32 @@ import {
   formatCombo,
 } from '../../input/keybindings';
 import PenPressureSetting from './pen-pressure-setting';
+import { checkStorage, describeStorage, requestPersistentStorage, type StorageReading } from '../../storage/storage-health';
 import './settings-dialog.css';
+
+/** How much browser storage the drawings use (2026-12-24). */
+const StorageRow: Component = () => {
+  const [reading, setReading] = createSignal<StorageReading | null | undefined>(undefined);
+  onMount(() => {
+    void requestPersistentStorage()
+      .then(() => checkStorage())
+      .then(setReading);
+  });
+  return (
+    <div class="settings__row">
+      <span class="settings__label">
+        Storage
+        <span class="settings__sublabel">
+          Drawings are kept in this browser’s storage (in the desktop app, the app’s own). “Persistent”
+          means it is not cleared when the disk runs low. Save important drawings to files as well.
+        </span>
+      </span>
+      <div class="settings__binding" data-testid="settings-storage">
+        {reading() === undefined ? 'Checking…' : reading() ? describeStorage(reading()!) : 'Not reported by this browser'}
+      </div>
+    </div>
+  );
+};
 
 const CATEGORIES: KeyAction['category'][] = ['Tools', 'Brush', 'View', 'Animation'];
 
@@ -278,6 +303,7 @@ const SettingsDialog: Component = () => {
               </label>
             </div>
           </div>
+          <StorageRow />
           <div class="settings__row">
             <span class="settings__label">
               Save a full-size picture
