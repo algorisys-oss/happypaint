@@ -179,6 +179,7 @@ import {
   DEFAULT_COLOR_DEPTH,
   DEFAULT_COLOR_SPACE,
   isFloatColor,
+  preciseStrokeFormat,
   type ColorDepth,
   type ColorSpace,
 } from './renderer/gl-utils';
@@ -912,6 +913,11 @@ export class PaintEngine {
   private viewScale = 1;
   private strokeTexture: WebGLTexture;
   private strokeFramebuffer: WebGLFramebuffer;
+  /** A live brush stroke's float buffer on an 8-bit drawing (v0.255.3,
+   *  `liveStrokeBuffer`); made on the first stroke. Vector paths and
+   *  gradients keep painting through `strokeTexture`, so a saved drawing's
+   *  brush paths re-render exactly as before. */
+  private preciseStroke: { texture: WebGLTexture; framebuffer: WebGLFramebuffer } | null = null;
   /** Doc-sized scratch for one-shot jobs (flatten via a backdrop, eyedropper
    *  composite, thumbnails, masked clear, liquify). Allocated on use, freed
    *  after a quiet period (v0.215.4, renderer/lazy-target.ts). */
@@ -949,6 +955,9 @@ export class PaintEngine {
     settle?: { fx: SettleFx; grainId: string | null; grainScale: number; hardness: number };
     /** The layer's relief before an impasto stroke, so undo removes its ridges. */
     heightSnap?: HeightSnapshot | null;
+    /** Where the stroke is painted (absent = `strokeTexture`); `precise` = the
+     *  float buffer of an 8-bit drawing, flattened with a dither. */
+    buffer?: { texture: WebGLTexture; framebuffer: WebGLFramebuffer; precise: boolean };
   } | null = null;
   /** Airbrush timing: last tick time (ms) + fractional dab accumulator. */
   private airbrushLast: number | null = null;
@@ -1175,7 +1184,8 @@ export class PaintEngine {
     // Adjustment layers hold no pixels, but their MASK is paintable — block a
     // stroke unless the mask is the active target.
     if (isAdjustmentLayer(layer) && !(layer.maskActive && hasMask(layer))) return;
-    this.clearStrokeBuffer();
+    const buffer = this.liveStrokeBuffer();
+    this.clearStrokeBuffer(buffer.framebuffer);
     this.airbrushLast = null;
     this.airbrushAccum = 0;
     // Mask edit: the stroke goes into the layer's mask as grayscale (black hides,
@@ -1215,6 +1225,7 @@ export class PaintEngine {
       blendMode: effErase || maskTarget ? 'normal' : brush.blendMode ?? 'normal',
       maskTarget,
       settle,
+      buffer,
     };
     this.damageStroke = this.activeStroke;
     this.strokeDamage = null;
@@ -1231,7 +1242,7 @@ export class PaintEngine {
       brush,
       effColor,
       {
-        framebuffer: this.strokeFramebuffer,
+        framebuffer: buffer.framebuffer,
         width: this.doc.width,
         height: this.doc.height,
         mask: this.activeSelectionTexture(),
@@ -1269,7 +1280,8 @@ export class PaintEngine {
     if (this.contextLost || !this.activeStroke || !this.brushEngine.hasDeferredTail) return;
     const gl = this.gl;
     if (!this.tailPreview) {
-      const texture = createTexture(gl, this.doc.width, this.doc.height);
+      // The stroke's own format: the blit below cannot copy float ⇄ 8-bit.
+      const texture = createTexture(gl, this.doc.width, this.doc.height, preciseStrokeFormat(gl) ?? undefined);
       this.tailPreview = { texture, framebuffer: createFramebuffer(gl, texture) };
     }
     const fb = this.tailPreview.framebuffer;
@@ -1289,7 +1301,7 @@ export class PaintEngine {
     const tailRect = tail?.bounds ? this.clampToDoc(tail.bounds) : null;
     const copy = unionRects(unionRects(this.tailPreviewRect, body ? this.clampToDoc(body) : null), tailRect);
     if (copy) {
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.strokeFramebuffer);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.activeStroke.buffer?.framebuffer ?? this.strokeFramebuffer);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb);
       const x2 = copy.x + copy.width;
       const y2 = copy.y + copy.height;
@@ -1298,6 +1310,32 @@ export class PaintEngine {
     }
     if (tail && tail.count > 0) this.brushEngine.drawInstancesInto(fb, tail.data, tail.count);
     this.tailPreviewRect = tailRect;
+  }
+
+  /**
+   * The buffer a live brush stroke paints into. On an 8-bit drawing it is a
+   * float (RGBA16F) one, made on first use, so low-flow dabs build without
+   * rounding after each one (`preciseStrokeFormat`); elsewhere the shared
+   * stroke texture. Costs 8 bytes a pixel on an 8-bit drawing (144 MB at
+   * 4961×3609) — the price every float drawing already pays for its own.
+   */
+  private liveStrokeBuffer(): { texture: WebGLTexture; framebuffer: WebGLFramebuffer; precise: boolean } {
+    const gl = this.gl;
+    const fmt = preciseStrokeFormat(gl);
+    if (!fmt) return { texture: this.strokeTexture, framebuffer: this.strokeFramebuffer, precise: false };
+    if (!this.preciseStroke) {
+      const texture = createTexture(gl, this.doc.width, this.doc.height, fmt);
+      this.preciseStroke = { texture, framebuffer: createFramebuffer(gl, texture) };
+    }
+    return { ...this.preciseStroke, precise: true };
+  }
+
+  private dropPreciseStroke(): void {
+    if (this.preciseStroke) {
+      this.gl.deleteFramebuffer(this.preciseStroke.framebuffer);
+      this.gl.deleteTexture(this.preciseStroke.texture);
+    }
+    this.preciseStroke = null;
   }
 
   private dropTailPreview(): void {
@@ -1382,7 +1420,8 @@ export class PaintEngine {
     if (!this.activeStroke) return;
     glStep('stroke-end');
     this.record('endStroke', {});
-    const { opacity, erase, layerId, blendMode, maskTarget, settle, heightSnap } = this.activeStroke;
+    const { opacity, erase, layerId, blendMode, maskTarget, settle, heightSnap, buffer } = this.activeStroke;
+    const strokeSeed = this.brushEngine.strokeSeed;
     // end() flushes any deferred taper tail (which extends the dirty bounds), so
     // read strokeBounds AFTER it, not before.
     this.brushEngine.end();
@@ -1421,10 +1460,10 @@ export class PaintEngine {
     // Settle pass (wet-engine P0): edge darkening + granulation, stroke →
     // scratch, then flatten from the scratch texture. Deterministic, so the
     // replayed endStroke re-applies it identically.
-    let flattenSource = this.strokeTexture;
+    let flattenSource = buffer?.texture ?? this.strokeTexture;
     if (settle) {
       this.settleRenderer.apply(
-        this.strokeTexture,
+        flattenSource,
         this.scratchFramebuffer,
         this.doc.width,
         this.doc.height,
@@ -1451,6 +1490,16 @@ export class PaintEngine {
       (erase || covers) && !maskTarget && this.heightRenderer.get(layerId) ? layerId : null;
     const heightBefore = carveId ? this.heightRenderer.readFieldRegion(carveId, rect) : null;
 
+    // A float stroke on an 8-bit layer (v0.255.3) is rounded to 1/255 here,
+    // once: dithered by ±½ level so a soft edge's fine steps stay smooth
+    // grain instead of bands. Normal paint only — the eraser, the other
+    // modes, masks and a settled (watercolour) stroke flatten as before,
+    // still with the float buffer's precision. Seeded by the stroke's own
+    // recorded seed, so replay lays the same grain.
+    const dither =
+      buffer?.precise && !erase && !maskTarget && !settle && blendMode === 'normal'
+        ? { seed: strokeSeed, rect }
+        : undefined;
     const flatten = () => {
       this.compositor.drawTextureOnto(
         target,
@@ -1461,6 +1510,7 @@ export class PaintEngine {
         0,
         0,
         maskTarget ? false : layer.alphaLock,
+        dither,
       );
       if (carveId) this.heightRenderer.eraseCoverage(carveId, flattenSource, opacity, rect);
     };
@@ -8196,6 +8246,7 @@ export class PaintEngine {
     const gl = this.gl;
     gl.deleteFramebuffer(this.strokeFramebuffer);
     gl.deleteTexture(this.strokeTexture);
+    this.dropPreciseStroke();
     this.scratchTarget.release(); // the next use allocates at the new size
     this.dropTailPreview();
     this.strokeTexture = createTexture(gl, this.doc.width, this.doc.height);
@@ -12515,6 +12566,7 @@ export class PaintEngine {
       this.panelRenderer.dispose();
       this.gl.deleteFramebuffer(this.strokeFramebuffer);
       this.gl.deleteTexture(this.strokeTexture);
+      this.dropPreciseStroke();
       this.scratchTarget.release();
       if (this.idleTimer !== null) clearTimeout(this.idleTimer);
       this.idleTimer = null;
@@ -12555,7 +12607,10 @@ export class PaintEngine {
       return undefined;
     }
     return {
-      texture: this.tailPreviewLive && this.tailPreview ? this.tailPreview.texture : this.strokeTexture,
+      texture:
+        this.tailPreviewLive && this.tailPreview
+          ? this.tailPreview.texture
+          : this.activeStroke.buffer?.texture ?? this.strokeTexture,
       opacity: this.activeStroke.opacity,
       erase: this.activeStroke.erase,
       blendMode: this.activeStroke.blendMode,
@@ -12889,9 +12944,9 @@ export class PaintEngine {
     return pixels;
   }
 
-  private clearStrokeBuffer(): void {
+  private clearStrokeBuffer(framebuffer: WebGLFramebuffer = this.strokeFramebuffer): void {
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.strokeFramebuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -12949,6 +13004,7 @@ export class PaintEngine {
     this.strokeFramebuffer = createFramebuffer(gl, this.strokeTexture);
     // The lost context took the old scratch and preview: forget them, don't delete.
     this.scratchTarget = new LazyTarget(gl, () => ({ width: this.doc.width, height: this.doc.height }));
+    this.preciseStroke = null;
     this.tailPreview = null;
     this.tailPreviewLive = false;
     this.tailPreviewRect = null;

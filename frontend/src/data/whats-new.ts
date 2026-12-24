@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.255.3',
+    date: '2026-12-24',
+    title: 'Smooth soft brushes on 8-bit drawings',
+    items: [
+      'On an 8-bit drawing, a soft airbrush or soft round now fades smoothly to nothing: no rings where you hold the pen, no faint hard edge at the end of the haze.',
+      'Strokes are built at full precision and written to the layer with a grain too fine to see, the way professional painting apps do. 16- and 32-bit drawings were already smooth and are unchanged.',
+    ],
+  },
+  {
     version: '0.255.2',
     date: '2026-12-24',
     title: 'Merge vector layers as shapes; delete a text',

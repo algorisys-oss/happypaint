@@ -19,6 +19,13 @@ import { needsBackdrop, StyleRenderer, type StageView } from './styles/style-ren
 import { aboveFlattenable, cacheSplit, rangeHolds } from './layer-cache';
 import { partialComposite, planStage, stageSize, treeReach, treeUsesViewRotation, type StageFrame } from './partial-composite';
 import type { Rect } from './history/history';
+
+/** Dither a stroke's flatten (see the blend shader's `ditherOut`): the seed
+ *  varies the grain from stroke to stroke, the rect bounds the pass. */
+export interface StrokeDither {
+  seed: number;
+  rect: Rect;
+}
 import { BLEND_GLSL, BLEND_MODE_INDEX, DISSOLVE_INDEX } from './renderer/blend-glsl';
 import { effectReach, hasActiveStyles, type LayerStyles } from './styles/layer-styles';
 
@@ -435,6 +442,11 @@ uniform float u_opacity;
 uniform int u_mode;
 uniform float u_linear;       // 1 = scene-linear doc: wrap blend math in sRGB
 uniform float u_alphaLock;    // 1 = recolour inside the backdrop's own alpha
+// Stroke flatten onto an 8-bit layer (v0.255.3): 1 = add ±½ level of noise
+// where the stroke covers, seeded per stroke, so the float stroke's fine
+// steps survive the rounding to 1/255 as grain instead of bands.
+uniform float u_dither;
+uniform uint u_ditherSeed;
 // Blend If (Photoshop's blending ranges): [gray, r, g, b] slider pairs as
 // (black low, black high, white low, white high) in 0..255.
 uniform int u_blendIf;
@@ -471,6 +483,23 @@ vec4 premSrgb2Lin(vec4 p) {
   return vec4(srgb2lin(s) * p.a, p.a);
 }
 ${BLEND_GLSL}
+uint ditherHash(uint x) {
+  x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+  return x;
+}
+// Uniform noise of one level, centred: the rounding that follows then keeps
+// every value's mean exact (a value 0.3 level above k lands on k+1 30% of the
+// time). One noise value for all four channels, so the grain is in lightness,
+// not colour; rgb stays ≤ a (premultiplied). Only where the stroke covers, so
+// the rest of the layer is written back unchanged.
+vec4 ditherOut(vec4 c, float cover) {
+  if (u_dither < 0.5 || cover <= 0.0) return c;
+  uvec2 p = uvec2(gl_FragCoord.xy);
+  float n = float(ditherHash(p.x ^ ditherHash(p.y ^ ditherHash(u_ditherSeed)))) / 4294967296.0 - 0.5;
+  vec4 d = clamp(c + n / 255.0, 0.0, 1.0);
+  d.rgb = min(d.rgb, vec3(d.a));
+  return d;
+}
 vec3 blendColor(int m, vec3 b, vec3 s) {
   if (m == 19) return pigmentMix(b, s, 0.5);               // subtractive pigment glaze
   return blendRgb(m, b, s);
@@ -506,13 +535,13 @@ void main() {
   // fixed-function recolour, which silently treated every brush blend mode as
   // Normal — see docs/bugs/bug-fixes.md (v0.176.5).
   if (u_alphaLock > 0.5) {
-    outColor = vec4((as * B + (1.0 - as) * Cb) * ab, ab);
+    outColor = ditherOut(vec4((as * B + (1.0 - as) * Cb) * ab, ab), as);
     if (u_linear > 0.5) outColor = premSrgb2Lin(outColor);
     return;
   }
   float ao = as + ab * (1.0 - as);
   vec3 outPremult = as * (1.0 - ab) * Cs + as * ab * B + (1.0 - as) * ab * Cb;
-  outColor = vec4(outPremult, ao);
+  outColor = ditherOut(vec4(outPremult, ao), as);
   if (u_linear > 0.5) outColor = premSrgb2Lin(outColor);
 }`;
 
@@ -701,6 +730,8 @@ export class Compositor {
   private readonly uBlendMode: WebGLUniformLocation | null;
   private readonly uBlendLinear: WebGLUniformLocation | null;
   private readonly uBlendAlphaLock: WebGLUniformLocation | null;
+  private readonly uBlendDither: WebGLUniformLocation | null;
+  private readonly uBlendDitherSeed: WebGLUniformLocation | null;
   private readonly uMatrix: WebGLUniformLocation | null;
   private readonly uOpacity: WebGLUniformLocation | null;
   private readonly uStageUV: WebGLUniformLocation | null;
@@ -1145,12 +1176,15 @@ export class Compositor {
     this.uBlendMode = gl.getUniformLocation(this.blendProgram, 'u_mode');
     this.uBlendLinear = gl.getUniformLocation(this.blendProgram, 'u_linear');
     this.uBlendAlphaLock = gl.getUniformLocation(this.blendProgram, 'u_alphaLock');
+    this.uBlendDither = gl.getUniformLocation(this.blendProgram, 'u_dither');
+    this.uBlendDitherSeed = gl.getUniformLocation(this.blendProgram, 'u_ditherSeed');
     this.uBlendIf = gl.getUniformLocation(this.blendProgram, 'u_blendIf');
     this.uBifSrc = gl.getUniformLocation(this.blendProgram, 'u_bifSrc');
     this.uBifDst = gl.getUniformLocation(this.blendProgram, 'u_bifDst');
     gl.useProgram(this.blendProgram);
     gl.uniform1f(this.uBlendLinear, 0);
     gl.uniform1f(this.uBlendAlphaLock, 0);
+    gl.uniform1f(this.uBlendDither, 0);
     gl.uniform1i(gl.getUniformLocation(this.blendProgram, 'u_src'), 0);
     gl.uniform1i(gl.getUniformLocation(this.blendProgram, 'u_backdrop'), 1);
 
@@ -3651,9 +3685,17 @@ export class Compositor {
     mode: BlendMode,
     alphaLock: boolean,
     blendIf?: BlendIf,
+    dither?: StrokeDither,
   ): void {
     const gl = this.gl;
     const backdrop = this.backdropFor(target);
+    // A dithered flatten touches only the stroke's box: the scissor limits
+    // the backdrop copy and the pass to it (a whole 18 MP layer per stroke
+    // otherwise).
+    if (dither) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(dither.rect.x, dither.rect.y, dither.rect.width, dither.rect.height);
+    }
     gl.bindVertexArray(this.vao);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, framebuffer);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, backdrop.fbo);
@@ -3676,7 +3718,15 @@ export class Compositor {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, backdrop.tex);
+    if (dither) {
+      gl.uniform1f(this.uBlendDither, 1);
+      gl.uniform1ui(this.uBlendDitherSeed, dither.seed >>> 0);
+    }
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (dither) {
+      gl.uniform1f(this.uBlendDither, 0);
+      gl.disable(gl.SCISSOR_TEST);
+    }
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.BLEND);
   }
@@ -3714,8 +3764,18 @@ export class Compositor {
     offsetX = 0,
     offsetY = 0,
     alphaLock = false,
+    dither?: StrokeDither,
   ): void {
     const gl = this.gl;
+    // A float stroke flattened onto an 8-bit layer in Normal (v0.255.3): the
+    // shader path, so the result can be dithered before it is rounded. Same
+    // math as the fixed-function source-over below (W3C over with B = Cs).
+    if (dither && mode === 'normal' && offsetX === 0 && offsetY === 0) {
+      this.blendOnto(framebuffer, texture, target, opacity, mode, alphaLock, undefined, dither);
+      gl.bindVertexArray(null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return;
+    }
     // Alpha (transparency) lock + a brush blend mode (Multiply, Color Dodge, …):
     // the fixed-function recolour below can only lerp, so it used to flatten
     // every locked stroke as Normal — the mode was silently dropped, which is

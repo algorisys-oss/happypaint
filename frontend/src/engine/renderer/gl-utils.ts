@@ -165,6 +165,20 @@ export function isFloatColor(gl: WebGL2RenderingContext): boolean {
   return colorFormatFor(gl).float;
 }
 
+/**
+ * The format for a live stroke's buffer when the drawing itself is 8-bit
+ * (v0.255.3): RGBA16F, so dabs of a low flow build up without being rounded
+ * to 1/255 after each one — on RGBA8 a soft airbrush held in place stepped in
+ * bands up to 13 px wide (14 tones over 103 px; 104 on a float drawing). Null
+ * where the drawing is already float (its own format is precise) or the GPU
+ * can't render to float (then the stroke stays 8-bit, as before).
+ */
+export function preciseStrokeFormat(gl: WebGL2RenderingContext): ColorFormat | null {
+  if (colorFormatFor(gl).float) return null;
+  if (!gl.getExtension('EXT_color_buffer_float')) return null;
+  return { internalFormat: gl.RGBA16F, type: gl.HALF_FLOAT, float: true, depth: '16-bit-float' };
+}
+
 /** This context's color format (for upload sites that pass internalFormat/type). */
 export function colorFormatOf(gl: WebGL2RenderingContext): ColorFormat {
   return colorFormatFor(gl);
@@ -208,15 +222,16 @@ export function applyColorSpace(gl: WebGL2RenderingContext, requested: ColorSpac
 const textureKeys = new WeakMap<WebGLTexture, string>();
 const completeKeys = new WeakMap<WebGL2RenderingContext, Set<string>>();
 
-/** Create an RGBA color texture sized width×height (format per configureColorFormat). */
+/** Create an RGBA color texture sized width×height (format per configureColorFormat, or `format`). */
 export function createTexture(
   gl: WebGL2RenderingContext,
   width: number,
   height: number,
+  format?: ColorFormat,
 ): WebGLTexture {
   const texture = gl.createTexture();
   if (!texture) throw new Error('gl.createTexture returned null');
-  const fmt = colorFormatFor(gl);
+  const fmt = format ?? colorFormatFor(gl);
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texImage2D(gl.TEXTURE_2D, 0, fmt.internalFormat, width, height, 0, gl.RGBA, fmt.type, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
