@@ -237,6 +237,30 @@ function leafTip(): TipMask {
   return { size: s, data };
 }
 
+// A wedge: hard on one long side, soft on the other (v0.255.6, an idea from
+// InkStudio's "Lost & Found Edge"). With rotation following the stroke
+// (local X = travel), one pass lays a crisp edge with a shadow fading off it —
+// the lost-and-found edge of portrait painting. Across the strip (local y,
+// -1 top … +1 bottom) coverage is 1 up to a 1.5 px antialiased edge at
+// y = -0.6 and fades by a smoothstep to 0 at y = +0.8, so most of the dab is
+// the fade; the ends (|x| > 0.8) fade too, so dabs join into one band.
+function wedgeTip(): TipMask {
+  const s = TIP_SIZE;
+  const data = new Uint8Array(s * s);
+  const aa = 1.5 / s;
+  for (let y = 0; y < s; y++) {
+    const v = ((y + 0.5) / s) * 2 - 1;
+    const hard = smoothstep(-0.6 - aa, -0.6 + aa, v);
+    const soft = 1 - smoothstep(-0.55, 0.8, v);
+    for (let x = 0; x < s; x++) {
+      const u = Math.abs(((x + 0.5) / s) * 2 - 1);
+      const ends = 1 - smoothstep(0.8, 0.98, u);
+      data[y * s + x] = Math.round(hard * soft * ends * 255);
+    }
+  }
+  return { size: s, data };
+}
+
 // A tuft of grass blades rising from the bottom of the tip: each blade is a
 // curved, tapered stroke splatted point-by-point from a wide base to a fine
 // point, leaning a little. The mask is asymmetric (blades point "up"), so the
@@ -405,6 +429,7 @@ export const BRUSH_TIPS: BrushTip[] = [
   { id: 'star', name: 'Star', kind: 'image', generate: starTip },
   { id: 'leaf', name: 'Leaf', kind: 'image', generate: leafTip },
   { id: 'grass', name: 'Grass', kind: 'image', generate: grassTip },
+  { id: 'wedge', name: 'Hard/Soft Wedge', kind: 'image', generate: wedgeTip },
   { id: 'oil-daub', name: 'Oil Daub', kind: 'image', generate: oilDaubTip, color: true },
   { id: 'impasto-daub', name: 'Impasto Daub', kind: 'image', generate: impastoDaubTip, color: true },
 ];

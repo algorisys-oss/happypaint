@@ -19,7 +19,14 @@ export interface ReloadDeps {
   stay: () => void;
   reload: () => void;
   wait: (ms: number) => Promise<void>;
+  /** Told after each failed save, with how many have failed so far — the
+   *  update waits, and the artist should know why (v0.255.5: in Chrome on an
+   *  iPad every save failed, and "reloading…" just never happened). */
+  saveFailed?: (failures: number) => void;
 }
+
+/** Tell the artist on the first failed save, then every this-many. */
+export const TELL_EVERY = 10;
 
 /** Poll for a lifted pen this often. */
 export const POINTER_POLL_MS = 250;
@@ -35,6 +42,7 @@ export async function reloadWhenSafe(deps: ReloadDeps, maxAttempts = Infinity): 
       return true;
     }
     deps.stay();
+    if (attempt % TELL_EVERY === 0) deps.saveFailed?.(attempt + 1);
     await deps.wait(RETRY_MS);
   }
   return false;

@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js';
 import { useRegisterSW } from 'virtual:pwa-register/solid';
 import { leaveDocument, stayOnDocument } from '../../state/document-store';
+import { flashNotice } from '../../state/ui-store';
 import { reloadWhenSafe } from './update-reload';
 
 /** Re-check for a new service worker this often (ms) for long-lived sessions. */
@@ -28,6 +29,8 @@ function reloadForUpdate(): void {
     stay: stayOnDocument,
     reload: () => window.location.reload(),
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    saveFailed: () =>
+      flashNotice('Update waiting: this drawing can’t be saved yet. Use File ▸ Save to keep a copy.', 8000),
   });
 }
 

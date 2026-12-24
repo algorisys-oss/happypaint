@@ -12,6 +12,10 @@ const GRAIN_FILL_PENCIL = 0.35;
  * settings; new brushes are new entries here (a user brush editor comes later).
  */
 
+/** The side-of-lead shading the pencils and charcoal share (v0.255.6):
+ *  starts at tilt 0.5, past a normal Apple Pencil grip (~0.35–0.45). */
+export const TILT_SHADE_LEAD = { from: 0.5, size: 3, flow: 0.45 } as const;
+
 export interface BrushSettings {
   /** Stamp diameter in document px (at full pressure). */
   size: number;
@@ -42,6 +46,17 @@ export interface BrushSettings {
    */
   speedSize?: number;
   speedFlow?: number;
+  /**
+   * Side-of-lead shading (v0.255.6, an idea from InkStudio): leaning the pen
+   * past `from` (tilt 0 = upright … 1 = flat) grows the dab toward `size` ×
+   * and its paint toward `flow` ×, so a pencil laid on its side lays a broad,
+   * light, grainy tone. Smoothstep between `from` and fully flat; absent = no
+   * effect. A path-agnostic multiplier like `speedSize`, so a brush's own
+   * pressure response is untouched — and Brush vector paths store no tilt,
+   * so saved paths re-render as before. `from` must clear a normal hold: an
+   * Apple Pencil held 50–60° above the page reads tilt ≈ 0.35–0.45.
+   */
+  tiltShade?: { from: number; size: number; flow: number };
   /**
    * Global override (Photoshop's "Always use pressure for Size/Opacity"): when
    * set, pen pressure fully drives the parameter regardless of the brush's own
@@ -676,6 +691,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     smoothing: 0.15,
     wash: false,
     tiltStrength: 1.0,
+    // Side-of-lead shading (v0.255.6): lean past a normal grip and the mark
+    // grows up to 3× wider and 0.45× as dark — graphite laid on its side.
+    tiltShade: TILT_SHADE_LEAD,
     pressureCurve: 1.4,
     tipId: 'round',
     // Pencil Tooth at 4× the old `paper` scale: the same pore size, a repeat
@@ -742,6 +760,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     smoothing: 0.2,
     wash: false,
     tiltStrength: 0,
+    // Side-of-the-stick shading (v0.255.6): lean past a normal grip and the
+    // mark grows up to 3× wider and 0.45× as dark.
+    tiltShade: TILT_SHADE_LEAD,
     pressureCurve: 1.0,
     tipId: 'chalk',
     dynamics: {
@@ -940,6 +961,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     smoothing: 0.15,
     wash: false,
     tiltStrength: 0.5,
+    // Side-of-lead shading (v0.255.6): lean past a normal grip and the mark
+    // grows up to 3× wider and 0.45× as dark — graphite laid on its side.
+    tiltShade: TILT_SHADE_LEAD,
     pressureCurve: 1.1,
     tipId: 'chalk',
     // Light tooth, not a stipple: a low grain cutoff keeps a hint of paper grain
@@ -962,6 +986,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     smoothing: 0.2,
     wash: false,
     tiltStrength: 0,
+    // Side-of-the-stick shading (v0.255.6): lean past a normal grip and the
+    // mark grows up to 3× wider and 0.45× as dark.
+    tiltShade: TILT_SHADE_LEAD,
     pressureCurve: 1.0,
     tipId: 'chalk',
     grain: { id: 'paper', scale: 60, strength: 0.4 },
@@ -985,6 +1012,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     smoothing: 0.15,
     wash: false,
     tiltStrength: 0.5,
+    // Side-of-the-stick shading (v0.255.6): lean past a normal grip and the
+    // mark grows up to 3× wider and 0.45× as dark.
+    tiltShade: TILT_SHADE_LEAD,
     pressureCurve: 1.0,
     tipId: 'chalk',
     dynamics: {
@@ -1122,6 +1152,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     smoothing: 0.15,
     wash: false,
     tiltStrength: 0.6,
+    // Side-of-lead shading (v0.255.6): lean past a normal grip and the mark
+    // grows up to 3× wider and 0.45× as dark — graphite laid on its side.
+    tiltShade: TILT_SHADE_LEAD,
     pressureCurve: 1.0,
     tipId: 'round',
     grain: { id: 'grain', scale: 36, strength: 0.32 },
@@ -1200,6 +1233,35 @@ export const BRUSH_PRESETS: BrushPreset[] = [
         },
       ],
     },
+  },
+  {
+    // Lost & Found Edge (v0.255.6, an idea from InkStudio): a wedge tip, hard
+    // on one side and soft on the other, held along the stroke, so one pass
+    // gives a crisp edge with a shadow fading off it — a jaw against the neck,
+    // a cast shadow's edge. Pressure barely changes the width (size pressure
+    // 0.3) and sets how dark it goes (flow pressure 0.5); a second stroke
+    // builds on the first. Reverse the stroke to put the soft side on the
+    // other side.
+    id: 'lost-found-edge',
+    name: 'Lost & Found Edge',
+    category: 'Paint',
+    size: 60,
+    spacing: 0.05,
+    hardness: 1,
+    // Low flow on purpose: about 9 dabs overlap each pixel (measured), so at
+    // 0.2 one pass builds to ~0.8 where the tip is solid and keeps the
+    // wedge's fade where it is not. A high flow stacks the soft side back to
+    // solid. (A preset cannot turn Wash on: that stays the user's.)
+    flow: 0.2,
+    opacity: 1,
+    sizePressure: 0.3,
+    flowPressure: 0.5,
+    smoothing: 0.3,
+    wash: false,
+    tiltStrength: 0,
+    pressureCurve: 1.0,
+    tipId: 'wedge',
+    dynamics: { rotation: { source: 'angle' } },
   },
   {
     // Flat paint brush — square tip raked along the stroke; smears a little.
@@ -1807,6 +1869,9 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     smoothing: 0.15,
     wash: false,
     tiltStrength: 0.7,
+    // Side-of-lead shading (v0.255.6): lean past a normal grip and the mark
+    // grows up to 3× wider and 0.45× as dark — graphite laid on its side.
+    tiltShade: TILT_SHADE_LEAD,
     pressureCurve: 1.0,
     tipId: 'round',
     dynamics: {

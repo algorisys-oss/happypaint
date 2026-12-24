@@ -117,6 +117,9 @@ export class BrushEngine {
   /** Drawing angle of the last dab drawn with an 'angle' rotation source —
    *  the reference the fan-corner sweep starts from (null until the first). */
   private prevFanAngle: number | null = null;
+  /** Stamps held back until the stroke shows a direction (see
+   *  {@link seedDirection}); drawn as they are if the stroke ends first. */
+  private heldStart: StampPoint[] | null = null;
   /** Last input point fed to add(); where the airbrush sprays while held. */
   private lastInput: StampPoint | null = null;
   /** Low-pass-filtered stroke speed (doc px/ms) for the speed sensor. */
@@ -213,6 +216,7 @@ export class BrushEngine {
     this.prevTime = null;
     this.dirVec = null;
     this.prevFanAngle = null;
+    this.heldStart = null;
     this.speedSmooth = 0;
     this.taperEntry = Math.max(0, brush.taper?.entry ?? 0);
     this.taperExit = Math.max(0, brush.taper?.exit ?? 0);
@@ -286,9 +290,43 @@ export class BrushEngine {
     return this.brush?.airbrush?.rate ?? 0;
   }
 
+  private dirHeldOff = false;
+
+  /**
+   * A tip turned to follow the stroke (rotation source `angle`, a non-round
+   * tip) cannot know its angle at the stroke's first stamp. It used to draw
+   * that stamp at 0° — a wrongly turned dab wherever a stroke did not start
+   * rightward, plainly visible on the one-sided wedge tip (v0.255.6). Look
+   * ahead in the batch for the first stamp that moved and take its direction;
+   * if none has, hold the stamps (false = nothing to draw yet).
+   */
+  private seedDirection(stamps: StampPoint[]): boolean {
+    const b = this.brush!;
+    if (this.dirVec || this.dirHeldOff) return true;
+    if (b.dynamics?.rotation?.source !== 'angle' || b.tipId === 'round' || (b.airbrush?.rate ?? 0) > 0) return true;
+    const all = this.heldStart ? [...this.heldStart, ...stamps] : stamps;
+    const o = this.prevPos ?? all[0];
+    for (const s of all) {
+      const dx = s.x - o.x;
+      const dy = s.y - o.y;
+      const d = Math.hypot(dx, dy);
+      if (d > DIR_MIN_DIST) {
+        this.dirVec = { x: dx / d, y: dy / d };
+        return true;
+      }
+    }
+    this.heldStart = all;
+    return false;
+  }
+
   /** Turn resampled stamp points into dabs (dynamics → instances → draw). */
   private emitStamps(stamps: StampPoint[]): void {
     if (stamps.length === 0 || !this.brush || !this.target) return;
+    if (!this.seedDirection(stamps)) return;
+    if (this.heldStart) {
+      stamps = [...this.heldStart, ...stamps];
+      this.heldStart = null;
+    }
 
     const b = this.brush;
     const dyn = b.dynamics;
@@ -365,8 +403,9 @@ export class BrushEngine {
       // lighten the paint (speedFlow) — Krita's speed sensor as a simple scalar.
       // Applied as a path-agnostic multiplier so it composes with BOTH the scalar
       // and the dynamics size/flow paths, and (unlike pressure) works for a mouse.
-      const speedSizeF = 1 - (b.speedSize ?? 0) * state.speed;
-      const speedFlowF = 1 - (b.speedFlow ?? 0) * state.speed;
+      const tiltF = tiltShadeFactors(b.tiltShade, state.tilt);
+      const speedSizeF = (1 - (b.speedSize ?? 0) * state.speed) * tiltF.size;
+      const speedFlowF = (1 - (b.speedFlow ?? 0) * state.speed) * tiltF.flow;
       const baseRadius = b.forceSizePressure
         ? (b.size * Math.max(0.15, cp)) / 2
         : dyn?.size?.length
@@ -533,7 +572,11 @@ export class BrushEngine {
         }
         fanBudget -= n;
       }
-      this.prevFanAngle = fanGate ? dirAngle : null;
+      // Only a real direction seeds the sweep: before the stroke has moved,
+      // `dirAngle` is a 0 guess, and fanning from it to a leftward stroke's π
+      // drew a burst of turned dabs at the start (v0.255.6, seen with the
+      // asymmetric wedge tip).
+      this.prevFanAngle = fanGate && this.dirVec ? dirAngle : null;
       writeDab(rotation);
       dabMetas.push({ cumDist: this.cumDist, off: dabOff, len: w - dabOff });
     }
@@ -562,6 +605,14 @@ export class BrushEngine {
       const tail: StampPoint[] = [];
       for (const sp of this.stabilizer.finish()) tail.push(...this.sampler.add(sp));
       if (tail.length > 0) this.emitStamps(tail);
+    }
+    // A tap (the stroke never moved): draw what was held, at angle 0.
+    if (this.heldStart) {
+      const held = this.heldStart;
+      this.heldStart = null;
+      this.dirHeldOff = true;
+      this.emitStamps(held);
+      this.dirHeldOff = false;
     }
     this.finalizeTail();
     this.brush = null;
@@ -798,6 +849,14 @@ export class BrushEngine {
    * MyPaint/Krita space dabs by the current radius.
    */
   private radiusForSpacing(s: StampPoint): number {
+    const r = this.radiusForSpacingBase(s);
+    const shade = this.brush!.tiltShade;
+    // A leaned-over pencil's dab is bigger (tiltShade): space by that size, or
+    // the dabs crowd and the tone builds darker than `flow` says.
+    return shade ? r * tiltShadeFactors(shade, Math.min(1, Math.hypot(s.tiltX ?? 0, s.tiltY ?? 0))).size : r;
+  }
+
+  private radiusForSpacingBase(s: StampPoint): number {
     const b = this.brush!;
     const dyn = b.dynamics;
     // Mirror the dab loop: the global size-pressure override is path-independent.
@@ -878,6 +937,21 @@ export class BrushEngine {
       aspect: 1 - mag * strength * (1 - MIN_ASPECT),
     };
   }
+}
+
+/**
+ * Side-of-lead shading (`BrushSettings.tiltShade`): size and flow multipliers
+ * for a pen tilt (0 upright … 1 flat). 1/1 below `from`; a smoothstep to
+ * `size`/`flow` at fully flat.
+ */
+export function tiltShadeFactors(
+  shade: { from: number; size: number; flow: number } | undefined,
+  tilt: number,
+): { size: number; flow: number } {
+  if (!shade || tilt <= shade.from) return { size: 1, flow: 1 };
+  const u = Math.min(1, (tilt - shade.from) / Math.max(1e-6, 1 - shade.from));
+  const k = u * u * (3 - 2 * u);
+  return { size: 1 + (shade.size - 1) * k, flow: 1 + (shade.flow - 1) * k };
 }
 
 /**

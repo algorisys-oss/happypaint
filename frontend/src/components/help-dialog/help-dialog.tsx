@@ -32,6 +32,8 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['B', 'Brush'],
       ['E', 'Eraser'],
+      ['Side-of-lead shading', 'Pencil, 6B Pencil, Graphite, Charcoal, Chalk, Soft Pastel, Pastel C: lean the pen past about 45° and the mark broadens and lightens, up to 3× as wide nearly flat; an ordinary grip draws as before. Needs a pen with tilt'],
+      ['Lost & Found Edge (Paint)', 'A crisp edge with a soft fade on one side, in one stroke. Draw the other way to put the soft side on the other side; go over it to build it darker'],
       ['G', 'Fill (bucket) — tick Tone for a screentone, Wash for a live watercolour wash; Close gaps stops it leaking through small openings in the line'],
       ['I', 'Eyedropper — drag the canvas to sample a colour (the toolbar pipette latches the same tool)'],
       ['V  (or Ctrl/⌘ + T)', 'Move / Transform — flip, rotate, scale, distort, warp. Ctrl+T only works in the installed app; browsers keep it for New Tab'],
@@ -347,7 +349,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['Manga brushes', 'A Manga category in the brush library: G-pen, Maru (mapping) pen, Millipen, Tone Scraper, Tone Fade'],
       ['G-pen / Maru pen', 'Pressure-flared inking nibs — the G-pen swells hard, the Maru pen stays fine'],
-      ['Crowquill (Ink)', 'A fine flexible dip nib: a hairline under a light hand that swells only when you press hard, with a sharp lift-off'],
+      ['Crowquill (Ink)', 'A fine flexible dip nib: a hairline under a light hand that swells only when you press hard, with a sharp lift-off. Same width whatever you press? Settings ▸ Brush ▸ Pen pressure ▸ Calibrate'],
       ['Millipen', 'A technical fineliner: deliberately uniform, so a frame or a ruled line does not thin under a light hand'],
       ['Screentone', 'Layers panel → Add adjustment layer → Screentone. A recipe, not pixels: it re-screens at whatever you export'],
       ['Tone settings', 'LPI (lines per inch, as tone sheets are sold) · Density · Angle · shape: Dot, Line, Cross or Sand'],

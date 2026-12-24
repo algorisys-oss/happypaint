@@ -40,4 +40,11 @@ describe('update reload waits for a save (review F12)', () => {
     expect(await reloadWhenSafe(d, 3)).toBe(false);
     expect(log.includes('reload')).toBe(false);
   });
+
+  test('tells the artist why the update waits: on the first failed save, then every 10th', async () => {
+    const told: number[] = [];
+    const { d } = deps({ leave: async () => false, saveFailed: (n) => void told.push(n) });
+    await reloadWhenSafe(d, 21);
+    expect(told).toEqual([1, 11, 21]);
+  });
 });

@@ -148,6 +148,9 @@ interface BrushUiState {
   /** Stroke-end taper lengths in doc px (0 = off); the inker feel. */
   taperEntry: number;
   taperExit: number;
+  /** Side-of-lead shading from the preset (v0.255.6); null = none. No
+   *  control yet — it travels with the brush like its tip. */
+  tiltShade: { from: number; size: number; flow: number } | null;
   /** Airbrush rate (dabs/sec) — sprays while held; 0 = off. */
   airbrushRate: number;
   /** How the stroke composites into the layer (default 'normal'). */
@@ -278,6 +281,7 @@ const [state, setState] = createStore<BrushUiState>({
   opaqueLinearize: first.opaqueLinearize ?? 0.9,
   taperEntry: first.taper?.entry ?? 0,
   taperExit: first.taper?.exit ?? 0,
+  tiltShade: first.tiltShade ? { ...first.tiltShade } : null,
   airbrushRate: first.airbrush?.rate ?? 0,
   blendMode: first.blendMode ?? 'normal',
   sizeCurve: null,
@@ -353,12 +357,27 @@ export function setPreset(presetId: string): void {
     opaqueLinearize: preset.opaqueLinearize ?? 0.9,
     taperEntry: preset.taper?.entry ?? 0,
     taperExit: preset.taper?.exit ?? 0,
+    tiltShade: preset.tiltShade ? { ...preset.tiltShade } : null,
     airbrushRate: preset.airbrush?.rate ?? 0,
     blendMode: preset.blendMode ?? 'normal',
   });
 }
 
 /** Apply a full brush (a saved/custom library brush) as the working brush. */
+/** A brush file's `tiltShade`, kept only when sane (it comes from imported
+ *  .happybrush files too): from 0..0.95, size 0.25..6, flow 0..1. */
+export function coerceTiltShade(v: unknown): { from: number; size: number; flow: number } | null {
+  if (!v || typeof v !== 'object') return null;
+  const { from, size, flow } = v as Record<string, unknown>;
+  if (typeof from !== 'number' || typeof size !== 'number' || typeof flow !== 'number') return null;
+  if (![from, size, flow].every(Number.isFinite)) return null;
+  return {
+    from: Math.min(0.95, Math.max(0, from)),
+    size: Math.min(6, Math.max(0.25, size)),
+    flow: Math.min(1, Math.max(0, flow)),
+  };
+}
+
 export function applyBrush(b: BrushSettings & { id?: string }): void {
   const bWet = wetFrom(b);
   setState({
@@ -422,6 +441,7 @@ export function applyBrush(b: BrushSettings & { id?: string }): void {
     opaqueLinearize: b.opaqueLinearize ?? 0.9,
     taperEntry: b.taper?.entry ?? 0,
     taperExit: b.taper?.exit ?? 0,
+    tiltShade: coerceTiltShade(b.tiltShade),
     airbrushRate: b.airbrush?.rate ?? 0,
     blendMode: b.blendMode ?? 'normal',
   });
@@ -973,6 +993,7 @@ export function effectiveBrush(): BrushSettings {
     flowPressure: state.flowPressure,
     speedSize: state.speedSize > 0 ? state.speedSize : undefined,
     speedFlow: state.speedFlow > 0 ? state.speedFlow : undefined,
+    tiltShade: state.tiltShade ? { ...state.tiltShade } : undefined,
     // Global Photoshop-style pressure overrides — force pressure to drive
     // size/opacity for any brush, regardless of its own dynamics.
     forceSizePressure: settingsState.forceSizePressure,

@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.255.6',
+    date: '2026-12-24',
+    title: 'Shade with the side of the pencil',
+    items: [
+      'Pencil, 6B Pencil, Graphite, Charcoal, Chalk, Soft Pastel and Pastel C: lean the pen well past your normal grip and the mark broadens and lightens, like a lead or a stick laid on its side — up to 3× as wide, for soft tone. At an ordinary grip they draw exactly as before.',
+      'New brush in Paint: Lost & Found Edge. One stroke gives a crisp edge with a soft shadow fading off one side — a jaw against the neck, the edge of a cast shadow. Draw the other way to put the soft side on the other side.',
+      'Brushes whose tip turns with the stroke (flat brushes, chisel nibs) no longer leave a few wrongly turned marks where a stroke starts going left or up.',
+      'When an app update cannot install because the drawing cannot be saved, a notice now says so instead of “reloading…” that never happens.',
+    ],
+  },
+  {
     version: '0.255.5',
     date: '2026-12-24',
     title: 'Autosave works in Chrome on iPad',
