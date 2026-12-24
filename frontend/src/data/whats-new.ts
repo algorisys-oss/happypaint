@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.255.4',
+    date: '2026-12-24',
+    title: 'A lighter Soft Airbrush',
+    items: [
+      'Soft Airbrush lays a lighter haze per pass (flow 20%, was 35%), so a gradient builds gently over a few passes instead of going dark at once. Raise Flow in the brush panel for the old strength.',
+    ],
+  },
+  {
     version: '0.255.3',
     date: '2026-12-24',
     title: 'Smooth soft brushes on 8-bit drawings',

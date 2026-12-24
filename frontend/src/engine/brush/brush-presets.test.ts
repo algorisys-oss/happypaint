@@ -153,6 +153,10 @@ describe('manga pens', () => {
  * lift-off. The numbers below are the mark's widths through the real size
  * path (`dabDiameterAt`), so a retune that loses that character fails here.
  */
+test('Soft Airbrush flow is 0.20 (user pick from a side-by-side, 2026-12-24)', () => {
+  expect(BRUSH_PRESETS.find((x) => x.id === 'soft-airbrush')!.flow).toBe(0.2);
+});
+
 test('RGBA Oil paints the picked colour by default (user decision 2026-12-22 / 12-24)', () => {
   // Baked tip colours ignore the picked colour, which read as a bug; Tip
   // colour On in the toolbar still gives them.

@@ -646,7 +646,10 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     // With opacity linearization, `flow` is per-pass coverage (no longer
     // over-builds with overlap), so the old 0.12 read far too faint — a soft
     // airbrush wants a visible-but-light single pass that builds across strokes.
-    flow: 0.35,
+    // 0.35 built too fast for subtle gradients; the user picked 0.20 from a
+    // side-by-side on 2026-12-24 (size 160, ~600 px/s, pressure up to 0.7:
+    // one pass 13%, three 31%, held 1.5 s 38%; at 0.35: 23% / 49% / 59%).
+    flow: 0.2,
     opacity: 1,
     sizePressure: 0.4,
     flowPressure: 0.8,
