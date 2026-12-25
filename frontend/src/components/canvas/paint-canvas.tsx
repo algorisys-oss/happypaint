@@ -1,3 +1,4 @@
+import { dipInkFor, dipNib, setInkLevel } from '../../state/dip-ink-store';
 import { glContextSummary, glOf, releaseGlOf, releasedOnPurpose } from '../../engine/renderer/gl-contexts';
 import { logHealth, lossDetail } from '../../utils/diagnostics';
 import { checkStorage, describeStorage, requestPersistentStorage, warningOnce } from '../../storage/storage-health';
@@ -9538,6 +9539,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
     // stop it short of the press. Remembered per document — a point from another
     // drawing means nothing here.
     let strokeEndDoc: { x: number; y: number } | null = null; // pointer's latest point, this dry stroke
+    /** Dip ink: the nib's ink when the current brush stroke began (null = endless ink). */
+    let inkStroke: { start: number } | null = null;
     let lastStrokeEnd: { x: number; y: number; docId: string | null } | null = null;
     let shiftLine: {
       from: { x: number; y: number };
@@ -10192,7 +10195,13 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // thickness stays uniform across zoom (Procreate's Scaling property).
         const eb0 = effectiveBrush();
         const ebSize = docBrushSize(eb0.size, viewportState.scale);
-        const eb = ebSize === eb0.size ? eb0 : { ...eb0, size: ebSize };
+        const ebSized = ebSize === eb0.size ? eb0 : { ...eb0, size: ebSize };
+        // Dip ink (v0.256.0): an Ink brush on a paint layer starts with the
+        // ink left on the nib. Never the eraser, never a vector path (those
+        // take effectiveBrush() elsewhere and keep endless ink).
+        const dip = tool === 'brush' ? dipInkFor(brushState.presetId) : undefined;
+        const eb = dip ? { ...ebSized, dipInk: dip } : ebSized;
+        inkStroke = dip ? { start: dip.level } : null;
         // Fluid, wet or dry: the decision and the parameters are shared with
         // the scripting API (engine/brush/brush-route.ts). No QuickShape
         // arming for fluid: natural media doesn't snap to shapes.
@@ -10595,6 +10604,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             return sp;
           }),
         );
+        if (inkStroke) setInkLevel(engine.inkLeft);
         // QuickShape: keep collecting points; a pause (no move) snaps them.
         noteShapePoint(e);
         markDirty();
@@ -10789,6 +10799,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           shiftLine = null;
           strokeEndDoc = null;
           engine.endStroke();
+          if (inkStroke) setInkLevel(engine.inkLeft);
+          inkStroke = null;
         }
         // Playback keeps running while you draw, but a stroke must not be split
         // across two layers — the playhead sync is skipped mid-stroke, so catch
@@ -10817,6 +10829,9 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         snapCurve = null;
         perspLine = null;
         perspArc = null;
+        // A discarded stroke gives its ink back.
+        if (inkStroke) setInkLevel(inkStroke.start);
+        inkStroke = null;
         // Gesture takeover (e.g. second finger): discard the in-progress fill.
         if (fillStroke) {
           fillStroke = null;
@@ -11374,6 +11389,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         case 'color-swap':
           swapColors();
           flashNotice(`Foreground ${currentHex()}`);
+          break;
+        case 'dip-ink':
+          dipNib();
+          flashNotice('Nib dipped: full of ink');
           break;
         case 'color-reset':
           resetColors();

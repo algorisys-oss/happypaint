@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.256.0](0.256.0.md) — Dip ink: a pen that runs dry, dipped from the toolbar, Q or an ink well
 - [0.255.6](0.255.6.md) — Side-of-lead shading on the pencils, graphite, charcoal and chalks; Lost & Found Edge; update-waiting notice
 - [0.255.5](0.255.5.md) — Autosave works where the browser cannot store Blobs (Chrome on iPad, Safari private windows)
 - [0.255.4](0.255.4.md) — Soft Airbrush flow 0.20 (was 0.35)

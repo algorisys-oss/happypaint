@@ -1,3 +1,6 @@
+import { InkBottleButton, InkBottleIcon } from '../dip-ink/ink-bottle';
+import { dipInkPrefs, inkLevel, isInkBrush, setDipInkOn, setInkPerDip, setInkWell } from '../../state/dip-ink-store';
+import { PER_DIP_MAX, PER_DIP_MIN } from '../../engine/brush/dip-ink';
 import { LockBadge } from '../licence-dialog/lock-badge';
 import BringToFront from 'lucide-solid/icons/bring-to-front';
 import SendToBack from 'lucide-solid/icons/send-to-back';
@@ -913,6 +916,45 @@ const BrushControls: Component = () => {
             />
             <span class="toolbar__value">{Math.round(brushState.stabilizerStrength * 100)}%</span>
           </label>
+        </Show>
+        <Show when={isInkBrush(brushState.presetId)}>
+          <button
+            class="brush-panel__toggle"
+            classList={{ 'is-active': dipInkPrefs().on }}
+            aria-pressed={dipInkPrefs().on}
+            data-testid="dip-ink-toggle"
+            title="Dip ink: the nib holds a limited load of ink and has to be dipped. The line pales as the ink runs low and scratches when nearly dry. Off by default."
+            onClick={() => setDipInkOn(!dipInkPrefs().on)}
+          >
+            <InkBottleIcon level={dipInkPrefs().on ? inkLevel() : 1} size={16} />
+            <span class="brush-panel__toggle-label">Dip ink</span>
+            <span class="brush-panel__toggle-state">{dipInkPrefs().on ? 'On' : 'Off'}</span>
+          </button>
+          <Show when={dipInkPrefs().on}>
+            <label class="brush-panel__row" data-tip="How much ink one dip holds, in full-width strokes. Pressing harder uses it faster; a hairline lasts much longer.">
+              <span class="brush-panel__name">Ink per dip</span>
+              <input
+                type="range"
+                min={PER_DIP_MIN * 2}
+                max={PER_DIP_MAX * 2}
+                value={Math.round(dipInkPrefs().perDip * 2)}
+                onInput={(e) => setInkPerDip(Number(e.currentTarget.value) / 2)}
+              />
+              <span class="toolbar__value">{dipInkPrefs().perDip.toFixed(1)}</span>
+            </label>
+            <button
+              class="brush-panel__toggle"
+              classList={{ 'is-active': dipInkPrefs().well }}
+              aria-pressed={dipInkPrefs().well}
+              data-testid="ink-well-toggle"
+              title="Show an ink well on the canvas: touch it with the pen to dip, drag it to move it."
+              onClick={() => setInkWell(!dipInkPrefs().well)}
+            >
+              <InkBottleIcon level={1} size={16} />
+              <span class="brush-panel__toggle-label">Ink well on canvas</span>
+              <span class="brush-panel__toggle-state">{dipInkPrefs().well ? 'On' : 'Off'}</span>
+            </button>
+          </Show>
         </Show>
         <label
           class="brush-panel__row"
@@ -3873,6 +3915,7 @@ const Toolbar: Component<{
         <Paintbrush size={ICON_SIZE} />
         <span class="editor__tools-label">Brushes</span>
       </button>
+      <InkBottleButton iconSize={ICON_SIZE} />
       <div class="toolbar__brush" ref={brushAnchor}>
         <button
           class="button button--icon tip-right"

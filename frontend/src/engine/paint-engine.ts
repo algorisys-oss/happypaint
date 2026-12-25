@@ -11555,6 +11555,12 @@ export class PaintEngine {
     return this.activeStroke !== null;
   }
 
+  /** Dip-ink mode: ink left on the nib by the current (or last) brush stroke;
+   *  null when that stroke had endless ink. */
+  get inkLeft(): number | null {
+    return this.brushEngine.inkLeft;
+  }
+
   /**
    * Can layer pixels be read back for real?
    *

@@ -1,3 +1,4 @@
+import type { DipInk } from './dip-ink';
 import type { BrushDynamics } from './dynamics';
 import type { BlendMode } from '../layer';
 import type { SettleFx } from '../wet/settle-renderer';
@@ -57,6 +58,13 @@ export interface BrushSettings {
    * Apple Pencil held 50–60° above the page reads tilt ≈ 0.35–0.45.
    */
   tiltShade?: { from: number; size: number; flow: number };
+  /**
+   * Dip-ink mode (v0.256.0): the ink on the nib when this stroke starts and
+   * how much a dip holds (see dip-ink.ts). Set only by the canvas, for a
+   * paint-layer stroke with an Ink brush while the mode is on — never by a
+   * preset, never saved in a drawing or brush file. Absent = endless ink.
+   */
+  dipInk?: DipInk;
   /**
    * Global override (Photoshop's "Always use pressure for Size/Opacity"): when
    * set, pen pressure fully drives the parameter regardless of the brush's own

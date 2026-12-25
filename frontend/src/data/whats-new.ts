@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.256.0',
+    date: '2026-12-25',
+    title: 'Dip ink: a pen that runs dry',
+    items: [
+      'Draw with the Crowquill and the other ink nibs as a real dip pen: turn on Dip ink in Brush settings. The nib holds a few strokes of ink; the line pales as it runs low and breaks into a dry scratch near empty, but never stops.',
+      'Dip the pen with the ink bottle in the toolbar (it shows the ink left), the Q key, or an ink well you can place on the canvas and touch with the pen.',
+      'Ink per dip sets how long a dip lasts (2.5 strokes by default). Pressing harder uses ink faster; fine hairlines last much longer. Off by default, and nothing changes in your drawings or brush files.',
+    ],
+  },
+  {
     version: '0.255.6',
     date: '2026-12-24',
     title: 'Shade with the side of the pencil',

@@ -19,6 +19,7 @@ import { createStabilizer } from '../stroke/stabilizer';
 import type { StampPoint, StrokeSampler } from '../stroke/stroke';
 import { createStrokeSampler } from '../stroke/stroke';
 import { gaussian, mulberry32, randomSeed } from '../util/rng';
+import { DryStreak, INK_DRY_FROM, inkFactors, inkUse, coercePerDip } from './dip-ink';
 import { addTilesForBox } from '../history/tile-grid';
 
 /**
@@ -82,6 +83,8 @@ interface StrokeTarget {
    */
   surface?: SurfaceDraw | null;
 }
+
+const NO_INK = { flow: 1, size: 1 } as const;
 
 export class BrushEngine {
   private readonly stampRenderer: StampRenderer;
@@ -156,9 +159,26 @@ export class BrushEngine {
    *  is reproducible from its seed (recording & replay). */
   private rng: () => number = Math.random;
   private seed = 0;
+  /** Dip-ink mode: ink left on the nib (0..1), or null = endless ink. */
+  private ink: number | null = null;
+  private inkPerDip = 1;
+  /** Dry-nib streak noise; made on the first dry dab (draws from the RNG only then). */
+  private inkStreak: DryStreak | null = null;
 
   constructor(gl: WebGL2RenderingContext) {
     this.stampRenderer = new StampRenderer(gl);
+  }
+
+  /** Dry-streak noise at the current distance; 0.5 (unused) while the nib is wet. */
+  private inkStreakAt(level: number): number {
+    if (level >= INK_DRY_FROM) return 0.5;
+    this.inkStreak ??= new DryStreak(this.rng);
+    return this.inkStreak.at(this.cumDist);
+  }
+
+  /** Ink left on the nib (dip-ink mode), or null when the stroke has endless ink. */
+  get inkLeft(): number | null {
+    return this.ink;
   }
 
   get active(): boolean {
@@ -179,6 +199,10 @@ export class BrushEngine {
     seed?: number,
   ): void {
     this.brush = brush;
+    const dip = brush.dipInk;
+    this.ink = dip ? Math.min(1, Math.max(0, Number.isFinite(dip.level) ? dip.level : 1)) : null;
+    this.inkPerDip = dip ? coercePerDip(dip.perDip) : 1;
+    this.inkStreak = null;
     // Seed the per-stroke RNG (fresh for live strokes; the recorded seed on replay).
     this.seed = seed ?? randomSeed();
     this.rng = mulberry32(this.seed);
@@ -353,6 +377,7 @@ export class BrushEngine {
       // Direction is held + EMA-smoothed (see DIR_MIN_DIST / DIR_FOLLOW): a stamp
       // that barely moved keeps the last good angle rather than snapping to 0.
       let dirAngle = this.dirVec ? Math.atan2(this.dirVec.y, this.dirVec.x) : 0;
+      const distBefore = this.cumDist;
       if (this.prevPos) {
         const ddx = s.x - this.prevPos.x;
         const ddy = s.y - this.prevPos.y;
@@ -404,14 +429,19 @@ export class BrushEngine {
       // Applied as a path-agnostic multiplier so it composes with BOTH the scalar
       // and the dynamics size/flow paths, and (unlike pressure) works for a mouse.
       const tiltF = tiltShadeFactors(b.tiltShade, state.tilt);
-      const speedSizeF = (1 - (b.speedSize ?? 0) * state.speed) * tiltF.size;
-      const speedFlowF = (1 - (b.speedFlow ?? 0) * state.speed) * tiltF.flow;
+      // Dip ink: a nib running dry pales, then scratches (dip-ink.ts).
+      const inkF = this.ink !== null ? inkFactors(this.ink, this.inkStreakAt(this.ink)) : NO_INK;
+      const speedSizeF = (1 - (b.speedSize ?? 0) * state.speed) * tiltF.size * inkF.size;
+      const speedFlowF = (1 - (b.speedFlow ?? 0) * state.speed) * tiltF.flow * inkF.flow;
       const baseRadius = b.forceSizePressure
         ? (b.size * Math.max(0.15, cp)) / 2
         : dyn?.size?.length
           ? (b.size * Math.max(0.05, evalBindings(dyn.size, state, dyn.sizeCombine))) / 2
           : this.radiusFor(cp);
       const dynRadius = Math.max(0.5, baseRadius * speedSizeF);
+      if (this.ink !== null) {
+        this.ink = Math.max(0, this.ink - inkUse(this.cumDist - distBefore, dynRadius, b.size, this.inkPerDip));
+      }
       const baseAlpha = b.forceFlowPressure
         ? b.flow * cp
         : dyn?.flow?.length

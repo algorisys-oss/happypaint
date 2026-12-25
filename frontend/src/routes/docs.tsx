@@ -234,7 +234,9 @@ const Docs: Component = () => {
               move between menus. The drawing’s name sits in the middle of the
               row; click it to rename. At the right: a red <em>● REC</em> chip
               while recording (click it to stop), then the panel buttons{' '}
-              <em>Brushes</em> (the brush library), <em>Brush settings</em>,{' '}
+              <em>Brushes</em> (the brush library), with Dip ink on an{' '}
+              <em>Ink</em> bottle that shows the ink left and dips the pen,{' '}
+              <em>Brush settings</em>,{' '}
               <em>Guides</em> and <em>Layers</em> — words on a wide window,
               icons on a narrower one. The save state is in the status bar. On a
               narrow screen the menus fold into one <em>☰</em> button. In the
@@ -688,7 +690,9 @@ const Docs: Component = () => {
             with an Apple Pencil, whose hardest press often reads well under
             full), open Settings ▸ Brush ▸ Pen pressure and press Calibrate:
             draw a few strokes at your usual pressure and HappyPaint sets
-            your hard press as full, for every brush.
+            your hard press as full, for every brush. To draw with it as a
+            real dip pen that runs dry and needs dipping, turn on Dip ink
+            (below).
             In <strong>Paint</strong>, <strong>Lost &amp; Found Edge</strong>{' '}
             paints a crisp edge with a soft shadow fading off one side in a
             single stroke — the “lost and found” edge of portrait painting: a
@@ -980,6 +984,72 @@ const Docs: Component = () => {
               { k: 'Taper Out', v: 'Thins the last N px so the stroke ends in a point.' },
             ]}
           />
+
+          <h3>Dip ink (dip-pen mode)</h3>
+          <p>
+            A real dip pen holds only a little ink: you draw a few lines, the
+            line pales and starts to scratch, and you dip the nib again.{' '}
+            <strong>Dip ink</strong> brings that to the ink nibs. It is off by
+            default, and while it is off every brush has endless ink as before.
+          </p>
+          <ul>
+            <li>
+              <strong>Which brushes:</strong> every brush in the Ink category
+              (Ink, Studio Pen, Fineliner, Dynamic Liner, Gel Pen, Sumi-e
+              Brush, Dry Ink, Crowquill, Comic Inker, Chisel Inker) and the
+              manga dip pens (G-pen, Maru Pen, Kabura Pen, School Pen). Other
+              brushes never run out, even with the mode on.
+            </li>
+            <li>
+              <strong>Turn it on:</strong> with one of those brushes, open
+              Brush settings and switch on <strong>Dip ink</strong> under
+              Stroke. The switch shows only for those brushes. It is one
+              setting for all of them, kept on this device, and the nib starts
+              full when you turn it on.
+            </li>
+            <li>
+              <strong>Ink per dip</strong> (1 to 10, default 2.5): how much
+              one dip holds, counted in full-width strokes about 1000 px long
+              on the drawing. Pressing harder widens the nib and uses ink
+              faster; a light hairline uses far less, so fine hatching lasts
+              many strokes.
+            </li>
+            <li>
+              <strong>Running dry:</strong> the line stays full strength until
+              less than 40% of the ink is left, then pales. Under 15% it breaks
+              up into a narrower, broken dry scratch. It never stops
+              completely: an empty nib still leaves a faint trace.
+            </li>
+            <li>
+              <strong>Dip the pen</strong> any of three ways: press the{' '}
+              <strong>ink bottle</strong> in the toolbar (its ink level is the
+              gauge, and it shows the percentage left), press{' '}
+              <kbd>Q</kbd> (for quill; change it in Settings ▸
+              Keyboard shortcuts), or touch the <strong>ink well</strong> on
+              the canvas.
+            </li>
+            <li>
+              <strong>The ink well:</strong> switch on{' '}
+              <strong>Ink well on canvas</strong> under Dip ink. A round ink
+              bottle appears over the canvas; touch it with the pen (or tap it)
+              to dip, and drag it to move it out of your way. It remembers
+              where you put it, and touching it never paints. On a phone the
+              toolbar has no room for the bottle, so the ink well is always
+              shown there while dip ink is on.
+            </li>
+            <li>
+              <strong>What it affects:</strong> strokes on paint layers only.
+              The eraser and lines on a vector layer keep endless ink, so a
+              vector path never redraws differently. Undo takes the stroke
+              back but not its ink, as with a real pen; a stroke cancelled by
+              a two-finger gesture gives its ink back.
+            </li>
+            <li>
+              <strong>Nothing is saved:</strong> the ink level is for this
+              session only (reopening the app starts with a full nib), and dip
+              ink is never written into a drawing or a brush file.
+            </li>
+          </ul>
 
           <h3>Wet mixing (Mixer Brush) &amp; pigment</h3>
           <p>

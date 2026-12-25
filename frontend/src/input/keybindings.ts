@@ -42,6 +42,7 @@ export type ActionId =
   | 'toggle-fill-shape'
   | 'color-swap'
   | 'color-reset'
+  | 'dip-ink'
   | 'fill-foreground'
   | 'fill-background'
   | 'toggle-symmetry'
@@ -152,6 +153,8 @@ export const KEY_ACTIONS: KeyAction[] = [
   // were free (only ctrl+x / ctrl+d were taken, by cut and deselect).
   { id: 'color-swap', label: 'Swap foreground / background colour', category: 'Brush', defaults: ['x'] },
   { id: 'color-reset', label: 'Reset colours to black & white', category: 'Brush', defaults: ['d'] },
+  // Q for quill: refill the nib in dip-ink mode (D was taken by colour reset).
+  { id: 'dip-ink', label: 'Dip the pen (dip-ink mode)', category: 'Brush', defaults: ['q'] },
   // Photoshop's Edit ▸ Fill shortcuts. They fill the selection, or the whole
   // layer when there isn't one, at full opacity.
   { id: 'fill-foreground', label: 'Fill with the foreground colour', category: 'Brush', defaults: ['alt+backspace'] },

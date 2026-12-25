@@ -1,3 +1,4 @@
+import { InkWellLayer } from '../components/dip-ink/ink-bottle';
 import { artboardList, registerArtboardExport, type ArtboardFormat } from '../state/artboard-store';
 import { buildPdf, type PdfPage } from '../utils/pdf-writer';
 import { artboardFileName, cropSvgToArtboard, type Artboard } from '../engine/artboards';
@@ -1436,6 +1437,7 @@ const Editor: Component = () => {
               <Adjustments />
 
               <Toolbar headerTools={headerToolsEl} headerToolsEnd={headerToolsEndEl} toolOptions={toolOptionsEl} docWidth={docW()} docHeight={docH()} />
+              <InkWellLayer />
               {/* headerToolsEl accessor passed to the Toolbar for its Portal */}
             </Show>
 

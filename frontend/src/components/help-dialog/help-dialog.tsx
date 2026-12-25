@@ -32,6 +32,9 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['B', 'Brush'],
       ['E', 'Eraser'],
+      ['Dip ink', 'Ink nibs (the Ink brushes, G-pen, Maru, Kabura, School pen): Brush settings ▸ Stroke ▸ Dip ink. The nib holds a few strokes (Ink per dip, default 2.5); the line pales, then scratches, and never quite stops. Pressing harder uses ink faster. Off by default'],
+      ['Q', 'Dip the pen (dip-ink mode): full ink again. Also the ink bottle in the toolbar, or the ink well on the canvas'],
+      ['Ink well on canvas', 'Under Dip ink: touch it with the pen to dip, drag it to move it. Always shown on a phone'],
       ['Side-of-lead shading', 'Pencil, 6B Pencil, Graphite, Charcoal, Chalk, Soft Pastel, Pastel C: lean the pen past about 45° and the mark broadens and lightens, up to 3× as wide nearly flat; an ordinary grip draws as before. Needs a pen with tilt'],
       ['Lost & Found Edge (Paint)', 'A crisp edge with a soft fade on one side, in one stroke. Draw the other way to put the soft side on the other side; go over it to build it darker'],
       ['G', 'Fill (bucket) — tick Tone for a screentone, Wash for a live watercolour wash; Close gaps stops it leaking through small openings in the line'],
@@ -349,7 +352,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
     rows: [
       ['Manga brushes', 'A Manga category in the brush library: G-pen, Maru (mapping) pen, Millipen, Tone Scraper, Tone Fade'],
       ['G-pen / Maru pen', 'Pressure-flared inking nibs — the G-pen swells hard, the Maru pen stays fine'],
-      ['Crowquill (Ink)', 'A fine flexible dip nib: a hairline under a light hand that swells only when you press hard, with a sharp lift-off. Same width whatever you press? Settings ▸ Brush ▸ Pen pressure ▸ Calibrate'],
+      ['Crowquill (Ink)', 'A fine flexible dip nib: a hairline under a light hand that swells only when you press hard, with a sharp lift-off. Same width whatever you press? Settings ▸ Brush ▸ Pen pressure ▸ Calibrate. Dip ink makes it run dry (see Brushes)'],
       ['Millipen', 'A technical fineliner: deliberately uniform, so a frame or a ruled line does not thin under a light hand'],
       ['Screentone', 'Layers panel → Add adjustment layer → Screentone. A recipe, not pixels: it re-screens at whatever you export'],
       ['Tone settings', 'LPI (lines per inch, as tone sheets are sold) · Density · Angle · shape: Dot, Line, Cross or Sand'],
