@@ -229,6 +229,8 @@ export interface StoredDocMeta {
   paper?: { grainId: string; scale?: number; strength: number };
   /** Live-watercolour physics (v0.199.0): 2 = paper absorbs; absent = original. */
   wetModel?: number;
+  /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
+  pigmentModel?: number;
   /** New-document background: hex colour or 'transparent'; undefined = white.
    *  Only consulted while `data.layers` is empty (first open creates them). */
   background?: string;
@@ -769,6 +771,8 @@ export interface StoredProject {
     colorSpace?: ColorSpace;
     paper?: { grainId: string; scale?: number; strength: number };
     wetModel?: number;
+    /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
+    pigmentModel?: number;
     background?: string;
   };
   /** Reading direction — mirrors spreads without changing which pages pair. */

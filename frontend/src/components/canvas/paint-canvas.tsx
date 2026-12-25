@@ -1,3 +1,5 @@
+import { CURRENT_PIGMENT_MODEL, pigmentModelOf } from '../../engine/color/pigment-model';
+import { bindPigmentModel } from '../../state/pigment-mixing';
 import { drawingSounds } from '../../audio/drawing-sounds';
 import { strokeSound } from '../../state/drawing-sounds-store';
 import { dipInkFor, dipNib, setInkLevel } from '../../state/dip-ink-store';
@@ -405,6 +407,8 @@ interface PaintCanvasProps {
   paper?: { grainId: string; scale?: number; strength: number };
   /** Live-watercolour physics (v0.199.0): 2 = paper absorbs. */
   wetModel?: number;
+  /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
+  pigmentModel?: number;
   /** New-doc background: hex or 'transparent'; only used when initialLayers
    *  is empty (the engine then creates the default layer set). */
   background?: string;
@@ -1248,6 +1252,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       dpi: props.dpi,
       paper: props.paper,
       wetModel: props.wetModel,
+      pigmentModel: props.pigmentModel,
       initialLayers: props.initialLayers,
       // A text layer whose font is missing keeps its stored pixels (R5).
       fontMissing,
@@ -2074,6 +2079,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
               depth: ownMeta.depth,
               colorSpace: ownMeta.colorSpace,
               wetModel: ownMeta.wetModel,
+              pigmentModel: ownMeta.pigmentModel === 2 ? 2 : undefined,
               updatedAt: Date.now(),
               thumbnail,
             },
@@ -2306,6 +2312,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       colorSpace: props.colorSpace,
       paper: props.paper,
       wetModel: props.wetModel,
+      pigmentModel: pigmentModelOf(props.pigmentModel) as number,
       embedFonts: props.embedFonts !== false,
     };
     // Document properties ▸ Fonts: carry the fonts or not (R5). Saved with the
@@ -2326,6 +2333,15 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       markDirty();
     });
     onCleanup(() => bindEmbedFonts(true, null));
+    // Document properties ▸ Pigment mixing (v0.257.0): the model this drawing's
+    // wet paint, mixer brushes and Pigment Glaze mix with. Saved with the next
+    // save; strokes already made keep the colours they were painted with.
+    bindPigmentModel(pigmentModelOf(ownMeta.pigmentModel), (model) => {
+      ownMeta.pigmentModel = model;
+      engine.setPigmentModel(model);
+      markDirty();
+    });
+    onCleanup(() => bindPigmentModel(CURRENT_PIGMENT_MODEL, null));
     // A font that arrives (added, or a slow web font) clears its warnings.
     const onFontsLoaded = () => engine.fontsChanged();
     document.fonts.addEventListener('loadingdone', onFontsLoaded);
@@ -2658,6 +2674,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             colorSpace: ownMeta.colorSpace,
             paper: ownMeta.paper,
             wetModel: ownMeta.wetModel,
+            pigmentModel: ownMeta.pigmentModel === 2 ? 2 : undefined,
             animation: animationMetaForSave(),
             guides: guidesForSave(),
             savedSelections: engine.savedSelectionsForSave(),
@@ -3072,6 +3089,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
             colorSpace: ownMeta.colorSpace,
             paper: ownMeta.paper,
             wetModel: ownMeta.wetModel,
+            pigmentModel: ownMeta.pigmentModel === 2 ? 2 : undefined,
             updatedAt: Date.now(),
             thumbnail,
             animation: animationMetaForSave(),

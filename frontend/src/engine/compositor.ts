@@ -10,7 +10,7 @@ import { colorFormatOf, createFramebuffer, createProgram, createTexture, isFloat
 import { LazyTarget } from './renderer/lazy-target';
 import { TileMaterializer, type TileRegion } from './tile-materializer';
 import { colorSurface, maskSurface } from './layer-surface';
-import { PIGMENT_GLSL } from './color/pigment';
+import { PIGMENT_GLSL, usePigmentModel } from './color/pigment';
 import { P3_GLSL, SRGB_GLSL } from './color/color';
 import type { Size, ViewportState } from '../utils/coords';
 import type { GradientShape, ResolvedStop } from '../utils/gradient';
@@ -711,6 +711,8 @@ export function quadHomography(c: { x: number; y: number }[]): Float32Array {
 }
 
 export class Compositor {
+  /** The drawing's pigment model (1 or 2) for the Pigment Glaze blend. */
+  pigmentModel = 1;
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
   private readonly distortProgram: WebGLProgram;
@@ -3162,6 +3164,7 @@ export class Compositor {
     );
     this.bindTarget(target, doc);
     gl.useProgram(this.blendProgram);
+    usePigmentModel(gl, this.blendProgram, this.pigmentModel);
     gl.disable(gl.BLEND);
     gl.uniformMatrix3fv(this.uBlendMatrix, false, target.matrix);
     gl.uniform1f(this.uBlendOpacity, opacity);
@@ -3235,6 +3238,7 @@ export class Compositor {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.contentFramebuffer);
       gl.viewport(0, 0, doc.width, doc.height);
       gl.useProgram(this.blendProgram);
+      usePigmentModel(gl, this.blendProgram, this.pigmentModel);
       gl.disable(gl.BLEND);
       gl.uniformMatrix3fv(this.uBlendMatrix, false, this.docMatrix);
       gl.uniform1f(this.uBlendOpacity, stroke.opacity);
@@ -3737,6 +3741,7 @@ export class Compositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.viewport(0, 0, target.width, target.height);
     gl.useProgram(this.blendProgram);
+    usePigmentModel(gl, this.blendProgram, this.pigmentModel);
     gl.disable(gl.BLEND);
     gl.uniformMatrix3fv(this.uBlendMatrix, false, this.docMatrix);
     gl.uniform1f(this.uBlendOpacity, opacity);

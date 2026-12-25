@@ -1,6 +1,6 @@
 import { readFloat } from '../renderer/float-read';
 import { createFramebuffer, createProgram, createTexture, isFloatColor } from '../renderer/gl-utils';
-import { PIGMENT_GLSL } from '../color/pigment';
+import { PIGMENT_GLSL, usePigmentModel } from '../color/pigment';
 import { SRGB_GLSL } from '../color/color';
 
 /**
@@ -177,6 +177,8 @@ void main() {
 }`;
 
 export class SmudgeRenderer {
+  /** The drawing's pigment model (1 or 2), set per stroke by the engine. */
+  pigmentModel = 1;
   private readonly gl: WebGL2RenderingContext;
   private readonly program: WebGLProgram;
   private readonly reservoirProgram: WebGLProgram;
@@ -378,6 +380,7 @@ export class SmudgeRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.reservoirFbo[next]);
     gl.viewport(0, 0, RESERVOIR_SIZE, RESERVOIR_SIZE);
     gl.useProgram(this.reservoirProgram);
+    usePigmentModel(gl, this.reservoirProgram, this.pigmentModel);
     gl.bindVertexArray(this.vao);
     gl.disable(gl.BLEND);
     gl.uniform1f(this.uResRate, Math.min(1, rate));
@@ -431,6 +434,7 @@ export class SmudgeRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
     gl.viewport(0, 0, docWidth, docHeight);
     gl.useProgram(this.program);
+    usePigmentModel(gl, this.program, this.pigmentModel);
     gl.bindVertexArray(this.vao);
     gl.enable(gl.BLEND);
     // Premultiplied source-over, or (locked) rgb = src·dstA + dst·(1−srcA)

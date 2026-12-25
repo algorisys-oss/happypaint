@@ -172,6 +172,8 @@ interface LoadedDoc {
   colorSpace: ColorSpace;
   paper?: { grainId: string; scale?: number; strength: number };
   wetModel?: number;
+  /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
+  pigmentModel?: number;
   /** Whether it carries its fonts (R5; stored false = off). */
   embedFonts?: boolean;
   /** New-doc background (hex or 'transparent'); used only on first open. */
@@ -391,6 +393,7 @@ async function applyLoadedDoc(
     colorSpace: stored.meta.colorSpace ?? DEFAULT_COLOR_SPACE,
     paper: stored.meta.paper,
     wetModel: stored.meta.wetModel,
+    pigmentModel: stored.meta.pigmentModel,
     background: stored.meta.background,
     animation: stored.meta.animation,
     guides: stored.meta.guides,
@@ -1469,6 +1472,7 @@ const Editor: Component = () => {
                   colorSpace={doc().colorSpace}
                   paper={effectivePaper()}
                   wetModel={doc().wetModel}
+                  pigmentModel={doc().pigmentModel}
                   background={doc().background}
                   documentId={doc().id}
                   initialLayers={doc().layers}

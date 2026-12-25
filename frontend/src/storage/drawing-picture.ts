@@ -66,6 +66,7 @@ export async function renderStoredPicture(stored: { meta: StoredDocMeta; data: S
       dpi: meta.dpi,
       paper: meta.paper,
       wetModel: meta.wetModel,
+      pigmentModel: meta.pigmentModel,
       initialLayers: layers,
       fontMissing,
     });

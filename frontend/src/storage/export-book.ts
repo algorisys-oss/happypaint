@@ -52,6 +52,7 @@ export async function exportBook(
         colorSpace: meta.colorSpace,
         paper: meta.paper,
         wetModel: meta.wetModel,
+        pigmentModel: meta.pigmentModel,
         animation: meta.animation,
         guides: meta.guides,
         savedSelections: meta.savedSelections,

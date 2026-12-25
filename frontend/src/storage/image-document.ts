@@ -5,6 +5,7 @@
  */
 
 import { CURRENT_WET_MODEL } from '../engine/wet/wet-model';
+import { CURRENT_PIGMENT_MODEL } from '../engine/color/pigment-model';
 import { DEFAULT_DPI, putDocument, type StoredNode } from './document-db';
 
 /** Cap the longest side so a phone's multi-megapixel sensor can't spawn a huge canvas. */
@@ -77,7 +78,7 @@ export async function createDocumentFromImage(blob: Blob, name = 'Photo'): Promi
 
   const id = crypto.randomUUID();
   await putDocument(
-    { id, name, width: w, height: h, dpi: DEFAULT_DPI, depth: '8-bit', wetModel: CURRENT_WET_MODEL, updatedAt: Date.now(), thumbnail },
+    { id, name, width: w, height: h, dpi: DEFAULT_DPI, depth: '8-bit', wetModel: CURRENT_WET_MODEL, pigmentModel: CURRENT_PIGMENT_MODEL, updatedAt: Date.now(), thumbnail },
     { id, layers },
   );
   return id;

@@ -23,6 +23,16 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.257.0',
+    date: '2026-12-25',
+    title: 'Paint that mixes like real pigment',
+    items: [
+      'New drawings mix wet paint the way real pigment does: black and yellow make an olive, navy and white a mid blue, red and white a warm pink, and blue with a little yellow stays blue-green. This covers live watercolour, Acrylic, Gouache, Oil Paint and the other mixer brushes, Smudge and Pigment Glaze.',
+      'Drawings you made before keep mixing exactly as they did. Switch any drawing between Spectral and Classic in Document properties ▸ Pigment mixing.',
+      'Colour picker ▸ Mix ▸ Pigment: the in-between colours of the Mix grid can now be mixed like paint too.',
+    ],
+  },
+  {
     version: '0.256.5',
     date: '2026-12-25',
     title: 'Paint over oil, and panels on mid-size screens',

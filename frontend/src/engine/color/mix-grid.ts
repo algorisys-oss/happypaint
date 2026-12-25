@@ -7,17 +7,22 @@
  * colour picked lands on a cell exactly: a middle stop is snapped to the
  * nearest column, so the spacing is even to within half a cell.
  *
- * Two mixing spaces:
+ * Three mixing spaces:
  * - `oklab` (Perceptual, default) — Björn Ottosson's OKLab. Even steps in
  *   lightness and hue, and midpoints that don't sag dark or go muddy the way
  *   gamma-encoded RGB does (red→green passes through olive, not brown).
  * - `rgb` — straight interpolation of the sRGB-encoded channels, which is what
  *   Clip Studio does; kept for artists who expect its look.
+ * - `pigment` (v0.257.0) — mixed like paint (spectral Kubelka-Munk,
+ *   color/pigment-spectral.ts): blue and yellow make green, black and yellow an
+ *   olive. Each cell is a pigment mix of its neighbours on the edges, then of
+ *   the two edges, so the stops stay exact.
  */
 
 import { hexToRgb01, linearToSrgb, rgbBytesToHex, srgbToLinear } from './color';
+import { spectralMix } from './pigment-spectral';
 
-export type MixSpace = 'oklab' | 'rgb';
+export type MixSpace = 'oklab' | 'rgb' | 'pigment';
 
 /** The six colour wells, by place: top / bottom × left / middle / right. */
 export type MixSlot = 'tl' | 'tm' | 'tr' | 'bl' | 'bm' | 'br';
@@ -79,11 +84,14 @@ export function oklabToHex([L, a, b]: Vec3): string {
   return rgbBytesToHex(byte(lin[0]), byte(lin[1]), byte(lin[2]));
 }
 
-const lerp3 = (p: Vec3, q: Vec3, t: number): Vec3 => [
+const linear3 = (p: Vec3, q: Vec3, t: number): Vec3 => [
   p[0] + (q[0] - p[0]) * t,
   p[1] + (q[1] - p[1]) * t,
   p[2] + (q[2] - p[2]) * t,
 ];
+
+/** sRGB 0..1 mixed as paint (model 2). */
+const pigment3 = (p: Vec3, q: Vec3, t: number): Vec3 => spectralMix(p, q, t) as Vec3;
 
 const clampInt = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number.isFinite(v) ? v : lo)));
 
@@ -105,8 +113,9 @@ export function mixGrid(
   const nc = clampInt(cols, Math.max(MIX_COLS_MIN, topStops.length, bottom.length), MIX_COLS_MAX);
   const enc = (hex: string): Vec3 => (space === 'oklab' ? hexToOklab(hex) : (hexToRgb01(hex) as Vec3));
   const dec = (v: Vec3): string => (space === 'oklab' ? oklabToHex(v) : rgbBytesToHex(v[0] * 255, v[1] * 255, v[2] * 255));
-  const upper = edge(topStops, nc, enc);
-  const lower = bottom.length ? edge(bottom, nc, enc) : upper;
+  const lerp3 = space === 'pigment' ? pigment3 : linear3;
+  const upper = edge(topStops, nc, enc, lerp3);
+  const lower = bottom.length ? edge(bottom, nc, enc, lerp3) : upper;
   const out: string[][] = [];
   for (let r = 0; r < nr; r++) {
     const v = nr === 1 ? 0 : r / (nr - 1);
@@ -126,7 +135,12 @@ export function mixGrid(
  * and the columns between two stops ramp from one to the other. A single stop
  * fills the edge.
  */
-function edge(stops: readonly string[], nc: number, enc: (hex: string) => Vec3): { mix: Vec3[]; exact: (string | null)[] } {
+function edge(
+  stops: readonly string[],
+  nc: number,
+  enc: (hex: string) => Vec3,
+  lerp3: (a: Vec3, b: Vec3, t: number) => Vec3,
+): { mix: Vec3[]; exact: (string | null)[] } {
   const v = stops.map(enc);
   const exact: (string | null)[] = new Array(nc).fill(null);
   if (stops.length === 1) return { mix: new Array(nc).fill(v[0]), exact: exact.fill(canonical(stops[0])) };

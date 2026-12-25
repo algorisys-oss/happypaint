@@ -38,6 +38,7 @@ const WELL_NAMES: Record<MixSlot, string> = {
 const SPACES: Array<{ id: MixSpace; label: string; tip: string }> = [
   { id: 'oklab', label: 'Perceptual', tip: 'Even steps in lightness and hue; blends stay clean (OKLab)' },
   { id: 'rgb', label: 'RGB', tip: 'Straight RGB blend, like Clip Studio Paint; midpoints run darker and greyer' },
+  { id: 'pigment', label: 'Pigment', tip: 'Mixed like real paint: blue and yellow make green, black and yellow an olive, red and white a warm pink' },
 ];
 
 const Well: Component<{ slot: MixSlot }> = (props) => (

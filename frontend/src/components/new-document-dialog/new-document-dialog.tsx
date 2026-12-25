@@ -24,6 +24,7 @@ import RectangleVertical from 'lucide-solid/icons/rectangle-vertical';
 import { PAPER_PRESETS, type PaperPreset } from '../../utils/paper-presets';
 import PaperPicker from '../paper-picker/paper-picker';
 import { CURRENT_WET_MODEL } from '../../engine/wet/wet-model';
+import { CURRENT_PIGMENT_MODEL } from '../../engine/color/pigment-model';
 import type { SizePreset } from './saved-presets';
 import { addRecentSize, addSavedPreset, removeSavedPreset, renameSavedPreset, savedPresetId } from './saved-presets';
 
@@ -38,6 +39,8 @@ export interface NewDocumentSpec {
   paper?: { grainId: string; scale?: number; strength: number };
   /** Live-watercolour physics for the new drawing (v0.199.0). */
   wetModel?: number;
+  /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
+  pigmentModel?: number;
   /** Background layer fill: a hex colour, or 'transparent' for none.
    *  Undefined = white (the classic default). */
   background?: string;
@@ -347,6 +350,8 @@ const NewDocumentDialog: Component<{
       paper: pp?.paper,
       // New drawings get the current physics: paper absorbs (v0.199.0).
       wetModel: CURRENT_WET_MODEL,
+      // …and spectral pigment mixing (v0.257.0).
+      pigmentModel: CURRENT_PIGMENT_MODEL,
       background: bgTransparent() ? 'transparent' : bgColor(),
     });
     // If it failed, let them try again rather than stranding the dialog.

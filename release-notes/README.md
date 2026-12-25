@@ -33,6 +33,7 @@ the deeper *why/how* behind a change, see `docs/learnings.md`; for fixed bugs,
 <!-- newest first by ship date; mostly version order too, except the short-lived
      0.5.0 reset (2026-06-29), corrected forward by 0.126.0 the same day -->
 
+- [0.257.0](0.257.0.md) — Spectral pigment mixing for new drawings (Classic kept for old ones, switch in Document properties); Mix grid Pigment space
 - [0.256.5](0.256.5.md) — Wet brushes cover thick paint's ridges; colour, brush and guides panels on 601–900 px screens
 - [0.256.4](0.256.4.md) — A border per manga panel; Move moves a panel with its art
 - [0.256.3](0.256.3.md) — Watercolour strokes without beads (Watercolor, Wet Wash, Watercolor Wet)

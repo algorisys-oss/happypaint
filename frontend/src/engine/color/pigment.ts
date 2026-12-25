@@ -23,6 +23,7 @@
  */
 
 import type { Rgb } from './color';
+import { SPECTRAL_GLSL, spectralMix } from './pigment-spectral';
 
 export const SPECTRAL_BINS = 9;
 
@@ -356,7 +357,7 @@ vec3 pig_hsvVecToRgb(vec2 u, float s, float v) {
   vec3 k = mod(vec3(5.0, 3.0, 1.0) + h, 6.0);
   return v - v * s * clamp(min(k, 4.0 - k), 0.0, 1.0);
 }
-vec3 pigmentMix(vec3 a, vec3 b, float t) {
+vec3 pigmentMix1(vec3 a, vec3 b, float t) {
   vec3 al = pig_s2l(a), bl = pig_s2l(b);
   // Per-band reflectance spectra, plus a whiteness-keyed scattering scalar each.
   float sa[${SPECTRAL_BINS}];
@@ -429,4 +430,31 @@ vec3 pigmentMix(vec3 a, vec3 b, float t) {
   }
   return o;
 }
+${SPECTRAL_GLSL}
+// Which pigment model this draw mixes with (v0.257.0): 2 = spectral (model 2),
+// anything else = model 1. An unset uniform reads 0, so a shader nobody told
+// about the drawing's model mixes the way every drawing did before.
+uniform float u_pigModel;
+vec3 pigmentMix(vec3 a, vec3 b, float t) {
+  return u_pigModel > 1.5 ? spectralMix(a, b, t) : pigmentMix1(a, b, t);
+}
 `;
+
+const pigModelLoc = new WeakMap<WebGLProgram, WebGLUniformLocation | null>();
+/**
+ * Tell a program that includes PIGMENT_GLSL which model to mix with. Call it
+ * after `useProgram`; a program without the uniform (optimised out) is a no-op.
+ */
+export function usePigmentModel(gl: WebGL2RenderingContext, program: WebGLProgram, model: number): void {
+  let loc = pigModelLoc.get(program);
+  if (loc === undefined) {
+    loc = gl.getUniformLocation(program, 'u_pigModel');
+    pigModelLoc.set(program, loc);
+  }
+  if (loc) gl.uniform1f(loc, model === 2 ? 2 : 1);
+}
+
+/** CPU mix with the drawing's model (1 = the original basis, 2 = spectral). */
+export function pigmentMixModel(a: Rgb, b: Rgb, t: number, model: number | undefined): Rgb {
+  return model === 2 ? spectralMix(a, b, t) : pigmentMix(a, b, t);
+}

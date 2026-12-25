@@ -64,7 +64,7 @@ export function parseMixSettings(raw: string | null): MixGridSettings {
     count: intIn(p.count, MIX_COUNT_MIN, MIX_COUNT_MAX, MIX_DEFAULTS.count),
     rows: intIn(p.rows, MIX_ROWS_MIN, MIX_ROWS_MAX, MIX_DEFAULTS.rows),
     cols: intIn(p.cols, MIX_COLS_MIN, MIX_COLS_MAX, MIX_DEFAULTS.cols),
-    space: p.space === 'rgb' ? 'rgb' : 'oklab',
+    space: p.space === 'rgb' || p.space === 'pigment' ? p.space : 'oklab',
   };
 }
 

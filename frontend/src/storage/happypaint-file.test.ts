@@ -1172,3 +1172,16 @@ describe('a file that names no depth (R10 corpus)', () => {
     expect(d.meta.depth).toBe('32-bit-float');
   });
 });
+
+describe('pigment mixing model (pigmentModel, v0.257.0)', () => {
+  test('a spectral drawing keeps model 2 through a save', async () => {
+    const blob = await encodeHappyPaint({ ...meta(), pigmentModel: 2 }, [leaf('a')], null, '0.0.0-test');
+    expect((await decodeHappyPaint(blob)).meta.pigmentModel).toBe(2);
+  });
+  test('a classic drawing stores nothing and opens as classic', async () => {
+    for (const pigmentModel of [undefined, 1]) {
+      const blob = await encodeHappyPaint({ ...meta(), pigmentModel }, [leaf('a')], null, '0.0.0-test');
+      expect((await decodeHappyPaint(blob)).meta.pigmentModel).toBeUndefined();
+    }
+  });
+});

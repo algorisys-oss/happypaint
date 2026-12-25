@@ -542,7 +542,7 @@ const SECTIONS: Array<{ title: string; rows: Array<[string, string]> }> = [
       ['Recolour a stop', 'Select the stop, then pick with the square, wheel, sliders, hex or a swatch: an F stop changes the foreground, a B stop the background, a Colour stop just itself (“Editing: stop N” shows above the picker)'],
       ['Gradient presets', 'Foreground → Transparent and Foreground → Background are built in · + saves the current stops · × deletes one of yours'],
       ['Harmony tab', 'Complementary / split / analogous / triadic / tetradic companions · + saves the whole scheme'],
-      ['Mix tab', 'Colours 2–6 sets how many to blend · tap one above or below the grid to set it to your colour · tap a cell to paint with it · 2 colours or Rows 1 = a ramp · Perceptual or RGB blend · + saves the grid as a palette'],
+      ['Mix tab', 'Colours 2–6 sets how many to blend · tap one above or below the grid to set it to your colour · tap a cell to paint with it · 2 colours or Rows 1 = a ramp · Perceptual, RGB or Pigment blend (mixed like paint) · + saves the grid as a palette'],
       ['+ (next to hex)', 'Save the current colour into the active palette'],
       ['Palette dropdown', 'Switch palettes right in the picker'],
       ['Drag a swatch', 'Reorder within the palette (a plain tap picks the colour)'],

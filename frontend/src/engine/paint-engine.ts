@@ -28,6 +28,7 @@ import { customAssetIds, freezeStroke, snapshotBrush, strokeBrush, type BrushRes
 import { customTipData, isBuiltinTip } from './brush/brush-tips';
 import { tipAngleRadOf, tipRoundnessOf } from './brush/tip-form';
 import { pigmentOpacity } from './brush/paint-medium';
+import { pigmentModelOf, type PigmentModel } from './color/pigment-model';
 import { SmudgeRenderer } from './brush/smudge-renderer';
 import { SettleRenderer, type SettleFx } from './wet/settle-renderer';
 import { WetRenderer, WetClock, SIM_DT_MS, type WashBand, type WetDab, type WetTip } from './wet/wet-renderer';
@@ -389,6 +390,8 @@ export interface PaintEngineOptions {
    *  2 = paper absorbs). A version stamp only: every drawing paints with the
    *  current physics (decided 2026-10-09, nothing to preserve). */
   wetModel?: number;
+  /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
+  pigmentModel?: number;
   /** Called when the engine needs the UI to schedule a redraw. */
   onNeedsRender?: () => void;
   /** Called whenever undo/redo availability (or what history holds) changes. */
@@ -1026,6 +1029,10 @@ export class PaintEngine {
   /** A text object hidden from its layer texture while its editor is open. */
   private editingText: { id: string; index: number } | null = null;
   private readonly history: History;
+  /** The drawing's pigment-mixing model (v0.257.0; color/pigment-model.ts):
+   *  what wet paint, mixer brushes and the Pigment Glaze blend mix with. */
+  private pigmentModel: PigmentModel = 1;
+
   /** Active recording (null = not recording). Set via startRecording(). */
   private recorder: Recorder | null = null;
   private layerNameCounter = 1; // the default document starts with "Layer 1"
@@ -1161,6 +1168,8 @@ export class PaintEngine {
     this.smudgeRenderer = new SmudgeRenderer(gl);
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
+    this.pigmentModel = pigmentModelOf(options.pigmentModel);
+    this.applyPigmentModel();
     primeFloatReads(gl); // once per context, never per read (v0.253.3)
     this.heightRenderer = new HeightRenderer(gl);
     this.panelRenderer = new PanelRenderer(gl);
@@ -4656,6 +4665,31 @@ export class PaintEngine {
     return this.recorder?.count ?? 0;
   }
 
+  /** The drawing's pigment-mixing model (1 = original, 2 = spectral). */
+  getPigmentModel(): PigmentModel {
+    return this.pigmentModel;
+  }
+
+  /**
+   * Switch the drawing's pigment model (Document properties ▸ Pigment mixing).
+   * Applies to paint mixed from now on — pixels already painted keep their
+   * colours. Recorded, so a replay switches at the same point; a recording
+   * made before v0.257.0 has no such command and replays with the model the
+   * drawing is open with.
+   */
+  setPigmentModel(model: PigmentModel): void {
+    if (model === this.pigmentModel) return;
+    this.pigmentModel = model;
+    this.applyPigmentModel();
+    this.record('pigmentModel', { model });
+  }
+
+  private applyPigmentModel(): void {
+    this.compositor.pigmentModel = this.pigmentModel;
+    this.smudgeRenderer.pigmentModel = this.pigmentModel;
+    this.wetRenderer.setPigmentModel(this.pigmentModel);
+  }
+
   /**
    * Begin recording: snapshot the current document as the replay start point
    * (cropped PNGs per layer), then log every subsequent mutating op. Async
@@ -4739,6 +4773,7 @@ export class PaintEngine {
       case 'deleteLayer': this.deleteLayer(a.id as string); break;
       case 'clearLayer': this.clearLayer(a.id as string); break;
       case 'wetModel': break; // v0.199.0 recordings: one physics now, nothing to switch
+      case 'pigmentModel': this.setPigmentModel(pigmentModelOf(a.model)); break;
       case 'fillLayerSolid': this.fillLayerSolid(a.id as string, a.color as Rgb); break;
       case 'setActiveLayer': this.setActiveLayer(a.id as string); break;
       case 'setLayerLook': this.setLayerLook(a.id as string, a.look as LookPatch); break;
@@ -13256,6 +13291,7 @@ export class PaintEngine {
     this.smudgeRenderer = new SmudgeRenderer(gl);
     this.settleRenderer = new SettleRenderer(gl);
     this.wetRenderer = new WetRenderer(gl);
+    this.applyPigmentModel(); // the new renderers start on model 1
     this.wetBefore = this.smudgeBefore = null; // their handles died with the old context
     this.releaseThumbnails(false);
     primeFloatReads(gl); // once per context, never per read (v0.253.3)

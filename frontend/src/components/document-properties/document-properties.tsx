@@ -17,6 +17,7 @@ import type { LayerMeta } from '../../state/document-store';
 import { getDocumentSize } from '../../storage/document-db';
 import { pushEscape } from '../../utils/escape-stack';
 import { embedFontsOn, setEmbedFonts } from '../../state/drawing-fonts';
+import { pigmentModelBound, pigmentModelNow, setPigmentModel } from '../../state/pigment-mixing';
 
 /**
  * DocumentProperties — a read-only summary of the open document: name, pixel
@@ -207,6 +208,23 @@ const DocumentProperties: Component<{
               </label>
             </dd>
           </div>
+          <Show when={pigmentModelBound()}>
+            <div class="docprops__row">
+              <dt class="docprops__label">Pigment mixing</dt>
+              <dd class="docprops__value">
+                <select
+                  class="docprops__pigment"
+                  aria-label="Pigment mixing model"
+                  data-tip="How wet paint, the mixer brushes and Pigment Glaze mix colours in this drawing. Spectral (new drawings since v0.257.0) gives olive from black and yellow, mid blues from navy and white, and clean oranges. Classic is the earlier model, which drawings made before keep. Changing it affects only paint you mix from now on."
+                  value={String(pigmentModelNow())}
+                  onChange={(e) => setPigmentModel(e.currentTarget.value === '2' ? 2 : 1)}
+                >
+                  <option value="2">Spectral</option>
+                  <option value="1">Classic</option>
+                </select>
+              </dd>
+            </div>
+          </Show>
           <div class="docprops__row">
             <dt class="docprops__label">Paper</dt>
             <dd class="docprops__value">

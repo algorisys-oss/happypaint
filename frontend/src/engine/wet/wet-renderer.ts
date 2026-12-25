@@ -1,6 +1,6 @@
 import { glStep } from '../renderer/gl-trail';
 import { createProgram, isFloatColor } from '../renderer/gl-utils';
-import { PIGMENT_GLSL } from '../color/pigment';
+import { PIGMENT_GLSL, usePigmentModel } from '../color/pigment';
 import { SRGB_GLSL } from '../color/color';
 import type { Rect } from '../history/history';
 
@@ -1246,6 +1246,12 @@ export class WetRenderer {
     this.oilMode = on;
   }
 
+  /** The drawing's pigment model (1 or 2) for the paint this sim mixes. */
+  private pigmentModel = 1;
+  setPigmentModel(model: number): void {
+    this.pigmentModel = model;
+  }
+
   /**
    * Set the document's paper for the sim: grain texture (R8 tile, REPEAT),
    * texel = 1/(tile px × scale), strength 0..1 (0 = smooth, uniforms no-op).
@@ -1874,6 +1880,7 @@ export class WetRenderer {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.dabData.subarray(0, n * WetRenderer.DAB_FLOATS));
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.colFbo[this.cur]);
       gl.useProgram(this.depositPigmentProgram);
+      usePigmentModel(gl, this.depositPigmentProgram, this.pigmentModel);
       gl.uniform2f(this.uPigDoc, this.width, this.height);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.colTex[1 - this.cur]);
@@ -1944,6 +1951,7 @@ export class WetRenderer {
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.viewport(0, 0, this.width, this.height);
     gl.useProgram(this.updateProgram);
+    usePigmentModel(gl, this.updateProgram, this.pigmentModel);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.simTex[src]);
     gl.uniform1i(this.uUpdSim, 0);
@@ -2114,6 +2122,7 @@ export class WetRenderer {
     if (sx1 <= sx0 || sy1 <= sy0) return;
     const L = this.washLoc;
     gl.useProgram(this.washProgram);
+    usePigmentModel(gl, this.washProgram, this.pigmentModel);
     gl.uniform1i(L.u_field, 0);
     gl.uniform4i(L.u_fieldRect, wf.x0, wf.y0, wf.w, wf.h);
     gl.uniform1i(L.u_under, 1);

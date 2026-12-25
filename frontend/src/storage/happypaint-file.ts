@@ -168,6 +168,8 @@ export interface HappyPaintMeta {
   /** Live-watercolour physics generation (v0.199.0): 2 = paper absorbs (water
    *  stays where it lands on dry paper); absent = the original physics. */
   wetModel?: number;
+  /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
+  pigmentModel?: number;
   /** Animation Assist settings (docs/animation-spec.md); absent = never used.
    *  Additive JSON — older readers ignore it (no format version bump). */
   animation?: StoredAnimation;
@@ -318,6 +320,8 @@ interface Manifest {
     depth?: ColorDepth;
     paper?: { grainId: string; scale?: number; strength: number };
     wetModel?: number;
+    /** Pigment-mixing model (v0.257.0): 2 = spectral; absent = the original. */
+    pigmentModel?: number;
     animation?: StoredAnimation;
     /** Drawing guides (docs/rulers-guides-spec.md); additive JSON, no version
      *  bump — an older reader simply ignores the key. */
@@ -537,7 +541,7 @@ export async function encodeHappyPaint(
     app: appVersion,
     doc: {
       id: meta.id, name: meta.name, width: meta.width, height: meta.height,
-      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols, swatches: meta.swatches,
+      dpi: meta.dpi ?? DEFAULT_DPI, bitDepth, colorSpace: meta.colorSpace ?? 'srgb', depth: meta.depth, paper: meta.paper, wetModel: meta.wetModel, pigmentModel: meta.pigmentModel === 2 ? 2 : undefined, animation: meta.animation, guides: meta.guides, savedSelections: meta.savedSelections, artboards: meta.artboards, symbols: meta.symbols, swatches: meta.swatches,
       ...(meta.brushAssets?.length
         ? { assets: meta.brushAssets.map((a) => ({ kind: a.kind, id: a.id, ...(a.name ? { name: a.name } : {}), ...(a.sha256 ? { sha256: a.sha256 } : {}), chunk: push(a.data) })) }
         : {}),
@@ -799,7 +803,7 @@ export async function decodeHappyPaint(file: Blob): Promise<DecodedDocument> {
   return {
     meta: {
       id: d.id, name: d.name, width: d.width, height: d.height,
-      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined, swatches: Array.isArray(d.swatches) ? d.swatches : undefined,
+      dpi: d.dpi ?? DEFAULT_DPI, depth: d.depth ?? depthBeforeSelector(manifest.app), paper: d.paper, wetModel: typeof d.wetModel === 'number' ? d.wetModel : undefined, pigmentModel: d.pigmentModel === 2 ? 2 : undefined, animation: d.animation, guides: d.guides, savedSelections: d.savedSelections, artboards: Array.isArray(d.artboards) ? d.artboards : undefined, symbols: Array.isArray(d.symbols) ? d.symbols : undefined, swatches: Array.isArray(d.swatches) ? d.swatches : undefined,
       ...(Array.isArray(d.assets) ? { brushAssets: readAssets(d.assets) } : {}),
       ...(Array.isArray(d.fontLinks) ? { fontLinks: readFontLinks(d.fontLinks) } : {}),
       ...(d.embedFonts === false ? { embedFonts: false as const } : {}),
