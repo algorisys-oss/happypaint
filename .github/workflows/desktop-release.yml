@@ -95,6 +95,15 @@ jobs:
         working-directory: frontend
         run: npm install --no-audit --no-fund
 
+      # Windows installer (MSI) versions cap the middle number at 255, so
+      # 0.256.0 failed to bundle. The MSI gets its own, still-rising version
+      # (0.256.0 → 0.255.25600) in tauri.windows.conf.json, which Tauri merges
+      # on Windows only. The app, latest.json and the .exe keep the real one.
+      - name: MSI version (Windows)
+        if: matrix.name == 'windows-x64'
+        shell: bash
+        run: node desktop/msi-version.mjs
+
       - name: Build and upload to the draft release
         uses: tauri-apps/tauri-action@action-v1.0.0
         env:

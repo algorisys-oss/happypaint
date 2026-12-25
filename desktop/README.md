@@ -293,6 +293,13 @@ Tauri cannot cross-compile, so the installers for all three systems are built on
 GitHub's runners, in the **public OSS mirror** (`algorisys-oss/happypaint`). The
 workflow is `.github/workflows/desktop-release.yml`; it runs only in the mirror.
 
+**Windows installer version.** An MSI version's middle number cannot pass 255,
+so from 0.256.0 the Windows job first runs `desktop/msi-version.mjs`, which
+writes `src-tauri/tauri.windows.conf.json` with a still-rising MSI version
+(0.256.0 → 0.255.25600, 0.256.1 → 0.255.25601). The app, `latest.json` and the
+other installers keep the real version. The script fails the build for a
+patch over 99, for 1.0 and past 0.655.35; change the mapping before those.
+
 From the work repo, after a normal ship (the mirror must already carry the
 version):
 
