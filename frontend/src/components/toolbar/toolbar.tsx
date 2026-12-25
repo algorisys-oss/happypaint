@@ -302,6 +302,7 @@ import { CANVAS_EXTEND_CHOICES, type CanvasExtendColor } from '../../utils/canva
 import {
   flashNotice,
   isCompact,
+  isPhone,
   setBrushPanelOpen,
   setToolbarPos,
   setToolbarSize,
@@ -1828,7 +1829,11 @@ const Toolbar: Component<{
   let brushAnchor: HTMLDivElement | undefined;
   let guidesAnchor: HTMLDivElement | undefined;
   const anchoredBelow = (anchor: HTMLElement | undefined): JSX.CSSProperties | undefined => {
-    if (!anchor || isCompact()) return undefined;
+    // Phones only: their popovers are bottom sheets (global.css, ≤600px).
+    // Between 601 and 900px the button sits in the options row, which
+    // scrolls sideways (overflow auto/hidden, 36px tall); a popover left as
+    // `absolute` inside it was clipped to that strip and never showed.
+    if (!anchor || isPhone()) return undefined;
     const r = anchor.getBoundingClientRect();
     const y = Math.round(r.bottom + 8);
     // Never past the bottom of a short window: the rest scrolls.

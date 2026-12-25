@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.256.5',
+    date: '2026-12-25',
+    title: 'Paint over oil, and panels on mid-size screens',
+    items: [
+      'Acrylic, Gouache, Block-in, Flat Brush, Watercolor and the Mixer now cover the ridges of RGBA Oil, Thick Paint and the other thick paints, instead of leaving them lit through the new colour.',
+      'On screens 601 to 900 pixels wide (an iPad in portrait), the colour panel now opens, and the brush settings and guides panels open inside the window instead of off its edge.',
+    ],
+  },
+  {
     version: '0.256.4',
     date: '2026-12-25',
     title: 'A border per manga panel',

@@ -3502,6 +3502,9 @@ export class PaintEngine {
     /** Blend strength 0..1: level the relief under the dab instead of building
      *  it. Mutually exclusive with `impasto` (a blender doesn't pile paint up). */
     blend: number;
+    /** Paint laid by a wet brush that builds no relief of its own flattens the
+     *  relief under it by the share of colour it replaces (v0.256.5). */
+    coversRelief: boolean;
     /** Last good stroke direction (radians) for the tip's rake. */
     tipAngle: number;
     /** The brush's scatter / random size / tip rotation (Mixer tool); null = the
@@ -3608,6 +3611,13 @@ export class PaintEngine {
        *  as a bead. Absent = the classic 0.25 (and what a recording made
        *  before v0.256.3 replays as). */
       dabSpacing?: number;
+      /** v0.256.5: the colour this stroke lays flattens the impasto relief
+       *  under it by the share it replaces — the wet path's form of the rule
+       *  dry Normal strokes follow since v0.252.9. Before, acrylic, gouache,
+       *  watercolour and the other wet brushes left a lower oil's ridges fully
+       *  lit through any colour. Absent = they leave it (what a recording made
+       *  before v0.256.5 replays as). */
+      coversRelief?: boolean;
     },
     impasto?: number,
     /**
@@ -3728,8 +3738,16 @@ export class PaintEngine {
       bounds: { minX: p.x - r, minY: p.y - r, maxX: p.x + r, maxY: p.y + r },
       transforms: symmetry && symmetry.length > 0 ? symmetry : null,
       heightSnap: null,
+      coversRelief: false,
     };
     // After the literal: its `impasto` may have just created the field.
+    // Flattening needs a field to flatten, and never on a stroke that builds
+    // relief (impasto) or blends it (its own smoothing pass).
+    this.smudgeState.coversRelief =
+      !!wet?.coversRelief &&
+      this.smudgeState.impasto === 0 &&
+      this.smudgeState.blend === 0 &&
+      !!this.heightRenderer.get(layer.id);
     if (this.heightRenderer.get(layer.id)) this.smudgeState.heightSnap = this.heightRenderer.snapshot(layer.id);
     this.record('beginSmudge', { first, size, strength, color, symmetry, wet, impasto, dab });
   }
@@ -3788,6 +3806,15 @@ export class PaintEngine {
     const heightDabs: HeightDab[] = [];
     /** Blender dabs: they level the relief they cross instead of adding to it. */
     const blendDabs: HeightDab[] = [];
+    /** Covering dabs (v0.256.5): flatten relief by the colour share they lay. */
+    const coverDabs: HeightDab[] = [];
+    // The share of colour one dab replaces at its centre: the reservoir weight
+    // (1 − mix) × deposit, through the dab's opacity — the smudge shader's
+    // resW. Dense dabs each lay their part of it, as the shader does.
+    const coverShare = (deposit: number, strength: number): number => {
+      const a = Math.min(1, Math.max(0, strength * (1 - s.mix) * deposit));
+      return s.dabScale === 1 ? a : 1 - Math.pow(1 - a, s.dabScale);
+    };
     for (const raw of points) {
       for (const stamp of s.sampler.add(s.smoother.next(raw))) {
         // Remaining load → how much fresh reservoir paint this dab deposits;
@@ -3823,6 +3850,8 @@ export class PaintEngine {
               heightDabs.push({ x: b.x, y: b.y, radius, amount: s.impasto * 0.14 * deposit });
             else if (s.blend > 0)
               blendDabs.push({ x: b.x, y: b.y, radius, amount: strength });
+            else if (s.coversRelief)
+              coverDabs.push({ x: b.x, y: b.y, radius, amount: coverShare(deposit, strength) });
           }
         } else {
           smear(s.prev.x + ox, s.prev.y + oy, stamp.x + ox, stamp.y + oy, deposit, radius, strength, rotation);
@@ -3830,6 +3859,8 @@ export class PaintEngine {
             heightDabs.push({ x: stamp.x + ox, y: stamp.y + oy, radius, amount: s.impasto * 0.14 * deposit });
           else if (s.blend > 0)
             blendDabs.push({ x: stamp.x + ox, y: stamp.y + oy, radius, amount: strength });
+          else if (s.coversRelief)
+            coverDabs.push({ x: stamp.x + ox, y: stamp.y + oy, radius, amount: coverShare(deposit, strength) });
         }
         // Drift the reservoir toward the canvas, and drain the paint actually
         // used (none when mix = 1, so a pure smear never depletes).
@@ -3844,6 +3875,10 @@ export class PaintEngine {
     // so a big per-dab figure would erase the impasto in one pass instead of
     // knocking it back the way a blender worked over paint does.
     if (blendDabs.length > 0) this.heightRenderer.smooth(s.layer.id, blendDabs, s.blend * 0.12);
+    // flatten = 1: each covering dab scales the height under it by (1 − k),
+    // k = its share × the disc's falloff — so opaque body paint levels the
+    // ridges it covers and a thin glaze keeps most of them.
+    if (coverDabs.length > 0) this.heightRenderer.smooth(s.layer.id, coverDabs, 1);
     this.options.onNeedsRender?.();
   }
 

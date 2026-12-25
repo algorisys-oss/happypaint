@@ -923,7 +923,12 @@ const Docs: Component = () => {
             before v0.204.8 drops any leftover relief where the layer is empty
             when it opens. Paint laid over thick paint covers it: a brush in
             Normal mode flattens the relief under it as it covers, fully at
-            full opacity, while a thin glaze keeps some of the texture. Thick
+            full opacity, while a thin glaze keeps some of the texture. That
+            includes the wet brushes — Acrylic, Gouache, Block-in, Flat Brush,
+            Watercolor and the Mixer — which flatten the relief by as much
+            colour as they lay: opaque body paint covers the ridges, a
+            watercolour wash keeps more of them. (They still blend into the
+            colour under them; that is what makes them wet.) Thick
             brushes still pile up on each other, and other blend modes tint
             the paint without flattening it. To flatten a whole layer at once,
             use Layer ⋯ ▸ Remove relief.

@@ -62,4 +62,18 @@ describe('routeBrush', () => {
     expect(r.wet).toMatchObject({ mix: 0.3, load: 0.4, wetness: 0.8, keep: true, patch: true, pigment: true });
     expect(r.wet.motion?.seed).toBe(7);
   });
+
+  // v0.256.5: the colour a live wet stroke lays flattens the impasto relief
+  // under it. Set on every live wet route (Brush tool and Mixer); recordings
+  // made before carry no field and replay as they were made.
+  test('every live wet route covers relief; dry routes carry no wet params', () => {
+    for (const id of ['acrylic', 'gouache', 'block-in', 'flat-brush', 'watercolor', 'oil-paint']) {
+      const r = routeBrush(getPreset(id), { fluid: false });
+      expect(r.kind).toBe('wet');
+      if (r.kind === 'wet') expect(r.wet.coversRelief).toBe(true);
+    }
+    const m = routeBrush(getPreset('manga-g-pen'), { fluid: false, mixer: { mix: 0.3, load: 0.4, wetness: 0.8, keep: false, seed: 1 } });
+    expect(m.kind === 'wet' && m.wet.coversRelief).toBe(true);
+    expect(routeBrush(getPreset('hard-round'), { fluid: false })).toEqual({ kind: 'dry' });
+  });
 });
