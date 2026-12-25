@@ -190,6 +190,12 @@ export interface BrushSettings {
     load: number;
     mix: number;
     /**
+     * Dab spacing of the wet path, as a fraction of the size (v0.256.3), with
+     * each dab's amounts scaled to it. Absent = the classic 0.25, whose soft
+     * disc shows as a bead every quarter size on a watercolour.
+     */
+    dabSpacing?: number;
+    /**
      * Subtractive (Kubelka-Munk) colour mixing instead of RGB averaging, so wet
      * paint blends like real pigment (yellow + blue = green). See
      * `engine/color/pigment.ts`. Default false (legacy RGB lerp).
@@ -1058,7 +1064,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     pressureCurve: 1.0,
     tipId: 'round',
     grain: { id: 'paper', scale: 90, strength: 0.25 },
-    wet: { wetness: 0.75, load: 1, mix: 0.65, pigment: true },
+    wet: { wetness: 0.75, load: 1, mix: 0.65, pigment: true, dabSpacing: 0.1 },
   },
   {
     // LIVE oils (v0.136.0): paint that STAYS wet on the canvas — come back a
@@ -1311,7 +1317,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     tipId: 'round',
     grain: { id: 'paper', scale: 100, strength: 0.25 },
     // Strong wet pickup so it visibly drags and blends the underlying colour.
-    wet: { wetness: 0.75, load: 1, mix: 0.3, pigment: true },
+    wet: { wetness: 0.75, load: 1, mix: 0.3, pigment: true, dabSpacing: 0.1 },
   },
   {
     // Compressed charcoal — dark, dense, coarse grain; pressure on size & flow.
@@ -2001,7 +2007,7 @@ export const BRUSH_PRESETS: BrushPreset[] = [
     pressureCurve: 1.0,
     tipId: 'round',
     grain: { id: 'paper', scale: 90, strength: 0.3 },
-    wet: { wetness: 0.7, load: 1, mix: 0.5, pigment: true },
+    wet: { wetness: 0.7, load: 1, mix: 0.5, pigment: true, dabSpacing: 0.1 },
   },
   {
     // LIVE watercolor (wet engine): deposits into the drying simulation — the

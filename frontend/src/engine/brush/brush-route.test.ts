@@ -4,6 +4,22 @@ import { routeBrush } from './brush-route';
 
 /** Shared by the pointer handler and the scripting API (v0.211.1). */
 describe('routeBrush', () => {
+  // Watercolours lay dense wet dabs, each scaled to its share (v0.256.3), so
+  // the soft disc no longer shows as a bead every quarter size.
+  test('the watercolour brushes take dense wet dabs; other wet brushes and the Mixer stay classic', () => {
+    for (const id of ['watercolor', 'wet-wash', 'watercolor-wet']) {
+      const r = routeBrush(getPreset(id), { fluid: true });
+      expect(r.kind).toBe('wet');
+      if (r.kind === 'wet') expect(r.wet.dabSpacing).toBe(0.1);
+    }
+    for (const id of ['oil-paint', 'gouache', 'palette-knife', 'blender']) {
+      const r = routeBrush(getPreset(id), { fluid: true });
+      if (r.kind === 'wet') expect(r.wet.dabSpacing).toBeUndefined();
+    }
+    const mixer = routeBrush(getPreset('watercolor'), { fluid: true, mixer: { mix: 0.5, load: 0.5, wetness: 0.5, keep: false, seed: 1 } });
+    if (mixer.kind === 'wet') expect(mixer.wet.dabSpacing).toBeUndefined();
+  });
+
   test('a dry brush stays dry', () => {
     expect(routeBrush(getPreset('manga-g-pen'), { fluid: true })).toEqual({ kind: 'dry' });
   });

@@ -1027,6 +1027,8 @@ export function effectiveBrush(): BrushSettings {
             // is the rest. Off, the Mix slider stays the artist's to set.
             mix: state.blend ? 1 - state.wetLoad : state.wetMix,
             pigment: base.wet?.pigment,
+            // The preset's wet dab spacing (watercolours, v0.256.3).
+            dabSpacing: base.wet?.dabSpacing,
             // A blender keeps the brush's texture and knocks impasto back — by
             // as much as there is OIL in it. Thin the blender down and it drags
             // the paint while leaving the ridges standing; a fully oiled brush

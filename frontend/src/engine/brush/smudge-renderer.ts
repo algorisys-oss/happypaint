@@ -64,6 +64,7 @@ uniform sampler2D u_mask;
 uniform sampler2D u_reservoir;  // straight reservoir colour in the dab frame; a = paint carried
 uniform float u_useMask;        // 1.0 = clip the smudge to the selection mask
 uniform float u_strength;       // master dab coverage (brush opacity / smudge strength)
+uniform float u_dabScale;       // dense watercolour dabs: share of a classic 0.25 dab (1 = classic)
 uniform float u_hardness;
 uniform float u_mix;            // 0 = all reservoir paint, 1 = all canvas pickup
 uniform float u_deposit;        // remaining load 0..1 (scales the reservoir share)
@@ -116,7 +117,12 @@ void main() {
   // wetness multiplied the whole dab, so "load 100%" still painted a ghost at a
   // low wet setting — the exact complaint that motivated this split.
   float al = mix(p.a * u_wet, 1.0, resW);
-  outColor = vec4(col, 1.0) * (al * cov); // premultiplied
+  float a = al * cov;
+  // Dense dabs (v0.256.3): k of them over a pixel must cover what one classic
+  // dab did there, so each lays 1 − (1 − a)^k. Per pixel, not per dab: the
+  // disc's soft edge makes a different a at every pixel.
+  if (u_dabScale < 0.999) a = 1.0 - pow(max(1.0 - a, 0.0), u_dabScale);
+  outColor = vec4(col, 1.0) * a; // premultiplied
 }`;
 
 // Contaminate pass: render the new reservoir = mix(old reservoir, pickup
@@ -419,6 +425,7 @@ export class SmudgeRenderer {
     tip: { texture: WebGLTexture; rgba: boolean; rotation: number } | null = null,
     alphaLock = false,
     hardness = 0.35,
+    dabScale = 1,
   ): void {
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layerFramebuffer);
@@ -434,6 +441,7 @@ export class SmudgeRenderer {
     gl.uniform1f(this.uRadius, radius);
     gl.uniform2f(this.uDocSize, docWidth, docHeight);
     gl.uniform1f(this.uStrength, Math.min(0.98, strength));
+    gl.uniform1f(gl.getUniformLocation(this.program, 'u_dabScale'), Math.min(1, Math.max(0.01, dabScale)));
     // Keep ~1px of feather however hard the brush (the dry stamp's radius-aware
     // floor), so a hard smudge edge stays antialiased on small dabs.
     const aa = Math.min(0.5, 1.2 / Math.max(1, radius));

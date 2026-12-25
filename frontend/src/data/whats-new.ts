@@ -23,6 +23,14 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.256.3',
+    date: '2026-12-25',
+    title: 'Smooth watercolour strokes',
+    items: [
+      'Watercolor, Wet Wash and Watercolor Wet no longer draw strokes that look like a row of circles. The stroke is as dark and as wide as before, just smooth.',
+    ],
+  },
+  {
     version: '0.256.2',
     date: '2026-12-25',
     title: 'A real pencil sound',

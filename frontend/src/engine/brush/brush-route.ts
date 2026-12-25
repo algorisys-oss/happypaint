@@ -100,6 +100,8 @@ export function routeBrush(eb: BrushSettings, opts: { fluid: boolean; mixer?: Mi
     // presets keep their classic soft disc.
     hardness: mixer ? eb.hardness : undefined,
     spacing: mixer ? eb.spacing : undefined,
+    // Watercolour presets: dense dabs, each scaled to its share (v0.256.3).
+    dabSpacing: mixer ? undefined : bw.dabSpacing,
     // …and its scatter, random size and tip rotation (round 30), so a leaf
     // brush blends as leaves rather than one smooth smear.
     motion: mixer ? smudgeMotionOf(eb, mixer.seed) : undefined,

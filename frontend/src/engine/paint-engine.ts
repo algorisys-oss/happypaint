@@ -3394,6 +3394,8 @@ export class PaintEngine {
     budget: number;
     /** Per-dab reservoir→canvas colour drift (0 = no contamination). */
     contam: number;
+    /** Per-dab amounts relative to a classic 0.25-spacing dab (1 = classic). */
+    dabScale: number;
     /** Subtractive (Kubelka-Munk) colour mixing instead of RGB lerp. */
     pigment: boolean;
     /** Impasto depth per dab (0 = flat); builds the relief height field. */
@@ -3505,6 +3507,12 @@ export class PaintEngine {
       spacing?: number;
       /** Mixer tool: the brush's own shape dynamics (round 30). */
       motion?: SmudgeMotion;
+      /** Watercolour presets (v0.256.3): dab spacing (fraction of size) with
+       *  every per-dab amount scaled to it, so a stroke paints the same per
+       *  distance as at the classic 0.25 but without each dab's disc showing
+       *  as a bead. Absent = the classic 0.25 (and what a recording made
+       *  before v0.256.3 replays as). */
+      dabSpacing?: number;
     },
     impasto?: number,
     /**
@@ -3543,8 +3551,14 @@ export class PaintEngine {
     const spacingIn = wet ? wet.spacing : dab?.spacing;
     const stamped = !!wet?.motion && !!tip;
     const minSpacing = stamped && wet!.motion!.scatter > 0 ? 0.2 : 0.02;
-    const spacingFrac =
-      spacingIn !== undefined ? Math.min(stamped ? 2 : 0.25, Math.max(minSpacing, spacingIn)) : 0.25;
+    // A watercolour preset's dense dabs: each carries its share of a classic
+    // 0.25 dab (`dabScale`), so the stroke paints the same per distance.
+    const dense = wet && wet.dabSpacing !== undefined && Number.isFinite(wet.dabSpacing)
+      ? Math.min(0.25, Math.max(0.04, wet.dabSpacing))
+      : null;
+    const spacingFrac = dense !== null
+      ? dense
+      : spacingIn !== undefined ? Math.min(stamped ? 2 : 0.25, Math.max(minSpacing, spacingIn)) : 0.25;
     const smudgeSpacing = Math.max(1, size * spacingFrac);
     const sampler = createStrokeSampler(() => smudgeSpacing); // smudge size is constant
     const p = smoother.next(first);
@@ -3583,6 +3597,7 @@ export class PaintEngine {
       // split, `strength` is the brush's opacity and says nothing about how much
       // canvas paint is being dragged.
       contam: wet ? WET_CONTAM_RATE * wetness * mix : 0,
+      dabScale: dense !== null ? dense / 0.25 : 1,
       pigment: wet?.pigment ?? false,
       // Impasto (wet-engine Phase 3): thick paint builds a per-layer height
       // field that the compositor relief-lights. 0/undefined = flat.
@@ -3667,6 +3682,7 @@ export class PaintEngine {
         s.tip ? { ...s.tip, rotation: rotation ?? s.tipAngle } : null,
         s.layer.alphaLock,
         s.hardness,
+        s.dabScale,
       );
       const r = radius + 1;
       s.bounds.minX = Math.min(s.bounds.minX, toX - r);
@@ -3722,8 +3738,9 @@ export class PaintEngine {
         }
         // Drift the reservoir toward the canvas, and drain the paint actually
         // used (none when mix = 1, so a pure smear never depletes).
-        if (s.contam > 0) this.smudgeRenderer.contaminate(s.contam, s.pigment);
-        s.budget -= deposit * (1 - s.mix);
+        if (s.contam > 0)
+          this.smudgeRenderer.contaminate(s.dabScale === 1 ? s.contam : 1 - Math.pow(1 - s.contam, s.dabScale), s.pigment);
+        s.budget -= deposit * (1 - s.mix) * s.dabScale;
         s.prev = stamp;
       }
     }
