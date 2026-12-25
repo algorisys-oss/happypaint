@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { crackleSamples, FAMILY_VOICES, FULL_SPEED, masterGain, SCRATCH_VOICES, voiceLevel } from './drawing-sounds';
+import { crackleSamples, FAMILY_VOICES, FULL_SPEED, masterGain, RASP_VOICES, SCRATCH_VOICES, voiceLevel } from './drawing-sounds';
+import { existsSync, statSync } from 'node:fs';
 import {
   DEFAULT_DRAWING_SOUNDS,
   sanitizeDrawingSounds,
@@ -49,6 +50,26 @@ describe('drawing sound levels', () => {
     }
     expect(SCRATCH_VOICES.pencil!.bedFreq).toBeGreaterThan(6000);
     expect(SCRATCH_VOICES.pencil!.width ?? 0).toBeGreaterThan(0.3);
+  });
+});
+
+describe('the recorded pencil (rasp)', () => {
+  it('the recording ships beside the code, small enough to fetch on first use', () => {
+    const f = new URL('./pencil-rasp.mp3', import.meta.url);
+    expect(existsSync(f)).toBe(true);
+    const kb = statSync(f).size / 1024;
+    expect(kb).toBeGreaterThan(50);
+    expect(kb).toBeLessThan(600);
+  });
+
+  it('the pencil plays from it, with sane slices', () => {
+    const v = RASP_VOICES.pencil!;
+    expect(v).toBeDefined();
+    expect(v.grainLoMs).toBeGreaterThan(10);
+    expect(v.grainLoMs).toBeLessThan(v.grainHiMs);
+    expect(v.overlap).toBeGreaterThanOrEqual(1);
+    expect(v.rateLo).toBeLessThan(v.rateHi); // a faster pencil is brighter
+    expect(v.speedCurve).toBeLessThan(1); // slow strokes stay audible
   });
 });
 

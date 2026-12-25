@@ -79,6 +79,18 @@ export default defineConfig(({ mode }) => ({
         // (Google rotates the CSS to serve newer formats). Font binaries:
         // cache-first (immutable, hashed URLs) with a long expiry.
         runtimeCaching: [
+          // Drawing-sound recordings (hashed, immutable): fetched the first
+          // time sounds are used, then kept, so they work offline. Not
+          // precached: the feature is off by default.
+          {
+            urlPattern: /\/assets\/[^/]+\.mp3$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'drawing-sounds',
+              cacheableResponse: { statuses: [200] },
+              expiration: { maxEntries: 8, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            },
+          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'StaleWhileRevalidate',

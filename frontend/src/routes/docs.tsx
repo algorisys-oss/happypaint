@@ -1056,9 +1056,11 @@ const Docs: Component = () => {
           <p>
             Brushes whose real tool makes a sound can play it while you draw:
             the scratch of a pencil on rough paper, the drag of charcoal, the
-            fine tick of a metal nib. The sound is made live as you move, not
-            played from a recording, so it follows your hand and never
-            repeats. It is off by default.
+            fine tick of a metal nib. It follows your hand as you move and
+            never repeats. The pencils play a real recording of a pencil on
+            paper, cut into short slices that are mixed live from your speed
+            and pressure; the other tools are made live in code. It is off by
+            default.
           </p>
           <ul>
             <li>
@@ -1070,7 +1072,10 @@ const Docs: Component = () => {
             <li>
               <strong>Which brushes:</strong> the pencils (Pencil, Graphite, 6B
               Pencil, Mechanical Pencil, Colored Pencil) scratch like graphite
-              on rough paper. Charcoal and the chalks and pastels (Chalk,
+              on paper, from a recording of a real pencil (by Sahand11 on
+              Freesound, in the public domain). It loads the first time a
+              pencil plays, about 300 KB, and then works offline too; until it
+              has loaded, the first stroke uses a made-up scratch. Charcoal and the chalks and pastels (Chalk,
               Charcoal, Soft Pastel, Pastel C, Compressed Charcoal, Charcoal
               Rock Soft, Oil Pastel) give a coarser, deeper drag. The ink pens
               and nibs (Ink, Studio Pen, Fineliner, Dynamic Liner, Gel Pen, Dry
@@ -2371,7 +2376,7 @@ const Docs: Component = () => {
               { k: 'Follow brush shape', v: 'On by default: the ring is traced from the tip the brush actually stamps, so a leaf brush shows a leaf and a spatter brush shows its specks — the same idea as Photoshop’s brush-tip cursor. The outline sits at half coverage (the part of the dab that reads), which is why a very soft tip draws a little smaller than its nominal size. Round and square tips keep their exact geometric outline either way; turn it off to get a plain circle for every brush.' },
               { k: 'Cursor colour & thickness', v: 'Draw the cursor in the colour you’re painting with instead of the neutral outline — much easier to follow on a busy canvas, and it previews the colour. Thickness (1–4 px) fixes the other common complaint: a hairline outline disappears against a textured canvas or a mid-grey wash.' },
               { k: 'Pen pressure', v: 'Under Settings ▸ Brush: how your pen’s pressure is read, for every brush. The graph shows pen pressure across and brush pressure up. Full pressure at sets how hard you need to press for a full-width line — lower it if you have to bear down to get one. Curve makes the response softer (light touches count more) or firmer. Calibrate: draw a few strokes on the pad at your normal pressure, then Apply, and both are set from what your pen actually sends. Draw on the pad any time to try the result. A brush’s own Pressure setting still shapes the response on top.' },
-              { k: 'Drawing sounds', v: 'Off by default, under Settings ▸ Brush. Play sounds makes the pencils, charcoal and chalks, ink nibs, markers and airbrushes sound like the real tool while you draw: the sound is made live from your speed and pressure, louder and denser as you draw faster, quiet when the pen is still. Sound volume (default 60%) shows once it is on. All other brushes are silent. On an iPad or iPhone, silent mode mutes it. See Brush engine ▸ Drawing sounds.' },
+              { k: 'Drawing sounds', v: 'Off by default, under Settings ▸ Brush. Play sounds makes the pencils, charcoal and chalks, ink nibs, markers and airbrushes sound like the real tool while you draw: the sound follows your speed and pressure (the pencils play slices of a real pencil recording), louder and denser as you draw faster, quiet when the pen is still. Sound volume (default 60%) shows once it is on. All other brushes are silent. On an iPad or iPhone, silent mode mutes it. See Brush engine ▸ Drawing sounds.' },
               { k: 'Rejoin broken pen strokes', v: 'Off by default, under Settings ▸ Brush. Some pens stop reporting contact for a moment when you press lightly, so one slow line comes out as dashes and takes several undos. Turned on, a stroke carries on across a lift that is brief, slow and stays within about 40 screen px, following the path the pen took. The cost: it cannot tell that kind of lift from one you make on purpose, so marks placed close together (hatching, eyelashes, small details when zoomed in) join into a single stroke. Turn it on only if your lines break up; lowering the tip threshold in your tablet driver is the better fix where the driver offers it.' },
               { k: 'Undo steps', v: 'How far back Undo and Redo can go — 5 to 1000 steps, 200 by default. Every step keeps the pixels it changed, so a long history on a big canvas costs memory: drop the number if you are working huge and want it back, raise it if you like undoing your way out of a long detour. Steps can still be dropped sooner once they add up to the engine’s memory budget (about 192 MB on a computer, 96 MB on an iPad or iPhone), and lowering the setting discards the oldest steps straight away. Each step keeps only the pixels it actually changed, so a stroke through a big painting costs a fraction of its tiles. Under the setting, a live readout shows how many steps are held and how much memory they use, and a warning appears if memory, not your step count, has started dropping old steps.' },
               { k: 'Interface size', v: 'Settings ▸ Interface, in the desktop app: 75% to 200%. Makes every button, panel and piece of text larger or smaller — for a big or high-resolution screen, or a pen display at arm’s length — the way Krita’s and Photoshop’s UI scaling does. The canvas keeps drawing at your screen’s full resolution at any size. On a narrow window a large size switches to the compact (tablet) layout, as a small screen would. In a browser tab, use the browser’s own zoom (its menu ▸ Zoom), which does the same thing.' },

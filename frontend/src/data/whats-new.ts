@@ -23,6 +23,15 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.256.2',
+    date: '2026-12-25',
+    title: 'A real pencil sound',
+    items: [
+      'With drawing sounds on, the pencils now play a real recording of a pencil on paper instead of a made-up hiss. It is sliced and mixed live from your stroke, so it still follows your speed and pressure and never loops.',
+      'The recording loads the first time a pencil plays (about 300 KB) and then works offline.',
+    ],
+  },
+  {
     version: '0.256.1',
     date: '2026-12-25',
     title: 'Drawing sounds',

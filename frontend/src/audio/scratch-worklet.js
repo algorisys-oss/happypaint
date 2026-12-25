@@ -217,3 +217,118 @@ function lowpass(f, q) {
 }
 
 registerProcessor('happypaint-scratch', ScratchProcessor);
+
+/**
+ * Rasp: the pencil played from a real recording (`pencil-rasp.mp3`, CC0).
+ * The recording is a bank of pure rasp with the silences cut out. While the
+ * pen moves, overlapping Hann-windowed slices (`grainMs`) are read from
+ * random places in it, so it never loops audibly; speed sets the loudness and
+ * a slight rise in pitch (a faster pencil sounds brighter), pressure adds
+ * weight, and a still pen fades out. One long-lived node serves every stroke,
+ * so the bank is copied into the audio thread once.
+ */
+const MAX_RASP = 12;
+
+class RaspProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [
+      { name: 'speed', defaultValue: 0, minValue: 0, maxValue: 10, automationRate: 'k-rate' },
+      { name: 'pressure', defaultValue: 0.5, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+    ];
+  }
+
+  constructor(options) {
+    super();
+    const o = (options && options.processorOptions) || {};
+    this.bank = o.bank instanceof Float32Array ? o.bank : new Float32Array(0);
+    this.v = o.voice || {};
+    this.grains = [];
+    this.env = 0;
+    this.press = 0.5;
+    this.wait = 0;
+    this.seed = 0x9e3779b9 ^ Math.floor(Math.random() * 0xffffffff);
+    this.attack = 1 - Math.exp(-1 / (0.008 * sampleRate));
+    this.release = 1 - Math.exp(-1 / (0.045 * sampleRate));
+  }
+
+  rnd() {
+    let x = this.seed;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    this.seed = x >>> 0;
+    return this.seed / 4294967296;
+  }
+
+  spawn(s01) {
+    const v = this.v;
+    const bank = this.bank;
+    const lo = v.grainLoMs || 50;
+    const hi = v.grainHiMs || 120;
+    const len = Math.max(64, Math.round(((lo + (hi - lo) * this.rnd()) / 1000) * sampleRate));
+    const rLo = v.rateLo || 0.9;
+    const rHi = v.rateHi || 1.12;
+    const rate = (rLo + (rHi - rLo) * s01) * (1 + (this.rnd() - 0.5) * (v.rateJitter || 0.08));
+    const span = len * rate + 4;
+    if (bank.length < span + 2) return;
+    if (this.grains.length >= MAX_RASP) this.grains.shift();
+    const pan = (this.rnd() * 2 - 1) * (v.spread || 0);
+    this.grains.push({
+      pos: this.rnd() * (bank.length - span),
+      rate,
+      len,
+      t: 0,
+      l: Math.sqrt(0.5 * (1 - pan)),
+      r: Math.sqrt(0.5 * (1 + pan)),
+    });
+  }
+
+  process(_inputs, outputs, params) {
+    const out = outputs[0];
+    const L = out[0];
+    const R = out[1] || out[0];
+    const n = L.length;
+    const v = this.v;
+    const speed = params.speed[0];
+    this.press += (params.pressure[0] - this.press) * 0.2;
+    const s01 = Math.min(1, speed / 1.6);
+    // Loudness: a curve on speed (slow strokes stay audible), pressure adds weight.
+    const target = speed > 0.01 ? (v.gain || 1) * Math.pow(s01, v.speedCurve || 0.6) * (0.35 + 0.65 * this.press) : 0;
+    if (target === 0 && this.env < 1e-5 && this.grains.length === 0) return true;
+    const overlap = v.overlap || 3;
+    // Random slices sum in power: the windows' mean power is 0.375 each.
+    const norm = 1 / Math.sqrt(0.375 * overlap);
+    const bank = this.bank;
+    for (let i = 0; i < n; i++) {
+      this.env += (target - this.env) * (target > this.env ? this.attack : this.release);
+      if (target > 0) {
+        if (--this.wait <= 0) {
+          this.spawn(s01);
+          const g = this.grains[this.grains.length - 1];
+          const len = g ? g.len : 0.08 * sampleRate;
+          this.wait = (len / overlap) * (0.6 + 0.8 * this.rnd());
+        }
+      }
+      let l = 0;
+      let r = 0;
+      for (let k = this.grains.length - 1; k >= 0; k--) {
+        const g = this.grains[k];
+        const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * g.t) / g.len);
+        const p = g.pos;
+        const j = p | 0;
+        const f = p - j;
+        const x = (bank[j] * (1 - f) + bank[j + 1] * f) * w;
+        l += x * g.l;
+        r += x * g.r;
+        g.pos += g.rate;
+        if (++g.t >= g.len) this.grains.splice(k, 1);
+      }
+      const e = this.env * norm;
+      L[i] = softClip(l * e);
+      if (R !== L) R[i] = softClip(r * e);
+    }
+    return true;
+  }
+}
+
+registerProcessor('happypaint-rasp', RaspProcessor);

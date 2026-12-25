@@ -3,6 +3,16 @@
 HappyPaint includes code adapted from the projects below, each under its own
 license.
 
+## Pencil sound recording (CC0)
+
+`frontend/src/audio/pencil-rasp.mp3`, the sound of the pencils when drawing
+sounds are on, is cut from "Pencil on Paper" by Sahand11
+(https://freesound.org/people/Sahand11/sounds/716975/), released under
+Creative Commons 0 (public domain dedication,
+https://creativecommons.org/publicdomain/zero/1.0/). No attribution is
+required; we credit it with thanks. Changes: high-passed at 200 Hz, the
+silences between strokes removed, loudness evened out, mono.
+
 ## Watercolor Playground (MIT)
 
 The procedural paper recipes in `frontend/src/engine/brush/paper-field.ts`

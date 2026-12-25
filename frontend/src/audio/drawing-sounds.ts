@@ -147,6 +147,38 @@ export const SCRATCH_VOICES: Partial<Record<SoundFamily, ScratchVoice>> = {
   },
 };
 
+/** A voice played from a real recording (the worklet's rasp processor). */
+export interface RaspVoice {
+  /** Slice length range, ms. */
+  grainLoMs: number;
+  grainHiMs: number;
+  /** Slices sounding at once, on average. */
+  overlap: number;
+  /** Playback rate at a slow and at full speed (a faster pencil is brighter). */
+  rateLo: number;
+  rateHi: number;
+  /** Random rate change per slice (fraction). */
+  rateJitter: number;
+  /** Stereo spread of the slices (0 mono .. 1 wide). */
+  spread: number;
+  /** Loudness exponent on speed (< 1: slow strokes stay audible). */
+  speedCurve: number;
+  gain: number;
+}
+
+/**
+ * Brushes played from a recording rather than synthesised. Pencil: "Pencil on
+ * Paper" by Sahand11 (Freesound 716975, CC0), cut to `pencil-rasp.mp3`
+ * (THIRD_PARTY_NOTICES.md). The synthesised scratch voice stays as the
+ * fallback while the file loads or where it cannot.
+ */
+export const RASP_VOICES: Partial<Record<SoundFamily, RaspVoice>> = {
+  pencil: {
+    grainLoMs: 50, grainHiMs: 120, overlap: 3, rateLo: 0.9, rateHi: 1.12, rateJitter: 0.08,
+    spread: 0.8, speedCurve: 0.6, gain: 8,
+  },
+};
+
 /** Screen speed (CSS px/ms) that counts as "full speed". */
 export const FULL_SPEED = 1.6;
 
@@ -183,6 +215,13 @@ export function masterGain(volume: number): number {
   return v * v * 0.8;
 }
 
+/** A recording-played voice: the shared rasp node of its family. */
+interface RaspNodeVoice {
+  kind: 'rasp';
+  spec: FamilyVoice;
+  node: AudioWorkletNode;
+}
+
 /** A grain-synthesis voice (the worklet). */
 interface ScratchNodeVoice {
   kind: 'scratch';
@@ -211,7 +250,11 @@ export class DrawingSounds {
   private master: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
   private crackleBuf: AudioBuffer | null = null;
-  private voice: Voice | ScratchNodeVoice | null = null;
+  private voice: Voice | ScratchNodeVoice | RaspNodeVoice | null = null;
+  /** Recording-played voices, one long-lived node per family, once loaded. */
+  private rasp = new Map<SoundFamily, AudioWorkletNode>();
+  /** The recordings: loading, ready (at least tried), or failed. */
+  private raspState: 'none' | 'loading' | 'ready' | 'failed' = 'none';
   /** The scratch worklet: loading, ready, or failed (then the noise voice). */
   private worklet: 'none' | 'loading' | 'ready' | 'failed' = 'none';
   private last: { x: number; y: number; t: number } | null = null;
@@ -271,9 +314,43 @@ export class DrawingSounds {
       .addModule(new URL('./scratch-worklet.js', import.meta.url).href)
       .then(() => {
         this.worklet = 'ready';
+        this.loadRasp(ctx);
       })
       .catch(() => {
         this.worklet = 'failed';
+      });
+  }
+
+  /** Fetch and decode the recordings, and make one rasp node per family. */
+  private loadRasp(ctx: AudioContext): void {
+    if (this.raspState !== 'none') return;
+    this.raspState = 'loading';
+    const voice = RASP_VOICES.pencil;
+    if (!voice) {
+      this.raspState = 'ready';
+      return;
+    }
+    fetch(new URL('./pencil-rasp.mp3', import.meta.url).href)
+      .then((r) => {
+        if (!r.ok) throw new Error(`pencil-rasp: HTTP ${r.status}`);
+        return r.arrayBuffer();
+      })
+      .then((b) => ctx.decodeAudioData(b))
+      .then((buf) => {
+        if (!this.master) throw new Error('no master');
+        const bank = new Float32Array(buf.getChannelData(0));
+        const node = new AudioWorkletNode(ctx, 'happypaint-rasp', {
+          numberOfInputs: 0,
+          outputChannelCount: [2],
+          processorOptions: { bank, voice },
+        });
+        node.connect(this.master);
+        this.rasp.set('pencil', node);
+        this.raspState = 'ready';
+      })
+      .catch(() => {
+        // The synthesised scratch voice plays instead.
+        this.raspState = 'failed';
       });
   }
 
@@ -309,6 +386,18 @@ export class DrawingSounds {
     this.end();
     const ctx = this.ensure();
     if (!ctx || !this.master || !this.noiseBuf || !this.crackleBuf) return;
+    const rn = this.rasp.get(family);
+    if (rn) {
+      const now = ctx.currentTime;
+      const sp = rn.parameters.get('speed');
+      sp?.cancelScheduledValues(now);
+      sp?.setValueAtTime(0, now);
+      rn.parameters.get('pressure')?.setValueAtTime(clamp01(pressure), now);
+      this.voice = { kind: 'rasp', spec: FAMILY_VOICES[family], node: rn };
+      this.last = { x, y, t };
+      this.speed = 0;
+      return;
+    }
     const sv = SCRATCH_VOICES[family];
     if (sv && this.beginScratch(ctx, family, sv, pressure)) {
       this.last = { x, y, t };
@@ -377,7 +466,7 @@ export class DrawingSounds {
     const ctx = this.ctx;
     if (!v || !ctx) return;
     const now = ctx.currentTime;
-    if (v.kind === 'scratch') {
+    if (v.kind === 'scratch' || v.kind === 'rasp') {
       const sp = v.node.parameters.get('speed');
       if (sp) {
         sp.cancelScheduledValues(now);
@@ -414,6 +503,17 @@ export class DrawingSounds {
     this.voice = null;
     this.last = null;
     if (!v || !this.ctx) return;
+    if (v.kind === 'rasp') {
+      // The node is shared and stays: just stop it (it fades over ~45 ms).
+      try {
+        const sp = v.node.parameters.get('speed');
+        sp?.cancelScheduledValues(this.ctx.currentTime);
+        sp?.setValueAtTime(0, this.ctx.currentTime);
+      } catch {
+        // dropped
+      }
+      return;
+    }
     if (v.kind === 'scratch') {
       try {
         const now = this.ctx.currentTime;
