@@ -1,3 +1,5 @@
+import { drawingSounds } from '../../audio/drawing-sounds';
+import { strokeSound } from '../../state/drawing-sounds-store';
 import { dipInkFor, dipNib, setInkLevel } from '../../state/dip-ink-store';
 import { glContextSummary, glOf, releaseGlOf, releasedOnPurpose } from '../../engine/renderer/gl-contexts';
 import { logHealth, lossDetail } from '../../utils/diagnostics';
@@ -4716,6 +4718,8 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
       if (!shapeCtx || shapeEdit || !shapeStrokeActive() || !debugHooks.quickShapeHold) return;
       const shape = recognizeShape(shapePts, lastShift);
       if (!shape) return;
+      // The stroke became a shape: moving or resizing it is not drawing.
+      drawingSounds.end();
       restrokeShape(shape, shapeCtx);
       shapeEdit = { shape, ctx: shapeCtx, fill: null }; // becomes editable after lift
       if (shapeLastClient) {
@@ -10276,6 +10280,10 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         engine.beginStroke(fp, eb, color, tool === 'eraser', sym);
         strokeEndDoc = { x: fp.x, y: fp.y };
         if (engine.strokeActive && tool !== 'eraser') pushRecent(hex);
+        // Drawing sounds (v0.256.1): started here, inside the pointerdown,
+        // which is the user gesture a browser needs before it plays audio.
+        const sound = engine.strokeActive && tool === 'brush' ? strokeSound(brushState.presetId) : null;
+        if (sound) drawingSounds.begin(sound, e.clientX, e.clientY, e.timeStamp, e.pressure || 0.5);
         if (engine.strokeActive) {
           resetShapeState();
           lastShift = e.shiftKey;
@@ -10605,11 +10613,19 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           }),
         );
         if (inkStroke) setInkLevel(engine.inkLeft);
+        if (drawingSounds.playing) {
+          const left = inkStroke ? engine.inkLeft : null;
+          const dry = left === null ? 0 : Math.min(1, Math.max(0, 1 - left / 0.4));
+          drawingSounds.update(e.clientX, e.clientY, e.timeStamp, e.pressure || 0.5, dry);
+        }
         // QuickShape: keep collecting points; a pause (no move) snaps them.
         noteShapePoint(e);
         markDirty();
       },
       end() {
+        // Every lift silences the drawing sound, whichever branch below ends
+        // the interaction (a snapped QuickShape returns early, v0.256.1).
+        drawingSounds.end();
         if (panDrag) {
           endPan();
           return;
@@ -10801,6 +10817,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
           engine.endStroke();
           if (inkStroke) setInkLevel(engine.inkLeft);
           inkStroke = null;
+          drawingSounds.end();
         }
         // Playback keeps running while you draw, but a stroke must not be split
         // across two layers — the playhead sync is skipped mid-stroke, so catch
@@ -10832,6 +10849,7 @@ const PaintCanvas: Component<PaintCanvasProps> = (props) => {
         // A discarded stroke gives its ink back.
         if (inkStroke) setInkLevel(inkStroke.start);
         inkStroke = null;
+        drawingSounds.end();
         // Gesture takeover (e.g. second finger): discard the in-progress fill.
         if (fillStroke) {
           fillStroke = null;

@@ -1,3 +1,4 @@
+import { drawingSoundPrefs, setDrawingSoundsOn, setDrawingSoundsVolume } from '../../state/drawing-sounds-store';
 import { type Component, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { canScaleUi, UI_SCALES } from '../../utils/ui-scale';
 import RotateCcw from 'lucide-solid/icons/rotate-ccw';
@@ -522,6 +523,47 @@ const SettingsDialog: Component = () => {
             </div>
           </div>
           <PenPressureSetting />
+          <div class="settings__row">
+            <span class="settings__label">
+              Drawing sounds
+              <span class="settings__sublabel">
+                The sound of the real tool while you draw: a pencil’s scratch,
+                charcoal’s rasp, a nib on paper, a felt marker, the airbrush’s
+                hiss. Louder and brighter as you draw faster or press harder.
+                Other brushes stay silent.
+              </span>
+            </span>
+            <div class="settings__binding">
+              <label class="settings__toggle">
+                <input
+                  type="checkbox"
+                  data-testid="drawing-sounds-toggle"
+                  checked={drawingSoundPrefs().on}
+                  onChange={(e) => setDrawingSoundsOn(e.currentTarget.checked)}
+                />
+                Play sounds
+              </label>
+            </div>
+          </div>
+          <Show when={drawingSoundPrefs().on}>
+            <div class="settings__row">
+              <span class="settings__label">
+                Sound volume
+                <span class="settings__sublabel">{Math.round(drawingSoundPrefs().volume * 100)}%</span>
+              </span>
+              <div class="settings__binding">
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  aria-label="Drawing sound volume"
+                  data-testid="drawing-sounds-volume"
+                  value={Math.round(drawingSoundPrefs().volume * 100)}
+                  onInput={(e) => setDrawingSoundsVolume(Number(e.currentTarget.value) / 100)}
+                />
+              </div>
+            </div>
+          </Show>
           <div class="settings__row">
             <span class="settings__label">
               Brush cursor

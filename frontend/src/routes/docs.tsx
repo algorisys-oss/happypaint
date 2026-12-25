@@ -951,6 +951,7 @@ const Docs: Component = () => {
           <PropTable
             rows={[
               { k: 'Pressure', v: 'Overall pressure response — soft (eases in) to firm (reaches full quickly). The curve editor gives point-by-point control of pressure → size.' },
+              { k: 'Drawing sounds (Settings)', v: 'Settings ▸ Brush ▸ Drawing sounds: pencils, charcoal and chalks, ink nibs, markers and airbrushes play the sound of the real tool as you draw. Off by default; see Drawing sounds below.' },
               { k: 'Pen pressure (Settings)', v: 'How your pen’s pressure is read, for every brush: Settings ▸ Brush ▸ Pen pressure. If you have to press hard to get a full line (common with XP-Pen, Huion and other tablets), lower Full pressure at — 50% means half your pen’s range already counts as full pressure. Curve makes the whole response softer or firmer. Or press Calibrate, draw a few strokes on the pad at your normal pressure and press Apply: the app measures your pen and sets both. The pad shows what your pen sends and what the brush gets. Each brush’s own Pressure setting still applies on top. Reset restores the default.' },
               { k: 'Size·P', v: 'How much pressure controls size: 0 = constant width, 100 = press-to-taper.' },
               { k: 'Flow·P', v: 'How much pressure controls flow/opacity.' },
@@ -1008,7 +1009,7 @@ const Docs: Component = () => {
               full when you turn it on.
             </li>
             <li>
-              <strong>Ink per dip</strong> (1 to 10, default 2.5): how much
+              <strong>Ink per dip</strong> (1 to 20, default 2.5): how much
               one dip holds, counted in full-width strokes about 1000 px long
               on the drawing. Pressing harder widens the nib and uses ink
               faster; a light hairline uses far less, so fine hatching lasts
@@ -1048,6 +1049,60 @@ const Docs: Component = () => {
               <strong>Nothing is saved:</strong> the ink level is for this
               session only (reopening the app starts with a full nib), and dip
               ink is never written into a drawing or a brush file.
+            </li>
+          </ul>
+
+          <h3>Drawing sounds</h3>
+          <p>
+            Brushes whose real tool makes a sound can play it while you draw:
+            the scratch of a pencil on rough paper, the drag of charcoal, the
+            fine tick of a metal nib. The sound is made live as you move, not
+            played from a recording, so it follows your hand and never
+            repeats. It is off by default.
+          </p>
+          <ul>
+            <li>
+              <strong>Turn it on:</strong> Settings ▸ Brush ▸{' '}
+              <strong>Drawing sounds</strong> ▸ Play sounds. A{' '}
+              <strong>Sound volume</strong> slider appears under it (default
+              60%). Both are kept on this device, for every drawing.
+            </li>
+            <li>
+              <strong>Which brushes:</strong> the pencils (Pencil, Graphite, 6B
+              Pencil, Mechanical Pencil, Colored Pencil) scratch like graphite
+              on rough paper. Charcoal and the chalks and pastels (Chalk,
+              Charcoal, Soft Pastel, Pastel C, Compressed Charcoal, Charcoal
+              Rock Soft, Oil Pastel) give a coarser, deeper drag. The ink pens
+              and nibs (Ink, Studio Pen, Fineliner, Dynamic Liner, Gel Pen, Dry
+              Ink, Crowquill, Comic Inker, Chisel Inker and the manga G-pen,
+              Maru, Kabura, School pen and Millipen) give short, thin, high
+              ticks. Marker, Chisel Marker and Twist Calligraphy squeak like
+              felt, and the airbrushes hiss. Every other brush is silent:
+              digital brushes such as Hard Round, paint, watercolour, effects
+              and fills.
+            </li>
+            <li>
+              <strong>It follows your stroke:</strong> drawing faster makes the
+              sound louder and denser, a slow line gives separate catches on
+              the paper, and pressing harder makes it louder. Hold the pen
+              still and it goes quiet (the airbrush keeps hissing while you
+              hold it); lift the pen and it stops.
+            </li>
+            <li>
+              <strong>With Dip ink:</strong> a nib that is running dry
+              scratches louder and harsher, the way a dry metal nib does.
+            </li>
+            <li>
+              <strong>What it covers:</strong> Brush strokes on a paint layer.
+              The eraser, smudge and other tools make no sound, and a stroke
+              that snaps to a QuickShape goes quiet as it snaps.
+            </li>
+            <li>
+              <strong>No sound?</strong> A browser plays sound only after you
+              first touch the page, which drawing does. On an iPad or iPhone,
+              turn off silent mode: Safari mutes this kind of sound while the
+              device is set to silent. Headphones bring out the paper
+              texture best.
             </li>
           </ul>
 
@@ -2316,6 +2371,7 @@ const Docs: Component = () => {
               { k: 'Follow brush shape', v: 'On by default: the ring is traced from the tip the brush actually stamps, so a leaf brush shows a leaf and a spatter brush shows its specks — the same idea as Photoshop’s brush-tip cursor. The outline sits at half coverage (the part of the dab that reads), which is why a very soft tip draws a little smaller than its nominal size. Round and square tips keep their exact geometric outline either way; turn it off to get a plain circle for every brush.' },
               { k: 'Cursor colour & thickness', v: 'Draw the cursor in the colour you’re painting with instead of the neutral outline — much easier to follow on a busy canvas, and it previews the colour. Thickness (1–4 px) fixes the other common complaint: a hairline outline disappears against a textured canvas or a mid-grey wash.' },
               { k: 'Pen pressure', v: 'Under Settings ▸ Brush: how your pen’s pressure is read, for every brush. The graph shows pen pressure across and brush pressure up. Full pressure at sets how hard you need to press for a full-width line — lower it if you have to bear down to get one. Curve makes the response softer (light touches count more) or firmer. Calibrate: draw a few strokes on the pad at your normal pressure, then Apply, and both are set from what your pen actually sends. Draw on the pad any time to try the result. A brush’s own Pressure setting still shapes the response on top.' },
+              { k: 'Drawing sounds', v: 'Off by default, under Settings ▸ Brush. Play sounds makes the pencils, charcoal and chalks, ink nibs, markers and airbrushes sound like the real tool while you draw: the sound is made live from your speed and pressure, louder and denser as you draw faster, quiet when the pen is still. Sound volume (default 60%) shows once it is on. All other brushes are silent. On an iPad or iPhone, silent mode mutes it. See Brush engine ▸ Drawing sounds.' },
               { k: 'Rejoin broken pen strokes', v: 'Off by default, under Settings ▸ Brush. Some pens stop reporting contact for a moment when you press lightly, so one slow line comes out as dashes and takes several undos. Turned on, a stroke carries on across a lift that is brief, slow and stays within about 40 screen px, following the path the pen took. The cost: it cannot tell that kind of lift from one you make on purpose, so marks placed close together (hatching, eyelashes, small details when zoomed in) join into a single stroke. Turn it on only if your lines break up; lowering the tip threshold in your tablet driver is the better fix where the driver offers it.' },
               { k: 'Undo steps', v: 'How far back Undo and Redo can go — 5 to 1000 steps, 200 by default. Every step keeps the pixels it changed, so a long history on a big canvas costs memory: drop the number if you are working huge and want it back, raise it if you like undoing your way out of a long detour. Steps can still be dropped sooner once they add up to the engine’s memory budget (about 192 MB on a computer, 96 MB on an iPad or iPhone), and lowering the setting discards the oldest steps straight away. Each step keeps only the pixels it actually changed, so a stroke through a big painting costs a fraction of its tiles. Under the setting, a live readout shows how many steps are held and how much memory they use, and a warning appears if memory, not your step count, has started dropping old steps.' },
               { k: 'Interface size', v: 'Settings ▸ Interface, in the desktop app: 75% to 200%. Makes every button, panel and piece of text larger or smaller — for a big or high-resolution screen, or a pen display at arm’s length — the way Krita’s and Photoshop’s UI scaling does. The canvas keeps drawing at your screen’s full resolution at any size. On a narrow window a large size switches to the compact (tablet) layout, as a small screen would. In a browser tab, use the browser’s own zoom (its menu ▸ Zoom), which does the same thing.' },

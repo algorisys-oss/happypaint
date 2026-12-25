@@ -23,6 +23,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.256.1',
+    date: '2026-12-25',
+    title: 'Drawing sounds',
+    items: [
+      'Hear your tools: turn on Settings ▸ Brush ▸ Drawing sounds and the pencils scratch like graphite on rough paper, charcoal and chalks drag, ink nibs tick, markers squeak and airbrushes hiss.',
+      'The sound is made live from your stroke, so it never repeats: faster is louder and denser, pressing harder is louder, and a still pen goes quiet. A volume slider sits under the switch.',
+      'With Dip ink, a nib running dry scratches harsher. Ink per dip now goes up to 20 strokes.',
+      'Off by default. On an iPad or iPhone, silent mode mutes it; headphones bring out the paper.',
+    ],
+  },
+  {
     version: '0.256.0',
     date: '2026-12-25',
     title: 'Dip ink: a pen that runs dry',

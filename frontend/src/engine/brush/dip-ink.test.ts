@@ -89,7 +89,7 @@ describe('dip ink use', () => {
 
   it('clamps ink per dip', () => {
     expect(coercePerDip(0)).toBe(1);
-    expect(coercePerDip(99)).toBe(10);
+    expect(coercePerDip(99)).toBe(20);
     expect(coercePerDip('x')).toBe(PER_DIP_DEFAULT);
   });
 });
@@ -98,7 +98,7 @@ describe('dip ink store', () => {
   it('is off by default', () => {
     expect(DEFAULT_DIP_INK.on).toBe(false);
     expect(sanitizeDipInk(null)).toEqual(DEFAULT_DIP_INK);
-    expect(sanitizeDipInk({ on: 'yes', perDip: 50, wellPos: { x: 'a' } })).toEqual({ ...DEFAULT_DIP_INK, perDip: 10 });
+    expect(sanitizeDipInk({ on: 'yes', perDip: 50, wellPos: { x: 'a' } })).toEqual({ ...DEFAULT_DIP_INK, perDip: 20 });
   });
 
   it('applies to ink nibs only: the Ink brushes and the manga dip pens', () => {

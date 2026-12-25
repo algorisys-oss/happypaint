@@ -22,7 +22,7 @@ export interface DipInk {
  *  size empties one stroke's worth of ink. */
 export const INK_STROKE_PX = 1000;
 export const PER_DIP_MIN = 1;
-export const PER_DIP_MAX = 10;
+export const PER_DIP_MAX = 20;
 /** Medium: about two to three full-width strokes per dip (user pick). */
 export const PER_DIP_DEFAULT = 2.5;
 
